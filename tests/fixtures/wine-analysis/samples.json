@@ -1,0 +1,130 @@
+{
+  "data_origin": "synthetic_reconstruction_from_application_note_156416",
+  "color_scan": {
+    "start_nm": 780,
+    "end_nm": 380,
+    "interval_nm": 1,
+    "ordinate": "absorbance",
+    "reference": "deionized_water",
+    "slit_width_nm": 1,
+    "speed_nm_per_min": 960
+  },
+  "polyphenols_assumed_dilution_factor": 15,
+  "samples": [
+    {
+      "id": "chianti-1",
+      "name": "Chianti 1",
+      "wine_type": "red",
+      "pathlength_mm": 2,
+      "color_spectrum": "samples/chianti-1.csv",
+      "expected_color_from_table_2": {
+        "color_intensity": 7.7,
+        "wine_hue": 0.9,
+        "L_star": 21.0,
+        "a_star": 51.2,
+        "b_star": 35.4
+      },
+      "digitization_fit_difference": {
+        "rms_absorbance": 0.004656,
+        "max_absorbance": 0.014277
+      },
+      "polyphenols": {
+        "wavelength_nm": 280,
+        "absorbance_reconstructed": 1.04,
+        "corrected_absorbance_from_table_3": 78
+      }
+    },
+    {
+      "id": "chianti-2",
+      "name": "Chianti 2",
+      "wine_type": "red",
+      "pathlength_mm": 2,
+      "color_spectrum": "samples/chianti-2.csv",
+      "expected_color_from_table_2": {
+        "color_intensity": 8.5,
+        "wine_hue": 0.9,
+        "L_star": 17.4,
+        "a_star": 46.9,
+        "b_star": 29.7
+      },
+      "digitization_fit_difference": {
+        "rms_absorbance": 0.044637,
+        "max_absorbance": 0.144072
+      },
+      "polyphenols": {
+        "wavelength_nm": 280,
+        "absorbance_reconstructed": 0.613333333333,
+        "corrected_absorbance_from_table_3": 46
+      }
+    },
+    {
+      "id": "pinot-nero",
+      "name": "Pinot Nero",
+      "wine_type": "red",
+      "pathlength_mm": 2,
+      "color_spectrum": "samples/pinot-nero.csv",
+      "expected_color_from_table_2": {
+        "color_intensity": 6.0,
+        "wine_hue": 0.9,
+        "L_star": 25.9,
+        "a_star": 53.0,
+        "b_star": 40.3
+      },
+      "digitization_fit_difference": {
+        "rms_absorbance": 0.003371,
+        "max_absorbance": 0.015267
+      },
+      "polyphenols": {
+        "wavelength_nm": 280,
+        "absorbance_reconstructed": 0.64,
+        "corrected_absorbance_from_table_3": 48
+      }
+    },
+    {
+      "id": "vermentino",
+      "name": "Vermentino",
+      "wine_type": "white",
+      "pathlength_mm": 10,
+      "color_spectrum": "samples/vermentino.csv",
+      "expected_color_from_table_2": {
+        "color_intensity": 0.1,
+        "wine_hue": 5.7,
+        "L_star": 99.3,
+        "a_star": -0.7,
+        "b_star": 3.6
+      },
+      "digitization_fit_difference": {
+        "rms_absorbance": 0.023678,
+        "max_absorbance": 0.069275
+      },
+      "polyphenols": {
+        "wavelength_nm": 280,
+        "absorbance_reconstructed": 0.533333333333,
+        "corrected_absorbance_from_table_3": 8
+      }
+    },
+    {
+      "id": "pinot-grigio",
+      "name": "Pinot Grigio",
+      "wine_type": "white",
+      "pathlength_mm": 10,
+      "color_spectrum": "samples/pinot-grigio.csv",
+      "expected_color_from_table_2": {
+        "color_intensity": 0.2,
+        "wine_hue": 4.5,
+        "L_star": 98.0,
+        "a_star": -1.1,
+        "b_star": 8.6
+      },
+      "digitization_fit_difference": {
+        "rms_absorbance": 0.024532,
+        "max_absorbance": 0.075343
+      },
+      "polyphenols": {
+        "wavelength_nm": 280,
+        "absorbance_reconstructed": 0.4,
+        "corrected_absorbance_from_table_3": 6
+      }
+    }
+  ]
+}
