@@ -1,0 +1,57 @@
+erDiagram
+    APPLICATION_PACKAGE_VERSION ||..o{ WORKFLOW_INSTANCE : "固定运行版本"
+    WORKFLOW_INSTANCE ||..o{ STEP_ATTEMPT : "记录步骤尝试"
+    WORKFLOW_INSTANCE ||..o{ WORKFLOW_EVENT : "追加事件"
+    STEP_ATTEMPT |o..o{ WORKFLOW_EVENT : "关联步骤事件"
+    WORKFLOW_INSTANCE ||..o{ ARTIFACT : "保留工件"
+    STEP_ATTEMPT |o..o{ ARTIFACT : "产出步骤工件"
+    ARTIFACT ||--o{ ARTIFACT_LINEAGE : "作为派生工件"
+    ARTIFACT ||--o{ ARTIFACT_LINEAGE : "作为来源工件"
+
+    APPLICATION_PACKAGE_VERSION {
+        string package_version_id PK
+        string package_hash
+    }
+    WORKFLOW_INSTANCE {
+        string instance_id PK
+        string package_version_id FK
+        string sample_set_ref
+        string operator_ref
+        string status
+        string active_step_id "可空，引用运行版本内的步骤"
+        int state_revision
+        json context_snapshot
+    }
+    STEP_ATTEMPT {
+        string attempt_id PK
+        string instance_id FK
+        string step_id "引用实例所固定版本内的步骤"
+        int attempt_number
+        string state
+        string external_operation_ref "外部操作引用，可空"
+        datetime committed_at_utc "提交前为空"
+    }
+    WORKFLOW_EVENT {
+        string event_id PK
+        string instance_id FK
+        string attempt_id FK "实例级事件可空"
+        int sequence_no
+        string event_type
+        string idempotency_key "状态推进时必填"
+        string actor_ref
+        datetime occurred_at_utc
+        json payload
+    }
+    ARTIFACT {
+        string artifact_id PK
+        string instance_id FK
+        string attempt_id FK "实例级工件可空"
+        string kind "原始光谱、校准模型、结果或报告"
+        string storage_ref
+        string content_hash
+        json provenance "样品及所用方法、公式等版本信息"
+    }
+    ARTIFACT_LINEAGE {
+        string derived_artifact_id PK, FK
+        string source_artifact_id PK, FK
+    }

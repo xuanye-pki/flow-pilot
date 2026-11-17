@@ -1,0 +1,39 @@
+erDiagram
+    APPLICATION_PACKAGE ||..o{ APPLICATION_PACKAGE_VERSION : "发布"
+    APPLICATION_PACKAGE_VERSION ||--|| WORKFLOW_DEFINITION : "冻结"
+    WORKFLOW_DEFINITION ||--|{ STEP_DEFINITION : "包含步骤"
+    WORKFLOW_DEFINITION ||--o{ TRANSITION_DEFINITION : "包含跳转"
+    STEP_DEFINITION ||..o{ TRANSITION_DEFINITION : "起点"
+    STEP_DEFINITION ||..o{ TRANSITION_DEFINITION : "终点"
+
+    APPLICATION_PACKAGE {
+        string package_id PK
+        string name
+    }
+    APPLICATION_PACKAGE_VERSION {
+        string package_version_id PK
+        string package_id FK
+        string version
+        string package_hash
+        json dependency_manifest
+        datetime published_at_utc
+    }
+    WORKFLOW_DEFINITION {
+        string package_version_id PK, FK
+        string schema_version
+        string start_step_id
+    }
+    STEP_DEFINITION {
+        string package_version_id PK, FK
+        string step_id PK
+        string kind
+        string recovery_policy
+        json config 
+    }
+    TRANSITION_DEFINITION {
+        string package_version_id PK, FK
+        string transition_id PK
+        string from_step_id FK
+        string to_step_id FK
+        string condition_ref 
+    }
