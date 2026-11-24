@@ -1,0 +1,108 @@
+# 仪器权威与 Trusted DeviceHost
+
+首发在同一工作站管理同型号多台仪器，串行测量。Server 负责业务许可，独立 Host 独占 SDK，两个进程分别保留可核对的证据。
+
+## 层四 · 物理执行与回执窗口
+
+时间由上到下。进入 Armed 后，即使应答丢失，恢复也必须查询原操作。
+
+```mermaid
+sequenceDiagram
+    participant M as Measurement
+    participant I as Instruments
+    participant H as DeviceHost
+    participant S as SDK
+    M->>I: 申请原操作
+    I->>I: 检查占用及代次，持久化 Armed
+    I->>H: 原操作与稳定命令标识
+    H->>H: 持久化可能调用窗口
+    H->>S: 调用一次
+    S-->>H: 带序号的点或数据块
+    H->>H: 可靠暂存
+    S-->>H: 关联原操作的结束或停止回调
+    H-->>I: 回执及覆盖范围
+    opt 应答缺失
+      I->>H: 查询原命令和已存数据
+      H-->>I: 已有证据或 Unknown
+    end
+```
+
+## 物理身份、加载位置与占用
+
+| 模型 | 角色 |
+| -------------------------- | ----------------------------------------- |
+| Instrument [AR] | 稳定设备身份、登记、物理硬件身份、配置/能力依据 |
+| InstrumentRuntime [AR] | 当前连接代次、物理资源占用、AuthorityEpoch、安全门禁及未结算冲突责任 |
+| ExecutionOccupancy | Runtime-owned 当前独占责任实体 |
+| ConnectionSession | 当前及历史实际连接身份/代次，区别底层 DeviceConnection |
+| DeviceHost / DeviceAdapter | 受控 SDK 执行与厂商适配基础设施 |
+| Attachment | 有稳定身份的仪器所属附件，暂不独立 AR |
+| LoadingContext | 实际装载关系及修订 |
+
+InstrumentId、HardwareIdentity、Endpoint、ConnectionSessionId、HostSessionId 不同。PhysicalResourceKey 代表真实互斥资源；重复软件登记不产生两个物理许可，同地址不证明同硬件。配置修订不等设备实际动作。Capability 为可信版本化契约，实际能力结合当前硬件、附件、Adapter、实时条件；不新增能力聚合。连接 Connected 不代表设备 Idle/初始化/授权/实际测量资格；断开及重连不清除物理责任。观察记录含来源、session、时间及证据；旧观察可保留历史但不覆盖当前。高频遥测和历史不竞争根 Runtime CAS。
+
+Readiness 按动作：L1 实际执行安全，L2 设备就绪，L3 科学适用性；每次物理测量重新核验。准备状态通过初始化/调零/基线/参比实际操作及适用条件建立，历史成功不是永久有效。设备准备、软件扣空白、样品角色分离。
+
+五层权威：UserAuthorization、InstrumentOwnership（联机控制范围）、ResourceDelegation、ExecutionOccupancy、InstrumentLease；Lease 是技术接管，不是物理互斥或释放。Held/ReleaseRequested/RecoveryRequired 均在必要范围阻塞冲突占用；新业务占用使用新 OccupancyId。释放必须满足安全、无待消费许可及未结算冲突责任；RetainOnPause/ReleaseOnPause 均合法，默认未确认。资源仲裁默认建议 FIFO，优先级/aging 可受控，不危险抢占；安全停止/恢复不与普通动作排同一 FIFO。多资源优先复合互斥范围，否则原子全量预留或确定性顺序，不能靠虚假释放解除死锁。
+
+**三层 fencing：** Software Claim/Fence（可变运行状态）、Instrument AuthorityEpoch（物理占用/受理权限）、Physical Access Fencing（SDK/通道真实访问）。前两层不能证明旧进程无法发送真实命令。所有 Workflow/Task/Manual/旧软件必须通过统一可验证执行边界，否则禁止并行冲突访问。DeviceHost 统一拥有 SDK 对象、连接、线程模型及冲突命令 lane，许可绑定 OperationId、资源、Occupancy、Connection/Host generation、epoch、动作和参数。首发采用独立 DeviceHost；具体适配器进程粒度按 SDK 的线程与隔离能力确定。Worker 接管不同于 Host 接管；后者需排除旧访问、核对当前物理安全及原责任，任何一个不满足不得开启新普通动作。RuntimeSafetyGate Normal/RecoveryRequired/Isolated 独立于设备 Idle；隔离仍允许必要事实/安全操作。
+
+附件能力、配置、实际安装/运行分离；LoadingContext + LoadingRevision + AnalysisRowKey + SampleId + PhysicalPosition 固定实际依据；计划位置、人工装载确认、目标位置及设备回读分离。行拖拽不移动物理附件，安装或移动后按实际契约重核验。不虚构回读。Instrument 不更新物理 Sample 或行主体。
+
+## 设备操作与恢复知识
+
+InstrumentOperation [AR]，拥有稳定 OperationId、业务键 Owner + ActionSlot + Occurrence、不可变 Intent、Admission、OperationAttempt 内部实体、真实证据、唯一正式 Settlement。相同请求同语义返回原身份，不同语义冲突；实际重新扫描新操作身份，技术接管/重投递不新增物理动作。OperationAttempt 区别 AcquisitionAttempt、DeviceCommandId、Claim。设备业务动作和 SDK 命令不同，可一个动作包含多个底层步骤但要有明确命令身份/恢复边界。
+
+DeviceActionContract 稳定动作类型/版本、参数、结果、Effect、ConflictProfile、Readiness、CompletionEvidence、StopCapability、ReplayPolicy、RecoveryCapability；DeviceActionRegistry 可信精确版本，历史实现不可静默替换。只读观察也必须满足 SDK 并发约束；同目标配置动作不当然幂等。未知 SDK 错误不转换成 NotExecuted。
+
+执行协议：
+
+```text
+EstablishIntent（稳定身份、冻结动作）
+  → CommitAdmission（父控制、实际占用、epoch、冲突责任原子建立）
+  → DispatchArmed（持久化不可判定窗口、真实命令/尝试身份）
+  → SDK invocation（事务外，唯一受控 DeviceHost）
+  → Receipt Journal（可靠实际证据）
+  → Reconciliation / Knowledge Assessment
+  → OperationSettlement + 原责任注销或可靠交接
+  → 必要 OccupancyRelease（独立资格）
+```
+
+Admission 不代表真实送达；Armed 后、回执可靠保存前发生故障，可能命令未发或已执行，不可仅依数据库判定。相同派发消息不能重复调用 SDK；旧许可不能跨 epoch 普通执行；已经进入副作用窗口保留原责任至核对。Admit vs Pause、Arm vs Takeover、Admit vs Release 以及迟到 Stop 必须可靠协调。每个阶段短事务，设备 SDK 在事务外执行，Outbox 仅可靠投递/唤醒。
+
+Lifecycle Prepared / Admitted / Active / Settled；Unknown 属于知识不足及 RecoveryRequired，不是成功/失败终态。DeliveryKnowledge（Unknown/NotDelivered/Delivered）+ AcceptanceKnowledge（Unknown/NotAccepted/Accepted）+ OutcomeKnowledge（Unknown/NotExecuted/InProgress/Completed/Failed/Interrupted）+ SafetyKnowledge（Unknown/Unsafe/SafeForScope）各自有证据范围。当前安全不证明原结果。真实证据冲突保留两者、不 last-write-wins。
+
+ExecutionReceipt Journal 追加不可变记录，稳定回执键、来源及适用证明范围，乱序/重复/冲突核对。旧 Worker/Host 的真实回执可合法保存，但过期执行者不能提交当前协调状态或输出。迟到证据不重开原结算，必要时记录异常及隔离。
+
+StopOperation 复用 InstrumentOperation，独立 OperationId + 目标原操作。取消请求、停止受理、停止命令完成、原动作停止、资源可释放不同。DrainOnly/CooperativeStop/OutOfBandStop/HardwareInterlock 按 SDK 及设备验证；不能为强制停止而任意并发 SDK。全局 Stop() 的迟到风险必须在资源交接前排除，否则会误停下一任务。扫描自然完成时保留 Completed 事实，即使上游 Cancelled。
+
+ReplayPolicy：NeverAutomaticallyReplay / ReplayWhenNonExecutionProven / ReplayWithVerifiedDeviceIdempotency；原命令重放资格需真实未执行且排除迟到执行，或实际设备原生幂等契约。设备重启、命令键保留期限及参数冲突均需验证。软件请求唯一、消息幂等、结算唯一不等于物理 Exactly-once：Armed 无回执状态无法区分零次与已执行，对无查询/幂等设备安全优先，保留阻塞。不得强行重放。
+
+R0～R4（非递进等级，按设备/动作）：R0 无可靠自动核对；R1 查询当前真实状态（不能推断历史未发生）；R2 原命令回执关联；R3 原数据回取；R4 已验证设备幂等及查询。Observe/Reconcile 不隐式执行新扫描；永久未知结果仍保持恢复阻塞，未经专项决策不批准 ForceRelease/ForcedSettlement。人工核对只在实际证据范围合法，不能补造 SDK 回执。
+
+OperationSettlement: Completed/Failed/Interrupted/NotExecuted（不是用户取消语义），实际结果、证据、保护及必要安全责任处置成立后提交。原操作结算、Runtime 原责任注销、需要保留的数据回取或安全停止责任须原子交接/等价机制。整个仪器业务占用另行释放，不随单次操作结算自动销毁。设备准备动作复用同一协议，PreparationBasis 有明确配置/附件/适用证据；基线若形成真实科学数据由 Measurement 确认 Acquisition，Data 保存 Artifact；不为内部调零虚构光谱。
+
+## 服务端与 Host 之间的协议草案
+
+| 子协议 | 必备身份 | 语义 |
+| --- | --- | --- |
+| Session/Capabilities | HostSession、ConnectionSession、HardwareIdentity、AdapterVersion | 双向可信身份、精确能力版本 |
+| DispatchArmedCommand | OperationId、DeviceCommandId、AuthorityEpoch、OccupancyId、ActionVersion | Server Armed 先于命令；Host 记录可能调用窗口再 SDK 调用 |
+| QueryOriginalOperation | 原 OperationId/DeviceCommandId | 重复派发返回原观察/Unknown，不重放 SDK |
+| Receipt Journal | ReceiptKey、HostSession、Source、EvidenceScope | 可信追加、重复和冲突保留；旧发送者不能提交控制写入 |
+| Data Transfer / Spool | ChunkKey、ContentDigest、DataContract | 原始数据可靠保存、乱序/缺失/冲突核验、明确 Durable ACK |
+| Recovery/Stop | Host/Connection Generation、StopOperationId、TargetOperationId | 旧物理访问隔离；停止命令及真实安全独立核对 |
+
+**版本协议：** NodeTypeVersion、DeviceActionContractVersion、ProcessorVersion、MethodRevision、ReportTemplateSnapshot 等均必须按实际已冻结契约解析；不允许恢复时静默使用 latest。
+
+---
+
+## 接管必须分别成立的三条保证
+
+1. **L1 Software:** Work Ledger Claim + Domain Admission Fence，防止旧 Worker 控制写入。
+2. **L2 Instrument:** InstrumentRuntime AuthorityEpoch + Occupancy + InstrumentOperation Admission，防止冲突业务物理受理。
+3. **L3 Physical:** DeviceHost/SDK 真实访问排他及旧 Host 隔离，防止旧命令继续影响设备。
+
+L1/L2 的数值正确 **不证明 L3 已成立**。R0～R4 是按设备/动作的能力分类而不是线性等级；Unknown 保留恢复责任及冲突门禁。在缺少经批准的例外处置规则时，不得 ForceRelease/ForcedSettlement。
+
+回执与数据是两条独立通道。收到停止回调可确认目标动作结果，不能据此重建漏收光谱。操作员重启后确认继续也不能授权重放结果未知的扫描。
