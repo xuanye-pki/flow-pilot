@@ -2,6 +2,8 @@
 
 首发提供线性可配置工作流和固定批次。以下将可执行定义、运行期责任及专业测量分开；结构化分支、动态集合与子流程为扩展语义，不能据此扩大首发范围。
 
+首发机制以[实施基线](00-first-release-baseline.md)的逐项映射为准。固定 Workflow → Task/计算/报告委托仍需幂等关联、父子控制与输出核验；不建设任意层级的通用委托、Scope 预算及动态集合平台。下文相关模型在其能力引入时重新决策，不要求首发预建表或接口。
+
 ## 层三 · 定义、作用域和专业委托
 
 箭头表示版本固定、责任建立及委托。独立任务入口可直接启动 Task，工作流入口另有节点和作用域结算。
@@ -82,8 +84,8 @@ Task AR：独立 TaskId、来源（Standalone / WorkflowDelegated）、初始依
 - Task 使用 AnalysisTableInstance 初始快照 + 局部 patch；TaskSampleTable/TaskMethodBinding 是绑定角色，不是重复聚合。初始方法、当前 Task-local 配置、每次实际冻结配置分离。
 - 专业成员模式：解析输入 → 物理采集或合法导入 → 科学计算/QC → 输出 → 成员结算，实际步骤按受控 Profile；不建设第二 DAG/人工等待引擎。成员准入与封闭原子，全部已准入成员安全结算及必要输出满足才可根结算。不用 UI 行状态判断真实活动完成；失败/取消不伪造成功输出。
 - 首发启动前固定清单；有界批次耗尽后须核对所有成员及外部责任，才可结算。可扩展的开放任务需要明确封闭动作，已封闭集合不能重新打开。
-- 新 TaskExecutor 复用认领、Lease、等待、事件唤醒、恢复扫描等技术机制以及专业测量、科学计算、输入、数据提交公开操作，不直接依赖 Workflow 领域聚合，旧 TaskExecutor 不复用。单次 AcquisitionNode/CalculationNode 可直接调用专业能力，不创建假 Task。
-- TaskNode 使用稳定 DelegationId、父 NodeExecution + 合法委托槽/发生键，重复与技术恢复返回原 Task。只有原任务安全结算且明确策略要求新专业任务才建立新委托发生身份。父等待可靠、释放 worker；父子普通受理门禁需原子协调，不能仅异步通知暂停。Task 成功不自动证明 TaskNode 公开端口满足。
+- 新 TaskExecutor 首发复用持久化状态、事务受理、等待、事件唤醒和定期重查，以及专业测量、科学计算、输入和数据提交公开操作；通用认领/Lease 后移。不直接依赖 Workflow 领域聚合，旧 TaskExecutor 不复用。单次 AcquisitionNode/CalculationNode 可直接调用专业能力，不创建假 Task。
+- TaskNode 使用稳定 DelegationId、父 NodeExecution + 合法委托槽/发生键，重复与技术恢复返回原 Task。首发父控制核验、Task 建立及父子关联在同一 PostgreSQL 事务提交。只有原任务安全结算且明确策略要求新专业任务才建立新委托发生身份。父等待可靠；子级行受理和 Arm 共同锁定父/本级控制记录，不能仅异步通知暂停。Task 成功不自动证明 TaskNode 公开端口满足。
 - 生命周期 Created/Active/Settled + Outcome Completed/Failed/Cancelled，独立 RunControl、成员封闭、业务保存、锁、签名、结果有效性。首发主动暂停阻止后续派发，请求中止当前扫描，等匹配回调并可靠保存实际数据；取消/失败需真实安全结算。QC Fail、成员失败、部分采集与 Task 技术失败不同。
 - Task 内部 Member/Group/Public outputs 归 Measurement；TaskNode 外层输出归 Workflow；Artifact/Calculation 事实归专业权威。Task 正式结算固定完整成员与公开 OutputManifest，不能终态后从最新 current 拼接原结果。
 - Runtime Persistence、Scientific Fact Commit、Runtime Checkpoint 与 Business Save 不同；真实数据不依赖点击保存。TaskSaveRevision 不可变，Interim/Final 固定输入、配置、输出、执行状态及证据，不成为可回滚物理运行的程序快照。锁定针对明确修改范围，不阻止真实事实、必要停止和恢复；已有 ES 签署精确修订与内容，签名成功但业务 CAS 失败时保存原签名、核对原操作，不附到新内容。

@@ -2,6 +2,8 @@
 
 首发在同一工作站管理同型号多台仪器，串行测量。Server 负责业务许可，独立 Host 独占 SDK，两个进程分别保留可核对的证据。
 
+首发不自动接管可能存活的执行者，具体实现见[首发实施基线](00-first-release-baseline.md)。本篇保留物理权威、原操作及真实证据的约束；Software Claim/Lease/Fence 的通用结构后移，由单实例与本地事务门禁替代。Host 会话隔离、设备排他、迟到停止与可靠数据交接不随之省略。
+
 ## 层四 · 物理执行与回执窗口
 
 时间由上到下。进入 Armed 后，即使应答丢失，恢复也必须查询原操作。
@@ -61,6 +63,7 @@ DeviceActionContract 稳定动作类型/版本、参数、结果、Effect、Conf
 EstablishIntent（稳定身份、冻结动作）
   → CommitAdmission（父控制、实际占用、epoch、冲突责任原子建立）
   → DispatchArmed（持久化不可判定窗口、真实命令/尝试身份）
+  → Host Command Journal（持久化原命令、参数及可能调用窗口）
   → SDK invocation（事务外，唯一受控 DeviceHost）
   → Receipt Journal（可靠实际证据）
   → Reconciliation / Knowledge Assessment
@@ -69,6 +72,8 @@ EstablishIntent（稳定身份、冻结动作）
 ```
 
 Admission 不代表真实送达；Armed 后、回执可靠保存前发生故障，可能命令未发或已执行，不可仅依数据库判定。相同派发消息不能重复调用 SDK；旧许可不能跨 epoch 普通执行；已经进入副作用窗口保留原责任至核对。Admit vs Pause、Arm vs Takeover、Admit vs Release 以及迟到 Stop 必须可靠协调。每个阶段短事务，设备 SDK 在事务外执行，Outbox 仅可靠投递/唤醒。
+
+首发在 Admission 与 Arm 处共同锁定父/Task 控制和相关资源记录，Arm 再核验当前许可。Host 调用前日志失败则禁止 SDK 调用；不能只记录 Server Armed 或等待原谱生成后才登记命令。同一命令同参数重查原结果，不同参数报冲突；Host 崩溃或查无记录不能单独证明原命令未执行。SQLite 不是强制介质，调用前耐久性、重启去重及实际文件写入顺序必须经 S0 验证。
 
 Lifecycle Prepared / Admitted / Active / Settled；Unknown 属于知识不足及 RecoveryRequired，不是成功/失败终态。DeliveryKnowledge（Unknown/NotDelivered/Delivered）+ AcceptanceKnowledge（Unknown/NotAccepted/Accepted）+ OutcomeKnowledge（Unknown/NotExecuted/InProgress/Completed/Failed/Interrupted）+ SafetyKnowledge（Unknown/Unsafe/SafeForScope）各自有证据范围。当前安全不证明原结果。真实证据冲突保留两者、不 last-write-wins。
 
@@ -93,13 +98,15 @@ OperationSettlement: Completed/Failed/Interrupted/NotExecuted（不是用户取�
 | Data Transfer / Spool | ChunkKey、ContentDigest、DataContract | 原始数据可靠保存、乱序/缺失/冲突核验、明确 Durable ACK |
 | Recovery/Stop | Host/Connection Generation、StopOperationId、TargetOperationId | 旧物理访问隔离；停止命令及真实安全独立核对 |
 
+**持久化 ACK：** Server 仅在所确认范围的内容可靠写入、覆盖/摘要核验、可重查的存储关联及接收回执提交后确认。ACK 固定原操作、流/组和块范围，不以“收到数据”或结束回调替代可靠接收；部分范围 ACK 不代表整次采集完整。Host 只清理已确认副本；ACK 丢失重传原数据，Server 返回原接收结果。磁盘满、日志失败或持久化结果未知时不发成功 ACK，保留原数据及责任。
+
 **版本协议：** NodeTypeVersion、DeviceActionContractVersion、ProcessorVersion、MethodRevision、ReportTemplateSnapshot 等均必须按实际已冻结契约解析；不允许恢复时静默使用 latest。
 
 ---
 
-## 接管必须分别成立的三条保证
+## 执行权与恢复必须分别成立的三条保证
 
-1. **L1 Software:** Work Ledger Claim + Domain Admission Fence，防止旧 Worker 控制写入。
+1. **L1 Software:** 首发机器范围单实例 + 事务控制/版本门禁，防止过期控制写入；通用 Work Ledger Claim + Domain Admission Fence 在引入自动接管等能力时重新评估。
 2. **L2 Instrument:** InstrumentRuntime AuthorityEpoch + Occupancy + InstrumentOperation Admission，防止冲突业务物理受理。
 3. **L3 Physical:** DeviceHost/SDK 真实访问排他及旧 Host 隔离，防止旧命令继续影响设备。
 

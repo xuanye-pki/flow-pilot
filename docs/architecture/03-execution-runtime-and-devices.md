@@ -1,5 +1,7 @@
 # 执行、运行时与设备架构
 
+首发实现与逐项替代关系以[首发实施基线](00-first-release-baseline.md)为入口。本篇保留业务执行行为及通用运行时参考；涉及 Ledger、Lease、FenceActivation、Capability Lanes、分层预算与跨资源委托的结构不再是首发必建机制。物理排他、稳定操作、持久化等待、科学事实和安全结算的保证继续生效。
+
 ## 一次批量测量
 
 1. **启动。** 独立测量入口和工作流中的测量委托共用 Measurement 的 TaskExecutor。Workflow 的 NodeExecutor 只推进编排节点。启动前固定样品清单和顺序，记录实际方法依据，校验流程需要的字段和端口。配置的人工指导显示图文并等待授权确认。按批次指导确认一次，逐样指导将确认关联到具体行。
@@ -58,37 +60,25 @@ sequenceDiagram
 
 ## 调度、持久化与跨域交接
 
-领域记录拥有实际执行责任。共享 Work Ledger 维护候选索引、Claim、租约、Fence 与派发关联。调度器从领域状态发现工作，通知加速唤醒，恢复扫描找回丢失的通知。Worker 有界地推进一段工作，持久化检查点或 Wait 后释放执行槽。等待记录有稳定身份、关联键和代次，即使人工响应先于等待通知到达，也能重查并只消费一次。
+领域记录拥有实际执行责任。首发用机器范围单实例锁、单个后台推进循环和 PostgreSQL 短事务协调；Channel 加速唤醒，PeriodicTimer 在运行中重查持久化责任，启动时执行同样的发现和专业对账。人工、设备和长计算等待不阻塞推进循环。等待记录有稳定身份、关联键、确认内容修订和代次，即使响应早到或唤醒丢失，也能重查并只消费一次。
 
-Claim 表示技术认领。各领域在自己的 Admission 门禁激活 Fence，并在实际受理和受保护提交处核验当前 Fence、控制许可与业务版本。旧 Worker 的状态写入必须被拒绝，可信迟到回执仍可保全。资源预算、Worker 容量与仪器占用各有所有者。租约过期可以触发接管核对，不能据此释放仪器。
+API、SDK 与计算回调均经所属领域的事务门禁核验稳定操作、控制状态及版本；过期控制写入被拒绝，可信迟到证据仍可保全。固定父子委托同事务建立关联，行受理及 Arm 共同核验父/Task 控制和资源。首发不建设通用 Work Ledger、Claim/Lease/FenceActivation，也不自动接管可能存活的执行者；机器锁或事务锁不能证明仪器物理安全。
 
 | 边界 | 一致性及失败恢复 |
 |---|---|
-| 父节点 → 专业子活动 | 父节点先持久化稳定委托和未决责任。子活动按委托身份幂等受理，父节点记录子活动身份并等待其结算。应答丢失查原委托，不能创建第二个测量任务。 |
-| 父暂停 → 子受理 | 提升控制代次、关闭普通受理，跟踪已发未确认许可。已受理的子活动进入持久化控制屏障，直至安全停止或核对。无活跃 Worker 不能单独证明整批已暂停。 |
+| 父节点 → 专业子活动 | 同一 PostgreSQL 事务核验父控制、建立稳定 DelegationId、专业活动及父子关联。应答丢失查原委托，不能创建第二个测量任务；父节点另核验实际结算与输出。 |
+| 父暂停 → 子受理 | 共同锁定父/Task 控制记录；暂停先提交则拒绝新受理/Arm，Armed 先提交则保留可能已执行的原责任，直至安全停止或核对。无活跃 Worker 不能单独证明整批已暂停。 |
 | 域内提交 → 必要通知 | 优先使用同一 PostgreSQL 资源中的短事务；必要的可靠通知与提交同事务写入 Outbox，消费端幂等处理。可重建的唤醒提示允许从领域状态重新发现。 |
-| Server → 物理操作 | 区分 Worker Fence、仪器占用及 AuthorityEpoch、SDK 真实访问排他。Host 持久化原命令可能已调用的窗口，追加回执和数据；应答丢失核对原 OperationId，禁止盲目重放。 |
-| 活动 → 数据与输出 | 数据先可靠提交，再确认正式引用和专业结算，最后由输出所有者核验依赖并更新当前输出。保护与删除互斥，签名绑定实际内容与修订。外层结算失败保留已发生事实。 |
+| Server → 物理操作 | 区分软件执行权、仪器占用及 AuthorityEpoch、SDK 真实访问排他。Host 在 SDK 调用前持久化原命令可能调用窗口，追加回执和数据；应答丢失核对原 OperationId，禁止盲目重放。 |
+| 活动 → 数据与输出 | 数据先可靠提交，再确认正式引用和专业结算，最后由输出所有者同事务锁定实际依赖并整体更新当前输出。首发正式内容仅追加，签名绑定实际内容与修订；外层结算失败保留已发生事实。 |
 
-**待设计与验证。** Ledger 认领与领域 Fence 激活的确切事务、父级暂停与子级准入的并发顺序、Host 可信会话与接管协议、原操作关联及日志耐久性均需可验证实现。长期未知时维持原责任和冲突限制，强制释放或强制结算尚未批准。
+**待实现与验证。** 单实例锁的实际平台行为、共同控制/输入行锁、Host 会话隔离、原操作关联、调用前日志及数据耐久性须随真实路径验证。通用 Ledger/Fence 握手和自动接管后移。长期未知时维持原责任和冲突限制，强制释放或强制结算尚未批准。
 
-## 运行时的十三项架构选择
+## 运行时决策的首发口径
 
-| ID | 已选机制 | 正式语义 | 明确非目标 |
-| --- | --- | --- | --- |
-| D01 | Domain Coordinators + Shared Technical Runtime | Workflow、Measurement、ScientificProcessing、Instrument 各有专业协调/状态权威，复用技术机制 | 中央 UniversalJob 业务调度者 |
-| D02 | Domain-Authoritative Work + Lightweight Work Ledger | 业务责任由领域持久化；Ledger 保存发现索引、Claim/Fence/Dispatch 技术协调 | 队列/Ledger 充当业务生命周期权威 |
-| D03 | Domain Pull + Signal + RecoveryScanner | 领域提供可重建工作发现；通知加速；周期扫描纠错 | 只依赖中心 Queue |
-| D04 | Domain-Owned Admission Fence | 领域 Gate 仲裁实际受理与受保护提交；Ledger Fence 通过可靠激活握手生效 | Lease TTL 作为最终业务许可或物理停止证明 |
-| D05 | Shared Worker Runtime + Capability Lanes | 有界 Work Turn、按能力路由、必要时隔离长计算；等待后释放 Worker | Workflow/Task 长期绑定 Worker/线程 |
-| D06 | Domain-Owned Wait + Shared Wake Coordination | 稳定 WaitId/Correlation/Generation；领域判断满足；技术层重查和唤醒 | 中央 Wait 结算权威 |
-| D07 | Shared Recovery Coordination + Domain Reconcilers | Scanner 发现、派发；各专业域核对原责任、事实与安全 | 中央 Recovery Manager 统一决定外部效果 |
-| D08 | Hierarchical Control Gates + Durable Barriers | ControlEpoch、父子许可、Pause 实际静止屏障；Stop 保留既有责任 | 异步缓存状态直接授权新物理操作 |
-| D09 | Domain Budgets + Shared Resource Governor + Professional Exclusivity | 业务预算、技术容量与 Instrument 物理独占三权分离 | 通用 Semaphore 代表设备真实占用 |
-| D10 | Shared Delegation Protocol + Domain-Owned Child | 稳定委托、父子受理、等待、结算消费；Child 专业状态独立 | 第二个中央跨域工作流引擎 |
-| D11 | Server-Authoritative Operation + Durable DeviceHost | Server 业务权威，Host SDK/物理 Fence/Journal/Spool/Receipt 可信代理，双侧对账 | 无持久化的即时 SDK Proxy |
-| D12 | Local ACID + Targeted Outbox/Inbox + Durable Recovery | 本地短事务；按需可靠消息；跨资源受保护许可和专业恢复 | 普遍 Exactly-once、纯最终一致性修复危险提交 |
-| **D13** | **Correctness-Gated Vertical MVP** | **S0～S6 按真实业务链路实施；每条启用路径必须满足安全与一致性门禁** | 先覆盖功能，之后补 Fencing/证据/恢复 |
+D01～D13 对应 TA-03-D01～D13；原机制、保留保证、首发实现与验证入口统一在[实施基线的机制映射表](00-first-release-baseline.md#原机制与首发实现)维护，[决策目录](11-decision-catalog.md)保留稳定编号与状态索引，不再重复十三项完整决策表。
+
+下面 R-01～12、身份目录和组件图同时包含一般正确性与通用运行时参考。Claim/Fence、动态 Scope、分层预算等概念仅在对应扩展引入时适用；首发用上节和实施基线的具体机制实现同一保证，不要求为全部参考术语建表、接口或服务。
 
 ## 受保护的执行与责任
 
@@ -107,9 +97,11 @@ Claim 表示技术认领。各领域在自己的 Admission 门禁激活 Fence，
 | R-11 Bounded Concurrency | 累计业务预算、活动并发、Compute/Memory、Worker Slot、Instrument Occupancy 分离 | 并发不超额；技术释放不释放专业占用 |
 | R-12 Honest Recovery | Worker 崩溃、Lease 失效、队列丢失不能直接决定科学/物理结果 | 原业务身份、原操作和真实证据保持一致 |
 
-**不可重新合并的身份：** WorkflowInstance / ExecutionScope / NodeExecution / Attempt / WorkIdentity / ClaimId / DispatchTicket / DelegationId / TaskId / AcquisitionRequestId / OperationId / DeviceCommandId / AcquisitionId / ArtifactId / CommitOperationId / OutputSlot / WaitId 分别标识不同事实。`MeasurementSession` 与 Task 是现有领域同一概念，不能再创建第二个平行 TaskExecution 聚合。
+**身份语义：** WorkflowInstance / ExecutionScope / NodeExecution / Attempt / WorkIdentity / ClaimId / DispatchTicket / DelegationId / TaskId / AcquisitionRequestId / OperationId / DeviceCommandId / AcquisitionId / ArtifactId / CommitOperationId / OutputSlot / WaitId 在对应能力存在时分别标识不同事实。首发不引入 WorkIdentity/ClaimId/DispatchTicket 等通用 Ledger 身份；实际操作、采集、内容与委托关联仍须可区分，不规定一身份一表。`MeasurementSession` 与 Task 是现有领域同一概念，不能再创建第二个平行 TaskExecution 聚合。
 
-## 逻辑运行组件与分工
+## 通用运行时参考：逻辑运行组件与分工
+
+本节图和目录描述扩展参考，不是首发组件或程序集清单；后续候选技术接口与通用认领时序同样按实施基线选择适用部分。
 
 ```mermaid
 flowchart TB
@@ -336,10 +328,10 @@ sequenceDiagram
 
 | 阶段 | 受保护行为 | 不可推断 |
 | --- | --- | --- |
-| RequestPause | 根 ControlEpoch 提升、普通受理关闭、ControlBarrier 持久化 | 所有子进程和 SDK 已停止 |
-| PauseRequested | 撤销/核对未决子受理许可；已受理动作安全完成/停止/核对 | 零 Worker = Paused |
+| RequestPause | 首发同事务锁定并更新根/Task 控制、关闭普通受理；通用 ControlBarrier 后移 | 所有子进程和 SDK 已停止 |
+| PauseRequested | 处置未 Arm 意图；已 Armed 动作安全完成/停止/核对，保留原责任 | 零 Worker = Paused |
 | Paused | 真实安全静止条件及剩余责任保存经过确认 | 所有业务活动均已结算 |
-| Resume | 新 ControlEpoch、重新发现原活动、重新 Claim/Admission | 旧 Ticket/Attempt 直接重用新权限 |
+| Resume | 更新控制版本、重新发现原活动、重新核验受理资格；首发重启后须人工确认 | 旧许可可直接重用或 Unknown 可重扫 |
 | StopRequested | 关闭普通执行；安全、证据和原责任结算继续 | 已完成采集、签名、交付从未发生 |
 
 ## Wait、Attempt 与可靠恢复
@@ -399,4 +391,4 @@ sequenceDiagram
 6. **外部副作用**：专业域负责稳定 `OperationId/OperationKey`、Intent、实际受理、Receipt 和 Unknown 核对；Lease/超时/Worker 崩溃不能证明未扫描。真实副作用不因数据库事务回滚而撤销。
 7. **Worker 不是长生命周期状态机**：人工、资源或外部等待须持久化并释放不必要的 Worker 容量；各能力 Lane、设备物理占用和业务预算彼此独立；安全恢复不能被普通计算完全饿死。
 
-认领记录与业务状态使用同一数据库、以 NodeExecution 为默认认领粒度、30 秒租约配 10 秒心跳、采用 .NET BackgroundService 与 Channel，均属于候选实现。不同专业活动通过各自的 Admission Fence 保护正式提交，租约参数需按最慢受保护操作与故障测试验证。
+本节 Claim/Lease/Fence 和 Capability Lanes 规则用于通用运行时扩展。首发已选 .NET BackgroundService、Channel 与定期数据库重查，采用机器范围单实例和事务控制门禁；不配置 30 秒租约/10 秒心跳，也不预建认领握手。未来引入自动接管或独立 Worker 时，按实际受保护提交与故障测试重新设计。
