@@ -220,6 +220,9 @@ public sealed class PhoenixFrameDecoder
     }
 
     public bool TryReadFrame(out PhoenixFrame frame, out string? errorReason)
+        => TryReadFrame(out frame, out _, out errorReason);
+
+    public bool TryReadFrame(out PhoenixFrame frame, out byte[] rawBytes, out string? errorReason)
     {
         var span = _buffer.AsSpan(0, _length);
         var consumed = 0;
@@ -234,6 +237,7 @@ public sealed class PhoenixFrameDecoder
                 consumed += span.Length - keepTail;
                 Compact(consumed);
                 frame = default!;
+                rawBytes = [];
                 errorReason = null;
                 return false;
             }
@@ -248,6 +252,7 @@ public sealed class PhoenixFrameDecoder
             {
                 Compact(consumed);
                 frame = default!;
+                rawBytes = [];
                 errorReason = null;
                 return false;
             }
@@ -265,11 +270,13 @@ public sealed class PhoenixFrameDecoder
             {
                 Compact(consumed);
                 frame = default!;
+                rawBytes = [];
                 errorReason = null;
                 return false;
             }
 
             var candidate = span[..frameLength];
+            rawBytes = candidate.ToArray();
             PhoenixFrameCodec.TryParseCompleteFrame(candidate, out frame, out errorReason);
             consumed += frameLength;
             Compact(consumed);
@@ -278,6 +285,7 @@ public sealed class PhoenixFrameDecoder
 
         Compact(consumed);
         frame = default!;
+        rawBytes = [];
         errorReason = null;
         return false;
     }

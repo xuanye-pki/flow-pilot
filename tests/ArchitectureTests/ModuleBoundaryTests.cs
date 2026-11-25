@@ -44,7 +44,7 @@ public sealed class ModuleBoundaryTests
     }
 
     [Fact]
-    public void ServerDoesNotReferenceInstrumentProtocolOrSimulator()
+    public void ServerDoesNotReferenceInstrumentProtocolSimulatorOrS0Probe()
     {
         var serverProjectPath = Path.Combine(
             AppContext.BaseDirectory,
@@ -58,11 +58,12 @@ public sealed class ModuleBoundaryTests
 
         Assert.DoesNotContain(references, path =>
             path.Contains("FlowPilot.Integrations.PhoenixProtocol", StringComparison.OrdinalIgnoreCase) ||
-            path.Contains("FlowPilot.InstrumentSimulator", StringComparison.OrdinalIgnoreCase));
+            path.Contains("FlowPilot.InstrumentSimulator", StringComparison.OrdinalIgnoreCase) ||
+            path.Contains("FlowPilot.S0Probe", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
-    public void DeviceHostDoesNotReferenceSimulator()
+    public void DeviceHostDoesNotReferenceSimulatorOrS0Probe()
     {
         var deviceHostProjectPath = Path.Combine(
             AppContext.BaseDirectory,
@@ -75,6 +76,7 @@ public sealed class ModuleBoundaryTests
             .ToArray();
 
         Assert.DoesNotContain(references, path =>
-            path.Contains("FlowPilot.InstrumentSimulator", StringComparison.OrdinalIgnoreCase));
+            path.Contains("FlowPilot.InstrumentSimulator", StringComparison.OrdinalIgnoreCase) ||
+            path.Contains("FlowPilot.S0Probe", StringComparison.OrdinalIgnoreCase));
     }
 }

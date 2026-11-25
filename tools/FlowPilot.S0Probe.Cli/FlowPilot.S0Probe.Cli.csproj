@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>FlowPilot.S0Probe.Cli</AssemblyName>
+    <RootNamespace>FlowPilot.S0Probe.Cli</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../FlowPilot.S0Probe/FlowPilot.S0Probe.csproj" />
+  </ItemGroup>
+</Project>
