@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using FlowPilot.Integrations.PhoenixProtocol;
 using FlowPilot.S0Probe.Reporting;
+using FlowPilot.S0Probe.Runner.Windows;
 using FlowPilot.S0Probe.Tracing;
 using FlowPilot.S0Probe.Transport;
 
@@ -77,6 +78,7 @@ public sealed class S0ProbeRunner
                         var windowResult = windowId switch
                         {
                             "W1" => await ExecuteW1BaselineAsync(client, options, cancellationToken).ConfigureAwait(false),
+                            "W5" => await W5IdempotencyAndErrorsScenario.ExecuteAsync(client, options, _timeProvider, cancellationToken).ConfigureAwait(false),
                             _ => new ProbeWindowResult(windowId, ProbeWindowVerdict.Skipped, 0, null, [], $"Unsupported window '{windowId}'."),
                         };
 

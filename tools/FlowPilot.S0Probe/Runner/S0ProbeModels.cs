@@ -1,4 +1,5 @@
 using FlowPilot.Integrations.PhoenixProtocol;
+using FlowPilot.S0Probe.Runner.Windows;
 
 namespace FlowPilot.S0Probe.Runner;
 
@@ -103,9 +104,9 @@ public sealed class S0ProbeOptions
         foreach (var window in Windows)
         {
             var normalized = window.Trim().ToUpperInvariant();
-            if (normalized is not "W1")
+            if (normalized is not ("W1" or "W5"))
             {
-                throw new ArgumentException($"Unsupported S0 window '{window}'. Supported windows: W1.", nameof(Windows));
+                throw new ArgumentException($"Unsupported S0 window '{window}'. Supported windows: W1, W5.", nameof(Windows));
             }
         }
 
@@ -166,7 +167,8 @@ public sealed record ProbeWindowResult(
     double ElapsedMs,
     W1BaselineMetrics? W1Metrics,
     IReadOnlyList<string> Notes,
-    string? FailureReason);
+    string? FailureReason,
+    W5IdempotencyAndErrorsMetrics? W5Metrics = null);
 
 public sealed record S0EvidenceSummary(
     string RunId,
