@@ -41,3 +41,4 @@ pnpm-debug.log*
 Thumbs.db
 artifacts
 *.drawio.bkp
+.codegraph
