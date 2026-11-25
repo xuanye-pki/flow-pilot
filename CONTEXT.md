@@ -31,3 +31,21 @@ _Avoid_: Active Scan、实时推送扫描
 **Active Scan（主动扫描）**:
 仪器在收到扫描指令后主动连续向客户端推送分块数据帧的采集模式；当前仅用于仪器自检与校准流程，不作为常规样品测量模式。
 _Avoid_: Passive Scan
+
+## 受控执行与原谱交接
+
+**HostSession（宿主机执行会话）**:
+`DeviceHost` 单次进程生命周期内建立的可信执行会话身份（伴随单调递增的宿主机代次）；重启后必须生成新会话，旧会话不得再受理新的普通采集或控制命令。
+_Avoid_: Connection（单条仪器网络连接属于 `ConnectionSession`，不等于宿主机进程会话）
+
+**Command Journal（调用前命令日志）**:
+`DeviceHost` 在向仪器发出物理写/采集指令之前必须耐久落盘的原操作意图、语义摘要与可能调用窗口记录；日志写入失败则禁止调用仪器，崩溃重启后作为去重、冲突识别与 `Unknown` 核对依据。
+_Avoid_: Audit Log（审计日志）、Application Log（运行日志）
+
+**Spool（原谱暂存区）**:
+`DeviceHost` 本地用于可靠暂存已从仪器读回但尚未获得 Server 持久化确认的原始光谱数据块区域；在收到对应精确范围的 `Durable ACK` 前承担唯一副本保全责任。
+_Avoid_: Cache（缓存可随时丢弃，Spool 不可随意丢弃）
+
+**Durable ACK（持久化确认回执）**:
+Server 在完成所声明数据范围的受管文件耐久写入、摘要与覆盖核验及 PostgreSQL 元数据提交之后，向 `DeviceHost` 返回的精确范围确认凭证；仅覆盖已确认块，不代表整次采集完整，是 `DeviceHost` 清理对应本地暂存副本的唯一合法前提。
+_Avoid_: Transport ACK（传输层应答）、Receive ACK（仅收到内存字节不等于持久化确认）
