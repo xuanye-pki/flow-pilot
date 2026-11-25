@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using FlowPilot.S0Probe.Runner;
+using FlowPilot.S0Probe.Runner.Windows;
 
 namespace FlowPilot.S0Probe.Reporting;
 
@@ -137,6 +138,11 @@ public static class S0EvidenceReportWriter
                 sb.AppendLine($"| Controller Logout | `{m.LogoutSucceeded}` |");
             }
 
+            if (window.W2Metrics is { } w2)
+            {
+                AppendW2Metrics(sb, w2);
+            }
+
             if (window.Notes.Count > 0)
             {
                 sb.AppendLine();
@@ -168,6 +174,37 @@ public static class S0EvidenceReportWriter
         }
 
         File.WriteAllText(path, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+    }
+
+    private static void AppendW2Metrics(StringBuilder sb, W2ExclusivityMetrics m)
+    {
+        sb.AppendLine("| Metric | Value |");
+        sb.AppendLine("| --- | --- |");
+        sb.AppendLine($"| Physical Exclusivity Conclusion | **{m.Conclusion}** |");
+        sb.AppendLine($"| Connections | Primary=`{m.PrimaryConnectionLabel}` (`{m.PrimaryUserName}`), Secondary=`{m.SecondaryConnectionLabel}` (`{m.SecondaryUserName}`) |");
+        sb.AppendLine($"| Secondary TCP Connected | `{m.SecondaryConnected}`{(string.IsNullOrWhiteSpace(m.SecondaryConnectError) ? string.Empty : $" ({m.SecondaryConnectError})")} |");
+        sb.AppendLine($"| Identity Preserved (Post-IdleHold) | `{m.IdentityPreservedAfterIdleHold}` (`{m.PostIdleIdentitySource?.ToString() ?? "Unknown"}` / `{(string.IsNullOrEmpty(m.PostIdleIdentityUser) ? "<none>" : m.PostIdleIdentityUser)}`) |");
+        sb.AppendLine($"| Identity Preserved (Post-ActiveScan) | `{m.IdentityPreservedAfterActiveScan}` (`{m.PostActiveScanIdentitySource?.ToString() ?? "Unknown"}` / `{(string.IsNullOrEmpty(m.PostActiveScanIdentityUser) ? "<none>" : m.PostActiveScanIdentityUser)}`) |");
+        sb.AppendLine($"| Active Scan Observed Busy During Interference | `{m.ActiveScanObservedBusyDuringInterference}` |");
+        sb.AppendLine($"| Primary Scan Coverage (Observed / Expected) | `{m.ObservedPointCount} / {m.ExpectedPointCount}` ({m.ChunkCount} chunks) |");
+        sb.AppendLine($"| Primary Scan Integrity | Intact=`{m.PrimaryScanIntact}`, Contiguous=`{m.PrimaryScanContiguousFromZero}`, Monotonic=`{m.PrimaryScanDescendingMonotonic}`, Finite=`{m.PrimaryScanAllValuesFinite}`, MaxResidual={m.PrimaryScanMaxWavelengthResidualNm.ToString("E3", CultureInfo.InvariantCulture)} nm |");
+        sb.AppendLine($"| Post-Scan System State | `{m.PostScanState?.ToString() ?? "Unknown"}` |");
+        sb.AppendLine($"| Primary Controller Logout | `{m.LogoutSucceeded}` |");
+
+        var attempts = m.IdleHoldAttempts.Concat(m.ActiveScanAttempts).ToList();
+        if (attempts.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("| Phase | Command | Connection | Response | Rejected | Detail |");
+            sb.AppendLine("| --- | --- | --- | --- | --- | --- |");
+            foreach (var attempt in attempts)
+            {
+                var responseText = attempt.ResponseType?.ToString()
+                    ?? (attempt.TimedOut ? "TIMEOUT" : attempt.Disconnected ? "DISCONNECTED" : "ERROR");
+                var detail = string.IsNullOrWhiteSpace(attempt.ErrorDetail) ? "-" : attempt.ErrorDetail;
+                sb.AppendLine($"| `{attempt.Phase}` | `{attempt.CommandName}` | `{attempt.ConnectionLabel}` | `{responseText}` | `{attempt.WasRejected}` | {detail} |");
+            }
+        }
     }
 
     private static string FormatNullableFloat(float? value)

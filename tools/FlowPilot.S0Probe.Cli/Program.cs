@@ -330,7 +330,7 @@ public static class Program
           --scan-speed <speed>        Optional scan speed (e.g. 480, 960, Speed480)
           --timeout-ms <int>          Per-command timeout in milliseconds (default: 5000)
           --scan-timeout-sec <int>    Overall passive scan timeout in seconds (default: 180)
-          --windows <list>            Comma-separated windows to run (default: W1)
+          --windows <list>            Comma-separated windows to run, e.g. W1,W2 (default: W1)
           --output-dir <dir>          Root directory for timestamped evidence archive (default: ./s0-probe-artifacts)
           -h, --help                  Show this help message
 
