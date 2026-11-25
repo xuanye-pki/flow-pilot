@@ -11,5 +11,6 @@
   </ItemGroup>
   <ItemGroup>
     <Content Include="../../src/Modules/**/*.csproj" LinkBase="ModuleProjects" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../src/Hosts/**/*.csproj" LinkBase="HostProjects" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>FlowPilot.InstrumentSimulator.Cli</AssemblyName>
+    <RootNamespace>FlowPilot.InstrumentSimulator.Cli</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../FlowPilot.InstrumentSimulator/FlowPilot.InstrumentSimulator.csproj" />
+  </ItemGroup>
+</Project>

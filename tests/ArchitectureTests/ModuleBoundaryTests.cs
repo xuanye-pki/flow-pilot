@@ -42,4 +42,39 @@ public sealed class ModuleBoundaryTests
                 (type.Namespace?.StartsWith($"{moduleNamespace}.Contracts.", StringComparison.Ordinal) ?? false),
                 $"{type.FullName} exposes an implementation outside Contracts."));
     }
+
+    [Fact]
+    public void ServerDoesNotReferenceInstrumentProtocolOrSimulator()
+    {
+        var serverProjectPath = Path.Combine(
+            AppContext.BaseDirectory,
+            "HostProjects",
+            "FlowPilot.Server",
+            "FlowPilot.Server.csproj");
+        var project = XDocument.Load(serverProjectPath);
+        var references = project.Descendants("ProjectReference")
+            .Select(node => (string?)node.Attribute("Include") ?? string.Empty)
+            .ToArray();
+
+        Assert.DoesNotContain(references, path =>
+            path.Contains("FlowPilot.Integrations.PhoenixProtocol", StringComparison.OrdinalIgnoreCase) ||
+            path.Contains("FlowPilot.InstrumentSimulator", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void DeviceHostDoesNotReferenceSimulator()
+    {
+        var deviceHostProjectPath = Path.Combine(
+            AppContext.BaseDirectory,
+            "HostProjects",
+            "FlowPilot.DeviceHost",
+            "FlowPilot.DeviceHost.csproj");
+        var project = XDocument.Load(deviceHostProjectPath);
+        var references = project.Descendants("ProjectReference")
+            .Select(node => (string?)node.Attribute("Include") ?? string.Empty)
+            .ToArray();
+
+        Assert.DoesNotContain(references, path =>
+            path.Contains("FlowPilot.InstrumentSimulator", StringComparison.OrdinalIgnoreCase));
+    }
 }
