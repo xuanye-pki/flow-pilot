@@ -6,8 +6,6 @@ namespace FlowPilot.S0Probe.Runner.Windows;
 
 public static class W3ActiveAbortScenario
 {
-    private const double WavelengthResidualToleranceNm = 1e-3;
-    private static readonly TimeSpan PostStopIdlePollBudget = TimeSpan.FromSeconds(3);
     private static readonly byte[] CancelScanPassivePayload =
     [
         PhoenixCommandIds.ScanPassive.Command,
@@ -142,7 +140,8 @@ public static class W3ActiveAbortScenario
         CancellationToken cancellationToken)
     {
         client.CurrentWindow = "W3a";
-        var expectedCount = ComputeExpectedCount(startNm, endNm, intervalNm);
+        var grid = WavelengthGridSpec.FromRange(startNm, endNm, intervalNm);
+        var expectedCount = grid.ExpectedCount;
         var pointsByIndex = new Dictionary<uint, WavelengthPoint>(expectedCount);
         var loggedIn = false;
         var logoutSucceeded = false;
@@ -297,18 +296,19 @@ public static class W3ActiveAbortScenario
             }
 
             // 4. Poll GetSysState until Idle
-            var postStopState = await PollSystemIdleAsync(client, timeProvider, cancellationToken).ConfigureAwait(false);
+            var postStopState = await PhoenixProbeSessionHelpers.PollSystemIdleAsync(client, timeProvider, cancellationToken).ConfigureAwait(false);
 
             // 5. Logout
-            logoutSucceeded = await TryLogoutAsync(client, options, cancellationToken).ConfigureAwait(false);
+            logoutSucceeded = await PhoenixProbeSessionHelpers.TryLogoutAsync(client, options, cancellationToken).ConfigureAwait(false);
             loggedIn = false;
 
             var safeStopEvidence =
-                cancelReceipt.SuccessReceived
+                !initialReadCompletedScan
+                && cancelReceipt.SuccessReceived
                 && drainClosure is W3DrainClosureKind.CompletedWithSuccess or W3DrainClosureKind.ClearedWithInvalidParameter
                 && postStopState == PhoenixSystemState.Idle;
 
-            var isFullComplete = IsFullSpectrumComplete(startNm, intervalNm, expectedCount, pointsByIndex)
+            var isFullComplete = WavelengthGridValidator.IsFullSpectrumComplete(grid, pointsByIndex)
                 && drainClosure == W3DrainClosureKind.CompletedWithSuccess;
 
             var physicalOutcome = isFullComplete
@@ -318,6 +318,11 @@ public static class W3ActiveAbortScenario
                     : W3PhysicalOutcome.Unknown;
 
             var failures = new List<string>();
+            if (initialReadCompletedScan)
+            {
+                failures.Add("Scan completed naturally before CancelStop could be issued; no mid-scan abort occurred (widen wavelength range or reduce scan speed).");
+            }
+
             if (pointsBeforeCancel <= 0)
             {
                 failures.Add("No valid points were observed before issuing CancelStop.");
@@ -368,7 +373,7 @@ public static class W3ActiveAbortScenario
         {
             if (loggedIn && client.IsConnected)
             {
-                await TryLogoutAsync(client, options, CancellationToken.None).ConfigureAwait(false);
+                await PhoenixProbeSessionHelpers.TryLogoutAsync(client, options, CancellationToken.None).ConfigureAwait(false);
             }
         }
     }
@@ -384,7 +389,8 @@ public static class W3ActiveAbortScenario
         CancellationToken cancellationToken)
     {
         client.CurrentWindow = "W3b";
-        var expectedCount = ComputeExpectedCount(startNm, endNm, intervalNm);
+        var grid = WavelengthGridSpec.FromRange(startNm, endNm, intervalNm);
+        var expectedCount = grid.ExpectedCount;
         var pointsByIndex = new Dictionary<uint, WavelengthPoint>(expectedCount);
         var loggedIn = false;
         var logoutSucceeded = false;
@@ -537,13 +543,13 @@ public static class W3ActiveAbortScenario
                     cancellationToken).ConfigureAwait(false);
             }
 
-            var postStopState = await PollSystemIdleAsync(client, timeProvider, cancellationToken).ConfigureAwait(false);
-            logoutSucceeded = await TryLogoutAsync(client, options, cancellationToken).ConfigureAwait(false);
+            var postStopState = await PhoenixProbeSessionHelpers.PollSystemIdleAsync(client, timeProvider, cancellationToken).ConfigureAwait(false);
+            logoutSucceeded = await PhoenixProbeSessionHelpers.TryLogoutAsync(client, options, cancellationToken).ConfigureAwait(false);
             loggedIn = false;
 
             var isFullComplete = readFailure is null
                 && drainClosure == W3DrainClosureKind.CompletedWithSuccess
-                && IsFullSpectrumComplete(startNm, intervalNm, expectedCount, pointsByIndex);
+                && WavelengthGridValidator.IsFullSpectrumComplete(grid, pointsByIndex);
 
             // Preserve Completed physical outcome when full spectrum is complete and error-free
             var physicalOutcome = isFullComplete
@@ -553,6 +559,11 @@ public static class W3ActiveAbortScenario
                   && postStopState == PhoenixSystemState.Idle
                     ? W3PhysicalOutcome.Interrupted
                     : W3PhysicalOutcome.Unknown;
+
+            var cancelCommandResponded = cancelReceipt.FinalResponseType is not null
+                && !cancelReceipt.TimedOut
+                && !cancelReceipt.Disconnected
+                && cancelReceipt.ErrorDetail is null;
 
             var failures = new List<string>();
             if (readFailure is not null)
@@ -565,7 +576,17 @@ public static class W3ActiveAbortScenario
                 failures.Add($"Natural completion race did not yield complete spectrum ({pointsByIndex.Count}/{expectedCount} points, drain={drainClosure}, outcome={physicalOutcome}).");
             }
 
-            if (!cancelReceipt.SuccessReceived)
+            if (physicalOutcome == W3PhysicalOutcome.Completed)
+            {
+                // After natural completion, an instrument may reject a late CancelStop with a non-Success
+                // command response (e.g. InvalidParameter / UnknownError); record the receipt without failing
+                // as long as a command-level response was received without transport error or timeout.
+                if (!cancelCommandResponded)
+                {
+                    failures.Add($"CancelStop did not receive a command-level response (ack={cancelReceipt.AckReceived}, final={cancelReceipt.FinalResponseType?.ToString() ?? "None"}, timedOut={cancelReceipt.TimedOut}, disconnected={cancelReceipt.Disconnected}, error={cancelReceipt.ErrorDetail ?? "None"}).");
+                }
+            }
+            else if (!cancelReceipt.SuccessReceived)
             {
                 failures.Add($"CancelStop receipt did not reach Success (ack={cancelReceipt.AckReceived}, moreData={cancelReceipt.MoreDataReceived}, final={cancelReceipt.FinalResponseType?.ToString() ?? "None"}).");
             }
@@ -581,7 +602,7 @@ public static class W3ActiveAbortScenario
             }
 
             var passed = failures.Count == 0 && physicalOutcome == W3PhysicalOutcome.Completed;
-            notes.Add($"W3b: observed {pointsByIndex.Count}/{expectedCount} pts, physicalOutcome={physicalOutcome}, CancelStop(Ack={cancelReceipt.AckReceived}, MoreData={cancelReceipt.MoreDataReceived}, Success={cancelReceipt.SuccessReceived}), Drain={drainClosure}, PostStop={postStopState?.ToString() ?? "Unknown"}.");
+            notes.Add($"W3b: observed {pointsByIndex.Count}/{expectedCount} pts, physicalOutcome={physicalOutcome}, CancelStop(Ack={cancelReceipt.AckReceived}, MoreData={cancelReceipt.MoreDataReceived}, Success={cancelReceipt.SuccessReceived}, Final={cancelReceipt.FinalResponseType?.ToString() ?? "None"}), Drain={drainClosure}, PostStop={postStopState?.ToString() ?? "Unknown"}.");
 
             return (new W3bNaturalCompletionRaceMetrics(
                 Executed: true,
@@ -603,7 +624,7 @@ public static class W3ActiveAbortScenario
         {
             if (loggedIn && client.IsConnected)
             {
-                await TryLogoutAsync(client, options, CancellationToken.None).ConfigureAwait(false);
+                await PhoenixProbeSessionHelpers.TryLogoutAsync(client, options, CancellationToken.None).ConfigureAwait(false);
             }
         }
     }
@@ -737,8 +758,8 @@ public static class W3ActiveAbortScenario
                 // Clean up cleanly without pretending late-stop isolation was triggered
                 var dummyPoints = new Dictionary<uint, WavelengthPoint>();
                 await DrainPassiveStreamAsync(staleClient, options, nextIndex, dummyPoints, timeProvider, cancellationToken).ConfigureAwait(false);
-                await PollSystemIdleAsync(staleClient, timeProvider, cancellationToken).ConfigureAwait(false);
-                var cleanLogout = await TryLogoutAsync(staleClient, options, cancellationToken).ConfigureAwait(false);
+                await PhoenixProbeSessionHelpers.PollSystemIdleAsync(staleClient, timeProvider, cancellationToken).ConfigureAwait(false);
+                var cleanLogout = await PhoenixProbeSessionHelpers.TryLogoutAsync(staleClient, options, cancellationToken).ConfigureAwait(false);
                 loggedIn = false;
                 await staleClient.DisconnectGracefullyAsync("w3c-no-timeout").ConfigureAwait(false);
 
@@ -763,7 +784,7 @@ public static class W3ActiveAbortScenario
             // Reconnect on a fresh TCP session and verify GetSysState == Idle
             await using var reconnectClient = new PhoenixProbeClient(tracer, "conn-w3c-2", "W3c", options.CommandTimeout);
             await reconnectClient.ConnectAsync(options.Host, options.Port, options.CommandTimeout, cancellationToken).ConfigureAwait(false);
-            var reconnectedState = await PollSystemIdleAsync(reconnectClient, timeProvider, cancellationToken).ConfigureAwait(false);
+            var reconnectedState = await PhoenixProbeSessionHelpers.PollSystemIdleAsync(reconnectClient, timeProvider, cancellationToken).ConfigureAwait(false);
             await reconnectClient.DisconnectGracefullyAsync("w3c-reconciled").ConfigureAwait(false);
 
             var passed = reconnectedState == PhoenixSystemState.Idle;
@@ -789,7 +810,7 @@ public static class W3ActiveAbortScenario
         {
             if (loggedIn && staleClient.IsConnected)
             {
-                await TryLogoutAsync(staleClient, options, CancellationToken.None).ConfigureAwait(false);
+                await PhoenixProbeSessionHelpers.TryLogoutAsync(staleClient, options, CancellationToken.None).ConfigureAwait(false);
             }
         }
     }
@@ -892,114 +913,5 @@ public static class W3ActiveAbortScenario
         }
 
         return (W3DrainClosureKind.TimedOut, reads, nextIndex);
-    }
-
-    private static async Task<PhoenixSystemState?> PollSystemIdleAsync(
-        PhoenixProbeClient client,
-        TimeProvider timeProvider,
-        CancellationToken cancellationToken)
-    {
-        var deadline = timeProvider.GetUtcNow() + PostStopIdlePollBudget;
-        PhoenixSystemState? lastState = null;
-
-        while (true)
-        {
-            if (!client.IsConnected)
-            {
-                return lastState;
-            }
-
-            var stateEx = await client.SendCommandAsync(
-                PhoenixCommandIds.GetSysState,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-            if (stateEx.Succeeded && stateEx.Response!.ResponseType == PhoenixResponseType.Success && stateEx.Response.Data.Length >= 5)
-            {
-                lastState = (PhoenixSystemState)stateEx.Response.Data[0];
-                if (lastState == PhoenixSystemState.Idle)
-                {
-                    return lastState;
-                }
-            }
-
-            if (timeProvider.GetUtcNow() >= deadline)
-            {
-                return lastState;
-            }
-
-            await Task.Delay(TimeSpan.FromMilliseconds(25), timeProvider, cancellationToken).ConfigureAwait(false);
-        }
-    }
-
-    private static async Task<bool> TryLogoutAsync(
-        PhoenixProbeClient client,
-        S0ProbeOptions options,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            var logoutPayload = PhoenixPayloadCodec.EncodeLoginRequest(PhoenixLoginType.Logout, options.AuthKey, options.UserName);
-            var logoutEx = await client.SendCommandAsync(
-                PhoenixCommandIds.UserLogin,
-                logoutPayload,
-                timeout: TimeSpan.FromSeconds(2),
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-            return logoutEx.Succeeded && logoutEx.Response!.ResponseType == PhoenixResponseType.Success;
-        }
-        catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or TimeoutException or OperationCanceledException or ObjectDisposedException)
-        {
-            return false;
-        }
-    }
-
-    private static int ComputeExpectedCount(float startNm, float endNm, float intervalNm)
-    {
-        var startCenti = (int)MathF.Round(startNm * PhoenixPayloadCodec.WavelengthScaleFactor);
-        var endCenti = (int)MathF.Round(endNm * PhoenixPayloadCodec.WavelengthScaleFactor);
-        var intervalCenti = (short)MathF.Round(intervalNm * PhoenixPayloadCodec.WavelengthScaleFactor);
-        return (Math.Abs(startCenti - endCenti) / intervalCenti) + 1;
-    }
-
-    private static bool IsFullSpectrumComplete(
-        float startNm,
-        float intervalNm,
-        int expectedCount,
-        Dictionary<uint, WavelengthPoint> pointsByIndex)
-    {
-        if (pointsByIndex.Count != expectedCount || expectedCount <= 0)
-        {
-            return false;
-        }
-
-        var startCenti = (int)MathF.Round(startNm * PhoenixPayloadCodec.WavelengthScaleFactor);
-        var intervalCenti = (short)MathF.Round(intervalNm * PhoenixPayloadCodec.WavelengthScaleFactor);
-        float? previousWl = null;
-
-        for (uint i = 0; i < (uint)expectedCount; i++)
-        {
-            if (!pointsByIndex.TryGetValue(i, out var pt))
-            {
-                return false;
-            }
-
-            if (!float.IsFinite(pt.WavelengthNm))
-            {
-                return false;
-            }
-
-            var expectedWl = (startCenti - ((long)i * intervalCenti)) / (double)PhoenixPayloadCodec.WavelengthScaleFactor;
-            if (Math.Abs(pt.WavelengthNm - expectedWl) > WavelengthResidualToleranceNm)
-            {
-                return false;
-            }
-
-            if (previousWl.HasValue && !(pt.WavelengthNm < previousWl.Value))
-            {
-                return false;
-            }
-
-            previousWl = pt.WavelengthNm;
-        }
-
-        return true;
     }
 }

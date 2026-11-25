@@ -88,9 +88,9 @@ public sealed class W5IdempotencyAndErrorsTests : IDisposable
         Assert.Equal(PhoenixResponseType.InvalidParameter, m.RewindReadResponse);
         Assert.Equal(0u, m.RewindRequestedIndex);
         Assert.True(m.RewindCursorBefore > 0u);
-        // (d) Skip-ahead beyond acquired indices
-        Assert.True(m.SkipAheadRequestedIndex >= 21u);
-        Assert.True(m.SkipAheadResponse is PhoenixResponseType.Success or PhoenixResponseType.MoreData);
+        // (d) Skip-ahead beyond currently buffered indices mid-scan
+        Assert.True(m.SkipAheadRequestedIndex > 10u);
+        Assert.True(m.SkipAheadResponse is PhoenixResponseType.MoreData or PhoenixResponseType.Success);
         Assert.Equal(0, m.SkipAheadReturnedPointCount);
         // Cleanup
         Assert.Equal(PhoenixSystemState.Idle, m.PostScanState);
@@ -168,6 +168,69 @@ public sealed class W5IdempotencyAndErrorsTests : IDisposable
         Assert.Equal(PhoenixResponseType.InvalidParameter, w5.W5Metrics.RewindReadResponse);
         Assert.True(w5.W5Metrics.IdempotentDuplicatePointsDeduplicated > 0);
         Assert.False(w5.W5Metrics.IntegrityConflictDetected);
+        Assert.Null(instrument.State.GetActiveController());
+    }
+
+    [Fact]
+    public async Task W5_SkipAheadProbe_ExecutesMidScanBeyondBufferedIndicesWithoutCorruptingCoverage()
+    {
+        await using var instrument = new PhoenixVirtualInstrument(new PhoenixInstrumentOptions
+        {
+            Port = 0,
+            InitialPowerOnCalibrated = true,
+            IgnoreScanSpeed = true,
+            MoreDataCompletionDelay = TimeSpan.Zero,
+        });
+        instrument.Start();
+
+        // Pause Scan 1 at point 5 so we can deterministically arm a fresh barrier for Scan 2 (the dedicated skip-ahead scan).
+        var scan1Barrier = instrument.Faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
+
+        var options = new S0ProbeOptions
+        {
+            Host = "127.0.0.1",
+            Port = instrument.Endpoint!.Port,
+            TargetType = ProbeTargetType.Simulator,
+            OperatorName = "w5-skipahead-midscan-tester",
+            StartWavelengthNm = 520f,
+            EndWavelengthNm = 500f,
+            IntervalNm = 1f,
+            CommandTimeout = TimeSpan.FromSeconds(5),
+            ScanTimeout = TimeSpan.FromSeconds(30),
+            Windows = ["W5"],
+            OutputDirectory = _tempDir,
+        };
+
+        var runner = new S0ProbeRunner();
+        var runTask = runner.RunAsync(options);
+
+        using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await scan1Barrier.WaitUntilReachedAsync(waitCts.Token);
+
+        // Replace barrier for Scan 2 before releasing Scan 1 so Scan 2 pauses with exactly 5 buffered points [0..4].
+        var scan2Barrier = instrument.Faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
+        scan1Barrier.Release();
+
+        await scan2Barrier.WaitUntilReachedAsync(waitCts.Token);
+
+        // W5 reads [0..4] (5 pts), probes ScanPassiveRead(15) mid-scan (returns MoreData, 0 pts),
+        // then cancels Scan 2 cleanly (cancelling the barrier wait without deadlock).
+        var result = await runTask;
+
+        Assert.Equal(ProbeOverallOutcome.Passed, result.OverallOutcome);
+        var w5 = Assert.Single(result.Summary.Windows);
+        Assert.Equal(ProbeWindowVerdict.Passed, w5.Verdict);
+        Assert.NotNull(w5.W5Metrics);
+
+        var m = w5.W5Metrics;
+        Assert.Equal(21, m.ExpectedPointCount);
+        Assert.Equal(21, m.ObservedPointCount);
+        Assert.True(m.IsContiguousFromZero);
+        Assert.Equal(15u, m.SkipAheadRequestedIndex);
+        Assert.Equal(PhoenixResponseType.MoreData, m.SkipAheadResponse);
+        Assert.Equal(0, m.SkipAheadReturnedPointCount);
+        Assert.Equal(PhoenixSystemState.Idle, m.PostScanState);
+        Assert.True(m.LogoutSucceeded);
         Assert.Null(instrument.State.GetActiveController());
     }
 

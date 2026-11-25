@@ -1325,13 +1325,13 @@ internal sealed class PhoenixCommandDispatcher
         var snapshot = _passiveStore.Read(sessionKey, expectedKind, startIndex, PassiveScanSessionStore.MaxPointsPerRead);
         var responseType = snapshot.ToResponseType();
 
-        var mutation = snapshot.IsInvalidParameter
-            ? null
-            : _faults.ConsumePassiveReadValueMutation(snapshot.StartIndex, snapshot.Points.Count);
-
         byte[] payload;
         if (expectedKind == PassiveScanKind.Wavelength)
         {
+            var mutation = snapshot.IsInvalidParameter
+                ? null
+                : _faults.ConsumePassiveReadValueMutation(snapshot.StartIndex, snapshot.Points.Count);
+
             var points = snapshot.IsInvalidParameter
                 ? new List<WavelengthPoint>()
                 : snapshot.Points.Select(p => new WavelengthPoint(p.WavelengthNm ?? 0f, p.SampleAdc, p.ReferenceAdc)).ToList();
@@ -1352,14 +1352,6 @@ internal sealed class PhoenixCommandDispatcher
             var points = snapshot.IsInvalidParameter
                 ? new List<TimePoint>()
                 : snapshot.Points.Select(p => new TimePoint(p.SampleAdc, p.ReferenceAdc)).ToList();
-
-            if (mutation is not null && mutation.PointOffsetInBatch < points.Count)
-            {
-                var target = points[mutation.PointOffsetInBatch];
-                points[mutation.PointOffsetInBatch] = new TimePoint(
-                    unchecked(target.SampleAdc + mutation.SampleAdcDelta),
-                    unchecked(target.ReferenceAdc + mutation.ReferenceAdcDelta));
-            }
 
             payload = PhoenixPayloadCodec.EncodeTimeScanPassiveReadResponse(snapshot.StartIndex, points);
         }

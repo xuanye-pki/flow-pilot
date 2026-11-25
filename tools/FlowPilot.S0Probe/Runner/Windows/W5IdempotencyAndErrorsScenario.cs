@@ -6,7 +6,6 @@ namespace FlowPilot.S0Probe.Runner.Windows;
 internal static class W5IdempotencyAndErrorsScenario
 {
     private const uint SkipAheadOffsetPoints = 10;
-    private static readonly TimeSpan PostScanIdlePollBudget = TimeSpan.FromSeconds(3);
 
     public static async Task<ProbeWindowResult> ExecuteAsync(
         PhoenixProbeClient client,
@@ -21,10 +20,8 @@ internal static class W5IdempotencyAndErrorsScenario
         var logoutSucceeded = false;
         var scanStarted = false;
 
-        var startCenti = (int)MathF.Round(options.StartWavelengthNm * PhoenixPayloadCodec.WavelengthScaleFactor);
-        var endCenti = (int)MathF.Round(options.EndWavelengthNm * PhoenixPayloadCodec.WavelengthScaleFactor);
-        var intervalCenti = (short)MathF.Round(options.IntervalNm * PhoenixPayloadCodec.WavelengthScaleFactor);
-        var expectedCount = (Math.Abs(startCenti - endCenti) / intervalCenti) + 1;
+        var grid = WavelengthGridSpec.FromRange(options.StartWavelengthNm, options.EndWavelengthNm, options.IntervalNm);
+        var expectedCount = grid.ExpectedCount;
 
         var pointsByIndex = new Dictionary<uint, WavelengthPoint>(expectedCount);
         var chunkCount = 0;
@@ -278,12 +275,12 @@ internal static class W5IdempotencyAndErrorsScenario
             {
                 if (scanStarted && client.IsConnected)
                 {
-                    await TryCancelActiveScanAsync(client).ConfigureAwait(false);
+                    await PhoenixProbeSessionHelpers.TryCancelPassiveScanAsync(client).ConfigureAwait(false);
                     scanStarted = false;
                 }
 
-                postScanState = await PollPostScanStateAsync(client, timeProvider, cancellationToken).ConfigureAwait(false);
-                logoutSucceeded = await TryLogoutAsync(client, options, cancellationToken).ConfigureAwait(false);
+                postScanState = await PhoenixProbeSessionHelpers.PollSystemIdleAsync(client, timeProvider, cancellationToken).ConfigureAwait(false);
+                logoutSucceeded = await PhoenixProbeSessionHelpers.TryLogoutAsync(client, options, cancellationToken).ConfigureAwait(false);
                 loggedIn = false;
 
                 var conflictReason =
@@ -357,12 +354,12 @@ internal static class W5IdempotencyAndErrorsScenario
                 {
                     if (scanStarted && client.IsConnected)
                     {
-                        await TryCancelActiveScanAsync(client).ConfigureAwait(false);
+                        await PhoenixProbeSessionHelpers.TryCancelPassiveScanAsync(client).ConfigureAwait(false);
                         scanStarted = false;
                     }
 
-                    postScanState = await PollPostScanStateAsync(client, timeProvider, cancellationToken).ConfigureAwait(false);
-                    logoutSucceeded = await TryLogoutAsync(client, options, cancellationToken).ConfigureAwait(false);
+                    postScanState = await PhoenixProbeSessionHelpers.PollSystemIdleAsync(client, timeProvider, cancellationToken).ConfigureAwait(false);
+                    logoutSucceeded = await PhoenixProbeSessionHelpers.TryLogoutAsync(client, options, cancellationToken).ConfigureAwait(false);
                     loggedIn = false;
 
                     var conflictReason =
@@ -467,12 +464,12 @@ internal static class W5IdempotencyAndErrorsScenario
             {
                 if (scanStarted && client.IsConnected)
                 {
-                    await TryCancelActiveScanAsync(client).ConfigureAwait(false);
+                    await PhoenixProbeSessionHelpers.TryCancelPassiveScanAsync(client).ConfigureAwait(false);
                     scanStarted = false;
                 }
 
-                postScanState = await PollPostScanStateAsync(client, timeProvider, cancellationToken).ConfigureAwait(false);
-                logoutSucceeded = await TryLogoutAsync(client, options, cancellationToken).ConfigureAwait(false);
+                postScanState = await PhoenixProbeSessionHelpers.PollSystemIdleAsync(client, timeProvider, cancellationToken).ConfigureAwait(false);
+                logoutSucceeded = await PhoenixProbeSessionHelpers.TryLogoutAsync(client, options, cancellationToken).ConfigureAwait(false);
                 loggedIn = false;
 
                 var conflictReason =
@@ -488,40 +485,127 @@ internal static class W5IdempotencyAndErrorsScenario
                     conflictReason);
             }
 
-            // (d) Skip-ahead probe beyond acquired indices (safe after full coverage collected)
+            scanStarted = false;
+
+            // (d) Dedicated mid-scan skip-ahead probe beyond currently buffered indices
+            // Executed on a separate scan after Scan 1 completes so buffer eviction (p.Index < skipIndex)
+            // cannot corrupt Scan 1's contiguous coverage check.
             if (readFailure is null)
             {
-                skipAheadRequestedIndex = Math.Max(nextIndex, (uint)expectedCount) + SkipAheadOffsetPoints;
-                var skipEx = await client.SendCommandAsync(
-                    PhoenixCommandIds.ScanPassiveRead,
-                    PhoenixPayloadCodec.EncodePassiveReadRequest(skipAheadRequestedIndex.Value),
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
-
-                if (!skipEx.Succeeded || skipEx.Response is null)
+                var preSkipState = await PhoenixProbeSessionHelpers.PollSystemIdleAsync(client, timeProvider, cancellationToken).ConfigureAwait(false);
+                if (preSkipState != PhoenixSystemState.Idle)
                 {
-                    readFailure = $"Skip-ahead ScanPassiveRead({skipAheadRequestedIndex}) transport failure: {skipEx.ErrorDetail}";
+                    readFailure = $"Instrument did not reach Idle before W5 (d) mid-scan skip-ahead probe (observed: {preSkipState?.ToString() ?? "Unknown"}).";
                 }
                 else
                 {
-                    skipAheadResponse = skipEx.Response.ResponseType;
-                    if (skipAheadResponse is PhoenixResponseType.MoreData or PhoenixResponseType.Success)
+                    var skipScanStartEx = await client.SendCommandAsync(
+                        PhoenixCommandIds.ScanPassive,
+                        scanPayload,
+                        cancellationToken: cancellationToken).ConfigureAwait(false);
+                    if (!skipScanStartEx.Succeeded || skipScanStartEx.Response!.ResponseType != PhoenixResponseType.Success)
                     {
-                        var skipDecoded = PhoenixPayloadCodec.DecodePassiveScanReadResponse(skipEx.Response.Data);
-                        skipAheadReturnedCount = skipDecoded.Points.Count;
+                        readFailure = $"W5 (d) skip-ahead ScanPassive start failed: {skipScanStartEx.ErrorDetail ?? skipScanStartEx.Response?.ResponseType.ToString()}";
                     }
                     else
                     {
-                        skipAheadReturnedCount = 0;
-                    }
+                        scanStarted = true;
+                        uint skipBufferedNextIndex = 0;
+                        var skipScanCompletedBeforeProbe = false;
+                        var skipDeadline = timeProvider.GetUtcNow() + options.ScanTimeout;
 
-                    notes.Add(
-                        $"(d) Skip-ahead ScanPassiveRead({skipAheadRequestedIndex}) returned {skipAheadResponse} with {skipAheadReturnedCount} points.");
+                        while (readFailure is null)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            if (timeProvider.GetUtcNow() > skipDeadline)
+                            {
+                                readFailure = $"W5 (d) skip-ahead scan exceeded ScanTimeout ({options.ScanTimeout.TotalSeconds:F1}s) awaiting initial buffered points.";
+                                break;
+                            }
+
+                            var seedReadEx = await client.SendCommandAsync(
+                                PhoenixCommandIds.ScanPassiveRead,
+                                PhoenixPayloadCodec.EncodePassiveReadRequest(0),
+                                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                            if (!seedReadEx.Succeeded || seedReadEx.Response is null)
+                            {
+                                readFailure = $"W5 (d) initial ScanPassiveRead(0) transport failure: {seedReadEx.ErrorDetail}";
+                                break;
+                            }
+
+                            var rt = seedReadEx.Response.ResponseType;
+                            if (rt is not (PhoenixResponseType.MoreData or PhoenixResponseType.Success))
+                            {
+                                readFailure = $"W5 (d) initial ScanPassiveRead(0) returned unexpected response {rt}.";
+                                break;
+                            }
+
+                            var seedDecoded = PhoenixPayloadCodec.DecodePassiveScanReadResponse(seedReadEx.Response.Data);
+                            if (seedDecoded.Points.Count > 0)
+                            {
+                                skipBufferedNextIndex = seedDecoded.StartIndex + (uint)seedDecoded.Points.Count;
+                                skipScanCompletedBeforeProbe = rt == PhoenixResponseType.Success;
+                                break;
+                            }
+
+                            if (rt == PhoenixResponseType.Success)
+                            {
+                                skipScanCompletedBeforeProbe = true;
+                                break;
+                            }
+
+                            await Task.Delay(options.PollInterval, timeProvider, cancellationToken).ConfigureAwait(false);
+                        }
+
+                        if (readFailure is null)
+                        {
+                            skipAheadRequestedIndex = skipScanCompletedBeforeProbe
+                                ? Math.Max(skipBufferedNextIndex, (uint)expectedCount) + SkipAheadOffsetPoints
+                                : skipBufferedNextIndex + SkipAheadOffsetPoints;
+
+                            var skipEx = await client.SendCommandAsync(
+                                PhoenixCommandIds.ScanPassiveRead,
+                                PhoenixPayloadCodec.EncodePassiveReadRequest(skipAheadRequestedIndex.Value),
+                                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                            if (!skipEx.Succeeded || skipEx.Response is null)
+                            {
+                                readFailure = $"Skip-ahead ScanPassiveRead({skipAheadRequestedIndex}) transport failure: {skipEx.ErrorDetail}";
+                            }
+                            else
+                            {
+                                skipAheadResponse = skipEx.Response.ResponseType;
+                                if (skipAheadResponse is PhoenixResponseType.MoreData or PhoenixResponseType.Success)
+                                {
+                                    var skipDecoded = PhoenixPayloadCodec.DecodePassiveScanReadResponse(skipEx.Response.Data);
+                                    skipAheadReturnedCount = skipDecoded.Points.Count;
+                                }
+                                else
+                                {
+                                    skipAheadReturnedCount = 0;
+                                }
+
+                                var phaseDesc = skipScanCompletedBeforeProbe
+                                    ? "post-completion (scan finished before probe)"
+                                    : $"mid-scan (buffered={skipBufferedNextIndex}/{expectedCount})";
+                                notes.Add(
+                                    $"(d) Skip-ahead ScanPassiveRead({skipAheadRequestedIndex}) {phaseDesc} returned {skipAheadResponse} with {skipAheadReturnedCount} points.");
+                            }
+                        }
+
+                        if (!skipScanCompletedBeforeProbe && client.IsConnected)
+                        {
+                            await PhoenixProbeSessionHelpers.TryCancelPassiveScanAsync(client).ConfigureAwait(false);
+                        }
+
+                        scanStarted = false;
+                    }
                 }
             }
 
-            scanStarted = false;
-            postScanState = await PollPostScanStateAsync(client, timeProvider, cancellationToken).ConfigureAwait(false);
-            logoutSucceeded = await TryLogoutAsync(client, options, cancellationToken).ConfigureAwait(false);
+            postScanState = await PhoenixProbeSessionHelpers.PollSystemIdleAsync(client, timeProvider, cancellationToken).ConfigureAwait(false);
+            logoutSucceeded = await PhoenixProbeSessionHelpers.TryLogoutAsync(client, options, cancellationToken).ConfigureAwait(false);
             loggedIn = false;
 
             var metrics = BuildMetrics();
@@ -584,7 +668,7 @@ internal static class W5IdempotencyAndErrorsScenario
         {
             if (scanStarted && client.IsConnected)
             {
-                await TryCancelActiveScanAsync(client).ConfigureAwait(false);
+                await PhoenixProbeSessionHelpers.TryCancelPassiveScanAsync(client).ConfigureAwait(false);
                 scanStarted = false;
             }
 
@@ -601,12 +685,12 @@ internal static class W5IdempotencyAndErrorsScenario
         {
             if (scanStarted && client.IsConnected)
             {
-                await TryCancelActiveScanAsync(client).ConfigureAwait(false);
+                await PhoenixProbeSessionHelpers.TryCancelPassiveScanAsync(client).ConfigureAwait(false);
             }
 
             if (loggedIn && client.IsConnected)
             {
-                await TryLogoutAsync(client, options, CancellationToken.None).ConfigureAwait(false);
+                await PhoenixProbeSessionHelpers.TryLogoutAsync(client, options, CancellationToken.None).ConfigureAwait(false);
             }
         }
 
@@ -649,14 +733,7 @@ internal static class W5IdempotencyAndErrorsScenario
         W5IdempotencyAndErrorsMetrics BuildMetrics()
         {
             var observedCount = pointsByIndex.Count;
-            var isContiguous = observedCount == expectedCount;
-            for (uint i = 0; isContiguous && i < (uint)expectedCount; i++)
-            {
-                if (!pointsByIndex.ContainsKey(i))
-                {
-                    isContiguous = false;
-                }
-            }
+            var isContiguous = WavelengthGridValidator.IsContiguousFromZero(expectedCount, pointsByIndex);
 
             return new W5IdempotencyAndErrorsMetrics(
                 StartWavelengthNm: options.StartWavelengthNm,
@@ -723,75 +800,4 @@ internal static class W5IdempotencyAndErrorsScenario
             Notes: notes,
             FailureReason: failureReason,
             W5Metrics: metrics);
-
-    private static async Task<PhoenixSystemState?> PollPostScanStateAsync(
-        PhoenixProbeClient client,
-        TimeProvider timeProvider,
-        CancellationToken cancellationToken)
-    {
-        var deadline = timeProvider.GetUtcNow() + PostScanIdlePollBudget;
-        PhoenixSystemState? lastState = null;
-
-        while (true)
-        {
-            var stateEx = await client.SendCommandAsync(
-                PhoenixCommandIds.GetSysState,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-            if (stateEx.Succeeded && stateEx.Response!.ResponseType == PhoenixResponseType.Success && stateEx.Response.Data.Length >= 5)
-            {
-                lastState = (PhoenixSystemState)stateEx.Response.Data[0];
-                if (lastState == PhoenixSystemState.Idle)
-                {
-                    return lastState;
-                }
-            }
-
-            if (timeProvider.GetUtcNow() >= deadline)
-            {
-                return lastState;
-            }
-
-            await Task.Delay(TimeSpan.FromMilliseconds(25), timeProvider, cancellationToken).ConfigureAwait(false);
-        }
-    }
-
-    private static async Task TryCancelActiveScanAsync(PhoenixProbeClient client)
-    {
-        try
-        {
-            byte[] cancelPayload = [PhoenixCommandIds.ScanPassive.Command, PhoenixCommandIds.ScanPassive.SubCommand];
-            await client.SendCommandAsync(
-                PhoenixCommandIds.CancelStop,
-                cancelPayload,
-                timeout: TimeSpan.FromMilliseconds(1500),
-                cancellationToken: CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or TimeoutException or OperationCanceledException or ObjectDisposedException)
-        {
-        }
-    }
-
-    private static async Task<bool> TryLogoutAsync(
-        PhoenixProbeClient client,
-        S0ProbeOptions options,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            var logoutPayload = PhoenixPayloadCodec.EncodeLoginRequest(
-                PhoenixLoginType.Logout,
-                options.AuthKey,
-                options.UserName);
-            var logoutEx = await client.SendCommandAsync(
-                PhoenixCommandIds.UserLogin,
-                logoutPayload,
-                timeout: TimeSpan.FromSeconds(2),
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-            return logoutEx.Succeeded && logoutEx.Response!.ResponseType == PhoenixResponseType.Success;
-        }
-        catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or TimeoutException or OperationCanceledException or ObjectDisposedException)
-        {
-            return false;
-        }
-    }
 }

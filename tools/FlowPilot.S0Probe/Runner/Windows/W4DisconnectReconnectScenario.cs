@@ -1,6 +1,3 @@
-using System.Buffers.Binary;
-using System.Globalization;
-using System.Text;
 using FlowPilot.Integrations.PhoenixProtocol;
 using FlowPilot.S0Probe.Tracing;
 using FlowPilot.S0Probe.Transport;
@@ -9,9 +6,6 @@ namespace FlowPilot.S0Probe.Runner.Windows;
 
 internal sealed class W4DisconnectReconnectScenario
 {
-    private const double WavelengthResidualToleranceNm = 1e-3;
-    private static readonly TimeSpan PostCleanupIdlePollBudget = TimeSpan.FromSeconds(3);
-
     private readonly TimeProvider _timeProvider;
 
     public W4DisconnectReconnectScenario(TimeProvider timeProvider)
@@ -151,7 +145,7 @@ internal sealed class W4DisconnectReconnectScenario
                 FailureReason: $"Post-reconnect UserLogin failed after {loginObs.AttemptCount} attempt(s): {loginObs.LastError}");
         }
 
-        var postState = await QuerySystemStateAsync(conn2, cancellationToken).ConfigureAwait(false);
+        var postState = await PhoenixProbeSessionHelpers.QuerySystemStateAsync(conn2, cancellationToken).ConfigureAwait(false);
 
         PhoenixResponseType? readResponseType = null;
         var readPointCount = 0;
@@ -171,11 +165,11 @@ internal sealed class W4DisconnectReconnectScenario
         // If the scan is still active on the instrument, cancel it cleanly before W4b.
         if (postState != PhoenixSystemState.Idle || readResponseType == PhoenixResponseType.MoreData)
         {
-            await TryCancelPassiveScanAsync(conn2).ConfigureAwait(false);
-            await PollUntilIdleAsync(conn2, cancellationToken).ConfigureAwait(false);
+            await PhoenixProbeSessionHelpers.TryCancelPassiveScanAsync(conn2).ConfigureAwait(false);
+            await PhoenixProbeSessionHelpers.PollSystemIdleAsync(conn2, _timeProvider, cancellationToken).ConfigureAwait(false);
         }
 
-        var logoutSucceeded = await TryLogoutAsync(conn2, options, cancellationToken).ConfigureAwait(false);
+        var logoutSucceeded = await PhoenixProbeSessionHelpers.TryLogoutAsync(conn2, options, cancellationToken).ConfigureAwait(false);
         await conn2.DisconnectGracefullyAsync("w4a-complete").ConfigureAwait(false);
 
         notes.Add(
@@ -214,10 +208,8 @@ internal sealed class W4DisconnectReconnectScenario
         const string preLabel = "w4b-conn-1";
         const string postLabel = "w4b-conn-2";
 
-        var startCenti = (int)MathF.Round(options.StartWavelengthNm * PhoenixPayloadCodec.WavelengthScaleFactor);
-        var endCenti = (int)MathF.Round(options.EndWavelengthNm * PhoenixPayloadCodec.WavelengthScaleFactor);
-        var intervalCenti = (short)MathF.Round(options.IntervalNm * PhoenixPayloadCodec.WavelengthScaleFactor);
-        var expectedCount = (Math.Abs(startCenti - endCenti) / intervalCenti) + 1;
+        var grid = WavelengthGridSpec.FromRange(options.StartWavelengthNm, options.EndWavelengthNm, options.IntervalNm);
+        var expectedCount = grid.ExpectedCount;
 
         var preservedPoints = new Dictionary<uint, WavelengthPoint>(expectedCount);
         uint lastConfirmedNextIndex = 0;
@@ -287,12 +279,10 @@ internal sealed class W4DisconnectReconnectScenario
                 var decoded = PhoenixPayloadCodec.DecodePassiveScanReadResponse(readEx.Response.Data);
                 if (decoded.Points.Count > 0)
                 {
-                    if (!TryValidateBatchAgainstFrozenGrid(
+                    if (!WavelengthGridValidator.TryValidateBatch(
                         decoded,
                         lastConfirmedNextIndex,
-                        startCenti,
-                        intervalCenti,
-                        expectedCount,
+                        grid,
                         preservedPoints,
                         out var gridError))
                     {
@@ -363,10 +353,10 @@ internal sealed class W4DisconnectReconnectScenario
                 FailureReason: null);
         }
 
-        var postState = await QuerySystemStateAsync(conn2, cancellationToken).ConfigureAwait(false);
+        var postState = await PhoenixProbeSessionHelpers.QuerySystemStateAsync(conn2, cancellationToken).ConfigureAwait(false);
         if (postState is null)
         {
-            var logoutAfterErr = await TryLogoutAsync(conn2, options, cancellationToken).ConfigureAwait(false);
+            var logoutAfterErr = await PhoenixProbeSessionHelpers.TryLogoutAsync(conn2, options, cancellationToken).ConfigureAwait(false);
             await conn2.DisconnectGracefullyAsync("w4b-state-error").ConfigureAwait(false);
             return new W4bMidReadDisconnectMetrics(
                 preLabel, postLabel, expectedCount, preDisconnectCount, lastConfirmedNextIndex,
@@ -383,7 +373,7 @@ internal sealed class W4DisconnectReconnectScenario
 
         if (!firstReadEx.Succeeded || firstReadEx.Response is null)
         {
-            var logoutAfterErr = await TryLogoutAsync(conn2, options, cancellationToken).ConfigureAwait(false);
+            var logoutAfterErr = await PhoenixProbeSessionHelpers.TryLogoutAsync(conn2, options, cancellationToken).ConfigureAwait(false);
             await conn2.DisconnectGracefullyAsync("w4b-read-error").ConfigureAwait(false);
             return new W4bMidReadDisconnectMetrics(
                 preLabel, postLabel, expectedCount, preDisconnectCount, lastConfirmedNextIndex,
@@ -439,12 +429,10 @@ internal sealed class W4DisconnectReconnectScenario
                     var decoded = PhoenixPayloadCodec.DecodePassiveScanReadResponse(currentRead.Data);
                     if (decoded.Points.Count > 0)
                     {
-                        if (!TryValidateBatchAgainstFrozenGrid(
+                        if (!WavelengthGridValidator.TryValidateBatch(
                             decoded,
                             nextIndex,
-                            startCenti,
-                            intervalCenti,
-                            expectedCount,
+                            grid,
                             preservedPoints,
                             out var gridError))
                         {
@@ -522,14 +510,14 @@ internal sealed class W4DisconnectReconnectScenario
         }
 
         // Ensure instrument is idle before logging out.
-        var finalState = await QuerySystemStateAsync(conn2, cancellationToken).ConfigureAwait(false);
+        var finalState = await PhoenixProbeSessionHelpers.QuerySystemStateAsync(conn2, cancellationToken).ConfigureAwait(false);
         if (finalState is not null && finalState != PhoenixSystemState.Idle)
         {
-            await TryCancelPassiveScanAsync(conn2).ConfigureAwait(false);
-            await PollUntilIdleAsync(conn2, cancellationToken).ConfigureAwait(false);
+            await PhoenixProbeSessionHelpers.TryCancelPassiveScanAsync(conn2).ConfigureAwait(false);
+            await PhoenixProbeSessionHelpers.PollSystemIdleAsync(conn2, _timeProvider, cancellationToken).ConfigureAwait(false);
         }
 
-        var logoutSucceeded = await TryLogoutAsync(conn2, options, cancellationToken).ConfigureAwait(false);
+        var logoutSucceeded = await PhoenixProbeSessionHelpers.TryLogoutAsync(conn2, options, cancellationToken).ConfigureAwait(false);
         await conn2.DisconnectGracefullyAsync("w4b-complete").ConfigureAwait(false);
 
         return new W4bMidReadDisconnectMetrics(
@@ -557,7 +545,7 @@ internal sealed class W4DisconnectReconnectScenario
         S0ProbeOptions options,
         CancellationToken cancellationToken)
     {
-        var (sourceBefore, userBefore) = await QueryUserInfoAsync(client, cancellationToken).ConfigureAwait(false);
+        var (sourceBefore, userBefore) = await PhoenixProbeSessionHelpers.QueryUserInfoAsync(client, cancellationToken).ConfigureAwait(false);
 
         var attempts = 0;
         var loginFailedCount = 0;
@@ -599,7 +587,7 @@ internal sealed class W4DisconnectReconnectScenario
         }
 
         var (sourceAfter, userAfter) = loginSucceeded
-            ? await QueryUserInfoAsync(client, cancellationToken).ConfigureAwait(false)
+            ? await PhoenixProbeSessionHelpers.QueryUserInfoAsync(client, cancellationToken).ConfigureAwait(false)
             : (null, string.Empty);
 
         return new W4ReconnectLoginObservation(
@@ -647,148 +635,6 @@ internal sealed class W4DisconnectReconnectScenario
 
         reason = null;
         return true;
-    }
-
-    private static bool TryValidateBatchAgainstFrozenGrid(
-        PassiveScanReadPayload decoded,
-        uint expectedStartIndex,
-        int startCenti,
-        short intervalCenti,
-        int expectedCount,
-        Dictionary<uint, WavelengthPoint> preservedPoints,
-        out string? error)
-    {
-        if (decoded.StartIndex != expectedStartIndex)
-        {
-            error = $"ScanPassiveRead StartIndex mismatch: observed {decoded.StartIndex}, expected {expectedStartIndex}.";
-            return false;
-        }
-
-        for (var i = 0; i < decoded.Points.Count; i++)
-        {
-            var idx = decoded.StartIndex + (uint)i;
-            if (idx >= (uint)expectedCount)
-            {
-                error = $"Resumed point index {idx} exceeds frozen expected point count {expectedCount}.";
-                return false;
-            }
-
-            var pt = decoded.Points[i];
-            if (!float.IsFinite(pt.WavelengthNm))
-            {
-                error = $"Non-finite wavelength value at index {idx}.";
-                return false;
-            }
-
-            var expectedWl = (startCenti - ((long)idx * intervalCenti)) / (double)PhoenixPayloadCodec.WavelengthScaleFactor;
-            var residual = Math.Abs(pt.WavelengthNm - expectedWl);
-            if (residual > WavelengthResidualToleranceNm)
-            {
-                error = FormattableString.Invariant(
-                    $"Wavelength grid mismatch at index {idx}: observed {pt.WavelengthNm:F4} nm, expected {expectedWl:F4} nm (residual {residual:E3} nm > tolerance {WavelengthResidualToleranceNm:E3} nm).");
-                return false;
-            }
-
-            if (idx > 0 && i == 0 && preservedPoints.TryGetValue(idx - 1, out var prevPreserved) && !(pt.WavelengthNm < prevPreserved.WavelengthNm))
-            {
-                error = FormattableString.Invariant(
-                    $"Resumed wavelength at index {idx} ({pt.WavelengthNm:F4} nm) is not strictly descending from previous confirmed point ({prevPreserved.WavelengthNm:F4} nm).");
-                return false;
-            }
-
-            if (i > 0 && !(pt.WavelengthNm < decoded.Points[i - 1].WavelengthNm))
-            {
-                error = FormattableString.Invariant(
-                    $"Resumed wavelength at index {idx} ({pt.WavelengthNm:F4} nm) is not strictly descending from index {idx - 1} ({decoded.Points[i - 1].WavelengthNm:F4} nm).");
-                return false;
-            }
-        }
-
-        error = null;
-        return true;
-    }
-
-    private static async Task<(PhoenixLoginSource? Source, string ActiveUser)> QueryUserInfoAsync(
-        PhoenixProbeClient client,
-        CancellationToken cancellationToken)
-    {
-        var ex = await client.SendCommandAsync(PhoenixCommandIds.GetUserInfo, cancellationToken: cancellationToken).ConfigureAwait(false);
-        if (!ex.Succeeded || ex.Response!.ResponseType != PhoenixResponseType.Success || ex.Response.Data.Length < 1)
-        {
-            return (null, string.Empty);
-        }
-
-        var source = (PhoenixLoginSource)ex.Response.Data[0];
-        var user = ex.Response.Data.Length > 1
-            ? Encoding.UTF8.GetString(ex.Response.Data.AsSpan(1)).TrimEnd('\0')
-            : string.Empty;
-        return (source, user);
-    }
-
-    private static async Task<PhoenixSystemState?> QuerySystemStateAsync(
-        PhoenixProbeClient client,
-        CancellationToken cancellationToken)
-    {
-        var ex = await client.SendCommandAsync(PhoenixCommandIds.GetSysState, cancellationToken: cancellationToken).ConfigureAwait(false);
-        if (!ex.Succeeded || ex.Response!.ResponseType != PhoenixResponseType.Success || ex.Response.Data.Length < 5)
-        {
-            return null;
-        }
-
-        _ = BinaryPrimitives.ReadUInt32LittleEndian(ex.Response.Data.AsSpan(1, 4));
-        return (PhoenixSystemState)ex.Response.Data[0];
-    }
-
-    private async Task PollUntilIdleAsync(PhoenixProbeClient client, CancellationToken cancellationToken)
-    {
-        var deadline = _timeProvider.GetUtcNow() + PostCleanupIdlePollBudget;
-        while (true)
-        {
-            var state = await QuerySystemStateAsync(client, cancellationToken).ConfigureAwait(false);
-            if (state == PhoenixSystemState.Idle || _timeProvider.GetUtcNow() >= deadline)
-            {
-                return;
-            }
-
-            await Task.Delay(TimeSpan.FromMilliseconds(25), _timeProvider, cancellationToken).ConfigureAwait(false);
-        }
-    }
-
-    private static async Task TryCancelPassiveScanAsync(PhoenixProbeClient client)
-    {
-        try
-        {
-            byte[] cancelPayload = [PhoenixCommandIds.ScanPassive.Command, PhoenixCommandIds.ScanPassive.SubCommand];
-            await client.SendCommandAsync(
-                PhoenixCommandIds.CancelStop,
-                cancelPayload,
-                timeout: TimeSpan.FromMilliseconds(1500),
-                cancellationToken: CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or TimeoutException or OperationCanceledException or ObjectDisposedException)
-        {
-        }
-    }
-
-    private static async Task<bool> TryLogoutAsync(
-        PhoenixProbeClient client,
-        S0ProbeOptions options,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            var logoutPayload = PhoenixPayloadCodec.EncodeLoginRequest(PhoenixLoginType.Logout, options.AuthKey, options.UserName);
-            var logoutEx = await client.SendCommandAsync(
-                PhoenixCommandIds.UserLogin,
-                logoutPayload,
-                timeout: TimeSpan.FromSeconds(2),
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-            return logoutEx.Succeeded && logoutEx.Response!.ResponseType == PhoenixResponseType.Success;
-        }
-        catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or TimeoutException or OperationCanceledException or ObjectDisposedException)
-        {
-            return false;
-        }
     }
 
     private static W4aPreResponseDisconnectMetrics BuildFailedW4a(

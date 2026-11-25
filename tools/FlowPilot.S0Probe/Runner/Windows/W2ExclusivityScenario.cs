@@ -1,5 +1,4 @@
 using System.Net.Sockets;
-using System.Text;
 using FlowPilot.Integrations.PhoenixProtocol;
 using FlowPilot.S0Probe.Tracing;
 using FlowPilot.S0Probe.Transport;
@@ -8,8 +7,6 @@ namespace FlowPilot.S0Probe.Runner.Windows;
 
 internal static class W2ExclusivityScenario
 {
-    private const double WavelengthResidualToleranceNm = 1e-3;
-    private static readonly TimeSpan PostScanIdlePollBudget = TimeSpan.FromSeconds(3);
     private const string SecondaryConnectionLabel = "conn-2";
 
     public static async Task<ProbeWindowResult> ExecuteAsync(
@@ -25,10 +22,8 @@ internal static class W2ExclusivityScenario
         var loggedIn = false;
         var scanStarted = false;
 
-        var startCenti = (int)MathF.Round(options.StartWavelengthNm * PhoenixPayloadCodec.WavelengthScaleFactor);
-        var endCenti = (int)MathF.Round(options.EndWavelengthNm * PhoenixPayloadCodec.WavelengthScaleFactor);
-        var intervalCenti = (short)MathF.Round(options.IntervalNm * PhoenixPayloadCodec.WavelengthScaleFactor);
-        var expectedCount = (Math.Abs(startCenti - endCenti) / intervalCenti) + 1;
+        var grid = WavelengthGridSpec.FromRange(options.StartWavelengthNm, options.EndWavelengthNm, options.IntervalNm);
+        var expectedCount = grid.ExpectedCount;
 
         var secondaryUserName = $"{options.UserName}-conn2";
         var secondaryAuthKey = unchecked(options.AuthKey + 1);
@@ -98,7 +93,7 @@ internal static class W2ExclusivityScenario
                     cancellationToken).ConfigureAwait(false);
             }
 
-            (postIdleSource, postIdleUser) = await QueryUserInfoAsync(primaryClient, cancellationToken).ConfigureAwait(false);
+            (postIdleSource, postIdleUser) = await PhoenixProbeSessionHelpers.QueryUserInfoAsync(primaryClient, cancellationToken).ConfigureAwait(false);
             identityPreservedAfterIdle = postIdleSource == PhoenixLoginSource.PcNet
                 && string.Equals(postIdleUser, options.UserName, StringComparison.Ordinal);
 
@@ -198,7 +193,7 @@ internal static class W2ExclusivityScenario
                 if (!activeInterferenceExecuted && (pointsByIndex.Count > 0 || rt == PhoenixResponseType.Success))
                 {
                     activeInterferenceExecuted = true;
-                    var stateBefore = await QuerySystemStateAsync(primaryClient, cancellationToken).ConfigureAwait(false);
+                    var stateBefore = await PhoenixProbeSessionHelpers.QuerySystemStateAsync(primaryClient, cancellationToken).ConfigureAwait(false);
                     if (stateBefore == PhoenixSystemState.Busy)
                     {
                         activeScanObservedBusy = true;
@@ -216,13 +211,13 @@ internal static class W2ExclusivityScenario
                             cancellationToken).ConfigureAwait(false);
                     }
 
-                    var stateAfter = await QuerySystemStateAsync(primaryClient, cancellationToken).ConfigureAwait(false);
+                    var stateAfter = await PhoenixProbeSessionHelpers.QuerySystemStateAsync(primaryClient, cancellationToken).ConfigureAwait(false);
                     if (stateAfter == PhoenixSystemState.Busy)
                     {
                         activeScanObservedBusy = true;
                     }
 
-                    (postActiveSource, postActiveUser) = await QueryUserInfoAsync(primaryClient, cancellationToken).ConfigureAwait(false);
+                    (postActiveSource, postActiveUser) = await PhoenixProbeSessionHelpers.QueryUserInfoAsync(primaryClient, cancellationToken).ConfigureAwait(false);
                     identityPreservedAfterActive = postActiveSource == PhoenixLoginSource.PcNet
                         && string.Equals(postActiveUser, options.UserName, StringComparison.Ordinal);
                 }
@@ -241,14 +236,14 @@ internal static class W2ExclusivityScenario
             // If read loop exited early before active interference ran, still capture post-active identity.
             if (!activeInterferenceExecuted)
             {
-                (postActiveSource, postActiveUser) = await QueryUserInfoAsync(primaryClient, cancellationToken).ConfigureAwait(false);
+                (postActiveSource, postActiveUser) = await PhoenixProbeSessionHelpers.QueryUserInfoAsync(primaryClient, cancellationToken).ConfigureAwait(false);
                 identityPreservedAfterActive = postActiveSource == PhoenixLoginSource.PcNet
                     && string.Equals(postActiveUser, options.UserName, StringComparison.Ordinal);
             }
 
             scanStarted = false;
-            var postScanState = await PollPostScanStateAsync(primaryClient, timeProvider, cancellationToken).ConfigureAwait(false);
-            var logoutSucceeded = await TryLogoutAsync(primaryClient, options, cancellationToken).ConfigureAwait(false);
+            var postScanState = await PhoenixProbeSessionHelpers.PollSystemIdleAsync(primaryClient, timeProvider, cancellationToken).ConfigureAwait(false);
+            var logoutSucceeded = await PhoenixProbeSessionHelpers.TryLogoutAsync(primaryClient, options, cancellationToken).ConfigureAwait(false);
             loggedIn = false;
 
             if (secondaryClient is not null)
@@ -258,13 +253,13 @@ internal static class W2ExclusivityScenario
                 secondaryClient = null;
             }
 
-            var scanStats = EvaluateScanIntegrity(startCenti, intervalCenti, expectedCount, pointsByIndex, duplicateIndexDetected);
+            var scanStats = WavelengthGridValidator.Evaluate(grid, pointsByIndex, duplicateIndexDetected);
             var primaryScanIntact = readFailure is null
                 && scanStats.ObservedCount == expectedCount
                 && scanStats.IsContiguousFromZero
                 && scanStats.IsDescendingMonotonic
                 && scanStats.AllValuesFinite
-                && scanStats.MaxResidualNm <= WavelengthResidualToleranceNm;
+                && scanStats.MaxWavelengthResidualNm <= WavelengthGridValidator.ResidualToleranceNm;
 
             var conclusion = ClassifyConclusion(
                 secondaryConnected,
@@ -300,7 +295,7 @@ internal static class W2ExclusivityScenario
                 PrimaryScanContiguousFromZero: scanStats.IsContiguousFromZero,
                 PrimaryScanDescendingMonotonic: scanStats.IsDescendingMonotonic,
                 PrimaryScanAllValuesFinite: scanStats.AllValuesFinite,
-                PrimaryScanMaxWavelengthResidualNm: scanStats.MaxResidualNm,
+                PrimaryScanMaxWavelengthResidualNm: scanStats.MaxWavelengthResidualNm,
                 PrimaryScanIntact: primaryScanIntact,
                 PostScanState: postScanState,
                 LogoutSucceeded: logoutSucceeded);
@@ -322,7 +317,7 @@ internal static class W2ExclusivityScenario
 
             if (!primaryScanIntact)
             {
-                failures.Add($"Primary scan integrity check failed (observed {scanStats.ObservedCount}/{expectedCount}, contiguous={scanStats.IsContiguousFromZero}, monotonic={scanStats.IsDescendingMonotonic}, finite={scanStats.AllValuesFinite}, maxResidual={scanStats.MaxResidualNm:E3} nm).");
+                failures.Add($"Primary scan integrity check failed (observed {scanStats.ObservedCount}/{expectedCount}, contiguous={scanStats.IsContiguousFromZero}, monotonic={scanStats.IsDescendingMonotonic}, finite={scanStats.AllValuesFinite}, maxResidual={scanStats.MaxWavelengthResidualNm:E3} nm).");
             }
 
             if (postScanState != PhoenixSystemState.Idle)
@@ -349,11 +344,11 @@ internal static class W2ExclusivityScenario
         {
             if (scanStarted && primaryClient.IsConnected)
             {
-                await TryCancelActiveScanAsync(primaryClient).ConfigureAwait(false);
+                await PhoenixProbeSessionHelpers.TryCancelPassiveScanAsync(primaryClient).ConfigureAwait(false);
                 scanStarted = false;
             }
 
-            var scanStats = EvaluateScanIntegrity(startCenti, intervalCenti, expectedCount, pointsByIndex, duplicateIndexDetected);
+            var scanStats = WavelengthGridValidator.Evaluate(grid, pointsByIndex, duplicateIndexDetected);
             var partialMetrics = new W2ExclusivityMetrics(
                 Conclusion: W2ExclusivityConclusion.PartialOrAmbiguous,
                 PrimaryConnectionLabel: primaryClient.ConnectionLabel,
@@ -377,7 +372,7 @@ internal static class W2ExclusivityScenario
                 PrimaryScanContiguousFromZero: scanStats.IsContiguousFromZero,
                 PrimaryScanDescendingMonotonic: scanStats.IsDescendingMonotonic,
                 PrimaryScanAllValuesFinite: scanStats.AllValuesFinite,
-                PrimaryScanMaxWavelengthResidualNm: scanStats.MaxResidualNm,
+                PrimaryScanMaxWavelengthResidualNm: scanStats.MaxWavelengthResidualNm,
                 PrimaryScanIntact: false,
                 PostScanState: null,
                 LogoutSucceeded: false);
@@ -402,12 +397,12 @@ internal static class W2ExclusivityScenario
 
             if (scanStarted && primaryClient.IsConnected)
             {
-                await TryCancelActiveScanAsync(primaryClient).ConfigureAwait(false);
+                await PhoenixProbeSessionHelpers.TryCancelPassiveScanAsync(primaryClient).ConfigureAwait(false);
             }
 
             if (loggedIn && primaryClient.IsConnected)
             {
-                await TryLogoutAsync(primaryClient, options, CancellationToken.None).ConfigureAwait(false);
+                await PhoenixProbeSessionHelpers.TryLogoutAsync(primaryClient, options, CancellationToken.None).ConfigureAwait(false);
             }
         }
     }
@@ -536,145 +531,6 @@ internal static class W2ExclusivityScenario
         return W2ExclusivityConclusion.PartialOrAmbiguous;
     }
 
-    private static async Task<(PhoenixLoginSource? Source, string ActiveUser)> QueryUserInfoAsync(
-        PhoenixProbeClient client,
-        CancellationToken cancellationToken)
-    {
-        var ex = await client.SendCommandAsync(PhoenixCommandIds.GetUserInfo, cancellationToken: cancellationToken).ConfigureAwait(false);
-        if (!ex.Succeeded || ex.Response!.ResponseType != PhoenixResponseType.Success || ex.Response.Data.Length < 1)
-        {
-            return (null, string.Empty);
-        }
-
-        var source = (PhoenixLoginSource)ex.Response.Data[0];
-        var user = ex.Response.Data.Length > 1
-            ? Encoding.UTF8.GetString(ex.Response.Data.AsSpan(1)).TrimEnd('\0')
-            : string.Empty;
-        return (source, user);
-    }
-
-    private static async Task<PhoenixSystemState?> QuerySystemStateAsync(
-        PhoenixProbeClient client,
-        CancellationToken cancellationToken)
-    {
-        var ex = await client.SendCommandAsync(PhoenixCommandIds.GetSysState, cancellationToken: cancellationToken).ConfigureAwait(false);
-        if (!ex.Succeeded || ex.Response!.ResponseType != PhoenixResponseType.Success || ex.Response.Data.Length < 5)
-        {
-            return null;
-        }
-
-        return (PhoenixSystemState)ex.Response.Data[0];
-    }
-
-    private static async Task<PhoenixSystemState?> PollPostScanStateAsync(
-        PhoenixProbeClient client,
-        TimeProvider timeProvider,
-        CancellationToken cancellationToken)
-    {
-        var deadline = timeProvider.GetUtcNow() + PostScanIdlePollBudget;
-        PhoenixSystemState? lastState = null;
-
-        while (true)
-        {
-            var state = await QuerySystemStateAsync(client, cancellationToken).ConfigureAwait(false);
-            if (state.HasValue)
-            {
-                lastState = state.Value;
-                if (lastState == PhoenixSystemState.Idle)
-                {
-                    return lastState;
-                }
-            }
-
-            if (timeProvider.GetUtcNow() >= deadline)
-            {
-                return lastState;
-            }
-
-            await Task.Delay(TimeSpan.FromMilliseconds(25), timeProvider, cancellationToken).ConfigureAwait(false);
-        }
-    }
-
-    private static async Task TryCancelActiveScanAsync(PhoenixProbeClient client)
-    {
-        try
-        {
-            byte[] cancelPayload = [PhoenixCommandIds.ScanPassive.Command, PhoenixCommandIds.ScanPassive.SubCommand];
-            await client.SendCommandAsync(
-                PhoenixCommandIds.CancelStop,
-                cancelPayload,
-                timeout: TimeSpan.FromMilliseconds(1500),
-                cancellationToken: CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is IOException or SocketException or TimeoutException or OperationCanceledException or ObjectDisposedException)
-        {
-        }
-    }
-
-    private static async Task<bool> TryLogoutAsync(PhoenixProbeClient client, S0ProbeOptions options, CancellationToken cancellationToken)
-    {
-        try
-        {
-            var logoutPayload = PhoenixPayloadCodec.EncodeLoginRequest(PhoenixLoginType.Logout, options.AuthKey, options.UserName);
-            var logoutEx = await client.SendCommandAsync(
-                PhoenixCommandIds.UserLogin,
-                logoutPayload,
-                timeout: TimeSpan.FromSeconds(2),
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-            return logoutEx.Succeeded && logoutEx.Response!.ResponseType == PhoenixResponseType.Success;
-        }
-        catch (Exception ex) when (ex is IOException or SocketException or TimeoutException or OperationCanceledException or ObjectDisposedException)
-        {
-            return false;
-        }
-    }
-
-    private static ScanIntegrityStats EvaluateScanIntegrity(
-        int startCenti,
-        short intervalCenti,
-        int expectedCount,
-        Dictionary<uint, WavelengthPoint> pointsByIndex,
-        bool duplicateIndexDetected)
-    {
-        var observedCount = pointsByIndex.Count;
-        var isContiguous = !duplicateIndexDetected && observedCount == expectedCount;
-        for (uint i = 0; isContiguous && i < (uint)expectedCount; i++)
-        {
-            if (!pointsByIndex.ContainsKey(i))
-            {
-                isContiguous = false;
-            }
-        }
-
-        var ordered = pointsByIndex.OrderBy(kv => kv.Key).ToList();
-        var allFinite = true;
-        var isDescending = ordered.Count > 0;
-        double maxResidual = 0;
-
-        for (var i = 0; i < ordered.Count; i++)
-        {
-            var (idx, pt) = ordered[i];
-            if (!float.IsFinite(pt.WavelengthNm))
-            {
-                allFinite = false;
-            }
-
-            var expectedWl = (startCenti - ((long)idx * intervalCenti)) / (double)PhoenixPayloadCodec.WavelengthScaleFactor;
-            var residual = Math.Abs(pt.WavelengthNm - expectedWl);
-            if (residual > maxResidual)
-            {
-                maxResidual = residual;
-            }
-
-            if (i > 0 && !(pt.WavelengthNm < ordered[i - 1].Value.WavelengthNm))
-            {
-                isDescending = false;
-            }
-        }
-
-        return new ScanIntegrityStats(observedCount, isContiguous, isDescending, allFinite, maxResidual);
-    }
-
     private static ProbeWindowResult BuildFailedW2(
         long startTs,
         TimeProvider timeProvider,
@@ -718,11 +574,4 @@ internal static class W2ExclusivityScenario
                 PrimaryScanIntact: false,
                 PostScanState: null,
                 LogoutSucceeded: false));
-
-    private readonly record struct ScanIntegrityStats(
-        int ObservedCount,
-        bool IsContiguousFromZero,
-        bool IsDescendingMonotonic,
-        bool AllValuesFinite,
-        double MaxResidualNm);
 }

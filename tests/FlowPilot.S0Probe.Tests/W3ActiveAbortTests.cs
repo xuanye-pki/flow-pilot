@@ -265,6 +265,53 @@ public sealed class W3ActiveAbortTests : IDisposable
     }
 
     [Fact]
+    public async Task W3a_WhenScanCompletesBeforeCancelStop_FailsWithSafeStopMinimumEvidenceFalse()
+    {
+        await using var instrument = new PhoenixVirtualInstrument(new PhoenixInstrumentOptions
+        {
+            Port = 0,
+            InitialPowerOnCalibrated = true,
+            IgnoreScanSpeed = true,
+            MoreDataCompletionDelay = TimeSpan.Zero,
+        });
+        instrument.Start();
+
+        // Short 6-point range with IgnoreScanSpeed=true completes before CancelStop can be issued.
+        var options = new S0ProbeOptions
+        {
+            Host = "127.0.0.1",
+            Port = instrument.Endpoint!.Port,
+            TargetType = ProbeTargetType.Simulator,
+            OperatorName = "w3a-premature-complete-tester",
+            W3aStartWavelengthNm = 505f,
+            W3aEndWavelengthNm = 500f,
+            W3aIntervalNm = 1f,
+            EnableW3aMidScanAbort = true,
+            EnableW3bNaturalCompletionRace = false,
+            EnableW3cLateStop = false,
+            CommandTimeout = TimeSpan.FromSeconds(5),
+            ScanTimeout = TimeSpan.FromSeconds(10),
+            Windows = ["W3"],
+            OutputDirectory = _tempDir,
+        };
+
+        var runner = new S0ProbeRunner();
+        var result = await runner.RunAsync(options);
+
+        Assert.Equal(ProbeOverallOutcome.Failed, result.OverallOutcome);
+        var w3Window = Assert.Single(result.Summary.Windows);
+        Assert.Equal(ProbeWindowVerdict.Failed, w3Window.Verdict);
+        var w3a = w3Window.W3Metrics!.W3a;
+        Assert.True(w3a.Executed);
+        Assert.False(w3a.Passed);
+        Assert.False(w3a.SafeStopMinimumEvidenceSatisfied);
+        Assert.Equal(W3PhysicalOutcome.Completed, w3a.PhysicalOutcome);
+        Assert.NotNull(w3a.FailureReason);
+        Assert.Contains("before CancelStop", w3a.FailureReason, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(instrument.State.GetActiveController());
+    }
+
+    [Fact]
     public async Task W3b_NaturalCompletionRace_PreservesCompletedOutcomeAndRecordsCancelReceipt()
     {
         await using var instrument = new PhoenixVirtualInstrument(new PhoenixInstrumentOptions
@@ -310,6 +357,62 @@ public sealed class W3ActiveAbortTests : IDisposable
         Assert.True(w3b.CancelReceipt.AckReceived);
         Assert.True(w3b.CancelReceipt.MoreDataReceived);
         Assert.True(w3b.CancelReceipt.SuccessReceived);
+        Assert.Equal(PhoenixSystemState.Idle, w3b.PostStopSystemState);
+        Assert.Null(instrument.State.GetActiveController());
+    }
+
+    [Fact]
+    public async Task W3b_NaturalCompletionRace_WhenCancelStopReturnsNonSuccessAfterCompletion_StillPassesWithCompletedOutcome()
+    {
+        await using var instrument = new PhoenixVirtualInstrument(new PhoenixInstrumentOptions
+        {
+            Port = 0,
+            InitialPowerOnCalibrated = true,
+            IgnoreScanSpeed = true,
+            MoreDataCompletionDelay = TimeSpan.Zero,
+        });
+        instrument.Start();
+
+        instrument.Faults.InjectCommandFault(
+            PhoenixCommandIds.CancelStop,
+            new CommandFaultRule(OverrideResponse: PhoenixResponseType.InvalidParameter, RemainingCount: 1));
+
+        var options = new S0ProbeOptions
+        {
+            Host = "127.0.0.1",
+            Port = instrument.Endpoint!.Port,
+            TargetType = ProbeTargetType.Simulator,
+            OperatorName = "w3b-nonsuccess-cancel-tester",
+            W3bStartWavelengthNm = 505f,
+            W3bEndWavelengthNm = 500f,
+            W3bIntervalNm = 1f,
+            EnableW3aMidScanAbort = false,
+            EnableW3bNaturalCompletionRace = true,
+            EnableW3cLateStop = false,
+            CommandTimeout = TimeSpan.FromSeconds(5),
+            ScanTimeout = TimeSpan.FromSeconds(30),
+            Windows = ["W3"],
+            OutputDirectory = _tempDir,
+        };
+
+        var runner = new S0ProbeRunner();
+        var result = await runner.RunAsync(options);
+
+        Assert.Equal(ProbeOverallOutcome.Passed, result.OverallOutcome);
+        var w3Window = Assert.Single(result.Summary.Windows);
+        Assert.Equal(ProbeWindowVerdict.Passed, w3Window.Verdict);
+        var w3b = w3Window.W3Metrics!.W3b;
+        Assert.True(w3b.Executed);
+        Assert.True(w3b.Passed);
+        Assert.Null(w3b.FailureReason);
+        Assert.Equal(6, w3b.ExpectedPointCount);
+        Assert.Equal(6, w3b.ObservedPointCount);
+        Assert.True(w3b.IsFullSpectrumComplete);
+        Assert.Equal(W3DrainClosureKind.CompletedWithSuccess, w3b.DrainClosure);
+        Assert.Equal(W3PhysicalOutcome.Completed, w3b.PhysicalOutcome);
+        Assert.True(w3b.CancelReceipt.AckReceived);
+        Assert.False(w3b.CancelReceipt.SuccessReceived);
+        Assert.Equal(PhoenixResponseType.InvalidParameter, w3b.CancelReceipt.FinalResponseType);
         Assert.Equal(PhoenixSystemState.Idle, w3b.PostStopSystemState);
         Assert.Null(instrument.State.GetActiveController());
     }

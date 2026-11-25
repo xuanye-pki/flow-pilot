@@ -80,27 +80,7 @@ public sealed class S0ProbeOptions
             throw new ArgumentException("UserName must not be empty.", nameof(UserName));
         }
 
-        if (!float.IsFinite(StartWavelengthNm) || !float.IsFinite(EndWavelengthNm) || !float.IsFinite(IntervalNm))
-        {
-            throw new ArgumentException("Wavelength parameters must be finite numbers.");
-        }
-
-        if (StartWavelengthNm <= EndWavelengthNm)
-        {
-            throw new ArgumentException(
-                $"StartWavelengthNm ({StartWavelengthNm}) must be greater than EndWavelengthNm ({EndWavelengthNm}) for descending wavelength scans.");
-        }
-
-        if (IntervalNm <= 0f)
-        {
-            throw new ArgumentOutOfRangeException(nameof(IntervalNm), IntervalNm, "IntervalNm must be positive.");
-        }
-
-        var intervalCenti = (int)MathF.Round(IntervalNm * PhoenixPayloadCodec.WavelengthScaleFactor);
-        if (intervalCenti <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(IntervalNm), IntervalNm, "IntervalNm must be at least 0.01 nm.");
-        }
+        ValidateWavelengthRange(StartWavelengthNm, EndWavelengthNm, IntervalNm);
 
         if (CommandTimeout <= TimeSpan.Zero)
         {
@@ -141,7 +121,7 @@ public sealed class S0ProbeOptions
             }
         }
 
-        ValidateW3Range(
+        ValidateWavelengthRange(
             W3aStartWavelengthNm ?? StartWavelengthNm,
             W3aEndWavelengthNm ?? EndWavelengthNm,
             W3aIntervalNm ?? IntervalNm,
@@ -150,7 +130,7 @@ public sealed class S0ProbeOptions
         var w3bInterval = W3bIntervalNm ?? IntervalNm;
         var w3bStart = W3bStartWavelengthNm ?? StartWavelengthNm;
         var w3bEnd = W3bEndWavelengthNm ?? MathF.Max(EndWavelengthNm, w3bStart - (w3bInterval * 5f));
-        ValidateW3Range(w3bStart, w3bEnd, w3bInterval, "W3b");
+        ValidateWavelengthRange(w3bStart, w3bEnd, w3bInterval, "W3b");
 
         if (W3CancelTimeout is { } cancelTimeout && cancelTimeout <= TimeSpan.Zero)
         {
@@ -168,21 +148,31 @@ public sealed class S0ProbeOptions
         }
     }
 
-    private static void ValidateW3Range(float startNm, float endNm, float intervalNm, string label)
+    private static void ValidateWavelengthRange(float startNm, float endNm, float intervalNm, string? label = null)
     {
+        var prefix = string.IsNullOrEmpty(label) ? string.Empty : $"{label} ";
+        var intervalParamName = string.IsNullOrEmpty(label) ? nameof(IntervalNm) : label;
+
         if (!float.IsFinite(startNm) || !float.IsFinite(endNm) || !float.IsFinite(intervalNm))
         {
-            throw new ArgumentException($"{label} wavelength parameters must be finite numbers.");
+            throw new ArgumentException($"{prefix}Wavelength parameters must be finite numbers.");
         }
 
         if (startNm <= endNm)
         {
-            throw new ArgumentException($"{label} StartWavelengthNm ({startNm}) must be greater than EndWavelengthNm ({endNm}).");
+            throw new ArgumentException(
+                $"{prefix}StartWavelengthNm ({startNm}) must be greater than EndWavelengthNm ({endNm}) for descending wavelength scans.");
         }
 
-        if (intervalNm <= 0f || (int)MathF.Round(intervalNm * PhoenixPayloadCodec.WavelengthScaleFactor) <= 0)
+        if (intervalNm <= 0f)
         {
-            throw new ArgumentOutOfRangeException(label, intervalNm, $"{label} IntervalNm must be at least 0.01 nm.");
+            throw new ArgumentOutOfRangeException(intervalParamName, intervalNm, $"{prefix}IntervalNm must be positive.");
+        }
+
+        var intervalCenti = (int)MathF.Round(intervalNm * PhoenixPayloadCodec.WavelengthScaleFactor);
+        if (intervalCenti <= 0)
+        {
+            throw new ArgumentOutOfRangeException(intervalParamName, intervalNm, $"{prefix}IntervalNm must be at least 0.01 nm.");
         }
     }
 }
