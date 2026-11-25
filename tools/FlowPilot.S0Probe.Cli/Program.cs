@@ -363,7 +363,7 @@ public static class Program
           --reconnect-delay-ms <int>       W4 wait delay before TCP reconnect in milliseconds (default: 200)
           --reconnect-login-retries <int>  W4 max bounded UserLogin attempts after reconnect (default: 5)
           --reconnect-login-retry-ms <int> W4 delay between reconnect UserLogin retries in milliseconds (default: 250)
-          --windows <list>                 Comma-separated windows to run: W1,W4 (default: W1)
+          --windows <list>                 Comma-separated windows to run (supported: W1, W2, W4, W5; default: W1)
           --output-dir <dir>          Root directory for timestamped evidence archive (default: ./s0-probe-artifacts)
           -h, --help                  Show this help message
 

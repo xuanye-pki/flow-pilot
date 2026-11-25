@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using FlowPilot.S0Probe.Runner;
+using FlowPilot.S0Probe.Runner.Windows;
 
 namespace FlowPilot.S0Probe.Reporting;
 
@@ -137,9 +138,19 @@ public static class S0EvidenceReportWriter
                 sb.AppendLine($"| Controller Logout | `{m.LogoutSucceeded}` |");
             }
 
+            if (window.W2Metrics is { } w2)
+            {
+                AppendW2Metrics(sb, w2);
+            }
+
             if (window.W4Metrics is { } w4)
             {
                 AppendW4Metrics(sb, w4);
+            }
+
+            if (window.W5Metrics is { } w5)
+            {
+                AppendW5Metrics(sb, w5);
             }
 
             if (window.Notes.Count > 0)
@@ -213,6 +224,60 @@ public static class S0EvidenceReportWriter
         }
 
         sb.AppendLine($"| Cleanup Logout | `{m.W4b.CleanupLogoutSucceeded}` |");
+    }
+
+    private static void AppendW2Metrics(StringBuilder sb, W2ExclusivityMetrics m)
+    {
+        sb.AppendLine("| Metric | Value |");
+        sb.AppendLine("| --- | --- |");
+        sb.AppendLine($"| Physical Exclusivity Conclusion | **{m.Conclusion}** |");
+        sb.AppendLine($"| Connections | Primary=`{m.PrimaryConnectionLabel}` (`{m.PrimaryUserName}`), Secondary=`{m.SecondaryConnectionLabel}` (`{m.SecondaryUserName}`) |");
+        sb.AppendLine($"| Secondary TCP Connected | `{m.SecondaryConnected}`{(string.IsNullOrWhiteSpace(m.SecondaryConnectError) ? string.Empty : $" ({m.SecondaryConnectError})")} |");
+        sb.AppendLine($"| Identity Preserved (Post-IdleHold) | `{m.IdentityPreservedAfterIdleHold}` (`{m.PostIdleIdentitySource?.ToString() ?? "Unknown"}` / `{(string.IsNullOrEmpty(m.PostIdleIdentityUser) ? "<none>" : m.PostIdleIdentityUser)}`) |");
+        sb.AppendLine($"| Identity Preserved (Post-ActiveScan) | `{m.IdentityPreservedAfterActiveScan}` (`{m.PostActiveScanIdentitySource?.ToString() ?? "Unknown"}` / `{(string.IsNullOrEmpty(m.PostActiveScanIdentityUser) ? "<none>" : m.PostActiveScanIdentityUser)}`) |");
+        sb.AppendLine($"| Active Scan Observed Busy During Interference | `{m.ActiveScanObservedBusyDuringInterference}` |");
+        sb.AppendLine($"| Primary Scan Coverage (Observed / Expected) | `{m.ObservedPointCount} / {m.ExpectedPointCount}` ({m.ChunkCount} chunks) |");
+        sb.AppendLine($"| Primary Scan Integrity | Intact=`{m.PrimaryScanIntact}`, Contiguous=`{m.PrimaryScanContiguousFromZero}`, Monotonic=`{m.PrimaryScanDescendingMonotonic}`, Finite=`{m.PrimaryScanAllValuesFinite}`, MaxResidual={m.PrimaryScanMaxWavelengthResidualNm.ToString("E3", CultureInfo.InvariantCulture)} nm |");
+        sb.AppendLine($"| Post-Scan System State | `{m.PostScanState?.ToString() ?? "Unknown"}` |");
+        sb.AppendLine($"| Primary Controller Logout | `{m.LogoutSucceeded}` |");
+
+        var attempts = m.IdleHoldAttempts.Concat(m.ActiveScanAttempts).ToList();
+        if (attempts.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("| Phase | Command | Connection | Response | Rejected | Detail |");
+            sb.AppendLine("| --- | --- | --- | --- | --- | --- |");
+            foreach (var attempt in attempts)
+            {
+                var responseText = attempt.ResponseType?.ToString()
+                    ?? (attempt.TimedOut ? "TIMEOUT" : attempt.Disconnected ? "DISCONNECTED" : "ERROR");
+                var detail = string.IsNullOrWhiteSpace(attempt.ErrorDetail) ? "-" : attempt.ErrorDetail;
+                sb.AppendLine($"| `{attempt.Phase}` | `{attempt.CommandName}` | `{attempt.ConnectionLabel}` | `{responseText}` | `{attempt.WasRejected}` | {detail} |");
+            }
+        }
+    }
+
+    private static void AppendW5Metrics(StringBuilder sb, W5IdempotencyAndErrorsMetrics m)
+    {
+        sb.AppendLine("| Metric | Value |");
+        sb.AppendLine("| --- | --- |");
+        sb.AppendLine(FormattableString.Invariant($"| Configured Range | {m.StartWavelengthNm:F2} nm → {m.EndWavelengthNm:F2} nm (step {m.IntervalNm:F2} nm) |"));
+        sb.AppendLine($"| Configured Scan Speed | `{m.ConfiguredScanSpeed?.ToString() ?? "<unchanged>"}` |");
+        sb.AppendLine($"| Coverage (Observed / Expected) | `{m.ObservedPointCount} / {m.ExpectedPointCount}` ({m.ChunkCount} chunks, contiguous={m.IsContiguousFromZero}) |");
+        sb.AppendLine($"| (a) Same-StartIndex Repeat Read | StartIndex=`{m.RepeatReadStartIndex}`, Response=`{m.RepeatReadResponse?.ToString() ?? "N/A"}`, Returned=`{m.RepeatReadReturnedPointCount}`, Deduplicated=`{m.IdempotentDuplicatePointsDeduplicated}` |");
+        sb.AppendLine($"| (b) Integrity Conflict Isolation | ConflictDetected=`{m.IntegrityConflictDetected}`, AcquisitionIsolated=`{m.AcquisitionIsolated}` |");
+        if (m.IntegrityConflict is { } c)
+        {
+            sb.AppendLine(FormattableString.Invariant(
+                $"| Integrity Conflict Detail | Index=`{c.PointIndex}`, Fields=`{string.Join(", ", c.ConflictingFields)}`, OriginalValuePreserved=`{c.OriginalValuePreserved}`, Existing=({c.ExistingWavelengthNm:F4} nm, S={c.ExistingSampleAdc}, R={c.ExistingReferenceAdc}), Incoming=({c.IncomingWavelengthNm:F4} nm, S={c.IncomingSampleAdc}, R={c.IncomingReferenceAdc}) |"));
+        }
+
+        sb.AppendLine($"| (c) Cursor Rewind Read | CursorBefore=`{m.RewindCursorBefore?.ToString(CultureInfo.InvariantCulture) ?? "N/A"}`, Requested=`{m.RewindRequestedIndex?.ToString(CultureInfo.InvariantCulture) ?? "N/A"}`, Response=`{m.RewindReadResponse?.ToString() ?? "N/A"}` |");
+        sb.AppendLine($"| (d) Skip-Ahead Read | Requested=`{m.SkipAheadRequestedIndex?.ToString(CultureInfo.InvariantCulture) ?? "N/A"}`, Response=`{m.SkipAheadResponse?.ToString() ?? "N/A"}`, Returned=`{m.SkipAheadReturnedPointCount?.ToString(CultureInfo.InvariantCulture) ?? "N/A"}` |");
+        sb.AppendLine($"| (e) Unauthenticated ScanPassive | `{m.UnauthenticatedScanResponse?.ToString() ?? "N/A"}` |");
+        sb.AppendLine($"| (f) Conflicting ScanPassive While Busy | `{m.BusyScanResponse?.ToString() ?? "N/A"}` |");
+        sb.AppendLine($"| Post-Scan System State | `{m.PostScanState?.ToString() ?? "Unknown"}` |");
+        sb.AppendLine($"| Controller Logout | `{m.LogoutSucceeded}` |");
     }
 
     private static string FormatNullableFloat(float? value)

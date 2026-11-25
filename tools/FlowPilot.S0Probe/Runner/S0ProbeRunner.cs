@@ -78,7 +78,9 @@ public sealed class S0ProbeRunner
                         var windowResult = windowId switch
                         {
                             "W1" => await ExecuteW1BaselineAsync(client, options, cancellationToken).ConfigureAwait(false),
+                            "W2" => await W2ExclusivityScenario.ExecuteAsync(client, tracer, options, _timeProvider, cancellationToken).ConfigureAwait(false),
                             "W4" => await new W4DisconnectReconnectScenario(_timeProvider).ExecuteAsync(tracer, options, cancellationToken).ConfigureAwait(false),
+                            "W5" => await W5IdempotencyAndErrorsScenario.ExecuteAsync(client, options, _timeProvider, cancellationToken).ConfigureAwait(false),
                             _ => new ProbeWindowResult(windowId, ProbeWindowVerdict.Skipped, 0, null, [], $"Unsupported window '{windowId}'."),
                         };
 
