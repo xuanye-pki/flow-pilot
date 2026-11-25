@@ -104,9 +104,9 @@ public sealed class S0ProbeOptions
         foreach (var window in Windows)
         {
             var normalized = window.Trim().ToUpperInvariant();
-            if (normalized is not ("W1" or "W5"))
+            if (normalized is not ("W1" or "W2" or "W5"))
             {
-                throw new ArgumentException($"Unsupported S0 window '{window}'. Supported windows: W1, W5.", nameof(Windows));
+                throw new ArgumentException($"Unsupported S0 window '{window}'. Supported windows: W1, W2, W5.", nameof(Windows));
             }
         }
 
@@ -168,6 +168,7 @@ public sealed record ProbeWindowResult(
     W1BaselineMetrics? W1Metrics,
     IReadOnlyList<string> Notes,
     string? FailureReason,
+    W2ExclusivityMetrics? W2Metrics = null,
     W5IdempotencyAndErrorsMetrics? W5Metrics = null);
 
 public sealed record S0EvidenceSummary(
