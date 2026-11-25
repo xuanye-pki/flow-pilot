@@ -159,4 +159,52 @@ public sealed class CliTests : IDisposable
         Assert.True(File.Exists(Path.Combine(runDir, "summary.json")));
         Assert.True(File.Exists(Path.Combine(runDir, "summary.md")));
     }
+
+    [Fact]
+    public async Task Cli_ExecutesAllWindowsW1ThroughW5InSequenceAndReturnsZero()
+    {
+        await using var instrument = new PhoenixVirtualInstrument(new PhoenixInstrumentOptions
+        {
+            Port = 0,
+            InitialPowerOnCalibrated = true,
+            IgnoreScanSpeed = false,
+        });
+        instrument.Start();
+
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+
+        var exitCode = await Program.RunAsync(
+            [
+                "--endpoint", $"127.0.0.1:{instrument.Endpoint!.Port}",
+                "--target", "simulator",
+                "--operator", "cli-all-windows",
+                "--start-nm", "540",
+                "--end-nm", "500",
+                "--interval-nm", "1",
+                "--scan-speed", "2880",
+                "--w3b-start-nm", "501",
+                "--w3b-end-nm", "500.5",
+                "--w3b-interval-nm", "0.1",
+                "--timeout-ms", "4000",
+                "--reconnect-delay-ms", "50",
+                "--windows", "W1,W2,W3,W4,W5",
+                "--output-dir", _tempDir,
+            ],
+            stdout,
+            stderr,
+            CancellationToken.None);
+
+        var runDir = Assert.Single(Directory.GetDirectories(_tempDir));
+        var summaryMd = await File.ReadAllTextAsync(Path.Combine(runDir, "summary.md"));
+        Assert.True(exitCode == 0, $"Expected exitCode 0 but got {exitCode}.\nSummary:\n{summaryMd}");
+        Assert.Equal(string.Empty, stderr.ToString());
+        Assert.Contains("Passed", stdout.ToString(), StringComparison.Ordinal);
+
+        Assert.Contains("### W1 — **Passed**", summaryMd, StringComparison.Ordinal);
+        Assert.Contains("### W2 — **Passed**", summaryMd, StringComparison.Ordinal);
+        Assert.Contains("### W3 — **Passed**", summaryMd, StringComparison.Ordinal);
+        Assert.Contains("### W4 — **Passed**", summaryMd, StringComparison.Ordinal);
+        Assert.Contains("### W5 — **Passed**", summaryMd, StringComparison.Ordinal);
+    }
 }

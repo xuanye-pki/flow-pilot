@@ -104,6 +104,15 @@ public static class Program
         var reconnectLoginRetryMs = (int)defaults.ReconnectLoginRetryInterval.TotalMilliseconds;
         var windows = defaults.Windows;
         var outputDir = defaults.OutputDirectory;
+        float? w3aStartNm = defaults.W3aStartWavelengthNm;
+        float? w3aEndNm = defaults.W3aEndWavelengthNm;
+        float? w3aIntervalNm = defaults.W3aIntervalNm;
+        float? w3bStartNm = defaults.W3bStartWavelengthNm;
+        float? w3bEndNm = defaults.W3bEndWavelengthNm;
+        float? w3bIntervalNm = defaults.W3bIntervalNm;
+        var enableW3c = defaults.EnableW3cLateStop;
+        int? w3CancelTimeoutMs = null;
+        var w3DrainTimeoutMs = (int)defaults.W3DrainTimeout.TotalMilliseconds;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -112,6 +121,12 @@ public static class Program
             {
                 showHelp = true;
                 return true;
+            }
+
+            if (arg == "--enable-w3c")
+            {
+                enableW3c = true;
+                continue;
             }
 
             if (i + 1 >= args.Length)
@@ -245,6 +260,77 @@ public static class Program
                 case "--output-dir":
                     outputDir = value;
                     break;
+                case "--w3a-start-nm":
+                    if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedW3aStart))
+                    {
+                        error = $"Invalid --w3a-start-nm value '{value}'.";
+                        return false;
+                    }
+
+                    w3aStartNm = parsedW3aStart;
+                    break;
+                case "--w3a-end-nm":
+                    if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedW3aEnd))
+                    {
+                        error = $"Invalid --w3a-end-nm value '{value}'.";
+                        return false;
+                    }
+
+                    w3aEndNm = parsedW3aEnd;
+                    break;
+                case "--w3a-interval-nm":
+                    if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedW3aInterval))
+                    {
+                        error = $"Invalid --w3a-interval-nm value '{value}'.";
+                        return false;
+                    }
+
+                    w3aIntervalNm = parsedW3aInterval;
+                    break;
+                case "--w3b-start-nm":
+                    if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedW3bStart))
+                    {
+                        error = $"Invalid --w3b-start-nm value '{value}'.";
+                        return false;
+                    }
+
+                    w3bStartNm = parsedW3bStart;
+                    break;
+                case "--w3b-end-nm":
+                    if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedW3bEnd))
+                    {
+                        error = $"Invalid --w3b-end-nm value '{value}'.";
+                        return false;
+                    }
+
+                    w3bEndNm = parsedW3bEnd;
+                    break;
+                case "--w3b-interval-nm":
+                    if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedW3bInterval))
+                    {
+                        error = $"Invalid --w3b-interval-nm value '{value}'.";
+                        return false;
+                    }
+
+                    w3bIntervalNm = parsedW3bInterval;
+                    break;
+                case "--w3-cancel-timeout-ms":
+                    if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedW3CancelTimeoutMs))
+                    {
+                        error = $"Invalid --w3-cancel-timeout-ms value '{value}'.";
+                        return false;
+                    }
+
+                    w3CancelTimeoutMs = parsedW3CancelTimeoutMs;
+                    break;
+                case "--w3-drain-timeout-ms":
+                    if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out w3DrainTimeoutMs))
+                    {
+                        error = $"Invalid --w3-drain-timeout-ms value '{value}'.";
+                        return false;
+                    }
+
+                    break;
                 default:
                     error = $"Unknown option '{arg}'.";
                     return false;
@@ -270,6 +356,15 @@ public static class Program
             ReconnectLoginRetryInterval = TimeSpan.FromMilliseconds(reconnectLoginRetryMs),
             Windows = windows,
             OutputDirectory = outputDir,
+            W3aStartWavelengthNm = w3aStartNm,
+            W3aEndWavelengthNm = w3aEndNm,
+            W3aIntervalNm = w3aIntervalNm,
+            W3bStartWavelengthNm = w3bStartNm,
+            W3bEndWavelengthNm = w3bEndNm,
+            W3bIntervalNm = w3bIntervalNm,
+            EnableW3cLateStop = enableW3c,
+            W3CancelTimeout = w3CancelTimeoutMs.HasValue ? TimeSpan.FromMilliseconds(w3CancelTimeoutMs.Value) : null,
+            W3DrainTimeout = TimeSpan.FromMilliseconds(w3DrainTimeoutMs),
         };
 
         try
@@ -363,7 +458,16 @@ public static class Program
           --reconnect-delay-ms <int>       W4 wait delay before TCP reconnect in milliseconds (default: 200)
           --reconnect-login-retries <int>  W4 max bounded UserLogin attempts after reconnect (default: 5)
           --reconnect-login-retry-ms <int> W4 delay between reconnect UserLogin retries in milliseconds (default: 250)
-          --windows <list>                 Comma-separated windows to run (supported: W1, W2, W4, W5; default: W1)
+          --windows <list>                 Comma-separated windows to run (supported: W1, W2, W3, W4, W5; default: W1)
+          --w3a-start-nm <float>           W3a long-range start wavelength in nm (default: --start-nm)
+          --w3a-end-nm <float>             W3a long-range end wavelength in nm (default: --end-nm)
+          --w3a-interval-nm <float>        W3a step interval in nm (default: --interval-nm)
+          --w3b-start-nm <float>           W3b narrow-range start wavelength in nm (default: --start-nm)
+          --w3b-end-nm <float>             W3b narrow-range end wavelength in nm (default: narrow 6-point span)
+          --w3b-interval-nm <float>        W3b step interval in nm (default: --interval-nm)
+          --enable-w3c                     Enable optional W3c late-stop disconnect isolation sub-scenario
+          --w3-cancel-timeout-ms <ms>      W3 CancelStop wait timeout in ms (default: --timeout-ms)
+          --w3-drain-timeout-ms <ms>       W3 bounded passive-read drain timeout in ms (default: 5000)
           --output-dir <dir>          Root directory for timestamped evidence archive (default: ./s0-probe-artifacts)
           -h, --help                  Show this help message
 
