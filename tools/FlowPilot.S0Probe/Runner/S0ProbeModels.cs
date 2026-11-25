@@ -38,6 +38,9 @@ public sealed class S0ProbeOptions
     public TimeSpan CommandTimeout { get; init; } = TimeSpan.FromSeconds(5);
     public TimeSpan ScanTimeout { get; init; } = TimeSpan.FromSeconds(180);
     public TimeSpan PollInterval { get; init; } = TimeSpan.FromMilliseconds(15);
+    public TimeSpan ReconnectDelay { get; init; } = TimeSpan.FromMilliseconds(200);
+    public int ReconnectLoginMaxAttempts { get; init; } = 5;
+    public TimeSpan ReconnectLoginRetryInterval { get; init; } = TimeSpan.FromMilliseconds(250);
     public IReadOnlyList<string> Windows { get; init; } = ["W1"];
     public string OutputDirectory { get; init; } = Path.Combine(Directory.GetCurrentDirectory(), "s0-probe-artifacts");
 
@@ -95,6 +98,21 @@ public sealed class S0ProbeOptions
             throw new ArgumentOutOfRangeException(nameof(ScanTimeout), ScanTimeout, "ScanTimeout must be positive.");
         }
 
+        if (ReconnectDelay < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(ReconnectDelay), ReconnectDelay, "ReconnectDelay must be non-negative.");
+        }
+
+        if (ReconnectLoginMaxAttempts < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(ReconnectLoginMaxAttempts), ReconnectLoginMaxAttempts, "ReconnectLoginMaxAttempts must be at least 1.");
+        }
+
+        if (ReconnectLoginRetryInterval < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(ReconnectLoginRetryInterval), ReconnectLoginRetryInterval, "ReconnectLoginRetryInterval must be non-negative.");
+        }
+
         if (Windows.Count == 0)
         {
             throw new ArgumentException("At least one window must be specified.", nameof(Windows));
@@ -103,9 +121,9 @@ public sealed class S0ProbeOptions
         foreach (var window in Windows)
         {
             var normalized = window.Trim().ToUpperInvariant();
-            if (normalized is not "W1")
+            if (normalized is not ("W1" or "W4"))
             {
-                throw new ArgumentException($"Unsupported S0 window '{window}'. Supported windows: W1.", nameof(Windows));
+                throw new ArgumentException($"Unsupported S0 window '{window}'. Supported windows: W1, W4.", nameof(Windows));
             }
         }
 
@@ -166,7 +184,8 @@ public sealed record ProbeWindowResult(
     double ElapsedMs,
     W1BaselineMetrics? W1Metrics,
     IReadOnlyList<string> Notes,
-    string? FailureReason);
+    string? FailureReason,
+    W4DisconnectReconnectMetrics? W4Metrics = null);
 
 public sealed record S0EvidenceSummary(
     string RunId,
