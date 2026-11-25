@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using FlowPilot.Integrations.PhoenixProtocol;
 using FlowPilot.InstrumentSimulator.Configuration;
+using FlowPilot.InstrumentSimulator.Faults;
 using FlowPilot.InstrumentSimulator.Phoenix;
 using FlowPilot.InstrumentSimulator.Tests.TestClients;
 
@@ -207,6 +208,120 @@ public sealed class PhoenixVirtualInstrumentTests
 
         var userInfoAfter = await clientAfter.SendCommandAsync(PhoenixCommandIds.GetUserInfo);
         Assert.Equal((byte)PhoenixLoginSource.Idle, userInfoAfter.Data[0]);
+    }
+
+    [Fact]
+    public async Task LogoutDuringActiveScan_ReturnsSystemBusyAndPreservesExclusiveControl()
+    {
+        await using var instrument = new PhoenixVirtualInstrument(new PhoenixInstrumentOptions
+        {
+            IgnoreScanSpeed = true,
+            MoreDataCompletionDelay = TimeSpan.Zero,
+        });
+        instrument.Start();
+
+        await using var clientA = new PhoenixTestClient();
+        await using var clientB = new PhoenixTestClient();
+        await clientA.ConnectAsync(instrument.Port);
+        await clientB.ConnectAsync(instrument.Port);
+
+        Assert.Equal(PhoenixResponseType.Success, await clientA.LoginAsync("alice", 101));
+
+        // Client A starts a passive time scan -> whole instrument becomes Busy.
+        var startResp = await clientA.SendCommandAsync(
+            PhoenixCommandIds.TimeScanPassive,
+            PhoenixPayloadCodec.EncodeUInt32(100));
+        Assert.Equal(PhoenixResponseType.Success, startResp.ResponseType);
+
+        var stateFromA = await clientA.SendCommandAsync(PhoenixCommandIds.GetSysState);
+        Assert.Equal((byte)PhoenixSystemState.Busy, stateFromA.Data[0]);
+        var stateFromB = await clientB.SendCommandAsync(PhoenixCommandIds.GetSysState);
+        Assert.Equal((byte)PhoenixSystemState.Busy, stateFromB.Data[0]);
+
+        // Logout while an operation is active must be rejected with SystemBusy without releasing ownership.
+        Assert.Equal(PhoenixResponseType.SystemBusy, await clientA.LogoutAsync("alice", 101));
+
+        // Client B still cannot steal ownership or cancel Client A's operation.
+        Assert.Equal(PhoenixResponseType.LoginFailed, await clientB.LoginAsync("bob", 202));
+        var cancelByB = await clientB.SendCommandAsync(
+            PhoenixCommandIds.CancelStop,
+            [PhoenixCommandIds.TimeScanPassive.Command, PhoenixCommandIds.TimeScanPassive.SubCommand]);
+        Assert.Equal(PhoenixResponseType.NotLogin, cancelByB.ResponseType);
+
+        // Instrument remains Busy for Client A.
+        var stillBusy = await clientA.SendCommandAsync(PhoenixCommandIds.GetSysState);
+        Assert.Equal((byte)PhoenixSystemState.Busy, stillBusy.Data[0]);
+
+        // Client A cancels the scan cleanly -> instrument returns to Idle.
+        var cancelByA = await clientA.SendStreamingCommandAsync(
+            PhoenixCommandIds.CancelStop,
+            [PhoenixCommandIds.TimeScanPassive.Command, PhoenixCommandIds.TimeScanPassive.SubCommand]);
+        Assert.Equal(PhoenixResponseType.Success, cancelByA[^1].ResponseType);
+
+        var idleState = await clientB.SendCommandAsync(PhoenixCommandIds.GetSysState);
+        Assert.Equal((byte)PhoenixSystemState.Idle, idleState.Data[0]);
+
+        // Now Client A can log out and Client B can take control and start its own scan.
+        Assert.Equal(PhoenixResponseType.Success, await clientA.LogoutAsync("alice", 101));
+        Assert.Equal(PhoenixResponseType.Success, await clientB.LoginAsync("bob", 202));
+
+        var scanByB = await clientB.SendCommandAsync(
+            PhoenixCommandIds.ScanPassive,
+            PhoenixPayloadCodec.EncodeScanRangeRequest(400f, 395f, 1.0f));
+        Assert.Equal(PhoenixResponseType.Success, scanByB.ResponseType);
+    }
+
+    [Fact]
+    public async Task AbruptDisconnectDuringActiveScan_CancelsBackgroundTaskBeforeReleasingControl()
+    {
+        await using var instrument = new PhoenixVirtualInstrument(new PhoenixInstrumentOptions
+        {
+            IgnoreScanSpeed = true,
+            MoreDataCompletionDelay = TimeSpan.Zero,
+        });
+        instrument.Start();
+
+        var barrier = instrument.Faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
+
+        await using var observer = new PhoenixTestClient();
+        await observer.ConnectAsync(instrument.Port);
+
+        await using (var clientA = new PhoenixTestClient())
+        {
+            await clientA.ConnectAsync(instrument.Port);
+            Assert.Equal(PhoenixResponseType.Success, await clientA.LoginAsync("alice", 101));
+            Assert.Equal(PhoenixResponseType.Success, (await clientA.SendCommandAsync(
+                PhoenixCommandIds.ScanPassive,
+                PhoenixPayloadCodec.EncodeScanRangeRequest(450f, 400f, 1.0f))).ResponseType);
+
+            await barrier.WaitUntilReachedAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(3));
+            var busyState = await observer.SendCommandAsync(PhoenixCommandIds.GetSysState);
+            Assert.Equal((byte)PhoenixSystemState.Busy, busyState.Data[0]);
+        }
+
+        // Wait until disconnect cleanup releases controller ownership, then verify instrument is already Idle.
+        var released = false;
+        for (var i = 0; i < 40; i++)
+        {
+            var userInfo = await observer.SendCommandAsync(PhoenixCommandIds.GetUserInfo);
+            if (userInfo.Data[0] == (byte)PhoenixLoginSource.Idle)
+            {
+                var sysState = await observer.SendCommandAsync(PhoenixCommandIds.GetSysState);
+                Assert.Equal((byte)PhoenixSystemState.Idle, sysState.Data[0]);
+                released = true;
+                break;
+            }
+
+            await Task.Delay(20);
+        }
+
+        Assert.True(released, "Controller ownership was not released after abrupt disconnect.");
+
+        Assert.Equal(PhoenixResponseType.Success, await observer.LoginAsync("bob", 202));
+        var secondScan = await observer.SendCommandAsync(
+            PhoenixCommandIds.ScanPassive,
+            PhoenixPayloadCodec.EncodeScanRangeRequest(420f, 415f, 1.0f));
+        Assert.Equal(PhoenixResponseType.Success, secondScan.ResponseType);
     }
 
     private static async Task<PhoenixFrame> ReadUntilDataAsync(PhoenixTestClient client)

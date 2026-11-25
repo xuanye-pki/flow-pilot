@@ -354,6 +354,282 @@ public sealed class PassiveScanAndSelfCheckTests
         }
     }
 
+    [Fact]
+    public async Task GenerateWavelengthScan_SmallIntervalLongRange_ProducesExact91001PointsWithoutDrift()
+    {
+        var spectrum = InMemorySpectrumSource.CreateFlatAbsorbance("flat", 190.0, 1100.0, 1.0, 0.25);
+        var synthesizer = new SignalSynthesizer(SignalJitterMode.None, randomSeed: 42);
+
+        // 190..1100 nm @ 0.01 nm must produce exact 91,001 points both ascending and descending (not 90,922 from float drift).
+        var ascending = synthesizer.GenerateWavelengthScan(
+            spectrum,
+            190.0f,
+            1100.0f,
+            0.01f,
+            darkSignalEnabled: false,
+            sampleDarkOffset: 0,
+            referenceDarkOffset: 0,
+            PhoenixAutoZeroMode.Sample);
+        Assert.Equal(91_001, ascending.Count);
+        Assert.Equal(190.0f, ascending[0].WavelengthNm);
+        Assert.Equal(313.45f, ascending[12_345].WavelengthNm, precision: 3);
+        Assert.Equal(645.0f, ascending[45_500].WavelengthNm, precision: 3);
+        Assert.Equal(1100.0f, ascending[^1].WavelengthNm);
+
+        var descending = synthesizer.GenerateWavelengthScan(
+            spectrum,
+            1100.0f,
+            190.0f,
+            0.01f,
+            darkSignalEnabled: false,
+            sampleDarkOffset: 0,
+            referenceDarkOffset: 0,
+            PhoenixAutoZeroMode.Sample);
+        Assert.Equal(91_001, descending.Count);
+        Assert.Equal(1100.0f, descending[0].WavelengthNm);
+        Assert.Equal(645.0f, descending[45_500].WavelengthNm, precision: 3);
+        Assert.Equal(190.0f, descending[^1].WavelengthNm);
+
+        // Verify over TCP Passive Scan (501 points: 400.00 -> 405.00 nm @ 0.01 nm).
+        await using var instrument = new PhoenixVirtualInstrument(
+            new PhoenixInstrumentOptions
+            {
+                IgnoreScanSpeed = true,
+                MoreDataCompletionDelay = TimeSpan.Zero,
+            },
+            new InMemorySpectrumSource(spectrum));
+        instrument.Start();
+
+        await using var client = new PhoenixTestClient();
+        await client.ConnectAsync(instrument.Port);
+        Assert.Equal(PhoenixResponseType.Success, await client.LoginAsync());
+
+        var startResp = await client.SendCommandAsync(
+            PhoenixCommandIds.ScanPassive,
+            PhoenixPayloadCodec.EncodeScanRangeRequest(400.00f, 405.00f, 0.01f));
+        Assert.Equal(PhoenixResponseType.Success, startResp.ResponseType);
+
+        var received = new List<WavelengthPoint>();
+        uint cursor = 0;
+        var lastType = PhoenixResponseType.MoreData;
+        while (lastType == PhoenixResponseType.MoreData)
+        {
+            var readResp = await client.SendCommandAsync(
+                PhoenixCommandIds.ScanPassiveRead,
+                PhoenixPayloadCodec.EncodePassiveReadRequest(cursor));
+            lastType = readResp.ResponseType;
+            var payload = PhoenixPayloadCodec.DecodePassiveScanReadResponse(readResp.Data);
+            received.AddRange(payload.Points);
+            cursor += (uint)payload.Points.Count;
+            if (payload.Points.Count == 0 && lastType == PhoenixResponseType.MoreData)
+            {
+                await Task.Delay(5);
+            }
+        }
+
+        Assert.Equal(501, received.Count);
+        Assert.Equal(400.0f, received[0].WavelengthNm);
+        Assert.Equal(402.50f, received[250].WavelengthNm, precision: 3);
+        Assert.Equal(405.0f, received[^1].WavelengthNm);
+    }
+
+    [Fact]
+    public async Task ActiveTimeScanAndActiveWavelengthScan_StopCleanlyOnCancelStopWithoutFabricatingCancelledFrame()
+    {
+        await using var instrument = new PhoenixVirtualInstrument(new PhoenixInstrumentOptions
+        {
+            IgnoreScanSpeed = false,
+            MoreDataCompletionDelay = TimeSpan.Zero,
+        });
+        instrument.Start();
+
+        await using var client = new PhoenixTestClient();
+        await using var observer = new PhoenixTestClient();
+        await client.ConnectAsync(instrument.Port);
+        await observer.ConnectAsync(instrument.Port);
+        Assert.Equal(PhoenixResponseType.Success, await client.LoginAsync());
+
+        // 1) Active Time Scan (0x02/0x02) + CancelStop (0x06/0x02)
+        await client.SendRawBytesAsync(PhoenixFrameCodec.Encode(PhoenixFrame.CreateData(
+            PhoenixDeviceType.PcSom,
+            PhoenixDeviceType.Mainboard,
+            client.NextSequence(),
+            PhoenixCommandIds.TimeScanActive,
+            PhoenixPayloadCodec.EncodeUInt32(80))));
+
+        // Wait for at least one MoreData point from TimeScanActive.
+        var gotMoreData = false;
+        for (var i = 0; i < 20; i++)
+        {
+            var frame = await client.TryReadNextFrameAsync(TimeSpan.FromSeconds(2));
+            Assert.NotNull(frame);
+            if (frame.MessageType == PhoenixMessageType.Data && frame.Command?.Id == PhoenixCommandIds.TimeScanActive)
+            {
+                var code = (PhoenixResponseType)frame.Command.Arguments.Span[0];
+                Assert.Equal(PhoenixResponseType.MoreData, code);
+                gotMoreData = true;
+                break;
+            }
+        }
+
+        Assert.True(gotMoreData);
+        Assert.Equal((byte)PhoenixSystemState.Busy, (await observer.SendCommandAsync(PhoenixCommandIds.GetSysState)).Data[0]);
+
+        // Cancel TimeScanActive and verify CancelStop finishes cleanly with no fabricated Cancelled(99) frame.
+        await CancelActiveCommandAndVerifyNoCancelledFrameAsync(client, PhoenixCommandIds.TimeScanActive);
+        Assert.Equal((byte)PhoenixSystemState.Idle, (await observer.SendCommandAsync(PhoenixCommandIds.GetSysState)).Data[0]);
+
+        // 2) Active Wavelength Scan (0x02/0x01) + CancelStop (0x06/0x02)
+        var speedResp = await client.SendCommandAsync(PhoenixCommandIds.SetScanSpeed, [(byte)PhoenixScanSpeed.Speed2880]);
+        Assert.Equal(PhoenixResponseType.Success, speedResp.ResponseType);
+
+        await client.SendRawBytesAsync(PhoenixFrameCodec.Encode(PhoenixFrame.CreateData(
+            PhoenixDeviceType.PcSom,
+            PhoenixDeviceType.Mainboard,
+            client.NextSequence(),
+            PhoenixCommandIds.ScanActive,
+            PhoenixPayloadCodec.EncodeScanRangeRequest(190f, 490f, 1.0f))));
+
+        var gotScanBatch = false;
+        for (var i = 0; i < 20; i++)
+        {
+            var frame = await client.TryReadNextFrameAsync(TimeSpan.FromSeconds(3));
+            Assert.NotNull(frame);
+            if (frame.MessageType == PhoenixMessageType.Data && frame.Command?.Id == PhoenixCommandIds.ScanActive)
+            {
+                var code = (PhoenixResponseType)frame.Command.Arguments.Span[0];
+                Assert.Equal(PhoenixResponseType.MoreData, code);
+                gotScanBatch = true;
+                break;
+            }
+        }
+
+        Assert.True(gotScanBatch);
+        Assert.Equal((byte)PhoenixSystemState.Busy, (await observer.SendCommandAsync(PhoenixCommandIds.GetSysState)).Data[0]);
+
+        await CancelActiveCommandAndVerifyNoCancelledFrameAsync(client, PhoenixCommandIds.ScanActive);
+        Assert.Equal((byte)PhoenixSystemState.Idle, (await observer.SendCommandAsync(PhoenixCommandIds.GetSysState)).Data[0]);
+        Assert.Equal(PhoenixResponseType.Success, (await client.SendCommandAsync(PhoenixCommandIds.ReadPoint)).ResponseType);
+        Assert.Equal(PhoenixResponseType.Success, await client.LogoutAsync());
+    }
+
+    private static async Task CancelActiveCommandAndVerifyNoCancelledFrameAsync(
+        PhoenixTestClient client,
+        PhoenixCommandId targetCommand)
+    {
+        await client.SendRawBytesAsync(PhoenixFrameCodec.Encode(PhoenixFrame.CreateData(
+            PhoenixDeviceType.PcSom,
+            PhoenixDeviceType.Mainboard,
+            client.NextSequence(),
+            PhoenixCommandIds.CancelStop,
+            new byte[] { targetCommand.Command, targetCommand.SubCommand })));
+
+        var sawCancelMoreData = false;
+        var sawCancelSuccess = false;
+        var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(5);
+
+        while (!sawCancelSuccess && DateTimeOffset.UtcNow < deadline)
+        {
+            var frame = await client.TryReadNextFrameAsync(TimeSpan.FromSeconds(2));
+            Assert.NotNull(frame);
+            if (frame.MessageType != PhoenixMessageType.Data || frame.Command is null)
+            {
+                continue;
+            }
+
+            var code = (PhoenixResponseType)frame.Command.Arguments.Span[0];
+            Assert.NotEqual(PhoenixResponseType.Cancelled, code);
+
+            if (frame.Command.Id == PhoenixCommandIds.CancelStop)
+            {
+                Assert.Equal(
+                    new byte[] { targetCommand.Command, targetCommand.SubCommand },
+                    frame.Command.Arguments.Span[1..].ToArray());
+                if (code == PhoenixResponseType.MoreData)
+                {
+                    sawCancelMoreData = true;
+                }
+                else if (code == PhoenixResponseType.Success)
+                {
+                    sawCancelSuccess = true;
+                }
+            }
+        }
+
+        Assert.True(sawCancelMoreData, "CancelStop did not emit MoreData.");
+        Assert.True(sawCancelSuccess, "CancelStop did not emit Success.");
+
+        // Confirm no stray Cancelled(99) or further active scan frames arrive after CancelStop Success.
+        var trailing = await client.TryReadNextFrameAsync(TimeSpan.FromMilliseconds(80));
+        Assert.Null(trailing);
+    }
+
+    [Fact]
+    public async Task PassiveScanInitializationFailure_ReleasesInstrumentBusyStateAndReturnsError()
+    {
+        // Case 1: ScanPassive fails initialization because default spectrum is TimeMs rather than WavelengthNm.
+        var timeOnlySource = new InMemorySpectrumSource(new SourceSpectrum(
+            "time-only",
+            SpectrumAxisKind.TimeMs,
+            SpectrumQuantityKind.Absorbance,
+            [0.0, 100.0],
+            [0.1, 0.2]));
+
+        await using (var timeMismatchInst = new PhoenixVirtualInstrument(
+            new PhoenixInstrumentOptions { MoreDataCompletionDelay = TimeSpan.Zero },
+            timeOnlySource))
+        {
+            timeMismatchInst.Start();
+
+            await using var client = new PhoenixTestClient();
+            await client.ConnectAsync(timeMismatchInst.Port);
+            Assert.Equal(PhoenixResponseType.Success, await client.LoginAsync("user-a", 1));
+
+            var failResp = await client.SendCommandAsync(
+                PhoenixCommandIds.ScanPassive,
+                PhoenixPayloadCodec.EncodeScanRangeRequest(400f, 380f, 1.0f));
+            Assert.Equal(PhoenixResponseType.FileFormatMismatch, failResp.ResponseType);
+
+            // Busy state must be released immediately; instrument is Idle and Logout succeeds.
+            var stateResp = await client.SendCommandAsync(PhoenixCommandIds.GetSysState);
+            Assert.Equal((byte)PhoenixSystemState.Idle, stateResp.Data[0]);
+            Assert.Equal(PhoenixResponseType.Success, await client.LogoutAsync("user-a", 1));
+        }
+
+        // Case 2: TimeScanPassive fails initialization when ISpectrumSource throws an unexpected exception.
+        await using (var throwingInst = new PhoenixVirtualInstrument(
+            new PhoenixInstrumentOptions { MoreDataCompletionDelay = TimeSpan.Zero },
+            new ThrowingSpectrumSource()))
+        {
+            throwingInst.Start();
+
+            await using var client = new PhoenixTestClient();
+            await client.ConnectAsync(throwingInst.Port);
+            Assert.Equal(PhoenixResponseType.Success, await client.LoginAsync("user-b", 2));
+
+            var failResp = await client.SendCommandAsync(
+                PhoenixCommandIds.TimeScanPassive,
+                PhoenixPayloadCodec.EncodeUInt32(100));
+            Assert.Equal(PhoenixResponseType.Failure, failResp.ResponseType);
+
+            var stateResp = await client.SendCommandAsync(PhoenixCommandIds.GetSysState);
+            Assert.Equal((byte)PhoenixSystemState.Idle, stateResp.Data[0]);
+            Assert.Equal(PhoenixResponseType.Success, await client.LogoutAsync("user-b", 2));
+        }
+    }
+
+    private sealed class ThrowingSpectrumSource : ISpectrumSource
+    {
+        public bool TryGetSpectrum(string sampleName, out SourceSpectrum spectrum)
+        {
+            spectrum = default!;
+            return false;
+        }
+
+        public SourceSpectrum GetDefaultSpectrum()
+            => throw new IOException("Simulated spectrum store read failure.");
+    }
+
     private static async Task<PhoenixCommandResponse> ReadPassiveUntilNonEmptyAsync(PhoenixTestClient client, uint startIndex)
     {
         for (var i = 0; i < 40; i++)

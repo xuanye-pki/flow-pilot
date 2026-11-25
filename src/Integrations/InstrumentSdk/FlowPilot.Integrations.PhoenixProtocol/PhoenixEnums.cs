@@ -39,6 +39,12 @@ public enum PhoenixResponseType : byte
     MoreData = 0x80,
     FileNotFound = 0xC3,
     FileFormatMismatch = 0xC4,
+
+    /// <summary>
+    /// Internal sentinel retained for legacy UV-Touch enum compatibility.
+    /// Pomelo.Phoenix suppresses this value before wire transmission and PhoenixClient ignores it;
+    /// real firmware terminal behavior for CancelStop requires S0 hardware verification.
+    /// </summary>
     Cancelled = 99,
 }
 

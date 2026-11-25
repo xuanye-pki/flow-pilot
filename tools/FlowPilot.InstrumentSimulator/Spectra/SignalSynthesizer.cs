@@ -55,20 +55,49 @@ public sealed class SignalSynthesizer
             throw new ArgumentOutOfRangeException(nameof(intervalNm), "Wavelength interval must be positive.");
         }
 
+        return GenerateWavelengthScan(
+            spectrum,
+            (decimal)startWavelengthNm,
+            (decimal)endWavelengthNm,
+            (decimal)intervalNm,
+            darkSignalEnabled,
+            sampleDarkOffset,
+            referenceDarkOffset,
+            autoZeroMode);
+    }
+
+    public List<WavelengthPoint> GenerateWavelengthScan(
+        SourceSpectrum spectrum,
+        decimal startWavelengthNm,
+        decimal endWavelengthNm,
+        decimal intervalNm,
+        bool darkSignalEnabled,
+        int sampleDarkOffset,
+        int referenceDarkOffset,
+        PhoenixAutoZeroMode autoZeroMode)
+    {
+        if (intervalNm <= 0m)
+        {
+            throw new ArgumentOutOfRangeException(nameof(intervalNm), "Wavelength interval must be positive.");
+        }
+
         if (spectrum.AxisKind != SpectrumAxisKind.WavelengthNm)
         {
             throw new InvalidOperationException($"Expected WavelengthNm spectrum, got {spectrum.AxisKind}.");
         }
 
         var descending = startWavelengthNm > endWavelengthNm;
-        var direction = descending ? -intervalNm : intervalNm;
-        var points = new List<WavelengthPoint>();
+        var signedStep = descending ? -intervalNm : intervalNm;
+        var span = Math.Abs(endWavelengthNm - startWavelengthNm);
+        var tolerance = intervalNm * 1e-6m;
+        var stepCount = (int)Math.Floor((span + tolerance) / intervalNm);
+        var pointCount = stepCount + 1;
+        var points = new List<WavelengthPoint>(pointCount);
 
-        for (var wl = startWavelengthNm;
-             descending ? wl >= endWavelengthNm - AxisTolerance : wl <= endWavelengthNm + AxisTolerance;
-             wl += direction)
+        for (var i = 0; i < pointCount; i++)
         {
-            var (sample, reference) = EvaluateAdcAt(spectrum, wl);
+            var wlDecimal = startWavelengthNm + (i * signedStep);
+            var (sample, reference) = EvaluateAdcAt(spectrum, (double)wlDecimal);
             (sample, reference) = ApplyPostProcessing(
                 sample,
                 reference,
@@ -76,7 +105,7 @@ public sealed class SignalSynthesizer
                 sampleDarkOffset,
                 referenceDarkOffset,
                 autoZeroMode);
-            points.Add(new WavelengthPoint(wl, sample, reference));
+            points.Add(new WavelengthPoint((float)wlDecimal, sample, reference));
         }
 
         return points;
@@ -91,9 +120,13 @@ public sealed class SignalSynthesizer
         {
             var minT = spectrum.AxisAscending[0];
             var maxT = spectrum.AxisAscending[^1];
-            var points = new List<TimePoint>();
-            for (var t = minT; t <= maxT + AxisTolerance; t += intervalMs)
+            var step = (double)intervalMs;
+            var span = Math.Max(0.0, maxT - minT);
+            var count = (int)Math.Floor((span + AxisTolerance) / step) + 1;
+            var points = new List<TimePoint>(count);
+            for (var i = 0; i < count; i++)
             {
+                var t = minT + (i * step);
                 var (sample, reference) = EvaluateAdcAt(spectrum, t);
                 points.Add(new TimePoint(sample, reference));
             }

@@ -105,13 +105,33 @@ public static class PhoenixPayloadCodec
         return result;
     }
 
+    public static bool TryDecodeScanRangeRequestCentiNm(
+        ReadOnlySpan<byte> data,
+        out int startCentiNm,
+        out int endCentiNm,
+        out short intervalCentiNm)
+    {
+        if (data.Length < 10)
+        {
+            startCentiNm = 0;
+            endCentiNm = 0;
+            intervalCentiNm = 0;
+            return false;
+        }
+
+        startCentiNm = BinaryPrimitives.ReadInt32LittleEndian(data[..4]);
+        endCentiNm = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(4, 4));
+        intervalCentiNm = BinaryPrimitives.ReadInt16LittleEndian(data.Slice(8, 2));
+        return true;
+    }
+
     public static bool TryDecodeScanRangeRequest(
         ReadOnlySpan<byte> data,
         out float startWavelengthNm,
         out float endWavelengthNm,
         out float intervalNm)
     {
-        if (data.Length < 10)
+        if (!TryDecodeScanRangeRequestCentiNm(data, out var startCentiNm, out var endCentiNm, out var intervalCentiNm))
         {
             startWavelengthNm = 0;
             endWavelengthNm = 0;
@@ -119,9 +139,9 @@ public static class PhoenixPayloadCodec
             return false;
         }
 
-        startWavelengthNm = BinaryPrimitives.ReadInt32LittleEndian(data[..4]) / (float)WavelengthScaleFactor;
-        endWavelengthNm = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(4, 4)) / (float)WavelengthScaleFactor;
-        intervalNm = BinaryPrimitives.ReadInt16LittleEndian(data.Slice(8, 2)) / (float)WavelengthScaleFactor;
+        startWavelengthNm = startCentiNm / (float)WavelengthScaleFactor;
+        endWavelengthNm = endCentiNm / (float)WavelengthScaleFactor;
+        intervalNm = intervalCentiNm / (float)WavelengthScaleFactor;
         return true;
     }
 

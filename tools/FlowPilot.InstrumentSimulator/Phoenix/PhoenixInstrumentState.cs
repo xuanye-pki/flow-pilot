@@ -17,8 +17,11 @@ public sealed class PhoenixInstrumentState
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
 
+    private sealed record ActiveCommandHandle(CancellationTokenSource Cts, TaskCompletionSource Done);
+
     private readonly Lock _lock = new();
     private readonly PhoenixInstrumentOptions _initialOptions;
+    private readonly Dictionary<(string ConnectionId, PhoenixCommandId CommandId), ActiveCommandHandle> _activeCommands = new();
 
     private ActiveControllerSession? _activeController;
     private string _serialNumber = string.Empty;
@@ -64,10 +67,24 @@ public sealed class PhoenixInstrumentState
     public AttachedAccessoryMode AttachedAccessory => _initialOptions.AttachedAccessory;
     public LinearCellChangerOptions LinearCellChangerOptions => _initialOptions.LinearCellChanger;
 
+    public bool IsInstrumentBusy
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _activeCommands.Count > 0;
+            }
+        }
+    }
+
     public void ResetToInitialDefaults()
     {
+        ActiveCommandHandle[] activeHandles;
         lock (_lock)
         {
+            activeHandles = [.. _activeCommands.Values];
+            _activeCommands.Clear();
             _activeController = null;
             _serialNumber = _initialOptions.SerialNumber;
             _model = _initialOptions.Model;
@@ -144,6 +161,19 @@ public sealed class PhoenixInstrumentState
             _registeredSamples.Clear();
             _activeSampleOverride = null;
         }
+
+        foreach (var handle in activeHandles)
+        {
+            try
+            {
+                handle.Cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            handle.Done.TrySetResult();
+        }
     }
 
     #region Exclusive Controller Login
@@ -154,6 +184,11 @@ public sealed class PhoenixInstrumentState
         {
             if (_activeController is null)
             {
+                if (_activeCommands.Count > 0)
+                {
+                    return false;
+                }
+
                 _activeController = new ActiveControllerSession(connectionId, userName, authKey);
                 return true;
             }
@@ -166,23 +201,31 @@ public sealed class PhoenixInstrumentState
     }
 
     public bool TryLogout(string connectionId, string userName, int authKey)
+        => TryLogoutWithStatus(connectionId, userName, authKey) == PhoenixResponseType.Success;
+
+    public PhoenixResponseType TryLogoutWithStatus(string connectionId, string userName, int authKey)
     {
         lock (_lock)
         {
             if (_activeController is null)
             {
-                return true;
+                return PhoenixResponseType.Success;
             }
 
-            if (_activeController.ConnectionId == connectionId
-                && string.Equals(_activeController.UserName, userName, StringComparison.Ordinal)
-                && _activeController.AuthKey == authKey)
+            if (_activeController.ConnectionId != connectionId
+                || !string.Equals(_activeController.UserName, userName, StringComparison.Ordinal)
+                || _activeController.AuthKey != authKey)
             {
-                _activeController = null;
-                return true;
+                return PhoenixResponseType.LoginFailed;
             }
 
-            return false;
+            if (_activeCommands.Count > 0)
+            {
+                return PhoenixResponseType.SystemBusy;
+            }
+
+            _activeController = null;
+            return PhoenixResponseType.Success;
         }
     }
 
@@ -210,6 +253,144 @@ public sealed class PhoenixInstrumentState
         lock (_lock)
         {
             return _activeController;
+        }
+    }
+
+    internal bool TryRegisterActiveCommand(
+        string connectionId,
+        PhoenixCommandId id,
+        CancellationToken sessionToken,
+        out CancellationTokenSource cts)
+    {
+        lock (_lock)
+        {
+            if (_activeCommands.Count > 0)
+            {
+                cts = null!;
+                return false;
+            }
+
+            cts = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _activeCommands[(connectionId, id)] = new ActiveCommandHandle(cts, done);
+            return true;
+        }
+    }
+
+    internal void UnregisterActiveCommand(
+        string connectionId,
+        PhoenixCommandId id,
+        CancellationTokenSource expectedCts)
+    {
+        TaskCompletionSource? done = null;
+        lock (_lock)
+        {
+            var key = (connectionId, id);
+            if (_activeCommands.TryGetValue(key, out var handle) && ReferenceEquals(handle.Cts, expectedCts))
+            {
+                _activeCommands.Remove(key);
+                done = handle.Done;
+            }
+        }
+
+        done?.TrySetResult();
+        expectedCts.Dispose();
+    }
+
+    internal async Task<bool> CancelActiveCommandAsync(
+        string connectionId,
+        PhoenixCommandId id,
+        CancellationToken cancellationToken = default)
+    {
+        ActiveCommandHandle? handle;
+        lock (_lock)
+        {
+            _activeCommands.TryGetValue((connectionId, id), out handle);
+        }
+
+        if (handle is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            handle.Cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        try
+        {
+            await handle.Done.Task.WaitAsync(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+        }
+        catch (OperationCanceledException)
+        {
+        }
+
+        return true;
+    }
+
+    internal async Task CancelAllCommandsForConnectionAsync(string connectionId)
+    {
+        List<ActiveCommandHandle> handles;
+        lock (_lock)
+        {
+            handles = _activeCommands
+                .Where(pair => string.Equals(pair.Key.ConnectionId, connectionId, StringComparison.Ordinal))
+                .Select(pair => pair.Value)
+                .ToList();
+        }
+
+        if (handles.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var handle in handles)
+        {
+            try
+            {
+                handle.Cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        try
+        {
+            await Task.WhenAll(handles.Select(h => h.Done.Task)).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    internal void CancelAllActiveCommands()
+    {
+        ActiveCommandHandle[] handles;
+        lock (_lock)
+        {
+            handles = [.. _activeCommands.Values];
+        }
+
+        foreach (var handle in handles)
+        {
+            try
+            {
+                handle.Cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
         }
     }
 

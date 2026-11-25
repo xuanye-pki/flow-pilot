@@ -27,7 +27,6 @@ internal sealed class PhoenixConnectionSession : IAsyncDisposable
     private readonly Queue<ushort> _recentRequestSequences = new();
 
     private readonly ConcurrentDictionary<ushort, TaskCompletionSource> _pendingAcks = new();
-    private readonly ConcurrentDictionary<PhoenixCommandId, CancellationTokenSource> _activeCommandTasks = new();
     private readonly Lock _writeLock = new();
 
     private int _responseSequence;
@@ -36,6 +35,7 @@ internal sealed class PhoenixConnectionSession : IAsyncDisposable
 
     public string ConnectionId { get; } = Guid.NewGuid().ToString("N");
     public bool IsConnected => Volatile.Read(ref _disposed) == 0 && _tcpClient.Connected;
+    public CancellationToken SessionToken => _sessionCts.Token;
 
     internal sealed record OutboundItem(
         PhoenixFrame Frame,
@@ -71,47 +71,6 @@ internal sealed class PhoenixConnectionSession : IAsyncDisposable
         var next = Interlocked.Increment(ref _responseSequence);
         var wrapped = (ushort)(next % ushort.MaxValue);
         return wrapped == 0 ? (ushort)1 : wrapped;
-    }
-
-    public bool IsBusy => !_activeCommandTasks.IsEmpty;
-
-    public CancellationTokenSource RegisterActiveCommand(PhoenixCommandId id)
-    {
-        var linked = CancellationTokenSource.CreateLinkedTokenSource(_sessionCts.Token);
-        _activeCommandTasks[id] = linked;
-        return linked;
-    }
-
-    public void UnregisterActiveCommand(PhoenixCommandId id, CancellationTokenSource expectedCts)
-    {
-        if (_activeCommandTasks.TryGetValue(id, out var existing) && ReferenceEquals(existing, expectedCts))
-        {
-            _activeCommandTasks.TryRemove(id, out _);
-        }
-
-        expectedCts.Dispose();
-    }
-
-    public bool CancelActiveCommand(PhoenixCommandId id)
-    {
-        if (_activeCommandTasks.TryRemove(id, out var cts))
-        {
-            cts.Cancel();
-            return true;
-        }
-
-        return false;
-    }
-
-    public void CancelAllActiveCommands()
-    {
-        foreach (var key in _activeCommandTasks.Keys.ToList())
-        {
-            if (_activeCommandTasks.TryRemove(key, out var cts))
-            {
-                cts.Cancel();
-            }
-        }
     }
 
     public void EnqueueResponse(
@@ -197,7 +156,6 @@ internal sealed class PhoenixConnectionSession : IAsyncDisposable
         finally
         {
             _outboundChannel.Writer.TryComplete();
-            CancelAllActiveCommands();
             CancelAllPendingAcks();
             try
             {
@@ -417,7 +375,6 @@ internal sealed class PhoenixConnectionSession : IAsyncDisposable
             return ValueTask.CompletedTask;
         }
 
-        CancelAllActiveCommands();
         CancelAllPendingAcks();
 
         try

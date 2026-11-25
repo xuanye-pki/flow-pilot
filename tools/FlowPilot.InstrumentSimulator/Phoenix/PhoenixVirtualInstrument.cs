@@ -104,6 +104,7 @@ public sealed class PhoenixVirtualInstrument : IAsyncDisposable
                 finally
                 {
                     _sessions.TryRemove(session.ConnectionId, out _);
+                    await State.CancelAllCommandsForConnectionAsync(session.ConnectionId).ConfigureAwait(false);
                     State.ReleaseControllerIfOwned(session.ConnectionId);
                     _dispatcher.OnSessionDisconnected(session);
                     await session.DisposeAsync().ConfigureAwait(false);
@@ -129,7 +130,6 @@ public sealed class PhoenixVirtualInstrument : IAsyncDisposable
                 {
                     if (now - session.LastActivityUtc > _options.SessionIdleTimeout)
                     {
-                        State.ReleaseControllerIfOwned(session.ConnectionId);
                         session.ForceDisconnect();
                     }
                 }
@@ -142,13 +142,13 @@ public sealed class PhoenixVirtualInstrument : IAsyncDisposable
 
     private void HandleVirtualReboot()
     {
+        _passiveStore.ClearAll();
+        State.ResetToInitialDefaults();
+
         foreach (var session in _sessions.Values)
         {
             session.ForceDisconnect();
         }
-
-        _passiveStore.ClearAll();
-        State.ResetToInitialDefaults();
     }
 
     public async ValueTask DisposeAsync()

@@ -107,8 +107,8 @@ internal sealed class PhoenixCommandDispatcher
             return;
         }
 
-        // Check busy state
-        if (!SkipsBusyCheck(id) && session.IsBusy)
+        // Check busy state (instrument-wide)
+        if (!SkipsBusyCheck(id) && _state.IsInstrumentBusy)
         {
             SendSingleResponse(session, requestFrame, PhoenixResponseType.SystemBusy, default, interference);
             return;
@@ -149,7 +149,7 @@ internal sealed class PhoenixCommandDispatcher
 
         if (id == PhoenixCommandIds.GetSysState)
         {
-            var sysState = session.IsBusy ? PhoenixSystemState.Busy : PhoenixSystemState.Idle;
+            var sysState = _state.IsInstrumentBusy ? PhoenixSystemState.Busy : PhoenixSystemState.Idle;
             var payload = PhoenixPayloadCodec.EncodeSystemState(sysState);
             SendSingleResponse(session, requestFrame, PhoenixResponseType.Success, payload, interference);
             return;
@@ -578,7 +578,7 @@ internal sealed class PhoenixCommandDispatcher
             }
 
             var targetId = new PhoenixCommandId(argsMemory.Span[0], argsMemory.Span[1]);
-            session.CancelActiveCommand(targetId);
+            await _state.CancelActiveCommandAsync(session.ConnectionId, targetId, cancellationToken).ConfigureAwait(false);
             byte[] echo = [argsMemory.Span[0], argsMemory.Span[1]];
             await SendTwoPhaseResponseAsync(session, requestFrame, echo, includeDataInMoreData: true, interference, cancellationToken).ConfigureAwait(false);
             return;
@@ -805,9 +805,7 @@ internal sealed class PhoenixCommandDispatcher
             PhoenixLoginType.Login => _state.TryLogin(session.ConnectionId, userName, authKey)
                 ? PhoenixResponseType.Success
                 : PhoenixResponseType.LoginFailed,
-            PhoenixLoginType.Logout => _state.TryLogout(session.ConnectionId, userName, authKey)
-                ? PhoenixResponseType.Success
-                : PhoenixResponseType.LoginFailed,
+            PhoenixLoginType.Logout => _state.TryLogoutWithStatus(session.ConnectionId, userName, authKey),
             _ => PhoenixResponseType.InvalidParameter,
         };
 
@@ -903,7 +901,12 @@ internal sealed class PhoenixCommandDispatcher
             return;
         }
 
-        var cts = session.RegisterActiveCommand(requestFrame.Command!.Id);
+        if (!_state.TryRegisterActiveCommand(session.ConnectionId, requestFrame.Command!.Id, session.SessionToken, out var cts))
+        {
+            SendSingleResponse(session, requestFrame, PhoenixResponseType.SystemBusy, default, interference);
+            return;
+        }
+
         try
         {
             var (_, offsetMicrosteps) = _state.GetMotorParam(PhoenixMotorType.Grating);
@@ -928,7 +931,7 @@ internal sealed class PhoenixCommandDispatcher
         }
         finally
         {
-            session.UnregisterActiveCommand(requestFrame.Command!.Id, cts);
+            _state.UnregisterActiveCommand(session.ConnectionId, requestFrame.Command!.Id, cts);
         }
     }
 
@@ -944,19 +947,29 @@ internal sealed class PhoenixCommandDispatcher
             return;
         }
 
-        var startWl = BinaryPrimitives.ReadInt32LittleEndian(argsMemory.Span.Slice(1, 4)) / (float)PhoenixPayloadCodec.WavelengthScaleFactor;
-        var endWl = BinaryPrimitives.ReadInt32LittleEndian(argsMemory.Span.Slice(5, 4)) / (float)PhoenixPayloadCodec.WavelengthScaleFactor;
-        var interval = BinaryPrimitives.ReadInt16LittleEndian(argsMemory.Span.Slice(9, 2)) / (float)PhoenixPayloadCodec.WavelengthScaleFactor;
-        if (interval <= 0f)
+        if (!PhoenixPayloadCodec.TryDecodeScanRangeRequestCentiNm(
+                argsMemory.Span[1..],
+                out var startCenti,
+                out var endCenti,
+                out var intervalCenti)
+            || intervalCenti <= 0)
         {
             SendSingleResponse(session, requestFrame, PhoenixResponseType.InvalidParameter, default, interference);
             return;
         }
 
-        var cts = session.RegisterActiveCommand(requestFrame.Command!.Id);
+        if (!_state.TryRegisterActiveCommand(session.ConnectionId, requestFrame.Command!.Id, session.SessionToken, out var cts))
+        {
+            SendSingleResponse(session, requestFrame, PhoenixResponseType.SystemBusy, default, interference);
+            return;
+        }
+
         try
         {
-            var points = GenerateActiveWavelengthPoints(startWl, endWl, interval);
+            var points = GenerateActiveWavelengthPoints(
+                startCenti / (decimal)PhoenixPayloadCodec.WavelengthScaleFactor,
+                endCenti / (decimal)PhoenixPayloadCodec.WavelengthScaleFactor,
+                intervalCenti / (decimal)PhoenixPayloadCodec.WavelengthScaleFactor);
             await StreamBatchesAsync(
                 session,
                 requestFrame,
@@ -971,7 +984,7 @@ internal sealed class PhoenixCommandDispatcher
         }
         finally
         {
-            session.UnregisterActiveCommand(requestFrame.Command!.Id, cts);
+            _state.UnregisterActiveCommand(session.ConnectionId, requestFrame.Command!.Id, cts);
         }
     }
 
@@ -981,18 +994,30 @@ internal sealed class PhoenixCommandDispatcher
         ReadOnlyMemory<byte> argsMemory,
         FrameInterferenceRule? interference)
     {
-        if (!PhoenixPayloadCodec.TryDecodeScanRangeRequest(argsMemory.Span, out var startWl, out var endWl, out var interval)
-            || interval <= 0f)
+        if (!PhoenixPayloadCodec.TryDecodeScanRangeRequestCentiNm(
+                argsMemory.Span,
+                out var startCenti,
+                out var endCenti,
+                out var intervalCenti)
+            || intervalCenti <= 0)
         {
             SendSingleResponse(session, requestFrame, PhoenixResponseType.InvalidParameter, default, interference);
             return;
         }
 
-        var cts = session.RegisterActiveCommand(requestFrame.Command!.Id);
+        if (!_state.TryRegisterActiveCommand(session.ConnectionId, requestFrame.Command!.Id, session.SessionToken, out var cts))
+        {
+            SendSingleResponse(session, requestFrame, PhoenixResponseType.SystemBusy, default, interference);
+            return;
+        }
+
         try
         {
+            var startWl = startCenti / (decimal)PhoenixPayloadCodec.WavelengthScaleFactor;
+            var endWl = endCenti / (decimal)PhoenixPayloadCodec.WavelengthScaleFactor;
+            var interval = intervalCenti / (decimal)PhoenixPayloadCodec.WavelengthScaleFactor;
             var points = GenerateActiveWavelengthPoints(startWl, endWl, interval);
-            var batchDelay = CalculateScanBatchDelay(startWl, endWl, points.Count);
+            var batchDelay = CalculateScanBatchDelay((float)startWl, (float)endWl, points.Count);
             await StreamBatchesAsync(
                 session,
                 requestFrame,
@@ -1007,7 +1032,7 @@ internal sealed class PhoenixCommandDispatcher
         }
         finally
         {
-            session.UnregisterActiveCommand(requestFrame.Command!.Id, cts);
+            _state.UnregisterActiveCommand(session.ConnectionId, requestFrame.Command!.Id, cts);
         }
     }
 
@@ -1038,7 +1063,12 @@ internal sealed class PhoenixCommandDispatcher
             return;
         }
 
-        var cts = session.RegisterActiveCommand(requestFrame.Command!.Id);
+        if (!_state.TryRegisterActiveCommand(session.ConnectionId, requestFrame.Command!.Id, session.SessionToken, out var cts))
+        {
+            SendSingleResponse(session, requestFrame, PhoenixResponseType.SystemBusy, default, interference);
+            return;
+        }
+
         try
         {
             var spectrum = ResolveActiveSpectrum();
@@ -1054,7 +1084,7 @@ internal sealed class PhoenixCommandDispatcher
                 var pt = rawPoints[index % rawPoints.Count];
                 var (s, r) = _synthesizer.ApplyPostProcessing(pt.SampleAdc, pt.ReferenceAdc, darkOn, sampleDark, refDark, azMode);
                 var payload = PhoenixPayloadCodec.EncodePointPair(s, r);
-                SendSingleResponse(session, requestFrame, PhoenixResponseType.MoreData, payload, interference);
+                SendSingleResponse(session, requestFrame, PhoenixResponseType.MoreData, payload, interference, cts.Token);
                 index++;
 
                 var delay = _options.IgnoreScanSpeed ? TimeSpan.FromMilliseconds(5) : TimeSpan.FromMilliseconds(intervalMs);
@@ -1066,7 +1096,7 @@ internal sealed class PhoenixCommandDispatcher
         }
         finally
         {
-            session.UnregisterActiveCommand(requestFrame.Command!.Id, cts);
+            _state.UnregisterActiveCommand(session.ConnectionId, requestFrame.Command!.Id, cts);
         }
     }
 
@@ -1076,60 +1106,57 @@ internal sealed class PhoenixCommandDispatcher
         ReadOnlySpan<byte> args,
         FrameInterferenceRule? interference)
     {
-        if (!PhoenixPayloadCodec.TryDecodeScanRangeRequest(args, out var startWl, out var endWl, out var interval)
-            || interval <= 0f)
+        if (!PhoenixPayloadCodec.TryDecodeScanRangeRequestCentiNm(
+                args,
+                out var startCenti,
+                out var endCenti,
+                out var intervalCenti)
+            || intervalCenti <= 0)
         {
             SendSingleResponse(session, requestFrame, PhoenixResponseType.InvalidParameter, default, interference);
             return;
         }
 
-        var points = GenerateActiveWavelengthPoints(startWl, endWl, interval);
-        var sessionKey = GetPassiveSessionKey(session);
-        var generation = _passiveStore.BeginSession(sessionKey, PassiveScanKind.Wavelength);
-        var cts = session.RegisterActiveCommand(requestFrame.Command!.Id);
-
-        var pointDelay = CalculatePassivePointDelay(startWl, endWl, points.Count);
-
-        _ = Task.Run(async () =>
-        {
-            try
+        StartGuardedPassiveScan(
+            session,
+            requestFrame,
+            interference,
+            PassiveScanKind.Wavelength,
+            token =>
             {
-                for (var i = 0; i < points.Count; i++)
+                var startWl = startCenti / (decimal)PhoenixPayloadCodec.WavelengthScaleFactor;
+                var endWl = endCenti / (decimal)PhoenixPayloadCodec.WavelengthScaleFactor;
+                var interval = intervalCenti / (decimal)PhoenixPayloadCodec.WavelengthScaleFactor;
+                var points = GenerateActiveWavelengthPoints(startWl, endWl, interval);
+                var pointDelay = CalculatePassivePointDelay((float)startWl, (float)endWl, points.Count);
+
+                return async (sessionKey, generation) =>
                 {
-                    cts.Token.ThrowIfCancellationRequested();
-
-                    await _faults.WaitAtPassiveScanPointIfArmedAsync(i, cts.Token).ConfigureAwait(false);
-
-                    var pt = points[i];
-                    var appended = await AppendWithBackpressureAsync(
-                        sessionKey,
-                        generation,
-                        pt.WavelengthNm,
-                        pt.SampleAdc,
-                        pt.ReferenceAdc,
-                        cts.Token).ConfigureAwait(false);
-                    if (!appended)
+                    for (var i = 0; i < points.Count; i++)
                     {
-                        break;
-                    }
+                        token.ThrowIfCancellationRequested();
+                        await _faults.WaitAtPassiveScanPointIfArmedAsync(i, token).ConfigureAwait(false);
 
-                    if (pointDelay > TimeSpan.Zero)
-                    {
-                        await Task.Delay(pointDelay, _options.TimeProvider, cts.Token).ConfigureAwait(false);
-                    }
-                }
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            finally
-            {
-                _passiveStore.MarkFillComplete(sessionKey, generation);
-                session.UnregisterActiveCommand(requestFrame.Command!.Id, cts);
-            }
-        });
+                        var pt = points[i];
+                        var appended = await AppendWithBackpressureAsync(
+                            sessionKey,
+                            generation,
+                            pt.WavelengthNm,
+                            pt.SampleAdc,
+                            pt.ReferenceAdc,
+                            token).ConfigureAwait(false);
+                        if (!appended)
+                        {
+                            break;
+                        }
 
-        SendSingleResponse(session, requestFrame, PhoenixResponseType.Success, default, interference);
+                        if (pointDelay > TimeSpan.Zero)
+                        {
+                            await Task.Delay(pointDelay, _options.TimeProvider, token).ConfigureAwait(false);
+                        }
+                    }
+                };
+            });
     }
 
     private void HandleTimeScanPassiveStart(
@@ -1151,60 +1178,127 @@ internal sealed class PhoenixCommandDispatcher
             return;
         }
 
-        var spectrum = ResolveActiveSpectrum();
-        var wl = _state.GetGratingWavelength(PhoenixGratingMotorType.Grating);
-        var templatePoints = _synthesizer.GenerateTimeScanPoints(spectrum, intervalMs, wl);
-        var sessionKey = GetPassiveSessionKey(session);
-        var generation = _passiveStore.BeginSession(sessionKey, PassiveScanKind.Time);
-        var cts = session.RegisterActiveCommand(requestFrame.Command!.Id);
-
-        _ = Task.Run(async () =>
-        {
-            try
+        StartGuardedPassiveScan(
+            session,
+            requestFrame,
+            interference,
+            PassiveScanKind.Time,
+            token =>
             {
-                var idx = 0;
-                while (!cts.Token.IsCancellationRequested)
+                var spectrum = ResolveActiveSpectrum();
+                var wl = _state.GetGratingWavelength(PhoenixGratingMotorType.Grating);
+                var templatePoints = _synthesizer.GenerateTimeScanPoints(spectrum, intervalMs, wl);
+                if (templatePoints.Count == 0)
                 {
-                    await _faults.WaitAtPassiveScanPointIfArmedAsync(idx, cts.Token).ConfigureAwait(false);
-
-                    var pt = templatePoints[idx % templatePoints.Count];
-                    var (sampleDark, refDark) = _state.GetFastDarkParam();
-                    var (s, r) = _synthesizer.ApplyPostProcessing(
-                        pt.SampleAdc,
-                        pt.ReferenceAdc,
-                        _state.GetDarkSignal() == PhoenixSwitchState.On,
-                        sampleDark,
-                        refDark,
-                        _state.GetAutoZeroMode());
-
-                    var appended = await AppendWithBackpressureAsync(
-                        sessionKey,
-                        generation,
-                        wavelengthNm: null,
-                        s,
-                        r,
-                        cts.Token).ConfigureAwait(false);
-                    if (!appended)
-                    {
-                        break;
-                    }
-
-                    idx++;
-                    var delay = _options.IgnoreScanSpeed ? TimeSpan.FromMilliseconds(2) : TimeSpan.FromMilliseconds(intervalMs);
-                    await Task.Delay(delay, _options.TimeProvider, cts.Token).ConfigureAwait(false);
+                    throw new InvalidOperationException("Time-scan spectrum did not produce any sample points.");
                 }
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            finally
-            {
-                _passiveStore.MarkFillComplete(sessionKey, generation);
-                session.UnregisterActiveCommand(requestFrame.Command!.Id, cts);
-            }
-        });
 
-        SendSingleResponse(session, requestFrame, PhoenixResponseType.Success, default, interference);
+                return async (sessionKey, generation) =>
+                {
+                    var idx = 0;
+                    while (!token.IsCancellationRequested)
+                    {
+                        await _faults.WaitAtPassiveScanPointIfArmedAsync(idx, token).ConfigureAwait(false);
+
+                        var pt = templatePoints[idx % templatePoints.Count];
+                        var (sampleDark, refDark) = _state.GetFastDarkParam();
+                        var (s, r) = _synthesizer.ApplyPostProcessing(
+                            pt.SampleAdc,
+                            pt.ReferenceAdc,
+                            _state.GetDarkSignal() == PhoenixSwitchState.On,
+                            sampleDark,
+                            refDark,
+                            _state.GetAutoZeroMode());
+
+                        var appended = await AppendWithBackpressureAsync(
+                            sessionKey,
+                            generation,
+                            wavelengthNm: null,
+                            s,
+                            r,
+                            token).ConfigureAwait(false);
+                        if (!appended)
+                        {
+                            break;
+                        }
+
+                        idx++;
+                        var delay = _options.IgnoreScanSpeed ? TimeSpan.FromMilliseconds(2) : TimeSpan.FromMilliseconds(intervalMs);
+                        await Task.Delay(delay, _options.TimeProvider, token).ConfigureAwait(false);
+                    }
+                };
+            });
+    }
+
+    private void StartGuardedPassiveScan(
+        PhoenixConnectionSession session,
+        PhoenixFrame requestFrame,
+        FrameInterferenceRule? interference,
+        PassiveScanKind kind,
+        Func<CancellationToken, Func<string, ulong, Task>> prepareWorker)
+    {
+        if (!_state.TryRegisterActiveCommand(session.ConnectionId, requestFrame.Command!.Id, session.SessionToken, out var cts))
+        {
+            SendSingleResponse(session, requestFrame, PhoenixResponseType.SystemBusy, default, interference);
+            return;
+        }
+
+        var sessionKey = GetPassiveSessionKey(session);
+        ulong generation = 0;
+        var beganSession = false;
+        var startedBackgroundTask = false;
+        PhoenixResponseType? errorResponse = null;
+
+        try
+        {
+            var worker = prepareWorker(cts.Token);
+            generation = _passiveStore.BeginSession(sessionKey, kind);
+            beganSession = true;
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await worker(sessionKey, generation).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                finally
+                {
+                    _passiveStore.MarkFillComplete(sessionKey, generation);
+                    _state.UnregisterActiveCommand(session.ConnectionId, requestFrame.Command!.Id, cts);
+                }
+            });
+            startedBackgroundTask = true;
+        }
+        catch (InvalidOperationException) when (!startedBackgroundTask)
+        {
+            errorResponse = PhoenixResponseType.FileFormatMismatch;
+        }
+        catch (Exception) when (!startedBackgroundTask)
+        {
+            errorResponse = PhoenixResponseType.Failure;
+        }
+        finally
+        {
+            if (!startedBackgroundTask)
+            {
+                if (beganSession)
+                {
+                    _passiveStore.MarkFillComplete(sessionKey, generation);
+                }
+
+                _state.UnregisterActiveCommand(session.ConnectionId, requestFrame.Command!.Id, cts);
+            }
+        }
+
+        SendSingleResponse(
+            session,
+            requestFrame,
+            errorResponse ?? PhoenixResponseType.Success,
+            default,
+            interference);
     }
 
     private void HandlePassiveScanRead(
@@ -1274,7 +1368,7 @@ internal sealed class PhoenixCommandDispatcher
         }
     }
 
-    private List<WavelengthPoint> GenerateActiveWavelengthPoints(float startWl, float endWl, float interval)
+    private List<WavelengthPoint> GenerateActiveWavelengthPoints(decimal startWl, decimal endWl, decimal interval)
     {
         var spectrum = ResolveActiveSpectrum();
         var (sampleDark, refDark) = _state.GetFastDarkParam();
