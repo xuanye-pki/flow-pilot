@@ -425,7 +425,7 @@ public static class Program
           --scan-speed <speed>        Optional scan speed (e.g. 480, 960, Speed480)
           --timeout-ms <int>          Per-command timeout in milliseconds (default: 5000)
           --scan-timeout-sec <int>    Overall passive scan timeout in seconds (default: 180)
-          --windows <list>            Comma-separated windows to run: W1, W3 (default: W1)
+          --windows <list>            Comma-separated windows to run (supported: W1, W2, W3, W5; default: W1)
           --w3a-start-nm <float>      W3a long-range start wavelength in nm (default: --start-nm)
           --w3a-end-nm <float>        W3a long-range end wavelength in nm (default: --end-nm)
           --w3a-interval-nm <float>   W3a step interval in nm (default: --interval-nm)

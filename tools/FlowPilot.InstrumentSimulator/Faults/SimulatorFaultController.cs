@@ -45,6 +45,15 @@ public sealed record AutoSamplerFaultRule(
     TimeSpan? ExtraDelay = null,
     int RemainingCount = 1);
 
+public sealed record PassiveReadValueMutationRule(
+    uint? TargetStartIndex = null,
+    int ReadOrdinal = 2,
+    int PointOffsetInBatch = 0,
+    float WavelengthDeltaNm = 0f,
+    int SampleAdcDelta = 0,
+    int ReferenceAdcDelta = 0,
+    int RemainingCount = 1);
+
 /// <summary>
 /// Deterministic programmable fault injector covering ADR-0001's 5 fault primitives
 /// for FT-08/09/13/14/15/17 verification.
@@ -59,6 +68,8 @@ public sealed class SimulatorFaultController
     private SamplingBarrierHandle? _passiveScanBarrier;
     private int? _disconnectBeforePassiveReadOrdinal;
     private int _passiveReadCounter;
+    private PassiveReadValueMutationRule? _passiveReadMutationRule;
+    private int _passiveReadMutationMatchCounter;
     private bool _linearAccessorySilentDrop;
 
     // 1. Frame / ACK interference
@@ -113,6 +124,21 @@ public sealed class SimulatorFaultController
         _autoSamplerRules[commandId] = rule;
     }
 
+    // 6. Passive scan read value mutation (deterministic same-index conflicting value injection for W5)
+    public void InjectPassiveReadValueMutation(PassiveReadValueMutationRule rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(rule.ReadOrdinal);
+        ArgumentOutOfRangeException.ThrowIfNegative(rule.PointOffsetInBatch);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(rule.RemainingCount);
+
+        lock (_stateLock)
+        {
+            _passiveReadMutationRule = rule;
+            _passiveReadMutationMatchCounter = 0;
+        }
+    }
+
     public void Reset()
     {
         _frameRules.Clear();
@@ -124,6 +150,8 @@ public sealed class SimulatorFaultController
             _passiveScanBarrier = null;
             _disconnectBeforePassiveReadOrdinal = null;
             _passiveReadCounter = 0;
+            _passiveReadMutationRule = null;
+            _passiveReadMutationMatchCounter = 0;
             _linearAccessorySilentDrop = false;
         }
     }
@@ -210,6 +238,46 @@ public sealed class SimulatorFaultController
             }
 
             return false;
+        }
+    }
+
+    internal PassiveReadValueMutationRule? ConsumePassiveReadValueMutation(uint startIndex, int pointCount)
+    {
+        if (pointCount <= 0)
+        {
+            return null;
+        }
+
+        lock (_stateLock)
+        {
+            var rule = _passiveReadMutationRule;
+            if (rule is null)
+            {
+                return null;
+            }
+
+            if (rule.TargetStartIndex is { } targetStart && targetStart != startIndex)
+            {
+                return null;
+            }
+
+            _passiveReadMutationMatchCounter++;
+            if (_passiveReadMutationMatchCounter < rule.ReadOrdinal)
+            {
+                return null;
+            }
+
+            if (rule.RemainingCount <= 1)
+            {
+                _passiveReadMutationRule = null;
+                _passiveReadMutationMatchCounter = 0;
+            }
+            else
+            {
+                _passiveReadMutationRule = rule with { RemainingCount = rule.RemainingCount - 1 };
+            }
+
+            return rule;
         }
     }
 
