@@ -89,6 +89,7 @@ The checks compile all .NET projects, test module visibility/dependencies and Se
 
 ## Implementation entry points
 
+- [Documentation index](docs/README.md)
 - [First-release baseline](docs/architecture/00-first-release-baseline.md)
 - [System and module architecture](docs/architecture/01-system-and-modules.md)
 - [S0–S6 slices and verification gates](docs/architecture/04-verification-and-release.md)
