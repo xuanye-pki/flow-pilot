@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/Integrations/InstrumentSdk/FlowPilot.Integrations.PhoenixProtocol/FlowPilot.Integrations.PhoenixProtocol.csproj" />
+    <ProjectReference Include="../../tools/FlowPilot.InstrumentSimulator/FlowPilot.InstrumentSimulator.csproj" />
+    <ProjectReference Include="../../tools/FlowPilot.S0Probe/FlowPilot.S0Probe.csproj" />
+    <ProjectReference Include="../../tools/FlowPilot.S0Probe.Cli/FlowPilot.S0Probe.Cli.csproj" />
+  </ItemGroup>
+</Project>
