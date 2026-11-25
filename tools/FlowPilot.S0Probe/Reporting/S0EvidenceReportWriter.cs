@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using FlowPilot.S0Probe.Runner;
+using FlowPilot.S0Probe.Runner.Windows;
 
 namespace FlowPilot.S0Probe.Reporting;
 
@@ -137,6 +138,11 @@ public static class S0EvidenceReportWriter
                 sb.AppendLine($"| Controller Logout | `{m.LogoutSucceeded}` |");
             }
 
+            if (window.W5Metrics is { } w5)
+            {
+                AppendW5Metrics(sb, w5);
+            }
+
             if (window.Notes.Count > 0)
             {
                 sb.AppendLine();
@@ -168,6 +174,29 @@ public static class S0EvidenceReportWriter
         }
 
         File.WriteAllText(path, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+    }
+
+    private static void AppendW5Metrics(StringBuilder sb, W5IdempotencyAndErrorsMetrics m)
+    {
+        sb.AppendLine("| Metric | Value |");
+        sb.AppendLine("| --- | --- |");
+        sb.AppendLine(FormattableString.Invariant($"| Configured Range | {m.StartWavelengthNm:F2} nm → {m.EndWavelengthNm:F2} nm (step {m.IntervalNm:F2} nm) |"));
+        sb.AppendLine($"| Configured Scan Speed | `{m.ConfiguredScanSpeed?.ToString() ?? "<unchanged>"}` |");
+        sb.AppendLine($"| Coverage (Observed / Expected) | `{m.ObservedPointCount} / {m.ExpectedPointCount}` ({m.ChunkCount} chunks, contiguous={m.IsContiguousFromZero}) |");
+        sb.AppendLine($"| (a) Same-StartIndex Repeat Read | StartIndex=`{m.RepeatReadStartIndex}`, Response=`{m.RepeatReadResponse?.ToString() ?? "N/A"}`, Returned=`{m.RepeatReadReturnedPointCount}`, Deduplicated=`{m.IdempotentDuplicatePointsDeduplicated}` |");
+        sb.AppendLine($"| (b) Integrity Conflict Isolation | ConflictDetected=`{m.IntegrityConflictDetected}`, AcquisitionIsolated=`{m.AcquisitionIsolated}` |");
+        if (m.IntegrityConflict is { } c)
+        {
+            sb.AppendLine(FormattableString.Invariant(
+                $"| Integrity Conflict Detail | Index=`{c.PointIndex}`, Fields=`{string.Join(", ", c.ConflictingFields)}`, OriginalValuePreserved=`{c.OriginalValuePreserved}`, Existing=({c.ExistingWavelengthNm:F4} nm, S={c.ExistingSampleAdc}, R={c.ExistingReferenceAdc}), Incoming=({c.IncomingWavelengthNm:F4} nm, S={c.IncomingSampleAdc}, R={c.IncomingReferenceAdc}) |"));
+        }
+
+        sb.AppendLine($"| (c) Cursor Rewind Read | CursorBefore=`{m.RewindCursorBefore?.ToString(CultureInfo.InvariantCulture) ?? "N/A"}`, Requested=`{m.RewindRequestedIndex?.ToString(CultureInfo.InvariantCulture) ?? "N/A"}`, Response=`{m.RewindReadResponse?.ToString() ?? "N/A"}` |");
+        sb.AppendLine($"| (d) Skip-Ahead Read | Requested=`{m.SkipAheadRequestedIndex?.ToString(CultureInfo.InvariantCulture) ?? "N/A"}`, Response=`{m.SkipAheadResponse?.ToString() ?? "N/A"}`, Returned=`{m.SkipAheadReturnedPointCount?.ToString(CultureInfo.InvariantCulture) ?? "N/A"}` |");
+        sb.AppendLine($"| (e) Unauthenticated ScanPassive | `{m.UnauthenticatedScanResponse?.ToString() ?? "N/A"}` |");
+        sb.AppendLine($"| (f) Conflicting ScanPassive While Busy | `{m.BusyScanResponse?.ToString() ?? "N/A"}` |");
+        sb.AppendLine($"| Post-Scan System State | `{m.PostScanState?.ToString() ?? "Unknown"}` |");
+        sb.AppendLine($"| Controller Logout | `{m.LogoutSucceeded}` |");
     }
 
     private static string FormatNullableFloat(float? value)

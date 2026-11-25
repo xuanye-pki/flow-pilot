@@ -226,4 +226,68 @@ public sealed class FaultInjectionTests
             Assert.Equal("S23Simulator", await asClient.SendCommandAsync("SYSTEM:ID?"));
         }
     }
+
+    [Fact]
+    public async Task Primitive6_PassiveReadValueMutation_MutatesSpecifiedRepeatReadWithoutCorruptingBuffer()
+    {
+        await using var instrument = new PhoenixVirtualInstrument(new PhoenixInstrumentOptions
+        {
+            IgnoreScanSpeed = true,
+            MoreDataCompletionDelay = TimeSpan.Zero,
+        });
+        instrument.Start();
+
+        await using var client = new PhoenixTestClient();
+        await client.ConnectAsync(instrument.Port);
+        Assert.Equal(PhoenixResponseType.Success, await client.LoginAsync());
+
+        // Arm barrier at point 10 so points [0..9] are deterministically buffered before any read.
+        var barrier = instrument.Faults.ArmPassiveScanBarrier(pauseAtPointIndex: 10);
+        instrument.Faults.InjectPassiveReadValueMutation(new PassiveReadValueMutationRule(
+            TargetStartIndex: 0,
+            ReadOrdinal: 2,
+            PointOffsetInBatch: 1,
+            WavelengthDeltaNm: 0.25f,
+            SampleAdcDelta: 123,
+            ReferenceAdcDelta: -45,
+            RemainingCount: 1));
+
+        Assert.Equal(PhoenixResponseType.Success, (await client.SendCommandAsync(
+            PhoenixCommandIds.ScanPassive,
+            PhoenixPayloadCodec.EncodeScanRangeRequest(500f, 480f, 1.0f))).ResponseType);
+
+        await barrier.WaitUntilReachedAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(3));
+
+        // 1st read at StartIndex=0: unmutated
+        var read1 = await client.SendCommandAsync(
+            PhoenixCommandIds.ScanPassiveRead,
+            PhoenixPayloadCodec.EncodePassiveReadRequest(0));
+        Assert.Equal(PhoenixResponseType.MoreData, read1.ResponseType);
+        var batch1 = PhoenixPayloadCodec.DecodePassiveScanReadResponse(read1.Data);
+        Assert.Equal(10, batch1.Points.Count);
+
+        // 2nd read at StartIndex=0: point offset 1 mutated by exact deltas; point offset 0 untouched
+        var read2 = await client.SendCommandAsync(
+            PhoenixCommandIds.ScanPassiveRead,
+            PhoenixPayloadCodec.EncodePassiveReadRequest(0));
+        Assert.Equal(PhoenixResponseType.MoreData, read2.ResponseType);
+        var batch2 = PhoenixPayloadCodec.DecodePassiveScanReadResponse(read2.Data);
+        Assert.Equal(10, batch2.Points.Count);
+
+        Assert.Equal(batch1.Points[0], batch2.Points[0]);
+        Assert.Equal(batch1.Points[1].WavelengthNm + 0.25f, batch2.Points[1].WavelengthNm);
+        Assert.Equal(batch1.Points[1].SampleAdc + 123, batch2.Points[1].SampleAdc);
+        Assert.Equal(batch1.Points[1].ReferenceAdc - 45, batch2.Points[1].ReferenceAdc);
+
+        // 3rd read at StartIndex=0: rule consumed, original buffered values intact
+        var read3 = await client.SendCommandAsync(
+            PhoenixCommandIds.ScanPassiveRead,
+            PhoenixPayloadCodec.EncodePassiveReadRequest(0));
+        Assert.Equal(PhoenixResponseType.MoreData, read3.ResponseType);
+        var batch3 = PhoenixPayloadCodec.DecodePassiveScanReadResponse(read3.Data);
+        Assert.Equal(batch1.Points[1], batch3.Points[1]);
+
+        // Reset clears pending rules and releases barrier
+        instrument.Faults.Reset();
+    }
 }
