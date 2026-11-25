@@ -1,100 +1,90 @@
 using System.Net;
 using System.Runtime.InteropServices;
-using FlowPilot.InstrumentSimulator;
 using FlowPilot.InstrumentSimulator.Configuration;
 using FlowPilot.InstrumentSimulator.Spectra;
 
-var cliOptions = CliArguments.Parse(args);
-if (cliOptions.ShowHelp)
-{
-    CliArguments.PrintHelp();
-    return;
-}
+namespace FlowPilot.InstrumentSimulator.Cli;
 
-var spectrumSource = new InMemorySpectrumSource();
-
-if (!string.IsNullOrWhiteSpace(cliOptions.FixturesDirectory) && Directory.Exists(cliOptions.FixturesDirectory))
+public static class Program
 {
-    foreach (var csvFile in Directory.EnumerateFiles(cliOptions.FixturesDirectory, "*.csv"))
+    public static async Task Main(string[] args)
     {
-        var spectrum = InMemorySpectrumSource.LoadFromCsv(csvFile);
-        spectrumSource.Register(spectrum.Name, spectrum);
-    }
-}
-
-var workstationOptions = new SimulatedWorkstationOptions
-{
-    AttachedAccessory = cliOptions.AccessoryMode,
-    Mainboard = new PhoenixInstrumentOptions
-    {
-        BindAddress = cliOptions.BindAddress,
-        Port = cliOptions.Port,
-        IgnoreScanSpeed = cliOptions.IgnoreScanSpeed,
-        JitterMode = cliOptions.JitterMode,
-        RandomSeed = cliOptions.RandomSeed,
-        InitialPowerOnCalibrated = cliOptions.PreCalibrated,
-    },
-    AutoSampler = cliOptions.AccessoryMode == AttachedAccessoryMode.LegacyAutoSampler
-        ? new AutoSamplerOptions
+        var cliOptions = CliArguments.Parse(args);
+        if (cliOptions.ShowHelp)
         {
-            BindAddress = cliOptions.BindAddress,
-            Port = cliOptions.AutoSamplerPort,
+            CliArguments.PrintHelp();
+            return;
         }
-        : null,
-};
 
-await using var workstation = new SimulatedWorkstation(workstationOptions, spectrumSource);
+        var spectrumSource = new InMemorySpectrumSource();
 
-if (!string.IsNullOrWhiteSpace(cliOptions.StateFilePath))
-{
-    workstation.Mainboard.State.LoadSnapshotIfExists(cliOptions.StateFilePath);
-    if (workstation.AutoSampler is not null)
-    {
-        workstation.AutoSampler.State.LoadSnapshotIfExists(cliOptions.StateFilePath + ".autosampler.json");
+        if (!string.IsNullOrWhiteSpace(cliOptions.FixturesDirectory) && Directory.Exists(cliOptions.FixturesDirectory))
+        {
+            foreach (var csvFile in Directory.EnumerateFiles(cliOptions.FixturesDirectory, "*.csv"))
+            {
+                var spectrum = InMemorySpectrumSource.LoadFromCsv(csvFile);
+                spectrumSource.Register(spectrum.Name, spectrum);
+            }
+        }
+
+        var workstationOptions = cliOptions.ToWorkstationOptions();
+
+        await using var workstation = new SimulatedWorkstation(workstationOptions, spectrumSource);
+
+        if (!string.IsNullOrWhiteSpace(cliOptions.StateFilePath))
+        {
+            workstation.Mainboard.State.LoadSnapshotIfExists(cliOptions.StateFilePath);
+            if (workstation.AutoSampler is not null)
+            {
+                workstation.AutoSampler.State.LoadSnapshotIfExists(cliOptions.StateFilePath + ".autosampler.json");
+            }
+        }
+
+        using var shutdownCts = new CancellationTokenSource();
+        Console.CancelKeyPress += (_, e) =>
+        {
+            e.Cancel = true;
+            shutdownCts.Cancel();
+        };
+
+        using var sigTerm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context =>
+        {
+            context.Cancel = true;
+            shutdownCts.Cancel();
+        });
+
+        workstation.Start();
+
+        Console.WriteLine(
+            $"Phoenix virtual instrument listening on {workstation.Mainboard.Endpoint} " +
+            $"(accessory={workstation.AttachedAccessory}, clearPassiveBufferOnDisconnect={cliOptions.ClearPassiveBufferOnDisconnect})");
+        if (workstation.AutoSampler is not null)
+        {
+            Console.WriteLine($"Legacy AutoSampler listening on {workstation.AutoSampler.Endpoint}");
+        }
+
+        try
+        {
+            await Task.Delay(Timeout.Infinite, shutdownCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+
+        if (!string.IsNullOrWhiteSpace(cliOptions.StateFilePath))
+        {
+            workstation.Mainboard.State.SaveSnapshot(cliOptions.StateFilePath);
+            if (workstation.AutoSampler is not null)
+            {
+                workstation.AutoSampler.State.SaveSnapshot(cliOptions.StateFilePath + ".autosampler.json");
+            }
+        }
+
+        Console.WriteLine("Simulator stopped.");
     }
 }
 
-using var shutdownCts = new CancellationTokenSource();
-Console.CancelKeyPress += (_, e) =>
-{
-    e.Cancel = true;
-    shutdownCts.Cancel();
-};
-
-using var sigTerm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context =>
-{
-    context.Cancel = true;
-    shutdownCts.Cancel();
-});
-
-workstation.Start();
-
-Console.WriteLine($"Phoenix virtual instrument listening on {workstation.Mainboard.Endpoint} (accessory={workstation.AttachedAccessory})");
-if (workstation.AutoSampler is not null)
-{
-    Console.WriteLine($"Legacy AutoSampler listening on {workstation.AutoSampler.Endpoint}");
-}
-
-try
-{
-    await Task.Delay(Timeout.Infinite, shutdownCts.Token).ConfigureAwait(false);
-}
-catch (OperationCanceledException)
-{
-}
-
-if (!string.IsNullOrWhiteSpace(cliOptions.StateFilePath))
-{
-    workstation.Mainboard.State.SaveSnapshot(cliOptions.StateFilePath);
-    if (workstation.AutoSampler is not null)
-    {
-        workstation.AutoSampler.State.SaveSnapshot(cliOptions.StateFilePath + ".autosampler.json");
-    }
-}
-
-Console.WriteLine("Simulator stopped.");
-
-internal sealed class CliArguments
+public sealed class CliArguments
 {
     public bool ShowHelp { get; private set; }
     public IPAddress BindAddress { get; private set; } = IPAddress.Loopback;
@@ -103,10 +93,33 @@ internal sealed class CliArguments
     public int AutoSamplerPort { get; private set; } = 7001;
     public bool IgnoreScanSpeed { get; private set; }
     public bool PreCalibrated { get; private set; }
+    public bool ClearPassiveBufferOnDisconnect { get; private set; } = true;
     public SignalJitterMode JitterMode { get; private set; } = SignalJitterMode.None;
     public int RandomSeed { get; private set; } = 42;
     public string? FixturesDirectory { get; private set; }
     public string? StateFilePath { get; private set; }
+
+    public SimulatedWorkstationOptions ToWorkstationOptions() => new()
+    {
+        AttachedAccessory = AccessoryMode,
+        Mainboard = new PhoenixInstrumentOptions
+        {
+            BindAddress = BindAddress,
+            Port = Port,
+            IgnoreScanSpeed = IgnoreScanSpeed,
+            JitterMode = JitterMode,
+            RandomSeed = RandomSeed,
+            InitialPowerOnCalibrated = PreCalibrated,
+            ClearPassiveBufferOnDisconnect = ClearPassiveBufferOnDisconnect,
+        },
+        AutoSampler = AccessoryMode == AttachedAccessoryMode.LegacyAutoSampler
+            ? new AutoSamplerOptions
+            {
+                BindAddress = BindAddress,
+                Port = AutoSamplerPort,
+            }
+            : null,
+    };
 
     public static CliArguments Parse(string[] args)
     {
@@ -148,6 +161,26 @@ internal sealed class CliArguments
                 case "--pre-calibrated":
                     result.PreCalibrated = true;
                     break;
+                case "--keep-passive-buffer-on-disconnect":
+                    result.ClearPassiveBufferOnDisconnect = false;
+                    break;
+                case "--clear-passive-buffer-on-disconnect":
+                    if (next is not null && !next.StartsWith('-'))
+                    {
+                        if (!bool.TryParse(next, out var clearOnDisconnect))
+                        {
+                            throw new ArgumentException($"Invalid --clear-passive-buffer-on-disconnect value '{next}'. Expected: true or false.");
+                        }
+
+                        result.ClearPassiveBufferOnDisconnect = clearOnDisconnect;
+                        i++;
+                    }
+                    else
+                    {
+                        result.ClearPassiveBufferOnDisconnect = true;
+                    }
+
+                    break;
                 case "--jitter" when next is not null:
                     result.JitterMode = Enum.Parse<SignalJitterMode>(next, ignoreCase: true);
                     i++;
@@ -177,17 +210,19 @@ internal sealed class CliArguments
             FlowPilot.InstrumentSimulator.Cli - Virtual Phoenix UV/Vis instrument host
 
             Options:
-              --bind <ip>                 Bind address (default: 127.0.0.1)
-              --port <port>               Phoenix Mainboard TCP port (default: 7000)
-              --accessory <mode>          Mutually exclusive accessory: none | cell-changer | autosampler (default: none)
-              --autosampler-port <port>   Legacy AutoSampler TCP port when --accessory autosampler (default: 7001)
-              --ignore-scan-speed         Disable physical scan speed pacing
-              --pre-calibrated            Start with power-on calibration marked complete
-              --jitter <mode>             Signal jitter: None | Relative | Absolute (default: None)
-              --seed <int>                Random seed for deterministic jitter (default: 42)
-              --fixtures-dir <dir>        Directory of CSV spectra to register by filename
-              --state-file <path>         Optional JSON snapshot file loaded on startup and saved on graceful shutdown
-              -h, --help                  Show this help message
+              --bind <ip>                                 Bind address (default: 127.0.0.1)
+              --port <port>                               Phoenix Mainboard TCP port (default: 7000)
+              --accessory <mode>                          Mutually exclusive accessory: none | cell-changer | autosampler (default: none)
+              --autosampler-port <port>                   Legacy AutoSampler TCP port when --accessory autosampler (default: 7001)
+              --ignore-scan-speed                         Disable physical scan speed pacing
+              --pre-calibrated                            Start with power-on calibration marked complete
+              --clear-passive-buffer-on-disconnect [bool] Clear passive scan buffer on TCP disconnect (default: true)
+              --keep-passive-buffer-on-disconnect         Retain passive scan buffer across TCP disconnect (Branch B simulation)
+              --jitter <mode>                             Signal jitter: None | Relative | Absolute (default: None)
+              --seed <int>                                Random seed for deterministic jitter (default: 42)
+              --fixtures-dir <dir>                        Directory of CSV spectra to register by filename
+              --state-file <path>                         Optional JSON snapshot file loaded on startup and saved on graceful shutdown
+              -h, --help                                  Show this help message
             """);
     }
 }

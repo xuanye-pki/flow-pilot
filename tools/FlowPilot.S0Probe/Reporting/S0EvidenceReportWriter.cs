@@ -143,6 +143,11 @@ public static class S0EvidenceReportWriter
                 AppendW2Metrics(sb, w2);
             }
 
+            if (window.W4Metrics is { } w4)
+            {
+                AppendW4Metrics(sb, w4);
+            }
+
             if (window.W5Metrics is { } w5)
             {
                 AppendW5Metrics(sb, w5);
@@ -179,6 +184,46 @@ public static class S0EvidenceReportWriter
         }
 
         File.WriteAllText(path, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+    }
+
+    private static void AppendW4Metrics(StringBuilder sb, W4DisconnectReconnectMetrics m)
+    {
+        sb.AppendLine("#### W4a — Pre-Response Disconnect");
+        sb.AppendLine();
+        sb.AppendLine("| Metric | Value |");
+        sb.AppendLine("| --- | --- |");
+        sb.AppendLine($"| Connections | `{m.W4a.PreDisconnectConnectionLabel}` → `{m.W4a.PostReconnectConnectionLabel}` |");
+        sb.AppendLine($"| Sent `ScanPassive` Sequence | `{m.W4a.SentScanPassiveSequenceNumber}` |");
+        sb.AppendLine($"| Reconnect Login | `{(m.W4a.ReconnectLogin.LoginSucceeded ? "Succeeded" : "Failed")}` (attempts={m.W4a.ReconnectLogin.AttemptCount}, LoginFailed={m.W4a.ReconnectLogin.LoginFailedCount}) |");
+        sb.AppendLine($"| Post-Reconnect `GetSysState` | `{m.W4a.PostReconnectSystemState?.ToString() ?? "Unknown"}` |");
+        sb.AppendLine($"| Post-Reconnect `ScanPassiveRead(0)` | `{m.W4a.PostReconnectReadResponseType?.ToString() ?? "Error"}` ({m.W4a.PostReconnectReadPointCount} points) |");
+        sb.AppendLine($"| Start Classification | **`{m.W4a.StartClassification}`** |");
+        sb.AppendLine($"| Cleanup Logout | `{m.W4a.CleanupLogoutSucceeded}` |");
+        sb.AppendLine();
+
+        sb.AppendLine("#### W4b — Mid-Read Disconnect & Reconnect (Branch A/B)");
+        sb.AppendLine();
+        sb.AppendLine("| Metric | Value |");
+        sb.AppendLine("| --- | --- |");
+        sb.AppendLine($"| Connections | `{m.W4b.PreDisconnectConnectionLabel}` → `{m.W4b.PostReconnectConnectionLabel}` |");
+        sb.AppendLine(FormattableString.Invariant($"| Reconnect Config | delay={m.ReconnectDelay.TotalMilliseconds:F0} ms, maxLoginAttempts={m.ReconnectLoginMaxAttempts}, retryInterval={m.ReconnectLoginRetryInterval.TotalMilliseconds:F0} ms |"));
+        sb.AppendLine($"| Pre-Disconnect Confirmed | `{m.W4b.PreDisconnectConfirmedPointCount} / {m.W4b.ExpectedPointCount}` (nextIndex={m.W4b.LastConfirmedNextIndex}) |");
+        sb.AppendLine($"| Reconnect Login | `{(m.W4b.ReconnectLogin.LoginSucceeded ? "Succeeded" : "Failed")}` (attempts={m.W4b.ReconnectLogin.AttemptCount}, LoginFailed={m.W4b.ReconnectLogin.LoginFailedCount}) |");
+        sb.AppendLine($"| `GetUserInfo` Before Login | `{m.W4b.ReconnectLogin.ObservedLoginSourceBeforeLogin?.ToString() ?? "Unknown"}` (`{(string.IsNullOrEmpty(m.W4b.ReconnectLogin.ObservedActiveUserBeforeLogin) ? "<none>" : m.W4b.ReconnectLogin.ObservedActiveUserBeforeLogin)}`) |");
+        sb.AppendLine($"| `GetUserInfo` After Login | `{m.W4b.ReconnectLogin.ObservedLoginSourceAfterLogin?.ToString() ?? "Unknown"}` (`{(string.IsNullOrEmpty(m.W4b.ReconnectLogin.ObservedActiveUserAfterLogin) ? "<none>" : m.W4b.ReconnectLogin.ObservedActiveUserAfterLogin)}`) |");
+        sb.AppendLine($"| Post-Reconnect `GetSysState` | `{m.W4b.PostReconnectSystemState?.ToString() ?? "Unknown"}` |");
+        sb.AppendLine($"| First Post-Reconnect `ScanPassiveRead` | `{m.W4b.FirstPostReconnectReadResponseType?.ToString() ?? "Error"}` |");
+        sb.AppendLine($"| Ownership Verified | `{m.W4b.OwnershipVerified}` |");
+        sb.AppendLine($"| Resumed Grid Matched | `{m.W4b.ResumedGridMatched}` |");
+        sb.AppendLine($"| Branch Classification | **`{m.W4b.BranchClassification}`** |");
+        sb.AppendLine($"| Settlement Outcome | **`{m.W4b.SettlementOutcome}`** |");
+        sb.AppendLine($"| Preserved Points (Pre + Resumed / Expected) | `{m.W4b.PreDisconnectConfirmedPointCount} + {m.W4b.PostReconnectResumedPointCount} = {m.W4b.TotalPreservedPointCount} / {m.W4b.ExpectedPointCount}` |");
+        if (!string.IsNullOrWhiteSpace(m.W4b.MismatchOrUnknownReason))
+        {
+            sb.AppendLine($"| Mismatch / Unknown Reason | {m.W4b.MismatchOrUnknownReason} |");
+        }
+
+        sb.AppendLine($"| Cleanup Logout | `{m.W4b.CleanupLogoutSucceeded}` |");
     }
 
     private static void AppendW2Metrics(StringBuilder sb, W2ExclusivityMetrics m)

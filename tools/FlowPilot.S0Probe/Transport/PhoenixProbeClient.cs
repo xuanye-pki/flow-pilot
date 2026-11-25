@@ -192,9 +192,36 @@ public sealed class PhoenixProbeClient : IAsyncDisposable
         return new PhoenixCommandExchange(seq, controlFrame, null, TimedOut: true, Disconnected: false, ErrorDetail: "Response timed out.");
     }
 
+    public async Task<ushort> SendCommandWithoutWaitingAsync(
+        PhoenixCommandId commandId,
+        byte[]? arguments = null,
+        PhoenixDeviceType destination = PhoenixDeviceType.Mainboard,
+        CancellationToken cancellationToken = default)
+    {
+        EnforceWhitelistOrLog(commandId, destination);
+        var stream = RequireStream();
+
+        var seq = NextSequence();
+        var frame = PhoenixFrame.CreateData(
+            PhoenixDeviceType.PcSom,
+            destination,
+            seq,
+            commandId,
+            arguments ?? []);
+
+        await SendFrameCoreAsync(stream, frame, cancellationToken).ConfigureAwait(false);
+        return seq;
+    }
+
     public Task DisconnectGracefullyAsync(string reason = "graceful")
     {
-        CloseTransport(reason);
+        CloseTransport(reason, abortive: false);
+        return Task.CompletedTask;
+    }
+
+    public Task DisconnectAbruptlyAsync(string reason = "abrupt-disconnect")
+    {
+        CloseTransport(reason, abortive: true);
         return Task.CompletedTask;
     }
 
@@ -296,11 +323,23 @@ public sealed class PhoenixProbeClient : IAsyncDisposable
         return new PhoenixCommandResponse(responseType, data, frame);
     }
 
-    private void CloseTransport(string reason)
+    private void CloseTransport(string reason, bool abortive = false)
     {
         if (_client is null && _stream is null)
         {
             return;
+        }
+
+        if (abortive && _client is not null)
+        {
+            try
+            {
+                _client.LingerState = new LingerOption(enable: true, seconds: 0);
+            }
+            catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
+            {
+                _tracer.RecordError(CurrentWindow, ConnectionLabel, $"Socket LingerState error during abrupt disconnect: {ex.Message}");
+            }
         }
 
         try

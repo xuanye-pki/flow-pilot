@@ -99,6 +99,9 @@ public static class Program
         var scanSpeed = defaults.ScanSpeed;
         var commandTimeoutMs = (int)defaults.CommandTimeout.TotalMilliseconds;
         var scanTimeoutSec = (int)defaults.ScanTimeout.TotalSeconds;
+        var reconnectDelayMs = (int)defaults.ReconnectDelay.TotalMilliseconds;
+        var reconnectLoginRetries = defaults.ReconnectLoginMaxAttempts;
+        var reconnectLoginRetryMs = (int)defaults.ReconnectLoginRetryInterval.TotalMilliseconds;
         var windows = defaults.Windows;
         var outputDir = defaults.OutputDirectory;
 
@@ -210,6 +213,30 @@ public static class Program
                     }
 
                     break;
+                case "--reconnect-delay-ms":
+                    if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out reconnectDelayMs))
+                    {
+                        error = $"Invalid --reconnect-delay-ms value '{value}'.";
+                        return false;
+                    }
+
+                    break;
+                case "--reconnect-login-retries":
+                    if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out reconnectLoginRetries))
+                    {
+                        error = $"Invalid --reconnect-login-retries value '{value}'.";
+                        return false;
+                    }
+
+                    break;
+                case "--reconnect-login-retry-ms":
+                    if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out reconnectLoginRetryMs))
+                    {
+                        error = $"Invalid --reconnect-login-retry-ms value '{value}'.";
+                        return false;
+                    }
+
+                    break;
                 case "--windows":
                     windows = value
                         .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -238,6 +265,9 @@ public static class Program
             ScanSpeed = scanSpeed,
             CommandTimeout = TimeSpan.FromMilliseconds(commandTimeoutMs),
             ScanTimeout = TimeSpan.FromSeconds(scanTimeoutSec),
+            ReconnectDelay = TimeSpan.FromMilliseconds(reconnectDelayMs),
+            ReconnectLoginMaxAttempts = reconnectLoginRetries,
+            ReconnectLoginRetryInterval = TimeSpan.FromMilliseconds(reconnectLoginRetryMs),
             Windows = windows,
             OutputDirectory = outputDir,
         };
@@ -328,9 +358,12 @@ public static class Program
           --end-nm <float>            Scan end wavelength in nm (default: 400)
           --interval-nm <float>       Wavelength step interval in nm (default: 1)
           --scan-speed <speed>        Optional scan speed (e.g. 480, 960, Speed480)
-          --timeout-ms <int>          Per-command timeout in milliseconds (default: 5000)
-          --scan-timeout-sec <int>    Overall passive scan timeout in seconds (default: 180)
-          --windows <list>            Comma-separated windows to run (supported: W1, W2, W5; default: W1)
+          --timeout-ms <int>               Per-command timeout in milliseconds (default: 5000)
+          --scan-timeout-sec <int>         Overall passive scan timeout in seconds (default: 180)
+          --reconnect-delay-ms <int>       W4 wait delay before TCP reconnect in milliseconds (default: 200)
+          --reconnect-login-retries <int>  W4 max bounded UserLogin attempts after reconnect (default: 5)
+          --reconnect-login-retry-ms <int> W4 delay between reconnect UserLogin retries in milliseconds (default: 250)
+          --windows <list>                 Comma-separated windows to run (supported: W1, W2, W4, W5; default: W1)
           --output-dir <dir>          Root directory for timestamped evidence archive (default: ./s0-probe-artifacts)
           -h, --help                  Show this help message
 
