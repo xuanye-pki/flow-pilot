@@ -12,7 +12,7 @@
 
 ## 重建依据
 
-[PerkinElmer 应用说明 156416](../../../docs/Wine%20Analysis%20using%20the%20LAMBDA%20365%2B%20Touch%20UV_Vis%20Spectrophotometer-1.pdf) 第 2–4 页提供光程、扫描参数、图 2 的吸光度曲线和表 2、表 3 的结果。项目市场需求报告提供迁移背景。
+[PerkinElmer 应用说明 156416](../../../docs/references/wine-analysis/Wine%20Analysis%20using%20the%20LAMBDA%20365%2B%20Touch%20UV_Vis%20Spectrophotometer-1.pdf) 第 2–4 页提供光程、扫描参数、图 2 的吸光度曲线和表 2、表 3 的结果。项目市场需求报告提供迁移背景。
 
 颜色谱从 PDF 中嵌入的图 2 位图提取。按图例色彩识别各曲线，用坐标网格将像素位置转换为波长和吸光度，然后重采样到 1 nm。曲线重叠、JPEG 压缩和接近零线时的像素误差会影响读数。用平滑的非负曲线拟合表 2 的五项公布值。拟合采用旧方法的光程校正、5 nm 参考谱、固定参考白和 b* 低值分支。样品清单记录了拟合前后的 RMS 与最大吸光度偏差。表格精度为一位小数，拟合精度只用于回归，实验结果精度仍以原表为准。
 
