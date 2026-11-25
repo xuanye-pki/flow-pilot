@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>FlowPilot.Integrations.PhoenixProtocol</AssemblyName>
+    <RootNamespace>FlowPilot.Integrations.PhoenixProtocol</RootNamespace>
+  </PropertyGroup>
+</Project>
