@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/Modules/FlowPilot.Modules.Workflow/FlowPilot.Modules.Workflow.csproj" />
+    <ProjectReference Include="../../src/Modules/FlowPilot.Modules.Samples/FlowPilot.Modules.Samples.csproj" />
+    <ProjectReference Include="../../src/Modules/FlowPilot.Modules.Methods/FlowPilot.Modules.Methods.csproj" />
+    <ProjectReference Include="../../src/Modules/FlowPilot.Modules.Measurement/FlowPilot.Modules.Measurement.csproj" />
+    <ProjectReference Include="../../src/Modules/FlowPilot.Modules.Instruments/FlowPilot.Modules.Instruments.csproj" />
+    <ProjectReference Include="../../src/Modules/FlowPilot.Modules.ScientificProcessing/FlowPilot.Modules.ScientificProcessing.csproj" />
+    <ProjectReference Include="../../src/Modules/FlowPilot.Modules.ScientificData/FlowPilot.Modules.ScientificData.csproj" />
+    <ProjectReference Include="../../src/Modules/FlowPilot.Modules.Reporting/FlowPilot.Modules.Reporting.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="../../src/Modules/**/*.csproj" LinkBase="ModuleProjects" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

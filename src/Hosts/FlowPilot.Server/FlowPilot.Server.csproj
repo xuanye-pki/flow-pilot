@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <ProjectReference Include="../../Modules/FlowPilot.Modules.Workflow/FlowPilot.Modules.Workflow.csproj" />
+    <ProjectReference Include="../../Modules/FlowPilot.Modules.Samples/FlowPilot.Modules.Samples.csproj" />
+    <ProjectReference Include="../../Modules/FlowPilot.Modules.Methods/FlowPilot.Modules.Methods.csproj" />
+    <ProjectReference Include="../../Modules/FlowPilot.Modules.Measurement/FlowPilot.Modules.Measurement.csproj" />
+    <ProjectReference Include="../../Modules/FlowPilot.Modules.Instruments/FlowPilot.Modules.Instruments.csproj" />
+    <ProjectReference Include="../../Modules/FlowPilot.Modules.ScientificProcessing/FlowPilot.Modules.ScientificProcessing.csproj" />
+    <ProjectReference Include="../../Modules/FlowPilot.Modules.ScientificData/FlowPilot.Modules.ScientificData.csproj" />
+    <ProjectReference Include="../../Modules/FlowPilot.Modules.Reporting/FlowPilot.Modules.Reporting.csproj" />
+  </ItemGroup>
+</Project>
