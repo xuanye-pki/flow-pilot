@@ -193,10 +193,6 @@ internal static class W2ExclusivityScenario
                 {
                     activeInterferenceExecuted = true;
                     var stateBefore = await PhoenixProbeSessionHelpers.QuerySystemStateAsync(primaryClient, cancellationToken).ConfigureAwait(false);
-                    if (stateBefore == PhoenixSystemState.Busy)
-                    {
-                        activeScanObservedBusy = true;
-                    }
 
                     if (secondaryConnected && secondaryClient.IsConnected)
                     {
@@ -211,10 +207,7 @@ internal static class W2ExclusivityScenario
                     }
 
                     var stateAfter = await PhoenixProbeSessionHelpers.QuerySystemStateAsync(primaryClient, cancellationToken).ConfigureAwait(false);
-                    if (stateAfter == PhoenixSystemState.Busy)
-                    {
-                        activeScanObservedBusy = true;
-                    }
+                    activeScanObservedBusy = stateBefore == PhoenixSystemState.Busy && stateAfter == PhoenixSystemState.Busy;
 
                     (postActiveSource, postActiveUser) = await PhoenixProbeSessionHelpers.QueryUserInfoAsync(primaryClient, cancellationToken).ConfigureAwait(false);
                     identityPreservedAfterActive = postActiveSource == PhoenixLoginSource.PcNet

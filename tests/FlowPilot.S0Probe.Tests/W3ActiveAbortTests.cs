@@ -791,4 +791,150 @@ public sealed class W3ActiveAbortTests : IDisposable
         Assert.True(conn1DisconnectSeq > w3aTimeoutSeq, "Expected conn-1 to be disconnected after W3a unclosed stop.");
         Assert.False(scanSentOnConn1AfterTimeout, "Stale conn-1 must NEVER be reused to send ScanPassive after unclosed W3a stop.");
     }
+
+    [Fact]
+    public async Task W3b_WhenCancelStopTimesOutAndDeviceRemainsBusy_IsolatesStaleConnectionBeforeSubsequentWindow()
+    {
+        await using var instrument = new PhoenixVirtualInstrument(new PhoenixInstrumentOptions
+        {
+            Port = 0,
+            InitialPowerOnCalibrated = true,
+            IgnoreScanSpeed = true,
+        });
+        instrument.Start();
+
+        // Barrier at index 5 blocks W3b (11 points, 510->500) mid-scan while never blocking W1 (4 points, 503->500).
+        var barrier = instrument.Faults.ArmPassiveScanBarrier(5);
+        instrument.Faults.InjectCommandFault(
+            PhoenixCommandIds.CancelStop,
+            new CommandFaultRule(DropSilently: true, RemainingCount: 1));
+
+        var runner = new S0ProbeRunner();
+        var options = new S0ProbeOptions
+        {
+            Host = "127.0.0.1",
+            Port = instrument.Endpoint!.Port,
+            TargetType = ProbeTargetType.Simulator,
+            OperatorName = "w3b-isolation-tester",
+            Windows = ["W3", "W1"],
+            StartWavelengthNm = 503f,
+            EndWavelengthNm = 500f,
+            IntervalNm = 1f,
+            W3bStartWavelengthNm = 510f,
+            W3bEndWavelengthNm = 500f,
+            W3bIntervalNm = 1f,
+            EnableW3aMidScanAbort = false,
+            EnableW3bNaturalCompletionRace = true,
+            EnableW3cLateStop = false,
+            W3CancelTimeout = TimeSpan.FromMilliseconds(250),
+            W3DrainTimeout = TimeSpan.FromMilliseconds(350),
+            CommandTimeout = TimeSpan.FromSeconds(3),
+            ScanTimeout = TimeSpan.FromSeconds(5),
+            OutputDirectory = _tempDir,
+        };
+
+        var runTask = runner.RunAsync(options);
+
+        using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await barrier.WaitUntilReachedAsync(waitCts.Token);
+
+        var result = await runTask;
+
+        Assert.Equal(ProbeOverallOutcome.Failed, result.OverallOutcome);
+        Assert.Equal(2, result.Summary.Windows.Count);
+        Assert.Equal(ProbeWindowVerdict.Failed, result.Summary.Windows[0].Verdict);
+        Assert.Equal(ProbeWindowVerdict.Passed, result.Summary.Windows[1].Verdict);
+
+        var lines = await File.ReadAllLinesAsync(result.FramesJsonlPath);
+        long w3bTimeoutSeq = -1;
+        long conn1DisconnectSeq = -1;
+        var scanSentOnConn1AfterTimeout = false;
+
+        foreach (var line in lines)
+        {
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+            var seq = root.GetProperty("seq").GetInt64();
+            var conn = root.GetProperty("connection").GetString();
+            var eventType = root.GetProperty("eventType").GetString();
+            var win = root.GetProperty("window").GetString();
+
+            if (conn == "conn-1" && win == "W3b" && eventType == "TIMEOUT" && w3bTimeoutSeq < 0)
+            {
+                w3bTimeoutSeq = seq;
+            }
+
+            if (w3bTimeoutSeq > 0 && conn == "conn-1" && eventType == "DISCONNECT" && conn1DisconnectSeq < 0)
+            {
+                conn1DisconnectSeq = seq;
+            }
+
+            if (w3bTimeoutSeq > 0 && conn == "conn-1" && eventType == "TX"
+                && root.TryGetProperty("frame", out var txFrame)
+                && txFrame.ValueKind == JsonValueKind.Object
+                && txFrame.GetProperty("commandName").GetString() == "ScanPassive")
+            {
+                scanSentOnConn1AfterTimeout = true;
+            }
+        }
+
+        Assert.True(w3bTimeoutSeq > 0, "Expected W3b TIMEOUT event on conn-1.");
+        Assert.True(conn1DisconnectSeq > w3bTimeoutSeq, "Expected conn-1 to be disconnected after W3b unclosed stop.");
+        Assert.False(scanSentOnConn1AfterTimeout, "Stale conn-1 must NEVER be reused for W1 after unclosed W3b stop.");
+    }
+
+    [Fact]
+    public async Task Runner_WhenRecoveryDoesNotConfirmIdle_ContinuesBlockingAllSubsequentWindows()
+    {
+        await using var instrument = new PhoenixVirtualInstrument(new PhoenixInstrumentOptions
+        {
+            Port = 0,
+            InitialPowerOnCalibrated = true,
+            IgnoreScanSpeed = true,
+        });
+        instrument.Start();
+
+        var barrier = instrument.Faults.ArmPassiveScanBarrier(10);
+        instrument.Faults.InjectCommandFault(
+            PhoenixCommandIds.CancelStop,
+            new CommandFaultRule(DropSilently: true, RemainingCount: 1));
+
+        var runner = new S0ProbeRunner();
+        var options = new S0ProbeOptions
+        {
+            Host = "127.0.0.1",
+            Port = instrument.Endpoint!.Port,
+            TargetType = ProbeTargetType.Simulator,
+            OperatorName = "runner-lockout-tester",
+            Windows = ["W3", "W1", "W5"],
+            W3aStartWavelengthNm = 600f,
+            W3aEndWavelengthNm = 400f,
+            W3aIntervalNm = 1f,
+            EnableW3aMidScanAbort = true,
+            EnableW3bNaturalCompletionRace = false,
+            EnableW3cLateStop = false,
+            W3CancelTimeout = TimeSpan.FromMilliseconds(200),
+            W3DrainTimeout = TimeSpan.FromMilliseconds(250),
+            CommandTimeout = TimeSpan.FromSeconds(2),
+            OutputDirectory = _tempDir,
+        };
+
+        var runTask = runner.RunAsync(options);
+
+        using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await barrier.WaitUntilReachedAsync(waitCts.Token);
+
+        // After Pre-Flight has passed and W3a is mid-scan, force GetSysState to fail so post-disconnect recovery cannot confirm Idle.
+        instrument.Faults.InjectCommandFault(
+            PhoenixCommandIds.GetSysState,
+            new CommandFaultRule(OverrideResponse: PhoenixResponseType.SystemBusy, RemainingCount: int.MaxValue));
+
+        var result = await runTask;
+
+        Assert.Equal(ProbeOverallOutcome.Failed, result.OverallOutcome);
+        Assert.Equal(3, result.Summary.Windows.Count);
+        Assert.Equal(ProbeWindowVerdict.Failed, result.Summary.Windows[0].Verdict);
+        Assert.Equal(ProbeWindowVerdict.Skipped, result.Summary.Windows[1].Verdict);
+        Assert.Equal(ProbeWindowVerdict.Skipped, result.Summary.Windows[2].Verdict);
+    }
 }

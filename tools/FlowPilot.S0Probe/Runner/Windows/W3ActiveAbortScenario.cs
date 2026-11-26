@@ -95,6 +95,7 @@ public static class W3ActiveAbortScenario
             var w3bClient = recoveryClient ?? client;
 
             W3bNaturalCompletionRaceMetrics w3b;
+            var safeToContinueAfterW3b = safeToContinueAfterW3a;
             if (!options.EnableW3bNaturalCompletionRace)
             {
                 w3b = W3bNaturalCompletionRaceMetrics.CreateSkipped(w3bStart, w3bEnd, w3bInterval);
@@ -117,6 +118,53 @@ public static class W3ActiveAbortScenario
                     notes,
                     cancellationToken).ConfigureAwait(false);
                 allLogoutsSucceeded &= w3bLogout;
+
+                var w3bUnclosedStop = w3b.CancelReceipt.TimedOut
+                    || w3b.CancelReceipt.FinalResponseType is null
+                    || w3b.DrainClosure is not (W3DrainClosureKind.CompletedWithSuccess or W3DrainClosureKind.ClearedWithInvalidParameter)
+                    || w3b.PostStopSystemState != PhoenixSystemState.Idle
+                    || !w3bLogout;
+
+                if (w3bUnclosedStop)
+                {
+                    if (w3bClient.IsConnected)
+                    {
+                        await w3bClient.DisconnectAbruptlyAsync("w3b-unclosed-stop-isolation").ConfigureAwait(false);
+                    }
+
+                    notes.Add("W3b did not close stop cleanly; abruptly disconnected stale connection to isolate late-stop frames before any further scan.");
+
+                    if (options.EnableW3cLateStop)
+                    {
+                        await using var w3bRecoveryClient = new PhoenixProbeClient(tracer, "conn-w3b-recovery", "W3b", options.CommandTimeout);
+                        try
+                        {
+                            await w3bRecoveryClient.ConnectAsync(options.Host, options.Port, options.CommandTimeout, cancellationToken).ConfigureAwait(false);
+                            var w3bRecoveryState = await PhoenixProbeSessionHelpers.PollSystemIdleAsync(w3bRecoveryClient, timeProvider, cancellationToken).ConfigureAwait(false);
+                            if (w3bRecoveryState == PhoenixSystemState.Idle)
+                            {
+                                notes.Add("W3b isolation reconnect confirmed GetSysState=Idle on conn-w3b-recovery.");
+                            }
+                            else
+                            {
+                                safeToContinueAfterW3b = false;
+                                notes.Add($"W3b isolation reconnect did not confirm Idle (observed: {w3bRecoveryState?.ToString() ?? "Unknown"}); skipping W3c.");
+                            }
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                        {
+                            safeToContinueAfterW3b = false;
+                            notes.Add($"W3b isolation reconnect failed ({ex.GetType().Name}: {ex.Message}); skipping W3c.");
+                        }
+                        finally
+                        {
+                            if (w3bRecoveryClient.IsConnected)
+                            {
+                                await w3bRecoveryClient.DisconnectGracefullyAsync("w3b-recovery-complete").ConfigureAwait(false);
+                            }
+                        }
+                    }
+                }
             }
 
             W3cLateStopIsolationMetrics w3c;
@@ -125,10 +173,10 @@ public static class W3ActiveAbortScenario
                 w3c = W3cLateStopIsolationMetrics.CreateSkipped();
                 notes.Add("W3c (Late Stop Disconnect Isolation) skipped (optional switch not enabled).");
             }
-            else if (!safeToContinueAfterW3a)
+            else if (!safeToContinueAfterW3b)
             {
                 w3c = W3cLateStopIsolationMetrics.CreateSkipped();
-                notes.Add("W3c skipped because instrument did not confirm Idle after W3a unclosed-stop isolation.");
+                notes.Add("W3c skipped because instrument did not confirm Idle after prior unclosed-stop isolation.");
             }
             else
             {

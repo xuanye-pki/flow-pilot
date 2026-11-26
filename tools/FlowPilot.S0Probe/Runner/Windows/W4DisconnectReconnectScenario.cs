@@ -299,14 +299,19 @@ internal sealed class W4DisconnectReconnectScenario
 
                     if (readEx.Response.ResponseType == PhoenixResponseType.Success || preservedPoints.Count >= expectedCount)
                     {
-                        // Scan already finished before mid-read disconnect could be injected.
-                        // Preserve the physical Completed outcome (never rewrite to Interrupted)
-                        // and fail the window because the mid-scan disconnect window was not hit.
+                        // Scan ended before mid-read disconnect could be injected.
+                        // Declare Completed ONLY when terminal Success AND full frozen grid coverage are both satisfied;
+                        // otherwise classify SettlementOutcome as Unknown so incomplete spectra are never marked Completed.
                         var postStateEarly = await PhoenixProbeSessionHelpers.PollSystemIdleAsync(conn1, _timeProvider, cancellationToken).ConfigureAwait(false);
                         var logoutEarly = await PhoenixProbeSessionHelpers.TryLogoutAsync(conn1, options, cancellationToken).ConfigureAwait(false);
                         await conn1.DisconnectGracefullyAsync("w4b-completed-before-disconnect").ConfigureAwait(false);
 
-                        var reason = $"Scan completed before mid-read disconnect could be injected ({preservedPoints.Count}/{expectedCount} points received with terminal {readEx.Response.ResponseType}); physical spectrum is Completed, but the mid-scan disconnect window was not hit (widen wavelength range or reduce scan speed).";
+                        var isFullComplete = readEx.Response.ResponseType == PhoenixResponseType.Success
+                            && WavelengthGridValidator.IsFullSpectrumComplete(grid, preservedPoints);
+                        var earlySettlement = isFullComplete ? W4bSettlementOutcome.Completed : W4bSettlementOutcome.Unknown;
+                        var reason = isFullComplete
+                            ? $"Scan completed before mid-read disconnect could be injected ({preservedPoints.Count}/{expectedCount} points received with terminal Success); physical spectrum is Completed, but the mid-scan disconnect window was not hit (widen wavelength range or reduce scan speed)."
+                            : $"Scan ended before mid-read disconnect with incomplete spectrum ({preservedPoints.Count}/{expectedCount} points, response={readEx.Response.ResponseType}); cannot declare Completed or mid-scan disconnect.";
                         notes.Add($"W4b: {reason}");
 
                         return new W4bMidReadDisconnectMetrics(
@@ -321,9 +326,9 @@ internal sealed class W4DisconnectReconnectScenario
                             PostReconnectResumedPointCount: 0,
                             TotalPreservedPointCount: preservedPoints.Count,
                             OwnershipVerified: true,
-                            ResumedGridMatched: true,
+                            ResumedGridMatched: isFullComplete,
                             BranchClassification: W4bBranchClassification.Unknown,
-                            SettlementOutcome: W4bSettlementOutcome.Completed,
+                            SettlementOutcome: earlySettlement,
                             MismatchOrUnknownReason: reason,
                             CleanupLogoutSucceeded: logoutEarly,
                             FailureReason: reason);

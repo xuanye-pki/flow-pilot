@@ -74,9 +74,9 @@ public sealed class S0ProbeRunner
                         var windowId = rawWindow.Trim().ToUpperInvariant();
                         cancellationToken.ThrowIfCancellationRequested();
 
-                        // If a prior window isolated and disconnected conn-1 (e.g. W3a unclosed stop),
+                        // If a prior window isolated and disconnected conn-1 (e.g. W3a/W3b unclosed stop),
                         // establish a fresh connection and verify Idle before running another window.
-                        if (!client.IsConnected && windowId is "W1" or "W2" or "W3" or "W5")
+                        if (!client.IsConnected)
                         {
                             await client.DisposeAsync().ConfigureAwait(false);
                             reconnectOrdinal++;
@@ -85,6 +85,7 @@ public sealed class S0ProbeRunner
                             var recoveredState = await PhoenixProbeSessionHelpers.PollSystemIdleAsync(client, _timeProvider, cancellationToken).ConfigureAwait(false);
                             if (recoveredState != PhoenixSystemState.Idle)
                             {
+                                await client.DisconnectGracefullyAsync("recovery-not-idle").ConfigureAwait(false);
                                 windowResults.Add(new ProbeWindowResult(
                                     windowId,
                                     ProbeWindowVerdict.Skipped,

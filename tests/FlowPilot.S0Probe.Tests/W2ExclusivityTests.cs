@@ -469,4 +469,54 @@ public sealed class W2ExclusivityTests : IDisposable
         Assert.Equal(W2ExclusivityConclusion.PartialOrAmbiguous, w2.Conclusion);
         Assert.Contains("Busy", window.FailureReason, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public async Task W2_WhenScanFinishesDuringInterferenceSoPostStateIsIdle_ReportsPartialOrAmbiguousAndFails()
+    {
+        await using var instrument = new PhoenixVirtualInstrument(new PhoenixInstrumentOptions
+        {
+            Port = 0,
+            InitialPowerOnCalibrated = true,
+            IgnoreScanSpeed = true,
+        });
+        instrument.Start();
+
+        var barrier = instrument.Faults.ArmPassiveScanBarrier(2);
+        // Delay CancelStop slightly so releasing the barrier after stateBefore=Busy deterministically
+        // lets the 10-point IgnoreScanSpeed scan finish before stateAfter is queried.
+        instrument.Faults.InjectFrameInterference(
+            PhoenixCommandIds.CancelStop,
+            new FrameInterferenceRule(ResponseDelay: TimeSpan.FromMilliseconds(120), RemainingCount: 2));
+        var runner = new S0ProbeRunner();
+        var options = new S0ProbeOptions
+        {
+            Host = "127.0.0.1",
+            Port = instrument.Endpoint!.Port,
+            TargetType = ProbeTargetType.Simulator,
+            OperatorName = "w2-busy-bracket-tester",
+            StartWavelengthNm = 509f,
+            EndWavelengthNm = 500f,
+            IntervalNm = 1f,
+            Windows = ["W2"],
+            OutputDirectory = _tempDir,
+        };
+
+        var runTask = runner.RunAsync(options);
+
+        using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await barrier.WaitUntilReachedAsync(waitCts.Token);
+        // Release barrier once W2 has observed stateBefore=Busy and started conn-2 ActiveScan interference,
+        // allowing the scan to finish before stateAfter is queried.
+        await Task.Delay(50, waitCts.Token);
+        barrier.Release();
+
+        var result = await runTask;
+
+        Assert.Equal(ProbeOverallOutcome.Failed, result.OverallOutcome);
+        var window = Assert.Single(result.Summary.Windows);
+        Assert.Equal(ProbeWindowVerdict.Failed, window.Verdict);
+        var w2 = Assert.IsType<W2ExclusivityMetrics>(window.W2Metrics);
+        Assert.False(w2.ActiveScanObservedBusyDuringInterference);
+        Assert.Equal(W2ExclusivityConclusion.PartialOrAmbiguous, w2.Conclusion);
+    }
 }
