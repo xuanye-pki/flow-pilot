@@ -1,6 +1,7 @@
 using FlowPilot.HostRuntime;
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement.Contracts;
+using FlowPilot.Modules.ScientificData.Contracts.Storage;
 using Microsoft.AspNetCore.Mvc;
 
 namespace FlowPilot.Server.Endpoints;
@@ -154,6 +155,44 @@ public static class AcquisitionEndpoints
         api.MapGet("/acquisitions/{id:guid}/artifact", DownloadArtifactAsync);
         api.MapGet("/acquisitions/{id:guid}/sp", DownloadArtifactAsync);
 
+        api.MapGet("/acquisitions/{id:guid}/artifact-info", async (
+            Guid id,
+            IServiceProvider sp,
+            CancellationToken ct) =>
+        {
+            var service = sp.GetService<IMeasurementAcquisitionService>();
+            var storage = sp.GetService<IManagedSpectrumStorage>();
+            if (service is null || storage is null)
+            {
+                return Results.Problem(
+                    title: "Persistence not configured",
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+
+            var acq = await service.GetAcquisitionAsync(id, ct).ConfigureAwait(false);
+            if (acq?.ArtifactId is null)
+            {
+                return Results.NotFound(new ApiErrorResponse("NotFound", $"Artifact for acquisition '{id:D}' is not available."));
+            }
+
+            var artifact = await storage.GetArtifactAsync(acq.ArtifactId.Value, ct).ConfigureAwait(false);
+            if (artifact is null)
+            {
+                return Results.NotFound(new ApiErrorResponse("NotFound", $"Artifact '{acq.ArtifactId.Value:D}' not found."));
+            }
+
+            return Results.Ok(new ArtifactInfoHttpResponse(
+                ArtifactId: artifact.ArtifactId,
+                FormatId: artifact.FormatId,
+                ContentSha256: artifact.ContentSha256,
+                ByteLength: artifact.ByteLength,
+                IsPartial: artifact.IsPartial,
+                PointCount: artifact.PointCount,
+                FileName: $"{artifact.ArtifactId:D}.sp",
+                DownloadUrl: $"/api/acquisitions/{id:D}/sp",
+                CreatedAtUtc: artifact.CreatedAtUtc));
+        });
+
         api.MapGet("/system/status", async (
             string? instrumentId,
             RuntimeGateState processGate,
@@ -277,4 +316,15 @@ public static class AcquisitionEndpoints
         RuntimeGateSnapshot ProcessGate,
         DeviceHostSessionSnapshot DeviceHostSession,
         InstrumentRuntimeSnapshot? InstrumentRuntime);
+
+    internal sealed record ArtifactInfoHttpResponse(
+        Guid ArtifactId,
+        string FormatId,
+        string ContentSha256,
+        long ByteLength,
+        bool IsPartial,
+        int PointCount,
+        string FileName,
+        string DownloadUrl,
+        DateTimeOffset CreatedAtUtc);
 }
