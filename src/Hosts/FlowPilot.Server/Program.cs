@@ -13,6 +13,7 @@ using FlowPilot.Modules.ScientificProcessing;
 using FlowPilot.Modules.Workflow;
 using FlowPilot.Server.DeviceHostAdapter;
 using FlowPilot.Server.Endpoints;
+using FlowPilot.Server.Hubs;
 using FlowPilot.Server.Integration;
 using FlowPilot.Server.Persistence;
 
@@ -143,6 +144,8 @@ using (singleInstanceLock)
     builder.Services.AddHostedService<SingleInstanceLockWatchdog>();
 
     builder.Services.AddHealthChecks();
+    builder.Services.AddSignalR();
+    builder.Services.AddSingleton<IAcquisitionEventPublisher, SignalRAcquisitionEventPublisher>();
     builder.Services.AddWorkflowModule();
     builder.Services.AddSamplesModule();
     builder.Services.AddMethodsModule();
@@ -207,6 +210,7 @@ using (singleInstanceLock)
     app.MapGet("/health/gate", (RuntimeGateState state) => Results.Ok(state.GetSnapshot()));
     app.MapDeviceHostGrpcBridge();
     app.MapAcquisitionApi();
+    app.MapHub<AcquisitionHub>("/hubs/acquisitions");
 
     await app.RunAsync();
     return 0;
