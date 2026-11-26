@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/Hosts/FlowPilot.DeviceHost.Protocol/FlowPilot.DeviceHost.Protocol.csproj" />
+    <ProjectReference Include="../../src/Hosts/FlowPilot.DeviceHost/FlowPilot.DeviceHost.csproj" />
+    <ProjectReference Include="../../src/Hosts/FlowPilot.HostRuntime/FlowPilot.HostRuntime.csproj" />
+    <ProjectReference Include="../../src/Hosts/FlowPilot.Server.DeviceHostAdapter/FlowPilot.Server.DeviceHostAdapter.csproj" />
+    <ProjectReference Include="../../src/Modules/FlowPilot.Modules.Instruments/FlowPilot.Modules.Instruments.csproj" />
+    <ProjectReference Include="../../src/Integrations/InstrumentSdk/FlowPilot.Integrations.PhoenixProtocol/FlowPilot.Integrations.PhoenixProtocol.csproj" />
+    <ProjectReference Include="../../tools/FlowPilot.InstrumentSimulator/FlowPilot.InstrumentSimulator.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Grpc.AspNetCore.Server" />
+    <PackageReference Include="Grpc.Net.Client" />
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+  </ItemGroup>
+</Project>

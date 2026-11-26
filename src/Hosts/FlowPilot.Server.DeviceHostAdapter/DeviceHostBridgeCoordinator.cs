@@ -1,0 +1,1063 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography.X509Certificates;
+using System.Threading.Channels;
+using FlowPilot.DeviceHost.Protocol;
+using FlowPilot.DeviceHost.Protocol.V1;
+using FlowPilot.Modules.Instruments.Contracts;
+using Grpc.Core;
+
+namespace FlowPilot.Server.DeviceHostAdapter;
+
+/// <summary>
+/// Server-side coordinator for the dual bidirectional gRPC streams (ControlStream & RawSpectrumStream).
+/// Enforces single pre-registered Host authentication, mTLS cert-to-HostId binding, duplicate active
+/// control rejection, session/generation binding across streams, bounded queues with strict Stop priority,
+/// and immediate acceptance gate closure on either stream disconnect (ADR-0002 / ADR-0005).
+/// </summary>
+public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
+{
+    private readonly IDeviceHostRegistry _registry;
+    private readonly IDeviceHostGateObserver? _gateObserver;
+    private readonly Lock _stateLock = new();
+
+    private ControlStreamHandle? _activeControl;
+    private SpectrumStreamHandle? _activeSpectrum;
+
+    private string? _boundDeviceHostId;
+    private string? _boundHostSessionId;
+    private long _boundHostGeneration;
+    private string? _boundConnectionSessionId;
+    private long _boundConnectionGeneration;
+    private long _accessGeneration;
+    private long _authorityEpoch = 1;
+    private DeviceHardwareIdentity? _hardwareIdentity;
+    private bool _hasConnectedBefore;
+    private bool _requiresReconciliation;
+    private bool _requiresOperatorConfirmation;
+    private bool _canAcceptNewOrdinaryWork;
+    private string? _lastGateReason;
+
+    private int _inFlightRequests;
+
+    private readonly ConcurrentDictionary<string, TaskCompletionSource<ControlHostMessage>> _pendingControlRequests = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TaskCompletionSource<SpectrumHostMessage>> _pendingSpectrumRequests = new(StringComparer.Ordinal);
+
+    public DeviceHostBridgeCoordinator(
+        IDeviceHostRegistry registry,
+        IDeviceHostGateObserver? gateObserver = null)
+    {
+        _registry = registry ?? throw new ArgumentNullException(nameof(registry));
+        _gateObserver = gateObserver;
+    }
+
+    public TimeSpan ControlRequestTimeout { get; set; } = DeviceHostProtocolLimits.ControlRequestTimeout;
+    public TimeSpan ChunkFetchTimeout { get; set; } = DeviceHostProtocolLimits.ChunkFetchTimeout;
+
+    public DeviceHostSessionSnapshot GetSessionSnapshot()
+    {
+        lock (_stateLock)
+        {
+            return new DeviceHostSessionSnapshot(
+                DeviceHostId: _boundDeviceHostId,
+                HostSessionId: _boundHostSessionId,
+                HostGeneration: _boundHostGeneration,
+                ConnectionSessionId: _boundConnectionSessionId,
+                ConnectionGeneration: _boundConnectionGeneration,
+                AccessGeneration: _accessGeneration,
+                AuthorityEpoch: _authorityEpoch,
+                ControlStreamConnected: _activeControl is not null,
+                SpectrumStreamConnected: _activeSpectrum is not null,
+                ControlConnectionId: _activeControl?.ConnectionId,
+                SpectrumConnectionId: _activeSpectrum?.ConnectionId,
+                CanAcceptNewOrdinaryWork: _canAcceptNewOrdinaryWork && _activeControl is not null && _activeSpectrum is not null,
+                RequiresReconciliation: _requiresReconciliation,
+                RequiresOperatorConfirmation: _requiresOperatorConfirmation,
+                HardwareIdentity: _hardwareIdentity,
+                LastGateReason: _lastGateReason);
+        }
+    }
+
+    public void MarkReconciliationCompleted()
+    {
+        lock (_stateLock)
+        {
+            _requiresReconciliation = false;
+        }
+    }
+
+    public bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(operatorName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+
+        ControlStreamHandle? controlToNotify = null;
+        long epoch;
+
+        lock (_stateLock)
+        {
+            if (_activeControl is null || _activeSpectrum is null || _requiresReconciliation)
+            {
+                return false;
+            }
+
+            _requiresOperatorConfirmation = false;
+            _canAcceptNewOrdinaryWork = true;
+            _lastGateReason = null;
+            _authorityEpoch++;
+            epoch = _authorityEpoch;
+            controlToNotify = _activeControl;
+        }
+
+        controlToNotify?.TryEnqueueNormal(new ControlServerMessage
+        {
+            CorrelationId = Guid.NewGuid().ToString("N"),
+            GateUpdate = new GateUpdateNotice
+            {
+                CanAcceptNewOrdinaryWork = true,
+                AuthorityEpoch = epoch,
+                Reason = $"Confirmed by {operatorName}: {reason}",
+            },
+        });
+
+        return true;
+    }
+
+    public async Task HandleControlStreamAsync(
+        IAsyncStreamReader<ControlHostMessage> requestStream,
+        IServerStreamWriter<ControlServerMessage> responseStream,
+        string connectionId,
+        bool isTls,
+        X509Certificate2? clientCertificate,
+        CancellationToken cancellationToken)
+    {
+        // First message MUST be ControlHello.
+        if (!await requestStream.MoveNext(cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        var firstMsg = requestStream.Current;
+        if (firstMsg.PayloadCase != ControlHostMessage.PayloadOneofCase.Hello)
+        {
+            await responseStream.WriteAsync(new ControlServerMessage
+            {
+                CorrelationId = firstMsg.CorrelationId,
+                Welcome = new ControlWelcome
+                {
+                    Accepted = false,
+                    RejectCode = RejectCode.ProtocolIncompatible,
+                    RejectReason = "First message on ControlStream must be ControlHello.",
+                    ServerProtocolVersion = DeviceHostProtocolVersion.Current,
+                },
+            }, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var hello = firstMsg.Hello;
+        var authError = AuthenticateHost(hello.DeviceHostId, isTls, clientCertificate, out var rejectCode);
+        if (authError is not null)
+        {
+            await responseStream.WriteAsync(new ControlServerMessage
+            {
+                CorrelationId = firstMsg.CorrelationId,
+                Welcome = new ControlWelcome
+                {
+                    Accepted = false,
+                    RejectCode = rejectCode,
+                    RejectReason = authError,
+                    ServerProtocolVersion = DeviceHostProtocolVersion.Current,
+                },
+            }, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        if (!string.Equals(hello.ProtocolVersion, DeviceHostProtocolVersion.Current, StringComparison.Ordinal))
+        {
+            await responseStream.WriteAsync(new ControlServerMessage
+            {
+                CorrelationId = firstMsg.CorrelationId,
+                Welcome = new ControlWelcome
+                {
+                    Accepted = false,
+                    RejectCode = RejectCode.ProtocolIncompatible,
+                    RejectReason = $"Unsupported protocol version '{hello.ProtocolVersion}'.",
+                    ServerProtocolVersion = DeviceHostProtocolVersion.Current,
+                },
+            }, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var handle = new ControlStreamHandle(connectionId, responseStream);
+        long assignedAccessGen = 0;
+        long currentEpoch = 0;
+        bool canAcceptNow = false;
+        RejectCode? dupRejectCode = null;
+        string? dupRejectReason = null;
+
+        lock (_stateLock)
+        {
+            // Reject duplicate active control connection WITHOUT kicking the existing valid one!
+            if (_activeControl is not null)
+            {
+                dupRejectCode = string.Equals(_boundDeviceHostId, hello.DeviceHostId, StringComparison.Ordinal)
+                    ? RejectCode.DuplicateActiveControl
+                    : RejectCode.ExtraHostNotAllowed;
+                dupRejectReason = dupRejectCode == RejectCode.DuplicateActiveControl
+                    ? $"Duplicate active ControlStream for DeviceHostId '{hello.DeviceHostId}' rejected."
+                    : $"Extra DeviceHostId '{hello.DeviceHostId}' rejected; single-host limit active.";
+            }
+            else
+            {
+                _accessGeneration++;
+                assignedAccessGen = _accessGeneration;
+                _activeControl = handle;
+                _boundDeviceHostId = hello.DeviceHostId;
+                _boundHostSessionId = hello.HostSessionId;
+                _boundHostGeneration = hello.HostGeneration;
+                _boundConnectionSessionId = hello.ConnectionSessionId;
+                _boundConnectionGeneration = hello.ConnectionGeneration;
+                _hardwareIdentity = hello.HardwareIdentity is not null
+                    ? new DeviceHardwareIdentity(
+                        hello.HardwareIdentity.SerialNumber,
+                        hello.HardwareIdentity.Model,
+                        hello.HardwareIdentity.FirmwareVersion,
+                        hello.HardwareIdentity.HardwareVersion)
+                    : null;
+
+                // If this is a reconnect or Host has unreconciled state, require reconciliation + operator confirmation.
+                if (_hasConnectedBefore || hello.HasUnreconciledState)
+                {
+                    _requiresReconciliation = true;
+                    _requiresOperatorConfirmation = true;
+                    _canAcceptNewOrdinaryWork = false;
+                    _lastGateReason = hello.HasUnreconciledState
+                        ? "DeviceHost reported unreconciled state."
+                        : "Reconnected after disconnect; reconciliation and operator confirmation required.";
+                }
+
+                _hasConnectedBefore = true;
+                currentEpoch = _authorityEpoch;
+                // Control stream alone never opens ordinary work; RawSpectrumStream must also bind.
+                canAcceptNow = false;
+            }
+        }
+
+        if (dupRejectCode is not null)
+        {
+            await SendControlRejectAsync(
+                responseStream,
+                firstMsg.CorrelationId,
+                dupRejectCode.Value,
+                dupRejectReason!,
+                cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        await responseStream.WriteAsync(new ControlServerMessage
+        {
+            CorrelationId = firstMsg.CorrelationId,
+            Welcome = new ControlWelcome
+            {
+                Accepted = true,
+                RejectCode = RejectCode.Unspecified,
+                BoundDeviceHostId = hello.DeviceHostId,
+                BoundHostSessionId = hello.HostSessionId,
+                BoundAccessGeneration = assignedAccessGen,
+                AuthorityEpoch = currentEpoch,
+                ServerProtocolVersion = DeviceHostProtocolVersion.Current,
+                CanAcceptNewOrdinaryWork = canAcceptNow,
+            },
+        }, cancellationToken).ConfigureAwait(false);
+
+        using var streamCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var writerTask = handle.RunWriterLoopAsync(streamCts.Token);
+
+        try
+        {
+            while (await requestStream.MoveNext(streamCts.Token).ConfigureAwait(false))
+            {
+                var msg = requestStream.Current;
+                if (!string.IsNullOrEmpty(msg.CorrelationId) &&
+                    _pendingControlRequests.TryRemove(msg.CorrelationId, out var tcs))
+                {
+                    tcs.TrySetResult(msg);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Stream closed.
+        }
+        catch (IOException)
+        {
+            // Transport disconnected.
+        }
+        finally
+        {
+            await streamCts.CancelAsync().ConfigureAwait(false);
+            handle.CompleteWriters();
+            try
+            {
+                await writerTask.ConfigureAwait(false);
+            }
+            catch
+            {
+                // Ignore writer shutdown errors.
+            }
+
+            var wasActive = false;
+            lock (_stateLock)
+            {
+                if (ReferenceEquals(_activeControl, handle))
+                {
+                    _activeControl = null;
+                    _canAcceptNewOrdinaryWork = false;
+                    _requiresReconciliation = true;
+                    _requiresOperatorConfirmation = true;
+                    _lastGateReason = "ControlStream disconnected.";
+                    wasActive = true;
+                }
+            }
+
+            if (wasActive)
+            {
+                FailAllPending(_pendingControlRequests, "ControlStream disconnected.");
+                _gateObserver?.OnCommunicationDisconnected("ControlStream disconnected.");
+            }
+        }
+    }
+
+    public async Task HandleRawSpectrumStreamAsync(
+        IAsyncStreamReader<SpectrumHostMessage> requestStream,
+        IServerStreamWriter<SpectrumServerMessage> responseStream,
+        string connectionId,
+        bool isTls,
+        X509Certificate2? clientCertificate,
+        CancellationToken cancellationToken)
+    {
+        if (!await requestStream.MoveNext(cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        var firstMsg = requestStream.Current;
+        if (firstMsg.PayloadCase != SpectrumHostMessage.PayloadOneofCase.Bind)
+        {
+            await responseStream.WriteAsync(new SpectrumServerMessage
+            {
+                CorrelationId = firstMsg.CorrelationId,
+                BindResponse = new SpectrumBindResponse
+                {
+                    Accepted = false,
+                    RejectCode = RejectCode.ProtocolIncompatible,
+                    RejectReason = "First message on RawSpectrumStream must be SpectrumBindRequest.",
+                },
+            }, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var bind = firstMsg.Bind;
+        var authError = AuthenticateHost(bind.DeviceHostId, isTls, clientCertificate, out var rejectCode);
+        if (authError is not null)
+        {
+            await responseStream.WriteAsync(new SpectrumServerMessage
+            {
+                CorrelationId = firstMsg.CorrelationId,
+                BindResponse = new SpectrumBindResponse
+                {
+                    Accepted = false,
+                    RejectCode = rejectCode,
+                    RejectReason = authError,
+                },
+            }, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var handle = new SpectrumStreamHandle(connectionId, responseStream);
+        RejectCode bindRejectCode = RejectCode.Unspecified;
+        string? bindRejectReason = null;
+        bool shouldNotifyReconnected = false;
+        bool hasUnreconciled = false;
+
+        lock (_stateLock)
+        {
+            if (_activeControl is null)
+            {
+                bindRejectCode = RejectCode.ControlNotBound;
+                bindRejectReason = "RawSpectrumStream cannot bind before an active ControlStream is established.";
+            }
+            else if (!string.Equals(_boundDeviceHostId, bind.DeviceHostId, StringComparison.Ordinal) ||
+                     !string.Equals(_boundHostSessionId, bind.HostSessionId, StringComparison.Ordinal))
+            {
+                bindRejectCode = RejectCode.SessionMismatch;
+                bindRejectReason = "RawSpectrumStream DeviceHostId or HostSessionId does not match active ControlStream.";
+            }
+            else if (_boundHostGeneration != bind.HostGeneration ||
+                     _accessGeneration != bind.AccessGeneration)
+            {
+                bindRejectCode = RejectCode.GenerationMismatch;
+                bindRejectReason = "RawSpectrumStream HostGeneration or AccessGeneration does not match active ControlStream.";
+            }
+            else
+            {
+                _activeSpectrum = handle;
+                // Initial clean connect (no unreconciled state and no prior disconnect) may open acceptance.
+                if (!_requiresReconciliation && !_requiresOperatorConfirmation)
+                {
+                    _canAcceptNewOrdinaryWork = true;
+                    _lastGateReason = null;
+                }
+
+                shouldNotifyReconnected = true;
+                hasUnreconciled = _requiresReconciliation || _requiresOperatorConfirmation;
+            }
+        }
+
+        if (bindRejectReason is not null)
+        {
+            await responseStream.WriteAsync(new SpectrumServerMessage
+            {
+                CorrelationId = firstMsg.CorrelationId,
+                BindResponse = new SpectrumBindResponse
+                {
+                    Accepted = false,
+                    RejectCode = bindRejectCode,
+                    RejectReason = bindRejectReason,
+                },
+            }, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        await responseStream.WriteAsync(new SpectrumServerMessage
+        {
+            CorrelationId = firstMsg.CorrelationId,
+            BindResponse = new SpectrumBindResponse
+            {
+                Accepted = true,
+                RejectCode = RejectCode.Unspecified,
+            },
+        }, cancellationToken).ConfigureAwait(false);
+
+        if (shouldNotifyReconnected)
+        {
+            _gateObserver?.OnCommunicationReconnected(bind.DeviceHostId, hasUnreconciled);
+        }
+
+        using var streamCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var writerTask = handle.RunWriterLoopAsync(streamCts.Token);
+
+        try
+        {
+            while (await requestStream.MoveNext(streamCts.Token).ConfigureAwait(false))
+            {
+                var msg = requestStream.Current;
+                if (!string.IsNullOrEmpty(msg.CorrelationId) &&
+                    _pendingSpectrumRequests.TryRemove(msg.CorrelationId, out var tcs))
+                {
+                    tcs.TrySetResult(msg);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Stream closed.
+        }
+        catch (IOException)
+        {
+            // Transport disconnected.
+        }
+        finally
+        {
+            await streamCts.CancelAsync().ConfigureAwait(false);
+            handle.CompleteWriter();
+            try
+            {
+                await writerTask.ConfigureAwait(false);
+            }
+            catch
+            {
+                // Ignore writer shutdown errors.
+            }
+
+            var wasActive = false;
+            lock (_stateLock)
+            {
+                if (ReferenceEquals(_activeSpectrum, handle))
+                {
+                    _activeSpectrum = null;
+                    _canAcceptNewOrdinaryWork = false;
+                    _requiresReconciliation = true;
+                    _requiresOperatorConfirmation = true;
+                    _lastGateReason = "RawSpectrumStream disconnected.";
+                    wasActive = true;
+                }
+            }
+
+            if (wasActive)
+            {
+                FailAllPending(_pendingSpectrumRequests, "RawSpectrumStream disconnected.");
+                _gateObserver?.OnCommunicationDisconnected("RawSpectrumStream disconnected.");
+            }
+        }
+    }
+
+    public async Task<DeviceCommandDispatchResult> DispatchPassiveScanAsync(
+        PassiveScanCommandRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        ControlStreamHandle control;
+        string hostSessionId;
+        long hostGen;
+        string connSessionId;
+        long connGen;
+        long accessGen;
+        long epoch;
+
+        lock (_stateLock)
+        {
+            if (_activeControl is null || _activeSpectrum is null || !_canAcceptNewOrdinaryWork)
+            {
+                return new DeviceCommandDispatchResult(
+                    request.OperationId,
+                    request.DeviceCommandId,
+                    DeviceCommandStatus.Rejected,
+                    _boundHostGeneration,
+                    _boundConnectionGeneration,
+                    DeviceOperationState.NotExecuted,
+                    0,
+                    _lastGateReason ?? "New ordinary acceptance is currently closed.");
+            }
+
+            control = _activeControl;
+            hostSessionId = _boundHostSessionId ?? string.Empty;
+            hostGen = request.OverrideExpectedHostGeneration ?? _boundHostGeneration;
+            connSessionId = _boundConnectionSessionId ?? string.Empty;
+            connGen = _boundConnectionGeneration;
+            accessGen = _accessGeneration;
+            epoch = _authorityEpoch;
+        }
+
+        var correlationId = Guid.NewGuid().ToString("N");
+        var message = new ControlServerMessage
+        {
+            CorrelationId = correlationId,
+            DispatchCommand = new DispatchCommandRequest
+            {
+                OperationId = request.OperationId,
+                DeviceCommandId = request.DeviceCommandId,
+                ActionType = request.ActionType,
+                ActionVersion = request.ActionVersion,
+                SemanticDigest = request.SemanticDigest,
+                ExpectedHostSessionId = hostSessionId,
+                ExpectedHostGeneration = hostGen,
+                ExpectedConnectionSessionId = connSessionId,
+                ExpectedConnectionGeneration = connGen,
+                ExpectedAccessGeneration = accessGen,
+                AuthorityEpoch = epoch,
+                PassiveScan = new PassiveScanParameters
+                {
+                    StartWavelengthNm = request.StartWavelengthNm,
+                    EndWavelengthNm = request.EndWavelengthNm,
+                    IntervalNm = request.IntervalNm,
+                    ScanSpeedCode = request.ScanSpeedCode,
+                },
+            },
+        };
+
+        var reply = await SendControlRequestAsync(control, correlationId, message, isUrgentStop: false, cancellationToken).ConfigureAwait(false);
+        var resp = reply.CommandResponse;
+        return new DeviceCommandDispatchResult(
+            resp.OperationId,
+            resp.DeviceCommandId,
+            (DeviceCommandStatus)resp.Status,
+            resp.HostGeneration,
+            resp.ConnectionGeneration,
+            (DeviceOperationState)resp.ExecutionState,
+            resp.ObservedPoints,
+            resp.HasDetail ? resp.Detail : null);
+    }
+
+    public async Task<DeviceStopResult> DispatchStopAsync(
+        DeviceStopRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        ControlStreamHandle control;
+        string? hostSessionId;
+        long hostGen;
+        lock (_stateLock)
+        {
+            if (_activeControl is null)
+            {
+                throw new InvalidOperationException("ControlStream is not connected.");
+            }
+
+            control = _activeControl;
+            hostSessionId = _boundHostSessionId;
+            hostGen = _boundHostGeneration;
+        }
+
+        var correlationId = Guid.NewGuid().ToString("N");
+        var message = new ControlServerMessage
+        {
+            CorrelationId = correlationId,
+            DispatchStop = new DispatchStopRequest
+            {
+                StopOperationId = request.StopOperationId,
+                TargetOperationId = request.TargetOperationId,
+                TargetHostSessionId = hostSessionId ?? string.Empty,
+                TargetHostGeneration = hostGen,
+                Reason = request.Reason,
+                PriorityUrgent = request.PriorityUrgent,
+            },
+        };
+
+        var reply = await SendControlRequestAsync(control, correlationId, message, isUrgentStop: true, cancellationToken).ConfigureAwait(false);
+        var resp = reply.StopResponse;
+        return new DeviceStopResult(
+            resp.StopOperationId,
+            resp.TargetOperationId,
+            (DeviceStopStatus)resp.Status,
+            resp.EvidenceGap,
+            resp.ObservedPoints,
+            resp.HasDetail ? resp.Detail : null);
+    }
+
+    public async Task<DeviceOperationQueryResult> QueryOperationAsync(
+        string operationId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(operationId);
+
+        ControlStreamHandle control;
+        lock (_stateLock)
+        {
+            if (_activeControl is null)
+            {
+                throw new InvalidOperationException("ControlStream is not connected.");
+            }
+
+            control = _activeControl;
+        }
+
+        var correlationId = Guid.NewGuid().ToString("N");
+        var message = new ControlServerMessage
+        {
+            CorrelationId = correlationId,
+            QueryOperation = new QueryOperationRequest { OperationId = operationId },
+        };
+
+        var reply = await SendControlRequestAsync(control, correlationId, message, isUrgentStop: false, cancellationToken).ConfigureAwait(false);
+        var resp = reply.QueryResponse;
+        return new DeviceOperationQueryResult(
+            resp.OperationId,
+            resp.Found,
+            resp.HasDeviceCommandId ? resp.DeviceCommandId : null,
+            resp.HasSemanticDigest ? resp.SemanticDigest : null,
+            resp.HostGeneration,
+            resp.ConnectionGeneration,
+            (DeviceOperationState)resp.ExecutionState,
+            resp.ObservedPoints,
+            resp.UnackedChunkCount,
+            resp.EvidenceGap,
+            resp.HasDetail ? resp.Detail : null);
+    }
+
+    public async Task<DeviceSpoolBatchResult> FetchSpoolChunksAsync(
+        string operationId,
+        string streamId,
+        uint fromChunkIndex,
+        uint maxChunks = DeviceHostProtocolLimits.MaxBatchChunks,
+        uint maxBytes = DeviceHostProtocolLimits.MaxBatchBytes,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(operationId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(streamId);
+
+        SpectrumStreamHandle spectrum;
+        lock (_stateLock)
+        {
+            if (_activeSpectrum is null)
+            {
+                throw new InvalidOperationException("RawSpectrumStream is not connected.");
+            }
+
+            spectrum = _activeSpectrum;
+        }
+
+        var clampedChunks = Math.Clamp(maxChunks == 0 ? (uint)DeviceHostProtocolLimits.MaxBatchChunks : maxChunks, 1u, (uint)DeviceHostProtocolLimits.MaxBatchChunks);
+        var clampedBytes = Math.Clamp(maxBytes == 0 ? (uint)DeviceHostProtocolLimits.MaxBatchBytes : maxBytes, 1u, (uint)DeviceHostProtocolLimits.MaxBatchBytes);
+
+        var correlationId = Guid.NewGuid().ToString("N");
+        var message = new SpectrumServerMessage
+        {
+            CorrelationId = correlationId,
+            FetchChunks = new FetchSpoolChunksRequest
+            {
+                OperationId = operationId,
+                StreamId = streamId,
+                FromChunkIndex = fromChunkIndex,
+                MaxChunks = clampedChunks,
+                MaxBytes = clampedBytes,
+            },
+        };
+
+        var reply = await SendSpectrumRequestAsync(spectrum, correlationId, message, cancellationToken).ConfigureAwait(false);
+        var resp = reply.ChunksResponse;
+        var items = resp.Chunks.Select(c => new DeviceSpoolChunk(
+            c.OperationId,
+            c.StreamId,
+            c.ChunkIndex,
+            c.StartPointIndex,
+            c.PointCount,
+            c.Payload.ToByteArray(),
+            c.ChunkDigest,
+            c.IsFinalChunk)).ToArray();
+
+        return new DeviceSpoolBatchResult(
+            resp.OperationId,
+            resp.StreamId,
+            items,
+            resp.HasMore,
+            resp.TotalUnackedRemaining);
+    }
+
+    public async Task<DeviceSpoolAckResult> AckSpoolRangeAsync(
+        string operationId,
+        string streamId,
+        uint fromChunkIndex,
+        uint toChunkIndexInclusive,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(operationId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(streamId);
+
+        SpectrumStreamHandle spectrum;
+        lock (_stateLock)
+        {
+            if (_activeSpectrum is null)
+            {
+                throw new InvalidOperationException("RawSpectrumStream is not connected.");
+            }
+
+            spectrum = _activeSpectrum;
+        }
+
+        var correlationId = Guid.NewGuid().ToString("N");
+        var message = new SpectrumServerMessage
+        {
+            CorrelationId = correlationId,
+            AckRange = new AckSpoolRangeRequest
+            {
+                OperationId = operationId,
+                StreamId = streamId,
+                FromChunkIndex = fromChunkIndex,
+                ToChunkIndexInclusive = toChunkIndexInclusive,
+            },
+        };
+
+        var reply = await SendSpectrumRequestAsync(spectrum, correlationId, message, cancellationToken).ConfigureAwait(false);
+        var resp = reply.AckResponse;
+        return new DeviceSpoolAckResult(
+            resp.OperationId,
+            resp.StreamId,
+            resp.Accepted,
+            resp.DeletedCount,
+            resp.HasDetail ? resp.Detail : null);
+    }
+
+    /// <summary>
+    /// Enqueues a non-correlated HeartbeatPing on the normal control queue (used for keepalive and congestion tests).
+    /// </summary>
+    public ValueTask EnqueueNormalControlPingAsync(string nonce, CancellationToken cancellationToken = default)
+    {
+        ControlStreamHandle? control;
+        lock (_stateLock)
+        {
+            control = _activeControl;
+        }
+
+        if (control is null)
+        {
+            throw new InvalidOperationException("ControlStream is not connected.");
+        }
+
+        return control.WriteNormalAsync(new ControlServerMessage
+        {
+            CorrelationId = string.Empty,
+            HeartbeatPing = new HeartbeatPing
+            {
+                Nonce = nonce,
+                UnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            },
+        }, cancellationToken);
+    }
+
+    private string? AuthenticateHost(
+        string deviceHostId,
+        bool isTls,
+        X509Certificate2? clientCertificate,
+        out RejectCode rejectCode)
+    {
+        var registered = _registry.GetAuthorizedHost();
+        if (registered is null || !registered.Enabled)
+        {
+            rejectCode = RejectCode.UnknownHost;
+            return "No pre-registered DeviceHost is enabled on Server.";
+        }
+
+        if (string.IsNullOrWhiteSpace(deviceHostId) ||
+            !string.Equals(registered.DeviceHostId, deviceHostId, StringComparison.Ordinal))
+        {
+            rejectCode = _boundDeviceHostId is not null
+                ? RejectCode.ExtraHostNotAllowed
+                : RejectCode.UnknownHost;
+            return $"DeviceHostId '{deviceHostId}' is not the pre-registered authorized host.";
+        }
+
+        if (isTls)
+        {
+            if (clientCertificate is null)
+            {
+                rejectCode = RejectCode.UnauthenticatedCert;
+                return "TCP mTLS connection requires a verified client certificate.";
+            }
+
+            if (!string.IsNullOrWhiteSpace(registered.AllowedClientCertThumbprint) &&
+                !string.Equals(clientCertificate.Thumbprint, registered.AllowedClientCertThumbprint, StringComparison.OrdinalIgnoreCase))
+            {
+                rejectCode = RejectCode.CertIdentityMismatch;
+                return $"Client certificate thumbprint does not match registered DeviceHostId '{registered.DeviceHostId}'.";
+            }
+
+            if (!string.IsNullOrWhiteSpace(registered.AllowedClientCertSubject) &&
+                !string.Equals(clientCertificate.Subject, registered.AllowedClientCertSubject, StringComparison.OrdinalIgnoreCase))
+            {
+                rejectCode = RejectCode.CertIdentityMismatch;
+                return $"Client certificate subject '{clientCertificate.Subject}' does not match registered DeviceHostId '{registered.DeviceHostId}'.";
+            }
+        }
+
+        rejectCode = RejectCode.Unspecified;
+        return null;
+    }
+
+    private async Task<ControlHostMessage> SendControlRequestAsync(
+        ControlStreamHandle handle,
+        string correlationId,
+        ControlServerMessage message,
+        bool isUrgentStop,
+        CancellationToken cancellationToken)
+    {
+        if (!isUrgentStop)
+        {
+            var current = Interlocked.Increment(ref _inFlightRequests);
+            if (current > DeviceHostProtocolLimits.MaxInFlightRequests)
+            {
+                Interlocked.Decrement(ref _inFlightRequests);
+                throw new InvalidOperationException(
+                    $"Max in-flight correlated requests ({DeviceHostProtocolLimits.MaxInFlightRequests}) exceeded.");
+            }
+        }
+        else
+        {
+            Interlocked.Increment(ref _inFlightRequests);
+        }
+
+        var tcs = new TaskCompletionSource<ControlHostMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingControlRequests[correlationId] = tcs;
+
+        try
+        {
+            if (isUrgentStop)
+            {
+                await handle.WriteUrgentStopAsync(message, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await handle.WriteNormalAsync(message, cancellationToken).ConfigureAwait(false);
+            }
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(ControlRequestTimeout);
+            return await tcs.Task.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            _pendingControlRequests.TryRemove(correlationId, out _);
+            Interlocked.Decrement(ref _inFlightRequests);
+        }
+    }
+
+    private async Task<SpectrumHostMessage> SendSpectrumRequestAsync(
+        SpectrumStreamHandle handle,
+        string correlationId,
+        SpectrumServerMessage message,
+        CancellationToken cancellationToken)
+    {
+        var current = Interlocked.Increment(ref _inFlightRequests);
+        if (current > DeviceHostProtocolLimits.MaxInFlightRequests)
+        {
+            Interlocked.Decrement(ref _inFlightRequests);
+            throw new InvalidOperationException(
+                $"Max in-flight correlated requests ({DeviceHostProtocolLimits.MaxInFlightRequests}) exceeded.");
+        }
+
+        var tcs = new TaskCompletionSource<SpectrumHostMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingSpectrumRequests[correlationId] = tcs;
+
+        try
+        {
+            await handle.WriteAsync(message, cancellationToken).ConfigureAwait(false);
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(ChunkFetchTimeout);
+            return await tcs.Task.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            _pendingSpectrumRequests.TryRemove(correlationId, out _);
+            Interlocked.Decrement(ref _inFlightRequests);
+        }
+    }
+
+    private static Task SendControlRejectAsync(
+        IServerStreamWriter<ControlServerMessage> writer,
+        string correlationId,
+        RejectCode code,
+        string reason,
+        CancellationToken cancellationToken) =>
+        writer.WriteAsync(new ControlServerMessage
+        {
+            CorrelationId = correlationId,
+            Welcome = new ControlWelcome
+            {
+                Accepted = false,
+                RejectCode = code,
+                RejectReason = reason,
+                ServerProtocolVersion = DeviceHostProtocolVersion.Current,
+            },
+        }, cancellationToken);
+
+    private static void FailAllPending<T>(ConcurrentDictionary<string, TaskCompletionSource<T>> pending, string reason)
+    {
+        foreach (var kvp in pending)
+        {
+            if (pending.TryRemove(kvp.Key, out var tcs))
+            {
+                tcs.TrySetException(new IOException(reason));
+            }
+        }
+    }
+
+    private sealed class ControlStreamHandle
+    {
+        private readonly IServerStreamWriter<ControlServerMessage> _writer;
+        private readonly Channel<ControlServerMessage> _urgentStopQueue;
+        private readonly Channel<ControlServerMessage> _normalQueue;
+
+        public ControlStreamHandle(string connectionId, IServerStreamWriter<ControlServerMessage> writer)
+        {
+            ConnectionId = connectionId;
+            _writer = writer;
+            _urgentStopQueue = Channel.CreateBounded<ControlServerMessage>(new BoundedChannelOptions(64)
+            {
+                FullMode = BoundedChannelFullMode.Wait,
+                SingleReader = true,
+                SingleWriter = false,
+            });
+            _normalQueue = Channel.CreateBounded<ControlServerMessage>(new BoundedChannelOptions(DeviceHostProtocolLimits.PerStreamQueueCapacity)
+            {
+                FullMode = BoundedChannelFullMode.Wait,
+                SingleReader = true,
+                SingleWriter = false,
+            });
+        }
+
+        public string ConnectionId { get; }
+
+        public ValueTask WriteUrgentStopAsync(ControlServerMessage message, CancellationToken ct)
+            => _urgentStopQueue.Writer.WriteAsync(message, ct);
+
+        public ValueTask WriteNormalAsync(ControlServerMessage message, CancellationToken ct)
+            => _normalQueue.Writer.WriteAsync(message, ct);
+
+        public bool TryEnqueueNormal(ControlServerMessage message)
+            => _normalQueue.Writer.TryWrite(message);
+
+        public void CompleteWriters()
+        {
+            _urgentStopQueue.Writer.TryComplete();
+            _normalQueue.Writer.TryComplete();
+        }
+
+        public async Task RunWriterLoopAsync(CancellationToken ct)
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                // Always drain ALL urgent Stop messages before ANY normal message.
+                while (_urgentStopQueue.Reader.TryRead(out var urgent))
+                {
+                    await _writer.WriteAsync(urgent, ct).ConfigureAwait(false);
+                }
+
+                if (_normalQueue.Reader.TryRead(out var normal))
+                {
+                    await _writer.WriteAsync(normal, ct).ConfigureAwait(false);
+                    continue;
+                }
+
+                var urgentWait = _urgentStopQueue.Reader.WaitToReadAsync(ct).AsTask();
+                var normalWait = _normalQueue.Reader.WaitToReadAsync(ct).AsTask();
+                var completed = await Task.WhenAny(urgentWait, normalWait).ConfigureAwait(false);
+                if (completed == urgentWait && !await urgentWait.ConfigureAwait(false) &&
+                    _normalQueue.Reader.Completion.IsCompleted)
+                {
+                    break;
+                }
+
+                if (completed == normalWait && !await normalWait.ConfigureAwait(false) &&
+                    _urgentStopQueue.Reader.Completion.IsCompleted)
+                {
+                    break;
+                }
+            }
+        }
+    }
+
+    private sealed class SpectrumStreamHandle
+    {
+        private readonly IServerStreamWriter<SpectrumServerMessage> _writer;
+        private readonly Channel<SpectrumServerMessage> _queue;
+
+        public SpectrumStreamHandle(string connectionId, IServerStreamWriter<SpectrumServerMessage> writer)
+        {
+            ConnectionId = connectionId;
+            _writer = writer;
+            _queue = Channel.CreateBounded<SpectrumServerMessage>(new BoundedChannelOptions(DeviceHostProtocolLimits.PerStreamQueueCapacity)
+            {
+                FullMode = BoundedChannelFullMode.Wait,
+                SingleReader = true,
+                SingleWriter = false,
+            });
+        }
+
+        public string ConnectionId { get; }
+
+        public ValueTask WriteAsync(SpectrumServerMessage message, CancellationToken ct)
+            => _queue.Writer.WriteAsync(message, ct);
+
+        public void CompleteWriter() => _queue.Writer.TryComplete();
+
+        public async Task RunWriterLoopAsync(CancellationToken ct)
+        {
+            await foreach (var msg in _queue.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+            {
+                await _writer.WriteAsync(msg, ct).ConfigureAwait(false);
+            }
+        }
+    }
+}

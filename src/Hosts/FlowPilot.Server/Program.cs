@@ -1,5 +1,7 @@
+using FlowPilot.DeviceHost.Protocol;
 using FlowPilot.HostRuntime;
 using FlowPilot.Modules.Instruments;
+using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement;
 using FlowPilot.Modules.Methods;
 using FlowPilot.Modules.Reporting;
@@ -37,24 +39,53 @@ catch (Exception ex) when (ex is SingleInstanceLockException or PlatformNotSuppo
 
 using (singleInstanceLock)
 {
-    var transport = builder.Configuration["FlowPilot:DeviceHost:Transport"] ?? "uds";
-    var udsSocketPath = builder.Configuration["FlowPilot:DeviceHost:UdsSocketPath"];
-    if (string.Equals(transport, "uds", StringComparison.OrdinalIgnoreCase) &&
-        !string.IsNullOrWhiteSpace(udsSocketPath))
+    var deviceHostSection = builder.Configuration.GetSection("FlowPilot:DeviceHost");
+    var rawTransport = deviceHostSection["Transport"];
+    if (!string.IsNullOrWhiteSpace(rawTransport) &&
+        !string.Equals(rawTransport, "uds", StringComparison.OrdinalIgnoreCase) &&
+        !string.Equals(rawTransport, "tcp", StringComparison.OrdinalIgnoreCase))
     {
-        var fullUdsPath = Path.GetFullPath(udsSocketPath);
-        var udsDir = Path.GetDirectoryName(fullUdsPath);
-        if (!string.IsNullOrWhiteSpace(udsDir))
+        Console.Error.WriteLine($"[FlowPilot.Server] Fatal: unsupported DeviceHost transport '{rawTransport}'. Expected 'uds' or 'tcp'.");
+        return 1;
+    }
+
+    var deviceHostEnabled = deviceHostSection.GetValue<bool?>("Enabled") == true;
+    var hasUdsEndpoint = !string.IsNullOrWhiteSpace(deviceHostSection["UdsSocketPath"]) &&
+        !string.Equals(rawTransport, "tcp", StringComparison.OrdinalIgnoreCase);
+    var hasTcpEndpoint = deviceHostSection.GetValue<int?>("TcpPort") is > 0;
+
+    if (deviceHostEnabled || hasUdsEndpoint || hasTcpEndpoint)
+    {
+        var serverTransportOptions = new DeviceHostServerTransportOptions();
+        deviceHostSection.Bind(serverTransportOptions);
+
+        DeviceHostTransportMode mode;
+        try
         {
-            Directory.CreateDirectory(udsDir);
+            mode = serverTransportOptions.ValidateOrThrow();
+        }
+        catch (DeviceHostConfigurationException ex)
+        {
+            Console.Error.WriteLine($"[FlowPilot.Server] Fatal: invalid DeviceHost transport configuration: {ex.Message}");
+            return 1;
         }
 
-        // ADR-0003: Safe stale UDS cleanup ONLY after acquiring Server lock and verifying S_IFSOCK.
-        UdsSocketCleaner.CleanupStaleSocket(singleInstanceLock, fullUdsPath);
+        if (mode == DeviceHostTransportMode.Uds)
+        {
+            var fullUdsPath = Path.GetFullPath(serverTransportOptions.UdsSocketPath!);
+            var udsDir = Path.GetDirectoryName(fullUdsPath);
+            if (!string.IsNullOrWhiteSpace(udsDir))
+            {
+                Directory.CreateDirectory(udsDir);
+            }
+
+            // ADR-0003: Safe stale UDS cleanup ONLY after acquiring Server lock and verifying S_IFSOCK.
+            UdsSocketCleaner.CleanupStaleSocket(singleInstanceLock, fullUdsPath);
+        }
 
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
-            kestrel.ListenUnixSocket(fullUdsPath);
+            DeviceHostServerTransportConfigurator.ConfigureKestrelListener(kestrel, serverTransportOptions);
 
             var configuredUrls = builder.Configuration["urls"]
                 ?? Environment.GetEnvironmentVariable("ASPNETCORE_URLS");
@@ -88,9 +119,19 @@ using (singleInstanceLock)
     var gateState = new RuntimeGateState();
     gateState.MarkStartupReconciled(requiresOperatorConfirmation: singleInstanceLock.RecoveredFromAbandonedLock);
 
+    var registeredHostId = deviceHostSection["RegisteredDeviceHostId"];
+    DeviceHostRegistration? preRegisteredHost = !string.IsNullOrWhiteSpace(registeredHostId)
+        ? new DeviceHostRegistration(
+            DeviceHostId: registeredHostId,
+            AllowedClientCertThumbprint: deviceHostSection["AllowedClientCertThumbprint"],
+            AllowedClientCertSubject: deviceHostSection["AllowedClientCertSubject"],
+            Enabled: true)
+        : null;
+
     builder.Services.AddSingleton(lockOptions);
     builder.Services.AddSingleton(singleInstanceLock);
     builder.Services.AddSingleton(gateState);
+    builder.Services.AddSingleton<IDeviceHostGateObserver>(new RuntimeGateDeviceHostObserver(gateState));
     builder.Services.AddHostedService<SingleInstanceLockWatchdog>();
 
     builder.Services.AddHealthChecks();
@@ -102,15 +143,26 @@ using (singleInstanceLock)
     builder.Services.AddScientificProcessingModule();
     builder.Services.AddScientificDataModule();
     builder.Services.AddReportingModule();
-    builder.Services.AddServerDeviceHostAdapter();
+    builder.Services.AddServerDeviceHostAdapter(preRegisteredHost);
     builder.Services.AddServerIntegration();
 
     var app = builder.Build();
     app.MapHealthChecks("/health/live");
     app.MapGet("/health/gate", (RuntimeGateState state) => Results.Ok(state.GetSnapshot()));
+    app.MapDeviceHostGrpcBridge();
 
     await app.RunAsync();
     return 0;
 }
 
 public partial class Program;
+
+internal sealed class RuntimeGateDeviceHostObserver(RuntimeGateState gateState) : IDeviceHostGateObserver
+{
+    public void OnCommunicationDisconnected(string reason) => gateState.TripCommunicationGate(reason);
+
+    public void OnCommunicationReconnected(string deviceHostId, bool hasUnreconciledState)
+    {
+        gateState.NotifyCommunicationRecovered();
+    }
+}
