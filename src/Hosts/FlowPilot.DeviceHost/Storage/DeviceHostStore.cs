@@ -82,24 +82,22 @@ public sealed record WalCheckpointResult(
 /// DeviceHost-exclusive single SQLite database storing HostGeneration, ConnectionGeneration,
 /// pre-invoke Command Journal (with SemanticDigest conflict detection), and chunked Spool (ADR-0002).
 /// </summary>
-public sealed class DeviceHostStore : IAsyncDisposable
+public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDisposable
 {
     private readonly SqliteConnection _connection;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly Func<string, bool>? _faultOnJournalWrite;
     private long _hostGeneration;
     private long _connectionGeneration;
     private string _hostSessionId = string.Empty;
     private string _connectionSessionId = string.Empty;
+    private volatile bool _hasUnreconciledState;
 
     private DeviceHostStore(
         string databasePath,
-        SqliteConnection connection,
-        Func<string, bool>? faultOnJournalWrite)
+        SqliteConnection connection)
     {
         DatabasePath = databasePath;
         _connection = connection;
-        _faultOnJournalWrite = faultOnJournalWrite;
     }
 
     public string DatabasePath { get; }
@@ -107,13 +105,17 @@ public sealed class DeviceHostStore : IAsyncDisposable
     public long ConnectionGeneration => Volatile.Read(ref _connectionGeneration);
     public string HostSessionId => _hostSessionId;
     public string ConnectionSessionId => _connectionSessionId;
-    public bool HasUnreconciledState { get; private set; }
+    public bool HasUnreconciledState
+    {
+        get => _hasUnreconciledState;
+        private set => _hasUnreconciledState = value;
+    }
+
     public IReadOnlyList<string> RecoveredUnknownOperationIds { get; private set; } = [];
     public IReadOnlyList<string> PendingSpoolOperationIds { get; private set; } = [];
 
     public static async Task<DeviceHostStore> OpenAndRecoverAsync(
         string databasePath,
-        Func<string, bool>? faultOnJournalWrite = null,
         CancellationToken cancellationToken = default)
     {
         LocalDirectoryPermissionGuard.EnsureSecureDirectory(databasePath);
@@ -138,7 +140,7 @@ public sealed class DeviceHostStore : IAsyncDisposable
             await ExecuteNonQueryAsync(connection, "PRAGMA foreign_keys = ON;", cancellationToken).ConfigureAwait(false);
             await ExecuteNonQueryAsync(connection, "PRAGMA busy_timeout = 5000;", cancellationToken).ConfigureAwait(false);
 
-            var store = new DeviceHostStore(fullPath, connection, faultOnJournalWrite);
+            var store = new DeviceHostStore(fullPath, connection);
             await store.EnsureSchemaAndRecoverAsync(cancellationToken).ConfigureAwait(false);
             return store;
         }
@@ -239,14 +241,6 @@ public sealed class DeviceHostStore : IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(actionType);
         ArgumentException.ThrowIfNullOrWhiteSpace(actionVersion);
         ArgumentException.ThrowIfNullOrWhiteSpace(semanticDigest);
-
-        if (_faultOnJournalWrite is not null && _faultOnJournalWrite(deviceCommandId))
-        {
-            return new PreInvokeJournalResult(
-                PreInvokeJournalOutcome.JournalWriteFailed,
-                null,
-                "Simulated pre-invoke journal write failure.");
-        }
 
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -356,6 +350,44 @@ public sealed class DeviceHostStore : IAsyncDisposable
         }
     }
 
+    public async Task<PreInvokeJournalResult> TryJournalStopAsync(
+        string stopOperationId,
+        string targetOperationId,
+        string reason,
+        string? technicalOriginSummary = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(stopOperationId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetOperationId);
+
+        var stopCommandId = $"stop:{stopOperationId}";
+        var digest = ChunkDigestCalculator.ComputeSha256Hex(
+            System.Text.Encoding.UTF8.GetBytes($"CancelStop|v1|{targetOperationId}"));
+
+        var result = await TryJournalPreInvokeAsync(
+            operationId: stopOperationId,
+            deviceCommandId: stopCommandId,
+            actionType: "CancelStop",
+            actionVersion: "1",
+            semanticDigest: digest,
+            expectedHostGeneration: _hostGeneration,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        if (result.Outcome == PreInvokeJournalOutcome.Journaled)
+        {
+            var detail = string.IsNullOrWhiteSpace(technicalOriginSummary)
+                ? $"Stop target={targetOperationId}; reason={reason}"
+                : $"Stop target={targetOperationId}; reason={reason}; origin={technicalOriginSummary}";
+            await TransitionOperationStateAsync(
+                stopOperationId,
+                JournalExecutionState.InFlight,
+                detail: detail,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+
+        return result;
+    }
+
     public async Task TransitionOperationStateAsync(
         string operationId,
         JournalExecutionState newState,
@@ -370,6 +402,22 @@ public sealed class DeviceHostStore : IAsyncDisposable
         try
         {
             using var tx = _connection.BeginTransaction();
+
+            // Never overwrite a real Completed natural scan result with a racing Interrupted/Unknown stop outcome.
+            if (newState is JournalExecutionState.Interrupted or JournalExecutionState.Unknown)
+            {
+                await using var checkCmd = _connection.CreateCommand();
+                checkCmd.Transaction = tx;
+                checkCmd.CommandText = "SELECT state FROM command_journal WHERE operation_id = $opId LIMIT 1;";
+                checkCmd.Parameters.AddWithValue("$opId", operationId);
+                var currentState = (string?)await checkCmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+                if (string.Equals(currentState, nameof(JournalExecutionState.Completed), StringComparison.Ordinal))
+                {
+                    tx.Commit();
+                    return;
+                }
+            }
+
             await using var cmd = _connection.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = """
@@ -389,6 +437,11 @@ public sealed class DeviceHostStore : IAsyncDisposable
             cmd.Parameters.AddWithValue("$opId", operationId);
             await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             tx.Commit();
+
+            if (newState == JournalExecutionState.Unknown)
+            {
+                HasUnreconciledState = true;
+            }
         }
         finally
         {
@@ -711,6 +764,167 @@ public sealed class DeviceHostStore : IAsyncDisposable
         }
     }
 
+    public async Task<long> GetTotalUnackedSpoolBytesAsync(CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var bytes = await ExecuteScalarInt64Async(
+                _connection,
+                "SELECT COALESCE(SUM(LENGTH(payload)), 0) FROM spool_chunks;",
+                cancellationToken).ConfigureAwait(false);
+            return bytes;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public long GetDatabaseAndWalBytes()
+    {
+        long total = 0;
+        foreach (var path in new[] { DatabasePath, DatabasePath + "-wal", DatabasePath + "-shm" })
+        {
+            try
+            {
+                if (File.Exists(path))
+                {
+                    total += new FileInfo(path).Length;
+                }
+            }
+            catch
+            {
+                // Best-effort file size inspection.
+            }
+        }
+
+        return total;
+    }
+
+    public async Task RecordLocalCliInterventionAsync(
+        LocalCliInterventionRecord intervention,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(intervention);
+
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            using var tx = _connection.BeginTransaction();
+            await using var cmd = _connection.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO local_cli_interventions (
+                    stop_operation_id, target_operation_id, action, reason,
+                    local_user, caller_pid, machine_name, recorded_utc
+                ) VALUES (
+                    $stopOpId, $targetOpId, $action, $reason,
+                    $localUser, $callerPid, $machineName, $recordedUtc
+                );
+                """;
+            cmd.Parameters.AddWithValue("$stopOpId", intervention.StopOperationId);
+            cmd.Parameters.AddWithValue("$targetOpId", intervention.TargetOperationId);
+            cmd.Parameters.AddWithValue("$action", intervention.Action);
+            cmd.Parameters.AddWithValue("$reason", intervention.Reason);
+            cmd.Parameters.AddWithValue("$localUser", intervention.LocalUser);
+            cmd.Parameters.AddWithValue("$callerPid", intervention.CallerPid);
+            cmd.Parameters.AddWithValue("$machineName", intervention.MachineName);
+            cmd.Parameters.AddWithValue("$recordedUtc", intervention.RecordedUtc.ToString("O", CultureInfo.InvariantCulture));
+            await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            tx.Commit();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<IReadOnlyList<LocalCliInterventionRecord>> GetLocalCliInterventionsAsync(
+        string? targetOperationId = null,
+        CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var results = new List<LocalCliInterventionRecord>();
+            await using var cmd = _connection.CreateCommand();
+            if (string.IsNullOrWhiteSpace(targetOperationId))
+            {
+                cmd.CommandText = """
+                    SELECT intervention_id, stop_operation_id, target_operation_id, action, reason,
+                           local_user, caller_pid, machine_name, recorded_utc
+                    FROM local_cli_interventions
+                    ORDER BY intervention_id ASC;
+                    """;
+            }
+            else
+            {
+                cmd.CommandText = """
+                    SELECT intervention_id, stop_operation_id, target_operation_id, action, reason,
+                           local_user, caller_pid, machine_name, recorded_utc
+                    FROM local_cli_interventions
+                    WHERE target_operation_id = $targetOpId
+                    ORDER BY intervention_id ASC;
+                    """;
+                cmd.Parameters.AddWithValue("$targetOpId", targetOperationId);
+            }
+
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                results.Add(new LocalCliInterventionRecord(
+                    reader.GetInt64(0),
+                    reader.GetString(1),
+                    reader.GetString(2),
+                    reader.GetString(3),
+                    reader.GetString(4),
+                    reader.GetString(5),
+                    reader.GetInt32(6),
+                    reader.GetString(7),
+                    DateTimeOffset.Parse(reader.GetString(8), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind)));
+            }
+
+            return results;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task MarkRequiresRecoveryConfirmationAsync(
+        string reason,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+
+        HasUnreconciledState = true;
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            using var tx = _connection.BeginTransaction();
+            await using var cmd = _connection.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO recovery_flags (id, requires_confirmation, reason, updated_utc)
+                VALUES (1, 1, $reason, $now)
+                ON CONFLICT(id) DO UPDATE SET
+                    requires_confirmation = 1,
+                    reason = excluded.reason,
+                    updated_utc = excluded.updated_utc;
+                """;
+            cmd.Parameters.AddWithValue("$reason", reason);
+            cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+            await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            tx.Commit();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     /// <summary>
     /// Purges ONLY settled historical command_journal entries older than cutoff that have ZERO unacked spool chunks.
     /// Unsettled (PreInvokeJournaled, InFlight), Unknown, or unacked records are NEVER deleted (ADR-0002).
@@ -821,6 +1035,25 @@ public sealed class DeviceHostStore : IAsyncDisposable
                 created_utc TEXT NOT NULL,
                 PRIMARY KEY (operation_id, stream_id, chunk_index)
             );
+
+            CREATE TABLE IF NOT EXISTS local_cli_interventions (
+                intervention_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                stop_operation_id TEXT NOT NULL,
+                target_operation_id TEXT NOT NULL,
+                action TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                local_user TEXT NOT NULL,
+                caller_pid INTEGER NOT NULL,
+                machine_name TEXT NOT NULL,
+                recorded_utc TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS recovery_flags (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                requires_confirmation INTEGER NOT NULL,
+                reason TEXT NULL,
+                updated_utc TEXT NOT NULL
+            );
             """, cancellationToken, tx).ConfigureAwait(false);
 
         var nowStr = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
@@ -913,6 +1146,12 @@ public sealed class DeviceHostStore : IAsyncDisposable
             }
         }
 
+        var recoveryFlagCount = await ExecuteScalarInt64Async(
+            _connection,
+            "SELECT COUNT(*) FROM recovery_flags WHERE id = 1 AND requires_confirmation = 1;",
+            cancellationToken,
+            tx).ConfigureAwait(false);
+
         tx.Commit();
 
         Volatile.Write(ref _hostGeneration, nextHostGen);
@@ -921,7 +1160,7 @@ public sealed class DeviceHostStore : IAsyncDisposable
         _connectionSessionId = nextConnSession;
         RecoveredUnknownOperationIds = recoveredUnknown;
         PendingSpoolOperationIds = pendingSpoolOps;
-        HasUnreconciledState = recoveredUnknown.Count > 0 || existingUnknownCount > 0 || pendingSpoolOps.Count > 0;
+        HasUnreconciledState = recoveredUnknown.Count > 0 || existingUnknownCount > 0 || pendingSpoolOps.Count > 0 || recoveryFlagCount > 0;
     }
 
     private async Task<CommandJournalRecord?> ReadCommandByIdInternalAsync(

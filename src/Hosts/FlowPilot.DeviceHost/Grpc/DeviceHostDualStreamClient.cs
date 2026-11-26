@@ -219,6 +219,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
 
         _controlWriteTask = RunControlWriterLoopAsync(_controlCall.RequestStream, _controlUrgentOutbound.Reader, _controlNormalOutbound.Reader, _controlCts.Token);
         _controlReadTask = RunControlReaderLoopAsync(_controlCall.ResponseStream, _controlCts.Token);
+        _session.HostEventEmitted += OnSessionHostEventEmitted;
 
         // 2. Establish RawSpectrumStream on its own COMPLETELY INDEPENDENT handler + channel.
         var spectrumResult = await ConnectRawSpectrumStreamInternalAsync(cancellationToken).ConfigureAwait(false);
@@ -284,6 +285,9 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
 
     public async Task DisconnectControlStreamAsync()
     {
+        _session.HostEventEmitted -= OnSessionHostEventEmitted;
+        _session.SetCanAcceptNewOrdinaryWork(false);
+
         var cts = _controlCts;
         _controlCts = null;
         if (cts is not null)
@@ -445,11 +449,48 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         catch (RpcException)
         {
         }
+        finally
+        {
+            // Server-Host gRPC disconnected: refuse any new ordinary scan while letting an already-authorized
+            // active finite-wavelength scan finish locally into SQLite Spool.
+            _session.SetCanAcceptNewOrdinaryWork(false);
+        }
+    }
+
+    private void OnSessionHostEventEmitted(string eventType, string operationId, uint observedPoints, string? detail)
+    {
+        if (!string.Equals(eventType, "LocalCliStopExecuted", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var notice = new HostEventNotice
+        {
+            EventType = eventType,
+            OperationId = operationId,
+            ObservedPoints = observedPoints,
+        };
+        if (detail is not null)
+        {
+            notice.Detail = detail;
+        }
+
+        _controlUrgentOutbound?.Writer.TryWrite(new ControlHostMessage
+        {
+            CorrelationId = Guid.NewGuid().ToString("N"),
+            EventNotice = notice,
+        });
     }
 
     private async Task HandleDispatchStopAsync(string correlationId, DispatchStopRequest req, CancellationToken ct)
     {
-        var result = await _session.DispatchStopAsync(req.StopOperationId, req.TargetOperationId, req.Reason, ct).ConfigureAwait(false);
+        var result = await _session.DispatchStopAsync(
+            req.StopOperationId,
+            req.TargetOperationId,
+            req.Reason,
+            targetHostSessionId: req.HasTargetHostSessionId ? req.TargetHostSessionId : null,
+            targetHostGeneration: req.HasTargetHostGeneration ? req.TargetHostGeneration : null,
+            cancellationToken: ct).ConfigureAwait(false);
         if (_controlUrgentOutbound is not null)
         {
             var resp = new StopDispatchResponse
@@ -516,6 +557,11 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             if (outcome.InstrumentDisconnected)
             {
                 status = CommandDispatchStatus.InstrumentDisconnected;
+            }
+            else if (outcome.InsufficientDiskSpace)
+            {
+                status = CommandDispatchStatus.Rejected;
+                execState = OperationExecutionState.NotExecuted;
             }
             else if (outcome.InstrumentBusy)
             {

@@ -277,6 +277,23 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
             while (await requestStream.MoveNext(streamCts.Token).ConfigureAwait(false))
             {
                 var msg = requestStream.Current;
+                if (msg.PayloadCase == ControlHostMessage.PayloadOneofCase.EventNotice &&
+                    string.Equals(msg.EventNotice.EventType, "LocalCliStopExecuted", StringComparison.Ordinal))
+                {
+                    var cliReason = msg.EventNotice.HasDetail
+                        ? msg.EventNotice.Detail
+                        : "Local CLI stop executed on DeviceHost; operator recovery confirmation required.";
+                    lock (_stateLock)
+                    {
+                        _canAcceptNewOrdinaryWork = false;
+                        _requiresOperatorConfirmation = true;
+                        _lastGateReason = cliReason;
+                    }
+
+                    _gateObserver?.OnCommunicationReconnected(hello.DeviceHostId, hasUnreconciledState: true);
+                    continue;
+                }
+
                 if (!string.IsNullOrEmpty(msg.CorrelationId) &&
                     _pendingControlRequests.TryRemove(msg.CorrelationId, out var tcs))
                 {

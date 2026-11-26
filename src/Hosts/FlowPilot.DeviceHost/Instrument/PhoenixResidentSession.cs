@@ -34,6 +34,8 @@ public sealed class PhoenixConnectionOptions
     public TimeSpan CommandTimeout { get; set; } = TimeSpan.FromSeconds(5);
     public TimeSpan StopTimeout { get; set; } = TimeSpan.FromSeconds(3);
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromMilliseconds(20);
+    public TimeSpan GracefulShutdownBudget { get; set; } = TimeSpan.FromSeconds(10);
+    public LocalStorageCapacityOptions Capacity { get; set; } = new();
 }
 
 public sealed record IdleStateObservation(
@@ -60,7 +62,8 @@ public sealed record PassiveScanDispatchOutcome(
     bool InstrumentBusy,
     bool InstrumentDisconnected,
     string? Detail,
-    Task? CompletionTask = null);
+    Task? CompletionTask = null,
+    bool InsufficientDiskSpace = false);
 
 public enum StopExecutionStatus
 {
@@ -93,23 +96,36 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     private readonly SemaphoreSlim _serialChannel = new(1, 1);
     private readonly List<StartupStage> _completedStages = [];
     private readonly object _activeOpSync = new();
+    private readonly ILocalStorageSpaceMonitor _spaceMonitor;
 
     private string? _activeOperationId;
+    private Task? _activeScanTask;
     private volatile bool _stopRequested;
     private volatile bool _canAcceptNewOrdinaryWork;
+    private volatile bool _shuttingDown;
     private PhoenixSystemState _lastObservedState = PhoenixSystemState.Idle;
     private uint _lastObservedErrorCode;
 
-    private PhoenixResidentSession(DeviceHostStore store, PhoenixConnectionOptions options)
+    private PhoenixResidentSession(
+        DeviceHostStore store,
+        ICommandJournal journal,
+        ISpoolStore spool,
+        ILocalStorageSpaceMonitor spaceMonitor,
+        PhoenixConnectionOptions options)
     {
         Store = store;
+        Journal = journal;
+        Spool = spool;
+        _spaceMonitor = spaceMonitor;
         _options = options;
     }
 
     public DeviceHostStore Store { get; }
+    public ICommandJournal Journal { get; }
+    public ISpoolStore Spool { get; }
     public PhoenixHardwareIdentity? HardwareIdentity { get; private set; }
     public bool IsConnected => _transport.IsConnected;
-    public bool CanAcceptNewOrdinaryWork => _canAcceptNewOrdinaryWork && IsConnected;
+    public bool CanAcceptNewOrdinaryWork => _canAcceptNewOrdinaryWork && IsConnected && !_shuttingDown && !Journal.HasUnreconciledState;
     public IReadOnlyList<StartupStage> CompletedStartupStages => _completedStages;
     public PhoenixSystemState LastObservedSystemState => _lastObservedState;
     public uint LastObservedErrorCode => _lastObservedErrorCode;
@@ -134,7 +150,9 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         ISingleInstanceLock heldLock,
         string sqliteDatabasePath,
         PhoenixConnectionOptions options,
-        Func<string, bool>? faultOnJournalWrite = null,
+        Func<ICommandJournal, ICommandJournal>? journalDecorator = null,
+        Func<ISpoolStore, ISpoolStore>? spoolDecorator = null,
+        ILocalStorageSpaceMonitor? spaceMonitor = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(heldLock);
@@ -154,10 +172,18 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         // Stage 3: Open exclusive SQLite & recover Journal/Spool.
         var store = await DeviceHostStore.OpenAndRecoverAsync(
             sqliteDatabasePath,
-            faultOnJournalWrite,
             cancellationToken).ConfigureAwait(false);
 
-        var session = new PhoenixResidentSession(store, options);
+        // Seam B: production defaults to NoOp pass-through decorators.
+        ICommandJournal journal = journalDecorator is not null
+            ? journalDecorator(store)
+            : new NoOpCommandJournalDecorator(store);
+        ISpoolStore spool = spoolDecorator is not null
+            ? spoolDecorator(store)
+            : new NoOpSpoolStoreDecorator(store);
+        var monitor = spaceMonitor ?? DriveInfoLocalStorageSpaceMonitor.Instance;
+
+        var session = new PhoenixResidentSession(store, journal, spool, monitor, options);
         session._completedStages.Add(StartupStage.LockVerified);
         session._completedStages.Add(StartupStage.DirectoryPermissionsVerified);
         session._completedStages.Add(StartupStage.SqliteOpenedAndRecovered);
@@ -189,6 +215,12 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     public void SetCanAcceptNewOrdinaryWork(bool allowed)
     {
         _canAcceptNewOrdinaryWork = allowed;
+    }
+
+    public void NotifyLocalCliStopExecuted(string targetOperationId, uint observedPoints, string detail)
+    {
+        _canAcceptNewOrdinaryWork = false;
+        HostEventEmitted?.Invoke("LocalCliStopExecuted", targetOperationId, observedPoints, detail);
     }
 
     /// <summary>
@@ -244,6 +276,16 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(command);
 
+        if (_shuttingDown)
+        {
+            return new PassiveScanDispatchOutcome(
+                PreInvokeJournalOutcome.JournalWriteFailed,
+                null,
+                InstrumentBusy: false,
+                InstrumentDisconnected: false,
+                Detail: "DeviceHost is shutting down and no longer accepts new work.");
+        }
+
         if (!IsConnected)
         {
             return new PassiveScanDispatchOutcome(
@@ -254,8 +296,33 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 Detail: "Instrument is disconnected.");
         }
 
+        // Check if this is already a journaled command (idempotent replay check happens inside Journal,
+        // but we only enforce pre-scan disk capacity for brand-new scans).
+        var existingOp = await Journal.GetOperationAsync(command.OperationId, cancellationToken).ConfigureAwait(false);
+        if (existingOp is null)
+        {
+            var expectedPoints = EstimateExpectedPointCount(command.StartWavelengthNm, command.EndWavelengthNm, command.IntervalNm);
+            var capacityCheck = await LocalStorageCapacityEvaluator.EvaluatePreScanAsync(
+                Spool,
+                _spaceMonitor,
+                _options.Capacity,
+                expectedPoints,
+                cancellationToken).ConfigureAwait(false);
+
+            if (!capacityCheck.Sufficient)
+            {
+                return new PassiveScanDispatchOutcome(
+                    PreInvokeJournalOutcome.JournalWriteFailed,
+                    null,
+                    InstrumentBusy: false,
+                    InstrumentDisconnected: false,
+                    Detail: capacityCheck.DiagnosticMessage,
+                    InsufficientDiskSpace: true);
+            }
+        }
+
         // Pre-invoke Command Journal MUST succeed BEFORE touching instrument socket!
-        var journalResult = await Store.TryJournalPreInvokeAsync(
+        var journalResult = await Journal.TryJournalPreInvokeAsync(
             command.OperationId,
             command.DeviceCommandId,
             command.ActionType,
@@ -276,11 +343,27 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
         lock (_activeOpSync)
         {
+            if (_shuttingDown)
+            {
+                _ = Journal.TransitionOperationStateAsync(
+                    command.OperationId,
+                    JournalExecutionState.NotExecuted,
+                    detail: "DeviceHost entered shutdown before invoking instrument.",
+                    cancellationToken: CancellationToken.None);
+
+                return new PassiveScanDispatchOutcome(
+                    PreInvokeJournalOutcome.Journaled,
+                    journalResult.Record,
+                    InstrumentBusy: false,
+                    InstrumentDisconnected: false,
+                    Detail: "DeviceHost is shutting down.");
+            }
+
             if (_activeOperationId is not null)
             {
                 // Another scan is currently running on this exclusive controller.
                 // Transition this journaled command to NotExecuted because we never wrote to socket.
-                _ = Store.TransitionOperationStateAsync(
+                _ = Journal.TransitionOperationStateAsync(
                     command.OperationId,
                     JournalExecutionState.NotExecuted,
                     detail: "Instrument busy with another active operation.",
@@ -300,6 +383,14 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
         // Launch scan execution asynchronously so the control stream stays responsive for Stop/Query!
         var completionTask = Task.Run(() => RunPassiveScanLoopAsync(command), CancellationToken.None);
+        lock (_activeOpSync)
+        {
+            if (string.Equals(_activeOperationId, command.OperationId, StringComparison.Ordinal))
+            {
+                _activeScanTask = completionTask;
+            }
+        }
+
         return new PassiveScanDispatchOutcome(
             PreInvokeJournalOutcome.Journaled,
             journalResult.Record,
@@ -313,12 +404,28 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         string stopOperationId,
         string targetOperationId,
         string reason,
+        string? targetHostSessionId = null,
+        long? targetHostGeneration = null,
+        string? technicalOriginSummary = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(stopOperationId);
         ArgumentException.ThrowIfNullOrWhiteSpace(targetOperationId);
 
-        var opRecord = await Store.GetOperationAsync(targetOperationId, cancellationToken).ConfigureAwait(false);
+        // Verify late Stop against bound HostSession if provided.
+        if (!string.IsNullOrWhiteSpace(targetHostSessionId) &&
+            !string.Equals(targetHostSessionId, Journal.HostSessionId, StringComparison.Ordinal))
+        {
+            return new StopExecutionResult(
+                stopOperationId,
+                targetOperationId,
+                StopExecutionStatus.TargetNotFound,
+                EvidenceGap: false,
+                ObservedPoints: 0,
+                Detail: $"TargetHostSessionId '{targetHostSessionId}' does not match active session '{Journal.HostSessionId}'.");
+        }
+
+        var opRecord = await Journal.GetOperationAsync(targetOperationId, cancellationToken).ConfigureAwait(false);
         if (opRecord is null)
         {
             return new StopExecutionResult(
@@ -328,6 +435,17 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 EvidenceGap: false,
                 ObservedPoints: 0,
                 Detail: $"Operation '{targetOperationId}' not found in DeviceHost journal.");
+        }
+
+        if (targetHostGeneration.HasValue && opRecord.HostGeneration != targetHostGeneration.Value)
+        {
+            return new StopExecutionResult(
+                stopOperationId,
+                targetOperationId,
+                StopExecutionStatus.TargetNotFound,
+                EvidenceGap: false,
+                ObservedPoints: opRecord.ObservedPoints,
+                Detail: $"TargetHostGeneration {targetHostGeneration.Value} does not match operation generation {opRecord.HostGeneration}.");
         }
 
         if (opRecord.State == JournalExecutionState.Completed)
@@ -341,14 +459,72 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 Detail: "Operation already completed naturally.");
         }
 
-        // Signal high-priority preemption to any active passive scan loop.
-        _stopRequested = true;
+        var isKnownActiveTarget = string.Equals(ActiveOperationId, targetOperationId, StringComparison.Ordinal);
+
+        // Late Stop for an already-settled operation (Interrupted/Failed/NotExecuted/Unknown) MUST NOT
+        // preempt or mis-stop a different subsequent scan currently active on the instrument!
+        if (!isKnownActiveTarget &&
+            opRecord.State is JournalExecutionState.Interrupted or JournalExecutionState.Failed or JournalExecutionState.NotExecuted or JournalExecutionState.Unknown or JournalExecutionState.SemanticConflict)
+        {
+            return new StopExecutionResult(
+                stopOperationId,
+                targetOperationId,
+                StopExecutionStatus.TargetNotFound,
+                EvidenceGap: opRecord.EvidenceGap,
+                ObservedPoints: opRecord.ObservedPoints,
+                Detail: $"Operation '{targetOperationId}' is already in terminal state '{opRecord.State}' and is not the active scan.");
+        }
+
+        // FT-14: Journal Stop intent before invoking CancelStop.
+        // Narrow exception: if Stop journal write fails completely, ONLY allow safe Stop when target is
+        // the known currently active operation, and explicitly record EvidenceGap = true!
+        var stopLogDegraded = false;
+        PreInvokeJournalResult stopJournalResult;
+        try
+        {
+            stopJournalResult = await Journal.TryJournalStopAsync(
+                stopOperationId,
+                targetOperationId,
+                reason,
+                technicalOriginSummary,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            stopJournalResult = new PreInvokeJournalResult(
+                PreInvokeJournalOutcome.JournalWriteFailed,
+                null,
+                $"Stop journal write threw: {ex.Message}");
+        }
+
+        if (stopJournalResult.Outcome == PreInvokeJournalOutcome.JournalWriteFailed)
+        {
+            if (!isKnownActiveTarget)
+            {
+                return new StopExecutionResult(
+                    stopOperationId,
+                    targetOperationId,
+                    StopExecutionStatus.Failed,
+                    EvidenceGap: true,
+                    ObservedPoints: opRecord.ObservedPoints,
+                    Detail: $"Stop journal write failed and target '{targetOperationId}' is not the known active operation; SDK call refused.");
+            }
+
+            stopLogDegraded = true;
+            _canAcceptNewOrdinaryWork = false;
+        }
+
+        // Only signal high-priority preemption when targeting the active operation (never mis-stop another scan!).
+        if (string.Equals(ActiveOperationId, targetOperationId, StringComparison.Ordinal))
+        {
+            _stopRequested = true;
+        }
 
         await _serialChannel.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             // Re-check whether natural completion won the race before acquiring serial channel.
-            opRecord = await Store.GetOperationAsync(targetOperationId, cancellationToken).ConfigureAwait(false);
+            opRecord = await Journal.GetOperationAsync(targetOperationId, cancellationToken).ConfigureAwait(false);
             if (opRecord is { State: JournalExecutionState.Completed })
             {
                 return new StopExecutionResult(
@@ -358,6 +534,19 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                     EvidenceGap: opRecord.EvidenceGap,
                     ObservedPoints: opRecord.ObservedPoints,
                     Detail: "Operation completed naturally before Stop reached instrument.");
+            }
+
+            // Re-verify active target under serial channel so a late Stop never sends CancelStop to a newer scan!
+            var activeNow = ActiveOperationId;
+            if (activeNow is not null && !string.Equals(activeNow, targetOperationId, StringComparison.Ordinal))
+            {
+                return new StopExecutionResult(
+                    stopOperationId,
+                    targetOperationId,
+                    StopExecutionStatus.TargetNotFound,
+                    EvidenceGap: opRecord?.EvidenceGap ?? false,
+                    ObservedPoints: opRecord?.ObservedPoints ?? 0,
+                    Detail: $"Active operation is now '{activeNow}', not '{targetOperationId}'; late Stop isolated.");
             }
 
             if (!IsConnected)
@@ -384,7 +573,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 // Controlled fault isolation: Stop timed out -> actively close TCP socket!
                 _transport.Close();
                 _canAcceptNewOrdinaryWork = false;
-                await Store.TransitionOperationStateAsync(
+                await BestEffortTransitionAsync(
                     targetOperationId,
                     JournalExecutionState.Unknown,
                     evidenceGap: true,
@@ -403,7 +592,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             if (cancelExchange.Disconnected)
             {
                 _canAcceptNewOrdinaryWork = false;
-                await Store.TransitionOperationStateAsync(
+                await BestEffortTransitionAsync(
                     targetOperationId,
                     JournalExecutionState.Unknown,
                     evidenceGap: true,
@@ -432,24 +621,138 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 _lastObservedErrorCode = BinaryPrimitives.ReadUInt32LittleEndian(stateExchange.FinalResponse.Data.AsSpan(1, 4));
             }
 
-            await Store.TransitionOperationStateAsync(
+            var stopDetail = stopLogDegraded
+                ? $"Stopped under narrow Stop-journal-failure exception by '{stopOperationId}' ({reason}); EVIDENCE GAP."
+                : string.IsNullOrWhiteSpace(technicalOriginSummary)
+                    ? $"Stopped by '{stopOperationId}' ({reason})."
+                    : $"Stopped by '{stopOperationId}' ({reason}; origin={technicalOriginSummary}).";
+
+            await BestEffortTransitionAsync(
                 targetOperationId,
                 JournalExecutionState.Interrupted,
-                detail: $"Stopped by '{stopOperationId}' ({reason}).",
+                evidenceGap: stopLogDegraded ? true : null,
+                detail: stopDetail,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            var updated = await Store.GetOperationAsync(targetOperationId, cancellationToken).ConfigureAwait(false);
+            if (!stopLogDegraded)
+            {
+                await BestEffortTransitionAsync(
+                    stopOperationId,
+                    JournalExecutionState.Completed,
+                    detail: stopDetail,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+
+            CommandJournalRecord? updated = null;
+            try
+            {
+                updated = await Journal.GetOperationAsync(targetOperationId, cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Best-effort read under degraded journal.
+            }
+
             return new StopExecutionResult(
                 stopOperationId,
                 targetOperationId,
-                StopExecutionStatus.Stopped,
-                EvidenceGap: false,
-                ObservedPoints: updated?.ObservedPoints ?? 0,
-                Detail: "Stopped cleanly.");
+                stopLogDegraded ? StopExecutionStatus.StopLogDegradedStopped : StopExecutionStatus.Stopped,
+                EvidenceGap: stopLogDegraded,
+                ObservedPoints: updated?.ObservedPoints ?? opRecord?.ObservedPoints ?? 0,
+                Detail: stopLogDegraded
+                    ? "Stopped via narrow Stop-journal-failure exception; evidence gap recorded."
+                    : "Stopped cleanly.");
         }
         finally
         {
             _serialChannel.Release();
+        }
+    }
+
+    /// <summary>
+    /// Graceful DeviceHost shutdown within a bounded total budget (ADR-0005 default: 10 s):
+    /// 1. Stop accepting new work immediately.
+    /// 2. Bounded stop of any active operation while preserving reliable partial spectrum and unacked Spool copies.
+    /// 3. Best-effort Logout and close instrument connection within remaining budget.
+    /// 4. Best-effort WAL checkpoint without deleting unacked Spool copies.
+    /// If budget expires, closes connections honestly and leaves real journal evidence for restart reconciliation.
+    /// </summary>
+    public async Task GracefulShutdownAsync(
+        TimeSpan? totalBudget = null,
+        CancellationToken cancellationToken = default)
+    {
+        _shuttingDown = true;
+        _canAcceptNewOrdinaryWork = false;
+
+        var budget = totalBudget ?? _options.GracefulShutdownBudget;
+        if (budget <= TimeSpan.Zero)
+        {
+            budget = TimeSpan.FromMilliseconds(100);
+        }
+
+        using var budgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budgetCts.CancelAfter(budget);
+
+        var activeOp = ActiveOperationId;
+        Task? activeTask;
+        lock (_activeOpSync)
+        {
+            activeTask = _activeScanTask;
+        }
+
+        if (!string.IsNullOrWhiteSpace(activeOp))
+        {
+            try
+            {
+                await DispatchStopAsync(
+                    stopOperationId: $"shutdown-stop-{Guid.NewGuid():N}",
+                    targetOperationId: activeOp,
+                    reason: "DeviceHost graceful shutdown",
+                    cancellationToken: budgetCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // Shutdown budget exhausted during stop; leave honest journal evidence for restart reconciliation.
+                _transport.Close();
+                return;
+            }
+            catch
+            {
+                // Best-effort during shutdown.
+            }
+
+            if (activeTask is not null)
+            {
+                try
+                {
+                    await activeTask.WaitAsync(budgetCts.Token).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Budget expired or task faulted.
+                }
+            }
+        }
+
+        try
+        {
+            await GracefulLogoutAndCloseAsync(budgetCts.Token).ConfigureAwait(false);
+        }
+        catch
+        {
+            _transport.Close();
+        }
+
+        try
+        {
+            if (!budgetCts.IsCancellationRequested)
+            {
+                await Spool.CheckpointTruncateAsync(budgetCts.Token).ConfigureAwait(false);
+            }
+        }
+        catch
+        {
+            // Best-effort checkpoint; unacked spool chunks remain durable in SQLite/WAL.
         }
     }
 
@@ -483,7 +786,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     {
         try
         {
-            await GracefulLogoutAndCloseAsync().ConfigureAwait(false);
+            await GracefulShutdownAsync(_options.GracefulShutdownBudget).ConfigureAwait(false);
         }
         catch
         {
@@ -517,7 +820,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             throw new InvalidOperationException($"Exclusive Controller login failed: {reason}");
         }
 
-        await Store.IncrementConnectionGenerationAsync(cancellationToken).ConfigureAwait(false);
+        await Journal.IncrementConnectionGenerationAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task VerifyHardwareIdentityAsync(CancellationToken cancellationToken)
@@ -572,12 +875,12 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             {
                 if (!IsConnected)
                 {
-                    await Store.TransitionOperationStateAsync(
+                    await Journal.TransitionOperationStateAsync(
                         command.OperationId, JournalExecutionState.NotExecuted, detail: "Disconnected before send.").ConfigureAwait(false);
                     return;
                 }
 
-                await Store.TransitionOperationStateAsync(
+                await Journal.TransitionOperationStateAsync(
                     command.OperationId, JournalExecutionState.InFlight).ConfigureAwait(false);
 
                 var speedExchange = await _transport.SendSingleResponseAsync(
@@ -587,7 +890,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
                 if (!speedExchange.Succeeded || speedExchange.FinalResponse?.ResponseType != PhoenixResponseType.Success)
                 {
-                    await Store.TransitionOperationStateAsync(
+                    await Journal.TransitionOperationStateAsync(
                         command.OperationId,
                         speedExchange.TimedOut || speedExchange.Disconnected ? JournalExecutionState.Unknown : JournalExecutionState.Failed,
                         detail: $"SetScanSpeed failed: {speedExchange.ErrorDetail ?? speedExchange.FinalResponse?.ResponseType.ToString()}").ConfigureAwait(false);
@@ -606,7 +909,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
                 if (!startExchange.Succeeded || startExchange.FinalResponse?.ResponseType != PhoenixResponseType.Success)
                 {
-                    await Store.TransitionOperationStateAsync(
+                    await Journal.TransitionOperationStateAsync(
                         command.OperationId,
                         startExchange.TimedOut || startExchange.Disconnected ? JournalExecutionState.Unknown : JournalExecutionState.Failed,
                         detail: $"ScanPassive failed: {startExchange.ErrorDetail ?? startExchange.FinalResponse?.ResponseType.ToString()}").ConfigureAwait(false);
@@ -628,6 +931,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 }
 
                 PhoenixWireExchange readExchange;
+                var completedInsideSerialChannel = false;
                 await _serialChannel.WaitAsync().ConfigureAwait(false);
                 try
                 {
@@ -638,11 +942,14 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
                     if (!IsConnected)
                     {
-                        await Store.TransitionOperationStateAsync(
+                        _canAcceptNewOrdinaryWork = false;
+                        await Journal.TransitionOperationStateAsync(
                             command.OperationId,
-                            JournalExecutionState.Interrupted,
+                            nextPointIndex > 0 ? JournalExecutionState.Interrupted : JournalExecutionState.Unknown,
                             observedPoints: nextPointIndex,
-                            detail: "Instrument disconnected during passive scan; partial spectrum preserved.").ConfigureAwait(false);
+                            evidenceGap: nextPointIndex == 0,
+                            detail: "Instrument disconnected during passive scan (ADR-0004 Branch A); partial spectrum preserved.").ConfigureAwait(false);
+                        HostEventEmitted?.Invoke("InstrumentDisconnected", command.OperationId, nextPointIndex, "Instrument disconnected mid-scan.");
                         return;
                     }
 
@@ -650,15 +957,95 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                         PhoenixCommandIds.ScanPassiveRead,
                         PhoenixPayloadCodec.EncodePassiveReadRequest(nextPointIndex),
                         _options.CommandTimeout).ConfigureAwait(false);
+
+                    // If the instrument already returned the final Success frame, persist the final chunk &
+                    // Completed state BEFORE releasing _serialChannel so a racing Stop sees Completed (never overwrites it!).
+                    if (!readExchange.Disconnected && !readExchange.TimedOut &&
+                        readExchange.FinalResponse is { ResponseType: PhoenixResponseType.Success } finalResp)
+                    {
+                        var decodedFinal = PhoenixPayloadCodec.DecodePassiveScanReadResponse(finalResp.Data);
+                        if (decodedFinal.Points.Count > 0)
+                        {
+                            var rawBytes = PhoenixPayloadCodec.EncodeWavelengthPoints(decodedFinal.Points);
+                            var inFlightCheck = LocalStorageCapacityEvaluator.EvaluateInFlight(
+                                Spool.DatabasePath, _spaceMonitor, _options.Capacity, rawBytes.Length);
+                            if (!inFlightCheck.Sufficient)
+                            {
+                                await ExecuteLocalControlledStopLockedAsync(
+                                    command.OperationId,
+                                    nextPointIndex,
+                                    inFlightCheck.DiagnosticMessage ?? "Local storage exhausted during final chunk.",
+                                    sendCancelStop: false).ConfigureAwait(false);
+                                return;
+                            }
+
+                            try
+                            {
+                                var digest = ChunkDigestCalculator.ComputeSha256Hex(rawBytes);
+                                await Spool.AppendSpoolChunkAsync(
+                                    command.OperationId,
+                                    streamId: "primary",
+                                    chunkIndex: nextChunkIndex,
+                                    startPointIndex: decodedFinal.StartIndex,
+                                    pointCount: (uint)decodedFinal.Points.Count,
+                                    payload: rawBytes,
+                                    chunkDigest: digest,
+                                    isFinalChunk: true).ConfigureAwait(false);
+
+                                nextChunkIndex++;
+                                nextPointIndex = decodedFinal.StartIndex + (uint)decodedFinal.Points.Count;
+                            }
+                            catch (Exception ex)
+                            {
+                                await ExecuteLocalControlledStopLockedAsync(
+                                    command.OperationId,
+                                    nextPointIndex,
+                                    $"Spool write failed on final chunk: {ex.Message}",
+                                    sendCancelStop: false).ConfigureAwait(false);
+                                return;
+                            }
+                        }
+
+                        ReleaseActiveOperation(command.OperationId);
+                        await Journal.TransitionOperationStateAsync(
+                            command.OperationId,
+                            JournalExecutionState.Completed,
+                            observedPoints: nextPointIndex).ConfigureAwait(false);
+                        HostEventEmitted?.Invoke("ScanCompleted", command.OperationId, nextPointIndex, null);
+                        completedInsideSerialChannel = true;
+                    }
                 }
                 finally
                 {
                     _serialChannel.Release();
                 }
 
-                if (readExchange.Disconnected || readExchange.TimedOut || readExchange.FinalResponse is null)
+                if (completedInsideSerialChannel)
                 {
-                    await Store.TransitionOperationStateAsync(
+                    return;
+                }
+
+                if (readExchange.Disconnected)
+                {
+                    // ADR-0004 Branch A: TCP disconnect aborts the passive scan on Lambda35Peak_0_4_5_18;
+                    // preserve all reliably read partial chunks honestly without fabricating or rescanning.
+                    _canAcceptNewOrdinaryWork = false;
+                    await Journal.TransitionOperationStateAsync(
+                        command.OperationId,
+                        nextPointIndex > 0 ? JournalExecutionState.Interrupted : JournalExecutionState.Unknown,
+                        observedPoints: nextPointIndex,
+                        evidenceGap: nextPointIndex == 0,
+                        detail: nextPointIndex > 0
+                            ? $"Instrument TCP disconnected mid-scan (ADR-0004 Branch A); preserved {nextPointIndex} reliable partial points."
+                            : $"Instrument TCP disconnected before reading any points: {readExchange.ErrorDetail}").ConfigureAwait(false);
+                    HostEventEmitted?.Invoke("InstrumentDisconnected", command.OperationId, nextPointIndex, readExchange.ErrorDetail);
+                    return;
+                }
+
+                if (readExchange.TimedOut || readExchange.FinalResponse is null)
+                {
+                    _canAcceptNewOrdinaryWork = false;
+                    await Journal.TransitionOperationStateAsync(
                         command.OperationId,
                         JournalExecutionState.Unknown,
                         observedPoints: nextPointIndex,
@@ -671,7 +1058,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 if (resp.ResponseType == PhoenixResponseType.CommandNotExecuted)
                 {
                     // Under Lambda35Peak_0_4_5_18, CancelStop clears passive buffer and returns CommandNotExecuted.
-                    await Store.TransitionOperationStateAsync(
+                    await Journal.TransitionOperationStateAsync(
                         command.OperationId,
                         JournalExecutionState.Interrupted,
                         observedPoints: nextPointIndex,
@@ -679,10 +1066,9 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                     return;
                 }
 
-                if (resp.ResponseType != PhoenixResponseType.MoreData &&
-                    resp.ResponseType != PhoenixResponseType.Success)
+                if (resp.ResponseType != PhoenixResponseType.MoreData)
                 {
-                    await Store.TransitionOperationStateAsync(
+                    await Journal.TransitionOperationStateAsync(
                         command.OperationId,
                         JournalExecutionState.Failed,
                         observedPoints: nextPointIndex,
@@ -691,51 +1077,59 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 }
 
                 var decoded = PhoenixPayloadCodec.DecodePassiveScanReadResponse(resp.Data);
-                var isFinal = resp.ResponseType == PhoenixResponseType.Success;
-
                 if (decoded.Points.Count > 0)
                 {
                     emptyReads = 0;
                     var rawBytes = PhoenixPayloadCodec.EncodeWavelengthPoints(decoded.Points);
-                    var digest = ChunkDigestCalculator.ComputeSha256Hex(rawBytes);
 
-                    await Store.AppendSpoolChunkAsync(
-                        command.OperationId,
-                        streamId: "primary",
-                        chunkIndex: nextChunkIndex,
-                        startPointIndex: decoded.StartIndex,
-                        pointCount: (uint)decoded.Points.Count,
-                        payload: rawBytes,
-                        chunkDigest: digest,
-                        isFinalChunk: isFinal).ConfigureAwait(false);
+                    // Continuous in-flight local disk space check (ADR-0005).
+                    var inFlightCheck = LocalStorageCapacityEvaluator.EvaluateInFlight(
+                        Spool.DatabasePath, _spaceMonitor, _options.Capacity, rawBytes.Length);
+                    if (!inFlightCheck.Sufficient)
+                    {
+                        await ExecuteLocalControlledStopAsync(
+                            command.OperationId,
+                            nextPointIndex,
+                            inFlightCheck.DiagnosticMessage ?? "Local storage exhausted during active scan.").ConfigureAwait(false);
+                        return;
+                    }
+
+                    try
+                    {
+                        var digest = ChunkDigestCalculator.ComputeSha256Hex(rawBytes);
+                        await Spool.AppendSpoolChunkAsync(
+                            command.OperationId,
+                            streamId: "primary",
+                            chunkIndex: nextChunkIndex,
+                            startPointIndex: decoded.StartIndex,
+                            pointCount: (uint)decoded.Points.Count,
+                            payload: rawBytes,
+                            chunkDigest: digest,
+                            isFinalChunk: false).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        // In-flight spool write failure -> trigger local controlled stop preserving already-spooled partial spectrum!
+                        await ExecuteLocalControlledStopAsync(
+                            command.OperationId,
+                            nextPointIndex,
+                            $"In-flight spool write failed ({ex.Message}); local controlled stop triggered to preserve partial spectrum.").ConfigureAwait(false);
+                        return;
+                    }
 
                     nextChunkIndex++;
                     nextPointIndex = decoded.StartIndex + (uint)decoded.Points.Count;
 
-                    if (isFinal)
-                    {
-                        ReleaseActiveOperation(command.OperationId);
-                    }
-
-                    await Store.TransitionOperationStateAsync(
+                    await Journal.TransitionOperationStateAsync(
                         command.OperationId,
-                        isFinal ? JournalExecutionState.Completed : JournalExecutionState.InFlight,
+                        JournalExecutionState.InFlight,
                         observedPoints: nextPointIndex).ConfigureAwait(false);
 
                     HostEventEmitted?.Invoke(
-                        isFinal ? "ScanCompleted" : "ScanProgress",
+                        "ScanProgress",
                         command.OperationId,
                         nextPointIndex,
                         null);
-                }
-                else if (isFinal)
-                {
-                    ReleaseActiveOperation(command.OperationId);
-                    await Store.TransitionOperationStateAsync(
-                        command.OperationId,
-                        JournalExecutionState.Completed,
-                        observedPoints: nextPointIndex).ConfigureAwait(false);
-                    HostEventEmitted?.Invoke("ScanCompleted", command.OperationId, nextPointIndex, null);
                 }
                 else
                 {
@@ -746,7 +1140,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                         var obs = await ObserveIdleSystemStateAsync().ConfigureAwait(false);
                         if (obs.Succeeded && obs.SystemState == PhoenixSystemState.Idle)
                         {
-                            await Store.TransitionOperationStateAsync(
+                            await Journal.TransitionOperationStateAsync(
                                 command.OperationId,
                                 JournalExecutionState.Interrupted,
                                 observedPoints: nextPointIndex,
@@ -758,11 +1152,6 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                     }
                 }
 
-                if (isFinal)
-                {
-                    return;
-                }
-
                 await Task.Delay(_options.PollInterval).ConfigureAwait(false);
             }
         }
@@ -772,6 +1161,89 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         }
     }
 
+    private async Task ExecuteLocalControlledStopAsync(
+        string operationId,
+        uint preservedPoints,
+        string reason)
+    {
+        await _serialChannel.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await ExecuteLocalControlledStopLockedAsync(operationId, preservedPoints, reason, sendCancelStop: true).ConfigureAwait(false);
+        }
+        finally
+        {
+            _serialChannel.Release();
+        }
+    }
+
+    private async Task ExecuteLocalControlledStopLockedAsync(
+        string operationId,
+        uint preservedPoints,
+        string reason,
+        bool sendCancelStop)
+    {
+        _canAcceptNewOrdinaryWork = false;
+        if (sendCancelStop && IsConnected)
+        {
+            byte[] cancelArgs = [PhoenixCommandIds.ScanPassive.Command, PhoenixCommandIds.ScanPassive.SubCommand];
+            var cancelExchange = await _transport.SendMultiResponseAsync(
+                PhoenixCommandIds.CancelStop,
+                cancelArgs,
+                _options.StopTimeout).ConfigureAwait(false);
+
+            if (cancelExchange.TimedOut)
+            {
+                _transport.Close();
+            }
+        }
+
+        await BestEffortTransitionAsync(
+            operationId,
+            JournalExecutionState.Interrupted,
+            observedPoints: preservedPoints,
+            evidenceGap: false,
+            detail: reason,
+            CancellationToken.None).ConfigureAwait(false);
+
+        HostEventEmitted?.Invoke("LocalControlledStop", operationId, preservedPoints, reason);
+    }
+
+    private async Task BestEffortTransitionAsync(
+        string operationId,
+        JournalExecutionState newState,
+        uint? observedPoints = null,
+        bool? evidenceGap = null,
+        string? detail = null,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await Journal.TransitionOperationStateAsync(
+                operationId,
+                newState,
+                observedPoints,
+                evidenceGap,
+                detail,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Best-effort under degraded storage.
+        }
+    }
+
+    private static int EstimateExpectedPointCount(double startWavelengthNm, double endWavelengthNm, double intervalNm)
+    {
+        if (intervalNm <= 0 || double.IsNaN(intervalNm) || double.IsInfinity(intervalNm))
+        {
+            return 1;
+        }
+
+        var span = Math.Abs(endWavelengthNm - startWavelengthNm);
+        return Math.Max(1, (int)Math.Floor((span / intervalNm) + 1e-9) + 1);
+    }
+
     private void ReleaseActiveOperation(string operationId)
     {
         lock (_activeOpSync)
@@ -779,6 +1251,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             if (string.Equals(_activeOperationId, operationId, StringComparison.Ordinal))
             {
                 _activeOperationId = null;
+                _activeScanTask = null;
             }
         }
     }
