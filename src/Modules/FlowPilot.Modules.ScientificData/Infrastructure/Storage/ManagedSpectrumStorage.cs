@@ -739,6 +739,96 @@ internal sealed class ManagedSpectrumStorage : IManagedSpectrumStorage
         return _codec.Decode(bytes, options);
     }
 
+    public async Task<(ArtifactRecord Artifact, byte[] Content)?> ReadArtifactBytesAsync(
+        Guid artifactId,
+        CancellationToken cancellationToken = default)
+    {
+        var artifact = await GetArtifactAsync(artifactId, cancellationToken).ConfigureAwait(false);
+        if (artifact is null)
+        {
+            return null;
+        }
+
+        string fullPath = ManagedStoragePathLayout.ResolveRelativePath(_options.StorageRoot, artifact.RelativePath);
+        if (!File.Exists(fullPath))
+        {
+            return null;
+        }
+
+        byte[] bytes = await File.ReadAllBytesAsync(fullPath, cancellationToken).ConfigureAwait(false);
+        string actualSha256 = _codec.ComputeSha256Hex(bytes);
+        if (!string.Equals(actualSha256, artifact.ContentSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException(
+                $"Artifact '{artifactId:D}' SHA-256 integrity mismatch: expected '{artifact.ContentSha256}', actual '{actualSha256}'.");
+        }
+
+        return (artifact, bytes);
+    }
+
+    public async Task<IReadOnlyList<SpectrumChunkPoint>> ReadStagedSpectrumPointsAsync(
+        Guid commitOperationId,
+        string streamId,
+        CancellationToken cancellationToken = default)
+    {
+        if (commitOperationId == Guid.Empty || string.IsNullOrWhiteSpace(streamId))
+        {
+            return [];
+        }
+
+        await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var stagingPath = await conn.QuerySingleOrDefaultAsync<string>(new CommandDefinition(
+            """
+            SELECT staging_path
+            FROM scientific_data.commit_operations
+            WHERE commit_operation_id = @CommitOperationId;
+            """,
+            new { CommitOperationId = commitOperationId },
+            cancellationToken: cancellationToken)).ConfigureAwait(false);
+
+        if (string.IsNullOrWhiteSpace(stagingPath))
+        {
+            return [];
+        }
+
+        var chunks = (await conn.QueryAsync<StagingChunkRow>(new CommandDefinition(
+            """
+            SELECT commit_operation_id AS CommitOperationId,
+                   stream_id           AS StreamId,
+                   chunk_index         AS ChunkIndex,
+                   start_index         AS StartIndex,
+                   point_count         AS PointCount,
+                   chunk_sha256        AS ChunkSha256,
+                   byte_offset         AS ByteOffset,
+                   byte_length         AS ByteLength
+            FROM scientific_data.staging_chunks
+            WHERE commit_operation_id = @CommitOperationId
+              AND stream_id = @StreamId
+            ORDER BY chunk_index ASC;
+            """,
+            new { CommitOperationId = commitOperationId, StreamId = streamId },
+            cancellationToken: cancellationToken)).ConfigureAwait(false)).ToList();
+
+        if (chunks.Count == 0)
+        {
+            return [];
+        }
+
+        string fullPath = ManagedStoragePathLayout.ResolveRelativePath(_options.StorageRoot, stagingPath);
+        if (!TryReadAndVerifyChunks(fullPath, chunks, out var xs, out var ys, out _))
+        {
+            return [];
+        }
+
+        var points = new SpectrumChunkPoint[xs.Length];
+        for (int i = 0; i < xs.Length; i++)
+        {
+            points[i] = new SpectrumChunkPoint(xs[i], ys[i]);
+        }
+
+        return points;
+    }
+
     public async Task<CloseFailedResult> CloseFailedAsync(
         CloseFailedRequest request,
         CancellationToken cancellationToken = default)

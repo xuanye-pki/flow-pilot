@@ -1,0 +1,934 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Text.Json;
+using Dapper;
+using FlowPilot.DeviceHost.Grpc;
+using FlowPilot.DeviceHost.Instrument;
+using FlowPilot.DeviceHost.Protocol;
+using FlowPilot.HostRuntime;
+using FlowPilot.InstrumentSimulator.Configuration;
+using FlowPilot.InstrumentSimulator.Faults;
+using FlowPilot.InstrumentSimulator.Phoenix;
+using FlowPilot.Modules.Instruments;
+using FlowPilot.Modules.Instruments.Contracts;
+using FlowPilot.Modules.Measurement;
+using FlowPilot.Modules.Measurement.Contracts;
+using FlowPilot.Modules.ScientificData;
+using FlowPilot.Modules.ScientificData.Contracts.SpFormat;
+using FlowPilot.Modules.ScientificData.Contracts.Storage;
+using FlowPilot.Server.DeviceHostAdapter;
+using FlowPilot.Server.Endpoints;
+using FlowPilot.Server.Integration;
+using FlowPilot.Server.Persistence;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+using Xunit.Abstractions;
+
+namespace FlowPilot.Tests.Host;
+
+[Collection("Postgres")]
+public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyncDisposable
+{
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    private readonly string _tempDir = CreateTempDir();
+    private readonly List<IAsyncDisposable> _asyncDisposables = [];
+    private readonly List<IDisposable> _disposables = [];
+
+    private static string CreateTempDir()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"fp-s1-e2e-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        for (var i = _asyncDisposables.Count - 1; i >= 0; i--)
+        {
+            try
+            {
+                await _asyncDisposables[i].DisposeAsync();
+            }
+            catch
+            {
+                // Best-effort cleanup.
+            }
+        }
+
+        for (var i = _disposables.Count - 1; i >= 0; i--)
+        {
+            try
+            {
+                _disposables[i].Dispose();
+            }
+            catch
+            {
+                // Best-effort cleanup.
+            }
+        }
+
+        try
+        {
+            if (Directory.Exists(_tempDir))
+            {
+                Directory.Delete(_tempDir, recursive: true);
+            }
+        }
+        catch
+        {
+            // Best-effort cleanup.
+        }
+    }
+
+    private static string? GetPostgresConnectionString() =>
+        Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+
+    private static async Task ResetAndMigrateDatabaseAsync(string connectionString, string lockDir)
+    {
+        await using (var conn = new NpgsqlConnection(connectionString))
+        {
+            await conn.OpenAsync();
+            await conn.ExecuteAsync(
+                """
+                DROP SCHEMA IF EXISTS measurement CASCADE;
+                DROP SCHEMA IF EXISTS instruments CASCADE;
+                DROP SCHEMA IF EXISTS scientific_data CASCADE;
+                DROP TABLE IF EXISTS public.schema_migrations;
+                """);
+        }
+
+        using var migrationLock = SingleInstanceLockFactory.Acquire(new SingleInstanceLockOptions
+        {
+            LockName = SingleInstanceLockIdentity.ServerLockName,
+            LockDirectory = lockDir,
+        });
+        await DatabaseMigrationRunner.MigrateAsync(migrationLock, connectionString);
+    }
+
+    private sealed class TestServerHarness
+    {
+        public required WebApplication App { get; init; }
+        public required HttpClient HttpClient { get; init; }
+        public required PhoenixVirtualInstrument Simulator { get; init; }
+        public required SimulatorFaultController Faults { get; init; }
+        public required PhoenixResidentSession DeviceSession { get; init; }
+        public required DeviceHostDualStreamClient DualStreamClient { get; init; }
+        public required DeviceHostBridgeCoordinator Coordinator { get; init; }
+        public required RuntimeGateState GateState { get; init; }
+        public required IInstrumentRuntimeService InstrumentRuntime { get; init; }
+        public required IMeasurementAcquisitionService AcquisitionService { get; init; }
+        public required ISpSpectrumCodec SpCodec { get; init; }
+    }
+
+    private async Task<TestServerHarness> StartFullStackAsync(
+        string connectionString,
+        TimeSpan? rescanInterval = null,
+        ISignalDispatcher? customSignalDispatcher = null,
+        bool connectDeviceHost = true)
+    {
+        var lockDir = Path.Combine(_tempDir, "locks");
+        var storageRoot = Path.Combine(_tempDir, "storage");
+        var udsPath = Path.Combine(_tempDir, "devicehost.sock");
+        Directory.CreateDirectory(lockDir);
+        Directory.CreateDirectory(storageRoot);
+
+        await ResetAndMigrateDatabaseAsync(connectionString, Path.Combine(_tempDir, "mig-lock"));
+
+        // 1. Start PhoenixVirtualInstrument with Lambda35Peak_0_4_5_18 profile.
+        var simOptions = new PhoenixInstrumentOptions
+        {
+            Port = 0,
+            SerialNumber = "SIM-L35-E2E-001",
+            Model = "GA",
+        };
+        simOptions.ApplyHardwareProfile(SimulatorHardwareProfile.Lambda35Peak_0_4_5_18);
+        var faults = new SimulatorFaultController();
+        var simulator = new PhoenixVirtualInstrument(simOptions, faults: faults);
+        simulator.Start();
+        _asyncDisposables.Add(simulator);
+
+        // 2. Start FlowPilot.Server (Kestrel HTTP + gRPC UDS bridge + PG + ManagedStorage + AdvancementWorker).
+        var httpPort = GetFreeTcpPort();
+        var serverTransport = new DeviceHostServerTransportOptions
+        {
+            Transport = "uds",
+            UdsSocketPath = udsPath,
+        };
+
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(kestrel =>
+        {
+            kestrel.Listen(IPAddress.Loopback, httpPort);
+            DeviceHostServerTransportConfigurator.ConfigureKestrelListener(kestrel, serverTransport);
+        });
+
+        var gateState = new RuntimeGateState();
+        gateState.MarkStartupReconciled(requiresOperatorConfirmation: false);
+
+        builder.Services.AddHealthChecks();
+        builder.Services.AddSingleton(gateState);
+        builder.Services.AddSingleton<IExclusivityLossProvider>(new TestExclusivityLossProvider(gateState));
+        builder.Services.AddSingleton<IDeviceHostGateObserver>(sp => new TestDeviceHostGateObserver(gateState, "inst-phoenix-1", sp));
+
+        builder.Services.AddInstrumentsPersistence(new InstrumentsPersistenceOptions
+        {
+            ConnectionString = connectionString,
+            DefaultDeviceHostId = "host-1",
+            DefaultInstrumentId = "inst-phoenix-1",
+            DefaultInstrumentModel = "GA",
+            DefaultInstrumentSerialNumber = "SIM-L35-E2E-001",
+            TransportMode = "uds",
+        });
+
+        builder.Services.AddScientificDataManagedStorage(new ManagedStorageOptions
+        {
+            ConnectionString = connectionString,
+            StorageRoot = storageRoot,
+        });
+
+        if (customSignalDispatcher is not null)
+        {
+            builder.Services.AddSingleton(customSignalDispatcher);
+        }
+
+        builder.Services.AddMeasurementRuntime(
+            new MeasurementPersistenceOptions
+            {
+                ConnectionString = connectionString,
+                DefaultInstrumentId = "inst-phoenix-1",
+            },
+            new MeasurementAdvancementOptions
+            {
+                RescanInterval = rescanInterval ?? TimeSpan.FromSeconds(2),
+                PageLimit = 50,
+                ActivePollDelay = TimeSpan.FromMilliseconds(30),
+                EnableBackgroundWorker = true,
+            });
+
+        builder.Services.AddServerDeviceHostAdapter(new DeviceHostRegistration("host-1"));
+        builder.Services.AddServerIntegration();
+
+        var app = builder.Build();
+        var instrumentRuntime = app.Services.GetRequiredService<IInstrumentRuntimeService>();
+        await instrumentRuntime.EnsureDefaultInstrumentSeededAsync(openGateImmediately: false);
+
+        app.MapHealthChecks("/health/live");
+        app.MapDeviceHostGrpcBridge();
+        app.MapAcquisitionApi();
+
+        await app.StartAsync();
+        _asyncDisposables.Add(app);
+
+        // 3. Start DeviceHost PhoenixResidentSession + DualStreamClient.
+        var hostDbPath = Path.Combine(_tempDir, "devicehost-journal.db");
+        var hostLock = SingleInstanceLockFactory.Acquire(new SingleInstanceLockOptions
+        {
+            LockName = SingleInstanceLockIdentity.ComputeDeviceHostLockName(hostDbPath),
+            LockDirectory = lockDir,
+        });
+        _disposables.Add(hostLock);
+
+        var session = await PhoenixResidentSession.StartStrictAsync(
+            hostLock,
+            hostDbPath,
+            new PhoenixConnectionOptions
+            {
+                Host = "127.0.0.1",
+                Port = simulator.Port,
+                CommandTimeout = TimeSpan.FromSeconds(5),
+                StopTimeout = TimeSpan.FromSeconds(3),
+                PollInterval = TimeSpan.FromMilliseconds(15),
+            });
+        _asyncDisposables.Add(session);
+
+        var dualClient = new DeviceHostDualStreamClient(
+            new DeviceHostClientTransportOptions
+            {
+                Transport = "uds",
+                UdsSocketPath = udsPath,
+                DeviceHostId = "host-1",
+            },
+            session);
+        _asyncDisposables.Add(dualClient);
+
+        if (connectDeviceHost)
+        {
+            var connectResult = await dualClient.ConnectAsync();
+            Assert.True(connectResult.ControlAccepted, connectResult.ControlRejectReason);
+            Assert.True(connectResult.SpectrumAccepted, connectResult.SpectrumRejectReason);
+
+            // Wait for DB runtime gate to sync to Open.
+            await WaitUntilAsync(async () =>
+            {
+                var rt = await instrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
+                return rt is { CanAcceptNewWork: true };
+            }, TimeSpan.FromSeconds(5));
+        }
+
+        var httpClient = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{httpPort}") };
+        _disposables.Add(httpClient);
+
+        return new TestServerHarness
+        {
+            App = app,
+            HttpClient = httpClient,
+            Simulator = simulator,
+            Faults = faults,
+            DeviceSession = session,
+            DualStreamClient = dualClient,
+            Coordinator = app.Services.GetRequiredService<DeviceHostBridgeCoordinator>(),
+            GateState = gateState,
+            InstrumentRuntime = instrumentRuntime,
+            AcquisitionService = app.Services.GetRequiredService<IMeasurementAcquisitionService>(),
+            SpCodec = app.Services.GetRequiredService<ISpSpectrumCodec>(),
+        };
+    }
+
+    [Fact]
+    public async Task EndToEndPassiveScanCompletesViaHttpApiAndPreservesDiscreteWavelengthsInJsonAndSpArtifact()
+    {
+        var connStr = GetPostgresConnectionString();
+        if (string.IsNullOrWhiteSpace(connStr))
+        {
+            return;
+        }
+
+        var harness = await StartFullStackAsync(connStr);
+
+        // 1. Check GET /api/system/status reports open gate.
+        var statusResp = await harness.HttpClient.GetAsync("/api/system/status");
+        Assert.Equal(HttpStatusCode.OK, statusResp.StatusCode);
+        using (var statusDoc = JsonDocument.Parse(await statusResp.Content.ReadAsStringAsync()))
+        {
+            Assert.True(statusDoc.RootElement.GetProperty("canAcceptNewWork").GetBoolean());
+        }
+
+        // 2. Start independent wavelength Passive Scan via POST /api/acquisitions.
+        // Use non-integer fractional step (0.3 nm) to prove real discrete float wavelengths are preserved verbatim!
+        var startPayload = new
+        {
+            idempotencyKey = "e2e-scan-001",
+            startWavelengthNm = 400.0,
+            endWavelengthNm = 406.0,
+            intervalNm = 0.3,
+            scanSpeedCode = 7,
+            sampleLabel = "Wine-Chianti-E2E",
+        };
+        var postResp = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", startPayload);
+        Assert.Equal(HttpStatusCode.Accepted, postResp.StatusCode);
+        var created = await postResp.Content.ReadFromJsonAsync<AcquisitionRecord>(JsonOptions);
+        Assert.NotNull(created);
+        Assert.Equal("Wine-Chianti-E2E", created!.SampleLabel);
+        Assert.Equal(400.0, created.MethodSnapshot.StartWavelengthNm);
+        Assert.Equal(406.0, created.MethodSnapshot.EndWavelengthNm);
+        Assert.Equal(0.3, created.MethodSnapshot.IntervalNm);
+        Assert.NotNull(created.OperationId);
+
+        // 3. Idempotent replay with same key returns same AcquisitionId.
+        var replayResp = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", startPayload);
+        Assert.Equal(HttpStatusCode.Accepted, replayResp.StatusCode);
+        var replayed = await replayResp.Content.ReadFromJsonAsync<AcquisitionRecord>(JsonOptions);
+        Assert.Equal(created.AcquisitionId, replayed!.AcquisitionId);
+
+        // 4. Wait for background advancement loop to complete Spool Durable ACK, .sp publish, and settlement.
+        AcquisitionRecord? settled = null;
+        await WaitUntilAsync(async () =>
+        {
+            settled = await harness.HttpClient.GetFromJsonAsync<AcquisitionRecord>($"/api/acquisitions/{created.AcquisitionId:D}", JsonOptions);
+            return settled is { State: AcquisitionState.Completed };
+        }, TimeSpan.FromSeconds(15));
+
+        Assert.NotNull(settled);
+        Assert.Equal(AcquisitionState.Completed, settled!.State);
+        Assert.Equal(SpectrumCoverageState.Full, settled.CoverageState);
+        Assert.Equal(created.ExpectedPointCount, settled.ReceivedPointCount);
+        Assert.NotNull(settled.ArtifactId);
+
+        // 5. Verify GET /api/acquisitions lists the completed acquisition.
+        var listResp = await harness.HttpClient.GetFromJsonAsync<AcquisitionListResult>("/api/acquisitions?limit=10&offset=0", JsonOptions);
+        Assert.NotNull(listResp);
+        Assert.Equal(1, listResp!.TotalCount);
+        Assert.Equal(created.AcquisitionId, listResp.Items[0].AcquisitionId);
+
+        // 6. Verify GET /api/acquisitions/{id}/spectrum returns exact discrete wavelengths.
+        var spectrum = await harness.HttpClient.GetFromJsonAsync<AcquisitionSpectrumResult>(
+            $"/api/acquisitions/{created.AcquisitionId:D}/spectrum", JsonOptions);
+        Assert.NotNull(spectrum);
+        Assert.False(spectrum!.IsPartial);
+        Assert.Equal(settled.ExpectedPointCount, spectrum.PointCount);
+        Assert.Equal(settled.ArtifactId, spectrum.ArtifactId);
+
+        // 7. Download immutable .sp via GET /api/acquisitions/{id}/artifact and decode with ISpSpectrumCodec.
+        var downloadResp = await harness.HttpClient.GetAsync($"/api/acquisitions/{created.AcquisitionId:D}/artifact");
+        Assert.Equal(HttpStatusCode.OK, downloadResp.StatusCode);
+        var shaHeader = downloadResp.Headers.GetValues("X-Content-Sha256").Single();
+        var spBytes = await downloadResp.Content.ReadAsByteArrayAsync();
+        Assert.Equal(shaHeader, harness.SpCodec.ComputeSha256Hex(spBytes));
+
+        var decodedSp = harness.SpCodec.Decode(spBytes);
+        Assert.True(decodedSp.DSets.TryGetValue("Spectrum", out var dset));
+        Assert.Equal(spectrum.PointCount, dset!.PointCount);
+
+        // Exact discrete float-precision wavelength preservation (JSON points == .sp X coordinates == instrument float values).
+        for (var i = 0; i < dset.PointCount; i++)
+        {
+            var expectedFloatWl = (double)(float)(400.0m + (i * 0.3m));
+            Assert.Equal(expectedFloatWl, spectrum.Points[i].WavelengthNm);
+            Assert.Equal(expectedFloatWl, dset.X.Values[i]);
+            Assert.Equal(spectrum.Points[i].SignalValue, dset.Y.Values[i], precision: 12);
+        }
+
+        // 8. Verify DeviceHost Spool was durably ACKed and cleaned (0 unacked chunks remaining).
+        var hostQuery = await harness.Coordinator.QueryOperationAsync(created.OperationId!.Value.ToString("D"));
+        Assert.Equal(0u, hostQuery.UnackedChunkCount);
+    }
+
+    [Fact]
+    public async Task ActiveStopMidScanPreservesPartialSpectrumAndSettlesAsInterrupted()
+    {
+        var connStr = GetPostgresConnectionString();
+        if (string.IsNullOrWhiteSpace(connStr))
+        {
+            return;
+        }
+
+        var harness = await StartFullStackAsync(connStr);
+
+        // Pause simulator at point index 25 so we can deterministically issue POST /api/acquisitions/{id}/stop mid-scan.
+        var barrier = harness.Faults.ArmPassiveScanBarrier(pauseAtPointIndex: 25);
+
+        var postResp = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = "e2e-stop-001",
+            startWavelengthNm = 300.0,
+            endWavelengthNm = 400.0,
+            intervalNm = 1.0,
+            scanSpeedCode = 7,
+            sampleLabel = "Stop-Partial-Test",
+        });
+        Assert.Equal(HttpStatusCode.Accepted, postResp.StatusCode);
+        var created = await postResp.Content.ReadFromJsonAsync<AcquisitionRecord>(JsonOptions);
+        Assert.NotNull(created);
+
+        // Wait until simulator reaches the barrier (scan is mid-flight).
+        using var barrierCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await barrier.WaitUntilReachedAsync(barrierCts.Token);
+
+        // Issue active stop via HTTP API.
+        var stopResp = await harness.HttpClient.PostAsJsonAsync(
+            $"/api/acquisitions/{created!.AcquisitionId:D}/stop",
+            new { reason = "Operator aborted mid-scan" });
+        Assert.Equal(HttpStatusCode.OK, stopResp.StatusCode);
+
+        barrier.Release();
+
+        // Wait for settlement to Interrupted with Partial coverage.
+        AcquisitionRecord? settled = null;
+        await WaitUntilAsync(async () =>
+        {
+            settled = await harness.HttpClient.GetFromJsonAsync<AcquisitionRecord>($"/api/acquisitions/{created.AcquisitionId:D}", JsonOptions);
+            return settled is { State: AcquisitionState.Interrupted };
+        }, TimeSpan.FromSeconds(15));
+
+        Assert.NotNull(settled);
+        Assert.Equal(AcquisitionState.Interrupted, settled!.State);
+        Assert.True(settled.CoverageState is SpectrumCoverageState.Partial or SpectrumCoverageState.None);
+        if (settled.ReceivedPointCount > 0)
+        {
+            Assert.NotNull(settled.ArtifactId);
+            Assert.Equal(SpectrumCoverageState.Partial, settled.CoverageState);
+            var spDownload = await harness.HttpClient.GetAsync($"/api/acquisitions/{created.AcquisitionId:D}/sp");
+            Assert.Equal(HttpStatusCode.OK, spDownload.StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task FT01_DroppedWakeupSignalIsRediscoveredByPeriodicTimerWithoutDuplicateScanAndMeasuresLatencyUnderLoad()
+    {
+        var connStr = GetPostgresConnectionString();
+        if (string.IsNullOrWhiteSpace(connStr))
+        {
+            return;
+        }
+
+        // Seam A: deterministically drop ALL in-memory wakeup signals!
+        var droppingDispatcher = new DroppingSignalDispatcher();
+        var rescanInterval = TimeSpan.FromMilliseconds(400);
+        var harness = await StartFullStackAsync(
+            connStr,
+            rescanInterval: rescanInterval,
+            customSignalDispatcher: droppingDispatcher);
+
+        // Create explicit concurrent read load (16 concurrent HTTP readers polling /api/acquisitions & /api/system/status).
+        using var loadCts = new CancellationTokenSource();
+        var concurrentReaderCount = 16;
+        var readerTasks = Enumerable.Range(0, concurrentReaderCount).Select(_ => Task.Run(async () =>
+        {
+            while (!loadCts.IsCancellationRequested)
+            {
+                try
+                {
+                    await harness.HttpClient.GetAsync("/api/acquisitions?limit=50", loadCts.Token);
+                    await harness.HttpClient.GetAsync("/api/system/status", loadCts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
+        })).ToArray();
+
+        const int trials = 3;
+        var maxRediscoveryLatency = TimeSpan.Zero;
+
+        try
+        {
+            for (var trial = 0; trial < trials; trial++)
+            {
+                var sw = Stopwatch.StartNew();
+                var postResp = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+                {
+                    idempotencyKey = $"ft01-trial-{trial}",
+                    startWavelengthNm = 500.0,
+                    endWavelengthNm = 505.0,
+                    intervalNm = 1.0,
+                    scanSpeedCode = 7,
+                    sampleLabel = $"FT01-Trial-{trial}",
+                });
+                Assert.Equal(HttpStatusCode.Accepted, postResp.StatusCode);
+                var created = await postResp.Content.ReadFromJsonAsync<AcquisitionRecord>(JsonOptions);
+                Assert.NotNull(created);
+
+                // Wait until PeriodicTimer rediscovers the Armed acquisition (moves past Armed).
+                await WaitUntilAsync(async () =>
+                {
+                    var current = await harness.AcquisitionService.GetAcquisitionAsync(created!.AcquisitionId);
+                    return current is not null && current.State != AcquisitionState.Armed;
+                }, TimeSpan.FromSeconds(10));
+
+                var rediscoveryLatency = sw.Elapsed;
+                if (rediscoveryLatency > maxRediscoveryLatency)
+                {
+                    maxRediscoveryLatency = rediscoveryLatency;
+                }
+
+                // Wait for full settlement without restarting Server.
+                AcquisitionRecord? settled = null;
+                await WaitUntilAsync(async () =>
+                {
+                    settled = await harness.AcquisitionService.GetAcquisitionAsync(created!.AcquisitionId);
+                    return settled is { State: AcquisitionState.Completed or AcquisitionState.Failed or AcquisitionState.Interrupted or AcquisitionState.Unknown };
+                }, TimeSpan.FromSeconds(15), () => $"trial={trial}, state={settled?.State}, received={settled?.ReceivedPointCount}/{settled?.ExpectedPointCount}, failure={settled?.FailureReason}");
+
+                Assert.Equal(AcquisitionState.Completed, settled!.State);
+                Assert.NotNull(settled.ArtifactId);
+
+                // Verify NO duplicate scan was executed: exactly 1 operation record in PostgreSQL for this acquisition.
+                await using var conn = new NpgsqlConnection(connStr);
+                await conn.OpenAsync();
+                var opCount = await conn.ExecuteScalarAsync<int>(
+                    "SELECT COUNT(*) FROM instruments.instrument_operations WHERE operation_id = @OpId;",
+                    new { OpId = created!.OperationId });
+                Assert.Equal(1, opCount);
+            }
+        }
+        finally
+        {
+            await loadCts.CancelAsync();
+            await Task.WhenAll(readerTasks);
+        }
+
+        Assert.True(droppingDispatcher.DroppedCount >= trials, $"Expected >= {trials} dropped signals, got {droppingDispatcher.DroppedCount}.");
+        output.WriteLine(
+            $"FT-01 Measured Max Rediscovery Latency under {concurrentReaderCount} concurrent HTTP readers " +
+            $"(RescanInterval={rescanInterval.TotalMilliseconds:F0}ms, {trials} trials, {droppingDispatcher.DroppedCount} dropped signals): " +
+            $"{maxRediscoveryLatency.TotalMilliseconds:F1} ms");
+        // Rediscovery must occur within a bounded multiple of RescanInterval (never stuck).
+        Assert.True(maxRediscoveryLatency < TimeSpan.FromSeconds(5), $"Rediscovery latency too high: {maxRediscoveryLatency}");
+    }
+
+    [Fact]
+    public async Task FT04_StaleVersionAndStaleEpochControlCommitsAndLateReceiptsAreRejectedWhilePreservingEvidence()
+    {
+        var connStr = GetPostgresConnectionString();
+        if (string.IsNullOrWhiteSpace(connStr))
+        {
+            return;
+        }
+
+        var harness = await StartFullStackAsync(connStr, connectDeviceHost: false);
+        await harness.InstrumentRuntime.UpdateGateStateAsync(
+            "inst-phoenix-1",
+            InstrumentGateStates.Open,
+            gateReason: null,
+            requiresOperatorConfirmation: false);
+
+        var opId = Guid.NewGuid();
+        var armResult = await harness.InstrumentRuntime.TryArmOperationAsync(new ArmOperationRequest(
+            opId,
+            "inst-phoenix-1",
+            Guid.NewGuid(),
+            "PassiveScan",
+            1,
+            "sha256:ft04-digest"));
+
+        Assert.Equal(ArmOperationStatus.Armed, armResult.Status);
+        var armedOp = armResult.Operation!;
+        Assert.Equal(1L, armedOp.Version);
+
+        // Advance Armed (v1) -> Running (v2).
+        var toRunning = await harness.InstrumentRuntime.TryAdvanceOperationAsync(new AdvanceOperationStateRequest(
+            opId,
+            InstrumentOperationState.Running,
+            ExpectedVersion: 1,
+            ExpectedAuthorityEpoch: armedOp.AuthorityEpoch,
+            StatusDetail: "Dispatched"));
+        Assert.Equal(AdvanceOperationStatus.Updated, toRunning.Status);
+        Assert.Equal(2L, toRunning.Operation!.Version);
+
+        // 1. Stale version (expected v1 when current is v2) MUST be rejected!
+        var staleVersion = await harness.InstrumentRuntime.TryAdvanceOperationAsync(new AdvanceOperationStateRequest(
+            opId,
+            InstrumentOperationState.Failed,
+            ExpectedVersion: 1,
+            ExpectedAuthorityEpoch: armedOp.AuthorityEpoch,
+            StatusDetail: "Late stale-version failure"));
+        Assert.Equal(AdvanceOperationStatus.RejectedStaleVersion, staleVersion.Status);
+
+        // 2. Stale authority epoch MUST be rejected!
+        var staleEpoch = await harness.InstrumentRuntime.TryAdvanceOperationAsync(new AdvanceOperationStateRequest(
+            opId,
+            InstrumentOperationState.Failed,
+            ExpectedVersion: 2,
+            ExpectedAuthorityEpoch: armedOp.AuthorityEpoch + 99,
+            StatusDetail: "Stale epoch receipt"));
+        Assert.Equal(AdvanceOperationStatus.RejectedStaleEpoch, staleEpoch.Status);
+
+        // 3. Legitimate completion Running (v2) -> Completed (v3).
+        var toCompleted = await harness.InstrumentRuntime.TryAdvanceOperationAsync(new AdvanceOperationStateRequest(
+            opId,
+            InstrumentOperationState.Completed,
+            ExpectedVersion: 2,
+            ExpectedAuthorityEpoch: armedOp.AuthorityEpoch,
+            StatusDetail: "Credible natural completion"));
+        Assert.Equal(AdvanceOperationStatus.Updated, toCompleted.Status);
+        Assert.Equal(3L, toCompleted.Operation!.Version);
+
+        // 4. Late receipt after terminal state (even with matching version v3) MUST be rejected!
+        var lateReceipt = await harness.InstrumentRuntime.TryAdvanceOperationAsync(new AdvanceOperationStateRequest(
+            opId,
+            InstrumentOperationState.Interrupted,
+            ExpectedVersion: 3,
+            ExpectedAuthorityEpoch: armedOp.AuthorityEpoch,
+            StatusDetail: "Late stop receipt after completion"));
+        Assert.Equal(AdvanceOperationStatus.RejectedTerminalState, lateReceipt.Status);
+
+        // Verify original credible evidence is completely preserved.
+        var persisted = await harness.InstrumentRuntime.GetOperationAsync(opId);
+        Assert.NotNull(persisted);
+        Assert.Equal(InstrumentOperationState.Completed, persisted!.State);
+        Assert.Equal(3L, persisted.Version);
+        Assert.Equal("Credible natural completion", persisted.StatusDetail);
+    }
+
+    [Fact]
+    public async Task FT07_ConcurrentAcquisitionRequestsAndGateCloseRaceSerializeCleanlyWithAtMostOneArmedScan()
+    {
+        var connStr = GetPostgresConnectionString();
+        if (string.IsNullOrWhiteSpace(connStr))
+        {
+            return;
+        }
+
+        // Disable background worker so Armed operations stay Armed while we inspect serialization invariants.
+        var harness = await StartFullStackAsync(connStr, rescanInterval: TimeSpan.FromMinutes(10), customSignalDispatcher: new DroppingSignalDispatcher(), connectDeviceHost: false);
+        await harness.InstrumentRuntime.UpdateGateStateAsync(
+            "inst-phoenix-1",
+            InstrumentGateStates.Open,
+            gateReason: null,
+            requiresOperatorConfirmation: false);
+
+        // Part A: 8 concurrent POST /api/acquisitions with distinct idempotency keys.
+        var concurrentTasks = Enumerable.Range(0, 8).Select(i => harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = $"ft07-concurrent-{i}",
+            startWavelengthNm = 350.0,
+            endWavelengthNm = 360.0,
+            intervalNm = 1.0,
+            scanSpeedCode = 7,
+            sampleLabel = $"FT07-{i}",
+        })).ToArray();
+
+        var responses = await Task.WhenAll(concurrentTasks);
+        var acceptedCount = responses.Count(r => r.StatusCode == HttpStatusCode.Accepted);
+        var conflictCount = responses.Count(r => r.StatusCode == HttpStatusCode.Conflict);
+
+        Assert.Equal(1, acceptedCount);
+        Assert.Equal(7, conflictCount);
+
+        // Verify DB has exactly 1 Armed operation and 1 acquisition.
+        await using (var conn = new NpgsqlConnection(connStr))
+        {
+            await conn.OpenAsync();
+            var armedOps = await conn.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM instruments.instrument_operations WHERE state = 'Armed';");
+            var acqCount = await conn.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM measurement.acquisitions;");
+            Assert.Equal(1, armedOps);
+            Assert.Equal(1, acqCount);
+        }
+
+        // Part B: Race between new acquisition acceptance and gate-close!
+        // First clear the previous armed op by completing it.
+        var runtime = await harness.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
+        var op = await harness.InstrumentRuntime.GetOperationAsync(runtime!.ActiveOperationId!.Value);
+        await harness.InstrumentRuntime.TryAdvanceOperationAsync(new AdvanceOperationStateRequest(
+            op!.OperationId,
+            InstrumentOperationState.Completed,
+            op.Version,
+            op.AuthorityEpoch));
+
+        var raceStartTasks = Enumerable.Range(0, 6).Select(i => harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = $"ft07-race-{i}",
+            startWavelengthNm = 350.0,
+            endWavelengthNm = 360.0,
+            intervalNm = 1.0,
+            scanSpeedCode = 7,
+        })).ToArray();
+
+        var gateCloseTask = harness.InstrumentRuntime.UpdateGateStateAsync(
+            "inst-phoenix-1",
+            InstrumentGateStates.BlockedCommunication,
+            "Simulated disconnect during acceptance race",
+            requiresOperatorConfirmation: true);
+
+        await Task.WhenAll(raceStartTasks.Cast<Task>().Append(gateCloseTask));
+        var raceAccepted = raceStartTasks.Count(t => t.Result.StatusCode == HttpStatusCode.Accepted);
+        Assert.InRange(raceAccepted, 0, 1);
+
+        // After gate is closed, any subsequent request MUST be rejected with 409 Conflict.
+        var afterClose = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = "ft07-after-close",
+            startWavelengthNm = 350.0,
+            endWavelengthNm = 360.0,
+            intervalNm = 1.0,
+            scanSpeedCode = 7,
+        });
+        Assert.Equal(HttpStatusCode.Conflict, afterClose.StatusCode);
+    }
+
+    [Fact]
+    public async Task PreSecurityTechnicalConfirmationClearsRecoveryGateRejectsStaleVersionAndNeverBypassesUnknownOrExclusivityLoss()
+    {
+        var connStr = GetPostgresConnectionString();
+        if (string.IsNullOrWhiteSpace(connStr))
+        {
+            return;
+        }
+
+        var harness = await StartFullStackAsync(connStr);
+
+        // Put gate into BlockedOperatorConfirmation (simulating post-reconciliation recovery state).
+        var blocked = await harness.InstrumentRuntime.UpdateGateStateAsync(
+            "inst-phoenix-1",
+            InstrumentGateStates.BlockedOperatorConfirmation,
+            "Reconciliation complete; operator confirmation required.",
+            requiresOperatorConfirmation: true);
+
+        // 1. New acquisition MUST be rejected while recovery gate is closed.
+        var blockedScan = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = "confirm-blocked-1",
+            startWavelengthNm = 400.0,
+            endWavelengthNm = 405.0,
+            intervalNm = 1.0,
+        });
+        Assert.Equal(HttpStatusCode.Conflict, blockedScan.StatusCode);
+
+        // 2. Stale expectedRuntimeVersion MUST be rejected with 409 Conflict.
+        var staleConfirm = await harness.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
+        {
+            operatorName = "Dr. Alice",
+            reason = "Verified instrument cavity empty",
+            expectedRuntimeVersion = blocked.Version - 1,
+        });
+        Assert.Equal(HttpStatusCode.Conflict, staleConfirm.StatusCode);
+
+        // 3. Matching expectedRuntimeVersion clears recovery gate and increments version + authorityEpoch!
+        var validConfirm = await harness.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
+        {
+            operatorName = "Dr. Alice",
+            reason = "Verified instrument cavity empty",
+            expectedRuntimeVersion = blocked.Version,
+        });
+        Assert.Equal(HttpStatusCode.OK, validConfirm.StatusCode);
+
+        var reopened = await harness.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
+        Assert.NotNull(reopened);
+        Assert.True(reopened!.CanAcceptNewWork);
+        Assert.Equal(blocked.Version + 1, reopened.Version);
+        Assert.Equal(blocked.AuthorityEpoch + 1, reopened.AuthorityEpoch);
+
+        // 4. Unknown operation MUST NEVER be bypassed by PreSecurityTechnicalConfirmation!
+        var unknownOpId = Guid.NewGuid();
+        var armed = await harness.InstrumentRuntime.TryArmOperationAsync(new ArmOperationRequest(
+            unknownOpId,
+            "inst-phoenix-1",
+            Guid.NewGuid(),
+            "PassiveScan",
+            1,
+            "sha256:unknown-test"));
+        Assert.Equal(ArmOperationStatus.Armed, armed.Status);
+
+        var toUnknown = await harness.InstrumentRuntime.TryAdvanceOperationAsync(new AdvanceOperationStateRequest(
+            unknownOpId,
+            InstrumentOperationState.Unknown,
+            ExpectedVersion: 1,
+            ExpectedAuthorityEpoch: armed.Operation!.AuthorityEpoch,
+            StatusDetail: "Disconnected during invoke window"));
+        Assert.Equal(AdvanceOperationStatus.Updated, toUnknown.Status);
+
+        var runtimeWithUnknown = await harness.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
+        Assert.True(runtimeWithUnknown!.HasUnknownOperation);
+        Assert.False(runtimeWithUnknown.CanAcceptNewWork);
+
+        var bypassUnknownAttempt = await harness.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
+        {
+            operatorName = "Dr. Bob",
+            reason = "Attempting to bypass Unknown",
+            expectedRuntimeVersion = runtimeWithUnknown.Version,
+        });
+        Assert.Equal(HttpStatusCode.Conflict, bypassUnknownAttempt.StatusCode);
+        var unknownBody = await bypassUnknownAttempt.Content.ReadAsStringAsync();
+        Assert.Contains("BlockedByUnknownOperation", unknownBody);
+
+        // New scan MUST still be blocked!
+        var scanWhileUnknown = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = "confirm-while-unknown",
+            startWavelengthNm = 400.0,
+            endWavelengthNm = 405.0,
+            intervalNm = 1.0,
+        });
+        Assert.Equal(HttpStatusCode.Conflict, scanWhileUnknown.StatusCode);
+
+        // 5. Exclusivity-loss latch MUST NEVER be bypassed by PreSecurityTechnicalConfirmation!
+        // (Use a clean DB state with no Unknown op so we isolate exclusivity-loss specifically.)
+        await using (var conn = new NpgsqlConnection(connStr))
+        {
+            await conn.OpenAsync();
+            await conn.ExecuteAsync("DELETE FROM instruments.instrument_operations;");
+            await conn.ExecuteAsync(
+                "UPDATE instruments.instrument_runtime SET active_operation_id = NULL, gate_state = 'BlockedOperatorConfirmation', requires_operator_confirmation = true, version = version + 1;");
+        }
+
+        harness.GateState.TripExclusivityLoss("Server lock file unlinked externally");
+        var runtimeWithExclLoss = await harness.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
+        Assert.True(runtimeWithExclLoss!.IsExclusivityLost);
+        Assert.False(runtimeWithExclLoss.CanAcceptNewWork);
+
+        var bypassExclAttempt = await harness.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
+        {
+            operatorName = "Dr. Bob",
+            reason = "Attempting to bypass exclusivity loss",
+            expectedRuntimeVersion = runtimeWithExclLoss.Version,
+        });
+        Assert.Equal(HttpStatusCode.Conflict, bypassExclAttempt.StatusCode);
+        var exclBody = await bypassExclAttempt.Content.ReadAsStringAsync();
+        Assert.Contains("BlockedByExclusivityLoss", exclBody);
+
+        var scanWhileExclLost = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = "confirm-while-excl-lost",
+            startWavelengthNm = 400.0,
+            endWavelengthNm = 405.0,
+            intervalNm = 1.0,
+        });
+        Assert.Equal(HttpStatusCode.Conflict, scanWhileExclLost.StatusCode);
+    }
+
+    private static int GetFreeTcpPort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
+    private static async Task WaitUntilAsync(Func<Task<bool>> predicate, TimeSpan timeout, Func<string>? diagnostic = null)
+    {
+        var deadline = DateTimeOffset.UtcNow + timeout;
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            if (await predicate())
+            {
+                return;
+            }
+
+            await Task.Delay(25);
+        }
+
+        var extra = diagnostic is not null ? $" ({diagnostic()})" : string.Empty;
+        Assert.Fail($"Condition was not met within {timeout.TotalSeconds:F1}s.{extra}");
+    }
+
+    private sealed class DroppingSignalDispatcher : ISignalDispatcher
+    {
+        private int _droppedCount;
+        public int DroppedCount => Volatile.Read(ref _droppedCount);
+
+        public ValueTask SignalWorkAvailableAsync(string reason, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref _droppedCount);
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class TestExclusivityLossProvider(RuntimeGateState gateState) : IExclusivityLossProvider
+    {
+        public bool IsExclusivityLost => gateState.IsExclusivityLost;
+        public string? ExclusivityLossReason => gateState.ExclusivityLossReason;
+    }
+
+    private sealed class TestDeviceHostGateObserver(
+        RuntimeGateState gateState,
+        string instrumentId,
+        IServiceProvider serviceProvider) : IDeviceHostGateObserver
+    {
+        public void OnCommunicationDisconnected(string reason)
+        {
+            gateState.TripCommunicationGate(reason);
+            var runtime = serviceProvider.GetService<IInstrumentRuntimeService>();
+            if (runtime is not null)
+            {
+                _ = runtime.UpdateGateStateAsync(instrumentId, InstrumentGateStates.BlockedCommunication, reason, true);
+            }
+        }
+
+        public void OnCommunicationReconnected(string deviceHostId, bool hasUnreconciledState)
+        {
+            gateState.NotifyCommunicationRecovered();
+            var runtime = serviceProvider.GetService<IInstrumentRuntimeService>();
+            var gateway = serviceProvider.GetService<IDeviceHostGateway>();
+            if (runtime is not null)
+            {
+                var session = gateway?.GetSessionSnapshot();
+                var needsConfirm = hasUnreconciledState || gateState.RequiresOperatorConfirmation;
+                _ = runtime.UpdateGateStateAsync(
+                    instrumentId,
+                    needsConfirm ? InstrumentGateStates.BlockedOperatorConfirmation : InstrumentGateStates.Open,
+                    needsConfirm ? "Reconnected; operator confirmation required." : null,
+                    needsConfirm,
+                    session?.HostGeneration,
+                    session?.ConnectionGeneration);
+            }
+        }
+    }
+}

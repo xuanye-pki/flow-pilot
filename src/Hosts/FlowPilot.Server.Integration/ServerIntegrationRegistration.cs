@@ -1,4 +1,6 @@
+using FlowPilot.Modules.Measurement.Contracts;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace FlowPilot.Server.Integration;
 
@@ -11,6 +13,8 @@ public static class ServerIntegrationRegistration
     public static IServiceCollection AddServerIntegration(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
+        services.TryAddSingleton<IAcquisitionInstrumentPort, InstrumentAcquisitionPortAdapter>();
+        services.TryAddSingleton<IAcquisitionScientificDataPort, ScientificDataAcquisitionPortAdapter>();
         return services;
     }
 }

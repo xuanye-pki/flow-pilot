@@ -1,0 +1,362 @@
+using System.Buffers.Binary;
+using System.Data.Common;
+using System.Globalization;
+using FlowPilot.Modules.Instruments.Contracts;
+using FlowPilot.Modules.Measurement.Contracts;
+
+namespace FlowPilot.Server.Integration;
+
+/// <summary>
+/// Implements Measurement's IAcquisitionInstrumentPort using Instruments' public Contracts ONLY.
+/// </summary>
+internal sealed class InstrumentAcquisitionPortAdapter(
+    IInstrumentRuntimeService runtimeService,
+    IDeviceHostGateway deviceHostGateway) : IAcquisitionInstrumentPort
+{
+    public async Task<ArmInstrumentOperationOutcome> TryArmOperationInTransactionAsync(
+        DbConnection connection,
+        DbTransaction transaction,
+        ArmInstrumentOperationCommand command,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await runtimeService.TryArmOperationInTransactionAsync(
+            connection,
+            transaction,
+            new ArmOperationRequest(
+                command.OperationId,
+                command.InstrumentId,
+                command.DeviceCommandId,
+                command.ActionType,
+                command.ActionVersion,
+                command.SemanticDigest),
+            cancellationToken).ConfigureAwait(false);
+
+        var status = result.Status switch
+        {
+            ArmOperationStatus.Armed => PortArmStatus.Armed,
+            ArmOperationStatus.GateClosed => PortArmStatus.GateClosed,
+            ArmOperationStatus.InstrumentBusy => PortArmStatus.InstrumentBusy,
+            ArmOperationStatus.UnknownOperationBlocking => PortArmStatus.UnknownOperationBlocking,
+            ArmOperationStatus.ExclusivityLost => PortArmStatus.ExclusivityLost,
+            ArmOperationStatus.InstrumentNotFound => PortArmStatus.InstrumentNotFound,
+            _ => PortArmStatus.GateClosed,
+        };
+
+        return new ArmInstrumentOperationOutcome(
+            status,
+            result.Operation?.AuthorityEpoch ?? result.Runtime?.AuthorityEpoch ?? 0,
+            result.Operation?.Version ?? 0,
+            result.DiagnosticMessage);
+    }
+
+    public async Task<InstrumentOperationEvidence?> GetOperationEvidenceAsync(
+        Guid operationId,
+        CancellationToken cancellationToken = default)
+    {
+        var op = await runtimeService.GetOperationAsync(operationId, cancellationToken).ConfigureAwait(false);
+        if (op is null)
+        {
+            return null;
+        }
+
+        return new InstrumentOperationEvidence(
+            op.OperationId,
+            op.InstrumentId,
+            op.DeviceCommandId,
+            op.AuthorityEpoch,
+            op.HostGeneration,
+            op.ConnectionGeneration,
+            MapFromInstrumentState(op.State),
+            op.Version,
+            op.StatusDetail);
+    }
+
+    public async Task<DispatchInstrumentScanOutcome> DispatchScanAsync(
+        DispatchInstrumentScanCommand command,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var result = await deviceHostGateway.DispatchPassiveScanAsync(
+                new PassiveScanCommandRequest(
+                    OperationId: command.OperationId.ToString("D"),
+                    DeviceCommandId: command.DeviceCommandId.ToString("D"),
+                    ActionType: command.ActionType,
+                    ActionVersion: command.ActionVersion.ToString(CultureInfo.InvariantCulture),
+                    SemanticDigest: command.SemanticDigest,
+                    StartWavelengthNm: command.StartWavelengthNm,
+                    EndWavelengthNm: command.EndWavelengthNm,
+                    IntervalNm: command.IntervalNm,
+                    ScanSpeedCode: command.ScanSpeedCode),
+                cancellationToken).ConfigureAwait(false);
+
+            var status = result.Status switch
+            {
+                DeviceCommandStatus.Accepted => PortDispatchStatus.Accepted,
+                DeviceCommandStatus.IdempotentReplay => PortDispatchStatus.IdempotentReplay,
+                DeviceCommandStatus.InstrumentDisconnected => PortDispatchStatus.TransientCommunicationError,
+                _ when result.ExecutionState == DeviceOperationState.NotExecuted => PortDispatchStatus.RejectedNotExecuted,
+                _ => PortDispatchStatus.TransientCommunicationError,
+            };
+
+            return new DispatchInstrumentScanOutcome(
+                status,
+                result.HostGeneration,
+                result.ConnectionGeneration,
+                result.Detail);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // Timeout or transport error NEVER proves the physical command failed.
+            return new DispatchInstrumentScanOutcome(
+                PortDispatchStatus.TransientCommunicationError,
+                HostGeneration: 0,
+                ConnectionGeneration: 0,
+                Detail: ex.Message);
+        }
+    }
+
+    public async Task<StopInstrumentScanOutcome> DispatchStopAsync(
+        StopInstrumentScanCommand command,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var result = await deviceHostGateway.DispatchStopAsync(
+                new DeviceStopRequest(
+                    command.StopOperationId.ToString("D"),
+                    command.TargetOperationId.ToString("D"),
+                    command.Reason,
+                    PriorityUrgent: true),
+                cancellationToken).ConfigureAwait(false);
+
+            var status = result.Status switch
+            {
+                DeviceStopStatus.Stopped => PortStopStatus.Stopped,
+                DeviceStopStatus.AlreadyCompleted => PortStopStatus.AlreadyCompleted,
+                DeviceStopStatus.TargetNotFound => PortStopStatus.TargetNotFound,
+                DeviceStopStatus.TimedOutIsolated => PortStopStatus.TimedOutIsolated,
+                DeviceStopStatus.StopLogDegradedStopped => PortStopStatus.StopLogDegradedStopped,
+                _ => PortStopStatus.Failed,
+            };
+
+            return new StopInstrumentScanOutcome(status, result.EvidenceGap, result.ObservedPoints, result.Detail);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return new StopInstrumentScanOutcome(PortStopStatus.DeviceUnavailable, EvidenceGap: true, ObservedPoints: 0, Detail: ex.Message);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new StopInstrumentScanOutcome(PortStopStatus.Failed, EvidenceGap: true, ObservedPoints: 0, Detail: ex.Message);
+        }
+    }
+
+    public async Task<QueryInstrumentOperationOutcome> QueryOperationAsync(
+        Guid operationId,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var result = await deviceHostGateway.QueryOperationAsync(
+                operationId.ToString("D"),
+                cancellationToken).ConfigureAwait(false);
+
+            return new QueryInstrumentOperationOutcome(
+                Reachable: true,
+                Found: result.Found,
+                ExecutionState: MapFromDeviceState(result.ExecutionState),
+                HostGeneration: result.HostGeneration,
+                ConnectionGeneration: result.ConnectionGeneration,
+                ObservedPoints: result.ObservedPoints,
+                UnackedChunkCount: result.UnackedChunkCount,
+                EvidenceGap: result.EvidenceGap,
+                Detail: result.Detail);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new QueryInstrumentOperationOutcome(
+                Reachable: false,
+                Found: false,
+                ExecutionState: PortOperationExecutionState.Running,
+                HostGeneration: 0,
+                ConnectionGeneration: 0,
+                ObservedPoints: 0,
+                UnackedChunkCount: 0,
+                EvidenceGap: false,
+                Detail: ex.Message);
+        }
+    }
+
+    public async Task<FetchSpoolBatchOutcome> FetchSpoolChunksAsync(
+        Guid operationId,
+        string streamId,
+        uint fromChunkIndex,
+        uint maxChunks = 64,
+        uint maxBytes = 1024 * 1024,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var batch = await deviceHostGateway.FetchSpoolChunksAsync(
+                operationId.ToString("D"),
+                streamId,
+                fromChunkIndex,
+                maxChunks,
+                maxBytes,
+                cancellationToken).ConfigureAwait(false);
+
+            var decoded = new List<DecodedSpoolChunk>(batch.Chunks.Count);
+            foreach (var chunk in batch.Chunks)
+            {
+                var points = DecodeRawPhoenixPoints(chunk.Payload, (int)chunk.PointCount);
+                decoded.Add(new DecodedSpoolChunk(
+                    chunk.StreamId,
+                    chunk.ChunkIndex,
+                    chunk.StartPointIndex,
+                    chunk.PointCount,
+                    points,
+                    chunk.IsFinalChunk));
+            }
+
+            return new FetchSpoolBatchOutcome(
+                Reachable: true,
+                Chunks: decoded,
+                HasMore: batch.HasMore,
+                TotalUnackedRemaining: batch.TotalUnackedRemaining);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new FetchSpoolBatchOutcome(
+                Reachable: false,
+                Chunks: [],
+                HasMore: false,
+                TotalUnackedRemaining: 0,
+                Detail: ex.Message);
+        }
+    }
+
+    public async Task<AckSpoolRangeOutcome> AckSpoolRangeAsync(
+        Guid operationId,
+        string streamId,
+        uint fromChunkIndex,
+        uint toChunkIndexInclusive,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var ack = await deviceHostGateway.AckSpoolRangeAsync(
+                operationId.ToString("D"),
+                streamId,
+                fromChunkIndex,
+                toChunkIndexInclusive,
+                cancellationToken).ConfigureAwait(false);
+
+            return new AckSpoolRangeOutcome(ack.Accepted, ack.DeletedCount, ack.Detail);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new AckSpoolRangeOutcome(false, 0, ex.Message);
+        }
+    }
+
+    public async Task<AdvanceInstrumentOperationOutcome> AdvanceOperationStateAsync(
+        AdvanceInstrumentOperationCommand command,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await runtimeService.TryAdvanceOperationAsync(
+            new AdvanceOperationStateRequest(
+                command.OperationId,
+                MapToInstrumentState(command.TargetState),
+                command.ExpectedVersion,
+                command.ExpectedAuthorityEpoch,
+                command.HostGeneration,
+                command.ConnectionGeneration,
+                command.StatusDetail),
+            cancellationToken).ConfigureAwait(false);
+
+        return new AdvanceInstrumentOperationOutcome(
+            result.Status == AdvanceOperationStatus.Updated,
+            result.DiagnosticMessage);
+    }
+
+    /// <summary>
+    /// Decodes raw 12-byte little-endian (float WavelengthNm, int SampleAdc, int ReferenceAdc) tuples
+    /// preserving the exact discrete instrument wavelength coordinate without snapping to any uniform grid.
+    /// </summary>
+    private static IReadOnlyList<SpectrumPointDto> DecodeRawPhoenixPoints(byte[] payload, int expectedPointCount)
+    {
+        var available = payload.Length / 12;
+        var count = expectedPointCount > 0 ? Math.Min(available, expectedPointCount) : available;
+        var points = new SpectrumPointDto[count];
+        var span = payload.AsSpan();
+
+        for (var i = 0; i < count; i++)
+        {
+            var offset = i * 12;
+            var wavelengthNm = (double)BinaryPrimitives.ReadSingleLittleEndian(span.Slice(offset, 4));
+            var sampleAdc = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(offset + 4, 4));
+            var referenceAdc = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(offset + 8, 4));
+
+            var absorbance = sampleAdc > 0 && referenceAdc > 0
+                ? -Math.Log10((double)sampleAdc / referenceAdc)
+                : 0.0;
+
+            points[i] = new SpectrumPointDto(wavelengthNm, absorbance);
+        }
+
+        return points;
+    }
+
+    private static PortOperationExecutionState MapFromInstrumentState(InstrumentOperationState state) => state switch
+    {
+        InstrumentOperationState.Prepared => PortOperationExecutionState.Prepared,
+        InstrumentOperationState.Armed => PortOperationExecutionState.Armed,
+        InstrumentOperationState.Running => PortOperationExecutionState.Running,
+        InstrumentOperationState.Completed => PortOperationExecutionState.Completed,
+        InstrumentOperationState.Interrupted => PortOperationExecutionState.Interrupted,
+        InstrumentOperationState.Failed => PortOperationExecutionState.Failed,
+        _ => PortOperationExecutionState.Unknown,
+    };
+
+    private static InstrumentOperationState MapToInstrumentState(PortOperationExecutionState state) => state switch
+    {
+        PortOperationExecutionState.Prepared => InstrumentOperationState.Prepared,
+        PortOperationExecutionState.Armed => InstrumentOperationState.Armed,
+        PortOperationExecutionState.Running => InstrumentOperationState.Running,
+        PortOperationExecutionState.Completed => InstrumentOperationState.Completed,
+        PortOperationExecutionState.Interrupted => InstrumentOperationState.Interrupted,
+        PortOperationExecutionState.Failed or PortOperationExecutionState.NotExecuted => InstrumentOperationState.Failed,
+        _ => InstrumentOperationState.Unknown,
+    };
+
+    private static PortOperationExecutionState MapFromDeviceState(DeviceOperationState state) => state switch
+    {
+        DeviceOperationState.PreInvokeJournaled or DeviceOperationState.InFlight => PortOperationExecutionState.Running,
+        DeviceOperationState.Completed => PortOperationExecutionState.Completed,
+        DeviceOperationState.Interrupted => PortOperationExecutionState.Interrupted,
+        DeviceOperationState.Failed or DeviceOperationState.SemanticConflict => PortOperationExecutionState.Failed,
+        DeviceOperationState.NotExecuted => PortOperationExecutionState.NotExecuted,
+        _ => PortOperationExecutionState.Unknown,
+    };
+}

@@ -3,13 +3,16 @@ using FlowPilot.HostRuntime;
 using FlowPilot.Modules.Instruments;
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement;
+using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.Methods;
 using FlowPilot.Modules.Reporting;
 using FlowPilot.Modules.Samples;
 using FlowPilot.Modules.ScientificData;
+using FlowPilot.Modules.ScientificData.Contracts.Storage;
 using FlowPilot.Modules.ScientificProcessing;
 using FlowPilot.Modules.Workflow;
 using FlowPilot.Server.DeviceHostAdapter;
+using FlowPilot.Server.Endpoints;
 using FlowPilot.Server.Integration;
 using FlowPilot.Server.Persistence;
 
@@ -119,8 +122,9 @@ using (singleInstanceLock)
     var gateState = new RuntimeGateState();
     gateState.MarkStartupReconciled(requiresOperatorConfirmation: singleInstanceLock.RecoveredFromAbandonedLock);
 
-    var registeredHostId = deviceHostSection["RegisteredDeviceHostId"];
-    DeviceHostRegistration? preRegisteredHost = !string.IsNullOrWhiteSpace(registeredHostId)
+    var registeredHostId = deviceHostSection["RegisteredDeviceHostId"] ?? "host-1";
+    var defaultInstrumentId = builder.Configuration["FlowPilot:Instruments:DefaultInstrumentId"] ?? "inst-phoenix-1";
+    DeviceHostRegistration? preRegisteredHost = !string.IsNullOrWhiteSpace(deviceHostSection["RegisteredDeviceHostId"])
         ? new DeviceHostRegistration(
             DeviceHostId: registeredHostId,
             AllowedClientCertThumbprint: deviceHostSection["AllowedClientCertThumbprint"],
@@ -131,7 +135,11 @@ using (singleInstanceLock)
     builder.Services.AddSingleton(lockOptions);
     builder.Services.AddSingleton(singleInstanceLock);
     builder.Services.AddSingleton(gateState);
-    builder.Services.AddSingleton<IDeviceHostGateObserver>(new RuntimeGateDeviceHostObserver(gateState));
+    builder.Services.AddSingleton<IExclusivityLossProvider>(new RuntimeGateExclusivityLossAdapter(gateState));
+    builder.Services.AddSingleton<IDeviceHostGateObserver>(sp => new RuntimeGateDeviceHostObserver(
+        gateState,
+        defaultInstrumentId,
+        sp));
     builder.Services.AddHostedService<SingleInstanceLockWatchdog>();
 
     builder.Services.AddHealthChecks();
@@ -144,12 +152,61 @@ using (singleInstanceLock)
     builder.Services.AddScientificDataModule();
     builder.Services.AddReportingModule();
     builder.Services.AddServerDeviceHostAdapter(preRegisteredHost);
-    builder.Services.AddServerIntegration();
+
+    if (!string.IsNullOrWhiteSpace(connectionString))
+    {
+        builder.Services.AddServerIntegration();
+        var storageRoot = builder.Configuration["FlowPilot:Storage:RootPath"]
+            ?? Path.Combine(AppContext.BaseDirectory, "flowpilot-storage");
+        Directory.CreateDirectory(storageRoot);
+
+        var rescanMs = builder.Configuration.GetValue<int?>("FlowPilot:Measurement:RescanIntervalMs") ?? 2000;
+        var pageLimit = builder.Configuration.GetValue<int?>("FlowPilot:Measurement:PageLimit") ?? 50;
+        var activePollMs = builder.Configuration.GetValue<int?>("FlowPilot:Measurement:ActivePollDelayMs") ?? 50;
+
+        builder.Services.AddInstrumentsPersistence(new InstrumentsPersistenceOptions
+        {
+            ConnectionString = connectionString,
+            DefaultDeviceHostId = registeredHostId,
+            DefaultInstrumentId = defaultInstrumentId,
+            DefaultInstrumentModel = builder.Configuration["FlowPilot:Instruments:DefaultModel"] ?? "GA",
+            DefaultInstrumentSerialNumber = builder.Configuration["FlowPilot:Instruments:DefaultSerialNumber"] ?? "SIM-PHOENIX-0001",
+            TransportMode = string.IsNullOrWhiteSpace(rawTransport) ? "uds" : rawTransport,
+        });
+
+        builder.Services.AddScientificDataManagedStorage(new ManagedStorageOptions
+        {
+            ConnectionString = connectionString,
+            StorageRoot = storageRoot,
+        });
+
+        builder.Services.AddMeasurementRuntime(
+            new MeasurementPersistenceOptions
+            {
+                ConnectionString = connectionString,
+                DefaultInstrumentId = defaultInstrumentId,
+            },
+            new MeasurementAdvancementOptions
+            {
+                RescanInterval = TimeSpan.FromMilliseconds(Math.Max(50, rescanMs)),
+                PageLimit = Math.Clamp(pageLimit, 1, 200),
+                ActivePollDelay = TimeSpan.FromMilliseconds(Math.Max(10, activePollMs)),
+                EnableBackgroundWorker = builder.Configuration.GetValue<bool?>("FlowPilot:Measurement:EnableBackgroundWorker") ?? true,
+            });
+    }
 
     var app = builder.Build();
+
+    if (!string.IsNullOrWhiteSpace(connectionString))
+    {
+        var runtimeService = app.Services.GetRequiredService<IInstrumentRuntimeService>();
+        await runtimeService.EnsureDefaultInstrumentSeededAsync(openGateImmediately: false);
+    }
+
     app.MapHealthChecks("/health/live");
     app.MapGet("/health/gate", (RuntimeGateState state) => Results.Ok(state.GetSnapshot()));
     app.MapDeviceHostGrpcBridge();
+    app.MapAcquisitionApi();
 
     await app.RunAsync();
     return 0;
@@ -157,12 +214,83 @@ using (singleInstanceLock)
 
 public partial class Program;
 
-internal sealed class RuntimeGateDeviceHostObserver(RuntimeGateState gateState) : IDeviceHostGateObserver
+internal sealed class RuntimeGateExclusivityLossAdapter(RuntimeGateState gateState) : IExclusivityLossProvider
 {
-    public void OnCommunicationDisconnected(string reason) => gateState.TripCommunicationGate(reason);
+    public bool IsExclusivityLost => gateState.IsExclusivityLost;
+
+    public string? ExclusivityLossReason => gateState.ExclusivityLossReason;
+}
+
+internal sealed class RuntimeGateDeviceHostObserver(
+    RuntimeGateState gateState,
+    string defaultInstrumentId,
+    IServiceProvider serviceProvider) : IDeviceHostGateObserver
+{
+    public void OnCommunicationDisconnected(string reason)
+    {
+        gateState.TripCommunicationGate(reason);
+        _ = SyncDatabaseGateAsync(
+            InstrumentGateStates.BlockedCommunication,
+            reason,
+            requiresOperatorConfirmation: true,
+            hostGen: null,
+            connGen: null);
+    }
 
     public void OnCommunicationReconnected(string deviceHostId, bool hasUnreconciledState)
     {
         gateState.NotifyCommunicationRecovered();
+
+        var gateway = serviceProvider.GetService<IDeviceHostGateway>();
+        var session = gateway?.GetSessionSnapshot();
+        var needsConfirm = hasUnreconciledState || gateState.RequiresOperatorConfirmation;
+        var nextState = needsConfirm
+            ? InstrumentGateStates.BlockedOperatorConfirmation
+            : InstrumentGateStates.Open;
+        var nextReason = needsConfirm
+            ? "DeviceHost reconnected; operator PreSecurityTechnicalConfirmation required."
+            : null;
+
+        _ = SyncDatabaseGateAsync(
+            nextState,
+            nextReason,
+            requiresOperatorConfirmation: needsConfirm,
+            hostGen: session?.HostGeneration,
+            connGen: session?.ConnectionGeneration);
+    }
+
+    private async Task SyncDatabaseGateAsync(
+        string gateStateName,
+        string? reason,
+        bool requiresOperatorConfirmation,
+        long? hostGen,
+        long? connGen)
+    {
+        var runtimeService = serviceProvider.GetService<IInstrumentRuntimeService>();
+        if (runtimeService is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await runtimeService.UpdateGateStateAsync(
+                defaultInstrumentId,
+                gateStateName,
+                reason,
+                requiresOperatorConfirmation,
+                hostGen,
+                connGen).ConfigureAwait(false);
+
+            var publisher = serviceProvider.GetService<IAcquisitionEventPublisher>();
+            if (publisher is not null)
+            {
+                await publisher.PublishSystemStatusChangedAsync(defaultInstrumentId, gateStateName, reason).ConfigureAwait(false);
+            }
+        }
+        catch
+        {
+            // Best-effort sync from background transport callback.
+        }
     }
 }
