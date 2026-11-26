@@ -16,7 +16,8 @@ public sealed record PhoenixCommandExchange(
     PhoenixCommandResponse? Response,
     bool TimedOut,
     bool Disconnected,
-    string? ErrorDetail)
+    string? ErrorDetail,
+    IReadOnlyList<PhoenixFrame>? UnsolicitedFrames = null)
 {
     public bool Succeeded => Response is not null && !TimedOut && !Disconnected && ErrorDetail is null;
 }
@@ -27,7 +28,8 @@ public sealed record PhoenixMultiResponseExchange(
     IReadOnlyList<PhoenixCommandResponse> Responses,
     bool TimedOut,
     bool Disconnected,
-    string? ErrorDetail)
+    string? ErrorDetail,
+    IReadOnlyList<PhoenixFrame>? UnsolicitedFrames = null)
 {
     public bool HasAck => AckFrame is { MessageType: PhoenixMessageType.Ack };
     public bool HasMoreData => Responses.Any(r => r.ResponseType == PhoenixResponseType.MoreData);
@@ -133,7 +135,8 @@ public sealed class PhoenixProbeClient : IAsyncDisposable
             exchange.FinalResponse,
             exchange.TimedOut,
             exchange.Disconnected,
-            exchange.ErrorDetail);
+            exchange.ErrorDetail,
+            exchange.UnsolicitedFrames);
     }
 
     public async Task<ushort> SendCommandWithoutWaitingAsync(
@@ -190,12 +193,21 @@ public sealed class PhoenixProbeClient : IAsyncDisposable
             commandId,
             arguments ?? []);
 
-        await SendFrameCoreAsync(stream, frame, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await SendFrameCoreAsync(stream, frame, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or SocketException)
+        {
+            RecordDisconnectOnce("remote-closed");
+            return new PhoenixMultiResponseExchange(seq, null, [], TimedOut: false, Disconnected: true, ErrorDetail: ex.Message, UnsolicitedFrames: []);
+        }
 
         var wait = timeout ?? _defaultTimeout;
         var deadline = DateTimeOffset.UtcNow + wait;
         PhoenixFrame? controlFrame = null;
         var responses = new List<PhoenixCommandResponse>();
+        var unsolicitedFrames = new List<PhoenixFrame>();
 
         while (DateTimeOffset.UtcNow < deadline)
         {
@@ -205,21 +217,34 @@ public sealed class PhoenixProbeClient : IAsyncDisposable
                 remaining > TimeSpan.Zero ? remaining : TimeSpan.FromMilliseconds(10),
                 cancellationToken).ConfigureAwait(false);
 
+            if (read.Frame is { MessageType: PhoenixMessageType.Data, Command: not null } && read.Frame.Command.Id != commandId)
+            {
+                unsolicitedFrames.Add(read.Frame);
+                _tracer.RecordError(
+                    CurrentWindow,
+                    ConnectionLabel,
+                    $"Ignored unsolicited Data frame for {S0CommandWhitelist.GetCommandName(read.Frame.Command.Id)} while awaiting {S0CommandWhitelist.GetCommandName(commandId)}.");
+                if (!read.Disconnected)
+                {
+                    continue;
+                }
+            }
+
             if (read.TimedOut)
             {
                 RecordCommandTimeout(commandId, seq, collectUntilTerminal, responses.Count);
-                return new PhoenixMultiResponseExchange(seq, controlFrame, responses, TimedOut: true, Disconnected: false, ErrorDetail: "Response timed out.");
+                return new PhoenixMultiResponseExchange(seq, controlFrame, responses, TimedOut: true, Disconnected: false, ErrorDetail: "Response timed out.", UnsolicitedFrames: unsolicitedFrames);
             }
 
             if (read.Disconnected)
             {
                 RecordDisconnectOnce("remote-closed");
-                return new PhoenixMultiResponseExchange(seq, controlFrame, responses, TimedOut: false, Disconnected: true, ErrorDetail: read.ErrorDetail ?? "TCP connection closed.");
+                return new PhoenixMultiResponseExchange(seq, controlFrame, responses, TimedOut: false, Disconnected: true, ErrorDetail: read.ErrorDetail ?? "TCP connection closed.", UnsolicitedFrames: unsolicitedFrames);
             }
 
             if (read.Frame is null)
             {
-                return new PhoenixMultiResponseExchange(seq, controlFrame, responses, TimedOut: false, Disconnected: false, ErrorDetail: read.ErrorDetail ?? "Unknown read error.");
+                return new PhoenixMultiResponseExchange(seq, controlFrame, responses, TimedOut: false, Disconnected: false, ErrorDetail: read.ErrorDetail ?? "Unknown read error.", UnsolicitedFrames: unsolicitedFrames);
             }
 
             var next = read.Frame;
@@ -237,7 +262,7 @@ public sealed class PhoenixProbeClient : IAsyncDisposable
                 controlFrame = next;
                 if (next.MessageType == PhoenixMessageType.Nack)
                 {
-                    return new PhoenixMultiResponseExchange(seq, controlFrame, responses, TimedOut: false, Disconnected: false, ErrorDetail: $"Received NACK ({next.AckCode}).");
+                    return new PhoenixMultiResponseExchange(seq, controlFrame, responses, TimedOut: false, Disconnected: false, ErrorDetail: $"Received NACK ({next.AckCode}).", UnsolicitedFrames: unsolicitedFrames);
                 }
 
                 continue;
@@ -245,13 +270,14 @@ public sealed class PhoenixProbeClient : IAsyncDisposable
 
             if (next.MessageType == PhoenixMessageType.Unknown)
             {
-                return new PhoenixMultiResponseExchange(seq, controlFrame, responses, TimedOut: false, Disconnected: false, ErrorDetail: read.ParseError ?? "Malformed frame received.");
+                return new PhoenixMultiResponseExchange(seq, controlFrame, responses, TimedOut: false, Disconnected: false, ErrorDetail: read.ParseError ?? "Malformed frame received.", UnsolicitedFrames: unsolicitedFrames);
             }
 
             if (next.MessageType == PhoenixMessageType.Data && next.Command is not null)
             {
                 if (next.Command.Id != commandId)
                 {
+                    unsolicitedFrames.Add(next);
                     _tracer.RecordError(
                         CurrentWindow,
                         ConnectionLabel,
@@ -264,13 +290,13 @@ public sealed class PhoenixProbeClient : IAsyncDisposable
 
                 if (!collectUntilTerminal || parsed.ResponseType != PhoenixResponseType.MoreData)
                 {
-                    return new PhoenixMultiResponseExchange(seq, controlFrame, responses, TimedOut: false, Disconnected: false, ErrorDetail: null);
+                    return new PhoenixMultiResponseExchange(seq, controlFrame, responses, TimedOut: false, Disconnected: false, ErrorDetail: null, UnsolicitedFrames: unsolicitedFrames);
                 }
             }
         }
 
         RecordCommandTimeout(commandId, seq, collectUntilTerminal, responses.Count);
-        return new PhoenixMultiResponseExchange(seq, controlFrame, responses, TimedOut: true, Disconnected: false, ErrorDetail: "Response timed out.");
+        return new PhoenixMultiResponseExchange(seq, controlFrame, responses, TimedOut: true, Disconnected: false, ErrorDetail: "Response timed out.", UnsolicitedFrames: unsolicitedFrames);
     }
 
     private void RecordCommandTimeout(PhoenixCommandId commandId, ushort seq, bool collectUntilTerminal, int receivedResponses)
@@ -345,7 +371,14 @@ public sealed class PhoenixProbeClient : IAsyncDisposable
                 if (frame.MessageType == PhoenixMessageType.Data)
                 {
                     var ack = PhoenixFrame.CreateAck(frame.Destination, frame.Source, frame.SequenceNumber);
-                    await SendFrameCoreAsync(stream, ack, cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        await SendFrameCoreAsync(stream, ack, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is IOException or SocketException)
+                    {
+                        return new FrameReadResult(frame, parseError, TimedOut: false, Disconnected: true, ErrorDetail: ex.Message);
+                    }
                 }
 
                 return new FrameReadResult(frame, parseError, TimedOut: false, Disconnected: false, ErrorDetail: null);

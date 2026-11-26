@@ -24,6 +24,12 @@ public sealed class AutoSamplerOptions
     public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
 }
 
+public enum SimulatorHardwareProfile
+{
+    DeterministicDefault = 0,
+    Lambda35Peak_0_4_5_18 = 1,
+}
+
 public sealed class PhoenixInstrumentOptions
 {
     public IPAddress BindAddress { get; set; } = IPAddress.Loopback;
@@ -47,12 +53,51 @@ public sealed class PhoenixInstrumentOptions
     public TimeSpan MoreDataCompletionDelay { get; set; } = TimeSpan.FromMilliseconds(5);
 
     /// <summary>
-    /// Conservative default matching unverified firmware recovery guarantees:
-    /// clear socket-scoped passive scan buffers on TCP disconnect unless explicitly toggled for S0 experiments.
+    /// Conservative default matching S0-verified firmware behavior (Branch A):
+    /// clear socket-scoped passive scan buffers on TCP disconnect unless explicitly toggled for Branch B experiments.
     /// </summary>
     public bool ClearPassiveBufferOnDisconnect { get; set; } = true;
 
+    /// <summary>
+    /// When true, matches real Lambda 35 Peak (FW 0.4.5.18) single-TCP-connection exclusivity:
+    /// a second TCP connection receives an unsolicited 0xF0/0xF1 occupied notice and is immediately disconnected.
+    /// </summary>
+    public bool EnforceSingleTcpConnectionWithNotice { get; set; }
+
+    /// <summary>
+    /// When true, matches real Lambda 35 Peak (FW 0.4.5.18) behavior where UserLogin(Logout) closes the TCP socket after responding Success.
+    /// </summary>
+    public bool DisconnectOnLogout { get; set; }
+
+    /// <summary>
+    /// When true, matches real Lambda 35 Peak (FW 0.4.5.18) behavior where CancelStop clears the passive scan buffer
+    /// and subsequent ScanPassiveRead returns CommandNotExecuted (0x08).
+    /// </summary>
+    public bool ClearPassiveBufferOnCancelWithCommandNotExecuted { get; set; }
+
+    /// <summary>
+    /// When true, matches real Lambda 35 Peak (FW 0.4.5.18) behavior where ScanPassiveRead while Idle with no active scan
+    /// returns empty MoreData (0 points) instead of InvalidParameter.
+    /// </summary>
+    public bool ReturnEmptyMoreDataWhenIdlePassiveRead { get; set; }
+
     public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
+
+    public PhoenixInstrumentOptions ApplyHardwareProfile(SimulatorHardwareProfile profile)
+    {
+        if (profile == SimulatorHardwareProfile.Lambda35Peak_0_4_5_18)
+        {
+            FirmwareVersion = "0.4.5.18";
+            HardwareVersion = "01";
+            ClearPassiveBufferOnDisconnect = true;
+            EnforceSingleTcpConnectionWithNotice = true;
+            DisconnectOnLogout = true;
+            ClearPassiveBufferOnCancelWithCommandNotExecuted = true;
+            ReturnEmptyMoreDataWhenIdlePassiveRead = true;
+        }
+
+        return this;
+    }
 }
 
 public sealed class SimulatedWorkstationOptions

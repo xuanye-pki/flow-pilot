@@ -279,12 +279,14 @@ internal sealed class W4DisconnectReconnectScenario
                 var decoded = PhoenixPayloadCodec.DecodePassiveScanReadResponse(readEx.Response.Data);
                 if (decoded.Points.Count > 0)
                 {
+                    var residualToleranceNm = WavelengthGridValidator.GetResidualToleranceNm(options);
                     if (!WavelengthGridValidator.TryValidateBatch(
                         decoded,
                         lastConfirmedNextIndex,
                         grid,
                         preservedPoints,
-                        out var gridError))
+                        out var gridError,
+                        residualToleranceNm))
                     {
                         return BuildFailedW4b(preLabel, postLabel, expectedCount, preservedPoints.Count, lastConfirmedNextIndex,
                             $"Pre-disconnect batch grid validation failed: {gridError}");
@@ -307,7 +309,7 @@ internal sealed class W4DisconnectReconnectScenario
                         await conn1.DisconnectGracefullyAsync("w4b-completed-before-disconnect").ConfigureAwait(false);
 
                         var isFullComplete = readEx.Response.ResponseType == PhoenixResponseType.Success
-                            && WavelengthGridValidator.IsFullSpectrumComplete(grid, preservedPoints);
+                            && WavelengthGridValidator.IsFullSpectrumComplete(grid, preservedPoints, residualToleranceNm);
                         var earlySettlement = isFullComplete ? W4bSettlementOutcome.Completed : W4bSettlementOutcome.Unknown;
                         var reason = isFullComplete
                             ? $"Scan completed before mid-read disconnect could be injected ({preservedPoints.Count}/{expectedCount} points received with terminal Success); physical spectrum is Completed, but the mid-scan disconnect window was not hit (widen wavelength range or reduce scan speed)."
@@ -427,13 +429,21 @@ internal sealed class W4DisconnectReconnectScenario
         var resumedGridMatched = true;
         string? mismatchOrUnknownReason = null;
 
-        if (firstResponseType == PhoenixResponseType.InvalidParameter && postState == PhoenixSystemState.Idle)
+        var firstDecodedEmptyMoreDataWhileIdle = firstResponseType == PhoenixResponseType.MoreData
+            && postState == PhoenixSystemState.Idle
+            && PhoenixPayloadCodec.DecodePassiveScanReadResponse(firstReadEx.Response.Data).Points.Count == 0;
+
+        if ((firstResponseType is PhoenixResponseType.InvalidParameter or PhoenixResponseType.CommandNotExecuted || firstDecodedEmptyMoreDataWhileIdle)
+            && postState == PhoenixSystemState.Idle)
         {
             // Branch A: disconnect cleared the passive buffer; settle as Interrupted and preserve pre-disconnect prefix.
             branch = W4bBranchClassification.BranchABufferCleared;
             settlement = W4bSettlementOutcome.Interrupted;
+            var branchReason = firstDecodedEmptyMoreDataWhileIdle
+                ? "empty MoreData(0 points)"
+                : firstResponseType.ToString();
             notes.Add(
-                $"W4b: Branch A (buffer cleared on disconnect) — InvalidParameter with GetSysState=Idle; " +
+                $"W4b: Branch A (buffer cleared on disconnect) — {branchReason} with GetSysState=Idle; " +
                 $"settled Interrupted preserving {preDisconnectCount}/{expectedCount} pre-disconnect points.");
         }
         else if (firstResponseType is PhoenixResponseType.MoreData or PhoenixResponseType.Success)
@@ -472,7 +482,8 @@ internal sealed class W4DisconnectReconnectScenario
                             nextIndex,
                             grid,
                             preservedPoints,
-                            out var gridError))
+                            out var gridError,
+                            WavelengthGridValidator.GetResidualToleranceNm(options)))
                         {
                             resumedGridMatched = false;
                             branch = W4bBranchClassification.Unknown;

@@ -8,6 +8,8 @@ namespace FlowPilot.S0Probe.Runner.Windows;
 internal static class W2ExclusivityScenario
 {
     private const string SecondaryConnectionLabel = "conn-2";
+    private const string ActiveSecondaryConnectionLabel = "conn-2-active";
+    private static readonly PhoenixCommandId ConnectionOccupiedNoticeCommandId = new(0xF0, 0xF1);
 
     public static async Task<ProbeWindowResult> ExecuteAsync(
         PhoenixProbeClient primaryClient,
@@ -81,9 +83,10 @@ internal static class W2ExclusivityScenario
             }
 
             // Step 3: Phase 1 — Idle-hold exclusivity interference.
+            var idleKickedByExclusivity = false;
             if (secondaryConnected)
             {
-                await RunInterferenceTripletAsync(
+                idleKickedByExclusivity = await RunInterferenceTripletAsync(
                     secondaryClient,
                     W2InterferencePhase.IdleHold,
                     secondaryUserName,
@@ -91,6 +94,10 @@ internal static class W2ExclusivityScenario
                     options,
                     idleAttempts,
                     cancellationToken).ConfigureAwait(false);
+                if (idleKickedByExclusivity)
+                {
+                    notes.Add("IdleHold: instrument enforced transport-level exclusivity (0xF0/0xF1 connection-occupied notice + remote disconnect on conn-2).");
+                }
             }
 
             (postIdleSource, postIdleUser) = await PhoenixProbeSessionHelpers.QueryUserInfoAsync(primaryClient, cancellationToken).ConfigureAwait(false);
@@ -194,16 +201,41 @@ internal static class W2ExclusivityScenario
                     activeInterferenceExecuted = true;
                     var stateBefore = await PhoenixProbeSessionHelpers.QuerySystemStateAsync(primaryClient, cancellationToken).ConfigureAwait(false);
 
-                    if (secondaryConnected && secondaryClient.IsConnected)
+                    if (secondaryConnected)
                     {
-                        await RunInterferenceTripletAsync(
-                            secondaryClient,
-                            W2InterferencePhase.ActiveScan,
-                            secondaryUserName,
-                            secondaryAuthKey,
-                            options,
-                            activeAttempts,
-                            cancellationToken).ConfigureAwait(false);
+                        if (idleKickedByExclusivity || !secondaryClient!.IsConnected)
+                        {
+                            if (secondaryClient is not null)
+                            {
+                                await secondaryClient.DisposeAsync().ConfigureAwait(false);
+                            }
+
+                            secondaryClient = new PhoenixProbeClient(tracer, ActiveSecondaryConnectionLabel, "W2", options.CommandTimeout);
+                            try
+                            {
+                                await secondaryClient.ConnectAsync(options.Host, options.Port, options.CommandTimeout, cancellationToken).ConfigureAwait(false);
+                            }
+                            catch (Exception ex) when (ex is SocketException or TimeoutException or IOException)
+                            {
+                                notes.Add($"ActiveScan: fresh secondary connection ({ActiveSecondaryConnectionLabel}) could not connect while primary scan was Busy: {ex.GetType().Name}: {ex.Message}");
+                            }
+                        }
+
+                        if (secondaryClient.IsConnected)
+                        {
+                            var activeKicked = await RunInterferenceTripletAsync(
+                                secondaryClient,
+                                W2InterferencePhase.ActiveScan,
+                                secondaryUserName,
+                                secondaryAuthKey,
+                                options,
+                                activeAttempts,
+                                cancellationToken).ConfigureAwait(false);
+                            if (activeKicked)
+                            {
+                                notes.Add("ActiveScan: instrument enforced transport-level exclusivity (0xF0/0xF1 connection-occupied notice + remote disconnect on conn-2-active).");
+                            }
+                        }
                     }
 
                     var stateAfter = await PhoenixProbeSessionHelpers.QuerySystemStateAsync(primaryClient, cancellationToken).ConfigureAwait(false);
@@ -246,12 +278,13 @@ internal static class W2ExclusivityScenario
             }
 
             var scanStats = WavelengthGridValidator.Evaluate(grid, pointsByIndex, duplicateIndexDetected);
+            var residualToleranceNm = WavelengthGridValidator.GetResidualToleranceNm(options);
             var primaryScanIntact = readFailure is null
                 && scanStats.ObservedCount == expectedCount
                 && scanStats.IsContiguousFromZero
                 && scanStats.IsDescendingMonotonic
                 && scanStats.AllValuesFinite
-                && scanStats.MaxWavelengthResidualNm <= WavelengthGridValidator.ResidualToleranceNm;
+                && scanStats.MaxWavelengthResidualNm <= residualToleranceNm;
 
             var conclusion = ClassifyConclusion(
                 secondaryConnected,
@@ -405,7 +438,7 @@ internal static class W2ExclusivityScenario
         }
     }
 
-    private static async Task RunInterferenceTripletAsync(
+    private static async Task<bool> RunInterferenceTripletAsync(
         PhoenixProbeClient secondaryClient,
         W2InterferencePhase phase,
         string secondaryUserName,
@@ -414,48 +447,59 @@ internal static class W2ExclusivityScenario
         List<W2InterferenceAttempt> sink,
         CancellationToken cancellationToken)
     {
+        var kickedByExclusivityNotice = false;
+
         var loginPayload = PhoenixPayloadCodec.EncodeLoginRequest(PhoenixLoginType.Login, secondaryAuthKey, secondaryUserName);
-        var loginEx = await SendInterferenceCommandAsync(
+        var (loginEx, loginKicked) = await SendInterferenceCommandAsync(
             secondaryClient,
             phase,
             "UserLogin",
             PhoenixCommandIds.UserLogin,
             loginPayload,
+            kickedByExclusivityNotice,
             cancellationToken).ConfigureAwait(false);
+        kickedByExclusivityNotice |= loginKicked;
         sink.Add(loginEx);
 
         var scanPayload = PhoenixPayloadCodec.EncodeScanRangeRequest(options.StartWavelengthNm, options.EndWavelengthNm, options.IntervalNm);
-        var scanEx = await SendInterferenceCommandAsync(
+        var (scanEx, scanKicked) = await SendInterferenceCommandAsync(
             secondaryClient,
             phase,
             "ScanPassive",
             PhoenixCommandIds.ScanPassive,
             scanPayload,
+            kickedByExclusivityNotice,
             cancellationToken).ConfigureAwait(false);
+        kickedByExclusivityNotice |= scanKicked;
         sink.Add(scanEx);
 
         byte[] cancelPayload = [PhoenixCommandIds.ScanPassive.Command, PhoenixCommandIds.ScanPassive.SubCommand];
-        var cancelEx = await SendInterferenceCommandAsync(
+        var (cancelEx, cancelKicked) = await SendInterferenceCommandAsync(
             secondaryClient,
             phase,
             "CancelStop",
             PhoenixCommandIds.CancelStop,
             cancelPayload,
+            kickedByExclusivityNotice,
             cancellationToken).ConfigureAwait(false);
+        kickedByExclusivityNotice |= cancelKicked;
         sink.Add(cancelEx);
+
+        return kickedByExclusivityNotice;
     }
 
-    private static async Task<W2InterferenceAttempt> SendInterferenceCommandAsync(
+    private static async Task<(W2InterferenceAttempt Attempt, bool KickedByExclusivityNotice)> SendInterferenceCommandAsync(
         PhoenixProbeClient secondaryClient,
         W2InterferencePhase phase,
         string commandName,
         PhoenixCommandId commandId,
         byte[] payload,
+        bool priorKickedByExclusivityNotice,
         CancellationToken cancellationToken)
     {
-        if (!secondaryClient.IsConnected)
+        if (priorKickedByExclusivityNotice || !secondaryClient.IsConnected)
         {
-            return new W2InterferenceAttempt(
+            return (new W2InterferenceAttempt(
                 Phase: phase,
                 CommandName: commandName,
                 ConnectionLabel: secondaryClient.ConnectionLabel,
@@ -463,9 +507,12 @@ internal static class W2ExclusivityScenario
                 ResponseType: null,
                 TimedOut: false,
                 Disconnected: true,
-                WasRejected: false,
+                WasRejected: priorKickedByExclusivityNotice,
                 WasAccepted: false,
-                ErrorDetail: "Secondary connection was already disconnected.");
+                ErrorDetail: priorKickedByExclusivityNotice
+                    ? "Blocked by instrument transport-level disconnect after 0xF0/0xF1 exclusivity notice."
+                    : "Secondary connection was already disconnected."),
+                priorKickedByExclusivityNotice);
         }
 
         var exchange = await secondaryClient.SendCommandAsync(
@@ -475,9 +522,13 @@ internal static class W2ExclusivityScenario
 
         var rt = exchange.Response?.ResponseType;
         var wasAccepted = exchange.Succeeded && rt is PhoenixResponseType.Success or PhoenixResponseType.MoreData;
-        var wasRejected = exchange.Succeeded && rt is not null && !wasAccepted;
+        var kickedByExclusivityNotice = exchange.Disconnected && HasExclusivityNotice(exchange.UnsolicitedFrames);
+        var wasRejected = (exchange.Succeeded && rt is not null && !wasAccepted) || kickedByExclusivityNotice;
+        var errorDetail = kickedByExclusivityNotice
+            ? "Rejected by instrument transport-level exclusivity (0xF0/0xF1 connection-occupied notice + remote disconnect)."
+            : exchange.ErrorDetail;
 
-        return new W2InterferenceAttempt(
+        return (new W2InterferenceAttempt(
             Phase: phase,
             CommandName: commandName,
             ConnectionLabel: secondaryClient.ConnectionLabel,
@@ -487,8 +538,15 @@ internal static class W2ExclusivityScenario
             Disconnected: exchange.Disconnected,
             WasRejected: wasRejected,
             WasAccepted: wasAccepted,
-            ErrorDetail: exchange.ErrorDetail);
+            ErrorDetail: errorDetail),
+            kickedByExclusivityNotice);
     }
+
+    private static bool HasExclusivityNotice(IReadOnlyList<PhoenixFrame>? unsolicitedFrames)
+        => unsolicitedFrames is not null
+            && unsolicitedFrames.Any(f => f.MessageType == PhoenixMessageType.Data
+                && f.Command is not null
+                && f.Command.Id == ConnectionOccupiedNoticeCommandId);
 
     internal static W2ExclusivityConclusion ClassifyConclusion(
         bool secondaryConnected,

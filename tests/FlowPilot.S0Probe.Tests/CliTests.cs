@@ -1,8 +1,11 @@
 using System.Net;
 using System.Net.Sockets;
+using FlowPilot.Integrations.PhoenixProtocol;
 using FlowPilot.InstrumentSimulator.Configuration;
 using FlowPilot.InstrumentSimulator.Phoenix;
 using FlowPilot.S0Probe.Cli;
+using FlowPilot.S0Probe.Runner;
+using FlowPilot.S0Probe.Runner.Windows;
 
 namespace FlowPilot.S0Probe.Tests;
 
@@ -205,6 +208,100 @@ public sealed class CliTests : IDisposable
         Assert.Contains("### W2 — **Passed**", summaryMd, StringComparison.Ordinal);
         Assert.Contains("### W3 — **Passed**", summaryMd, StringComparison.Ordinal);
         Assert.Contains("### W4 — **Passed**", summaryMd, StringComparison.Ordinal);
+        Assert.Contains("### W5 — **Passed**", summaryMd, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Cli_RejectsNonPositiveWavelengthTolerance()
+    {
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+
+        var exitCode = await Program.RunAsync(
+            ["--wavelength-tolerance-nm", "0"],
+            stdout,
+            stderr,
+            CancellationToken.None);
+
+        Assert.Equal(Program.ExitInvalidArguments, exitCode);
+        Assert.Contains("WavelengthResidualToleranceNm", stderr.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void WavelengthGridValidator_DefaultsToleranceByTargetTypeAndRespectsOverride()
+    {
+        var simOptions = new S0ProbeOptions { TargetType = ProbeTargetType.Simulator };
+        var realOptions = new S0ProbeOptions { TargetType = ProbeTargetType.RealHardware };
+        var customOptions = new S0ProbeOptions { TargetType = ProbeTargetType.RealHardware, WavelengthResidualToleranceNm = 0.02 };
+
+        Assert.Equal(WavelengthGridValidator.SimulatorResidualToleranceNm, WavelengthGridValidator.GetResidualToleranceNm(simOptions));
+        Assert.Equal(WavelengthGridValidator.RealHardwareResidualToleranceNm, WavelengthGridValidator.GetResidualToleranceNm(realOptions));
+        Assert.Equal(0.02, WavelengthGridValidator.GetResidualToleranceNm(customOptions));
+
+        var grid = WavelengthGridSpec.FromRange(600f, 598f, 1f);
+        var realLikePoints = new Dictionary<uint, WavelengthPoint>
+        {
+            [0] = new(600.0115f, 1000, 1000),
+            [1] = new(599.0080f, 1000, 1000),
+            [2] = new(597.9940f, 1000, 1000),
+        };
+
+        Assert.False(WavelengthGridValidator.IsFullSpectrumComplete(grid, realLikePoints, WavelengthGridValidator.SimulatorResidualToleranceNm));
+        Assert.True(WavelengthGridValidator.IsFullSpectrumComplete(grid, realLikePoints, WavelengthGridValidator.RealHardwareResidualToleranceNm));
+    }
+
+    [Fact]
+    public async Task Cli_ExecutesAllWindows_AgainstLambda35PeakRealHardwareProfile_AndPasses()
+    {
+        var options = new PhoenixInstrumentOptions
+        {
+            BindAddress = IPAddress.Loopback,
+            Port = 0,
+            InitialPowerOnCalibrated = true,
+            IgnoreScanSpeed = false,
+        }.ApplyHardwareProfile(SimulatorHardwareProfile.Lambda35Peak_0_4_5_18);
+
+        await using var instrument = new PhoenixVirtualInstrument(options);
+        instrument.Start();
+
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+
+        var exitCode = await Program.RunAsync(
+            [
+                "--endpoint", $"127.0.0.1:{instrument.Endpoint!.Port}",
+                "--target", "real",
+                "--operator", "cli-lambda35-profile",
+                "--start-nm", "540",
+                "--end-nm", "500",
+                "--interval-nm", "1",
+                "--scan-speed", "2880",
+                "--w3b-start-nm", "501",
+                "--w3b-end-nm", "500.5",
+                "--w3b-interval-nm", "0.1",
+                "--timeout-ms", "4000",
+                "--reconnect-delay-ms", "50",
+                "--windows", "W1,W2,W3,W4,W5",
+                "--output-dir", _tempDir,
+            ],
+            stdout,
+            stderr,
+            CancellationToken.None);
+
+        var runDir = Assert.Single(Directory.GetDirectories(_tempDir));
+        var summaryMd = await File.ReadAllTextAsync(Path.Combine(runDir, "summary.md"));
+        Assert.True(exitCode == 0, $"Expected exitCode 0 but got {exitCode}.\nSummary:\n{summaryMd}");
+        Assert.Equal(string.Empty, stderr.ToString());
+
+        Assert.Contains("### W1 — **Passed**", summaryMd, StringComparison.Ordinal);
+        Assert.Contains("### W2 — **Passed**", summaryMd, StringComparison.Ordinal);
+        Assert.Contains("Physical Exclusivity Conclusion | **Enforced**", summaryMd, StringComparison.Ordinal);
+        Assert.Contains("0xF0/0xF1", summaryMd, StringComparison.Ordinal);
+        Assert.Contains("### W3 — **Passed**", summaryMd, StringComparison.Ordinal);
+        Assert.Contains("ClearedWithCommandNotExecuted", summaryMd, StringComparison.Ordinal);
+        Assert.Contains("### W4 — **Passed**", summaryMd, StringComparison.Ordinal);
+        Assert.Contains("BranchABufferCleared", summaryMd, StringComparison.Ordinal);
+        Assert.Contains("empty MoreData(0 points)", summaryMd, StringComparison.Ordinal);
         Assert.Contains("### W5 — **Passed**", summaryMd, StringComparison.Ordinal);
     }
 }
