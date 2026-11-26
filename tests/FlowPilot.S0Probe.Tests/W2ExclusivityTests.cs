@@ -147,7 +147,7 @@ public sealed class W2ExclusivityTests : IDisposable
         {
             Port = 0,
             InitialPowerOnCalibrated = true,
-            IgnoreScanSpeed = true,
+            IgnoreScanSpeed = false,
         });
         instrument.Start();
 
@@ -159,9 +159,10 @@ public sealed class W2ExclusivityTests : IDisposable
                 "--endpoint", $"127.0.0.1:{instrument.Endpoint!.Port}",
                 "--target", "simulator",
                 "--operator", "cli-w2-tester",
-                "--start-nm", "550",
+                "--start-nm", "540",
                 "--end-nm", "500",
                 "--interval-nm", "1",
+                "--scan-speed", "2880",
                 "--windows", "W2",
                 "--output-dir", _tempDir,
             ],
@@ -208,7 +209,7 @@ public sealed class W2ExclusivityTests : IDisposable
         {
             Port = 0,
             InitialPowerOnCalibrated = true,
-            IgnoreScanSpeed = true,
+            IgnoreScanSpeed = false,
         });
         instrument.Start();
 
@@ -220,9 +221,10 @@ public sealed class W2ExclusivityTests : IDisposable
                 "--endpoint", $"127.0.0.1:{instrument.Endpoint!.Port}",
                 "--target", "simulator",
                 "--operator", "suite-tester",
-                "--start-nm", "550",
+                "--start-nm", "540",
                 "--end-nm", "500",
                 "--interval-nm", "2",
+                "--scan-speed", "2880",
                 "--windows", "W1,W2",
                 "--output-dir", _tempDir,
             ],
@@ -430,5 +432,41 @@ public sealed class W2ExclusivityTests : IDisposable
         }
 
         throw new TimeoutException("Timed out waiting for conn-2 active-scan interference frames in frames.jsonl.");
+    }
+
+    [Fact]
+    public async Task W2_WhenScanCompletesBeforeActiveInterference_ReportsPartialOrAmbiguousAndFails()
+    {
+        await using var instrument = new PhoenixVirtualInstrument(new PhoenixInstrumentOptions
+        {
+            Port = 0,
+            InitialPowerOnCalibrated = true,
+            IgnoreScanSpeed = true,
+        });
+        instrument.Start();
+
+        var runner = new S0ProbeRunner();
+        var options = new S0ProbeOptions
+        {
+            Host = "127.0.0.1",
+            Port = instrument.Endpoint!.Port,
+            TargetType = ProbeTargetType.Simulator,
+            OperatorName = "w2-short-scan-tester",
+            StartWavelengthNm = 501f,
+            EndWavelengthNm = 500f,
+            IntervalNm = 1f,
+            Windows = ["W2"],
+            OutputDirectory = _tempDir,
+        };
+
+        var result = await runner.RunAsync(options);
+
+        Assert.Equal(ProbeOverallOutcome.Failed, result.OverallOutcome);
+        var window = Assert.Single(result.Summary.Windows);
+        Assert.Equal(ProbeWindowVerdict.Failed, window.Verdict);
+        var w2 = Assert.IsType<W2ExclusivityMetrics>(window.W2Metrics);
+        Assert.False(w2.ActiveScanObservedBusyDuringInterference);
+        Assert.Equal(W2ExclusivityConclusion.PartialOrAmbiguous, w2.Conclusion);
+        Assert.Contains("Busy", window.FailureReason, StringComparison.OrdinalIgnoreCase);
     }
 }

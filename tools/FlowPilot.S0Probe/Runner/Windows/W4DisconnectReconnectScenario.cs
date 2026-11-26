@@ -296,6 +296,39 @@ internal sealed class W4DisconnectReconnectScenario
                     }
 
                     lastConfirmedNextIndex = decoded.StartIndex + (uint)decoded.Points.Count;
+
+                    if (readEx.Response.ResponseType == PhoenixResponseType.Success || preservedPoints.Count >= expectedCount)
+                    {
+                        // Scan already finished before mid-read disconnect could be injected.
+                        // Preserve the physical Completed outcome (never rewrite to Interrupted)
+                        // and fail the window because the mid-scan disconnect window was not hit.
+                        var postStateEarly = await PhoenixProbeSessionHelpers.PollSystemIdleAsync(conn1, _timeProvider, cancellationToken).ConfigureAwait(false);
+                        var logoutEarly = await PhoenixProbeSessionHelpers.TryLogoutAsync(conn1, options, cancellationToken).ConfigureAwait(false);
+                        await conn1.DisconnectGracefullyAsync("w4b-completed-before-disconnect").ConfigureAwait(false);
+
+                        var reason = $"Scan completed before mid-read disconnect could be injected ({preservedPoints.Count}/{expectedCount} points received with terminal {readEx.Response.ResponseType}); physical spectrum is Completed, but the mid-scan disconnect window was not hit (widen wavelength range or reduce scan speed).";
+                        notes.Add($"W4b: {reason}");
+
+                        return new W4bMidReadDisconnectMetrics(
+                            PreDisconnectConnectionLabel: preLabel,
+                            PostReconnectConnectionLabel: postLabel,
+                            ExpectedPointCount: expectedCount,
+                            PreDisconnectConfirmedPointCount: preservedPoints.Count,
+                            LastConfirmedNextIndex: lastConfirmedNextIndex,
+                            ReconnectLogin: new W4ReconnectLoginObservation(0, 0, false, null, null, string.Empty, null, string.Empty),
+                            PostReconnectSystemState: postStateEarly,
+                            FirstPostReconnectReadResponseType: null,
+                            PostReconnectResumedPointCount: 0,
+                            TotalPreservedPointCount: preservedPoints.Count,
+                            OwnershipVerified: true,
+                            ResumedGridMatched: true,
+                            BranchClassification: W4bBranchClassification.Unknown,
+                            SettlementOutcome: W4bSettlementOutcome.Completed,
+                            MismatchOrUnknownReason: reason,
+                            CleanupLogoutSucceeded: logoutEarly,
+                            FailureReason: reason);
+                    }
+
                     break;
                 }
 

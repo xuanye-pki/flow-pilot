@@ -515,4 +515,44 @@ public sealed class W4DisconnectReconnectTests : IDisposable
 
         throw new TimeoutException($"Timed out waiting for trace marker '{marker}' under '{outputRoot}'.");
     }
+
+    [Fact]
+    public async Task W4b_WhenShortScanCompletesBeforeDisconnect_PreservesCompletedOutcomeAndFailsWindow()
+    {
+        await using var instrument = new PhoenixVirtualInstrument(new PhoenixInstrumentOptions
+        {
+            Port = 0,
+            InitialPowerOnCalibrated = true,
+            IgnoreScanSpeed = true,
+            ClearPassiveBufferOnDisconnect = true,
+        });
+        instrument.Start();
+
+        var runner = new S0ProbeRunner();
+        var options = new S0ProbeOptions
+        {
+            Host = "127.0.0.1",
+            Port = instrument.Endpoint!.Port,
+            TargetType = ProbeTargetType.Simulator,
+            OperatorName = "w4b-short-scan-tester",
+            StartWavelengthNm = 501f,
+            EndWavelengthNm = 500f,
+            IntervalNm = 1f,
+            Windows = ["W4"],
+            ReconnectDelay = TimeSpan.FromMilliseconds(20),
+            OutputDirectory = _tempDir,
+        };
+
+        var result = await runner.RunAsync(options);
+
+        Assert.Equal(ProbeOverallOutcome.Failed, result.OverallOutcome);
+        var window = Assert.Single(result.Summary.Windows);
+        Assert.Equal(ProbeWindowVerdict.Failed, window.Verdict);
+        var w4 = Assert.IsType<W4DisconnectReconnectMetrics>(window.W4Metrics);
+        Assert.Equal(2, w4.W4b.PreDisconnectConfirmedPointCount);
+        Assert.Equal(2, w4.W4b.TotalPreservedPointCount);
+        Assert.Equal(W4bSettlementOutcome.Completed, w4.W4b.SettlementOutcome);
+        Assert.Equal(W4bBranchClassification.Unknown, w4.W4b.BranchClassification);
+        Assert.NotNull(w4.W4b.FailureReason);
+    }
 }

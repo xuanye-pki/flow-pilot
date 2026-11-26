@@ -27,6 +27,7 @@ public static class W3ActiveAbortScenario
         var (w3bStart, w3bEnd, w3bInterval) = ResolveW3bRange(options);
 
         W3aMidScanAbortMetrics w3a;
+        var w3aUnclosedStop = false;
         if (options.EnableW3aMidScanAbort)
         {
             (w3a, var w3aLogout) = await ExecuteW3aAsync(
@@ -39,6 +40,11 @@ public static class W3ActiveAbortScenario
                 notes,
                 cancellationToken).ConfigureAwait(false);
             allLogoutsSucceeded &= w3aLogout;
+
+            w3aUnclosedStop = !w3a.CancelReceipt.SuccessReceived
+                || w3a.DrainClosure is not (W3DrainClosureKind.CompletedWithSuccess or W3DrainClosureKind.ClearedWithInvalidParameter)
+                || w3a.PostStopSystemState != PhoenixSystemState.Idle
+                || !w3aLogout;
         }
         else
         {
@@ -46,72 +52,137 @@ public static class W3ActiveAbortScenario
             notes.Add("W3a (Mid-Scan Active Abort) was disabled by configuration.");
         }
 
-        W3bNaturalCompletionRaceMetrics w3b;
-        if (options.EnableW3bNaturalCompletionRace)
+        // If W3a left an unclosed stop (e.g. CancelStop timed out or device stayed Busy),
+        // isolate the stale TCP connection and verify Idle on a fresh connection before any further scan.
+        PhoenixProbeClient? recoveryClient = null;
+        var safeToContinueAfterW3a = true;
+        try
         {
-            (w3b, var w3bLogout) = await ExecuteW3bAsync(
-                client,
-                options,
-                w3bStart,
-                w3bEnd,
-                w3bInterval,
-                timeProvider,
-                notes,
-                cancellationToken).ConfigureAwait(false);
-            allLogoutsSucceeded &= w3bLogout;
-        }
-        else
-        {
-            w3b = W3bNaturalCompletionRaceMetrics.CreateSkipped(w3bStart, w3bEnd, w3bInterval);
-            notes.Add("W3b (Natural Completion Race) was disabled by configuration.");
-        }
+            if (w3aUnclosedStop)
+            {
+                if (client.IsConnected)
+                {
+                    await client.DisconnectAbruptlyAsync("w3a-unclosed-stop-isolation").ConfigureAwait(false);
+                }
 
-        W3cLateStopIsolationMetrics w3c;
-        if (options.EnableW3cLateStop)
-        {
-            (w3c, var w3cLogout) = await ExecuteW3cAsync(
-                tracer,
-                options,
-                w3aStart,
-                w3aEnd,
-                w3aInterval,
-                timeProvider,
-                notes,
-                cancellationToken).ConfigureAwait(false);
-            allLogoutsSucceeded &= w3cLogout;
-        }
-        else
-        {
-            w3c = W3cLateStopIsolationMetrics.CreateSkipped();
-            notes.Add("W3c (Late Stop Disconnect Isolation) skipped (optional switch not enabled).");
-        }
+                notes.Add("W3a did not close stop cleanly; abruptly disconnected stale connection to isolate late-stop frames before any further scan.");
 
-        var metrics = new W3ActiveAbortMetrics(w3a, w3b, w3c, allLogoutsSucceeded);
-        var failures = new List<string>();
-        if (w3a.Executed && !w3a.Passed)
-        {
-            failures.Add($"W3a failed: {w3a.FailureReason ?? "Safe stop minimum evidence not satisfied."}");
-        }
+                if (options.EnableW3bNaturalCompletionRace || options.EnableW3cLateStop)
+                {
+                    recoveryClient = new PhoenixProbeClient(tracer, "conn-w3-recovery", "W3a", options.CommandTimeout);
+                    try
+                    {
+                        await recoveryClient.ConnectAsync(options.Host, options.Port, options.CommandTimeout, cancellationToken).ConfigureAwait(false);
+                        var recoveryState = await PhoenixProbeSessionHelpers.PollSystemIdleAsync(recoveryClient, timeProvider, cancellationToken).ConfigureAwait(false);
+                        if (recoveryState == PhoenixSystemState.Idle)
+                        {
+                            notes.Add("W3a isolation reconnect confirmed GetSysState=Idle on conn-w3-recovery; safe to proceed on fresh connection.");
+                        }
+                        else
+                        {
+                            safeToContinueAfterW3a = false;
+                            notes.Add($"W3a isolation reconnect did not confirm Idle (observed: {recoveryState?.ToString() ?? "Unknown"}); skipping subsequent W3 sub-scenarios.");
+                        }
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                    {
+                        safeToContinueAfterW3a = false;
+                        notes.Add($"W3a isolation reconnect failed ({ex.GetType().Name}: {ex.Message}); skipping subsequent W3 sub-scenarios.");
+                    }
+                }
+            }
 
-        if (w3b.Executed && !w3b.Passed)
-        {
-            failures.Add($"W3b failed: {w3b.FailureReason ?? "Natural completion race verification failed."}");
-        }
+            var w3bClient = recoveryClient ?? client;
 
-        if (w3c.Executed && !w3c.Passed)
-        {
-            failures.Add($"W3c failed: {w3c.FailureReason ?? "Late-stop isolation verification failed."}");
-        }
+            W3bNaturalCompletionRaceMetrics w3b;
+            if (!options.EnableW3bNaturalCompletionRace)
+            {
+                w3b = W3bNaturalCompletionRaceMetrics.CreateSkipped(w3bStart, w3bEnd, w3bInterval);
+                notes.Add("W3b (Natural Completion Race) was disabled by configuration.");
+            }
+            else if (!safeToContinueAfterW3a)
+            {
+                w3b = W3bNaturalCompletionRaceMetrics.CreateSkipped(w3bStart, w3bEnd, w3bInterval);
+                notes.Add("W3b skipped because instrument did not confirm Idle after W3a unclosed-stop isolation.");
+            }
+            else
+            {
+                (w3b, var w3bLogout) = await ExecuteW3bAsync(
+                    w3bClient,
+                    options,
+                    w3bStart,
+                    w3bEnd,
+                    w3bInterval,
+                    timeProvider,
+                    notes,
+                    cancellationToken).ConfigureAwait(false);
+                allLogoutsSucceeded &= w3bLogout;
+            }
 
-        var verdict = failures.Count == 0 ? ProbeWindowVerdict.Passed : ProbeWindowVerdict.Failed;
-        return new ProbeWindowResult(
-            WindowId: "W3",
-            Verdict: verdict,
-            ElapsedMs: Math.Round(timeProvider.GetElapsedTime(startTs).TotalMilliseconds, 3),
-            W1Metrics: null,
-            Notes: notes,
-            FailureReason: failures.Count > 0 ? string.Join(" ", failures) : null,
-            W3Metrics: metrics);
+            W3cLateStopIsolationMetrics w3c;
+            if (!options.EnableW3cLateStop)
+            {
+                w3c = W3cLateStopIsolationMetrics.CreateSkipped();
+                notes.Add("W3c (Late Stop Disconnect Isolation) skipped (optional switch not enabled).");
+            }
+            else if (!safeToContinueAfterW3a)
+            {
+                w3c = W3cLateStopIsolationMetrics.CreateSkipped();
+                notes.Add("W3c skipped because instrument did not confirm Idle after W3a unclosed-stop isolation.");
+            }
+            else
+            {
+                (w3c, var w3cLogout) = await ExecuteW3cAsync(
+                    tracer,
+                    options,
+                    w3aStart,
+                    w3aEnd,
+                    w3aInterval,
+                    timeProvider,
+                    notes,
+                    cancellationToken).ConfigureAwait(false);
+                allLogoutsSucceeded &= w3cLogout;
+            }
+
+            var metrics = new W3ActiveAbortMetrics(w3a, w3b, w3c, allLogoutsSucceeded);
+            var failures = new List<string>();
+            if (w3a.Executed && !w3a.Passed)
+            {
+                failures.Add($"W3a failed: {w3a.FailureReason ?? "Safe stop minimum evidence not satisfied."}");
+            }
+
+            if (w3b.Executed && !w3b.Passed)
+            {
+                failures.Add($"W3b failed: {w3b.FailureReason ?? "Natural completion race verification failed."}");
+            }
+
+            if (w3c.Executed && !w3c.Passed)
+            {
+                failures.Add($"W3c failed: {w3c.FailureReason ?? "Late-stop isolation verification failed."}");
+            }
+
+            var verdict = failures.Count == 0 ? ProbeWindowVerdict.Passed : ProbeWindowVerdict.Failed;
+            return new ProbeWindowResult(
+                WindowId: "W3",
+                Verdict: verdict,
+                ElapsedMs: Math.Round(timeProvider.GetElapsedTime(startTs).TotalMilliseconds, 3),
+                W1Metrics: null,
+                Notes: notes,
+                FailureReason: failures.Count > 0 ? string.Join(" ", failures) : null,
+                W3Metrics: metrics);
+        }
+        finally
+        {
+            if (recoveryClient is not null)
+            {
+                if (recoveryClient.IsConnected)
+                {
+                    await recoveryClient.DisconnectGracefullyAsync("w3-recovery-complete").ConfigureAwait(false);
+                }
+
+                await recoveryClient.DisposeAsync().ConfigureAwait(false);
+            }
+        }
     }
 
     internal static (float StartNm, float EndNm, float IntervalNm) ResolveW3aRange(S0ProbeOptions options)

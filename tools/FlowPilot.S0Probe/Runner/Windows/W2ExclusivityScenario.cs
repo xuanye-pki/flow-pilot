@@ -188,9 +188,8 @@ internal static class W2ExclusivityScenario
                     nextIndex = decoded.StartIndex + (uint)decoded.Points.Count;
                 }
 
-                // Trigger conn-2 active-scan interference once primary scan has produced at least one point
-                // (or immediately if the entire scan fit into the first chunk).
-                if (!activeInterferenceExecuted && (pointsByIndex.Count > 0 || rt == PhoenixResponseType.Success))
+                // Trigger conn-2 active-scan interference ONLY while the primary scan is still in progress (MoreData).
+                if (!activeInterferenceExecuted && pointsByIndex.Count > 0 && rt == PhoenixResponseType.MoreData)
                 {
                     activeInterferenceExecuted = true;
                     var stateBefore = await PhoenixProbeSessionHelpers.QuerySystemStateAsync(primaryClient, cancellationToken).ConfigureAwait(false);
@@ -270,7 +269,8 @@ internal static class W2ExclusivityScenario
                 identityPreservedAfterIdle,
                 postActiveUser,
                 identityPreservedAfterActive,
-                primaryScanIntact);
+                primaryScanIntact,
+                activeScanObservedBusy);
 
             var metrics = new W2ExclusivityMetrics(
                 Conclusion: conclusion,
@@ -304,6 +304,11 @@ internal static class W2ExclusivityScenario
             if (readFailure is not null)
             {
                 failures.Add(readFailure);
+            }
+
+            if (!activeScanObservedBusy)
+            {
+                failures.Add("Active-scan interference did not observe PhoenixSystemState.Busy during in-flight scan (insufficient evidence for running-scan exclusivity; widen wavelength range or reduce scan speed).");
             }
 
             if (conclusion == W2ExclusivityConclusion.NotEnforced)
@@ -501,7 +506,8 @@ internal static class W2ExclusivityScenario
         bool identityPreservedAfterIdle,
         string postActiveUser,
         bool identityPreservedAfterActive,
-        bool primaryScanIntact)
+        bool primaryScanIntact,
+        bool activeScanObservedBusy)
     {
         if (!secondaryConnected)
         {
@@ -523,7 +529,7 @@ internal static class W2ExclusivityScenario
             && activeAttempts.Count == 3
             && allAttempts.All(a => a.WasRejected && !a.WasAccepted);
 
-        if (allRejected && identityPreservedAfterIdle && identityPreservedAfterActive && primaryScanIntact)
+        if (allRejected && activeScanObservedBusy && identityPreservedAfterIdle && identityPreservedAfterActive && primaryScanIntact)
         {
             return W2ExclusivityConclusion.Enforced;
         }

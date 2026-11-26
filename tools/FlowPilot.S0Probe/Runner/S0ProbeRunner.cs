@@ -44,9 +44,10 @@ public sealed class S0ProbeRunner
 
         await using (var tracer = new ProbeTraceLogger(framesPath, _timeProvider))
         {
+            PhoenixProbeClient? client = null;
             try
             {
-                await using var client = new PhoenixProbeClient(tracer, "conn-1", "PreFlight", options.CommandTimeout);
+                client = new PhoenixProbeClient(tracer, "conn-1", "PreFlight", options.CommandTimeout);
                 await client.ConnectAsync(options.Host, options.Port, options.CommandTimeout, cancellationToken).ConfigureAwait(false);
 
                 (identity, preFlight) = await ExecutePreFlightAsync(client, cancellationToken).ConfigureAwait(false);
@@ -67,10 +68,34 @@ public sealed class S0ProbeRunner
                 }
                 else
                 {
+                    var reconnectOrdinal = 0;
                     foreach (var rawWindow in options.Windows)
                     {
                         var windowId = rawWindow.Trim().ToUpperInvariant();
                         cancellationToken.ThrowIfCancellationRequested();
+
+                        // If a prior window isolated and disconnected conn-1 (e.g. W3a unclosed stop),
+                        // establish a fresh connection and verify Idle before running another window.
+                        if (!client.IsConnected && windowId is "W1" or "W2" or "W3" or "W5")
+                        {
+                            await client.DisposeAsync().ConfigureAwait(false);
+                            reconnectOrdinal++;
+                            client = new PhoenixProbeClient(tracer, $"conn-1-reconnect-{reconnectOrdinal}", windowId, options.CommandTimeout);
+                            await client.ConnectAsync(options.Host, options.Port, options.CommandTimeout, cancellationToken).ConfigureAwait(false);
+                            var recoveredState = await PhoenixProbeSessionHelpers.PollSystemIdleAsync(client, _timeProvider, cancellationToken).ConfigureAwait(false);
+                            if (recoveredState != PhoenixSystemState.Idle)
+                            {
+                                windowResults.Add(new ProbeWindowResult(
+                                    windowId,
+                                    ProbeWindowVerdict.Skipped,
+                                    0,
+                                    null,
+                                    [$"Skipped because instrument did not confirm Idle on fresh connection after prior disconnect (observed: {recoveredState?.ToString() ?? "Unknown"})."],
+                                    $"Instrument not Idle before {windowId}."));
+                                overallOutcome = ProbeOverallOutcome.Failed;
+                                continue;
+                            }
+                        }
 
                         var windowResult = windowId switch
                         {
@@ -92,22 +117,30 @@ public sealed class S0ProbeRunner
                     }
                 }
 
-                await client.DisconnectGracefullyAsync("run-complete").ConfigureAwait(false);
+                if (client.IsConnected)
+                {
+                    await client.DisconnectGracefullyAsync("run-complete").ConfigureAwait(false);
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 overallOutcome = ProbeOverallOutcome.Aborted;
                 errorMessage = "Probe run was interrupted by cancellation signal.";
-                tracer.RecordError("Session", "conn-1", errorMessage);
+                tracer.RecordError("Session", client?.ConnectionLabel ?? "conn-1", errorMessage);
             }
             catch (Exception ex)
             {
                 overallOutcome = ProbeOverallOutcome.Failed;
                 errorMessage = $"{ex.GetType().Name}: {ex.Message}";
-                tracer.RecordError("Session", "conn-1", errorMessage);
+                tracer.RecordError("Session", client?.ConnectionLabel ?? "conn-1", errorMessage);
             }
             finally
             {
+                if (client is not null)
+                {
+                    await client.DisposeAsync().ConfigureAwait(false);
+                }
+
                 tracer.Flush();
             }
         }

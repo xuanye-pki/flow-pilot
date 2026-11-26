@@ -698,4 +698,97 @@ public sealed class W3ActiveAbortTests : IDisposable
         Assert.True(w3c.GetProperty("executed").GetBoolean());
         Assert.False(w3c.GetProperty("skipped").GetBoolean());
     }
+
+    [Fact]
+    public async Task W3a_WhenCancelStopTimesOutAndDeviceRemainsBusy_IsolatesStaleConnectionBeforeW3b()
+    {
+        await using var instrument = new PhoenixVirtualInstrument(new PhoenixInstrumentOptions
+        {
+            Port = 0,
+            InitialPowerOnCalibrated = true,
+            IgnoreScanSpeed = true,
+        });
+        instrument.Start();
+
+        var barrier = instrument.Faults.ArmPassiveScanBarrier(10);
+        instrument.Faults.InjectCommandFault(
+            PhoenixCommandIds.CancelStop,
+            new CommandFaultRule(DropSilently: true, RemainingCount: 1));
+
+        var runner = new S0ProbeRunner();
+        var options = new S0ProbeOptions
+        {
+            Host = "127.0.0.1",
+            Port = instrument.Endpoint!.Port,
+            TargetType = ProbeTargetType.Simulator,
+            OperatorName = "w3a-isolation-tester",
+            Windows = ["W3"],
+            W3aStartWavelengthNm = 600f,
+            W3aEndWavelengthNm = 400f,
+            W3aIntervalNm = 1f,
+            W3bStartWavelengthNm = 505f,
+            W3bEndWavelengthNm = 500f,
+            W3bIntervalNm = 1f,
+            EnableW3aMidScanAbort = true,
+            EnableW3bNaturalCompletionRace = true,
+            EnableW3cLateStop = false,
+            W3CancelTimeout = TimeSpan.FromMilliseconds(250),
+            W3DrainTimeout = TimeSpan.FromMilliseconds(350),
+            CommandTimeout = TimeSpan.FromSeconds(3),
+            OutputDirectory = _tempDir,
+        };
+
+        var runTask = runner.RunAsync(options);
+
+        using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await barrier.WaitUntilReachedAsync(waitCts.Token);
+
+        var result = await runTask;
+
+        Assert.Equal(ProbeOverallOutcome.Failed, result.OverallOutcome);
+        var window = Assert.Single(result.Summary.Windows);
+        Assert.Equal(ProbeWindowVerdict.Failed, window.Verdict);
+        var w3 = Assert.IsType<W3ActiveAbortMetrics>(window.W3Metrics);
+        Assert.False(w3.W3a.Passed);
+        Assert.True(w3.W3a.CancelReceipt.TimedOut);
+
+        // Verify in frames.jsonl that conn-1 was abruptly disconnected after W3a timeout
+        // and NEVER reused to send W3b's ScanPassive.
+        var lines = await File.ReadAllLinesAsync(result.FramesJsonlPath);
+        long w3aTimeoutSeq = -1;
+        long conn1DisconnectSeq = -1;
+        var scanSentOnConn1AfterTimeout = false;
+
+        foreach (var line in lines)
+        {
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+            var seq = root.GetProperty("seq").GetInt64();
+            var conn = root.GetProperty("connection").GetString();
+            var eventType = root.GetProperty("eventType").GetString();
+            var win = root.GetProperty("window").GetString();
+
+            if (conn == "conn-1" && win == "W3a" && eventType == "TIMEOUT" && w3aTimeoutSeq < 0)
+            {
+                w3aTimeoutSeq = seq;
+            }
+
+            if (w3aTimeoutSeq > 0 && conn == "conn-1" && eventType == "DISCONNECT" && conn1DisconnectSeq < 0)
+            {
+                conn1DisconnectSeq = seq;
+            }
+
+            if (w3aTimeoutSeq > 0 && conn == "conn-1" && eventType == "TX"
+                && root.TryGetProperty("frame", out var txFrame)
+                && txFrame.ValueKind == JsonValueKind.Object
+                && txFrame.GetProperty("commandName").GetString() == "ScanPassive")
+            {
+                scanSentOnConn1AfterTimeout = true;
+            }
+        }
+
+        Assert.True(w3aTimeoutSeq > 0, "Expected W3a TIMEOUT event on conn-1.");
+        Assert.True(conn1DisconnectSeq > w3aTimeoutSeq, "Expected conn-1 to be disconnected after W3a unclosed stop.");
+        Assert.False(scanSentOnConn1AfterTimeout, "Stale conn-1 must NEVER be reused to send ScanPassive after unclosed W3a stop.");
+    }
 }
