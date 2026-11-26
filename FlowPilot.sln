@@ -61,6 +61,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FlowPilot.Server.DeviceHost
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FlowPilot.Server.Integration", "src\Hosts\FlowPilot.Server.Integration\FlowPilot.Server.Integration.csproj", "{66510CAD-D5C9-4D1A-BBFE-5435D2F814B1}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ScientificData.CrashHarness", "tests\ScientificData.CrashHarness\ScientificData.CrashHarness.csproj", "{F62529A6-7934-42FC-8443-1D35E9BEAD19}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -359,6 +361,18 @@ Global
 		{66510CAD-D5C9-4D1A-BBFE-5435D2F814B1}.Release|x64.Build.0 = Release|Any CPU
 		{66510CAD-D5C9-4D1A-BBFE-5435D2F814B1}.Release|x86.ActiveCfg = Release|Any CPU
 		{66510CAD-D5C9-4D1A-BBFE-5435D2F814B1}.Release|x86.Build.0 = Release|Any CPU
+		{F62529A6-7934-42FC-8443-1D35E9BEAD19}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F62529A6-7934-42FC-8443-1D35E9BEAD19}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F62529A6-7934-42FC-8443-1D35E9BEAD19}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{F62529A6-7934-42FC-8443-1D35E9BEAD19}.Debug|x64.Build.0 = Debug|Any CPU
+		{F62529A6-7934-42FC-8443-1D35E9BEAD19}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{F62529A6-7934-42FC-8443-1D35E9BEAD19}.Debug|x86.Build.0 = Debug|Any CPU
+		{F62529A6-7934-42FC-8443-1D35E9BEAD19}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F62529A6-7934-42FC-8443-1D35E9BEAD19}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F62529A6-7934-42FC-8443-1D35E9BEAD19}.Release|x64.ActiveCfg = Release|Any CPU
+		{F62529A6-7934-42FC-8443-1D35E9BEAD19}.Release|x64.Build.0 = Release|Any CPU
+		{F62529A6-7934-42FC-8443-1D35E9BEAD19}.Release|x86.ActiveCfg = Release|Any CPU
+		{F62529A6-7934-42FC-8443-1D35E9BEAD19}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -388,5 +402,6 @@ Global
 		{2B4E53C3-40AE-4531-8D35-791AA3D92840} = {2F3EF1A3-B2B0-B28C-122D-FFB85167A4CE}
 		{2ECC1304-ADC9-4736-9015-411F9C66237E} = {2F3EF1A3-B2B0-B28C-122D-FFB85167A4CE}
 		{66510CAD-D5C9-4D1A-BBFE-5435D2F814B1} = {2F3EF1A3-B2B0-B28C-122D-FFB85167A4CE}
+		{F62529A6-7934-42FC-8443-1D35E9BEAD19} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 EndGlobal
