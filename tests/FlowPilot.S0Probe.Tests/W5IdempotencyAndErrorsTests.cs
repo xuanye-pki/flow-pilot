@@ -207,14 +207,15 @@ public sealed class W5IdempotencyAndErrorsTests : IDisposable
         using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         await scan1Barrier.WaitUntilReachedAsync(waitCts.Token);
 
-        // Replace barrier for Scan 2 before releasing Scan 1 so Scan 2 pauses with exactly 5 buffered points [0..4].
-        var scan2Barrier = instrument.Faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
+        // Arm a ceiling barrier for Scan 2 before releasing Scan 1 so Scan 2 can buffer at most 5 points [0..4]
+        // and cannot finish all 21 points before W5 probes skip-ahead mid-scan.
+        // Do not await scan2Barrier.WaitUntilReachedAsync because W5 may legitimately read 1..4 points
+        // and cancel Scan 2 before the filler reaches index 5 under parallel test load.
+        _ = instrument.Faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
         scan1Barrier.Release();
 
-        await scan2Barrier.WaitUntilReachedAsync(waitCts.Token);
-
-        // W5 reads [0..4] (5 pts), probes ScanPassiveRead(15) mid-scan (returns MoreData, 0 pts),
-        // then cancels Scan 2 cleanly (cancelling the barrier wait without deadlock).
+        // W5 reads 1..5 initial points, probes ScanPassiveRead(buffered + 10) mid-scan (MoreData, 0 pts),
+        // then cancels Scan 2 cleanly (cancelling any barrier wait without deadlock).
         var result = await runTask;
 
         Assert.Equal(ProbeOverallOutcome.Passed, result.OverallOutcome);
@@ -226,7 +227,8 @@ public sealed class W5IdempotencyAndErrorsTests : IDisposable
         Assert.Equal(21, m.ExpectedPointCount);
         Assert.Equal(21, m.ObservedPointCount);
         Assert.True(m.IsContiguousFromZero);
-        Assert.Equal(15u, m.SkipAheadRequestedIndex);
+        Assert.NotNull(m.SkipAheadRequestedIndex);
+        Assert.InRange(m.SkipAheadRequestedIndex.Value, 11u, 15u);
         Assert.Equal(PhoenixResponseType.MoreData, m.SkipAheadResponse);
         Assert.Equal(0, m.SkipAheadReturnedPointCount);
         Assert.Equal(PhoenixSystemState.Idle, m.PostScanState);
