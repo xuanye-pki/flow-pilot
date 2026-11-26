@@ -27,7 +27,7 @@ status: accepted
    - **S1 约束**：`DeviceHost` 在登出成功后必须主动释放当前 TCP 连接，下一次业务操作须建立新连接再登录。
 
 3. **`CancelStop` 立即终止任务并清空未读尾部缓冲**
-   - `CancelStop(0x02/0x12)` 返回 `Ack → MoreData → Success` 后即清空当前 Passive Scan 任务，后续 `ScanPassiveRead` 返回 `CommandNotExecuted`（`0x08`），`GetSysState` 回到 `Idle`。
+   - `CancelStop(0x06/0x02)` 返回 `Ack → MoreData → Success` 后即清空当前 Passive Scan 任务，后续 `ScanPassiveRead` 返回 `CommandNotExecuted`（`0x08`），`GetSysState` 回到 `Idle`。
    - **S1 约束**：`DeviceHost` 收到 `CancelStop` `Success` 后将 `CommandNotExecuted` 视为合法的停止闭合，仅保全中止前已确认读出并可靠暂存的部分光谱。
 
 4. **TCP 断连属于 Branch A（不可跨断连续读）且 `Idle` 下 `ScanPassiveRead` 返回空 `MoreData`**

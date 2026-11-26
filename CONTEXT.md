@@ -34,12 +34,16 @@ _Avoid_: Passive Scan
 
 ## 受控执行与原谱交接
 
+**DeviceHostId（受管宿主身份）**:
+由管理员登记并授权的受管设备执行宿主的稳定身份，不随进程重启或通信重连改变；与单次进程的 `HostSession` 及仪器的真实硬件身份分别管理。
+_Avoid_: HostSessionId、HardwareIdentity、网络地址
+
 **HostSession（宿主机执行会话）**:
 `DeviceHost` 单次进程生命周期内建立的可信执行会话身份（伴随单调递增的宿主机代次）；重启后必须生成新会话，旧会话不得再受理新的普通采集或控制命令。
 _Avoid_: Connection（单条仪器网络连接属于 `ConnectionSession`，不等于宿主机进程会话）
 
 **Command Journal（调用前命令日志）**:
-`DeviceHost` 在向仪器发出物理写/采集指令之前必须耐久落盘的原操作意图、语义摘要与可能调用窗口记录；日志写入失败则禁止调用仪器，崩溃重启后作为去重、冲突识别与 `Unknown` 核对依据。
+`DeviceHost` 针对物理指令保存的原操作意图、语义摘要与可能调用窗口记录，是去重、冲突识别与 `Unknown` 核对的证据；普通写/采集指令依赖调用前已耐久保存的记录。
 _Avoid_: Audit Log（审计日志）、Application Log（运行日志）
 
 **Spool（原谱暂存区）**:

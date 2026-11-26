@@ -57,7 +57,7 @@ InstrumentOperation [AR]，拥有稳定 OperationId、业务键 Owner + ActionSl
 
 DeviceActionContract 稳定动作类型/版本、参数、结果、Effect、ConflictProfile、Readiness、CompletionEvidence、StopCapability、ReplayPolicy、RecoveryCapability；DeviceActionRegistry 可信精确版本，历史实现不可静默替换。只读观察也必须满足 SDK 并发约束；同目标配置动作不当然幂等。未知 SDK 错误不转换成 NotExecuted。
 
-执行协议：
+普通采集/写操作的执行协议（本机安全 Stop 的窄范围例外见下文及 ADR-0002）：
 
 ```text
 EstablishIntent（稳定身份、冻结动作）
@@ -73,7 +73,7 @@ EstablishIntent（稳定身份、冻结动作）
 
 Admission 不代表真实送达；Armed 后、回执可靠保存前发生故障，可能命令未发或已执行，不可仅依数据库判定。相同派发消息不能重复调用 SDK；旧许可不能跨 epoch 普通执行；已经进入副作用窗口保留原责任至核对。Admit vs Pause、Arm vs Takeover、Admit vs Release 以及迟到 Stop 必须可靠协调。每个阶段短事务，设备 SDK 在事务外执行，Outbox 仅可靠投递/唤醒。
 
-首发在 Admission 与 Arm 处共同锁定父/Task 控制和相关资源记录，Arm 再核验当前许可。Host 调用前日志失败则禁止 SDK 调用；不能只记录 Server Armed 或等待原谱生成后才登记命令。同一命令同参数重查原结果，不同参数报冲突；Host 崩溃或查无记录不能单独证明原命令未执行。SQLite 不是强制介质，调用前耐久性、重启去重及实际文件写入顺序必须经 S0 验证。
+首发在 Admission 与 Arm 处共同锁定父/Task 控制和相关资源记录，Arm 再核验当前许可。Host 普通采集/写命令的调用前日志失败则禁止 SDK 调用；不能只记录 Server Armed 或等待原谱生成后才登记命令。同一命令同参数重查原结果，不同参数报冲突；Host 崩溃或查无记录不能单独证明原命令未执行。安全 Stop 先尽力记录，日志完全失败时仅允许经现有 Host 通道停止已知当前原操作，保留证据不完整事实，不扩展普通动作、伪造可靠结算或解除 Unknown。介质及例外细则见 [ADR-0002](../adr/0002-server-devicehost-ipc-journal-and-handoff.md)，调用前耐久性、重启去重及实际文件写入顺序必须经 S0 验证。
 
 Lifecycle Prepared / Admitted / Active / Settled；Unknown 属于知识不足及 RecoveryRequired，不是成功/失败终态。DeliveryKnowledge（Unknown/NotDelivered/Delivered）+ AcceptanceKnowledge（Unknown/NotAccepted/Accepted）+ OutcomeKnowledge（Unknown/NotExecuted/InProgress/Completed/Failed/Interrupted）+ SafetyKnowledge（Unknown/Unsafe/SafeForScope）各自有证据范围。当前安全不证明原结果。真实证据冲突保留两者、不 last-write-wins。
 
@@ -88,6 +88,16 @@ R0～R4（非递进等级，按设备/动作）：R0 无可靠自动核对；R1 
 OperationSettlement: Completed/Failed/Interrupted/NotExecuted（不是用户取消语义），实际结果、证据、保护及必要安全责任处置成立后提交。原操作结算、Runtime 原责任注销、需要保留的数据回取或安全停止责任须原子交接/等价机制。整个仪器业务占用另行释放，不随单次操作结算自动销毁。设备准备动作复用同一协议，PreparationBasis 有明确配置/附件/适用证据；基线若形成真实科学数据由 Measurement 确认 Acquisition，Data 保存 Artifact；不为内部调零虚构光谱。
 
 ## 服务端与 Host 之间的协议草案
+
+**Server 是 gRPC 服务端，DeviceHost 是 gRPC 客户端，主动连接 Server。** Host 建立控制与原谱交接两个双向流：Server 通过控制流下发命令、停止及原操作查询，Host 返回关联观察和回执；Server 经原谱流请求指定范围的块，Host 返回数据，Server 完成耐久接收后发送精确范围 ACK。原六个短 RPC 的业务语义保留为流内消息，事件通知只作唤醒，不再单设 `WatchEvents`。Server 配置 UDS/TCP 监听，Host 配置相应连接目标，重启后生效，共用 `.proto` 契约与服务实现。具体选择与边界见 [ADR-0002](../adr/0002-server-devicehost-ipc-journal-and-handoff.md)；重连不恢复旧许可或自动续扫，断流与 gRPC 超时/取消不能作为物理停止证明。
+
+首发仅接入一个管理员预登记的受管 Host；`DeviceHostId`、进程会话和真实仪器身份分别核验。TCP 使用 mTLS 并将证书身份映射到 Host 登记，UDS 使用受控服务账号及 socket ACL；维护换证后关闭旧连接并重新鉴别。控制与原谱流使用独立 Channel、连接池和底层连接，显式绑定同一 Host、HostSession 与接入代次；重复有效控制连接不得自动替换旧连接。各流收发及内存队列有界。
+
+Server–Host 失联而仪器连接及耐久存储正常时，Host 继续读回并保存当前有限波长扫描，禁止下一次扫描和自动换样；启动前核验点数及存储余量，在途空间不足/写入失败时尝试受控停止并保全可靠部分谱，不允许无界离线采集。仅原谱连接失效也关闭新扫描；本次积压全部获 Durable ACK、原责任与安全对账完成，并经操作员确认后才可免重启开放新受理，本机排他资格失效则仍须重启。
+
+最小本机查询/停止 CLI 不增加产品登录、角色鉴权或专用运维账号/组白名单，沿用本机 IPC 端点访问边界，请求已经运行的 Host；沿用同一 SDK 连接及停止仲裁，绑定当前原操作，不自行控制仪器或打开 Host SQLite，不授予新采集、解除 Unknown 或业务结算能力。本机 Stop 不依赖 Server 在线授权普通采集，Host 关联原目标与来源并进入测量恢复门禁；可取得的 OS 来源信息作为技术证据，不冒充产品用户审计或签名，Server 恢复后按原责任核对。
+
+Host 正常服务退出先关闭新受理，对当前原操作有界受控停止并保全可靠部分谱及未 ACK 副本，再关闭仪器连接；自然完成仍保留 Completed。退出等待超时或被强制结束不能作为安全完成证据，重启须恢复原责任，不自动续扫；维护升级先进入既定维护窗口。日志完全失败仅适用已批准的安全 Stop 例外，具体超时及目标平台服务行为须验证。
 
 | 子协议 | 必备身份 | 语义 |
 | --- | --- | --- |

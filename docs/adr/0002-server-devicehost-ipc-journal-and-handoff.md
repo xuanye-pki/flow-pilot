@@ -4,33 +4,87 @@ status: accepted
 
 # Server 与 DeviceHost 最小 IPC、调用前日志与原谱交接契约
 
-为在 S1 真实采集切片中落地 `docs/architecture/00-first-release-baseline.md` 的 Server–Host 最小交接协议，我们在单工作站（Linux / Windows 10+）约束下选定零外部消息中间件的本机 UDS HTTP/2 短 RPC、独立受管 `DeviceHost` 进程、Host 独占单库 SQLite 命令日志与原谱暂存，以及分批块级 Durable ACK 加收口原子发布 Artifact 的交接模型。
+为在 S1 真实采集切片中落地 `docs/architecture/00-first-release-baseline.md` 的 Server–Host 最小交接协议，我们选定 DeviceHost 主动连接 Server 的 gRPC/Protobuf 双向流、独立受管 `DeviceHost` 进程、Host 独占单库 SQLite 命令日志与原谱暂存，以及分批块级 Durable ACK 加收口原子发布 Artifact 的交接模型。首发仍以单工作站（Linux / Windows 10+）为部署范围，不引入外部消息中间件。
+
+2026-11-26 修订：以 gRPC/Protobuf 替代原 HTTP/2 JSON 方案，并采用 DeviceHost 主动连接 Server 的拓扑，便于未来设备端配置中央 Server 地址后接入；取代原 Server 主动调用 Host 六个短 RPC 的设计。通过配置切换 UDS/TCP，保持业务语义一致。本文记录已选择的设计；当前脚手架尚未实现这些流协议或配置切换能力。
+
+评审已收敛首发拓扑、身份与连接绑定、有限离线收尾、数据交接恢复、维护升级、本机查询/停止及退出策略。安全 Stop 允许严格限定的日志故障例外；本机 CLI 不增加产品登录、角色鉴权或专用运维账号/组白名单，保留仅本机与既定 OS 端点访问边界。这些是已选择的设计，不代表已经实现或通过验收。
 
 ## 核心决策
 
-1. **本机 UDS + .NET 原生 HTTP/2 JSON 短 RPC（Server 主动调用 Host）**
-   - `FlowPilot.DeviceHost` 作为独立受管进程监听受 OS 权限隔离的本机 Unix Domain Socket（Linux 依赖 socket 文件权限 `0600`/`0660`；Windows 依赖专属父目录 NTFS ACL），并在取得机器范围单实例排他锁后方可清理同路径崩溃残留 socket 文件。
-   - `FlowPilot.Server` 作为唯一客户端通过 `SocketsHttpHandler` + `UnixDomainSocketEndPoint` 发起 6 个最小短 RPC（`GetSession`、`DispatchArmedCommand`、`QueryOriginalOperation`、`DispatchStop`、`FetchSpoolChunks`、`AckSpoolRange`）加可选只读事件唤醒流（`WatchEvents`，仅作非权威唤醒，丢失由定期重查兜底）。
-   - 不引入消息队列、通用事件总线或 gRPC/Protobuf 代码生成工具链。
+1. **gRPC/Protobuf 双向流 + 配置选择 UDS/TCP（DeviceHost 主动连接 Server）**
+   - **角色固定**：`FlowPilot.Server` 是 gRPC 服务端，负责监听并实现流服务；`FlowPilot.DeviceHost` 是 gRPC 客户端，主动连接并建立双向流，不开放供 Server 回调的监听端点。Server 始终拥有业务验证、受理和调度权，经已建立的流向 Host 下发命令；Host 返回受理结果、回执和数据。
+   - 使用 `.proto` 定义**控制双向流**和独立的**原谱交接双向流**，均由 Host 发起并绑定同一已鉴别 Host 会话；各自使用独立 gRPC Channel、HTTP handler/连接池及底层连接，不能仅创建两个共用 handler 的 Channel 来声称隔离。原 `GetSession`、`DispatchArmedCommand`、`QueryOriginalOperation`、`DispatchStop`、`FetchSpoolChunks`、`AckSpoolRange` 保留为逻辑交互，不再是 Server 对 Host 发起的独立 gRPC 方法。可选事件通知合入控制流，仅作非权威唤醒，丢失由定期重查兜底，不再单设 `WatchEvents` 订阅。
+   - 每次请求/响应通过关联标识匹配，消息区分类型、适用会话和业务结果；关联标识不替代稳定的 `OperationId` / `DeviceCommandId`。普通命令快速返回受理/原操作观察，物理扫描不阻塞流继续收发。控制流承担会话、下发、停止、原操作查询及回执；原谱流承担有界分批拉取请求、数据块和精确范围 Durable ACK，Server 仍决定请求的数据范围。
+   - **登记与数量**：首发一个 Server 仅启用一个受管 Host，协议显式区分稳定的 `DeviceHostId`、`HostSessionId` 与真实设备身份。管理员预先登记并授权 Host，未知或未授权 Host 拒绝接入，不做首次连接自动登记。TCP 将已验证的客户端证书身份映射到预登记的 `DeviceHostId`，UDS 以受控服务账号和 socket ACL 为本机信任边界；不接受仅凭客户端自报 ID 授权。证书或连接变更不创建新受管身份，不将证书指纹当永久 Host 身份。多 Host 接入与资源仲裁后续另行启用。
+   - **接入与重连**：Host 先报告进程/仪器会话、真实设备身份与能力，Server 完成身份授权、有效流绑定和原责任核对后才允许新普通命令；同一 Host 会话的重复流不得产生两个普通命令入口，旧流失效后拒绝其新普通控制，可信历史证据仍按原身份保全。Host 可退避重建连接，但不得自动重放物理命令或恢复测量；单纯 gRPC 重连不递增 `HostGeneration` 或仪器 `ConnectionGeneration`。通信门禁可在对账完成并经操作员确认后免重启解除，但重连本身不恢复旧许可，不解除排他资格失效的闭锁或 Unknown 门禁，见 [ADR-0003](0003-single-instance-exclusivity-and-runtime-platform.md)。
+   - **双连接绑定**：由控制连接握手确认一次接入会话及代次，原谱连接必须匹配同一已鉴别 `DeviceHostId`、`HostSessionId` 和接入代次；同 IP 或同证书本身不足以完成绑定。同一 Host 的重复控制连接不得自动踢掉仍有效的连接；重连先使旧流失去普通命令资格，再绑定新流并核对原责任，Host 必须拒绝失效接入代次的新普通命令。接入代次与进程/仪器代次分别管理，数据流的重建不得产生新的物理操作。
+   - **配置切换**：同一构建产物同时支持 UDS 与 TCP；Server 从配置文件选择监听方式及端点，Host 从配置文件选择对应连接方式及目标。修改配置并重启后生效，不要求修改业务代码、`.proto`、服务实现或重新编译；不要求运行中热切换。具体流方法名、配置键、消息字段及依赖版本随 S1 实现确定，包版本集中管理。
+   - **UDS（首发默认）**：Server 监听受 OS 权限隔离的本机 Unix Domain Socket（Linux 依赖 socket 文件权限 `0600`/`0660`；Windows 依赖专属父目录 NTFS ACL），取得 Server 机器范围单实例锁后方可清理同路径崩溃残留 socket 文件；Host 使用 UDS 连接创建 gRPC Channel，禁止清理 Server 的 socket 文件。
+   - **TCP**：Server 监听配置的地址/端口并使用 HTTP/2，Host 创建指向该端点的 gRPC Channel；所有 TCP 连接均使用 mTLS（包括本机 TCP 验证），Host 校验 Server 证书及目标身份，Server 校验客户端证书并核对 Host 登记授权，不以“证书有效”代替应用授权。跨机器启用前部署证书信任并验证 Host 到 Server 的网络可达；凭据通过环境变量提供，不写入配置文件。配置切换不自动提供防火墙、证书部署或网络穿透，也不改变 Host 主动连接 Server 的方向。
+   - 启动时校验传输选择及必需的路径、地址和安全配置；无效配置拒绝启动，连接失败不得静默降级到另一种传输。两种传输使用相同契约、错误语义与原操作标识；流断开、RPC 超时/取消不证明仪器已停止，不自动重放物理动作。内存队列有界，未交接责任由持久化记录保全，不以流发送成功判定命令执行或数据持久化成功。
+   - 不引入消息队列或通用事件总线；gRPC 不替代命令日志、会话隔离、原操作核对或持久化 ACK。
+   - **版本与升级**：首发采用维护窗口内 Server/Host 配套升级，不要求滚动升级或旧版本持续运行。证书更新同样在维护窗口进行，保留稳定 Host 身份，关闭旧连接并以新凭据重新建立两条连接、鉴别和对账；更新证书文件不等于已有长流已经重新鉴别，不建设自动发证平台。首发仅定义维护窗口内的登记/凭据变更，不宣称支持扫描中即时撤销登记。接入核验协议版本、动作版本和必要能力；不兼容时禁止新普通命令，不将“Protobuf 可解析”视为语义兼容。历史证据仍按其冻结契约解析，不静默套用最新版本；字段编号不得复用，移除字段须保留编号/名称。
 
 2. **Host 独占单库 SQLite（`WAL` + `synchronous = FULL`）承载调用前日志与原谱暂存**
    - `DeviceHost` 严禁直写 Server 的 PostgreSQL；单库 SQLite 统一原子保存 `HostGeneration` / `ConnectionGeneration`、调用前 `Command Journal`、回执与分块 `Spool`（含波长扫描及后续时间驱动扫描的按块 `BLOB`）。
    - 防膨胀治理：建库启用 `PRAGMA auto_vacuum = INCREMENTAL` 并周期执行 `incremental_vacuum(N)`；空闲或达阈值执行 `PRAGMA wal_checkpoint(TRUNCATE)`；每收到 Server 精确范围 `Durable ACK` 即在事务内删除对应 `Spool` 块；已结算且无未决责任的历史日志按保留期滚动清理，**未结算、`Unknown` 或未 ACK 的记录永久禁止清理**。
 
 3. **会话代次 Fencing、调用前日志状态机与语义冲突判定**
-   - Host 重启递增持久化 `HostGeneration`（新 `HostSessionId`），仪器重连递增 `ConnectionGeneration`（新 `ConnectionSessionId`）。普通采集/写命令必须匹配当前 `(HostSessionId, ConnectionSessionId, AuthorityEpoch)` 否则拒绝；`QueryOriginalOperation`、`FetchSpoolChunks`、`AckSpoolRange` 与 `DispatchStop` 跨代次放行，确保历史证据与安全停止永不丢失。
+   - Host 重启递增持久化 `HostGeneration`（新 `HostSessionId`），仪器重连递增 `ConnectionGeneration`（新 `ConnectionSessionId`）。普通采集/写命令必须匹配当前 `(HostSessionId, ConnectionSessionId, AuthorityEpoch)` 及有效接入代次，否则拒绝。`QueryOriginalOperation`、`FetchSpoolChunks`、`AckSpoolRange` 与 `DispatchStop` 可处理历史代次的原责任，但仍须验证来源授权、原操作及适用范围；历史收尾资格不授予新普通控制权，迟到 Stop 不得命中新操作。
    - 以 `DeviceCommandId` 为幂等键，配合由 `ActionType + ActionVersion + 规范化冻结参数` 计算的 `SemanticDigest`：同键同摘要幂等返回原记录与观察（不重调仪器）；同键异摘要拒绝执行并持久化 `SemanticConflict`。
-   - 写 socket 前必须完成 `PreInvokeJournaled` 耐久落盘（落盘失败直接返回 `JournalWriteFailed` 且严禁写 socket，可证 `NotExecuted`）；进入写 socket 后若在收到指令层 `Data` 响应前超时、断连或崩溃，必须保持 `Unknown`，不得借 `GetSysState == Idle` 改判 `NotExecuted`。
+   - 普通采集/写命令在写仪器 socket 前必须完成 `PreInvokeJournaled` 耐久落盘，落盘失败返回 `JournalWriteFailed` 且禁止该次普通调用；尚未进入调用窗口的调用可证 `NotExecuted`，不能据此抹除原操作已有的未知历史。进入写 socket 后若在收到指令层 `Data` 响应前超时、断连或崩溃，必须保持 `Unknown`，不得借 `GetSysState == Idle` 改判 `NotExecuted`。
+   - **安全 Stop 的日志故障例外**：停止前仍先尽力耐久记录；完全写入失败时，只允许经现有 Host 执行通道对已知当前原操作实施有界受控 Stop，不扩展到采集、换样、配置或其他新物理动作，不建立第二条 SDK 连接。尽力保留可取得的来源、目标、失败及设备观察，明确标记证据不完整；后补记录不得伪称调用前已落盘。新普通受理保持关闭，恢复后按真实证据核对，不因尝试 Stop 就宣称安全完成、原采集结果已确定、可靠结算或 Unknown 已解除。
 
 4. **停止通道隔离与分批块级 Durable ACK**
-   - Server 侧安全停止与核对使用独立并发通道，不排在计算/报告队列（并发上限 1）之后；Host 侧在 `Passive Scan` 轮询帧间隙设置高优先级抢占点，优先发送 `CancelStop(0x06/0x02)` 并执行有界排空与 `GetSysState == Idle` 核验，超时无应答则主动断开 TCP 连接以隔离在途迟到帧。
-   - Server 拉取块并核验连续性、单调性与 `ChunkDigest`（同索引异值隔离冲突、拒发 ACK）→ 写入受管暂存区并 `Flush(flushToDisk: true)` → PostgreSQL（`synchronous_commit = on`）提交批次接收记录 → 仅在事务提交成功后发送精确范围 `AckSpoolRange`。
+   - Server 侧安全停止与核对不排在计算/报告队列（并发上限 1）之后；控制流与原谱流使用独立底层连接、收发处理及有界队列，停止优先，禁止数据发送阻塞控制处理。独立连接仍共享主机与网络资源，不能保证断网时远程停止可达，实际负载下的停止响应须验收。Host 侧在 `Passive Scan` 轮询帧间隙设置高优先级抢占点，优先发送 `CancelStop(0x06/0x02)` 并执行有界排空与 `GetSysState == Idle` 核验，超时无应答则主动断开仪器 TCP 连接以隔离在途迟到帧。
+   - Server 经原谱流请求块并核验连续性、单调性与 `ChunkDigest`（同索引异值隔离冲突、拒发 ACK）→ 写入受管暂存区并 `Flush(flushToDisk: true)` → PostgreSQL（`synchronous_commit = on`）提交批次接收记录 → 仅在事务提交成功后经该流发送精确范围 `AckSpoolRange`。流中断或 ACK 丢失后按原操作与块范围核对、重传，不清除 Host 未确认副本。
    - 采集收口后按 `CommitOperationId` 生成不可变正式原谱文件 → `Flush(flushToDisk: true)` → 原子 `File.Move(..., overwrite: false)` + 父目录刷盘 → PostgreSQL 提交 `Artifact` 与 `CommitOperationId` 映射。提交未知时保留候选文件按原键对账，禁止按“数据库暂未查到引用”或文件年龄清理唯一副本。
+
+5. **通信失联时的单次扫描收尾**
+   - 首发离线收尾只启用有明确结束条件的有限波长扫描。Server–Host gRPC 失联但 Host–仪器连接与本地耐久存储仍正常时，不因通信失联主动断开仪器连接或立即停止；Host 持续读取并耐久保存当前已经授权的单次扫描，禁止下一次扫描、自动换样及工作流推进。时间驱动离线采集另行冻结时长/点数等上限并验证，不因块协议可复用就视为已启用。
+   - 新扫描启动前按冻结采集参数核验点数上界、Spool 容量和安全余量，容量估算包含日志/SQLite/WAL 开销，不能只看裸点数据大小；运行中持续监测。空间不足或新块落盘失败时尝试本地受控停止，保全已可靠写入的部分谱及原责任，不以丢弃未 ACK 块、无界内存或自动重扫换取继续运行。资源检查不是完整收尾保证；具体容量/时间阈值经实现和实测确定。Stop 自身日志失败时仅适用上述安全停止例外，不放行普通调用。
+   - 仪器连接实际断开时，按 [ADR-0004](0004-s0-real-hardware-verification-lambda35-peak.md) 的已验证边界保留可靠部分谱，禁止假设还能回取未读尾部或重扫补齐。
+   - 仅原谱连接失效而控制连接仍正常，也关闭新扫描，保留停止、查询与当前单次扫描收尾。可自动重建数据连接、补交原块并核对，但须本次积压原谱全部获得精确范围 Durable ACK、原责任与安全对账完成，再经操作员确认才能恢复新受理。Server 不因 Host 报告完成就提前判定数据完整或发送 ACK；人工确认不代替数据证据或解除 Unknown。
+
+6. **Protobuf 不改变科学数据与幂等语义**
+   - 需要区分缺失与零值的字段采用显式 presence；未知结果/枚举不得默认映射为成功或可执行。保留已确认的单位、数值精度、真实坐标、部分覆盖和原始块格式，不将既有精确数值无依据转为较低精度类型。
+   - `SemanticDigest` 依据版本化的参数规范化规则计算，不能直接对 Protobuf 外层序列化字节求哈希充当长期语义摘要；`ChunkDigest` 的对象是权威原始块内容，不是可变的消息封装。Protobuf 确定性序列化不等于跨版本规范化格式。
+   - 每条流由单一写入循环发送，多消息生产者通过有界队列协调；每条关联请求有独立的等待超时，不能用整个长期流的 gRPC deadline 代替。等待超时只结束等待，不注销原责任；迟到响应仍按原操作核对。单消息大小、块批次和在途数量须显式设限，不启用无界消息或缓存。
+   - 技术依据：[字段存在性](https://protobuf.dev/programming-guides/field_presence/)、[序列化非规范化](https://protobuf.dev/programming-guides/serialization-not-canonical/)、[gRPC 性能与流并发](https://learn.microsoft.com/en-us/aspnet/core/grpc/performance?view=aspnetcore-10.0)。
+
+7. **最小本机查询/停止 CLI**
+   - 增加仅本机查询/停止入口，不增加产品登录、角色鉴权或专用 OS 运维账号/组白名单；沿用既定 OS 端点访问边界，不增加远程控制端口。CLI 将请求交给已经运行的受管 Host，禁止 CLI 自行连接仪器、启动第二个 SDK 控制者或直接读写 Host SQLite。具体本机 IPC 原语随 S1 验证选定，不增加 Host 图形界面；它不改变 Host 主动连接业务 Server 的拓扑。
+   - 查询当前会话和原操作，停止请求绑定稳定 `StopOperationId`、`TargetOperationId` 与适用会话，仍经过 Host 同一停止仲裁、幂等和迟到隔离处理，不提供普通采集、自动换样、解锁 Unknown、业务结算或签名能力。Host 不运行或目标无法确定时明确返回不可达/不可核对，不由 CLI 绕过执行边界。
+   - 本机 Stop 是针对原操作的安全入口，不依赖业务 Server 在线授权或先为此建立新的普通采集 Armed；Host 自行关联停止身份、来源和原目标，沿用同一 SDK 仲裁与已确认的日志故障例外。本机停止触发测量恢复门禁，防止业务流紧接着开始下一扫描；Server 接收事实后按原责任核对，继续测量仍须通过已有对账和人工确认门禁，CLI 不直接修改 Server 业务状态。
+   - 尽力记录本机入口来源、可取得的 OS 操作者信息、原目标和真实结果，未能取得的信息保持未知，不将调用方自报身份当成已验证身份；这些是技术及物理执行证据，不冒充产品用户登录、Audit Trail 或电子签名。记录失败按安全 Stop 例外处理，不能悄然报告已可靠记录。
+
+8. **Host 正常退出与维护切换**
+   - 服务 Stop、SIGTERM 等正常退出请求到达后关闭新受理，对当前原操作执行有界受控停止，保全已可靠暂存的部分谱、命令/回执和未交接责任，再关闭仪器连接；不将“通信失联继续当前扫描”套用为无限延迟进程退出。自然完成与停止竞争仍按真实结果结算，已完成的扫描不伪装成中止。
+   - 维护升级先进入既定维护窗口，完成或安全停止并核对物理操作；退出不以全部 Spool 已获 ACK 为前提，未交接副本必须留在本地，重启后按原操作补交和对账。Stop 日志失败仅适用已批准例外。
+   - 退出等待超时、仪器响应缺失或外部强制结束时，保留能够保全的原责任与证据，按实际证据表达不完整/未知，不用进程退出、连接关闭或超时证明物理安全完成，也不自动续扫。具体退出等待上限、受管服务配置及故障行为须在目标平台验证。
+
+## 评审设计树与实现边界
+
+已收敛的设计树：
+
+- 离线当前扫描收尾 → 有限波长扫描、启动前容量门禁、在途空间不足/写失败时尝试停止、最小本机查询/停止 CLI（已决）。
+- 通信恢复可免重启 → 原谱连接单独失效也关闭新扫描、本次积压获 Durable ACK、原责任及安全对账、操作员确认（已决）。
+- 管理员预登记、首发一个 Host → TCP mTLS、UDS 本机权限边界、维护窗口换证且重新建连鉴别（已决）。
+- 控制与原谱独立底层连接 → 显式绑定接入会话、拒绝重复有效控制入口、旧流失去普通命令资格后再接入并核对（已决）。
+- 维护窗口配套升级 → 核验协议/动作版本与必要能力，不建设滚动升级框架（已决）。
+- 安全停止 → 日志优先、完全失败时仅针对已知当前操作的 Stop 例外、证据缺口如实记录、不放行新动作或解除 Unknown（已决）。
+- 本机人工入口 → 无额外登录/角色/专用账号组鉴权、保留本机端点边界、仅通过唯一 Host 查询/停止、技术来源记录不冒充产品用户审计（已决）。
+- Host 正常退出 → 关闭新受理、有界停止及部分谱保全、未 ACK 副本保留、异常/强制结束按真实证据恢复（已决）。
+
+消息字段、大小、容量/时间阈值、活性间隔和本机 IPC 原语由 S1 按上述策略实现并验证；不将这些参数视为已经通过实测的保证。
 
 ## Considered Options
 
-- **本机 UDS + gRPC（Protobuf）**：多路复用清晰，但需额外引入 4 个 gRPC/Protobuf 包与 `.proto` 构建步骤，对仅 6 个本地控制面 RPC 属于过度封装。
-- **Loopback TCP（`127.0.0.1`）**：实现直接，但存在本机端口冲突风险，且无法利用文件系统/NTFS ACL 做 OS 级端点隔离。
+- **HTTP/2 JSON 短 RPC**：依赖较少且同样能够使用 TCP，但需自行维护调用契约与客户端约定；本次修订接受 Protobuf 和代码生成成本，采用统一 gRPC 契约。
+- **DeviceHost 监听、Server 调用短 RPC**：调用形式直接，但未来分机部署需要 Server 能访问各 Host 入站端口；改为 Host 主动接入。双向流仍须定义消息关联、重连与背压，gRPC 不自动提供业务交接保证。
+- **WebSocket**：也能支持 Host 主动接入，但需定义消息契约与关联约定；当前选择 Protobuf 强类型消息与 gRPC 双向流，接受相应代码生成和流协议设计成本。
+- **仅支持 Loopback TCP（`127.0.0.1`）**：可降低端点实现数量，但存在本机端口冲突风险，且无法利用 socket 文件权限隔离。保留 UDS 为本机默认，同时提供配置选择 TCP 的能力。
 - **自研追加日志 + 独立块文件 / SQLite 索引 + 外部块文件**：对几十 KB 至数十 MB 的暂存窗口引入双介质崩溃一致性或自研恢复复杂度，收益不及单库 SQLite 原子事务。
 - **整谱一次性交接**：虽可减少扫描中 ACK 次数，但无法满足基线部分块 ACK 语义，且不利于平滑演进到长耗时时间驱动扫描。
 - **DeviceHost 作为 Server 子进程**：Server 崩溃或重启易误杀在途物理扫描或导致孤儿进程，隔离性弱于独立受管进程。
@@ -39,3 +93,5 @@ status: accepted
 
 - **两段式 S1 门禁**：S1 切片编码与模拟器 + 本地 PostgreSQL/文件系统故障验证（`FT-13`～`FT-18`、迟到 Stop、磁盘满、提交未知）可立即启动；但 S1 真机启用必须以真机 W1–W5 实测登记、目标 OS/文件系统耐久探针、目标 PostgreSQL 提交探针与跨会话单实例锁实测全部通过为退出门禁。
 - **平台要求**：Windows 部署环境需为 Windows 10 (1803+) / Windows Server 2019+ 且 UDS 路径位于支持 NTFS ACL 与 reparse point 的本机受控目录。
+- **配置与流协议验收**：同一构建产物仅改配置并重启，分别完成 UDS 和本机 TCP 下 Host 主动接入、六类逻辑交互与可靠数据交接；验证无效配置拒绝启动、传输切换不改变锁身份与历史责任、重复/旧流隔离、关联响应乱序、断流与 ACK 丢失后的核对重传、数据拥塞下停止响应，以及重连不自动恢复普通测量或重放物理命令。跨机器部署、认证和网络故障须另行验收，不因本机 TCP 通过而视为已支持集中部署。
+- **评审决定的新增门禁**：未知/额外 Host、错误证书、证书与登记身份不匹配拒绝接入；旧证书连接在维护换证后不得继续作为已重新鉴别流；独立连接池及实际连接分离；两流绑定不匹配、重复控制连接与旧接入代次的新普通命令拒绝。有限扫描容量不足时不启动，在途资源故障保全部分谱并按已确认停止策略处理；仅原谱失联也不得开始下一扫描。本次积压获 Durable ACK、对账及人工确认前不恢复新受理，排他锁失效仍须重启。CLI 不可绕过唯一 Host 或提供普通控制；日志故障 Stop 不得扩展普通调用、伪造证据或解除 Unknown。正常退出与强制结束均验证部分谱、未 ACK 副本及原责任保全，不能只测进程能退出。
