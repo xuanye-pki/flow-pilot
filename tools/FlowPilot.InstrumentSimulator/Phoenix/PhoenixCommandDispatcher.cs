@@ -579,6 +579,12 @@ internal sealed class PhoenixCommandDispatcher
 
             var targetId = new PhoenixCommandId(argsMemory.Span[0], argsMemory.Span[1]);
             await _state.CancelActiveCommandAsync(session.ConnectionId, targetId, cancellationToken).ConfigureAwait(false);
+            if (_options.ClearPassiveBufferOnCancelWithCommandNotExecuted
+                && (targetId == PhoenixCommandIds.ScanPassive || targetId == PhoenixCommandIds.TimeScanPassive))
+            {
+                _passiveStore.Clear(GetPassiveSessionKey(session), clearedByCancel: true);
+            }
+
             byte[] echo = [argsMemory.Span[0], argsMemory.Span[1]];
             await SendTwoPhaseResponseAsync(session, requestFrame, echo, includeDataInMoreData: true, interference, cancellationToken).ConfigureAwait(false);
             return;
@@ -809,7 +815,11 @@ internal sealed class PhoenixCommandDispatcher
             _ => PhoenixResponseType.InvalidParameter,
         };
 
-        SendSingleResponse(session, requestFrame, responseType, default, interference);
+        var disconnectAfterSend = _options.DisconnectOnLogout
+            && loginType == PhoenixLoginType.Logout
+            && responseType == PhoenixResponseType.Success;
+
+        SendSingleResponse(session, requestFrame, responseType, default, interference, disconnectAfterSend: disconnectAfterSend);
     }
 
     private void HandleInitSample(
@@ -1323,6 +1333,25 @@ internal sealed class PhoenixCommandDispatcher
         var startIndex = BinaryPrimitives.ReadUInt32LittleEndian(args[..4]);
         var sessionKey = GetPassiveSessionKey(session);
         var snapshot = _passiveStore.Read(sessionKey, expectedKind, startIndex, PassiveScanSessionStore.MaxPointsPerRead);
+
+        if (snapshot.Outcome == PassiveReadOutcome.NoSession)
+        {
+            if (_options.ClearPassiveBufferOnCancelWithCommandNotExecuted && _passiveStore.WasClearedByCancel(sessionKey))
+            {
+                SendSingleResponse(session, requestFrame, PhoenixResponseType.CommandNotExecuted, default, interference);
+                return;
+            }
+
+            if (_options.ReturnEmptyMoreDataWhenIdlePassiveRead && !_state.IsInstrumentBusy)
+            {
+                var emptyPayload = expectedKind == PassiveScanKind.Wavelength
+                    ? PhoenixPayloadCodec.EncodePassiveScanReadResponse(startIndex, [])
+                    : PhoenixPayloadCodec.EncodeTimeScanPassiveReadResponse(startIndex, []);
+                SendSingleResponse(session, requestFrame, PhoenixResponseType.MoreData, emptyPayload, interference);
+                return;
+            }
+        }
+
         var responseType = snapshot.ToResponseType();
 
         byte[] payload;
@@ -1452,7 +1481,8 @@ internal sealed class PhoenixCommandDispatcher
         PhoenixResponseType responseType,
         ReadOnlySpan<byte> payload,
         FrameInterferenceRule? interference,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool disconnectAfterSend = false)
     {
         var responseFrame = PhoenixFrame.CreateResponse(
             source: requestFrame.Destination,
@@ -1466,7 +1496,8 @@ internal sealed class PhoenixCommandDispatcher
             responseFrame,
             corruptCrc: interference?.CorruptResponseCrc == true,
             delayBeforeSend: interference?.ResponseDelay,
-            cancellationToken: cancellationToken);
+            cancellationToken: cancellationToken,
+            disconnectAfterSend: disconnectAfterSend);
     }
 
     private async Task SendTwoPhaseResponseAsync(

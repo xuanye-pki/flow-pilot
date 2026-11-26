@@ -57,7 +57,7 @@ public static class Program
 
         Console.WriteLine(
             $"Phoenix virtual instrument listening on {workstation.Mainboard.Endpoint} " +
-            $"(accessory={workstation.AttachedAccessory}, clearPassiveBufferOnDisconnect={cliOptions.ClearPassiveBufferOnDisconnect})");
+            $"(profile={cliOptions.HardwareProfile}, accessory={workstation.AttachedAccessory}, clearPassiveBufferOnDisconnect={cliOptions.ClearPassiveBufferOnDisconnect})");
         if (workstation.AutoSampler is not null)
         {
             Console.WriteLine($"Legacy AutoSampler listening on {workstation.AutoSampler.Endpoint}");
@@ -93,16 +93,16 @@ public sealed class CliArguments
     public int AutoSamplerPort { get; private set; } = 7001;
     public bool IgnoreScanSpeed { get; private set; }
     public bool PreCalibrated { get; private set; }
+    public SimulatorHardwareProfile HardwareProfile { get; private set; } = SimulatorHardwareProfile.DeterministicDefault;
     public bool ClearPassiveBufferOnDisconnect { get; private set; } = true;
     public SignalJitterMode JitterMode { get; private set; } = SignalJitterMode.None;
     public int RandomSeed { get; private set; } = 42;
     public string? FixturesDirectory { get; private set; }
     public string? StateFilePath { get; private set; }
 
-    public SimulatedWorkstationOptions ToWorkstationOptions() => new()
+    public SimulatedWorkstationOptions ToWorkstationOptions()
     {
-        AttachedAccessory = AccessoryMode,
-        Mainboard = new PhoenixInstrumentOptions
+        var mainboard = new PhoenixInstrumentOptions
         {
             BindAddress = BindAddress,
             Port = Port,
@@ -110,16 +110,23 @@ public sealed class CliArguments
             JitterMode = JitterMode,
             RandomSeed = RandomSeed,
             InitialPowerOnCalibrated = PreCalibrated,
-            ClearPassiveBufferOnDisconnect = ClearPassiveBufferOnDisconnect,
-        },
-        AutoSampler = AccessoryMode == AttachedAccessoryMode.LegacyAutoSampler
-            ? new AutoSamplerOptions
-            {
-                BindAddress = BindAddress,
-                Port = AutoSamplerPort,
-            }
-            : null,
-    };
+        }.ApplyHardwareProfile(HardwareProfile);
+
+        mainboard.ClearPassiveBufferOnDisconnect = ClearPassiveBufferOnDisconnect;
+
+        return new SimulatedWorkstationOptions
+        {
+            AttachedAccessory = AccessoryMode,
+            Mainboard = mainboard,
+            AutoSampler = AccessoryMode == AttachedAccessoryMode.LegacyAutoSampler
+                ? new AutoSamplerOptions
+                {
+                    BindAddress = BindAddress,
+                    Port = AutoSamplerPort,
+                }
+                : null,
+        };
+    }
 
     public static CliArguments Parse(string[] args)
     {
@@ -160,6 +167,15 @@ public sealed class CliArguments
                     break;
                 case "--pre-calibrated":
                     result.PreCalibrated = true;
+                    break;
+                case "--profile" when next is not null:
+                    result.HardwareProfile = next.ToLowerInvariant() switch
+                    {
+                        "default" or "deterministic" => SimulatorHardwareProfile.DeterministicDefault,
+                        "lambda35-0.4.5.18" or "lambda35" or "real" => SimulatorHardwareProfile.Lambda35Peak_0_4_5_18,
+                        _ => throw new ArgumentException($"Unknown --profile value '{next}'. Expected: default, lambda35-0.4.5.18."),
+                    };
+                    i++;
                     break;
                 case "--keep-passive-buffer-on-disconnect":
                     result.ClearPassiveBufferOnDisconnect = false;
@@ -216,6 +232,7 @@ public sealed class CliArguments
               --autosampler-port <port>                   Legacy AutoSampler TCP port when --accessory autosampler (default: 7001)
               --ignore-scan-speed                         Disable physical scan speed pacing
               --pre-calibrated                            Start with power-on calibration marked complete
+              --profile <name>                            Hardware behavior profile: default | lambda35-0.4.5.18 (default: default)
               --clear-passive-buffer-on-disconnect [bool] Clear passive scan buffer on TCP disconnect (default: true)
               --keep-passive-buffer-on-disconnect         Retain passive scan buffer across TCP disconnect (Branch B simulation)
               --jitter <mode>                             Signal jitter: None | Relative | Absolute (default: None)

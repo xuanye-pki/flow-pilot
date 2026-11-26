@@ -35,6 +35,7 @@ public sealed class S0ProbeOptions
     public float StartWavelengthNm { get; init; } = 600f;
     public float EndWavelengthNm { get; init; } = 400f;
     public float IntervalNm { get; init; } = 1f;
+    public double? WavelengthResidualToleranceNm { get; init; }
     public PhoenixScanSpeed? ScanSpeed { get; init; }
     public TimeSpan CommandTimeout { get; init; } = TimeSpan.FromSeconds(5);
     public TimeSpan ScanTimeout { get; init; } = TimeSpan.FromSeconds(180);
@@ -81,6 +82,11 @@ public sealed class S0ProbeOptions
         }
 
         ValidateWavelengthRange(StartWavelengthNm, EndWavelengthNm, IntervalNm);
+
+        if (WavelengthResidualToleranceNm is { } tol && (!double.IsFinite(tol) || tol <= 0))
+        {
+            throw new ArgumentOutOfRangeException(nameof(WavelengthResidualToleranceNm), tol, "WavelengthResidualToleranceNm must be a positive finite number.");
+        }
 
         if (CommandTimeout <= TimeSpan.Zero)
         {

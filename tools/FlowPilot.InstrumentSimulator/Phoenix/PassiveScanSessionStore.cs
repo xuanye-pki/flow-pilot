@@ -66,6 +66,7 @@ internal sealed class PassiveScanSessionStore
 
     private readonly int _maxUnreadBacklog;
     private readonly ConcurrentDictionary<string, SessionBuffer> _sessions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> _clearedByCancelKeys = new(StringComparer.Ordinal);
     private readonly Lock _lifecycleLock = new();
     private ulong _generationSequence;
 
@@ -78,6 +79,7 @@ internal sealed class PassiveScanSessionStore
     {
         lock (_lifecycleLock)
         {
+            _clearedByCancelKeys.TryRemove(sessionKey, out _);
             var generation = ++_generationSequence;
             _sessions[sessionKey] = new SessionBuffer
             {
@@ -170,11 +172,21 @@ internal sealed class PassiveScanSessionStore
         }
     }
 
-    public void Clear(string sessionKey)
+    public bool WasClearedByCancel(string sessionKey) => _clearedByCancelKeys.ContainsKey(sessionKey);
+
+    public void Clear(string sessionKey, bool clearedByCancel = false)
     {
         lock (_lifecycleLock)
         {
             _sessions.TryRemove(sessionKey, out _);
+            if (clearedByCancel)
+            {
+                _clearedByCancelKeys[sessionKey] = 1;
+            }
+            else
+            {
+                _clearedByCancelKeys.TryRemove(sessionKey, out _);
+            }
         }
     }
 
@@ -183,6 +195,7 @@ internal sealed class PassiveScanSessionStore
         lock (_lifecycleLock)
         {
             _sessions.Clear();
+            _clearedByCancelKeys.Clear();
         }
     }
 }

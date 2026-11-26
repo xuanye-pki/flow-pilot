@@ -39,7 +39,15 @@ internal readonly record struct WavelengthGridEvaluation(
 
 internal static class WavelengthGridValidator
 {
-    public const double ResidualToleranceNm = 1e-3;
+    public const double SimulatorResidualToleranceNm = 1e-3;
+    public const double RealHardwareResidualToleranceNm = 0.05;
+    public const double ResidualToleranceNm = SimulatorResidualToleranceNm;
+
+    public static double GetResidualToleranceNm(S0ProbeOptions options)
+        => options.WavelengthResidualToleranceNm
+            ?? (options.TargetType == ProbeTargetType.RealHardware
+                ? RealHardwareResidualToleranceNm
+                : SimulatorResidualToleranceNm);
 
     public static bool IsContiguousFromZero(
         int expectedCount,
@@ -138,7 +146,8 @@ internal static class WavelengthGridValidator
 
     public static bool IsFullSpectrumComplete(
         WavelengthGridSpec grid,
-        IReadOnlyDictionary<uint, WavelengthPoint> pointsByIndex)
+        IReadOnlyDictionary<uint, WavelengthPoint> pointsByIndex,
+        double residualToleranceNm = ResidualToleranceNm)
     {
         if (pointsByIndex.Count != grid.ExpectedCount || grid.ExpectedCount <= 0)
         {
@@ -158,7 +167,7 @@ internal static class WavelengthGridValidator
                 return false;
             }
 
-            if (Math.Abs(pt.WavelengthNm - grid.ExpectedWavelengthAt(i)) > ResidualToleranceNm)
+            if (Math.Abs(pt.WavelengthNm - grid.ExpectedWavelengthAt(i)) > residualToleranceNm)
             {
                 return false;
             }
@@ -179,7 +188,8 @@ internal static class WavelengthGridValidator
         uint expectedStartIndex,
         WavelengthGridSpec grid,
         IReadOnlyDictionary<uint, WavelengthPoint> preservedPoints,
-        out string? error)
+        out string? error,
+        double residualToleranceNm = ResidualToleranceNm)
     {
         if (decoded.StartIndex != expectedStartIndex)
         {
@@ -205,10 +215,10 @@ internal static class WavelengthGridValidator
 
             var expectedWl = grid.ExpectedWavelengthAt(idx);
             var residual = Math.Abs(pt.WavelengthNm - expectedWl);
-            if (residual > ResidualToleranceNm)
+            if (residual > residualToleranceNm)
             {
                 error = FormattableString.Invariant(
-                    $"Wavelength grid mismatch at index {idx}: observed {pt.WavelengthNm:F4} nm, expected {expectedWl:F4} nm (residual {residual:E3} nm > tolerance {ResidualToleranceNm:E3} nm).");
+                    $"Wavelength grid mismatch at index {idx}: observed {pt.WavelengthNm:F4} nm, expected {expectedWl:F4} nm (residual {residual:E3} nm > tolerance {residualToleranceNm:E3} nm).");
                 return false;
             }
 

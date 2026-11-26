@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
+using FlowPilot.Integrations.PhoenixProtocol;
 using FlowPilot.InstrumentSimulator.Configuration;
 using FlowPilot.InstrumentSimulator.Faults;
 using FlowPilot.InstrumentSimulator.Spectra;
@@ -13,12 +15,16 @@ namespace FlowPilot.InstrumentSimulator.Phoenix;
 /// </summary>
 public sealed class PhoenixVirtualInstrument : IAsyncDisposable
 {
+    private static readonly PhoenixCommandId ConnectionOccupiedNoticeCommandId = new(0xF0, 0xF1);
+
     private readonly PhoenixInstrumentOptions _options;
     private readonly PassiveScanSessionStore _passiveStore = new();
     private readonly PhoenixCommandDispatcher _dispatcher;
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _serverCts = new();
     private readonly ConcurrentDictionary<string, PhoenixConnectionSession> _sessions = new(StringComparer.Ordinal);
+    private readonly Lock _primarySessionLock = new();
+    private PhoenixConnectionSession? _primarySession;
 
     private Task? _acceptLoopTask;
     private Task? _timeoutLoopTask;
@@ -93,6 +99,51 @@ public sealed class PhoenixVirtualInstrument : IAsyncDisposable
 
             client.NoDelay = true;
             var session = new PhoenixConnectionSession(client, _options, Faults, _serverCts.Token);
+
+            PhoenixConnectionSession? occupyingPrimary = null;
+            if (_options.EnforceSingleTcpConnectionWithNotice)
+            {
+                lock (_primarySessionLock)
+                {
+                    if (_primarySession is { IsConnected: true })
+                    {
+                        occupyingPrimary = _primarySession;
+                    }
+                    else
+                    {
+                        _primarySession = session;
+                    }
+                }
+            }
+
+            if (occupyingPrimary is not null)
+            {
+                var holderIp = occupyingPrimary.RemoteAddress;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await session.RunAsync((s, _, _, _) =>
+                        {
+                            var noticePayload = BuildConnectionOccupiedPayload(holderIp);
+                            var noticeFrame = PhoenixFrame.CreateData(
+                                PhoenixDeviceType.Mainboard,
+                                PhoenixDeviceType.PcSom,
+                                s.NextResponseSequence(),
+                                ConnectionOccupiedNoticeCommandId,
+                                noticePayload);
+                            s.EnqueueResponse(noticeFrame, disconnectAfterSend: true);
+                            return Task.CompletedTask;
+                        }).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        await session.DisposeAsync().ConfigureAwait(false);
+                    }
+                });
+                continue;
+            }
+
             _sessions[session.ConnectionId] = session;
 
             _ = Task.Run(async () =>
@@ -103,6 +154,17 @@ public sealed class PhoenixVirtualInstrument : IAsyncDisposable
                 }
                 finally
                 {
+                    if (_options.EnforceSingleTcpConnectionWithNotice)
+                    {
+                        lock (_primarySessionLock)
+                        {
+                            if (ReferenceEquals(_primarySession, session))
+                            {
+                                _primarySession = null;
+                            }
+                        }
+                    }
+
                     _sessions.TryRemove(session.ConnectionId, out _);
                     await State.CancelAllCommandsForConnectionAsync(session.ConnectionId).ConfigureAwait(false);
                     State.ReleaseControllerIfOwned(session.ConnectionId);
@@ -138,6 +200,34 @@ public sealed class PhoenixVirtualInstrument : IAsyncDisposable
         catch (OperationCanceledException)
         {
         }
+    }
+
+    private byte[] BuildConnectionOccupiedPayload(IPAddress holderAddress)
+    {
+        var ipv4 = holderAddress.IsIPv4MappedToIPv6
+            ? holderAddress.MapToIPv4()
+            : holderAddress.AddressFamily == AddressFamily.InterNetwork
+                ? holderAddress
+                : IPAddress.Loopback;
+        var ipBytes = ipv4.GetAddressBytes();
+        var controller = State.GetActiveController();
+        var loginSource = controller is null ? PhoenixLoginSource.Idle : PhoenixLoginSource.PcNet;
+        var userBytes = controller is null ? [] : Encoding.UTF8.GetBytes(controller.UserName);
+
+        // Real hardware 0xF0/0xF1 payload: ResponseType.Success (1B) + IPv4 little-endian (4B) + LoginSource (1B) + UserName (UTF-8)
+        var payload = new byte[1 + 4 + 1 + userBytes.Length];
+        payload[0] = (byte)PhoenixResponseType.Success;
+        payload[1] = ipBytes[3];
+        payload[2] = ipBytes[2];
+        payload[3] = ipBytes[1];
+        payload[4] = ipBytes[0];
+        payload[5] = (byte)loginSource;
+        if (userBytes.Length > 0)
+        {
+            userBytes.CopyTo(payload, 6);
+        }
+
+        return payload;
     }
 
     private void HandleVirtualReboot()

@@ -41,5 +41,5 @@ status: accepted
 
 ## Consequences
 
-- **与既有架构文档的已知冲突（待 S0 真机核验）**：常规测量确立以 **Passive Scan** 为主，与早期 [03-execution-runtime-and-devices.md](../architecture/03-execution-runtime-and-devices.md) 中“首发设备只能实时推送，断连期间漏收的点标明缺口”的假设不一致。在 S0 真机证实固件在 TCP 重连后是否保留未读缓冲前，`CancelStop` 保留已采未读点供保全部分光谱，但 TCP 断连默认按保守策略清空连接内缓冲（同时保留可切换开关供 S0 对齐）。
+- **S0 真机核验已闭环（见 [ADR-0004](0004-s0-real-hardware-verification-lambda35-peak.md)）**：实体仪器（`Model=GA`、`SN=35PM26101201`、`FW=0.4.5.18`）W1–W5 全窗口实测已确认：TCP 断连后仪器自动中止扫描回 `Idle` 且清空缓冲（**Branch A**），`CancelStop` 后清空任务并返回 `CommandNotExecuted`，单 TCP 连接以 `0xF0/0xF1` + 主动踢断实施硬排他，`UserLogin(Logout)` 成功后主动关闭连接，且 `Idle` 下 `ScanPassiveRead` 返回空 `MoreData(0 points)`。上述真机行为已作为可选剖面 `SimulatorHardwareProfile.Lambda35Peak_0_4_5_18`（CLI `--profile lambda35-0.4.5.18`）同步至 `FlowPilot.InstrumentSimulator`，默认确定性剖面保持不变。
 - **既有架构文档目录治理**：后续架构决策统一落盘在 `docs/adr/`，原有 `docs/architecture/` 目录暂时保留并在后期逐步删减收敛。

@@ -74,9 +74,16 @@ public sealed class S0ProbeRunner
                         var windowId = rawWindow.Trim().ToUpperInvariant();
                         cancellationToken.ThrowIfCancellationRequested();
 
-                        // If a prior window isolated and disconnected conn-1 (e.g. W3a/W3b unclosed stop),
+                        // W4 opens its own dedicated TCP connections (w4a-conn-1 / w4b-conn-1); release conn-1 first
+                        // because real hardware enforces single-TCP-connection exclusivity even before UserLogin.
+                        if (windowId == "W4" && client.IsConnected)
+                        {
+                            await client.DisconnectGracefullyAsync("w4-release-connection-slot").ConfigureAwait(false);
+                        }
+
+                        // If a prior window isolated and disconnected conn-1 (e.g. W3a/W3b unclosed stop or W4),
                         // establish a fresh connection and verify Idle before running another window.
-                        if (!client.IsConnected)
+                        if (windowId != "W4" && !client.IsConnected)
                         {
                             await client.DisposeAsync().ConfigureAwait(false);
                             reconnectOrdinal++;
@@ -114,6 +121,12 @@ public sealed class S0ProbeRunner
                             overallOutcome = windowResult.Verdict == ProbeWindowVerdict.Aborted
                                 ? ProbeOverallOutcome.Aborted
                                 : ProbeOverallOutcome.Failed;
+                        }
+
+                        // Real hardware closes the TCP socket after UserLogin(Logout); release conn-1 so any subsequent window opens a fresh connection.
+                        if (options.TargetType == ProbeTargetType.RealHardware && client.IsConnected)
+                        {
+                            await client.DisconnectGracefullyAsync($"{windowId.ToLowerInvariant()}-post-logout-close").ConfigureAwait(false);
                         }
                     }
                 }
@@ -446,10 +459,11 @@ public sealed class S0ProbeRunner
                 failures.Add("Non-finite wavelength value detected.");
             }
 
-            if (metrics.MaxWavelengthResidualNm > WavelengthGridValidator.ResidualToleranceNm)
+            var residualToleranceNm = WavelengthGridValidator.GetResidualToleranceNm(options);
+            if (metrics.MaxWavelengthResidualNm > residualToleranceNm)
             {
                 failures.Add(FormattableString.Invariant(
-                    $"Max float32 wavelength residual {metrics.MaxWavelengthResidualNm:E3} nm exceeded tolerance {WavelengthGridValidator.ResidualToleranceNm:E3} nm."));
+                    $"Max float32 wavelength residual {metrics.MaxWavelengthResidualNm:E3} nm exceeded tolerance {residualToleranceNm:E3} nm."));
             }
 
             if (metrics.PostScanState != PhoenixSystemState.Idle)

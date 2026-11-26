@@ -519,4 +519,44 @@ public sealed class W2ExclusivityTests : IDisposable
         Assert.False(w2.ActiveScanObservedBusyDuringInterference);
         Assert.Equal(W2ExclusivityConclusion.PartialOrAmbiguous, w2.Conclusion);
     }
+
+    [Fact]
+    public void ClassifyConclusion_MarksTransportLevelExclusivityKickAsEnforced_AndPlainDisconnectAsAmbiguous()
+    {
+        static IReadOnlyList<W2InterferenceAttempt> BuildTriplet(W2InterferencePhase phase, string conn, bool wasRejected)
+            =>
+            [
+                new(phase, "UserLogin", conn, TransportSucceeded: false, ResponseType: null, TimedOut: false, Disconnected: true, WasRejected: wasRejected, WasAccepted: false, ErrorDetail: wasRejected ? "0xF0/0xF1" : "EOF"),
+                new(phase, "ScanPassive", conn, TransportSucceeded: false, ResponseType: null, TimedOut: false, Disconnected: true, WasRejected: wasRejected, WasAccepted: false, ErrorDetail: wasRejected ? "0xF0/0xF1" : "EOF"),
+                new(phase, "CancelStop", conn, TransportSucceeded: false, ResponseType: null, TimedOut: false, Disconnected: true, WasRejected: wasRejected, WasAccepted: false, ErrorDetail: wasRejected ? "0xF0/0xF1" : "EOF"),
+            ];
+
+        var enforced = W2ExclusivityScenario.ClassifyConclusion(
+            secondaryConnected: true,
+            idleAttempts: BuildTriplet(W2InterferencePhase.IdleHold, "conn-2", wasRejected: true),
+            activeAttempts: BuildTriplet(W2InterferencePhase.ActiveScan, "conn-2-active", wasRejected: true),
+            primaryUserName: "s0-probe",
+            postIdleUser: "s0-probe",
+            identityPreservedAfterIdle: true,
+            postActiveUser: "s0-probe",
+            identityPreservedAfterActive: true,
+            primaryScanIntact: true,
+            activeScanObservedBusy: true);
+
+        Assert.Equal(W2ExclusivityConclusion.Enforced, enforced);
+
+        var ambiguous = W2ExclusivityScenario.ClassifyConclusion(
+            secondaryConnected: true,
+            idleAttempts: BuildTriplet(W2InterferencePhase.IdleHold, "conn-2", wasRejected: false),
+            activeAttempts: BuildTriplet(W2InterferencePhase.ActiveScan, "conn-2-active", wasRejected: false),
+            primaryUserName: "s0-probe",
+            postIdleUser: "s0-probe",
+            identityPreservedAfterIdle: true,
+            postActiveUser: "s0-probe",
+            identityPreservedAfterActive: true,
+            primaryScanIntact: true,
+            activeScanObservedBusy: true);
+
+        Assert.Equal(W2ExclusivityConclusion.PartialOrAmbiguous, ambiguous);
+    }
 }

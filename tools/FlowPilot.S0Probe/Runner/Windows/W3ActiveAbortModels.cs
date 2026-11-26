@@ -14,6 +14,7 @@ public enum W3DrainClosureKind
     NotAttempted,
     CompletedWithSuccess,
     ClearedWithInvalidParameter,
+    ClearedWithCommandNotExecuted,
     TimedOut,
     TransportError,
     UnexpectedResponse,

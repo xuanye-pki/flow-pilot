@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Net.Sockets;
 using System.Threading.Channels;
 using FlowPilot.Integrations.PhoenixProtocol;
@@ -34,6 +35,7 @@ internal sealed class PhoenixConnectionSession : IAsyncDisposable
     private int _disposed;
 
     public string ConnectionId { get; } = Guid.NewGuid().ToString("N");
+    public IPAddress RemoteAddress { get; }
     public bool IsConnected => Volatile.Read(ref _disposed) == 0 && _tcpClient.Connected;
     public CancellationToken SessionToken => _sessionCts.Token;
 
@@ -41,7 +43,8 @@ internal sealed class PhoenixConnectionSession : IAsyncDisposable
         PhoenixFrame Frame,
         bool CorruptCrc,
         TimeSpan? DelayBeforeSend,
-        CancellationToken CancellationToken);
+        CancellationToken CancellationToken,
+        bool DisconnectAfterSend = false);
 
     public PhoenixConnectionSession(
         TcpClient tcpClient,
@@ -50,6 +53,7 @@ internal sealed class PhoenixConnectionSession : IAsyncDisposable
         CancellationToken serverToken)
     {
         _tcpClient = tcpClient;
+        RemoteAddress = (tcpClient.Client.RemoteEndPoint as IPEndPoint)?.Address ?? IPAddress.Loopback;
         _stream = tcpClient.GetStream();
         _options = options;
         _faults = faults;
@@ -77,14 +81,15 @@ internal sealed class PhoenixConnectionSession : IAsyncDisposable
         PhoenixFrame frame,
         bool corruptCrc = false,
         TimeSpan? delayBeforeSend = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool disconnectAfterSend = false)
     {
         if (Volatile.Read(ref _disposed) != 0)
         {
             return;
         }
 
-        _outboundChannel.Writer.TryWrite(new OutboundItem(frame, corruptCrc, delayBeforeSend, cancellationToken));
+        _outboundChannel.Writer.TryWrite(new OutboundItem(frame, corruptCrc, delayBeforeSend, cancellationToken, disconnectAfterSend));
     }
 
     public async Task SendControlFrameAsync(PhoenixFrame frame, CancellationToken cancellationToken = default)
@@ -271,6 +276,11 @@ internal sealed class PhoenixConnectionSession : IAsyncDisposable
                 }
 
                 await SendDataWithAckRetryAsync(item).ConfigureAwait(false);
+                if (item.DisconnectAfterSend)
+                {
+                    ForceDisconnect();
+                    break;
+                }
             }
         }
         catch (OperationCanceledException)

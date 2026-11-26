@@ -42,7 +42,7 @@ public static class W3ActiveAbortScenario
             allLogoutsSucceeded &= w3aLogout;
 
             w3aUnclosedStop = !w3a.CancelReceipt.SuccessReceived
-                || w3a.DrainClosure is not (W3DrainClosureKind.CompletedWithSuccess or W3DrainClosureKind.ClearedWithInvalidParameter)
+                || w3a.DrainClosure is not (W3DrainClosureKind.CompletedWithSuccess or W3DrainClosureKind.ClearedWithInvalidParameter or W3DrainClosureKind.ClearedWithCommandNotExecuted)
                 || w3a.PostStopSystemState != PhoenixSystemState.Idle
                 || !w3aLogout;
         }
@@ -91,6 +91,27 @@ public static class W3ActiveAbortScenario
                     }
                 }
             }
+            else if (options.TargetType == ProbeTargetType.RealHardware
+                && options.EnableW3aMidScanAbort
+                && (options.EnableW3bNaturalCompletionRace || options.EnableW3cLateStop))
+            {
+                // Real hardware closes the TCP connection after UserLogin(Logout); open a fresh connection for W3b/W3c.
+                if (client.IsConnected)
+                {
+                    await client.DisconnectGracefullyAsync("w3a-post-logout-reconnect").ConfigureAwait(false);
+                }
+
+                recoveryClient = new PhoenixProbeClient(tracer, "conn-w3b", "W3b", options.CommandTimeout);
+                try
+                {
+                    await recoveryClient.ConnectAsync(options.Host, options.Port, options.CommandTimeout, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    safeToContinueAfterW3a = false;
+                    notes.Add($"W3b fresh TCP connect after W3a logout failed ({ex.GetType().Name}: {ex.Message}); skipping subsequent W3 sub-scenarios.");
+                }
+            }
 
             var w3bClient = recoveryClient ?? client;
 
@@ -121,7 +142,7 @@ public static class W3ActiveAbortScenario
 
                 var w3bUnclosedStop = w3b.CancelReceipt.TimedOut
                     || w3b.CancelReceipt.FinalResponseType is null
-                    || w3b.DrainClosure is not (W3DrainClosureKind.CompletedWithSuccess or W3DrainClosureKind.ClearedWithInvalidParameter)
+                    || w3b.DrainClosure is not (W3DrainClosureKind.CompletedWithSuccess or W3DrainClosureKind.ClearedWithInvalidParameter or W3DrainClosureKind.ClearedWithCommandNotExecuted)
                     || w3b.PostStopSystemState != PhoenixSystemState.Idle
                     || !w3bLogout;
 
@@ -424,10 +445,11 @@ public static class W3ActiveAbortScenario
             var safeStopEvidence =
                 !initialReadCompletedScan
                 && cancelReceipt.SuccessReceived
-                && drainClosure is W3DrainClosureKind.CompletedWithSuccess or W3DrainClosureKind.ClearedWithInvalidParameter
+                && drainClosure is W3DrainClosureKind.CompletedWithSuccess or W3DrainClosureKind.ClearedWithInvalidParameter or W3DrainClosureKind.ClearedWithCommandNotExecuted
                 && postStopState == PhoenixSystemState.Idle;
 
-            var isFullComplete = WavelengthGridValidator.IsFullSpectrumComplete(grid, pointsByIndex)
+            var residualToleranceNm = WavelengthGridValidator.GetResidualToleranceNm(options);
+            var isFullComplete = WavelengthGridValidator.IsFullSpectrumComplete(grid, pointsByIndex, residualToleranceNm)
                 && drainClosure == W3DrainClosureKind.CompletedWithSuccess;
 
             var physicalOutcome = isFullComplete
@@ -452,7 +474,7 @@ public static class W3ActiveAbortScenario
                 failures.Add($"CancelStop did not reach Success (ack={cancelReceipt.AckReceived}, moreData={cancelReceipt.MoreDataReceived}, final={cancelReceipt.FinalResponseType?.ToString() ?? "None"}, timedOut={cancelReceipt.TimedOut}).");
             }
 
-            if (drainClosure is not (W3DrainClosureKind.CompletedWithSuccess or W3DrainClosureKind.ClearedWithInvalidParameter))
+            if (drainClosure is not (W3DrainClosureKind.CompletedWithSuccess or W3DrainClosureKind.ClearedWithInvalidParameter or W3DrainClosureKind.ClearedWithCommandNotExecuted))
             {
                 failures.Add($"Bounded passive read drain did not close cleanly (closure={drainClosure}).");
             }
@@ -666,15 +688,16 @@ public static class W3ActiveAbortScenario
             logoutSucceeded = await PhoenixProbeSessionHelpers.TryLogoutAsync(client, options, cancellationToken).ConfigureAwait(false);
             loggedIn = false;
 
+            var residualToleranceNm = WavelengthGridValidator.GetResidualToleranceNm(options);
             var isFullComplete = readFailure is null
                 && drainClosure == W3DrainClosureKind.CompletedWithSuccess
-                && WavelengthGridValidator.IsFullSpectrumComplete(grid, pointsByIndex);
+                && WavelengthGridValidator.IsFullSpectrumComplete(grid, pointsByIndex, residualToleranceNm);
 
             // Preserve Completed physical outcome when full spectrum is complete and error-free
             var physicalOutcome = isFullComplete
                 ? W3PhysicalOutcome.Completed
                 : cancelReceipt.SuccessReceived
-                  && drainClosure is W3DrainClosureKind.CompletedWithSuccess or W3DrainClosureKind.ClearedWithInvalidParameter
+                  && drainClosure is W3DrainClosureKind.CompletedWithSuccess or W3DrainClosureKind.ClearedWithInvalidParameter or W3DrainClosureKind.ClearedWithCommandNotExecuted
                   && postStopState == PhoenixSystemState.Idle
                     ? W3PhysicalOutcome.Interrupted
                     : W3PhysicalOutcome.Unknown;
@@ -1000,6 +1023,11 @@ public static class W3ActiveAbortScenario
             if (rt == PhoenixResponseType.InvalidParameter)
             {
                 return (W3DrainClosureKind.ClearedWithInvalidParameter, reads, nextIndex);
+            }
+
+            if (rt == PhoenixResponseType.CommandNotExecuted)
+            {
+                return (W3DrainClosureKind.ClearedWithCommandNotExecuted, reads, nextIndex);
             }
 
             if (rt is PhoenixResponseType.MoreData or PhoenixResponseType.Success)

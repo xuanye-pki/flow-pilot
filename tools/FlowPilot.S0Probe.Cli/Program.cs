@@ -96,6 +96,7 @@ public static class Program
         var startNm = defaults.StartWavelengthNm;
         var endNm = defaults.EndWavelengthNm;
         var intervalNm = defaults.IntervalNm;
+        double? wavelengthToleranceNm = defaults.WavelengthResidualToleranceNm;
         var scanSpeed = defaults.ScanSpeed;
         var commandTimeoutMs = (int)defaults.CommandTimeout.TotalMilliseconds;
         var scanTimeoutSec = (int)defaults.ScanTimeout.TotalSeconds;
@@ -202,6 +203,15 @@ public static class Program
                         return false;
                     }
 
+                    break;
+                case "--wavelength-tolerance-nm":
+                    if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedWavelengthTolerance))
+                    {
+                        error = $"Invalid --wavelength-tolerance-nm value '{value}'.";
+                        return false;
+                    }
+
+                    wavelengthToleranceNm = parsedWavelengthTolerance;
                     break;
                 case "--scan-speed":
                     if (!TryParseScanSpeed(value, out var parsedSpeed))
@@ -348,6 +358,7 @@ public static class Program
             StartWavelengthNm = startNm,
             EndWavelengthNm = endNm,
             IntervalNm = intervalNm,
+            WavelengthResidualToleranceNm = wavelengthToleranceNm,
             ScanSpeed = scanSpeed,
             CommandTimeout = TimeSpan.FromMilliseconds(commandTimeoutMs),
             ScanTimeout = TimeSpan.FromSeconds(scanTimeoutSec),
@@ -452,6 +463,7 @@ public static class Program
           --start-nm <float>          Scan start wavelength in nm, descending (default: 600)
           --end-nm <float>            Scan end wavelength in nm (default: 400)
           --interval-nm <float>       Wavelength step interval in nm (default: 1)
+          --wavelength-tolerance-nm <double>  Max allowed wavelength residual in nm (default: 0.001 simulator, 0.05 real)
           --scan-speed <speed>        Optional scan speed (e.g. 480, 960, Speed480)
           --timeout-ms <int>               Per-command timeout in milliseconds (default: 5000)
           --scan-timeout-sec <int>         Overall passive scan timeout in seconds (default: 180)
