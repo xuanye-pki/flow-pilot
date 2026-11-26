@@ -1,0 +1,98 @@
+using FlowPilot.Modules.Measurement.Contracts;
+using Microsoft.AspNetCore.SignalR;
+
+namespace FlowPilot.Server.Hubs;
+
+public static class AcquisitionHubGroups
+{
+    public static string ForInstrument(string instrumentId) =>
+        $"instrument:{instrumentId.Trim()}";
+
+    public static string ForAcquisition(Guid acquisitionId) =>
+        $"acquisition:{acquisitionId:D}";
+}
+
+public static class AcquisitionHubEvents
+{
+    public const string AcquisitionUpdated = "AcquisitionUpdated";
+    public const string SpectrumChunkStaged = "SpectrumChunkStaged";
+    public const string SystemStatusChanged = "SystemStatusChanged";
+}
+
+public sealed record AcquisitionUpdatedHubEvent(
+    Guid AcquisitionId,
+    string InstrumentId,
+    AcquisitionState State,
+    string StateName,
+    SpectrumCoverageState CoverageState,
+    string CoverageStateName,
+    int ReceivedPointCount,
+    int ExpectedPointCount,
+    Guid? ArtifactId,
+    string? FailureReason,
+    string? SampleLabel,
+    long Version,
+    DateTimeOffset UpdatedAtUtc);
+
+public sealed record SpectrumChunkStagedHubEvent(
+    Guid AcquisitionId,
+    int StartIndex,
+    IReadOnlyList<SpectrumPointDto> Points,
+    int TotalReceivedPoints);
+
+public sealed record SystemStatusChangedHubEvent(
+    string InstrumentId,
+    string GateState,
+    string? Reason,
+    DateTimeOffset TimestampUtc);
+
+/// <summary>
+/// Non-authoritative real-time SignalR hub (WebSocket transport) for acquisition progress,
+/// discrete wavelength preview deltas, and instrument runtime gate changes.
+/// </summary>
+public sealed class AcquisitionHub : Hub
+{
+    public async Task SubscribeInstrument(string instrumentId)
+    {
+        if (string.IsNullOrWhiteSpace(instrumentId))
+        {
+            return;
+        }
+
+        await Groups.AddToGroupAsync(Context.ConnectionId, AcquisitionHubGroups.ForInstrument(instrumentId))
+            .ConfigureAwait(false);
+    }
+
+    public async Task UnsubscribeInstrument(string instrumentId)
+    {
+        if (string.IsNullOrWhiteSpace(instrumentId))
+        {
+            return;
+        }
+
+        await Groups.RemoveFromGroupAsync(Context.ConnectionId, AcquisitionHubGroups.ForInstrument(instrumentId))
+            .ConfigureAwait(false);
+    }
+
+    public async Task SubscribeAcquisition(Guid acquisitionId)
+    {
+        if (acquisitionId == Guid.Empty)
+        {
+            return;
+        }
+
+        await Groups.AddToGroupAsync(Context.ConnectionId, AcquisitionHubGroups.ForAcquisition(acquisitionId))
+            .ConfigureAwait(false);
+    }
+
+    public async Task UnsubscribeAcquisition(Guid acquisitionId)
+    {
+        if (acquisitionId == Guid.Empty)
+        {
+            return;
+        }
+
+        await Groups.RemoveFromGroupAsync(Context.ConnectionId, AcquisitionHubGroups.ForAcquisition(acquisitionId))
+            .ConfigureAwait(false);
+    }
+}

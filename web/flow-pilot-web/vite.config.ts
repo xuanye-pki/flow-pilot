@@ -9,6 +9,11 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/health': 'http://127.0.0.1:5100',
+      '/api': 'http://127.0.0.1:5100',
+      '/hubs': {
+        target: 'http://127.0.0.1:5100',
+        ws: true,
+      },
     },
   },
 });
