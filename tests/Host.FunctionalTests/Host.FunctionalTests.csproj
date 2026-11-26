@@ -1,6 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <PackageReference Include="Dapper" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Npgsql" />
+    <ProjectReference Include="../../src/Hosts/FlowPilot.DeviceHost/FlowPilot.DeviceHost.csproj" />
+    <ProjectReference Include="../../src/Hosts/FlowPilot.HostRuntime/FlowPilot.HostRuntime.csproj" />
     <ProjectReference Include="../../src/Hosts/FlowPilot.Server/FlowPilot.Server.csproj" />
   </ItemGroup>
 </Project>

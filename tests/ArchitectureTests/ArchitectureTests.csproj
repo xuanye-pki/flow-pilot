@@ -8,6 +8,10 @@
     <ProjectReference Include="../../src/Modules/FlowPilot.Modules.ScientificProcessing/FlowPilot.Modules.ScientificProcessing.csproj" />
     <ProjectReference Include="../../src/Modules/FlowPilot.Modules.ScientificData/FlowPilot.Modules.ScientificData.csproj" />
     <ProjectReference Include="../../src/Modules/FlowPilot.Modules.Reporting/FlowPilot.Modules.Reporting.csproj" />
+    <ProjectReference Include="../../src/Hosts/FlowPilot.DeviceHost.Protocol/FlowPilot.DeviceHost.Protocol.csproj" />
+    <ProjectReference Include="../../src/Hosts/FlowPilot.HostRuntime/FlowPilot.HostRuntime.csproj" />
+    <ProjectReference Include="../../src/Hosts/FlowPilot.Server.DeviceHostAdapter/FlowPilot.Server.DeviceHostAdapter.csproj" />
+    <ProjectReference Include="../../src/Hosts/FlowPilot.Server.Integration/FlowPilot.Server.Integration.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="../../src/Modules/**/*.csproj" LinkBase="ModuleProjects" CopyToOutputDirectory="PreserveNewest" />
