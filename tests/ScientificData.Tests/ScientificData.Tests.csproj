@@ -1,5 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <PackageReference Include="Dapper" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+    <PackageReference Include="Npgsql" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../../src/Modules/FlowPilot.Modules.ScientificData/FlowPilot.Modules.ScientificData.csproj" />
+    <ProjectReference Include="../ScientificData.CrashHarness/ScientificData.CrashHarness.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>
