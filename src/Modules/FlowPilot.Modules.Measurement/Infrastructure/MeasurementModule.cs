@@ -1,4 +1,7 @@
+using FlowPilot.Modules.Measurement.Contracts;
+using FlowPilot.Modules.Measurement.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace FlowPilot.Modules.Measurement;
 
@@ -6,6 +9,27 @@ public static class MeasurementModule
 {
     public static IServiceCollection AddMeasurementModule(this IServiceCollection services)
     {
+        ArgumentNullException.ThrowIfNull(services);
+        services.TryAddSingleton<AdvancementSignalChannel>();
+        services.TryAddSingleton<ISignalDispatcher, ChannelSignalDispatcher>();
+        services.TryAddSingleton<IAcquisitionEventPublisher>(NoOpAcquisitionEventPublisher.Instance);
+        return services;
+    }
+
+    public static IServiceCollection AddMeasurementRuntime(
+        this IServiceCollection services,
+        MeasurementPersistenceOptions persistenceOptions,
+        MeasurementAdvancementOptions? advancementOptions = null)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(persistenceOptions);
+        ArgumentException.ThrowIfNullOrWhiteSpace(persistenceOptions.ConnectionString);
+
+        services.AddMeasurementModule();
+        services.TryAddSingleton(persistenceOptions);
+        services.TryAddSingleton(advancementOptions ?? new MeasurementAdvancementOptions());
+        services.TryAddSingleton<IMeasurementAcquisitionService, MeasurementAcquisitionService>();
+        services.AddHostedService<AcquisitionAdvancementWorker>();
         return services;
     }
 }

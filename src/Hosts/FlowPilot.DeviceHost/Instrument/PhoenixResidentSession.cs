@@ -712,6 +712,11 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                     nextChunkIndex++;
                     nextPointIndex = decoded.StartIndex + (uint)decoded.Points.Count;
 
+                    if (isFinal)
+                    {
+                        ReleaseActiveOperation(command.OperationId);
+                    }
+
                     await Store.TransitionOperationStateAsync(
                         command.OperationId,
                         isFinal ? JournalExecutionState.Completed : JournalExecutionState.InFlight,
@@ -725,6 +730,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 }
                 else if (isFinal)
                 {
+                    ReleaseActiveOperation(command.OperationId);
                     await Store.TransitionOperationStateAsync(
                         command.OperationId,
                         JournalExecutionState.Completed,
@@ -762,12 +768,17 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         }
         finally
         {
-            lock (_activeOpSync)
+            ReleaseActiveOperation(command.OperationId);
+        }
+    }
+
+    private void ReleaseActiveOperation(string operationId)
+    {
+        lock (_activeOpSync)
+        {
+            if (string.Equals(_activeOperationId, operationId, StringComparison.Ordinal))
             {
-                if (string.Equals(_activeOperationId, command.OperationId, StringComparison.Ordinal))
-                {
-                    _activeOperationId = null;
-                }
+                _activeOperationId = null;
             }
         }
     }

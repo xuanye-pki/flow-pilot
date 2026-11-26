@@ -38,6 +38,15 @@ public interface IManagedSpectrumStorage
         SpDecodeOptions? options = null,
         CancellationToken cancellationToken = default);
 
+    Task<(ArtifactRecord Artifact, byte[] Content)?> ReadArtifactBytesAsync(
+        Guid artifactId,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<SpectrumChunkPoint>> ReadStagedSpectrumPointsAsync(
+        Guid commitOperationId,
+        string streamId,
+        CancellationToken cancellationToken = default);
+
     Task<CloseFailedResult> CloseFailedAsync(
         CloseFailedRequest request,
         CancellationToken cancellationToken = default);
