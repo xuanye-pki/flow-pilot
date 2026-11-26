@@ -8,5 +8,15 @@
     <ProjectReference Include="../../Modules/FlowPilot.Modules.ScientificProcessing/FlowPilot.Modules.ScientificProcessing.csproj" />
     <ProjectReference Include="../../Modules/FlowPilot.Modules.ScientificData/FlowPilot.Modules.ScientificData.csproj" />
     <ProjectReference Include="../../Modules/FlowPilot.Modules.Reporting/FlowPilot.Modules.Reporting.csproj" />
+    <ProjectReference Include="../FlowPilot.HostRuntime/FlowPilot.HostRuntime.csproj" />
+    <ProjectReference Include="../FlowPilot.Server.DeviceHostAdapter/FlowPilot.Server.DeviceHostAdapter.csproj" />
+    <ProjectReference Include="../FlowPilot.Server.Integration/FlowPilot.Server.Integration.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Dapper" />
+    <PackageReference Include="Npgsql" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Persistence/Migrations/*.sql" />
   </ItemGroup>
 </Project>

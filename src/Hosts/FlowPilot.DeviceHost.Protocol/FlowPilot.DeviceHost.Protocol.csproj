@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>FlowPilot.DeviceHost.Protocol</AssemblyName>
+    <RootNamespace>FlowPilot.DeviceHost.Protocol</RootNamespace>
+  </PropertyGroup>
+</Project>
