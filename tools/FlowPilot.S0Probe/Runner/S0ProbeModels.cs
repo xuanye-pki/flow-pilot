@@ -1,4 +1,5 @@
 using FlowPilot.Integrations.PhoenixProtocol;
+using FlowPilot.S0Probe.Runner.Windows;
 
 namespace FlowPilot.S0Probe.Runner;
 
@@ -38,8 +39,24 @@ public sealed class S0ProbeOptions
     public TimeSpan CommandTimeout { get; init; } = TimeSpan.FromSeconds(5);
     public TimeSpan ScanTimeout { get; init; } = TimeSpan.FromSeconds(180);
     public TimeSpan PollInterval { get; init; } = TimeSpan.FromMilliseconds(15);
+    public TimeSpan ReconnectDelay { get; init; } = TimeSpan.FromMilliseconds(200);
+    public int ReconnectLoginMaxAttempts { get; init; } = 5;
+    public TimeSpan ReconnectLoginRetryInterval { get; init; } = TimeSpan.FromMilliseconds(250);
     public IReadOnlyList<string> Windows { get; init; } = ["W1"];
     public string OutputDirectory { get; init; } = Path.Combine(Directory.GetCurrentDirectory(), "s0-probe-artifacts");
+
+    // W3 (Active Abort) optional range and sub-scenario settings
+    public float? W3aStartWavelengthNm { get; init; }
+    public float? W3aEndWavelengthNm { get; init; }
+    public float? W3aIntervalNm { get; init; }
+    public float? W3bStartWavelengthNm { get; init; }
+    public float? W3bEndWavelengthNm { get; init; }
+    public float? W3bIntervalNm { get; init; }
+    public bool EnableW3aMidScanAbort { get; init; } = true;
+    public bool EnableW3bNaturalCompletionRace { get; init; } = true;
+    public bool EnableW3cLateStop { get; init; }
+    public TimeSpan? W3CancelTimeout { get; init; }
+    public TimeSpan W3DrainTimeout { get; init; } = TimeSpan.FromSeconds(5);
 
     public void Validate()
     {
@@ -63,27 +80,7 @@ public sealed class S0ProbeOptions
             throw new ArgumentException("UserName must not be empty.", nameof(UserName));
         }
 
-        if (!float.IsFinite(StartWavelengthNm) || !float.IsFinite(EndWavelengthNm) || !float.IsFinite(IntervalNm))
-        {
-            throw new ArgumentException("Wavelength parameters must be finite numbers.");
-        }
-
-        if (StartWavelengthNm <= EndWavelengthNm)
-        {
-            throw new ArgumentException(
-                $"StartWavelengthNm ({StartWavelengthNm}) must be greater than EndWavelengthNm ({EndWavelengthNm}) for descending wavelength scans.");
-        }
-
-        if (IntervalNm <= 0f)
-        {
-            throw new ArgumentOutOfRangeException(nameof(IntervalNm), IntervalNm, "IntervalNm must be positive.");
-        }
-
-        var intervalCenti = (int)MathF.Round(IntervalNm * PhoenixPayloadCodec.WavelengthScaleFactor);
-        if (intervalCenti <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(IntervalNm), IntervalNm, "IntervalNm must be at least 0.01 nm.");
-        }
+        ValidateWavelengthRange(StartWavelengthNm, EndWavelengthNm, IntervalNm);
 
         if (CommandTimeout <= TimeSpan.Zero)
         {
@@ -95,6 +92,21 @@ public sealed class S0ProbeOptions
             throw new ArgumentOutOfRangeException(nameof(ScanTimeout), ScanTimeout, "ScanTimeout must be positive.");
         }
 
+        if (ReconnectDelay < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(ReconnectDelay), ReconnectDelay, "ReconnectDelay must be non-negative.");
+        }
+
+        if (ReconnectLoginMaxAttempts < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(ReconnectLoginMaxAttempts), ReconnectLoginMaxAttempts, "ReconnectLoginMaxAttempts must be at least 1.");
+        }
+
+        if (ReconnectLoginRetryInterval < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(ReconnectLoginRetryInterval), ReconnectLoginRetryInterval, "ReconnectLoginRetryInterval must be non-negative.");
+        }
+
         if (Windows.Count == 0)
         {
             throw new ArgumentException("At least one window must be specified.", nameof(Windows));
@@ -103,15 +115,64 @@ public sealed class S0ProbeOptions
         foreach (var window in Windows)
         {
             var normalized = window.Trim().ToUpperInvariant();
-            if (normalized is not "W1")
+            if (normalized is not ("W1" or "W2" or "W3" or "W4" or "W5"))
             {
-                throw new ArgumentException($"Unsupported S0 window '{window}'. Supported windows: W1.", nameof(Windows));
+                throw new ArgumentException($"Unsupported S0 window '{window}'. Supported windows: W1, W2, W3, W4, W5.", nameof(Windows));
             }
+        }
+
+        ValidateWavelengthRange(
+            W3aStartWavelengthNm ?? StartWavelengthNm,
+            W3aEndWavelengthNm ?? EndWavelengthNm,
+            W3aIntervalNm ?? IntervalNm,
+            "W3a");
+
+        var w3bInterval = W3bIntervalNm ?? IntervalNm;
+        var w3bStart = W3bStartWavelengthNm ?? StartWavelengthNm;
+        var w3bEnd = W3bEndWavelengthNm ?? MathF.Max(EndWavelengthNm, w3bStart - (w3bInterval * 5f));
+        ValidateWavelengthRange(w3bStart, w3bEnd, w3bInterval, "W3b");
+
+        if (W3CancelTimeout is { } cancelTimeout && cancelTimeout <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(W3CancelTimeout), W3CancelTimeout, "W3CancelTimeout must be positive.");
+        }
+
+        if (W3DrainTimeout <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(W3DrainTimeout), W3DrainTimeout, "W3DrainTimeout must be positive.");
         }
 
         if (string.IsNullOrWhiteSpace(OutputDirectory))
         {
             throw new ArgumentException("OutputDirectory must not be empty.", nameof(OutputDirectory));
+        }
+    }
+
+    private static void ValidateWavelengthRange(float startNm, float endNm, float intervalNm, string? label = null)
+    {
+        var prefix = string.IsNullOrEmpty(label) ? string.Empty : $"{label} ";
+        var intervalParamName = string.IsNullOrEmpty(label) ? nameof(IntervalNm) : label;
+
+        if (!float.IsFinite(startNm) || !float.IsFinite(endNm) || !float.IsFinite(intervalNm))
+        {
+            throw new ArgumentException($"{prefix}Wavelength parameters must be finite numbers.");
+        }
+
+        if (startNm <= endNm)
+        {
+            throw new ArgumentException(
+                $"{prefix}StartWavelengthNm ({startNm}) must be greater than EndWavelengthNm ({endNm}) for descending wavelength scans.");
+        }
+
+        if (intervalNm <= 0f)
+        {
+            throw new ArgumentOutOfRangeException(intervalParamName, intervalNm, $"{prefix}IntervalNm must be positive.");
+        }
+
+        var intervalCenti = (int)MathF.Round(intervalNm * PhoenixPayloadCodec.WavelengthScaleFactor);
+        if (intervalCenti <= 0)
+        {
+            throw new ArgumentOutOfRangeException(intervalParamName, intervalNm, $"{prefix}IntervalNm must be at least 0.01 nm.");
         }
     }
 }
@@ -166,7 +227,11 @@ public sealed record ProbeWindowResult(
     double ElapsedMs,
     W1BaselineMetrics? W1Metrics,
     IReadOnlyList<string> Notes,
-    string? FailureReason);
+    string? FailureReason,
+    W2ExclusivityMetrics? W2Metrics = null,
+    W5IdempotencyAndErrorsMetrics? W5Metrics = null,
+    W4DisconnectReconnectMetrics? W4Metrics = null,
+    W3ActiveAbortMetrics? W3Metrics = null);
 
 public sealed record S0EvidenceSummary(
     string RunId,

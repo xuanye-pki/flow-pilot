@@ -21,6 +21,20 @@ public sealed record PhoenixCommandExchange(
     public bool Succeeded => Response is not null && !TimedOut && !Disconnected && ErrorDetail is null;
 }
 
+public sealed record PhoenixMultiResponseExchange(
+    ushort SentSequenceNumber,
+    PhoenixFrame? AckFrame,
+    IReadOnlyList<PhoenixCommandResponse> Responses,
+    bool TimedOut,
+    bool Disconnected,
+    string? ErrorDetail)
+{
+    public bool HasAck => AckFrame is { MessageType: PhoenixMessageType.Ack };
+    public bool HasMoreData => Responses.Any(r => r.ResponseType == PhoenixResponseType.MoreData);
+    public PhoenixCommandResponse? FinalResponse => Responses.Count > 0 ? Responses[^1] : null;
+    public bool CompletedWithSuccess => FinalResponse is { ResponseType: PhoenixResponseType.Success } && !TimedOut && !Disconnected && ErrorDetail is null;
+}
+
 /// <summary>
 /// Cross-platform async TCP session client for PhoenixProtocol with S0 command whitelist enforcement
 /// and wire-level .jsonl frame capture.
@@ -105,6 +119,66 @@ public sealed class PhoenixProbeClient : IAsyncDisposable
         TimeSpan? timeout = null,
         CancellationToken cancellationToken = default)
     {
+        var exchange = await ExecuteCommandExchangeAsync(
+            commandId,
+            arguments,
+            destination,
+            timeout,
+            collectUntilTerminal: false,
+            cancellationToken).ConfigureAwait(false);
+
+        return new PhoenixCommandExchange(
+            exchange.SentSequenceNumber,
+            exchange.AckFrame,
+            exchange.FinalResponse,
+            exchange.TimedOut,
+            exchange.Disconnected,
+            exchange.ErrorDetail);
+    }
+
+    public async Task<ushort> SendCommandWithoutWaitingAsync(
+        PhoenixCommandId commandId,
+        byte[]? arguments = null,
+        PhoenixDeviceType destination = PhoenixDeviceType.Mainboard,
+        CancellationToken cancellationToken = default)
+    {
+        EnforceWhitelistOrLog(commandId, destination);
+        var stream = RequireStream();
+
+        var seq = NextSequence();
+        var frame = PhoenixFrame.CreateData(
+            PhoenixDeviceType.PcSom,
+            destination,
+            seq,
+            commandId,
+            arguments ?? []);
+
+        await SendFrameCoreAsync(stream, frame, cancellationToken).ConfigureAwait(false);
+        return seq;
+    }
+
+    public Task<PhoenixMultiResponseExchange> SendCommandMultiResponseAsync(
+        PhoenixCommandId commandId,
+        byte[]? arguments = null,
+        PhoenixDeviceType destination = PhoenixDeviceType.Mainboard,
+        TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+        => ExecuteCommandExchangeAsync(
+            commandId,
+            arguments,
+            destination,
+            timeout,
+            collectUntilTerminal: true,
+            cancellationToken);
+
+    private async Task<PhoenixMultiResponseExchange> ExecuteCommandExchangeAsync(
+        PhoenixCommandId commandId,
+        byte[]? arguments,
+        PhoenixDeviceType destination,
+        TimeSpan? timeout,
+        bool collectUntilTerminal,
+        CancellationToken cancellationToken)
+    {
         EnforceWhitelistOrLog(commandId, destination);
         var stream = RequireStream();
 
@@ -121,6 +195,7 @@ public sealed class PhoenixProbeClient : IAsyncDisposable
         var wait = timeout ?? _defaultTimeout;
         var deadline = DateTimeOffset.UtcNow + wait;
         PhoenixFrame? controlFrame = null;
+        var responses = new List<PhoenixCommandResponse>();
 
         while (DateTimeOffset.UtcNow < deadline)
         {
@@ -132,19 +207,19 @@ public sealed class PhoenixProbeClient : IAsyncDisposable
 
             if (read.TimedOut)
             {
-                _tracer.RecordTimeout(CurrentWindow, ConnectionLabel, $"Timed out waiting for response to {S0CommandWhitelist.GetCommandName(commandId)} (seq={seq}).");
-                return new PhoenixCommandExchange(seq, controlFrame, null, TimedOut: true, Disconnected: false, ErrorDetail: "Response timed out.");
+                RecordCommandTimeout(commandId, seq, collectUntilTerminal, responses.Count);
+                return new PhoenixMultiResponseExchange(seq, controlFrame, responses, TimedOut: true, Disconnected: false, ErrorDetail: "Response timed out.");
             }
 
             if (read.Disconnected)
             {
                 RecordDisconnectOnce("remote-closed");
-                return new PhoenixCommandExchange(seq, controlFrame, null, TimedOut: false, Disconnected: true, ErrorDetail: read.ErrorDetail ?? "TCP connection closed.");
+                return new PhoenixMultiResponseExchange(seq, controlFrame, responses, TimedOut: false, Disconnected: true, ErrorDetail: read.ErrorDetail ?? "TCP connection closed.");
             }
 
             if (read.Frame is null)
             {
-                return new PhoenixCommandExchange(seq, controlFrame, null, TimedOut: false, Disconnected: false, ErrorDetail: read.ErrorDetail ?? "Unknown read error.");
+                return new PhoenixMultiResponseExchange(seq, controlFrame, responses, TimedOut: false, Disconnected: false, ErrorDetail: read.ErrorDetail ?? "Unknown read error.");
             }
 
             var next = read.Frame;
@@ -162,7 +237,7 @@ public sealed class PhoenixProbeClient : IAsyncDisposable
                 controlFrame = next;
                 if (next.MessageType == PhoenixMessageType.Nack)
                 {
-                    return new PhoenixCommandExchange(seq, controlFrame, null, TimedOut: false, Disconnected: false, ErrorDetail: $"Received NACK ({next.AckCode}).");
+                    return new PhoenixMultiResponseExchange(seq, controlFrame, responses, TimedOut: false, Disconnected: false, ErrorDetail: $"Received NACK ({next.AckCode}).");
                 }
 
                 continue;
@@ -170,7 +245,7 @@ public sealed class PhoenixProbeClient : IAsyncDisposable
 
             if (next.MessageType == PhoenixMessageType.Unknown)
             {
-                return new PhoenixCommandExchange(seq, controlFrame, null, TimedOut: false, Disconnected: false, ErrorDetail: read.ParseError ?? "Malformed frame received.");
+                return new PhoenixMultiResponseExchange(seq, controlFrame, responses, TimedOut: false, Disconnected: false, ErrorDetail: read.ParseError ?? "Malformed frame received.");
             }
 
             if (next.MessageType == PhoenixMessageType.Data && next.Command is not null)
@@ -184,17 +259,37 @@ public sealed class PhoenixProbeClient : IAsyncDisposable
                     continue;
                 }
 
-                return new PhoenixCommandExchange(seq, controlFrame, ParseResponse(next), TimedOut: false, Disconnected: false, ErrorDetail: null);
+                var parsed = ParseResponse(next);
+                responses.Add(parsed);
+
+                if (!collectUntilTerminal || parsed.ResponseType != PhoenixResponseType.MoreData)
+                {
+                    return new PhoenixMultiResponseExchange(seq, controlFrame, responses, TimedOut: false, Disconnected: false, ErrorDetail: null);
+                }
             }
         }
 
-        _tracer.RecordTimeout(CurrentWindow, ConnectionLabel, $"Timed out waiting for response to {S0CommandWhitelist.GetCommandName(commandId)} (seq={seq}).");
-        return new PhoenixCommandExchange(seq, controlFrame, null, TimedOut: true, Disconnected: false, ErrorDetail: "Response timed out.");
+        RecordCommandTimeout(commandId, seq, collectUntilTerminal, responses.Count);
+        return new PhoenixMultiResponseExchange(seq, controlFrame, responses, TimedOut: true, Disconnected: false, ErrorDetail: "Response timed out.");
+    }
+
+    private void RecordCommandTimeout(PhoenixCommandId commandId, ushort seq, bool collectUntilTerminal, int receivedResponses)
+    {
+        var detail = collectUntilTerminal
+            ? $"Timed out waiting for terminal response to {S0CommandWhitelist.GetCommandName(commandId)} (seq={seq}, receivedResponses={receivedResponses})."
+            : $"Timed out waiting for response to {S0CommandWhitelist.GetCommandName(commandId)} (seq={seq}).";
+        _tracer.RecordTimeout(CurrentWindow, ConnectionLabel, detail);
     }
 
     public Task DisconnectGracefullyAsync(string reason = "graceful")
     {
-        CloseTransport(reason);
+        CloseTransport(reason, abortive: false);
+        return Task.CompletedTask;
+    }
+
+    public Task DisconnectAbruptlyAsync(string reason = "abrupt-disconnect")
+    {
+        CloseTransport(reason, abortive: true);
         return Task.CompletedTask;
     }
 
@@ -296,11 +391,23 @@ public sealed class PhoenixProbeClient : IAsyncDisposable
         return new PhoenixCommandResponse(responseType, data, frame);
     }
 
-    private void CloseTransport(string reason)
+    private void CloseTransport(string reason, bool abortive = false)
     {
         if (_client is null && _stream is null)
         {
             return;
+        }
+
+        if (abortive && _client is not null)
+        {
+            try
+            {
+                _client.LingerState = new LingerOption(enable: true, seconds: 0);
+            }
+            catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
+            {
+                _tracer.RecordError(CurrentWindow, ConnectionLabel, $"Socket LingerState error during abrupt disconnect: {ex.Message}");
+            }
         }
 
         try

@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using FlowPilot.Integrations.PhoenixProtocol;
 using FlowPilot.S0Probe.Reporting;
+using FlowPilot.S0Probe.Runner.Windows;
 using FlowPilot.S0Probe.Tracing;
 using FlowPilot.S0Probe.Transport;
 
@@ -11,9 +12,6 @@ namespace FlowPilot.S0Probe.Runner;
 
 public sealed class S0ProbeRunner
 {
-    private const double WavelengthResidualToleranceNm = 1e-3;
-    private static readonly TimeSpan PostScanIdlePollBudget = TimeSpan.FromSeconds(3);
-
     private readonly TimeProvider _timeProvider;
 
     public S0ProbeRunner(TimeProvider? timeProvider = null)
@@ -46,9 +44,10 @@ public sealed class S0ProbeRunner
 
         await using (var tracer = new ProbeTraceLogger(framesPath, _timeProvider))
         {
+            PhoenixProbeClient? client = null;
             try
             {
-                await using var client = new PhoenixProbeClient(tracer, "conn-1", "PreFlight", options.CommandTimeout);
+                client = new PhoenixProbeClient(tracer, "conn-1", "PreFlight", options.CommandTimeout);
                 await client.ConnectAsync(options.Host, options.Port, options.CommandTimeout, cancellationToken).ConfigureAwait(false);
 
                 (identity, preFlight) = await ExecutePreFlightAsync(client, cancellationToken).ConfigureAwait(false);
@@ -69,14 +68,43 @@ public sealed class S0ProbeRunner
                 }
                 else
                 {
+                    var reconnectOrdinal = 0;
                     foreach (var rawWindow in options.Windows)
                     {
                         var windowId = rawWindow.Trim().ToUpperInvariant();
                         cancellationToken.ThrowIfCancellationRequested();
 
+                        // If a prior window isolated and disconnected conn-1 (e.g. W3a/W3b unclosed stop),
+                        // establish a fresh connection and verify Idle before running another window.
+                        if (!client.IsConnected)
+                        {
+                            await client.DisposeAsync().ConfigureAwait(false);
+                            reconnectOrdinal++;
+                            client = new PhoenixProbeClient(tracer, $"conn-1-reconnect-{reconnectOrdinal}", windowId, options.CommandTimeout);
+                            await client.ConnectAsync(options.Host, options.Port, options.CommandTimeout, cancellationToken).ConfigureAwait(false);
+                            var recoveredState = await PhoenixProbeSessionHelpers.PollSystemIdleAsync(client, _timeProvider, cancellationToken).ConfigureAwait(false);
+                            if (recoveredState != PhoenixSystemState.Idle)
+                            {
+                                await client.DisconnectGracefullyAsync("recovery-not-idle").ConfigureAwait(false);
+                                windowResults.Add(new ProbeWindowResult(
+                                    windowId,
+                                    ProbeWindowVerdict.Skipped,
+                                    0,
+                                    null,
+                                    [$"Skipped because instrument did not confirm Idle on fresh connection after prior disconnect (observed: {recoveredState?.ToString() ?? "Unknown"})."],
+                                    $"Instrument not Idle before {windowId}."));
+                                overallOutcome = ProbeOverallOutcome.Failed;
+                                continue;
+                            }
+                        }
+
                         var windowResult = windowId switch
                         {
                             "W1" => await ExecuteW1BaselineAsync(client, options, cancellationToken).ConfigureAwait(false),
+                            "W2" => await W2ExclusivityScenario.ExecuteAsync(client, tracer, options, _timeProvider, cancellationToken).ConfigureAwait(false),
+                            "W3" => await W3ActiveAbortScenario.ExecuteAsync(client, tracer, options, _timeProvider, cancellationToken).ConfigureAwait(false),
+                            "W4" => await new W4DisconnectReconnectScenario(_timeProvider).ExecuteAsync(tracer, options, cancellationToken).ConfigureAwait(false),
+                            "W5" => await W5IdempotencyAndErrorsScenario.ExecuteAsync(client, options, _timeProvider, cancellationToken).ConfigureAwait(false),
                             _ => new ProbeWindowResult(windowId, ProbeWindowVerdict.Skipped, 0, null, [], $"Unsupported window '{windowId}'."),
                         };
 
@@ -90,22 +118,30 @@ public sealed class S0ProbeRunner
                     }
                 }
 
-                await client.DisconnectGracefullyAsync("run-complete").ConfigureAwait(false);
+                if (client.IsConnected)
+                {
+                    await client.DisconnectGracefullyAsync("run-complete").ConfigureAwait(false);
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 overallOutcome = ProbeOverallOutcome.Aborted;
                 errorMessage = "Probe run was interrupted by cancellation signal.";
-                tracer.RecordError("Session", "conn-1", errorMessage);
+                tracer.RecordError("Session", client?.ConnectionLabel ?? "conn-1", errorMessage);
             }
             catch (Exception ex)
             {
                 overallOutcome = ProbeOverallOutcome.Failed;
                 errorMessage = $"{ex.GetType().Name}: {ex.Message}";
-                tracer.RecordError("Session", "conn-1", errorMessage);
+                tracer.RecordError("Session", client?.ConnectionLabel ?? "conn-1", errorMessage);
             }
             finally
             {
+                if (client is not null)
+                {
+                    await client.DisposeAsync().ConfigureAwait(false);
+                }
+
                 tracer.Flush();
             }
         }
@@ -263,10 +299,8 @@ public sealed class S0ProbeRunner
         var loggedIn = false;
         var logoutSucceeded = false;
 
-        var startCenti = (int)MathF.Round(options.StartWavelengthNm * PhoenixPayloadCodec.WavelengthScaleFactor);
-        var endCenti = (int)MathF.Round(options.EndWavelengthNm * PhoenixPayloadCodec.WavelengthScaleFactor);
-        var intervalCenti = (short)MathF.Round(options.IntervalNm * PhoenixPayloadCodec.WavelengthScaleFactor);
-        var expectedCount = (Math.Abs(startCenti - endCenti) / intervalCenti) + 1;
+        var grid = WavelengthGridSpec.FromRange(options.StartWavelengthNm, options.EndWavelengthNm, options.IntervalNm);
+        var expectedCount = grid.ExpectedCount;
         var pointsByIndex = new Dictionary<uint, WavelengthPoint>(expectedCount);
         var chunkCount = 0;
         var scanStarted = false;
@@ -371,17 +405,15 @@ public sealed class S0ProbeRunner
             }
 
             scanStarted = false;
-            var postScanState = await PollPostScanStateAsync(client, cancellationToken).ConfigureAwait(false);
+            var postScanState = await PhoenixProbeSessionHelpers.PollSystemIdleAsync(client, _timeProvider, cancellationToken).ConfigureAwait(false);
 
             // Release exclusive controller before computing final verdict
-            logoutSucceeded = await TryLogoutAsync(client, options, cancellationToken).ConfigureAwait(false);
+            logoutSucceeded = await PhoenixProbeSessionHelpers.TryLogoutAsync(client, options, cancellationToken).ConfigureAwait(false);
             loggedIn = false;
 
             var metrics = ComputeW1Metrics(
                 options,
-                startCenti,
-                intervalCenti,
-                expectedCount,
+                grid,
                 chunkCount,
                 pointsByIndex,
                 duplicateIndexDetected,
@@ -414,10 +446,10 @@ public sealed class S0ProbeRunner
                 failures.Add("Non-finite wavelength value detected.");
             }
 
-            if (metrics.MaxWavelengthResidualNm > WavelengthResidualToleranceNm)
+            if (metrics.MaxWavelengthResidualNm > WavelengthGridValidator.ResidualToleranceNm)
             {
                 failures.Add(FormattableString.Invariant(
-                    $"Max float32 wavelength residual {metrics.MaxWavelengthResidualNm:E3} nm exceeded tolerance {WavelengthResidualToleranceNm:E3} nm."));
+                    $"Max float32 wavelength residual {metrics.MaxWavelengthResidualNm:E3} nm exceeded tolerance {WavelengthGridValidator.ResidualToleranceNm:E3} nm."));
             }
 
             if (metrics.PostScanState != PhoenixSystemState.Idle)
@@ -443,15 +475,13 @@ public sealed class S0ProbeRunner
         {
             if (scanStarted && client.IsConnected)
             {
-                await TryCancelActiveScanAsync(client).ConfigureAwait(false);
+                await PhoenixProbeSessionHelpers.TryCancelPassiveScanAsync(client).ConfigureAwait(false);
                 scanStarted = false;
             }
 
             var partialMetrics = ComputeW1Metrics(
                 options,
-                startCenti,
-                intervalCenti,
-                expectedCount,
+                grid,
                 chunkCount,
                 pointsByIndex,
                 duplicateIndexDetected: false,
@@ -471,168 +501,48 @@ public sealed class S0ProbeRunner
         {
             if (scanStarted && client.IsConnected)
             {
-                await TryCancelActiveScanAsync(client).ConfigureAwait(false);
+                await PhoenixProbeSessionHelpers.TryCancelPassiveScanAsync(client).ConfigureAwait(false);
             }
 
             if (loggedIn && client.IsConnected)
             {
-                await TryLogoutAsync(client, options, CancellationToken.None).ConfigureAwait(false);
+                await PhoenixProbeSessionHelpers.TryLogoutAsync(client, options, CancellationToken.None).ConfigureAwait(false);
             }
-        }
-    }
-
-    private async Task<PhoenixSystemState?> PollPostScanStateAsync(PhoenixProbeClient client, CancellationToken cancellationToken)
-    {
-        var deadline = _timeProvider.GetUtcNow() + PostScanIdlePollBudget;
-        PhoenixSystemState? lastState = null;
-
-        while (true)
-        {
-            var stateEx = await client.SendCommandAsync(PhoenixCommandIds.GetSysState, cancellationToken: cancellationToken).ConfigureAwait(false);
-            if (stateEx.Succeeded && stateEx.Response!.ResponseType == PhoenixResponseType.Success && stateEx.Response.Data.Length >= 5)
-            {
-                lastState = (PhoenixSystemState)stateEx.Response.Data[0];
-                if (lastState == PhoenixSystemState.Idle)
-                {
-                    return lastState;
-                }
-            }
-
-            if (_timeProvider.GetUtcNow() >= deadline)
-            {
-                return lastState;
-            }
-
-            await Task.Delay(TimeSpan.FromMilliseconds(25), _timeProvider, cancellationToken).ConfigureAwait(false);
-        }
-    }
-
-    private static async Task TryCancelActiveScanAsync(PhoenixProbeClient client)
-    {
-        try
-        {
-            byte[] cancelPayload = [PhoenixCommandIds.ScanPassive.Command, PhoenixCommandIds.ScanPassive.SubCommand];
-            await client.SendCommandAsync(
-                PhoenixCommandIds.CancelStop,
-                cancelPayload,
-                timeout: TimeSpan.FromMilliseconds(1500),
-                cancellationToken: CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or TimeoutException or OperationCanceledException or ObjectDisposedException)
-        {
-        }
-    }
-
-    private static async Task<bool> TryLogoutAsync(PhoenixProbeClient client, S0ProbeOptions options, CancellationToken cancellationToken)
-    {
-        try
-        {
-            var logoutPayload = PhoenixPayloadCodec.EncodeLoginRequest(PhoenixLoginType.Logout, options.AuthKey, options.UserName);
-            var logoutEx = await client.SendCommandAsync(
-                PhoenixCommandIds.UserLogin,
-                logoutPayload,
-                timeout: TimeSpan.FromSeconds(2),
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-            return logoutEx.Succeeded && logoutEx.Response!.ResponseType == PhoenixResponseType.Success;
-        }
-        catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or TimeoutException or OperationCanceledException or ObjectDisposedException)
-        {
-            return false;
         }
     }
 
     private static W1BaselineMetrics ComputeW1Metrics(
         S0ProbeOptions options,
-        int startCenti,
-        short intervalCenti,
-        int expectedCount,
+        WavelengthGridSpec grid,
         int chunkCount,
         Dictionary<uint, WavelengthPoint> pointsByIndex,
         bool duplicateIndexDetected,
         PhoenixSystemState? postScanState,
         bool logoutSucceeded)
     {
-        var observedCount = pointsByIndex.Count;
-        var isContiguous = !duplicateIndexDetected && observedCount == expectedCount;
-        for (uint i = 0; isContiguous && i < (uint)expectedCount; i++)
-        {
-            if (!pointsByIndex.ContainsKey(i))
-            {
-                isContiguous = false;
-            }
-        }
-
-        var ordered = pointsByIndex.OrderBy(kv => kv.Key).ToList();
-        var allFinite = true;
-        var isDescending = ordered.Count > 0;
-        double? minStep = null;
-        double? maxStep = null;
-        double maxResidual = 0;
-        double sumSquaredResidual = 0;
-        int? minSample = null;
-        int? maxSample = null;
-        int? minRef = null;
-        int? maxRef = null;
-
-        for (var i = 0; i < ordered.Count; i++)
-        {
-            var (idx, pt) = ordered[i];
-            if (!float.IsFinite(pt.WavelengthNm))
-            {
-                allFinite = false;
-            }
-
-            var expectedWl = (startCenti - ((long)idx * intervalCenti)) / (double)PhoenixPayloadCodec.WavelengthScaleFactor;
-            var residual = Math.Abs(pt.WavelengthNm - expectedWl);
-            if (residual > maxResidual)
-            {
-                maxResidual = residual;
-            }
-
-            sumSquaredResidual += residual * residual;
-
-            minSample = minSample.HasValue ? Math.Min(minSample.Value, pt.SampleAdc) : pt.SampleAdc;
-            maxSample = maxSample.HasValue ? Math.Max(maxSample.Value, pt.SampleAdc) : pt.SampleAdc;
-            minRef = minRef.HasValue ? Math.Min(minRef.Value, pt.ReferenceAdc) : pt.ReferenceAdc;
-            maxRef = maxRef.HasValue ? Math.Max(maxRef.Value, pt.ReferenceAdc) : pt.ReferenceAdc;
-
-            if (i > 0)
-            {
-                var prev = ordered[i - 1].Value;
-                var delta = prev.WavelengthNm - pt.WavelengthNm;
-                if (!(pt.WavelengthNm < prev.WavelengthNm))
-                {
-                    isDescending = false;
-                }
-
-                minStep = minStep.HasValue ? Math.Min(minStep.Value, delta) : delta;
-                maxStep = maxStep.HasValue ? Math.Max(maxStep.Value, delta) : delta;
-            }
-        }
-
-        var rmsResidual = ordered.Count > 0 ? Math.Sqrt(sumSquaredResidual / ordered.Count) : 0;
+        var eval = WavelengthGridValidator.Evaluate(grid, pointsByIndex, duplicateIndexDetected);
 
         return new W1BaselineMetrics(
             StartWavelengthNm: options.StartWavelengthNm,
             EndWavelengthNm: options.EndWavelengthNm,
             IntervalNm: options.IntervalNm,
             ConfiguredScanSpeed: options.ScanSpeed,
-            ExpectedPointCount: expectedCount,
-            ObservedPointCount: observedCount,
+            ExpectedPointCount: grid.ExpectedCount,
+            ObservedPointCount: eval.ObservedCount,
             ChunkCount: chunkCount,
-            IsContiguousFromZero: isContiguous,
-            IsDescendingMonotonic: isDescending,
-            AllValuesFinite: allFinite,
-            ObservedStartWavelengthNm: ordered.Count > 0 ? ordered[0].Value.WavelengthNm : null,
-            ObservedEndWavelengthNm: ordered.Count > 0 ? ordered[^1].Value.WavelengthNm : null,
-            MinStepDeltaNm: minStep,
-            MaxStepDeltaNm: maxStep,
-            MaxWavelengthResidualNm: maxResidual,
-            RmsWavelengthResidualNm: rmsResidual,
-            MinSampleAdc: minSample,
-            MaxSampleAdc: maxSample,
-            MinReferenceAdc: minRef,
-            MaxReferenceAdc: maxRef,
+            IsContiguousFromZero: eval.IsContiguousFromZero,
+            IsDescendingMonotonic: eval.IsDescendingMonotonic,
+            AllValuesFinite: eval.AllValuesFinite,
+            ObservedStartWavelengthNm: eval.ObservedStartWavelengthNm,
+            ObservedEndWavelengthNm: eval.ObservedEndWavelengthNm,
+            MinStepDeltaNm: eval.MinStepDeltaNm,
+            MaxStepDeltaNm: eval.MaxStepDeltaNm,
+            MaxWavelengthResidualNm: eval.MaxWavelengthResidualNm,
+            RmsWavelengthResidualNm: eval.RmsWavelengthResidualNm,
+            MinSampleAdc: eval.MinSampleAdc,
+            MaxSampleAdc: eval.MaxSampleAdc,
+            MinReferenceAdc: eval.MinReferenceAdc,
+            MaxReferenceAdc: eval.MaxReferenceAdc,
             PostScanState: postScanState,
             LogoutSucceeded: logoutSucceeded);
     }
