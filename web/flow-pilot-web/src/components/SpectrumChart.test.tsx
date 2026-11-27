@@ -48,4 +48,43 @@ describe('SpectrumChart', () => {
 
     expect(screen.getByText(/No discrete spectrum points/i)).toBeInTheDocument();
   });
+
+  it('renders null non-finite signals as disconnected segments without NaN SVG coords or fabricated 0.0', () => {
+    const pointsWithNulls = [
+      { wavelengthNm: 600.0, signalValue: 0.25 },
+      { wavelengthNm: 599.0, signalValue: 0.45 },
+      { wavelengthNm: 598.0, signalValue: null },
+      { wavelengthNm: 597.0, signalValue: 0.35 },
+      { wavelengthNm: 596.0, signalValue: 0.15 },
+    ];
+
+    render(
+      <SpectrumChart
+        points={pointsWithNulls}
+        xUnit="nm"
+        yUnit="A"
+        isLivePreview={false}
+        isPartial={false}
+      />,
+    );
+
+    const chart = screen.getByTestId('spectrum-chart');
+    expect(screen.getByText(/5 discrete pts/i)).toBeInTheDocument();
+    expect(screen.getByText(/1 non-finite/i)).toBeInTheDocument();
+
+    // Only the 4 finite points are plotted; null point creates a gap (2 separate polylines).
+    const markers = chart.querySelectorAll('circle[data-wavelength]');
+    expect(markers).toHaveLength(4);
+    expect(Array.from(markers).some((m) => m.getAttribute('data-wavelength') === '598')).toBe(false);
+
+    const polylines = chart.querySelectorAll('polyline');
+    expect(polylines).toHaveLength(2);
+    for (const pl of Array.from(polylines)) {
+      expect(pl.getAttribute('points')).not.toContain('NaN');
+    }
+    for (const c of Array.from(markers)) {
+      expect(c.getAttribute('cx')).not.toBe('NaN');
+      expect(c.getAttribute('cy')).not.toBe('NaN');
+    }
+  });
 });

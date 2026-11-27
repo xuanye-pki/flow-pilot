@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using System.Security.Cryptography;
+using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Server.Integration;
 
 namespace FlowPilot.Tests.Host;
@@ -18,6 +20,71 @@ public sealed class PhoenixPointDecodingTests
         }
 
         return buffer;
+    }
+
+    [Fact]
+    public async Task FetchSpoolChunksAsyncRejectsSameLengthCorruptedPayloadWhenChunkDigestMismatches()
+    {
+        var validPayload = EncodeRawPoints((400.0f, 10_000, 100_000));
+        var validDigest = Convert.ToHexStringLower(SHA256.HashData(validPayload));
+
+        // Flip 1 bit inside SampleAdc preserving exact 12-byte length.
+        var tamperedPayload = (byte[])validPayload.Clone();
+        tamperedPayload[4] ^= 0x01;
+
+        var opId = Guid.NewGuid();
+        var stubGateway = new SingleChunkGateway(new DeviceSpoolBatchResult(
+            opId.ToString("D"),
+            "primary",
+            [new DeviceSpoolChunk(opId.ToString("D"), "primary", 0, 0, 1, tamperedPayload, validDigest, true)],
+            HasMore: false,
+            TotalUnackedRemaining: 1));
+
+        var adapter = new InstrumentAcquisitionPortAdapter(new StubRuntimeService(), stubGateway);
+        var batch = await adapter.FetchSpoolChunksAsync(opId, "primary", 0);
+
+        Assert.False(batch.Reachable);
+        Assert.Empty(batch.Chunks);
+        Assert.Contains("digest mismatch", batch.Detail, StringComparison.OrdinalIgnoreCase);
+
+        // Valid payload with matching digest succeeds.
+        stubGateway.NextBatch = new DeviceSpoolBatchResult(
+            opId.ToString("D"),
+            "primary",
+            [new DeviceSpoolChunk(opId.ToString("D"), "primary", 0, 0, 1, validPayload, validDigest, true)],
+            HasMore: false,
+            TotalUnackedRemaining: 1);
+        var okBatch = await adapter.FetchSpoolChunksAsync(opId, "primary", 0);
+        Assert.True(okBatch.Reachable);
+        Assert.Single(okBatch.Chunks);
+    }
+
+    private sealed class SingleChunkGateway(DeviceSpoolBatchResult initialBatch) : IDeviceHostGateway
+    {
+        public DeviceSpoolBatchResult NextBatch { get; set; } = initialBatch;
+        public DeviceHostSessionSnapshot GetSessionSnapshot() => throw new NotSupportedException();
+        public Task<DeviceHostLiveSessionState> QueryHostSessionStateAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DeviceCommandDispatchResult> DispatchPassiveScanAsync(PassiveScanCommandRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DeviceStopResult> DispatchStopAsync(DeviceStopRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DeviceOperationQueryResult> QueryOperationAsync(string operationId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DeviceSpoolBatchResult> FetchSpoolChunksAsync(string operationId, string streamId, uint fromChunkIndex, uint maxChunks = 64, uint maxBytes = 1048576, CancellationToken cancellationToken = default)
+            => Task.FromResult(NextBatch);
+        public Task<DeviceSpoolAckResult> AckSpoolRangeAsync(string operationId, string streamId, uint fromChunkIndex, uint toChunkIndexInclusive, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public void MarkReconciliationRequired(string reason) => throw new NotSupportedException();
+        public void MarkReconciliationCompleted() => throw new NotSupportedException();
+        public bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason) => throw new NotSupportedException();
+    }
+
+    private sealed class StubRuntimeService : IInstrumentRuntimeService
+    {
+        public Task<InstrumentRuntimeSnapshot> EnsureDefaultInstrumentSeededAsync(bool openGateImmediately = false, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<InstrumentRuntimeSnapshot?> GetRuntimeAsync(string instrumentId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<InstrumentOperationRecord?> GetOperationAsync(Guid operationId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<InstrumentRuntimeSnapshot> UpdateGateStateAsync(string instrumentId, string gateState, string? gateReason, bool requiresOperatorConfirmation, long? hostGeneration = null, long? connectionGeneration = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<ArmOperationResult> TryArmOperationAsync(ArmOperationRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<ArmOperationResult> TryArmOperationInTransactionAsync(System.Data.Common.DbConnection connection, System.Data.Common.DbTransaction transaction, ArmOperationRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<AdvanceOperationStateResult> TryAdvanceOperationAsync(AdvanceOperationStateRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<TechnicalConfirmationResult> TryApplyTechnicalConfirmationAsync(TechnicalConfirmationRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     [Fact]

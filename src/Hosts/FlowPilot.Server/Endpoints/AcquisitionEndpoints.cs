@@ -2,6 +2,7 @@ using FlowPilot.HostRuntime;
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
+using FlowPilot.Server.Hubs;
 using Microsoft.AspNetCore.Mvc;
 
 namespace FlowPilot.Server.Endpoints;
@@ -112,9 +113,28 @@ public static class AcquisitionEndpoints
         {
             var service = sp.GetRequiredService<IMeasurementAcquisitionService>();
             var spectrum = await service.GetSpectrumAsync(id, ct).ConfigureAwait(false);
-            return spectrum is null
-                ? Results.NotFound(new ApiErrorResponse("NotFound", $"Acquisition '{id:D}' not found."))
-                : Results.Ok(spectrum);
+            if (spectrum is null)
+            {
+                return Results.NotFound(new ApiErrorResponse("NotFound", $"Acquisition '{id:D}' not found."));
+            }
+
+            var jsonPoints = new SpectrumPointJsonDto[spectrum.Points.Count];
+            for (var i = 0; i < spectrum.Points.Count; i++)
+            {
+                var pt = spectrum.Points[i];
+                jsonPoints[i] = new SpectrumPointJsonDto(
+                    pt.WavelengthNm,
+                    double.IsFinite(pt.SignalValue) ? pt.SignalValue : null);
+            }
+
+            return Results.Ok(new AcquisitionSpectrumHttpResponse(
+                spectrum.AcquisitionId,
+                spectrum.ArtifactId,
+                spectrum.IsPartial,
+                spectrum.PointCount,
+                spectrum.XUnit,
+                spectrum.YUnit,
+                jsonPoints));
         });
 
         async Task<IResult> DownloadArtifactAsync(Guid id, HttpContext httpContext, IServiceProvider sp, CancellationToken ct)
@@ -330,4 +350,13 @@ public static class AcquisitionEndpoints
         string FileName,
         string DownloadUrl,
         DateTimeOffset CreatedAtUtc);
+
+    internal sealed record AcquisitionSpectrumHttpResponse(
+        Guid AcquisitionId,
+        Guid? ArtifactId,
+        bool IsPartial,
+        int PointCount,
+        string XUnit,
+        string YUnit,
+        IReadOnlyList<SpectrumPointJsonDto> Points);
 }

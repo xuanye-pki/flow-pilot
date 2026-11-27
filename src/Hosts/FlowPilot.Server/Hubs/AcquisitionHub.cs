@@ -34,10 +34,14 @@ public sealed record AcquisitionUpdatedHubEvent(
     long Version,
     DateTimeOffset UpdatedAtUtc);
 
+public sealed record SpectrumPointJsonDto(
+    double WavelengthNm,
+    double? SignalValue);
+
 public sealed record SpectrumChunkStagedHubEvent(
     Guid AcquisitionId,
     int StartIndex,
-    IReadOnlyList<SpectrumPointDto> Points,
+    IReadOnlyList<SpectrumPointJsonDto> Points,
     int TotalReceivedPoints);
 
 public sealed record SystemStatusChangedHubEvent(

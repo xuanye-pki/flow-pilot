@@ -1,3 +1,4 @@
+using System.Text.Json;
 using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.ScientificData.Contracts.SpFormat;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
@@ -10,6 +11,7 @@ namespace FlowPilot.Server.Integration;
 internal sealed class ScientificDataAcquisitionPortAdapter(
     IManagedSpectrumStorage storage) : IAcquisitionScientificDataPort
 {
+    private static readonly JsonSerializerOptions SnapshotJsonOptions = new(JsonSerializerDefaults.Web);
     public async Task EnsureCommitOperationAsync(
         Guid commitOperationId,
         Guid operationId,
@@ -77,9 +79,10 @@ internal sealed class ScientificDataAcquisitionPortAdapter(
                 InstrumentId = command.InstrumentId,
                 AcquisitionId = command.AcquisitionId.ToString("D"),
                 OperationId = command.OperationId.ToString("D"),
+                MethodSnapshotJson = JsonSerializer.Serialize(command.MethodSnapshot, SnapshotJsonOptions),
                 MethodSnapshotSummary =
-                    $"{command.MethodSnapshot.StartWavelengthNm:F2}-{command.MethodSnapshot.EndWavelengthNm:F2} nm, step {command.MethodSnapshot.IntervalNm:F2} nm, speed code {command.MethodSnapshot.ScanSpeedCode}",
-                AcquiredAtUtc = DateTimeOffset.UtcNow,
+                    $"{command.MethodSnapshot.StartWavelengthNm:G}-{command.MethodSnapshot.EndWavelengthNm:G} nm, step {command.MethodSnapshot.IntervalNm:G} nm, speed code {command.MethodSnapshot.ScanSpeedCode}",
+                AcquiredAtUtc = command.AcquiredAtUtc,
             },
         };
 

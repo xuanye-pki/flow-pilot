@@ -522,4 +522,76 @@ describe('App Operator Console', () => {
       expect(screen.getByRole('button', { name: /Start Scan/i })).toBeEnabled();
     });
   });
+
+  it('closes initial GET-to-SignalR-subscribe race via post-subscribe compensating HTTP resync', async () => {
+    const realtime = new FakeRealtimeClient();
+    const runningAcq = makeAcquisition({
+      acquisitionId: 'cccccccc-cccc-cccc-cccc-cccccccccccc',
+      sampleLabel: 'Race-Window-Scan',
+      state: 'Running',
+      coverageState: 'Partial',
+      receivedPointCount: 2,
+      expectedPointCount: 5,
+      artifactId: null,
+      version: 2,
+    });
+    const completedAcq = makeAcquisition({
+      ...runningAcq,
+      state: 'Completed',
+      coverageState: 'Full',
+      receivedPointCount: 5,
+      expectedPointCount: 5,
+      artifactId: 'dddddddd-dddd-dddd-dddd-dddddddddddd',
+      version: 4,
+    });
+
+    let settledBeforeSubscribeFinishes = false;
+    realtime.subscribeInstrument = vi.fn(async (instrumentId: string) => {
+      realtime.subscribedInstruments.push(instrumentId);
+      // Simulate scan completing on server AFTER initial GET but BEFORE SignalR group subscribe returns.
+      settledBeforeSubscribeFinishes = true;
+    });
+
+    const apiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => makeOpenStatus()),
+      confirmRecovery: vi.fn(async () => undefined),
+      listAcquisitions: vi.fn(async () => ({
+        items: [settledBeforeSubscribeFinishes ? completedAcq : runningAcq],
+        totalCount: 1,
+      })),
+      getAcquisition: vi.fn(async () => (settledBeforeSubscribeFinishes ? completedAcq : runningAcq)),
+      getSpectrum: vi.fn(async (): Promise<AcquisitionSpectrumResult> => ({
+        acquisitionId: runningAcq.acquisitionId,
+        artifactId: settledBeforeSubscribeFinishes ? completedAcq.artifactId : null,
+        isPartial: !settledBeforeSubscribeFinishes,
+        pointCount: settledBeforeSubscribeFinishes ? 5 : 2,
+        xUnit: 'nm',
+        yUnit: 'A',
+        points: settledBeforeSubscribeFinishes
+          ? [
+              { wavelengthNm: 600, signalValue: 0.1 },
+              { wavelengthNm: 599, signalValue: 0.2 },
+              { wavelengthNm: 598, signalValue: 0.3 },
+              { wavelengthNm: 597, signalValue: 0.2 },
+              { wavelengthNm: 596, signalValue: 0.1 },
+            ]
+          : [
+              { wavelengthNm: 600, signalValue: 0.1 },
+              { wavelengthNm: 599, signalValue: 0.2 },
+            ],
+      })),
+      getArtifactInfo: vi.fn(async () => null),
+      startAcquisition: vi.fn(async () => runningAcq),
+      stopAcquisition: vi.fn(async () => undefined),
+    };
+
+    render(<App apiClient={apiClient} realtimeClient={realtime} />);
+
+    // Even with zero SignalR events emitted, the post-subscribe compensating GET brings UI to Completed (5 pts).
+    await waitFor(() => {
+      const chart = screen.getByTestId('spectrum-chart');
+      expect(chart.querySelectorAll('circle[data-wavelength]')).toHaveLength(5);
+      expect(screen.getAllByText(/^Completed$/i).length).toBeGreaterThanOrEqual(1);
+    });
+  });
 });

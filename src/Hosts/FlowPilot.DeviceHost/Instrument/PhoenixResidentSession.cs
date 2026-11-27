@@ -63,7 +63,8 @@ public sealed record PassiveScanDispatchOutcome(
     bool InstrumentDisconnected,
     string? Detail,
     Task? CompletionTask = null,
-    bool InsufficientDiskSpace = false);
+    bool InsufficientDiskSpace = false,
+    bool GateRejected = false);
 
 public enum StopExecutionStatus
 {
@@ -91,6 +92,8 @@ public sealed record StopExecutionResult(
 /// </summary>
 public sealed class PhoenixResidentSession : IAsyncDisposable
 {
+    private readonly ISingleInstanceLock _heldLock;
+    private readonly RuntimeGateState? _runtimeGateState;
     private readonly PhoenixConnectionOptions _options;
     private readonly PhoenixTcpTransport _transport = new();
     private readonly SemaphoreSlim _serialChannel = new(1, 1);
@@ -107,17 +110,21 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     private uint _lastObservedErrorCode;
 
     private PhoenixResidentSession(
+        ISingleInstanceLock heldLock,
         DeviceHostStore store,
         ICommandJournal journal,
         ISpoolStore spool,
         ILocalStorageSpaceMonitor spaceMonitor,
-        PhoenixConnectionOptions options)
+        PhoenixConnectionOptions options,
+        RuntimeGateState? runtimeGateState)
     {
+        _heldLock = heldLock;
         Store = store;
         Journal = journal;
         Spool = spool;
         _spaceMonitor = spaceMonitor;
         _options = options;
+        _runtimeGateState = runtimeGateState;
     }
 
     public DeviceHostStore Store { get; }
@@ -125,7 +132,12 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     public ISpoolStore Spool { get; }
     public PhoenixHardwareIdentity? HardwareIdentity { get; private set; }
     public bool IsConnected => _transport.IsConnected;
-    public bool CanAcceptNewOrdinaryWork => _canAcceptNewOrdinaryWork && IsConnected && !_shuttingDown && !Journal.HasUnreconciledState;
+    public bool CanAcceptNewOrdinaryWork =>
+        _canAcceptNewOrdinaryWork &&
+        (_runtimeGateState?.CanAcceptNewWork ?? true) &&
+        IsConnected &&
+        !_shuttingDown &&
+        !Journal.HasUnreconciledState;
     public IReadOnlyList<StartupStage> CompletedStartupStages => _completedStages;
     public PhoenixSystemState LastObservedSystemState => _lastObservedState;
     public uint LastObservedErrorCode => _lastObservedErrorCode;
@@ -153,6 +165,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         Func<ICommandJournal, ICommandJournal>? journalDecorator = null,
         Func<ISpoolStore, ISpoolStore>? spoolDecorator = null,
         ILocalStorageSpaceMonitor? spaceMonitor = null,
+        RuntimeGateState? runtimeGateState = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(heldLock);
@@ -183,7 +196,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             : new NoOpSpoolStoreDecorator(store);
         var monitor = spaceMonitor ?? DriveInfoLocalStorageSpaceMonitor.Instance;
 
-        var session = new PhoenixResidentSession(store, journal, spool, monitor, options);
+        var session = new PhoenixResidentSession(heldLock, store, journal, spool, monitor, options, runtimeGateState);
         session._completedStages.Add(StartupStage.LockVerified);
         session._completedStages.Add(StartupStage.DirectoryPermissionsVerified);
         session._completedStages.Add(StartupStage.SqliteOpenedAndRecovered);
@@ -214,6 +227,12 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
     public void SetCanAcceptNewOrdinaryWork(bool allowed)
     {
+        if (allowed && _runtimeGateState is { IsExclusivityLost: true })
+        {
+            _canAcceptNewOrdinaryWork = false;
+            return;
+        }
+
         _canAcceptNewOrdinaryWork = allowed;
     }
 
@@ -297,10 +316,41 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         }
 
         // Check if this is already a journaled command (idempotent replay check happens inside Journal,
-        // but we only enforce pre-scan disk capacity for brand-new scans).
+        // while brand-new scans enforce runtime gate, lock integrity, and pre-scan disk capacity).
         var existingOp = await Journal.GetOperationAsync(command.OperationId, cancellationToken).ConfigureAwait(false);
         if (existingOp is null)
         {
+            var lockIntegrity = _heldLock.VerifyIntegrity();
+            if (!lockIntegrity.IsValid)
+            {
+                var reason = lockIntegrity.Reason ?? "DeviceHost single-instance lock integrity failed.";
+                _canAcceptNewOrdinaryWork = false;
+                _runtimeGateState?.TripExclusivityLoss(reason);
+                return new PassiveScanDispatchOutcome(
+                    PreInvokeJournalOutcome.JournalWriteFailed,
+                    null,
+                    InstrumentBusy: false,
+                    InstrumentDisconnected: false,
+                    Detail: $"DeviceHost exclusivity lost; new ordinary scan rejected ({reason}).",
+                    GateRejected: true);
+            }
+
+            if (!CanAcceptNewOrdinaryWork)
+            {
+                var gateReason = _runtimeGateState is { IsExclusivityLost: true }
+                    ? $"DeviceHost exclusivity lost ({_runtimeGateState.ExclusivityLossReason})."
+                    : _runtimeGateState is { CanAcceptNewWork: false }
+                        ? "DeviceHost runtime gate is closed."
+                        : "DeviceHost acceptance gate is closed.";
+                return new PassiveScanDispatchOutcome(
+                    PreInvokeJournalOutcome.JournalWriteFailed,
+                    null,
+                    InstrumentBusy: false,
+                    InstrumentDisconnected: false,
+                    Detail: gateReason,
+                    GateRejected: true);
+            }
+
             var expectedPoints = EstimateExpectedPointCount(command.StartWavelengthNm, command.EndWavelengthNm, command.IntervalNm);
             var capacityCheck = await LocalStorageCapacityEvaluator.EvaluatePreScanAsync(
                 Spool,
@@ -608,17 +658,66 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                     Detail: "Instrument disconnected during Stop.");
             }
 
-            // Verify GetSysState == Idle (best-effort bounded check).
+            if (!cancelExchange.Succeeded || cancelExchange.FinalResponse?.ResponseType != PhoenixResponseType.Success)
+            {
+                _canAcceptNewOrdinaryWork = false;
+                var rejectCode = cancelExchange.FinalResponse?.ResponseType.ToString() ?? "NoResponse";
+                var rejectDetail = $"Stop '{stopOperationId}' rejected by instrument ({rejectCode}): {cancelExchange.ErrorDetail ?? "CancelStop failed"}.";
+                await BestEffortTransitionAsync(
+                    targetOperationId,
+                    JournalExecutionState.Unknown,
+                    evidenceGap: true,
+                    detail: rejectDetail,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                return new StopExecutionResult(
+                    stopOperationId,
+                    targetOperationId,
+                    StopExecutionStatus.Failed,
+                    EvidenceGap: true,
+                    ObservedPoints: opRecord?.ObservedPoints ?? 0,
+                    Detail: rejectDetail);
+            }
+
+            // Confirm physical stop completed: GetSysState MUST succeed and report Idle.
             var stateExchange = await _transport.SendSingleResponseAsync(
                 PhoenixCommandIds.GetSysState,
                 arguments: null,
                 timeout: _options.StopTimeout,
                 cancellationToken).ConfigureAwait(false);
 
-            if (stateExchange.Succeeded && stateExchange.FinalResponse is { Data.Length: >= 5 })
+            var stateQuerySucceeded = stateExchange.Succeeded &&
+                stateExchange.FinalResponse is { ResponseType: PhoenixResponseType.Success, Data.Length: >= 5 };
+            var observedState = stateQuerySucceeded
+                ? (PhoenixSystemState)stateExchange.FinalResponse!.Data[0]
+                : PhoenixSystemState.Error;
+            if (stateQuerySucceeded)
             {
-                _lastObservedState = (PhoenixSystemState)stateExchange.FinalResponse.Data[0];
-                _lastObservedErrorCode = BinaryPrimitives.ReadUInt32LittleEndian(stateExchange.FinalResponse.Data.AsSpan(1, 4));
+                _lastObservedState = observedState;
+                _lastObservedErrorCode = BinaryPrimitives.ReadUInt32LittleEndian(stateExchange.FinalResponse!.Data.AsSpan(1, 4));
+            }
+
+            if (!stateQuerySucceeded || observedState != PhoenixSystemState.Idle)
+            {
+                _canAcceptNewOrdinaryWork = false;
+                var unconfirmedDetail = stateQuerySucceeded
+                    ? $"Stop '{stopOperationId}' did not stop instrument; GetSysState reported '{observedState}'."
+                    : $"Stop '{stopOperationId}' failed to confirm Idle state: {stateExchange.ErrorDetail ?? stateExchange.FinalResponse?.ResponseType.ToString() ?? "query failed"}.";
+
+                await BestEffortTransitionAsync(
+                    targetOperationId,
+                    JournalExecutionState.Unknown,
+                    evidenceGap: true,
+                    detail: unconfirmedDetail,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                return new StopExecutionResult(
+                    stopOperationId,
+                    targetOperationId,
+                    StopExecutionStatus.Failed,
+                    EvidenceGap: true,
+                    ObservedPoints: opRecord?.ObservedPoints ?? 0,
+                    Detail: unconfirmedDetail);
             }
 
             var stopDetail = stopLogDegraded
@@ -1184,6 +1283,8 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         bool sendCancelStop)
     {
         _canAcceptNewOrdinaryWork = false;
+        var stopConfirmed = !sendCancelStop;
+
         if (sendCancelStop && IsConnected)
         {
             byte[] cancelArgs = [PhoenixCommandIds.ScanPassive.Command, PhoenixCommandIds.ScanPassive.SubCommand];
@@ -1196,13 +1297,17 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             {
                 _transport.Close();
             }
+            else if (cancelExchange.Succeeded && cancelExchange.FinalResponse?.ResponseType == PhoenixResponseType.Success)
+            {
+                stopConfirmed = true;
+            }
         }
 
         await BestEffortTransitionAsync(
             operationId,
-            JournalExecutionState.Interrupted,
+            stopConfirmed ? JournalExecutionState.Interrupted : JournalExecutionState.Unknown,
             observedPoints: preservedPoints,
-            evidenceGap: false,
+            evidenceGap: !stopConfirmed,
             detail: reason,
             CancellationToken.None).ConfigureAwait(false);
 
@@ -1241,7 +1346,13 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         }
 
         var span = Math.Abs(endWavelengthNm - startWavelengthNm);
-        return Math.Max(1, (int)Math.Floor((span / intervalNm) + 1e-9) + 1);
+        var estimated = Math.Floor((span / intervalNm) + 1e-9) + 1.0;
+        if (!double.IsFinite(estimated) || estimated < 1.0)
+        {
+            return 1;
+        }
+
+        return (int)Math.Min(estimated, 100_000.0);
     }
 
     private void ReleaseActiveOperation(string operationId)

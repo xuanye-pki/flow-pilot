@@ -180,6 +180,49 @@ public sealed class ManagedSpectrumStorageCrashWindowTests
     }
 
     [Fact]
+    public async Task CrashWindow1And4Recovery_AlwaysEnforceParentDirectorySyncBarrier()
+    {
+        using var host = await ManagedStorageTestHost.TryCreateAsync();
+        if (host is null)
+        {
+            return;
+        }
+
+        // 1. Crash Window 1 recovery: chunks.bin already exists on disk with 0 DB chunks.
+        // EnsureFileCreatedDurableAsync MUST still fsync the parent directory instead of early-returning!
+        var commit1 = Guid.NewGuid();
+        var op1 = Guid.NewGuid();
+        _ = await RunHarnessAndSigkillAtWindowAsync("w1", host, commit1, op1);
+
+        using var baselineSp = host.BuildServiceProvider();
+        var spyPublisher = new SpySyncPublisher(baselineSp.GetRequiredService<IDurableFilePublisher>());
+        using (var sp1 = host.BuildServiceProvider(publisher: spyPublisher))
+        {
+            var storage1 = sp1.GetRequiredService<IManagedSpectrumStorage>();
+            var retry = await storage1.ReceiveChunkAsync(new ReceiveSpectrumChunkRequest(
+                commit1, op1, "primary", ChunkIndex: 0, StartIndex: 0, Points: HarnessChunk0));
+            Assert.Equal(ChunkReceiveStatus.Accepted, retry.Status);
+            Assert.True(spyPublisher.EnsureFileCreatedCalls >= 1,
+                "Recovery of chunk 0 when chunks.bin exists on disk must still invoke directory fsync barrier.");
+        }
+
+        // 2. Crash Window 4 recovery: final .sp already exists on disk before PG commit.
+        // Reconcile / SealAndPublish recovery MUST invoke SyncDirectoryAsync(artifactDir) before DB commit!
+        var commit4 = Guid.NewGuid();
+        var op4 = Guid.NewGuid();
+        _ = await RunHarnessAndSigkillAtWindowAsync("w4", host, commit4, op4);
+
+        spyPublisher.SyncDirectoryPaths.Clear();
+        using (var sp4 = host.BuildServiceProvider(publisher: spyPublisher))
+        {
+            var storage4 = sp4.GetRequiredService<IManagedSpectrumStorage>();
+            var summary = await storage4.ReconcilePendingOperationsAsync();
+            Assert.Contains(summary.Entries, e => e.CommitOperationId == commit4 && e.Outcome == "ReconciledCommitted");
+            Assert.NotEmpty(spyPublisher.SyncDirectoryPaths);
+        }
+    }
+
+    [Fact]
     public async Task CrashWindow5_SigkillAfterDbCommitBeforeReceipt_ReturnsOriginalArtifactOnCommitOperationQueryOrReplay()
     {
         using var host = await ManagedStorageTestHost.TryCreateAsync();
@@ -407,6 +450,35 @@ public sealed class ManagedSpectrumStorageCrashWindowTests
         {
             _paused.TrySetResult();
             await _release.Task.WaitAsync(cancellationToken);
+        }
+    }
+
+    private sealed class SpySyncPublisher(IDurableFilePublisher inner) : IDurableFilePublisher
+    {
+        public int EnsureFileCreatedCalls { get; private set; }
+        public List<string> SyncDirectoryPaths { get; } = [];
+
+        public DurablePublishCapabilities Capabilities => inner.Capabilities;
+
+        public ValueTask EnsureDirectoryDurableAsync(string directoryPath, CancellationToken cancellationToken = default) =>
+            inner.EnsureDirectoryDurableAsync(directoryPath, cancellationToken);
+
+        public ValueTask EnsureFileCreatedDurableAsync(string filePath, CancellationToken cancellationToken = default)
+        {
+            EnsureFileCreatedCalls++;
+            return inner.EnsureFileCreatedDurableAsync(filePath, cancellationToken);
+        }
+
+        public ValueTask WriteAtOffsetDurableAsync(string filePath, long byteOffset, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken = default) =>
+            inner.WriteAtOffsetDurableAsync(filePath, byteOffset, payload, cancellationToken);
+
+        public ValueTask<DurablePublishOutcome> PublishNoReplaceAsync(string tempFilePath, string finalFilePath, CancellationToken cancellationToken = default) =>
+            inner.PublishNoReplaceAsync(tempFilePath, finalFilePath, cancellationToken);
+
+        public ValueTask SyncDirectoryAsync(string directoryPath, CancellationToken cancellationToken = default)
+        {
+            SyncDirectoryPaths.Add(directoryPath);
+            return inner.SyncDirectoryAsync(directoryPath, cancellationToken);
         }
     }
 }

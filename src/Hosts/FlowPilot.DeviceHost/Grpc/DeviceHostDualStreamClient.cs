@@ -685,7 +685,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             {
                 status = CommandDispatchStatus.InstrumentDisconnected;
             }
-            else if (outcome.InsufficientDiskSpace)
+            else if (outcome.InsufficientDiskSpace || outcome.GateRejected)
             {
                 status = CommandDispatchStatus.Rejected;
                 execState = OperationExecutionState.NotExecuted;

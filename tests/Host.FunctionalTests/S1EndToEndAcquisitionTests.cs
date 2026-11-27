@@ -384,6 +384,18 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         Assert.True(decodedSp.DSets.TryGetValue("Spectrum", out var dset));
         Assert.Equal(spectrum.PointCount, dset!.PointCount);
 
+        // Verify .sp artifact carries complete frozen MethodSnapshotJson and original acquisition timestamp.
+        Assert.NotNull(decodedSp.AcquisitionMetadata);
+        Assert.False(string.IsNullOrWhiteSpace(decodedSp.AcquisitionMetadata!.MethodSnapshotJson));
+        var decodedSnapshot = JsonSerializer.Deserialize<PassiveScanMethodSnapshot>(
+            decodedSp.AcquisitionMetadata.MethodSnapshotJson!,
+            JsonOptions);
+        Assert.Equal(created.MethodSnapshot, decodedSnapshot);
+        Assert.NotNull(decodedSp.AcquisitionMetadata.AcquiredAtUtc);
+        Assert.True(
+            Math.Abs((decodedSp.AcquisitionMetadata.AcquiredAtUtc!.Value - created.CreatedAtUtc).TotalSeconds) < 1.0,
+            $"Expected AcquiredAtUtc ({decodedSp.AcquisitionMetadata.AcquiredAtUtc}) to match acquisition CreatedAtUtc ({created.CreatedAtUtc}).");
+
         // Exact discrete float-precision wavelength preservation (JSON points == .sp X coordinates == instrument float values).
         for (var i = 0; i < dset.PointCount; i++)
         {
@@ -862,6 +874,72 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
             intervalNm = 1.0,
         });
         Assert.Equal(HttpStatusCode.Conflict, scanWhileExclLost.StatusCode);
+    }
+
+    [Fact]
+    public async Task ExtremeStepIntervalReturnsBadRequestAndNonFiniteSpectrumSerializesAsNullWithoutHttp500()
+    {
+        var connStr = GetPostgresConnectionString();
+        if (string.IsNullOrWhiteSpace(connStr))
+        {
+            return;
+        }
+
+        var harness = await StartFullStackAsync(connStr);
+
+        // 1. Extreme tiny step size (190 -> 1100 nm, step 1e-9) MUST be rejected with 400 Bad Request, never overflow!
+        var overflowAttempt = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = "extreme-step-overflow",
+            startWavelengthNm = 190.0,
+            endWavelengthNm = 1100.0,
+            intervalNm = 1e-9,
+            scanSpeedCode = 7,
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, overflowAttempt.StatusCode);
+        var overflowBody = await overflowAttempt.Content.ReadAsStringAsync();
+        Assert.Contains("InvalidParameters", overflowBody);
+
+        // 2. Non-positive ADC produces double.NaN in .sp, and GET /api/acquisitions/{id}/spectrum serializes NaN as JSON null (HTTP 200).
+        harness.Faults.InjectPassiveReadValueMutation(new FlowPilot.InstrumentSimulator.Faults.PassiveReadValueMutationRule(
+            ReadOrdinal: 1,
+            PointOffsetInBatch: 1,
+            SampleAdcDelta: -200_000_000,
+            RemainingCount: 1));
+
+        var startResp = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = "nan-spectrum-http-json",
+            startWavelengthNm = 400.0,
+            endWavelengthNm = 404.0,
+            intervalNm = 1.0,
+            scanSpeedCode = 7,
+            sampleLabel = "NonPositive-ADC-Test",
+        });
+        Assert.Equal(HttpStatusCode.Accepted, startResp.StatusCode);
+        var created = await startResp.Content.ReadFromJsonAsync<AcquisitionRecord>(JsonOptions);
+        Assert.NotNull(created);
+
+        AcquisitionRecord? settled = null;
+        await WaitUntilAsync(async () =>
+        {
+            settled = await harness.HttpClient.GetFromJsonAsync<AcquisitionRecord>($"/api/acquisitions/{created!.AcquisitionId:D}", JsonOptions);
+            return settled is { State: AcquisitionState.Completed };
+        }, TimeSpan.FromSeconds(15));
+
+        var spectrumResp = await harness.HttpClient.GetAsync($"/api/acquisitions/{created!.AcquisitionId:D}/spectrum");
+        Assert.Equal(HttpStatusCode.OK, spectrumResp.StatusCode);
+        var rawJson = await spectrumResp.Content.ReadAsStringAsync();
+        using var doc = JsonDocument.Parse(rawJson);
+        var pointsArray = doc.RootElement.GetProperty("points");
+        Assert.Equal(5, pointsArray.GetArrayLength());
+        Assert.Equal(JsonValueKind.Null, pointsArray[1].GetProperty("signalValue").ValueKind);
+        Assert.Equal(JsonValueKind.Number, pointsArray[0].GetProperty("signalValue").ValueKind);
+
+        // Binary .sp file still preserves IEEE-754 double.NaN losslessly!
+        var spBytes = await harness.HttpClient.GetByteArrayAsync($"/api/acquisitions/{created.AcquisitionId:D}/sp");
+        var decoded = harness.SpCodec.Decode(spBytes);
+        Assert.True(double.IsNaN(decoded.DSets["Spectrum"].Y.Values[1]));
     }
 
     private static int GetFreeTcpPort()

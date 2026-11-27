@@ -60,10 +60,19 @@ public sealed class SignalRAcquisitionEventPublisher(
     {
         ArgumentNullException.ThrowIfNull(points);
 
+        var jsonPoints = new SpectrumPointJsonDto[points.Count];
+        for (var i = 0; i < points.Count; i++)
+        {
+            var pt = points[i];
+            jsonPoints[i] = new SpectrumPointJsonDto(
+                pt.WavelengthNm,
+                double.IsFinite(pt.SignalValue) ? pt.SignalValue : null);
+        }
+
         var payload = new SpectrumChunkStagedHubEvent(
             AcquisitionId: acquisitionId,
             StartIndex: startIndex,
-            Points: points,
+            Points: jsonPoints,
             TotalReceivedPoints: totalReceivedPoints);
 
         var group = AcquisitionHubGroups.ForAcquisition(acquisitionId);

@@ -452,6 +452,206 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
         Assert.False(session.CanAcceptNewOrdinaryWork);
     }
 
+    [Fact]
+    public async Task ExclusivityLossLatchAndClosedAcceptanceGateRejectPhysicalDispatchBeforeJournaling()
+    {
+        var sim = StartSimulator(out _);
+        var dbPath = Path.Combine(_tempDir, "exclusivity-latch-dispatch.db");
+        var lockDir = Path.Combine(_tempDir, "excl-locks");
+        Directory.CreateDirectory(lockDir);
+
+        var lockObj = SingleInstanceLockFactory.Acquire(new SingleInstanceLockOptions
+        {
+            LockName = SingleInstanceLockIdentity.ComputeDeviceHostLockName(dbPath),
+            LockDirectory = lockDir,
+        });
+        _disposables.Add(lockObj);
+
+        var gateState = new RuntimeGateState();
+        gateState.MarkStartupReconciled(requiresOperatorConfirmation: false);
+
+        var options = new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = sim.Port,
+            CommandTimeout = TimeSpan.FromSeconds(3),
+            StopTimeout = TimeSpan.FromSeconds(3),
+        };
+
+        await using var session = await PhoenixResidentSession.StartStrictAsync(
+            lockObj,
+            dbPath,
+            options,
+            runtimeGateState: gateState);
+
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 400, 410, 1, (uint)PhoenixScanSpeed.Speed480);
+
+        // 1. Closing acceptance gate blocks brand-new scan dispatch BEFORE journaling or SDK call.
+        session.SetCanAcceptNewOrdinaryWork(false);
+        var gateClosedOutcome = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-gate-closed", "cmd-gate-closed", "PassiveScan", "v1", digest,
+            session.Journal.HostGeneration, 400, 410, 1, PhoenixScanSpeed.Speed480));
+        Assert.True(gateClosedOutcome.GateRejected);
+        Assert.Null(await session.Journal.GetOperationAsync("op-gate-closed"));
+
+        // 2. Reopen gate, then trip irreversible exclusivity-loss latch -> blocks dispatch AND cannot be reopened.
+        session.SetCanAcceptNewOrdinaryWork(true);
+        Assert.True(session.CanAcceptNewOrdinaryWork);
+
+        gateState.TripExclusivityLoss("Simulated lock file deleted externally");
+        Assert.False(session.CanAcceptNewOrdinaryWork);
+
+        // Attempt to reopen via SetCanAcceptNewOrdinaryWork(true) MUST remain blocked.
+        session.SetCanAcceptNewOrdinaryWork(true);
+        Assert.False(session.CanAcceptNewOrdinaryWork);
+
+        var latchBlockedOutcome = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-latch-blocked", "cmd-latch-blocked", "PassiveScan", "v1", digest,
+            session.Journal.HostGeneration, 400, 410, 1, PhoenixScanSpeed.Speed480));
+        Assert.True(latchBlockedOutcome.GateRejected);
+        Assert.Null(await session.Journal.GetOperationAsync("op-latch-blocked"));
+
+        // 3. Even if RuntimeGateState wasn't tripped yet, external lock file unlink is caught at dispatch boundary!
+        var sim2 = StartSimulator(out _);
+        var options2 = new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = sim2.Port,
+            CommandTimeout = TimeSpan.FromSeconds(3),
+            StopTimeout = TimeSpan.FromSeconds(3),
+        };
+        var dbPath2 = Path.Combine(_tempDir, "exclusivity-unlink-dispatch.db");
+        var lockObj2 = SingleInstanceLockFactory.Acquire(new SingleInstanceLockOptions
+        {
+            LockName = SingleInstanceLockIdentity.ComputeDeviceHostLockName(dbPath2),
+            LockDirectory = lockDir,
+        });
+        _disposables.Add(lockObj2);
+        var gateState2 = new RuntimeGateState();
+        gateState2.MarkStartupReconciled(requiresOperatorConfirmation: false);
+
+        await using var session2 = await PhoenixResidentSession.StartStrictAsync(
+            lockObj2,
+            dbPath2,
+            options2,
+            runtimeGateState: gateState2);
+
+        File.Delete(lockObj2.LockFilePath!);
+        var unlinkBlocked = await session2.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-unlink-blocked", "cmd-unlink-blocked", "PassiveScan", "v1", digest,
+            session2.Journal.HostGeneration, 400, 410, 1, PhoenixScanSpeed.Speed480));
+        Assert.True(unlinkBlocked.GateRejected);
+        Assert.True(gateState2.IsExclusivityLost);
+        Assert.Null(await session2.Journal.GetOperationAsync("op-unlink-blocked"));
+    }
+
+    [Fact]
+    public async Task StopRejectedByInstrumentOrUnconfirmedIdleMarksUnknownWithEvidenceGapAndFails()
+    {
+        // Case A: CancelStop returns Failure from instrument -> MUST NOT settle Interrupted / Stopped!
+        {
+            var sim = StartSimulator(out var faults);
+            var dbPath = Path.Combine(_tempDir, "stop-rejected.db");
+            var heldLock = AcquireLock(dbPath);
+            var options = new PhoenixConnectionOptions
+            {
+                Host = "127.0.0.1",
+                Port = sim.Port,
+                CommandTimeout = TimeSpan.FromSeconds(3),
+                StopTimeout = TimeSpan.FromSeconds(3),
+                PollInterval = TimeSpan.FromMilliseconds(15),
+            };
+
+            await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options);
+            var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 4);
+            var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 300, 340, 1, (uint)PhoenixScanSpeed.Speed480);
+
+            var scan = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+                "op-stop-reject", "cmd-stop-reject", "PassiveScan", "v1", digest,
+                session.Journal.HostGeneration, 300, 340, 1, PhoenixScanSpeed.Speed480));
+            Assert.Equal(PreInvokeJournalOutcome.Journaled, scan.JournalOutcome);
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await barrier.WaitUntilReachedAsync(cts.Token);
+
+            faults.InjectCommandFault(
+                PhoenixCommandIds.CancelStop,
+                new CommandFaultRule(OverrideResponse: PhoenixResponseType.Failure, RemainingCount: 1));
+
+            var stopResult = await session.DispatchStopAsync("stop-err-1", "op-stop-reject", "operator-stop");
+            Assert.Equal(StopExecutionStatus.Failed, stopResult.Status);
+            Assert.True(stopResult.EvidenceGap);
+            Assert.False(session.CanAcceptNewOrdinaryWork);
+
+            var op = await session.Journal.GetOperationAsync("op-stop-reject");
+            Assert.NotNull(op);
+            Assert.Equal(JournalExecutionState.Unknown, op!.State);
+            Assert.True(op.EvidenceGap);
+
+            barrier.Release();
+            await scan.CompletionTask!;
+        }
+
+        // Case B: CancelStop returns Success, but GetSysState fails / cannot confirm Idle -> MUST mark Unknown + EvidenceGap!
+        {
+            var sim = StartSimulator(out var faults);
+            var dbPath = Path.Combine(_tempDir, "stop-unconfirmed-idle.db");
+            var heldLock = AcquireLock(dbPath);
+            var options = new PhoenixConnectionOptions
+            {
+                Host = "127.0.0.1",
+                Port = sim.Port,
+                CommandTimeout = TimeSpan.FromSeconds(3),
+                StopTimeout = TimeSpan.FromSeconds(3),
+                PollInterval = TimeSpan.FromMilliseconds(15),
+            };
+
+            await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options);
+            var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 4);
+            var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 300, 340, 1, (uint)PhoenixScanSpeed.Speed480);
+
+            var scan = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+                "op-stop-busy", "cmd-stop-busy", "PassiveScan", "v1", digest,
+                session.Journal.HostGeneration, 300, 340, 1, PhoenixScanSpeed.Speed480));
+            Assert.Equal(PreInvokeJournalOutcome.Journaled, scan.JournalOutcome);
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await barrier.WaitUntilReachedAsync(cts.Token);
+
+            faults.InjectCommandFault(
+                PhoenixCommandIds.GetSysState,
+                new CommandFaultRule(OverrideResponse: PhoenixResponseType.SystemBusy, RemainingCount: 1));
+
+            var stopResult = await session.DispatchStopAsync("stop-busy-1", "op-stop-busy", "operator-stop");
+            Assert.Equal(StopExecutionStatus.Failed, stopResult.Status);
+            Assert.True(stopResult.EvidenceGap);
+            Assert.False(session.CanAcceptNewOrdinaryWork);
+
+            var op = await session.Journal.GetOperationAsync("op-stop-busy");
+            Assert.NotNull(op);
+            Assert.Equal(JournalExecutionState.Unknown, op!.State);
+            Assert.True(op.EvidenceGap);
+
+            barrier.Release();
+            await scan.CompletionTask!;
+        }
+    }
+
+    [Fact]
+    public void DriveInfoSpaceMonitorQueriesMountedDirectoryRatherThanAlwaysRootOnLinux()
+    {
+        var probeDir = Directory.Exists("/dev/shm") ? "/dev/shm" : Path.GetTempPath();
+        var nonexistentNestedDb = Path.Combine(probeDir, $"nonexistent-{Guid.NewGuid():N}", "journal.db");
+
+        var expected = new DriveInfo(probeDir).AvailableFreeSpace;
+        var actual = DriveInfoLocalStorageSpaceMonitor.Instance.GetAvailableFreeBytes(nonexistentNestedDb);
+
+        // Both point to the same mount point, so free space must be within small runtime jitter (16 MiB).
+        Assert.True(Math.Abs(actual - expected) < 16L * 1024 * 1024,
+            $"Expected free space near {expected} for '{probeDir}', got {actual}.");
+        Assert.True(actual > 0);
+    }
+
     private sealed class ConfigurableSpaceMonitor(Func<long> getFreeBytes) : ILocalStorageSpaceMonitor
     {
         public long GetAvailableFreeBytes(string path) => getFreeBytes();

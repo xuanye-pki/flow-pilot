@@ -232,8 +232,13 @@ internal sealed class ManagedSpectrumStorage : IManagedSpectrumStorage
             {
                 string chunksFilePath = ManagedStoragePathLayout.ResolveRelativePath(_options.StorageRoot, opRow.StagingPath);
 
-                // Staging creation barrier (dir metadata fsync on Linux) + deterministic offset write + Flush(true).
-                await _publisher.EnsureFileCreatedDurableAsync(chunksFilePath, cancellationToken).ConfigureAwait(false);
+                // Staging creation barrier (dir metadata fsync on Linux) on initial chunk / missing file,
+                // followed by deterministic offset write + Flush(true).
+                if (byteOffset == 0 || !File.Exists(chunksFilePath))
+                {
+                    await _publisher.EnsureFileCreatedDurableAsync(chunksFilePath, cancellationToken).ConfigureAwait(false);
+                }
+
                 await _publisher.WriteAtOffsetDurableAsync(chunksFilePath, byteOffset, payload, cancellationToken).ConfigureAwait(false);
             }
 
@@ -475,7 +480,10 @@ internal sealed class ManagedSpectrumStorage : IManagedSpectrumStorage
 
         if (File.Exists(finalPath))
         {
-            // Crash Window 4 recovery: final .sp already published on disk; verify it and reconcile DB without overwriting.
+            // Crash Window 4 recovery: final .sp already published on disk; enforce parent directory
+            // persistence barrier (in case prior run crashed between rename and fsync), verify checksum,
+            // and reconcile DB without overwriting.
+            await _publisher.SyncDirectoryAsync(artifactDir, cancellationToken).ConfigureAwait(false);
             (authoritativeSha256, authoritativeByteLength, authoritativePointCount) =
                 await VerifyPublishedSpFileAsync(finalPath, cancellationToken).ConfigureAwait(false);
             TryDeleteTempFileOnly(tmpPath);
@@ -1003,7 +1011,12 @@ internal sealed class ManagedSpectrumStorage : IManagedSpectrumStorage
 
             if (File.Exists(finalPath))
             {
-                // Crash Window 4 recovery: verify published .sp file and complete DB commit under original CommitOperationId.
+                // Crash Window 4 recovery: enforce parent directory fsync barrier before verifying
+                // published .sp file and completing DB commit under original CommitOperationId.
+                string artifactDir = Path.GetDirectoryName(finalPath)
+                    ?? throw new InvalidOperationException($"Cannot determine directory for '{finalPath}'.");
+                await _publisher.SyncDirectoryAsync(artifactDir, cancellationToken).ConfigureAwait(false);
+
                 byte[] bytes = await File.ReadAllBytesAsync(finalPath, cancellationToken).ConfigureAwait(false);
                 var doc = _codec.Decode(bytes, SpDecodeOptions.Default);
                 if (!doc.DSets.TryGetValue(SpDSetNames.Spectrum, out var dset))

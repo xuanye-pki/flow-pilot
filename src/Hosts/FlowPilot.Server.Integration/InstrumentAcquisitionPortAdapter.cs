@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Data.Common;
 using System.Globalization;
+using System.Security.Cryptography;
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement.Contracts;
 
@@ -221,6 +222,7 @@ internal sealed class InstrumentAcquisitionPortAdapter(
             var decoded = new List<DecodedSpoolChunk>(batch.Chunks.Count);
             foreach (var chunk in batch.Chunks)
             {
+                VerifyChunkDigest(chunk.Payload, chunk.ChunkDigest, operationId, chunk.StreamId, chunk.ChunkIndex);
                 var points = DecodeRawPhoenixPoints(chunk.Payload, (int)chunk.PointCount);
                 decoded.Add(new DecodedSpoolChunk(
                     chunk.StreamId,
@@ -348,6 +350,28 @@ internal sealed class InstrumentAcquisitionPortAdapter(
             cancellationToken).ConfigureAwait(false);
 
         return new ReconciliationCompletionOutcome(true, updated.GateState, updated.GateReason);
+    }
+
+    internal static void VerifyChunkDigest(
+        byte[] payload,
+        string? expectedDigest,
+        Guid operationId,
+        string streamId,
+        uint chunkIndex)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        if (string.IsNullOrWhiteSpace(expectedDigest))
+        {
+            throw new InvalidDataException(
+                $"Missing ChunkDigest for raw spool chunk ({operationId:D}, {streamId}, {chunkIndex}).");
+        }
+
+        var actualDigest = Convert.ToHexStringLower(SHA256.HashData(payload));
+        if (!string.Equals(actualDigest, expectedDigest.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException(
+                $"Raw spool chunk digest mismatch for ({operationId:D}, {streamId}, {chunkIndex}): expected '{expectedDigest}', actual '{actualDigest}'.");
+        }
     }
 
     /// <summary>

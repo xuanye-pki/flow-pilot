@@ -781,7 +781,8 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                     StreamId: PrimaryStreamId,
                     IsPartial: isPartial,
                     SampleLabel: acq.SampleLabel,
-                    MethodSnapshot: acq.MethodSnapshot),
+                    MethodSnapshot: acq.MethodSnapshot,
+                    AcquiredAtUtc: acq.CreatedAtUtc),
                 cancellationToken).ConfigureAwait(false);
 
             if (!publish.Committed || publish.ArtifactId is null)

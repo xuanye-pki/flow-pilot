@@ -40,10 +40,24 @@ public sealed class DriveInfoLocalStorageSpaceMonitor : ILocalStorageSpaceMonito
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         var fullPath = Path.GetFullPath(path);
-        var root = Path.GetPathRoot(fullPath)
-            ?? throw new InvalidOperationException($"Cannot determine filesystem root for '{fullPath}'.");
-        var drive = new DriveInfo(root);
-        return drive.AvailableFreeSpace;
+
+        if (OperatingSystem.IsWindows())
+        {
+            var root = Path.GetPathRoot(fullPath)
+                ?? throw new InvalidOperationException($"Cannot determine filesystem root for '{fullPath}'.");
+            return new DriveInfo(root).AvailableFreeSpace;
+        }
+
+        // On Unix/Linux, resolve the nearest existing ancestor directory so DriveInfo queries
+        // the mounted filesystem hosting the path (statvfs) rather than defaulting to "/".
+        var candidate = Directory.Exists(fullPath) ? fullPath : Path.GetDirectoryName(fullPath);
+        while (!string.IsNullOrEmpty(candidate) && !Directory.Exists(candidate))
+        {
+            candidate = Path.GetDirectoryName(candidate);
+        }
+
+        var driveTarget = !string.IsNullOrEmpty(candidate) ? candidate : "/";
+        return new DriveInfo(driveTarget).AvailableFreeSpace;
     }
 }
 

@@ -281,6 +281,10 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
           subscribedAcquisitionRef.current = selectedIdRef.current;
           await realtime.subscribeAcquisition(selectedIdRef.current);
         }
+        // Compensating authoritative GET closes the race window between initial GET and group subscribe.
+        if (!disposed) {
+          await resyncAll(selectedIdRef.current);
+        }
       } catch {
         if (!disposed) {
           setRealtimeState('disconnected');

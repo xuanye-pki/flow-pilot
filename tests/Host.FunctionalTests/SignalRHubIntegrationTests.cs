@@ -37,7 +37,7 @@ using Npgsql;
 namespace FlowPilot.Tests.Host;
 
 [Collection("Postgres")]
-public sealed class SignalRHubIntegrationTests : IAsyncDisposable
+public sealed class SignalRHubIntegrationTests : IAsyncLifetime
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -52,12 +52,19 @@ public sealed class SignalRHubIntegrationTests : IAsyncDisposable
         return dir;
     }
 
-    public async ValueTask DisposeAsync()
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
     {
         for (var i = _asyncDisposables.Count - 1; i >= 0; i--)
         {
             try
             {
+                if (_asyncDisposables[i] is WebApplication webApp)
+                {
+                    await webApp.StopAsync();
+                }
+
                 await _asyncDisposables[i].DisposeAsync();
             }
             catch
@@ -365,10 +372,20 @@ public sealed class SignalRHubIntegrationTests : IAsyncDisposable
             CreatedAtUtc: DateTimeOffset.UtcNow,
             UpdatedAtUtc: DateTimeOffset.UtcNow);
 
-        // None of these should throw even though IHubClients throws.
+        // None of these should throw even though IHubClients throws; non-finite signal points also project safely to null.
         await publisher.PublishAcquisitionUpdatedAsync(acq);
-        await publisher.PublishSpectrumChunkStagedAsync(acq.AcquisitionId, 0, [new SpectrumPointDto(600.0, 0.123)], 1);
+        await publisher.PublishSpectrumChunkStagedAsync(acq.AcquisitionId, 0, [new SpectrumPointDto(600.0, 0.123), new SpectrumPointDto(601.0, double.NaN)], 2);
         await publisher.PublishSystemStatusChangedAsync("inst-phoenix-1", InstrumentGateStates.Open, null);
+
+        // Verify JSON serialization of SpectrumChunkStagedHubEvent with NaN projected to null never throws.
+        var safeJson = JsonSerializer.Serialize(
+            new SpectrumChunkStagedHubEvent(
+                acq.AcquisitionId,
+                0,
+                [new SpectrumPointJsonDto(600.0, 0.123), new SpectrumPointJsonDto(601.0, null)],
+                2),
+            JsonOptions);
+        Assert.Contains("\"signalValue\":null", safeJson);
     }
 
     private sealed record ArtifactInfoDto(

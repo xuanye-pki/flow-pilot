@@ -125,6 +125,9 @@ internal sealed class LinuxDurableFilePublisher : IDurableFilePublisher
 
         if (File.Exists(fullPath))
         {
+            // Recovery path (e.g. Crash Window 1): file may already exist from a prior run that crashed
+            // before parent directory fsync completed; always enforce the directory metadata barrier.
+            LinuxStorageInterop.FsyncDirectory(parentDir);
             return;
         }
 

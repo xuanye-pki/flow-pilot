@@ -114,7 +114,8 @@ using (singleInstanceLock)
         phoenixSession = await PhoenixResidentSession.StartStrictAsync(
             singleInstanceLock,
             journalPath,
-            phoenixOptions);
+            phoenixOptions,
+            runtimeGateState: gateState);
 
         var adminSocketPath = deviceHostSection["LocalAdminUdsPath"]
             ?? LocalAdminCliRunner.ResolveDefaultSocketPath(journalPath);

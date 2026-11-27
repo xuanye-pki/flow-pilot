@@ -409,7 +409,8 @@ public sealed record PublishArtifactCommand(
     string StreamId,
     bool IsPartial,
     string? SampleLabel,
-    PassiveScanMethodSnapshot MethodSnapshot);
+    PassiveScanMethodSnapshot MethodSnapshot,
+    DateTimeOffset AcquiredAtUtc);
 
 public sealed record PublishArtifactOutcome(
     bool Committed,

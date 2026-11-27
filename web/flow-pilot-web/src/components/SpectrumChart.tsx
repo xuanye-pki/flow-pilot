@@ -32,15 +32,26 @@ export function SpectrumChart({
 
   let minX = points[0].wavelengthNm;
   let maxX = points[0].wavelengthNm;
-  let minY = points[0].signalValue;
-  let maxY = points[0].signalValue;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  let finiteSignalCount = 0;
 
   for (const pt of points) {
     if (pt.wavelengthNm < minX) minX = pt.wavelengthNm;
     if (pt.wavelengthNm > maxX) maxX = pt.wavelengthNm;
-    if (pt.signalValue < minY) minY = pt.signalValue;
-    if (pt.signalValue > maxY) maxY = pt.signalValue;
+    if (pt.signalValue !== null && Number.isFinite(pt.signalValue)) {
+      finiteSignalCount += 1;
+      if (pt.signalValue < minY) minY = pt.signalValue;
+      if (pt.signalValue > maxY) maxY = pt.signalValue;
+    }
   }
+
+  if (finiteSignalCount === 0) {
+    minY = 0;
+    maxY = 1;
+  }
+
+  const invalidSignalCount = points.length - finiteSignalCount;
 
   const plotWidth = VIEW_WIDTH - PAD_LEFT - PAD_RIGHT;
   const plotHeight = VIEW_HEIGHT - PAD_TOP - PAD_BOTTOM;
@@ -54,15 +65,35 @@ export function SpectrumChart({
   const projectY = (val: number): number =>
     spanY === 0 ? PAD_TOP + plotHeight / 2 : PAD_TOP + (1 - (val - minY) / spanY) * plotHeight;
 
-  const projected = points.map((pt) => ({
-    pt,
-    x: projectX(pt.wavelengthNm),
-    y: projectY(pt.signalValue),
-  }));
+  interface ProjectedFinitePoint {
+    pt: SpectrumChartProps['points'][number] & { signalValue: number };
+    x: number;
+    y: number;
+    idx: number;
+  }
 
-  const polylinePoints = projected
-    .map((p) => `${p.x.toFixed(2)},${p.y.toFixed(2)}`)
-    .join(' ');
+  const segments: ProjectedFinitePoint[][] = [];
+  const finitePoints: ProjectedFinitePoint[] = [];
+  let currentSegment: ProjectedFinitePoint[] = [];
+
+  points.forEach((pt, idx) => {
+    if (pt.signalValue !== null && Number.isFinite(pt.signalValue)) {
+      const projectedPt: ProjectedFinitePoint = {
+        pt: { wavelengthNm: pt.wavelengthNm, signalValue: pt.signalValue },
+        x: projectX(pt.wavelengthNm),
+        y: projectY(pt.signalValue),
+        idx,
+      };
+      finitePoints.push(projectedPt);
+      currentSegment.push(projectedPt);
+    } else if (currentSegment.length > 0) {
+      segments.push(currentSegment);
+      currentSegment = [];
+    }
+  });
+  if (currentSegment.length > 0) {
+    segments.push(currentSegment);
+  }
 
   const xTicks = 4;
   const yTicks = 4;
@@ -76,6 +107,7 @@ export function SpectrumChart({
         <span className="spectrum-meta-text">
           {points.length} discrete pts · {minX.toFixed(2)}–{maxX.toFixed(2)} {xUnit}
           {isPartial ? ' (Partial)' : ''}
+          {invalidSignalCount > 0 ? ` · ${invalidSignalCount} non-finite` : ''}
         </span>
       </div>
 
@@ -167,15 +199,20 @@ export function SpectrumChart({
           Signal ({yUnit})
         </text>
 
-        {/* Discrete trace connecting exact received points without interpolation */}
-        <polyline
-          fill="none"
-          points={polylinePoints}
-          className="chart-trace"
-        />
+        {/* Discrete traces connecting contiguous finite points without interpolation across gaps */}
+        {segments
+          .filter((seg) => seg.length >= 2)
+          .map((seg, segIdx) => (
+            <polyline
+              key={`seg-${segIdx}-${seg[0].idx}`}
+              fill="none"
+              points={seg.map((p) => `${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ')}
+              className="chart-trace"
+            />
+          ))}
 
         {/* Exact discrete coordinate markers */}
-        {projected.map(({ pt, x, y }, idx) => (
+        {finitePoints.map(({ pt, x, y, idx }) => (
           <circle
             key={`${idx}-${pt.wavelengthNm}`}
             cx={x}

@@ -111,7 +111,7 @@ export interface AcquisitionListResult {
 
 export interface SpectrumPoint {
   wavelengthNm: number;
-  signalValue: number;
+  signalValue: number | null;
 }
 
 export interface AcquisitionSpectrumResult {

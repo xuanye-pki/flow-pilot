@@ -13,6 +13,8 @@ internal static class PassiveScanMethodRules
 {
     public const string PassiveScanActionType = "PassiveScan";
     public const int PassiveScanActionVersion = 1;
+    public const double MinIntervalNm = 0.01;
+    public const int MaxExpectedPointCount = 100_000;
 
     public static string? ValidateParameters(StartAcquisitionRequest request)
     {
@@ -34,9 +36,9 @@ internal static class PassiveScanMethodRules
         }
 
         if (double.IsNaN(request.IntervalNm) || double.IsInfinity(request.IntervalNm) ||
-            request.IntervalNm <= 0.0 || request.IntervalNm > 100.0)
+            request.IntervalNm < MinIntervalNm || request.IntervalNm > 100.0)
         {
-            return "IntervalNm must be positive and at most 100 nm.";
+            return $"IntervalNm must be between {MinIntervalNm} and 100 nm.";
         }
 
         if (request.ScanSpeedCode > 10)
@@ -44,15 +46,31 @@ internal static class PassiveScanMethodRules
             return "ScanSpeedCode must be between 0 and 10.";
         }
 
+        var expectedPointsDouble = Math.Floor((Math.Abs(request.EndWavelengthNm - request.StartWavelengthNm) + request.IntervalNm * 1e-6) / request.IntervalNm) + 1.0;
+        if (!double.IsFinite(expectedPointsDouble) || expectedPointsDouble < 1.0 || expectedPointsDouble > MaxExpectedPointCount)
+        {
+            return $"Computed point count must be between 1 and {MaxExpectedPointCount}.";
+        }
+
         return null;
     }
 
     public static int ComputeExpectedPointCount(double startNm, double endNm, double intervalNm)
     {
+        if (double.IsNaN(intervalNm) || double.IsInfinity(intervalNm) || intervalNm < MinIntervalNm)
+        {
+            throw new ArgumentOutOfRangeException(nameof(intervalNm), $"IntervalNm must be at least {MinIntervalNm} nm.");
+        }
+
         var span = Math.Abs(endNm - startNm);
         var tolerance = intervalNm * 1e-6;
-        var stepCount = (int)Math.Floor((span + tolerance) / intervalNm);
-        return stepCount + 1;
+        var stepCountDouble = Math.Floor((span + tolerance) / intervalNm) + 1.0;
+        if (!double.IsFinite(stepCountDouble) || stepCountDouble < 1.0 || stepCountDouble > MaxExpectedPointCount)
+        {
+            throw new ArgumentOutOfRangeException(nameof(intervalNm), $"Computed point count exceeds maximum allowed ({MaxExpectedPointCount}).");
+        }
+
+        return (int)stepCountDouble;
     }
 
     public static string ComputeSemanticDigest(
