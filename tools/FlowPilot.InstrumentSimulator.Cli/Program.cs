@@ -16,16 +16,7 @@ public static class Program
             return;
         }
 
-        var spectrumSource = new InMemorySpectrumSource();
-
-        if (!string.IsNullOrWhiteSpace(cliOptions.FixturesDirectory) && Directory.Exists(cliOptions.FixturesDirectory))
-        {
-            foreach (var csvFile in Directory.EnumerateFiles(cliOptions.FixturesDirectory, "*.csv"))
-            {
-                var spectrum = InMemorySpectrumSource.LoadFromCsv(csvFile);
-                spectrumSource.Register(spectrum.Name, spectrum);
-            }
-        }
+        var spectrumSource = cliOptions.CreateSpectrumSource();
 
         var workstationOptions = cliOptions.ToWorkstationOptions();
 
@@ -98,7 +89,28 @@ public sealed class CliArguments
     public SignalJitterMode JitterMode { get; private set; } = SignalJitterMode.None;
     public int RandomSeed { get; private set; } = 42;
     public string? FixturesDirectory { get; private set; }
+    public string? SpectrumFilePath { get; private set; }
     public string? StateFilePath { get; private set; }
+
+    public InMemorySpectrumSource CreateSpectrumSource()
+    {
+        var spectrumSource = new InMemorySpectrumSource();
+        if (SpectrumFilePath is not null)
+        {
+            spectrumSource.SetDefault(InMemorySpectrumSource.LoadFromCsv(SpectrumFilePath));
+        }
+
+        if (!string.IsNullOrWhiteSpace(FixturesDirectory) && Directory.Exists(FixturesDirectory))
+        {
+            foreach (var csvFile in Directory.EnumerateFiles(FixturesDirectory, "*.csv"))
+            {
+                var spectrum = InMemorySpectrumSource.LoadFromCsv(csvFile);
+                spectrumSource.Register(spectrum.Name, spectrum);
+            }
+        }
+
+        return spectrumSource;
+    }
 
     public SimulatedWorkstationOptions ToWorkstationOptions()
     {
@@ -209,6 +221,15 @@ public sealed class CliArguments
                     result.FixturesDirectory = next;
                     i++;
                     break;
+                case "--spectrum-file":
+                    if (string.IsNullOrWhiteSpace(next) || next.StartsWith("--", StringComparison.Ordinal))
+                    {
+                        throw new ArgumentException("--spectrum-file requires a CSV file path.");
+                    }
+
+                    result.SpectrumFilePath = next;
+                    i++;
+                    break;
                 case "--state-file" when next is not null:
                     result.StateFilePath = next;
                     i++;
@@ -238,6 +259,7 @@ public sealed class CliArguments
               --jitter <mode>                             Signal jitter: None | Relative | Absolute (default: None)
               --seed <int>                                Random seed for deterministic jitter (default: 42)
               --fixtures-dir <dir>                        Directory of CSV spectra to register by filename
+              --spectrum-file <path>                      CSV used as the default scan spectrum (otherwise flat 0.25 A)
               --state-file <path>                         Optional JSON snapshot file loaded on startup and saved on graceful shutdown
               -h, --help                                  Show this help message
             """);

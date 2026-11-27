@@ -8,6 +8,50 @@ namespace FlowPilot.InstrumentSimulator.Tests;
 public sealed class SimulatorCliTests
 {
     [Fact]
+    public void DefaultSpectrumRemainsFlatAndInvalidFileSelectionFailsExplicitly()
+    {
+        var source = CliArguments.Parse([]).CreateSpectrumSource().GetDefaultSpectrum();
+        Assert.All(source.PrimaryValues, value => Assert.Equal(0.25, value));
+        Assert.Throws<ArgumentException>(() => CliArguments.Parse(["--spectrum-file"]));
+        Assert.Throws<ArgumentException>(() => CliArguments.Parse(["--spectrum-file", "--port", "7000"]));
+        var missingPath = Path.Combine(Path.GetTempPath(), $"missing-spectrum-{Guid.NewGuid():N}.csv");
+        Assert.Throws<FileNotFoundException>(() =>
+            CliArguments.Parse(["--spectrum-file", missingPath]).CreateSpectrumSource());
+    }
+
+    [Fact]
+    public async Task SpectrumFileFeedsNonFlatSignalIntoPassiveScan()
+    {
+        var csvPath = Path.GetFullPath(Path.Combine(
+            AppContext.BaseDirectory, "../../../../../tests/fixtures/wine-analysis/samples/chianti-1.csv"));
+        var parsed = CliArguments.Parse([
+            "--spectrum-file", csvPath, "--port", "0", "--ignore-scan-speed", "--pre-calibrated",
+        ]);
+        await using var workstation = new SimulatedWorkstation(
+            parsed.ToWorkstationOptions(), parsed.CreateSpectrumSource());
+        workstation.Start();
+        await using var client = new PhoenixTestClient();
+        await client.ConnectAsync(workstation.Mainboard.Port);
+        Assert.Equal(PhoenixResponseType.Success, await client.LoginAsync());
+        var start = await client.SendCommandAsync(
+            PhoenixCommandIds.ScanPassive, PhoenixPayloadCodec.EncodeScanRangeRequest(600f, 400f, 100f));
+        Assert.Equal(PhoenixResponseType.Success, start.ResponseType);
+
+        var points = new List<WavelengthPoint>();
+        for (var attempt = 0; attempt < 100 && points.Count < 3; attempt++)
+        {
+            var response = await client.SendCommandAsync(
+                PhoenixCommandIds.ScanPassiveRead, PhoenixPayloadCodec.EncodePassiveReadRequest((uint)points.Count));
+            points.AddRange(PhoenixPayloadCodec.DecodePassiveScanReadResponse(response.Data).Points);
+            if (points.Count < 3) await Task.Delay(10);
+        }
+
+        Assert.Equal(3, points.Count);
+        Assert.True(points.Select(p => p.SampleAdc).Distinct().Count() > 1,
+            "The requested CSV must replace the flat default spectrum in actual passive scan responses.");
+    }
+
+    [Fact]
     public void Parse_Default_ClearsPassiveBufferOnDisconnect()
     {
         var parsed = CliArguments.Parse([]);

@@ -81,6 +81,16 @@ dotnet run --project tools/FlowPilot.InstrumentSimulator.Cli -- \
   --profile lambda35-0.4.5.18 --pre-calibrated
 ```
 
+The simulator defaults to a flat `0.25 A` spectrum. For a varying curve, select a CSV as the default spectrum:
+
+```sh
+dotnet run --project tools/FlowPilot.InstrumentSimulator.Cli -- \
+  --profile lambda35-0.4.5.18 --pre-calibrated \
+  --spectrum-file "$PWD/tests/fixtures/wine-analysis/samples/chianti-1.csv"
+```
+
+This repository fixture is synthetic absorbance data covering 380–780 nm, suitable for the console's default 600→400 nm scan. It is not a real-device reference. `--fixtures-dir` only registers named spectra; it does not select the default spectrum. The Web sample label does not select an instrument spectrum. Use a new acquisition after changing the simulator source; existing spectra remain historical facts.
+
 For physical validation, omit the simulator and use the actual instrument address and identity in step 4. The S0 verified hardware is Lambda 35 Peak, protocol model `GA`, firmware `0.4.5.18`, instrument TCP port `7000`. Close other instrument clients, including UV-Touch and S0Probe, before DeviceHost takes control. Confirm calibration and safe instrument conditions before scanning. Simulator results do not establish real-device guarantees.
 
 ### 3. Start Server
