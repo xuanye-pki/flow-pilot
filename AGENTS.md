@@ -41,10 +41,11 @@ Implement vertical slices within the first-release baseline. Add layers, shared 
 
 1. Inspect relevant source, configuration, tests and documentation before editing. Identify the files to change and state a plan in 3–6 bullets.
 2. State the exact command and its purpose before running it. Check `git status --short` and preserve existing user work.
-3. Prefer small, reviewable changes and existing patterns. Do not invent APIs, configuration or paths, or silently change public contracts.
-4. Use type safety and explicit error handling. Add or update tests for changed behavior, focusing on observable outcomes and user behavior. Write code comments in English and add them only when intent is non-obvious.
-5. Run the fastest relevant check first; broaden verification when changes affect shared contracts or build configuration. Fix failures at their cause rather than weakening tests or suppressing errors.
-6. Record conflicts between requirements, contracts and implementation, and ask for clarification when needed.
+3. Prefer small, reviewable changes, existing patterns and existing repo workflows/tools; do not silently expand scope, invent APIs/configuration/paths or silently change public contracts. Do not add complexity for speculative races or edge cases outside the requirements and baseline—unless required by `Product and Data Integrity` or baseline invariants, explain the concrete failure mode, likelihood and code cost for approval first.
+4. Validate external inputs once at trust boundaries (HTTP, IPC, device protocol frames, persisted files) and pass strongly typed values inward without redundant defensive checks. Do not extract single-use helper functions prematurely; extract only for reuse, genuinely complex logic or a clear domain concept.
+5. Use type safety and explicit error handling. Add or update tests for changed behavior: test real implementations for observable outcomes and user behavior, do not mirror business logic in tests, and minimize mocks (limit test doubles to external boundaries such as hardware, network or processes). Write code comments in English only for non-obvious constraints, invariants or counter-intuitive behavior.
+6. Run the fastest relevant check first; broaden verification when changes affect shared contracts or build configuration. Fix failures at their cause rather than weakening tests or suppressing errors.
+7. Record conflicts between requirements, contracts and implementation, and ask for clarification when needed.
 
 ## Product and Data Integrity
 
