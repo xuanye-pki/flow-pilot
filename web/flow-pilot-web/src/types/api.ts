@@ -1,0 +1,247 @@
+export type AcquisitionStateName =
+  | 'Accepted'
+  | 'Armed'
+  | 'Running'
+  | 'Completing'
+  | 'Completed'
+  | 'Interrupted'
+  | 'Failed'
+  | 'Unknown'
+  | 'Rejected';
+
+export type SpectrumCoverageStateName = 'None' | 'Partial' | 'Full';
+
+export type SignalRConnectionState =
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'disconnected';
+
+const ACQUISITION_STATES: readonly AcquisitionStateName[] = [
+  'Accepted',
+  'Armed',
+  'Running',
+  'Completing',
+  'Completed',
+  'Interrupted',
+  'Failed',
+  'Unknown',
+  'Rejected',
+];
+
+const COVERAGE_STATES: readonly SpectrumCoverageStateName[] = [
+  'None',
+  'Partial',
+  'Full',
+];
+
+export function normalizeAcquisitionState(raw: number | string): AcquisitionStateName {
+  if (typeof raw === 'number' && raw >= 0 && raw < ACQUISITION_STATES.length) {
+    return ACQUISITION_STATES[raw];
+  }
+  if (typeof raw === 'string') {
+    const matched = ACQUISITION_STATES.find((s) => s.toLowerCase() === raw.toLowerCase());
+    if (matched) {
+      return matched;
+    }
+  }
+  return 'Unknown';
+}
+
+export function normalizeCoverageState(raw: number | string): SpectrumCoverageStateName {
+  if (typeof raw === 'number' && raw >= 0 && raw < COVERAGE_STATES.length) {
+    return COVERAGE_STATES[raw];
+  }
+  if (typeof raw === 'string') {
+    const matched = COVERAGE_STATES.find((s) => s.toLowerCase() === raw.toLowerCase());
+    if (matched) {
+      return matched;
+    }
+  }
+  return 'None';
+}
+
+export function isActiveAcquisitionState(state: AcquisitionStateName): boolean {
+  return state === 'Accepted' || state === 'Armed' || state === 'Running' || state === 'Completing';
+}
+
+export function isTerminalAcquisitionState(state: AcquisitionStateName): boolean {
+  return (
+    state === 'Completed' ||
+    state === 'Interrupted' ||
+    state === 'Failed' ||
+    state === 'Unknown' ||
+    state === 'Rejected'
+  );
+}
+
+export interface PassiveScanMethodSnapshot {
+  startWavelengthNm: number;
+  endWavelengthNm: number;
+  intervalNm: number;
+  scanSpeedCode: number;
+  expectedPointCount: number;
+  actionType: string;
+  actionVersion: number;
+  semanticDigest: string;
+}
+
+export interface AcquisitionRecord {
+  acquisitionId: string;
+  requestId: string;
+  instrumentId: string;
+  operationId: string | null;
+  sampleLabel: string | null;
+  methodSnapshot: PassiveScanMethodSnapshot;
+  coverageState: SpectrumCoverageStateName;
+  receivedPointCount: number;
+  expectedPointCount: number;
+  artifactId: string | null;
+  state: AcquisitionStateName;
+  failureReason: string | null;
+  version: number;
+  createdAtUtc: string;
+  updatedAtUtc: string;
+}
+
+export interface AcquisitionListResult {
+  items: AcquisitionRecord[];
+  totalCount: number;
+}
+
+export interface SpectrumPoint {
+  wavelengthNm: number;
+  signalValue: number | null;
+}
+
+export interface AcquisitionSpectrumResult {
+  acquisitionId: string;
+  artifactId: string | null;
+  isPartial: boolean;
+  pointCount: number;
+  xUnit: string;
+  yUnit: string;
+  points: SpectrumPoint[];
+}
+
+export interface ArtifactInfo {
+  artifactId: string;
+  formatId: string;
+  contentSha256: string;
+  byteLength: number;
+  isPartial: boolean;
+  pointCount: number;
+  fileName: string;
+  downloadUrl: string;
+  createdAtUtc: string;
+}
+
+export interface RuntimeGateSnapshot {
+  canAcceptNewWork: boolean;
+  isStartupReconciled: boolean;
+  isCommunicationHealthy: boolean;
+  requiresOperatorConfirmation: boolean;
+  isExclusivityLost: boolean;
+  exclusivityLossReason: string | null;
+  communicationGateReason: string | null;
+  lastConfirmedBy: string | null;
+  lastConfirmedAtUtc: string | null;
+}
+
+export interface DeviceHardwareIdentity {
+  serialNumber: string;
+  model: string;
+  firmwareVersion: string;
+  hardwareVersion: string;
+}
+
+export interface DeviceHostSessionSnapshot {
+  deviceHostId: string | null;
+  hostSessionId: string | null;
+  hostGeneration: number;
+  connectionSessionId: string | null;
+  connectionGeneration: number;
+  accessGeneration: number;
+  authorityEpoch: number;
+  controlStreamConnected: boolean;
+  spectrumStreamConnected: boolean;
+  controlConnectionId: string | null;
+  spectrumConnectionId: string | null;
+  canAcceptNewOrdinaryWork: boolean;
+  requiresReconciliation: boolean;
+  requiresOperatorConfirmation: boolean;
+  hardwareIdentity: DeviceHardwareIdentity | null;
+  lastGateReason: string | null;
+}
+
+export interface InstrumentRuntimeSnapshot {
+  instrumentId: string;
+  deviceHostId: string;
+  authorityEpoch: number;
+  hostGeneration: number;
+  connectionGeneration: number;
+  activeOperationId: string | null;
+  gateState: string;
+  gateReason: string | null;
+  requiresOperatorConfirmation: boolean;
+  hasUnknownOperation: boolean;
+  isExclusivityLost: boolean;
+  version: number;
+  updatedAtUtc: string;
+  canAcceptNewWork: boolean;
+}
+
+export interface SystemStatusResponse {
+  instrumentId: string;
+  canAcceptNewWork: boolean;
+  processGate: RuntimeGateSnapshot;
+  deviceHostSession: DeviceHostSessionSnapshot;
+  instrumentRuntime: InstrumentRuntimeSnapshot | null;
+}
+
+export interface StartAcquisitionPayload {
+  idempotencyKey?: string;
+  instrumentId?: string;
+  startWavelengthNm: number;
+  endWavelengthNm: number;
+  intervalNm: number;
+  scanSpeedCode: number;
+  sampleLabel?: string;
+}
+
+export interface ConfirmRecoveryPayload {
+  instrumentId?: string;
+  operatorName: string;
+  reason: string;
+  expectedRuntimeVersion: number;
+}
+
+export interface AcquisitionUpdatedHubEvent {
+  acquisitionId: string;
+  instrumentId: string;
+  state: number | string;
+  stateName?: string;
+  coverageState: number | string;
+  coverageStateName?: string;
+  receivedPointCount: number;
+  expectedPointCount: number;
+  artifactId: string | null;
+  failureReason: string | null;
+  sampleLabel: string | null;
+  version: number;
+  updatedAtUtc: string;
+}
+
+export interface SpectrumChunkStagedHubEvent {
+  acquisitionId: string;
+  startIndex: number;
+  points: SpectrumPoint[];
+  totalReceivedPoints: number;
+}
+
+export interface SystemStatusChangedHubEvent {
+  instrumentId: string;
+  gateState: string;
+  reason: string | null;
+  timestampUtc: string;
+}

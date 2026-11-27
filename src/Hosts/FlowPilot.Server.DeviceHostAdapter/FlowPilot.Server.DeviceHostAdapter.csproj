@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>FlowPilot.Server.DeviceHostAdapter</AssemblyName>
+    <RootNamespace>FlowPilot.Server.DeviceHostAdapter</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Grpc.AspNetCore.Server" />
+    <ProjectReference Include="../../Modules/FlowPilot.Modules.Instruments/FlowPilot.Modules.Instruments.csproj" />
+    <ProjectReference Include="../FlowPilot.DeviceHost.Protocol/FlowPilot.DeviceHost.Protocol.csproj" />
+  </ItemGroup>
+</Project>

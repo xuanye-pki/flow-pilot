@@ -1,0 +1,462 @@
+using System.Data.Common;
+
+namespace FlowPilot.Modules.Measurement.Contracts;
+
+public enum AcquisitionState
+{
+    Accepted = 0,
+    Armed = 1,
+    Running = 2,
+    Completing = 3,
+    Completed = 4,
+    Interrupted = 5,
+    Failed = 6,
+    Unknown = 7,
+    Rejected = 8,
+}
+
+public enum SpectrumCoverageState
+{
+    None = 0,
+    Partial = 1,
+    Full = 2,
+}
+
+public sealed record MeasurementPersistenceOptions
+{
+    public string ConnectionString { get; init; } = string.Empty;
+
+    public string DefaultInstrumentId { get; init; } = "inst-phoenix-1";
+}
+
+public sealed record MeasurementAdvancementOptions
+{
+    public TimeSpan RescanInterval { get; init; } = TimeSpan.FromSeconds(2);
+
+    public int PageLimit { get; init; } = 50;
+
+    public TimeSpan ActivePollDelay { get; init; } = TimeSpan.FromMilliseconds(50);
+
+    public bool EnableBackgroundWorker { get; init; } = true;
+}
+
+public sealed record PassiveScanMethodSnapshot(
+    double StartWavelengthNm,
+    double EndWavelengthNm,
+    double IntervalNm,
+    uint ScanSpeedCode,
+    int ExpectedPointCount,
+    string ActionType,
+    int ActionVersion,
+    string SemanticDigest);
+
+public sealed record StartAcquisitionRequest(
+    string IdempotencyKey,
+    string? InstrumentId,
+    double StartWavelengthNm,
+    double EndWavelengthNm,
+    double IntervalNm,
+    uint ScanSpeedCode = 7,
+    string? SampleLabel = null);
+
+public sealed record AcquisitionRecord(
+    Guid AcquisitionId,
+    Guid RequestId,
+    string InstrumentId,
+    Guid? OperationId,
+    string? SampleLabel,
+    PassiveScanMethodSnapshot MethodSnapshot,
+    SpectrumCoverageState CoverageState,
+    int ReceivedPointCount,
+    int ExpectedPointCount,
+    Guid? ArtifactId,
+    AcquisitionState State,
+    string? FailureReason,
+    long Version,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset UpdatedAtUtc);
+
+public enum StartAcquisitionStatus
+{
+    Accepted = 0,
+    IdempotentReplay = 1,
+    InvalidParameters = 2,
+    GateClosed = 3,
+    InstrumentBusy = 4,
+    UnknownOperationBlocking = 5,
+    ExclusivityLost = 6,
+    IdempotencyConflict = 7,
+    InstrumentNotFound = 8,
+}
+
+public sealed record StartAcquisitionResult(
+    StartAcquisitionStatus Status,
+    AcquisitionRecord? Acquisition,
+    string? ErrorMessage = null);
+
+public enum StopAcquisitionStatus
+{
+    StopRequested = 0,
+    AlreadyTerminal = 1,
+    NotFound = 2,
+    DeviceUnavailable = 3,
+    Failed = 4,
+}
+
+public sealed record StopAcquisitionResult(
+    StopAcquisitionStatus Status,
+    AcquisitionRecord? Acquisition,
+    string? Detail = null);
+
+public sealed record AcquisitionListResult(
+    IReadOnlyList<AcquisitionRecord> Items,
+    int TotalCount);
+
+public sealed record SpectrumPointDto(
+    double WavelengthNm,
+    double SignalValue);
+
+public sealed record AcquisitionSpectrumResult(
+    Guid AcquisitionId,
+    Guid? ArtifactId,
+    bool IsPartial,
+    int PointCount,
+    string XUnit,
+    string YUnit,
+    IReadOnlyList<SpectrumPointDto> Points);
+
+public sealed record ArtifactDownloadResult(
+    Guid ArtifactId,
+    string FileName,
+    string ContentSha256,
+    byte[] Content);
+
+/// <summary>
+/// Seam A (FT-01): in-memory wakeup signal dispatcher for the single Server background advancement loop.
+/// Production default wakes the Channel; tests may drop signals to deterministically verify PeriodicTimer recovery.
+/// </summary>
+public interface ISignalDispatcher
+{
+    ValueTask SignalWorkAvailableAsync(string reason, CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Optional notification hook for real-time updates (ticket #24 SignalR plugs in here; default is NoOp).
+/// </summary>
+public interface IAcquisitionEventPublisher
+{
+    ValueTask PublishAcquisitionUpdatedAsync(AcquisitionRecord acquisition, CancellationToken cancellationToken = default);
+
+    ValueTask PublishSpectrumChunkStagedAsync(
+        Guid acquisitionId,
+        int startIndex,
+        IReadOnlyList<SpectrumPointDto> points,
+        int totalReceivedPoints,
+        CancellationToken cancellationToken = default);
+
+    ValueTask PublishSystemStatusChangedAsync(
+        string instrumentId,
+        string gateState,
+        string? reason,
+        CancellationToken cancellationToken = default);
+}
+
+public interface IMeasurementAcquisitionService
+{
+    Task<StartAcquisitionResult> StartAcquisitionAsync(
+        StartAcquisitionRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<StopAcquisitionResult> StopAcquisitionAsync(
+        Guid acquisitionId,
+        string? reason = null,
+        CancellationToken cancellationToken = default);
+
+    Task<AcquisitionRecord?> GetAcquisitionAsync(
+        Guid acquisitionId,
+        CancellationToken cancellationToken = default);
+
+    Task<AcquisitionListResult> ListAcquisitionsAsync(
+        int limit = 50,
+        int offset = 0,
+        CancellationToken cancellationToken = default);
+
+    Task<AcquisitionSpectrumResult?> GetSpectrumAsync(
+        Guid acquisitionId,
+        CancellationToken cancellationToken = default);
+
+    Task<ArtifactDownloadResult?> GetArtifactDownloadAsync(
+        Guid acquisitionId,
+        CancellationToken cancellationToken = default);
+
+    Task<int> AdvancePendingAcquisitionsOnceAsync(CancellationToken cancellationToken = default);
+}
+
+// ============================================================================
+// Consumer Ports declared by Measurement and implemented by Server.Integration
+// ============================================================================
+
+public enum PortArmStatus
+{
+    Armed = 0,
+    GateClosed = 1,
+    InstrumentBusy = 2,
+    UnknownOperationBlocking = 3,
+    ExclusivityLost = 4,
+    InstrumentNotFound = 5,
+}
+
+public sealed record ArmInstrumentOperationCommand(
+    Guid OperationId,
+    string InstrumentId,
+    Guid DeviceCommandId,
+    string ActionType,
+    int ActionVersion,
+    string SemanticDigest);
+
+public sealed record ArmInstrumentOperationOutcome(
+    PortArmStatus Status,
+    long AuthorityEpoch,
+    long OperationVersion,
+    string? DiagnosticMessage = null);
+
+public enum PortDispatchStatus
+{
+    Accepted = 0,
+    IdempotentReplay = 1,
+    RejectedNotExecuted = 2,
+    TransientCommunicationError = 3,
+}
+
+public sealed record DispatchInstrumentScanCommand(
+    Guid OperationId,
+    Guid DeviceCommandId,
+    string ActionType,
+    int ActionVersion,
+    string SemanticDigest,
+    double StartWavelengthNm,
+    double EndWavelengthNm,
+    double IntervalNm,
+    uint ScanSpeedCode);
+
+public sealed record DispatchInstrumentScanOutcome(
+    PortDispatchStatus Status,
+    long HostGeneration,
+    long ConnectionGeneration,
+    string? Detail = null);
+
+public enum PortStopStatus
+{
+    Stopped = 0,
+    AlreadyCompleted = 1,
+    TargetNotFound = 2,
+    TimedOutIsolated = 3,
+    StopLogDegradedStopped = 4,
+    DeviceUnavailable = 5,
+    Failed = 6,
+}
+
+public sealed record StopInstrumentScanCommand(
+    Guid StopOperationId,
+    Guid TargetOperationId,
+    string Reason);
+
+public sealed record StopInstrumentScanOutcome(
+    PortStopStatus Status,
+    bool EvidenceGap,
+    uint ObservedPoints,
+    string? Detail = null);
+
+public enum PortOperationExecutionState
+{
+    Prepared = 0,
+    Armed = 1,
+    Running = 2,
+    Completed = 3,
+    Interrupted = 4,
+    Failed = 5,
+    Unknown = 6,
+    NotExecuted = 7,
+}
+
+public sealed record QueryInstrumentOperationOutcome(
+    bool Reachable,
+    bool Found,
+    PortOperationExecutionState ExecutionState,
+    long HostGeneration,
+    long ConnectionGeneration,
+    uint ObservedPoints,
+    uint UnackedChunkCount,
+    bool EvidenceGap,
+    string? Detail = null);
+
+public sealed record InstrumentOperationEvidence(
+    Guid OperationId,
+    string InstrumentId,
+    Guid DeviceCommandId,
+    long AuthorityEpoch,
+    long HostGeneration,
+    long ConnectionGeneration,
+    PortOperationExecutionState State,
+    long Version,
+    string? StatusDetail);
+
+public sealed record AdvanceInstrumentOperationCommand(
+    Guid OperationId,
+    PortOperationExecutionState TargetState,
+    long ExpectedVersion,
+    long ExpectedAuthorityEpoch,
+    long? HostGeneration = null,
+    long? ConnectionGeneration = null,
+    string? StatusDetail = null);
+
+public sealed record AdvanceInstrumentOperationOutcome(
+    bool Updated,
+    string? DiagnosticMessage = null);
+
+public sealed record DecodedSpoolChunk(
+    string StreamId,
+    uint ChunkIndex,
+    uint StartPointIndex,
+    uint PointCount,
+    IReadOnlyList<SpectrumPointDto> Points,
+    bool IsFinalChunk);
+
+public sealed record FetchSpoolBatchOutcome(
+    bool Reachable,
+    IReadOnlyList<DecodedSpoolChunk> Chunks,
+    bool HasMore,
+    uint TotalUnackedRemaining,
+    string? Detail = null);
+
+public sealed record AckSpoolRangeOutcome(
+    bool Accepted,
+    uint DeletedCount,
+    string? Detail = null);
+
+public sealed record ReconciliationCompletionOutcome(
+    bool Transitioned,
+    string? GateState = null,
+    string? GateReason = null);
+
+public interface IAcquisitionInstrumentPort
+{
+    Task<ArmInstrumentOperationOutcome> TryArmOperationInTransactionAsync(
+        DbConnection connection,
+        DbTransaction transaction,
+        ArmInstrumentOperationCommand command,
+        CancellationToken cancellationToken = default);
+
+    Task<InstrumentOperationEvidence?> GetOperationEvidenceAsync(
+        Guid operationId,
+        CancellationToken cancellationToken = default);
+
+    Task<DispatchInstrumentScanOutcome> DispatchScanAsync(
+        DispatchInstrumentScanCommand command,
+        CancellationToken cancellationToken = default);
+
+    Task<StopInstrumentScanOutcome> DispatchStopAsync(
+        StopInstrumentScanCommand command,
+        CancellationToken cancellationToken = default);
+
+    Task<QueryInstrumentOperationOutcome> QueryOperationAsync(
+        Guid operationId,
+        CancellationToken cancellationToken = default);
+
+    Task<FetchSpoolBatchOutcome> FetchSpoolChunksAsync(
+        Guid operationId,
+        string streamId,
+        uint fromChunkIndex,
+        uint maxChunks = 64,
+        uint maxBytes = 1024 * 1024,
+        CancellationToken cancellationToken = default);
+
+    Task<AckSpoolRangeOutcome> AckSpoolRangeAsync(
+        Guid operationId,
+        string streamId,
+        uint fromChunkIndex,
+        uint toChunkIndexInclusive,
+        CancellationToken cancellationToken = default);
+
+    Task<ReconciliationCompletionOutcome> TryCompleteReconciliationAsync(
+        string instrumentId,
+        CancellationToken cancellationToken = default);
+
+    Task<AdvanceInstrumentOperationOutcome> AdvanceOperationStateAsync(
+        AdvanceInstrumentOperationCommand command,
+        CancellationToken cancellationToken = default);
+}
+
+public sealed record StageChunkCommand(
+    Guid CommitOperationId,
+    Guid OperationId,
+    string StreamId,
+    int ChunkIndex,
+    int StartIndex,
+    IReadOnlyList<SpectrumPointDto> Points);
+
+public sealed record StageChunkOutcome(
+    bool DurableAckGranted,
+    bool ConflictQuarantined,
+    int PointCount,
+    string? DiagnosticMessage = null);
+
+public sealed record PublishArtifactCommand(
+    Guid CommitOperationId,
+    Guid AcquisitionId,
+    Guid OperationId,
+    string InstrumentId,
+    string StreamId,
+    bool IsPartial,
+    string? SampleLabel,
+    PassiveScanMethodSnapshot MethodSnapshot,
+    DateTimeOffset AcquiredAtUtc);
+
+public sealed record PublishArtifactOutcome(
+    bool Committed,
+    Guid? ArtifactId,
+    int PointCount,
+    bool IsPartial,
+    string? ContentSha256,
+    string? DiagnosticMessage = null);
+
+public sealed record ReadSpectrumOutcome(
+    Guid? ArtifactId,
+    bool IsPartial,
+    string XUnit,
+    string YUnit,
+    IReadOnlyList<SpectrumPointDto> Points);
+
+public interface IAcquisitionScientificDataPort
+{
+    Task EnsureCommitOperationAsync(
+        Guid commitOperationId,
+        Guid operationId,
+        CancellationToken cancellationToken = default);
+
+    Task<StageChunkOutcome> StageChunkAsync(
+        StageChunkCommand command,
+        CancellationToken cancellationToken = default);
+
+    Task<PublishArtifactOutcome> SealAndPublishAsync(
+        PublishArtifactCommand command,
+        CancellationToken cancellationToken = default);
+
+    Task CloseFailedAsync(
+        Guid commitOperationId,
+        string reason,
+        CancellationToken cancellationToken = default);
+
+    Task<ReadSpectrumOutcome?> ReadArtifactSpectrumAsync(
+        Guid artifactId,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<SpectrumPointDto>> ReadStagedSpectrumPointsAsync(
+        Guid commitOperationId,
+        string streamId,
+        CancellationToken cancellationToken = default);
+
+    Task<ArtifactDownloadResult?> ReadArtifactBytesAsync(
+        Guid artifactId,
+        CancellationToken cancellationToken = default);
+}

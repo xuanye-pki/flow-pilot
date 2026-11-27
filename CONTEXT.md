@@ -53,3 +53,17 @@ _Avoid_: Cache（缓存可随时丢弃，Spool 不可随意丢弃）
 **Durable ACK（持久化确认回执）**:
 Server 在完成所声明数据范围的受管文件耐久写入、摘要与覆盖核验及 PostgreSQL 元数据提交之后，向 `DeviceHost` 返回的精确范围确认凭证；仅覆盖已确认块，不代表整次采集完整，是 `DeviceHost` 清理对应本地暂存副本的唯一合法前提。
 _Avoid_: Transport ACK（传输层应答）、Receive ACK（仅收到内存字节不等于持久化确认）
+
+## 科学数据提交与门禁确认
+
+**CommitOperation（科学内容提交操作）**:
+以稳定幂等键标识的一次科学内容接收、分块暂存、不可变正式文件发布与恢复对账操作，是暂存清理与正式发布互斥仲裁的唯一权威边界。
+_Avoid_: FileUpload（普通文件上传）、SaveJob（通用保存任务）
+
+**Artifact（正式科学制品）**:
+经 `CommitOperation` 校验并原子发布后在 Server 登记的不可变正式科学内容实体（如原始光谱文件），在首发中仅追加、禁止普通删除或覆盖。
+_Avoid_: TempFile（临时文件）、StagingFile（暂存文件）、Preview（非权威预览）
+
+**PreSecurityTechnicalConfirmation（安全集成前技术确认）**:
+在既有产品安全系统（EXT-01）尚未接入的早期切片中，操作员用于解除通信或重启恢复门禁并持久化记录的技术确认事实；仅作运行门禁证据，不冒充产品电子签名或正式 Audit Trail。
+_Avoid_: ElectronicSignature（电子签名）、AuditApproval（正式合规审批）

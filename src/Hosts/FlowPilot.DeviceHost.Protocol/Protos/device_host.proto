@@ -1,0 +1,322 @@
+syntax = "proto3";
+
+package flowpilot.devicehost.v1;
+
+option csharp_namespace = "FlowPilot.DeviceHost.Protocol.V1";
+
+// Independent bidirectional gRPC streams between FlowPilot.Server (listener)
+// and FlowPilot.DeviceHost (active dialer).
+// ADR-0002: ControlStream and RawSpectrumStream MUST run on separate gRPC Channels,
+// separate HTTP handlers/connection pools, and separate underlying connections.
+service DeviceHostBridge {
+  rpc ControlStream (stream ControlHostMessage) returns (stream ControlServerMessage);
+  rpc RawSpectrumStream (stream SpectrumHostMessage) returns (stream SpectrumServerMessage);
+}
+
+enum RejectCode {
+  REJECT_CODE_UNSPECIFIED = 0;
+  REJECT_CODE_UNKNOWN_HOST = 1;
+  REJECT_CODE_EXTRA_HOST_NOT_ALLOWED = 2;
+  REJECT_CODE_UNAUTHENTICATED_CERT = 3;
+  REJECT_CODE_CERT_IDENTITY_MISMATCH = 4;
+  REJECT_CODE_DUPLICATE_ACTIVE_CONTROL = 5;
+  REJECT_CODE_SESSION_MISMATCH = 6;
+  REJECT_CODE_GENERATION_MISMATCH = 7;
+  REJECT_CODE_PROTOCOL_INCOMPATIBLE = 8;
+  REJECT_CODE_CONTROL_NOT_BOUND = 9;
+}
+
+enum CommandDispatchStatus {
+  COMMAND_DISPATCH_STATUS_UNSPECIFIED = 0;
+  COMMAND_DISPATCH_STATUS_ACCEPTED = 1;
+  COMMAND_DISPATCH_STATUS_IDEMPOTENT_REPLAY = 2;
+  COMMAND_DISPATCH_STATUS_SEMANTIC_CONFLICT = 3;
+  COMMAND_DISPATCH_STATUS_STALE_GENERATION = 4;
+  COMMAND_DISPATCH_STATUS_JOURNAL_WRITE_FAILED = 5;
+  COMMAND_DISPATCH_STATUS_INSTRUMENT_BUSY = 6;
+  COMMAND_DISPATCH_STATUS_INSTRUMENT_DISCONNECTED = 7;
+  COMMAND_DISPATCH_STATUS_REJECTED = 8;
+}
+
+enum OperationExecutionState {
+  OPERATION_EXECUTION_STATE_UNSPECIFIED = 0;
+  OPERATION_EXECUTION_STATE_PRE_INVOKE_JOURNALED = 1;
+  OPERATION_EXECUTION_STATE_IN_FLIGHT = 2;
+  OPERATION_EXECUTION_STATE_COMPLETED = 3;
+  OPERATION_EXECUTION_STATE_INTERRUPTED = 4;
+  OPERATION_EXECUTION_STATE_FAILED = 5;
+  OPERATION_EXECUTION_STATE_UNKNOWN = 6;
+  OPERATION_EXECUTION_STATE_NOT_EXECUTED = 7;
+  OPERATION_EXECUTION_STATE_SEMANTIC_CONFLICT = 8;
+}
+
+enum StopDispatchStatus {
+  STOP_DISPATCH_STATUS_UNSPECIFIED = 0;
+  STOP_DISPATCH_STATUS_STOPPED = 1;
+  STOP_DISPATCH_STATUS_ALREADY_COMPLETED = 2;
+  STOP_DISPATCH_STATUS_TARGET_NOT_FOUND = 3;
+  STOP_DISPATCH_STATUS_TIMED_OUT_ISOLATED = 4;
+  STOP_DISPATCH_STATUS_STOP_LOG_DEGRADED_STOPPED = 5;
+  STOP_DISPATCH_STATUS_FAILED = 6;
+}
+
+enum InstrumentStateCode {
+  INSTRUMENT_STATE_CODE_UNSPECIFIED = 0;
+  INSTRUMENT_STATE_CODE_IDLE = 1;
+  INSTRUMENT_STATE_CODE_BUSY = 2;
+  INSTRUMENT_STATE_CODE_INIT = 3;
+  INSTRUMENT_STATE_CODE_ERROR = 4;
+  INSTRUMENT_STATE_CODE_DISCONNECTED = 5;
+}
+
+// ============================================================================
+// Control Stream Messages
+// ============================================================================
+
+message ControlHostMessage {
+  string correlation_id = 1;
+  oneof payload {
+    ControlHello hello = 2;
+    CommandDispatchResponse command_response = 3;
+    StopDispatchResponse stop_response = 4;
+    OperationQueryResponse query_response = 5;
+    SessionStateReport session_report = 6;
+    HostEventNotice event_notice = 7;
+    HeartbeatPong heartbeat_pong = 8;
+  }
+}
+
+message ControlServerMessage {
+  string correlation_id = 1;
+  oneof payload {
+    ControlWelcome welcome = 2;
+    DispatchCommandRequest dispatch_command = 3;
+    DispatchStopRequest dispatch_stop = 4;
+    QueryOperationRequest query_operation = 5;
+    GetSessionStateRequest get_session_state = 6;
+    GateUpdateNotice gate_update = 7;
+    HeartbeatPing heartbeat_ping = 8;
+  }
+}
+
+message HardwareIdentityInfo {
+  string serial_number = 1;
+  string model = 2;
+  string firmware_version = 3;
+  string hardware_version = 4;
+}
+
+message ControlHello {
+  string protocol_version = 1;
+  string device_host_id = 2;
+  string host_session_id = 3;
+  int64 host_generation = 4;
+  string connection_session_id = 5;
+  int64 connection_generation = 6;
+  HardwareIdentityInfo hardware_identity = 7;
+  repeated string capabilities = 8;
+  bool has_unreconciled_state = 9;
+  repeated string pending_operation_ids = 10;
+  bool instrument_connected = 11;
+}
+
+message ControlWelcome {
+  bool accepted = 1;
+  RejectCode reject_code = 2;
+  optional string reject_reason = 3;
+  string bound_device_host_id = 4;
+  string bound_host_session_id = 5;
+  int64 bound_access_generation = 6;
+  int64 authority_epoch = 7;
+  string server_protocol_version = 8;
+  bool can_accept_new_ordinary_work = 9;
+}
+
+message PassiveScanParameters {
+  double start_wavelength_nm = 1;
+  double end_wavelength_nm = 2;
+  double interval_nm = 3;
+  uint32 scan_speed_code = 4;
+}
+
+message DispatchCommandRequest {
+  string operation_id = 1;
+  string device_command_id = 2;
+  string action_type = 3;
+  string action_version = 4;
+  string semantic_digest = 5;
+  string expected_host_session_id = 6;
+  int64 expected_host_generation = 7;
+  string expected_connection_session_id = 8;
+  int64 expected_connection_generation = 9;
+  int64 expected_access_generation = 10;
+  int64 authority_epoch = 11;
+  PassiveScanParameters passive_scan = 12;
+}
+
+message CommandDispatchResponse {
+  string operation_id = 1;
+  string device_command_id = 2;
+  CommandDispatchStatus status = 3;
+  int64 host_generation = 4;
+  int64 connection_generation = 5;
+  OperationExecutionState execution_state = 6;
+  uint32 observed_points = 7;
+  optional string detail = 8;
+}
+
+message DispatchStopRequest {
+  string stop_operation_id = 1;
+  string target_operation_id = 2;
+  optional string target_host_session_id = 3;
+  optional int64 target_host_generation = 4;
+  string reason = 5;
+  bool priority_urgent = 6;
+}
+
+message StopDispatchResponse {
+  string stop_operation_id = 1;
+  string target_operation_id = 2;
+  StopDispatchStatus status = 3;
+  bool evidence_gap = 4;
+  uint32 observed_points = 5;
+  optional string detail = 6;
+}
+
+message QueryOperationRequest {
+  string operation_id = 1;
+}
+
+message OperationQueryResponse {
+  string operation_id = 1;
+  bool found = 2;
+  optional string device_command_id = 3;
+  optional string semantic_digest = 4;
+  int64 host_generation = 5;
+  int64 connection_generation = 6;
+  OperationExecutionState execution_state = 7;
+  uint32 observed_points = 8;
+  uint32 unacked_chunk_count = 9;
+  bool evidence_gap = 10;
+  optional string detail = 11;
+}
+
+message GetSessionStateRequest {
+}
+
+message SessionStateReport {
+  string host_session_id = 1;
+  int64 host_generation = 2;
+  string connection_session_id = 3;
+  int64 connection_generation = 4;
+  int64 access_generation = 5;
+  bool instrument_connected = 6;
+  InstrumentStateCode instrument_state = 7;
+  optional uint32 instrument_error_code = 8;
+  optional string active_operation_id = 9;
+  bool can_accept_new_ordinary_work = 10;
+  uint32 pending_spool_chunks = 11;
+}
+
+message HostEventNotice {
+  string event_type = 1;
+  optional string operation_id = 2;
+  uint32 observed_points = 3;
+  optional string detail = 4;
+}
+
+message GateUpdateNotice {
+  bool can_accept_new_ordinary_work = 1;
+  int64 authority_epoch = 2;
+  optional string reason = 3;
+}
+
+message HeartbeatPing {
+  string nonce = 1;
+  int64 unix_ms = 2;
+}
+
+message HeartbeatPong {
+  string nonce = 1;
+  int64 unix_ms = 2;
+}
+
+// ============================================================================
+// Raw Spectrum Stream Messages
+// ============================================================================
+
+message SpectrumHostMessage {
+  string correlation_id = 1;
+  oneof payload {
+    SpectrumBindRequest bind = 2;
+    SpoolChunksResponse chunks_response = 3;
+    AckSpoolRangeResponse ack_response = 4;
+    HeartbeatPong heartbeat_pong = 5;
+  }
+}
+
+message SpectrumServerMessage {
+  string correlation_id = 1;
+  oneof payload {
+    SpectrumBindResponse bind_response = 2;
+    FetchSpoolChunksRequest fetch_chunks = 3;
+    AckSpoolRangeRequest ack_range = 4;
+    HeartbeatPing heartbeat_ping = 5;
+  }
+}
+
+message SpectrumBindRequest {
+  string protocol_version = 1;
+  string device_host_id = 2;
+  string host_session_id = 3;
+  int64 host_generation = 4;
+  int64 access_generation = 5;
+}
+
+message SpectrumBindResponse {
+  bool accepted = 1;
+  RejectCode reject_code = 2;
+  optional string reject_reason = 3;
+}
+
+message FetchSpoolChunksRequest {
+  string operation_id = 1;
+  string stream_id = 2;
+  uint32 from_chunk_index = 3;
+  uint32 max_chunks = 4;
+  uint32 max_bytes = 5;
+}
+
+message SpoolChunkData {
+  string operation_id = 1;
+  string stream_id = 2;
+  uint32 chunk_index = 3;
+  uint32 start_point_index = 4;
+  uint32 point_count = 5;
+  bytes payload = 6;
+  string chunk_digest = 7;
+  bool is_final_chunk = 8;
+}
+
+message SpoolChunksResponse {
+  string operation_id = 1;
+  string stream_id = 2;
+  repeated SpoolChunkData chunks = 3;
+  bool has_more = 4;
+  uint32 total_unacked_remaining = 5;
+}
+
+message AckSpoolRangeRequest {
+  string operation_id = 1;
+  string stream_id = 2;
+  uint32 from_chunk_index = 3;
+  uint32 to_chunk_index_inclusive = 4;
+}
+
+message AckSpoolRangeResponse {
+  string operation_id = 1;
+  string stream_id = 2;
+  bool accepted = 3;
+  uint32 deleted_count = 4;
+  optional string detail = 5;
+}

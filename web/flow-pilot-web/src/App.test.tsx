@@ -1,0 +1,597 @@
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { App } from './App';
+import type { FlowPilotApiClient } from './services/apiClient';
+import type { AcquisitionRealtimeClient } from './services/realtimeClient';
+import type {
+  AcquisitionRecord,
+  AcquisitionSpectrumResult,
+  AcquisitionUpdatedHubEvent,
+  ArtifactInfo,
+  SpectrumChunkStagedHubEvent,
+  SystemStatusChangedHubEvent,
+  SystemStatusResponse,
+} from './types/api';
+
+class FakeRealtimeClient implements AcquisitionRealtimeClient {
+  readonly subscribedInstruments: string[] = [];
+  readonly subscribedAcquisitions: string[] = [];
+
+  private acqHandlers = new Set<(e: AcquisitionUpdatedHubEvent) => void>();
+  private chunkHandlers = new Set<(e: SpectrumChunkStagedHubEvent) => void>();
+  private statusHandlers = new Set<(e: SystemStatusChangedHubEvent) => void>();
+  private reconnectingHandlers = new Set<(err?: Error) => void>();
+  private reconnectedHandlers = new Set<(id?: string) => void>();
+  private closeHandlers = new Set<(err?: Error) => void>();
+
+  start = vi.fn(async () => undefined);
+  stop = vi.fn(async () => undefined);
+
+  subscribeInstrument = vi.fn(async (instrumentId: string) => {
+    this.subscribedInstruments.push(instrumentId);
+  });
+
+  unsubscribeInstrument = vi.fn(async () => undefined);
+
+  subscribeAcquisition = vi.fn(async (acquisitionId: string) => {
+    this.subscribedAcquisitions.push(acquisitionId);
+  });
+
+  unsubscribeAcquisition = vi.fn(async () => undefined);
+
+  onAcquisitionUpdated(handler: (event: AcquisitionUpdatedHubEvent) => void): () => void {
+    this.acqHandlers.add(handler);
+    return () => this.acqHandlers.delete(handler);
+  }
+
+  onSpectrumChunkStaged(handler: (event: SpectrumChunkStagedHubEvent) => void): () => void {
+    this.chunkHandlers.add(handler);
+    return () => this.chunkHandlers.delete(handler);
+  }
+
+  onSystemStatusChanged(handler: (event: SystemStatusChangedHubEvent) => void): () => void {
+    this.statusHandlers.add(handler);
+    return () => this.statusHandlers.delete(handler);
+  }
+
+  onReconnecting(handler: (error?: Error) => void): () => void {
+    this.reconnectingHandlers.add(handler);
+    return () => this.reconnectingHandlers.delete(handler);
+  }
+
+  onReconnected(handler: (connectionId?: string) => void): () => void {
+    this.reconnectedHandlers.add(handler);
+    return () => this.reconnectedHandlers.delete(handler);
+  }
+
+  onClose(handler: (error?: Error) => void): () => void {
+    this.closeHandlers.add(handler);
+    return () => this.closeHandlers.delete(handler);
+  }
+
+  emitAcquisitionUpdated(event: AcquisitionUpdatedHubEvent): void {
+    for (const h of this.acqHandlers) h(event);
+  }
+
+  emitSpectrumChunkStaged(event: SpectrumChunkStagedHubEvent): void {
+    for (const h of this.chunkHandlers) h(event);
+  }
+
+  emitSystemStatusChanged(event: SystemStatusChangedHubEvent): void {
+    for (const h of this.statusHandlers) h(event);
+  }
+
+  emitReconnecting(): void {
+    for (const h of this.reconnectingHandlers) h(new Error('Simulated network drop'));
+  }
+
+  emitReconnected(): void {
+    for (const h of this.reconnectedHandlers) h('reconnected-conn-2');
+  }
+}
+
+function makeOpenStatus(version = 3): SystemStatusResponse {
+  return {
+    instrumentId: 'inst-phoenix-1',
+    canAcceptNewWork: true,
+    processGate: {
+      canAcceptNewWork: true,
+      isStartupReconciled: true,
+      isCommunicationHealthy: true,
+      requiresOperatorConfirmation: false,
+      isExclusivityLost: false,
+      exclusivityLossReason: null,
+      communicationGateReason: null,
+      lastConfirmedBy: null,
+      lastConfirmedAtUtc: null,
+    },
+    deviceHostSession: {
+      deviceHostId: 'host-1',
+      hostSessionId: 'hs-1',
+      hostGeneration: 2,
+      connectionSessionId: 'cs-1',
+      connectionGeneration: 1,
+      accessGeneration: 1,
+      authorityEpoch: 1,
+      controlStreamConnected: true,
+      spectrumStreamConnected: true,
+      controlConnectionId: 'ctrl-1',
+      spectrumConnectionId: 'spec-1',
+      canAcceptNewOrdinaryWork: true,
+      requiresReconciliation: false,
+      requiresOperatorConfirmation: false,
+      hardwareIdentity: {
+        serialNumber: 'L35-9901',
+        model: 'GA',
+        firmwareVersion: '0.4.5.18',
+        hardwareVersion: '1.0',
+      },
+      lastGateReason: null,
+    },
+    instrumentRuntime: {
+      instrumentId: 'inst-phoenix-1',
+      deviceHostId: 'host-1',
+      authorityEpoch: 1,
+      hostGeneration: 2,
+      connectionGeneration: 1,
+      activeOperationId: null,
+      gateState: 'Open',
+      gateReason: null,
+      requiresOperatorConfirmation: false,
+      hasUnknownOperation: false,
+      isExclusivityLost: false,
+      version,
+      updatedAtUtc: '2026-11-26T10:00:00Z',
+      canAcceptNewWork: true,
+    },
+  };
+}
+
+function makeAcquisition(overrides?: Partial<AcquisitionRecord>): AcquisitionRecord {
+  return {
+    acquisitionId: '11111111-1111-1111-1111-111111111111',
+    requestId: '22222222-2222-2222-2222-222222222222',
+    instrumentId: 'inst-phoenix-1',
+    operationId: '33333333-3333-3333-3333-333333333333',
+    sampleLabel: 'Cabernet-Batch-01',
+    methodSnapshot: {
+      startWavelengthNm: 600,
+      endWavelengthNm: 500,
+      intervalNm: 2,
+      scanSpeedCode: 7,
+      expectedPointCount: 51,
+      actionType: 'PassiveScan',
+      actionVersion: 1,
+      semanticDigest: 'sha256-method-digest-abc123',
+    },
+    coverageState: 'Full',
+    receivedPointCount: 51,
+    expectedPointCount: 51,
+    artifactId: '44444444-4444-4444-4444-444444444444',
+    state: 'Completed',
+    failureReason: null,
+    version: 4,
+    createdAtUtc: '2026-11-26T10:00:00Z',
+    updatedAtUtc: '2026-11-26T10:00:05Z',
+    ...overrides,
+  };
+}
+
+describe('App Operator Console', () => {
+  it('streams real-time SignalR progress and discrete 2D spectrum, and supports Stop interaction', async () => {
+    const user = userEvent.setup();
+    const realtime = new FakeRealtimeClient();
+
+    const runningAcq = makeAcquisition({
+      acquisitionId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+      sampleLabel: 'Live-Wine-Sample',
+      state: 'Armed',
+      coverageState: 'None',
+      receivedPointCount: 0,
+      expectedPointCount: 26,
+      artifactId: null,
+      version: 1,
+    });
+
+    const interruptedAcq = makeAcquisition({
+      ...runningAcq,
+      state: 'Interrupted',
+      coverageState: 'Partial',
+      receivedPointCount: 3,
+      artifactId: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+      version: 3,
+    });
+
+    let currentAcq: AcquisitionRecord | null = null;
+
+    const apiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => makeOpenStatus()),
+      confirmRecovery: vi.fn(async () => undefined),
+      listAcquisitions: vi.fn(async () => ({
+        items: currentAcq ? [currentAcq] : [],
+        totalCount: currentAcq ? 1 : 0,
+      })),
+      getAcquisition: vi.fn(async () => currentAcq ?? interruptedAcq),
+      getSpectrum: vi.fn(async (): Promise<AcquisitionSpectrumResult> => ({
+        acquisitionId: runningAcq.acquisitionId,
+        artifactId: currentAcq?.artifactId ?? null,
+        isPartial: true,
+        pointCount: 3,
+        xUnit: 'nm',
+        yUnit: 'A',
+        points: [
+          { wavelengthNm: 599.94, signalValue: 0.12 },
+          { wavelengthNm: 598.02, signalValue: 0.34 },
+          { wavelengthNm: 595.99, signalValue: 0.27 },
+        ],
+      })),
+      getArtifactInfo: vi.fn(async (): Promise<ArtifactInfo | null> =>
+        currentAcq?.artifactId
+          ? {
+              artifactId: currentAcq.artifactId,
+              formatId: 'Pki.Matchar.DSet.IDSet2D.v1',
+              contentSha256: 'deadbeef0123456789abcdef',
+              byteLength: 1024,
+              isPartial: true,
+              pointCount: 3,
+              fileName: `${currentAcq.artifactId}.sp`,
+              downloadUrl: `/api/acquisitions/${runningAcq.acquisitionId}/sp`,
+              createdAtUtc: '2026-11-26T10:00:05Z',
+            }
+          : null,
+      ),
+      startAcquisition: vi.fn(async () => {
+        currentAcq = runningAcq;
+        return runningAcq;
+      }),
+      stopAcquisition: vi.fn(async () => undefined),
+    };
+
+    render(<App apiClient={apiClient} realtimeClient={realtime} />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Open \(Ready\)/i)).toBeInTheDocument();
+    });
+
+    const sampleInput = screen.getByLabelText(/Sample Label/i);
+    await user.clear(sampleInput);
+    await user.type(sampleInput, 'Live-Wine-Sample');
+    await user.click(screen.getByRole('button', { name: /Start Scan/i }));
+
+    await waitFor(() => {
+      expect(apiClient.startAcquisition).toHaveBeenCalledTimes(1);
+    });
+
+    // Emit live SignalR updates and discrete spectrum chunk points.
+    await act(async () => {
+      realtime.emitAcquisitionUpdated({
+        acquisitionId: runningAcq.acquisitionId,
+        instrumentId: 'inst-phoenix-1',
+        state: 2, // Running
+        stateName: 'Running',
+        coverageState: 1, // Partial
+        coverageStateName: 'Partial',
+        receivedPointCount: 3,
+        expectedPointCount: 26,
+        artifactId: null,
+        failureReason: null,
+        sampleLabel: 'Live-Wine-Sample',
+        version: 2,
+        updatedAtUtc: '2026-11-26T10:00:02Z',
+      });
+
+      realtime.emitSpectrumChunkStaged({
+        acquisitionId: runningAcq.acquisitionId,
+        startIndex: 0,
+        points: [
+          { wavelengthNm: 599.94, signalValue: 0.12 },
+          { wavelengthNm: 598.02, signalValue: 0.34 },
+          { wavelengthNm: 595.99, signalValue: 0.27 },
+        ],
+        totalReceivedPoints: 3,
+      });
+    });
+
+    const chart = await screen.findByTestId('spectrum-chart');
+    expect(chart.querySelectorAll('circle[data-wavelength]')).toHaveLength(3);
+    expect(screen.getByText(/Non-Authoritative Live Preview/i)).toBeInTheDocument();
+
+    // Click Stop button while Running.
+    const stopButton = screen.getByRole('button', { name: /^Stop$/i });
+    expect(stopButton).toBeEnabled();
+    await user.click(stopButton);
+    expect(apiClient.stopAcquisition).toHaveBeenCalledWith(runningAcq.acquisitionId, expect.any(String));
+
+    // Simulate settlement to Interrupted -> triggers authoritative resync.
+    currentAcq = interruptedAcq;
+    await act(async () => {
+      realtime.emitAcquisitionUpdated({
+        acquisitionId: interruptedAcq.acquisitionId,
+        instrumentId: 'inst-phoenix-1',
+        state: 5, // Interrupted
+        stateName: 'Interrupted',
+        coverageState: 1,
+        coverageStateName: 'Partial',
+        receivedPointCount: 3,
+        expectedPointCount: 26,
+        artifactId: interruptedAcq.artifactId,
+        failureReason: null,
+        sampleLabel: 'Live-Wine-Sample',
+        version: 3,
+        updatedAtUtc: '2026-11-26T10:00:05Z',
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Authoritative Persisted Spectrum/i)).toBeInTheDocument();
+      expect(screen.getByText(/deadbeef0123456789abcdef/i)).toBeInTheDocument();
+    });
+  });
+
+  it('performs full authoritative HTTP GET resync on SignalR reconnect without losing persisted points', async () => {
+    const realtime = new FakeRealtimeClient();
+    const initialAcq = makeAcquisition({
+      state: 'Running',
+      coverageState: 'Partial',
+      receivedPointCount: 1,
+      expectedPointCount: 3,
+      artifactId: null,
+      version: 2,
+    });
+    const completedAcq = makeAcquisition({
+      state: 'Completed',
+      coverageState: 'Full',
+      receivedPointCount: 3,
+      expectedPointCount: 3,
+      version: 5,
+    });
+
+    let phase: 'initial' | 'reconnected' = 'initial';
+
+    const apiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => makeOpenStatus()),
+      confirmRecovery: vi.fn(async () => undefined),
+      listAcquisitions: vi.fn(async () => ({
+        items: [phase === 'initial' ? initialAcq : completedAcq],
+        totalCount: 1,
+      })),
+      getAcquisition: vi.fn(async () => (phase === 'initial' ? initialAcq : completedAcq)),
+      getSpectrum: vi.fn(async (): Promise<AcquisitionSpectrumResult> => ({
+        acquisitionId: initialAcq.acquisitionId,
+        artifactId: phase === 'initial' ? null : completedAcq.artifactId,
+        isPartial: phase === 'initial',
+        pointCount: phase === 'initial' ? 1 : 3,
+        xUnit: 'nm',
+        yUnit: 'A',
+        points:
+          phase === 'initial'
+            ? [{ wavelengthNm: 600.0, signalValue: 0.1 }]
+            : [
+                { wavelengthNm: 600.0, signalValue: 0.1 },
+                { wavelengthNm: 550.0, signalValue: 0.5 },
+                { wavelengthNm: 500.0, signalValue: 0.2 },
+              ],
+      })),
+      getArtifactInfo: vi.fn(async () => null),
+      startAcquisition: vi.fn(async () => initialAcq),
+      stopAcquisition: vi.fn(async () => undefined),
+    };
+
+    render(<App apiClient={apiClient} realtimeClient={realtime} />);
+
+    await waitFor(() => {
+      const chart = screen.getByTestId('spectrum-chart');
+      expect(chart.querySelectorAll('circle[data-wavelength]')).toHaveLength(1);
+    });
+
+    const statusCallsBefore = vi.mocked(apiClient.getSystemStatus).mock.calls.length;
+    const listCallsBefore = vi.mocked(apiClient.listAcquisitions).mock.calls.length;
+    const spectrumCallsBefore = vi.mocked(apiClient.getSpectrum).mock.calls.length;
+
+    // Simulate SignalR disconnect and reconnect after server persisted all 3 points.
+    phase = 'reconnected';
+    await act(async () => {
+      realtime.emitReconnecting();
+    });
+    expect(screen.getByText('reconnecting')).toBeInTheDocument();
+
+    await act(async () => {
+      realtime.emitReconnected();
+    });
+
+    await waitFor(() => {
+      expect(vi.mocked(apiClient.getSystemStatus).mock.calls.length).toBeGreaterThan(statusCallsBefore);
+      expect(vi.mocked(apiClient.listAcquisitions).mock.calls.length).toBeGreaterThan(listCallsBefore);
+      expect(vi.mocked(apiClient.getSpectrum).mock.calls.length).toBeGreaterThan(spectrumCallsBefore);
+      const chart = screen.getByTestId('spectrum-chart');
+      expect(chart.querySelectorAll('circle[data-wavelength]')).toHaveLength(3);
+    });
+  });
+
+  it('displays frozen MethodSnapshot, Artifact SHA-256 summary, and immutable .sp download link', async () => {
+    const realtime = new FakeRealtimeClient();
+    const acq = makeAcquisition();
+
+    const apiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => makeOpenStatus()),
+      confirmRecovery: vi.fn(async () => undefined),
+      listAcquisitions: vi.fn(async () => ({ items: [acq], totalCount: 1 })),
+      getAcquisition: vi.fn(async () => acq),
+      getSpectrum: vi.fn(async () => ({
+        acquisitionId: acq.acquisitionId,
+        artifactId: acq.artifactId,
+        isPartial: false,
+        pointCount: 2,
+        xUnit: 'nm',
+        yUnit: 'A',
+        points: [
+          { wavelengthNm: 600.0, signalValue: 0.15 },
+          { wavelengthNm: 500.0, signalValue: 0.42 },
+        ],
+      })),
+      getArtifactInfo: vi.fn(async () => ({
+        artifactId: acq.artifactId!,
+        formatId: 'Pki.Matchar.DSet.IDSet2D.v1',
+        contentSha256: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
+        byteLength: 4096,
+        isPartial: false,
+        pointCount: 51,
+        fileName: `${acq.artifactId!}.sp`,
+        downloadUrl: `/api/acquisitions/${acq.acquisitionId}/sp`,
+        createdAtUtc: '2026-11-26T10:00:05Z',
+      })),
+      startAcquisition: vi.fn(async () => acq),
+      stopAcquisition: vi.fn(async () => undefined),
+    };
+
+    render(<App apiClient={apiClient} realtimeClient={realtime} />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/sha256-method-digest-abc123/i)).toBeInTheDocument();
+      expect(screen.getByText(/a1b2c3d4e5f60718293a4b5c6d7e8f90/i)).toBeInTheDocument();
+    });
+
+    const downloadLink = screen.getByRole('link', { name: /Download \.sp/i });
+    expect(downloadLink).toHaveAttribute('href', `/api/acquisitions/${acq.acquisitionId}/sp`);
+    expect(downloadLink).toHaveAttribute('download');
+  });
+
+  it('submits PreSecurityTechnicalConfirmation and resyncs authoritative status to reopen scan acceptance', async () => {
+    const user = userEvent.setup();
+    const realtime = new FakeRealtimeClient();
+    let confirmed = false;
+
+    const apiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => {
+        if (!confirmed) {
+          const base = makeOpenStatus(7);
+          return {
+            ...base,
+            canAcceptNewWork: false,
+            instrumentRuntime: {
+              ...base.instrumentRuntime!,
+              gateState: 'BlockedOperatorConfirmation',
+              gateReason: 'Restart reconciliation complete; operator confirmation required.',
+              requiresOperatorConfirmation: true,
+              canAcceptNewWork: false,
+              version: 7,
+            },
+          };
+        }
+        return makeOpenStatus(8);
+      }),
+      confirmRecovery: vi.fn(async () => {
+        confirmed = true;
+      }),
+      listAcquisitions: vi.fn(async () => ({ items: [], totalCount: 0 })),
+      getAcquisition: vi.fn(async () => makeAcquisition()),
+      getSpectrum: vi.fn(async () => ({
+        acquisitionId: '11111111-1111-1111-1111-111111111111',
+        artifactId: null,
+        isPartial: true,
+        pointCount: 0,
+        xUnit: 'nm',
+        yUnit: 'A',
+        points: [],
+      })),
+      getArtifactInfo: vi.fn(async () => null),
+      startAcquisition: vi.fn(async () => makeAcquisition()),
+      stopAcquisition: vi.fn(async () => undefined),
+    };
+
+    render(<App apiClient={apiClient} realtimeClient={realtime} />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/PreSecurityTechnicalConfirmation Required/i)).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: /Start Scan/i })).toBeDisabled();
+
+    await user.type(screen.getByLabelText(/Operator Name/i), 'Alice');
+    await user.type(screen.getByLabelText(/Confirmation Reason/i), 'Checked optics after restart');
+    await user.click(screen.getByRole('button', { name: /Submit Confirmation/i }));
+
+    await waitFor(() => {
+      expect(apiClient.confirmRecovery).toHaveBeenCalledWith({
+        instrumentId: 'inst-phoenix-1',
+        operatorName: 'Alice',
+        reason: 'Checked optics after restart',
+        expectedRuntimeVersion: 7,
+      });
+      expect(screen.getByText(/Open \(Ready\)/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Start Scan/i })).toBeEnabled();
+    });
+  });
+
+  it('closes initial GET-to-SignalR-subscribe race via post-subscribe compensating HTTP resync', async () => {
+    const realtime = new FakeRealtimeClient();
+    const runningAcq = makeAcquisition({
+      acquisitionId: 'cccccccc-cccc-cccc-cccc-cccccccccccc',
+      sampleLabel: 'Race-Window-Scan',
+      state: 'Running',
+      coverageState: 'Partial',
+      receivedPointCount: 2,
+      expectedPointCount: 5,
+      artifactId: null,
+      version: 2,
+    });
+    const completedAcq = makeAcquisition({
+      ...runningAcq,
+      state: 'Completed',
+      coverageState: 'Full',
+      receivedPointCount: 5,
+      expectedPointCount: 5,
+      artifactId: 'dddddddd-dddd-dddd-dddd-dddddddddddd',
+      version: 4,
+    });
+
+    let settledBeforeSubscribeFinishes = false;
+    realtime.subscribeInstrument = vi.fn(async (instrumentId: string) => {
+      realtime.subscribedInstruments.push(instrumentId);
+      // Simulate scan completing on server AFTER initial GET but BEFORE SignalR group subscribe returns.
+      settledBeforeSubscribeFinishes = true;
+    });
+
+    const apiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => makeOpenStatus()),
+      confirmRecovery: vi.fn(async () => undefined),
+      listAcquisitions: vi.fn(async () => ({
+        items: [settledBeforeSubscribeFinishes ? completedAcq : runningAcq],
+        totalCount: 1,
+      })),
+      getAcquisition: vi.fn(async () => (settledBeforeSubscribeFinishes ? completedAcq : runningAcq)),
+      getSpectrum: vi.fn(async (): Promise<AcquisitionSpectrumResult> => ({
+        acquisitionId: runningAcq.acquisitionId,
+        artifactId: settledBeforeSubscribeFinishes ? completedAcq.artifactId : null,
+        isPartial: !settledBeforeSubscribeFinishes,
+        pointCount: settledBeforeSubscribeFinishes ? 5 : 2,
+        xUnit: 'nm',
+        yUnit: 'A',
+        points: settledBeforeSubscribeFinishes
+          ? [
+              { wavelengthNm: 600, signalValue: 0.1 },
+              { wavelengthNm: 599, signalValue: 0.2 },
+              { wavelengthNm: 598, signalValue: 0.3 },
+              { wavelengthNm: 597, signalValue: 0.2 },
+              { wavelengthNm: 596, signalValue: 0.1 },
+            ]
+          : [
+              { wavelengthNm: 600, signalValue: 0.1 },
+              { wavelengthNm: 599, signalValue: 0.2 },
+            ],
+      })),
+      getArtifactInfo: vi.fn(async () => null),
+      startAcquisition: vi.fn(async () => runningAcq),
+      stopAcquisition: vi.fn(async () => undefined),
+    };
+
+    render(<App apiClient={apiClient} realtimeClient={realtime} />);
+
+    // Even with zero SignalR events emitted, the post-subscribe compensating GET brings UI to Completed (5 pts).
+    await waitFor(() => {
+      const chart = screen.getByTestId('spectrum-chart');
+      expect(chart.querySelectorAll('circle[data-wavelength]')).toHaveLength(5);
+      expect(screen.getAllByText(/^Completed$/i).length).toBeGreaterThanOrEqual(1);
+    });
+  });
+});

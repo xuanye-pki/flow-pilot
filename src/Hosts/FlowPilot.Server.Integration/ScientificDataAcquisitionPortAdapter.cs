@@ -1,0 +1,190 @@
+using System.Text.Json;
+using FlowPilot.Modules.Measurement.Contracts;
+using FlowPilot.Modules.ScientificData.Contracts.SpFormat;
+using FlowPilot.Modules.ScientificData.Contracts.Storage;
+
+namespace FlowPilot.Server.Integration;
+
+/// <summary>
+/// Implements Measurement's IAcquisitionScientificDataPort using ScientificData's public Contracts ONLY.
+/// </summary>
+internal sealed class ScientificDataAcquisitionPortAdapter(
+    IManagedSpectrumStorage storage) : IAcquisitionScientificDataPort
+{
+    private static readonly JsonSerializerOptions SnapshotJsonOptions = new(JsonSerializerDefaults.Web);
+    public async Task EnsureCommitOperationAsync(
+        Guid commitOperationId,
+        Guid operationId,
+        CancellationToken cancellationToken = default)
+    {
+        await storage.EnsureCommitOperationAsync(
+            new BeginCommitOperationRequest(commitOperationId, operationId),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<StageChunkOutcome> StageChunkAsync(
+        StageChunkCommand command,
+        CancellationToken cancellationToken = default)
+    {
+        var points = new SpectrumChunkPoint[command.Points.Count];
+        for (var i = 0; i < command.Points.Count; i++)
+        {
+            points[i] = new SpectrumChunkPoint(command.Points[i].WavelengthNm, command.Points[i].SignalValue);
+        }
+
+        var result = await storage.ReceiveChunkAsync(
+            new ReceiveSpectrumChunkRequest(
+                command.CommitOperationId,
+                command.OperationId,
+                command.StreamId,
+                command.ChunkIndex,
+                command.StartIndex,
+                points),
+            cancellationToken).ConfigureAwait(false);
+
+        var durableAck = result.Status is ChunkReceiveStatus.Accepted or ChunkReceiveStatus.IdempotentReplay
+            && result.Ack is { AckLevel: ChunkAckLevel.StagingDurable };
+
+        return new StageChunkOutcome(
+            DurableAckGranted: durableAck,
+            ConflictQuarantined: result.Status == ChunkReceiveStatus.ConflictQuarantined,
+            PointCount: result.Ack?.PointCount ?? 0,
+            DiagnosticMessage: result.DiagnosticMessage);
+    }
+
+    public async Task<PublishArtifactOutcome> SealAndPublishAsync(
+        PublishArtifactCommand command,
+        CancellationToken cancellationToken = default)
+    {
+        var metadata = new SealSpectrumMetadata
+        {
+            SpectrumId = command.AcquisitionId.ToString("D"),
+            Alias = string.IsNullOrWhiteSpace(command.SampleLabel)
+                ? $"Scan-{command.AcquisitionId:N}"
+                : command.SampleLabel,
+            Technique = SpTechnique.UV,
+            IsCopyrighted = false,
+            SavePermission = SpSavePermission.Given,
+            IncludeEsChecksum = true,
+            XDimensionName = "Wavelength",
+            XUnitType = SpUnitType.Nanometer,
+            YDimensionName = "Absorbance",
+            YUnitType = SpUnitType.Absorbance,
+            AcquisitionMetadata = new SpAcquisitionMetadata
+            {
+                IsPartial = command.IsPartial,
+                ExpectedPointCount = command.MethodSnapshot.ExpectedPointCount,
+                NominalStartWavelengthNm = command.MethodSnapshot.StartWavelengthNm,
+                NominalEndWavelengthNm = command.MethodSnapshot.EndWavelengthNm,
+                InstrumentId = command.InstrumentId,
+                AcquisitionId = command.AcquisitionId.ToString("D"),
+                OperationId = command.OperationId.ToString("D"),
+                MethodSnapshotJson = JsonSerializer.Serialize(command.MethodSnapshot, SnapshotJsonOptions),
+                MethodSnapshotSummary =
+                    $"{command.MethodSnapshot.StartWavelengthNm:G}-{command.MethodSnapshot.EndWavelengthNm:G} nm, step {command.MethodSnapshot.IntervalNm:G} nm, speed code {command.MethodSnapshot.ScanSpeedCode}",
+                AcquiredAtUtc = command.AcquiredAtUtc,
+            },
+        };
+
+        var result = await storage.SealAndPublishAsync(
+            new SealAndPublishRequest(
+                command.CommitOperationId,
+                command.StreamId,
+                command.IsPartial,
+                metadata,
+                ExpectedPointCount: command.IsPartial ? null : command.MethodSnapshot.ExpectedPointCount),
+            cancellationToken).ConfigureAwait(false);
+
+        var committed = result.Status is SealAndPublishStatus.Committed or SealAndPublishStatus.IdempotentReplay
+            && result.Receipt is not null;
+
+        return new PublishArtifactOutcome(
+            Committed: committed,
+            ArtifactId: result.Receipt?.Artifact.ArtifactId,
+            PointCount: result.Receipt?.Artifact.PointCount ?? 0,
+            IsPartial: result.Receipt?.Artifact.IsPartial ?? command.IsPartial,
+            ContentSha256: result.Receipt?.Artifact.ContentSha256,
+            DiagnosticMessage: result.DiagnosticMessage);
+    }
+
+    public async Task CloseFailedAsync(
+        Guid commitOperationId,
+        string reason,
+        CancellationToken cancellationToken = default)
+    {
+        await storage.CloseFailedAsync(
+            new CloseFailedRequest(commitOperationId, Reason: reason),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<ReadSpectrumOutcome?> ReadArtifactSpectrumAsync(
+        Guid artifactId,
+        CancellationToken cancellationToken = default)
+    {
+        var artifact = await storage.GetArtifactAsync(artifactId, cancellationToken).ConfigureAwait(false);
+        if (artifact is null)
+        {
+            return null;
+        }
+
+        var doc = await storage.ReadArtifactSpectrumAsync(artifactId, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (!doc.DSets.TryGetValue("Spectrum", out var dset))
+        {
+            dset = doc.DSets.Values.FirstOrDefault();
+        }
+
+        if (dset is null)
+        {
+            return new ReadSpectrumOutcome(artifactId, artifact.IsPartial, "nm", "A", []);
+        }
+
+        var xs = dset.X.Values;
+        var ys = dset.Y.Values;
+        var count = Math.Min(xs.Length, ys.Length);
+        var points = new SpectrumPointDto[count];
+        for (var i = 0; i < count; i++)
+        {
+            points[i] = new SpectrumPointDto(xs[i], ys[i]);
+        }
+
+        return new ReadSpectrumOutcome(
+            artifactId,
+            artifact.IsPartial,
+            dset.X.UnitType == SpUnitType.Nanometer ? "nm" : dset.X.UnitType.ToString(),
+            dset.Y.UnitType == SpUnitType.Absorbance ? "A" : dset.Y.UnitType.ToString(),
+            points);
+    }
+
+    public async Task<IReadOnlyList<SpectrumPointDto>> ReadStagedSpectrumPointsAsync(
+        Guid commitOperationId,
+        string streamId,
+        CancellationToken cancellationToken = default)
+    {
+        var staged = await storage.ReadStagedSpectrumPointsAsync(commitOperationId, streamId, cancellationToken).ConfigureAwait(false);
+        var result = new SpectrumPointDto[staged.Count];
+        for (var i = 0; i < staged.Count; i++)
+        {
+            result[i] = new SpectrumPointDto(staged[i].WavelengthNm, staged[i].SignalValue);
+        }
+
+        return result;
+    }
+
+    public async Task<ArtifactDownloadResult?> ReadArtifactBytesAsync(
+        Guid artifactId,
+        CancellationToken cancellationToken = default)
+    {
+        var loaded = await storage.ReadArtifactBytesAsync(artifactId, cancellationToken).ConfigureAwait(false);
+        if (loaded is null)
+        {
+            return null;
+        }
+
+        var (artifact, content) = loaded.Value;
+        return new ArtifactDownloadResult(
+            artifact.ArtifactId,
+            $"{artifact.ArtifactId:D}.sp",
+            artifact.ContentSha256,
+            content);
+    }
+}

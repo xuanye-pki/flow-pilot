@@ -1,6 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <PackageReference Include="Dapper" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
+    <PackageReference Include="Npgsql" />
+    <ProjectReference Include="../../src/Hosts/FlowPilot.DeviceHost/FlowPilot.DeviceHost.csproj" />
+    <ProjectReference Include="../../src/Hosts/FlowPilot.DeviceHost.Protocol/FlowPilot.DeviceHost.Protocol.csproj" />
+    <ProjectReference Include="../../src/Hosts/FlowPilot.HostRuntime/FlowPilot.HostRuntime.csproj" />
     <ProjectReference Include="../../src/Hosts/FlowPilot.Server/FlowPilot.Server.csproj" />
+    <ProjectReference Include="../../src/Hosts/FlowPilot.Server.DeviceHostAdapter/FlowPilot.Server.DeviceHostAdapter.csproj" />
+    <ProjectReference Include="../../src/Hosts/FlowPilot.Server.Integration/FlowPilot.Server.Integration.csproj" />
+    <ProjectReference Include="../../tools/FlowPilot.InstrumentSimulator/FlowPilot.InstrumentSimulator.csproj" />
   </ItemGroup>
 </Project>
