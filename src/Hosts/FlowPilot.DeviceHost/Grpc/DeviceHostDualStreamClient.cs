@@ -22,6 +22,19 @@ public sealed record DualStreamConnectResult(
     string? SpectrumRejectReason,
     long BoundAccessGeneration);
 
+public sealed record DeviceHostReconnectOptions
+{
+    public TimeSpan InitialBackoff { get; init; } = TimeSpan.FromMilliseconds(250);
+
+    public TimeSpan MaxBackoff { get; init; } = TimeSpan.FromSeconds(5);
+}
+
+public sealed class DeviceHostPermanentRejectionException(RejectCode rejectCode, string message)
+    : InvalidOperationException(message)
+{
+    public RejectCode RejectCode { get; } = rejectCode;
+}
+
 /// <summary>
 /// DeviceHost-side dual bidirectional gRPC client that actively dials FlowPilot.Server.
 /// Uses TWO completely independent SocketsHttpHandler + GrpcChannel instances (one for ControlStream,
@@ -59,8 +72,115 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
     }
 
     public long BoundAccessGeneration { get; private set; }
-    public bool IsControlConnected => _controlCall is not null && _controlCts is { IsCancellationRequested: false };
-    public bool IsSpectrumConnected => _spectrumCall is not null && _spectrumCts is { IsCancellationRequested: false };
+    public bool IsControlConnected =>
+        _controlCall is not null &&
+        _controlCts is { IsCancellationRequested: false } &&
+        (_controlReadTask is null || !_controlReadTask.IsCompleted);
+    public bool IsSpectrumConnected =>
+        _spectrumCall is not null &&
+        _spectrumCts is { IsCancellationRequested: false } &&
+        (_spectrumReadTask is null || !_spectrumReadTask.IsCompleted);
+
+    public static bool IsPermanentRejection(RejectCode code) => code is
+        RejectCode.UnknownHost or
+        RejectCode.UnauthenticatedCert or
+        RejectCode.CertIdentityMismatch or
+        RejectCode.ExtraHostNotAllowed or
+        RejectCode.ProtocolIncompatible;
+
+    /// <summary>
+    /// Continuously maintains the dual-stream connection to FlowPilot.Server with bounded exponential backoff.
+    /// Automatically reconnects after Server disconnect or Server restart so offline-finished scans hand off
+    /// remaining spool chunks without restarting DeviceHost. Fails fast on invalid transport configuration or
+    /// permanent auth/registration/protocol rejection.
+    /// </summary>
+    public async Task RunReconnectLoopAsync(
+        DeviceHostReconnectOptions? options = null,
+        Action<DualStreamConnectResult>? onConnected = null,
+        CancellationToken cancellationToken = default)
+    {
+        var opts = options ?? new DeviceHostReconnectOptions();
+        var initialBackoff = opts.InitialBackoff >= TimeSpan.FromMilliseconds(10)
+            ? opts.InitialBackoff
+            : TimeSpan.FromMilliseconds(10);
+        var maxBackoff = opts.MaxBackoff >= initialBackoff
+            ? opts.MaxBackoff
+            : initialBackoff;
+        var currentBackoff = initialBackoff;
+
+        // Always validate transport configuration upfront (never silently downgrade).
+        _transportOptions.ValidateOrThrow();
+
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                var result = await ConnectAsync(cancellationToken).ConfigureAwait(false);
+                if (result.ControlAccepted && result.SpectrumAccepted)
+                {
+                    currentBackoff = initialBackoff;
+                    onConnected?.Invoke(result);
+
+                    // Stay connected until either stream drops or cancellation is requested.
+                    var controlTask = _controlReadTask ?? Task.CompletedTask;
+                    var spectrumTask = _spectrumReadTask ?? Task.CompletedTask;
+                    var cancelTask = Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                    await Task.WhenAny(controlTask, spectrumTask, cancelTask).ConfigureAwait(false);
+
+                    await DisconnectAllAsync().ConfigureAwait(false);
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                }
+                else
+                {
+                    await DisconnectAllAsync().ConfigureAwait(false);
+                    var failingCode = !result.ControlAccepted ? result.ControlRejectCode : result.SpectrumRejectCode;
+                    var failingReason = !result.ControlAccepted
+                        ? result.ControlRejectReason ?? $"ControlStream rejected ({failingCode})."
+                        : result.SpectrumRejectReason ?? $"RawSpectrumStream rejected ({failingCode}).";
+
+                    if (IsPermanentRejection(failingCode))
+                    {
+                        throw new DeviceHostPermanentRejectionException(failingCode, failingReason);
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                await DisconnectAllAsync().ConfigureAwait(false);
+                break;
+            }
+            catch (DeviceHostConfigurationException)
+            {
+                await DisconnectAllAsync().ConfigureAwait(false);
+                throw;
+            }
+            catch (DeviceHostPermanentRejectionException)
+            {
+                await DisconnectAllAsync().ConfigureAwait(false);
+                throw;
+            }
+            catch (Exception)
+            {
+                // Transient transport/Server restart error: clean up and retry with bounded exponential backoff.
+                await DisconnectAllAsync().ConfigureAwait(false);
+            }
+
+            try
+            {
+                await Task.Delay(currentBackoff, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+
+            var nextMs = Math.Min(maxBackoff.TotalMilliseconds, currentBackoff.TotalMilliseconds * 2);
+            currentBackoff = TimeSpan.FromMilliseconds(nextMs);
+        }
+    }
 
     public static (SocketsHttpHandler Handler, GrpcChannel Channel) CreateIndependentChannel(
         DeviceHostClientTransportOptions options)
@@ -115,7 +235,9 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                 $"Server CA certificate file not found: '{options.ServerCaCertificatePath}'.");
         }
 
-        var clientCert = LoadCertificateWithKey(options.ClientCertificatePath!, options.ResolveClientCertificatePassword());
+        var clientCert = DeviceHostTlsCertificateHelper.LoadCertificateWithKey(
+            options.ClientCertificatePath!,
+            options.ResolveClientCertificatePassword());
         var serverCaCert = X509CertificateLoader.LoadCertificateFromFile(options.ServerCaCertificatePath!);
 
         var tlsHandler = new SocketsHttpHandler
@@ -129,7 +251,9 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                 ClientCertificates = [clientCert],
                 TargetHost = options.ExpectedServerTargetHost ?? options.TcpHost,
                 RemoteCertificateValidationCallback = (_, cert, _, _) =>
-                    ValidateServerCertificateAgainstCa(cert as X509Certificate2 ?? (cert is not null ? new X509Certificate2(cert) : null), serverCaCert),
+                    DeviceHostTlsCertificateHelper.ValidateCertificateAgainstCa(
+                        cert as X509Certificate2 ?? (cert is not null ? new X509Certificate2(cert) : null),
+                        serverCaCert),
             },
         };
 
@@ -286,7 +410,10 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
     public async Task DisconnectControlStreamAsync()
     {
         _session.HostEventEmitted -= OnSessionHostEventEmitted;
-        _session.SetCanAcceptNewOrdinaryWork(false);
+        if (_controlCall is not null)
+        {
+            _session.SetCanAcceptNewOrdinaryWork(false);
+        }
 
         var cts = _controlCts;
         _controlCts = null;
@@ -846,32 +973,5 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         catch (RpcException)
         {
         }
-    }
-
-    private static X509Certificate2 LoadCertificateWithKey(string certPath, string? password)
-    {
-        if (certPath.EndsWith(".pfx", StringComparison.OrdinalIgnoreCase) ||
-            certPath.EndsWith(".p12", StringComparison.OrdinalIgnoreCase))
-        {
-            return X509CertificateLoader.LoadPkcs12FromFile(certPath, password, X509KeyStorageFlags.Exportable);
-        }
-
-        return X509Certificate2.CreateFromPemFile(certPath);
-    }
-
-    private static bool ValidateServerCertificateAgainstCa(X509Certificate2? serverCert, X509Certificate2 caCert)
-    {
-        if (serverCert is null)
-        {
-            return false;
-        }
-
-        using var customChain = new X509Chain();
-        customChain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-        customChain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
-        customChain.ChainPolicy.CustomTrustStore.Add(caCert);
-        customChain.ChainPolicy.VerificationFlags = X509VerificationFlags.NoFlag;
-
-        return customChain.Build(serverCert);
     }
 }

@@ -152,6 +152,104 @@ public sealed class ManagedSpectrumStoragePhaseCTests
         Assert.Equal(2, artifact.PointCount);
     }
 
+    [Fact]
+    public async Task UnverifiedWindowsPublisherUsesDatabaseStagingFallbackAndBlocksFormalPublishUntilProbePasses()
+    {
+        using var host = await ManagedStorageTestHost.TryCreateAsync();
+        if (host is null)
+        {
+            return;
+        }
+
+        var simulatedWinPublisher = new SimulatedWindowsFallbackPublisher();
+        using var sp = host.BuildServiceProvider(publisher: simulatedWinPublisher);
+        var storage = sp.GetRequiredService<IManagedSpectrumStorage>();
+
+        var commitId = Guid.NewGuid();
+        var opId = Guid.NewGuid();
+        var points0 = new[] { new SpectrumChunkPoint(400.0, 0.11), new SpectrumChunkPoint(401.0, 0.22) };
+        var points1 = new[] { new SpectrumChunkPoint(402.0, 0.33) };
+
+        // 1. Receive chunks while RequiresDatabaseStagingFallback == true -> persisted in PostgreSQL, NOT chunks.bin on disk!
+        var r0 = await storage.ReceiveChunkAsync(new ReceiveSpectrumChunkRequest(commitId, opId, "primary", 0, 0, points0));
+        var r1 = await storage.ReceiveChunkAsync(new ReceiveSpectrumChunkRequest(commitId, opId, "primary", 1, 2, points1));
+        Assert.Equal(ChunkReceiveStatus.Accepted, r0.Status);
+        Assert.Equal(ChunkReceiveStatus.Accepted, r1.Status);
+        Assert.Equal(0, simulatedWinPublisher.FileWriteCount);
+
+        // 2. Staged points are readable directly from PostgreSQL DB staging fallback!
+        var staged = await storage.ReadStagedSpectrumPointsAsync(commitId, "primary");
+        Assert.Equal(3, staged.Count);
+        Assert.Equal(400.0, staged[0].WavelengthNm);
+        Assert.Equal(0.33, staged[2].SignalValue);
+
+        // 3. Formal .sp publish MUST remain explicitly blocked until Windows durability probe passes!
+        var sealRequest = new SealAndPublishRequest(
+            commitId,
+            "primary",
+            IsPartial: false,
+            Metadata: new SealSpectrumMetadata { SpectrumId = "WinFallbackTest" },
+            ExpectedChunkCount: 2,
+            ExpectedPointCount: 3);
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => storage.SealAndPublishAsync(sealRequest));
+
+        // 4. Once Windows durability probe passes, SealAndPublish succeeds using the DB-staged chunks!
+        simulatedWinPublisher.ProbeVerified = true;
+        var published = await storage.SealAndPublishAsync(sealRequest);
+        Assert.Equal(SealAndPublishStatus.Committed, published.Status);
+        Assert.NotNull(published.Receipt);
+        Assert.Equal(3, published.Receipt!.Artifact.PointCount);
+    }
+
+    private sealed class SimulatedWindowsFallbackPublisher : IDurableFilePublisher
+    {
+        public bool ProbeVerified { get; set; }
+        public int FileWriteCount { get; private set; }
+
+        public DurablePublishCapabilities Capabilities =>
+            new(
+                SupportsNativeNoReplaceRename: true,
+                SupportsDirectoryMetadataFsync: ProbeVerified,
+                RequiresDatabaseStagingFallback: !ProbeVerified,
+                PlatformDescription: ProbeVerified ? "Simulated Windows Verified" : "Simulated Windows Unverified");
+
+        public ValueTask EnsureDirectoryDurableAsync(string directoryPath, CancellationToken cancellationToken = default)
+        {
+            Directory.CreateDirectory(directoryPath);
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask EnsureFileCreatedDurableAsync(string filePath, CancellationToken cancellationToken = default)
+        {
+            FileWriteCount++;
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask WriteAtOffsetDurableAsync(string filePath, long byteOffset, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken = default)
+        {
+            FileWriteCount++;
+            using var fs = new FileStream(filePath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite);
+            fs.Seek(byteOffset, SeekOrigin.Begin);
+            fs.Write(payload.Span);
+            fs.Flush(flushToDisk: true);
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask<DurablePublishOutcome> PublishNoReplaceAsync(string tempFilePath, string finalFilePath, CancellationToken cancellationToken = default)
+        {
+            if (!ProbeVerified)
+            {
+                throw new NotSupportedException("Windows NTFS directory-metadata durability has not been verified.");
+            }
+
+            File.Move(tempFilePath, finalFilePath, overwrite: false);
+            return ValueTask.FromResult(DurablePublishOutcome.Published);
+        }
+
+        public ValueTask SyncDirectoryAsync(string directoryPath, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
+    }
+
     private sealed class SimulatedCrashException() : Exception("Simulated crash");
 
     private sealed class CrashAtRenameObserver : IScientificDataCommitObserver

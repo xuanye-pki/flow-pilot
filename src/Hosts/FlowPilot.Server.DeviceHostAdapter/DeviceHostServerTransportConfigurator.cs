@@ -55,7 +55,9 @@ public static class DeviceHostServerTransportConfigurator
                 $"Client CA certificate file not found: '{options.ClientCaCertificatePath}'.");
         }
 
-        var serverCert = LoadCertificateWithKey(options.ServerCertificatePath!, options.ResolveServerCertificatePassword());
+        var serverCert = DeviceHostTlsCertificateHelper.LoadCertificateWithKey(
+            options.ServerCertificatePath!,
+            options.ResolveServerCertificatePassword());
         var clientCaCert = X509CertificateLoader.LoadCertificateFromFile(options.ClientCaCertificatePath!);
 
         var ip = string.Equals(options.TcpHost, "localhost", StringComparison.OrdinalIgnoreCase)
@@ -70,37 +72,10 @@ public static class DeviceHostServerTransportConfigurator
                 httpsOptions.ServerCertificate = serverCert;
                 httpsOptions.ClientCertificateMode = ClientCertificateMode.RequireCertificate;
                 httpsOptions.ClientCertificateValidation = (cert, chain, sslPolicyErrors) =>
-                    ValidateClientCertificateAgainstCa(cert, clientCaCert);
+                    DeviceHostTlsCertificateHelper.ValidateCertificateAgainstCa(cert, clientCaCert);
             });
         });
 
         return mode;
-    }
-
-    public static X509Certificate2 LoadCertificateWithKey(string certPath, string? password)
-    {
-        if (certPath.EndsWith(".pfx", StringComparison.OrdinalIgnoreCase) ||
-            certPath.EndsWith(".p12", StringComparison.OrdinalIgnoreCase))
-        {
-            return X509CertificateLoader.LoadPkcs12FromFile(certPath, password, X509KeyStorageFlags.Exportable);
-        }
-
-        return X509Certificate2.CreateFromPemFile(certPath);
-    }
-
-    public static bool ValidateClientCertificateAgainstCa(X509Certificate2? clientCert, X509Certificate2 caCert)
-    {
-        if (clientCert is null)
-        {
-            return false;
-        }
-
-        using var customChain = new X509Chain();
-        customChain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-        customChain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
-        customChain.ChainPolicy.CustomTrustStore.Add(caCert);
-        customChain.ChainPolicy.VerificationFlags = X509VerificationFlags.NoFlag;
-
-        return customChain.Build(clientCert);
     }
 }

@@ -184,6 +184,9 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         // --- 2. TCP (Mandatory mTLS) Mode on the SAME binary/types, config-only switch ---
         var pki = TestPkiBundle.Create(Path.Combine(_tempDir, "pki"));
         _disposables.Add(pki);
+        var pwdEnvVar = $"FLOWPILOT_TEST_CERT_PWD_{Guid.NewGuid():N}";
+        Environment.SetEnvironmentVariable(pwdEnvVar, pki.Password);
+        _disposables.Add(new EnvVarCleanup(pwdEnvVar));
         var tcpPort = GetFreeTcpPort();
 
         var simTcp = StartSimulator(out _);
@@ -196,7 +199,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
                 TcpHost = "127.0.0.1",
                 TcpPort = tcpPort,
                 ServerCertificatePath = pki.ServerPfxPath,
-                ServerCertificatePassword = pki.Password,
+                ServerCertificatePasswordEnvVar = pwdEnvVar,
                 ClientCaCertificatePath = pki.CaCertPemPath,
             },
             new DeviceHostRegistration("host-1", AllowedClientCertThumbprint: pki.AuthorizedClientThumbprint));
@@ -209,7 +212,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
                 TcpHost = "127.0.0.1",
                 TcpPort = tcpPort,
                 ClientCertificatePath = pki.AuthorizedClientPfxPath,
-                ClientCertificatePassword = pki.Password,
+                ClientCertificatePasswordEnvVar = pwdEnvVar,
                 ServerCaCertificatePath = pki.CaCertPemPath,
             },
             sessionTcp);
@@ -359,6 +362,9 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         var tcpPort = GetFreeTcpPort();
         var sim = StartSimulator(out _);
         var session = await StartPhoenixSessionAsync(sim.Port, "mtls-reject.db");
+        var pwdEnvVar = $"FLOWPILOT_TEST_CERT_PWD_{Guid.NewGuid():N}";
+        Environment.SetEnvironmentVariable(pwdEnvVar, pki.Password);
+        _disposables.Add(new EnvVarCleanup(pwdEnvVar));
 
         await StartGrpcServerAsync(
             new DeviceHostServerTransportOptions
@@ -367,7 +373,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
                 TcpHost = "127.0.0.1",
                 TcpPort = tcpPort,
                 ServerCertificatePath = pki.ServerPfxPath,
-                ServerCertificatePassword = pki.Password,
+                ServerCertificatePasswordEnvVar = pwdEnvVar,
                 ClientCaCertificatePath = pki.CaCertPemPath,
             },
             new DeviceHostRegistration("host-1", AllowedClientCertThumbprint: pki.AuthorizedClientThumbprint));
@@ -381,7 +387,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
                 TcpHost = "127.0.0.1",
                 TcpPort = tcpPort,
                 ClientCertificatePath = pki.MismatchedClientPfxPath,
-                ClientCertificatePassword = pki.Password,
+                ClientCertificatePasswordEnvVar = pwdEnvVar,
                 ServerCaCertificatePath = pki.CaCertPemPath,
             },
             session);
@@ -399,7 +405,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
                 TcpHost = "127.0.0.1",
                 TcpPort = tcpPort,
                 ClientCertificatePath = pki.UntrustedClientPfxPath,
-                ClientCertificatePassword = pki.Password,
+                ClientCertificatePasswordEnvVar = pwdEnvVar,
                 ServerCaCertificatePath = pki.CaCertPemPath,
             },
             session);
@@ -632,5 +638,10 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
 
             await Task.Delay(20);
         }
+    }
+
+    private sealed class EnvVarCleanup(string name) : IDisposable
+    {
+        public void Dispose() => Environment.SetEnvironmentVariable(name, null);
     }
 }

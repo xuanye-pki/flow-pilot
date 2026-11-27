@@ -24,10 +24,10 @@ internal sealed class WindowsDurableFilePublisher : IDurableFilePublisher
         new(
             SupportsNativeNoReplaceRename: true,
             SupportsDirectoryMetadataFsync: Volatile.Read(ref _probeState) == 1,
-            RequiresDatabaseStagingFallback: Volatile.Read(ref _probeState) != 1 && !_options.AllowUnverifiedWindowsPublish,
+            RequiresDatabaseStagingFallback: Volatile.Read(ref _probeState) != 1,
             PlatformDescription: Volatile.Read(ref _probeState) == 1
                 ? "Windows NTFS (probe-verified durability)"
-                : "Windows NTFS (unverified directory-metadata durability; fallback required until probed)");
+                : "Windows NTFS (unverified directory-metadata durability; database-persisted staging fallback active until probed)");
 
     public ValueTask EnsureDirectoryDurableAsync(string directoryPath, CancellationToken cancellationToken = default)
     {
@@ -132,12 +132,9 @@ internal sealed class WindowsDurableFilePublisher : IDurableFilePublisher
             bool verified = await _probe.ProbeDirectoryDurabilityAsync(_options.StorageRoot, cancellationToken)
                 .ConfigureAwait(false);
             Volatile.Write(ref _probeState, verified ? 1 : -1);
-            if (verified)
-            {
-                return true;
-            }
+            return verified;
         }
 
-        return _options.AllowUnverifiedWindowsPublish;
+        return false;
     }
 }

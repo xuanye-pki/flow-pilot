@@ -300,27 +300,91 @@ internal sealed class InstrumentAcquisitionPortAdapter(
             result.DiagnosticMessage);
     }
 
+    public async Task<ReconciliationCompletionOutcome> TryCompleteReconciliationAsync(
+        string instrumentId,
+        CancellationToken cancellationToken = default)
+    {
+        var runtime = await runtimeService.GetRuntimeAsync(instrumentId, cancellationToken).ConfigureAwait(false);
+        if (runtime is null ||
+            !string.Equals(runtime.GateState, InstrumentGateStates.BlockedReconciling, StringComparison.Ordinal) ||
+            runtime.ActiveOperationId is not null ||
+            runtime.HasUnknownOperation ||
+            runtime.IsExclusivityLost)
+        {
+            return new ReconciliationCompletionOutcome(false, runtime?.GateState, runtime?.GateReason);
+        }
+
+        var session = deviceHostGateway.GetSessionSnapshot();
+        if (!session.ControlStreamConnected || !session.SpectrumStreamConnected)
+        {
+            return new ReconciliationCompletionOutcome(false, runtime.GateState, runtime.GateReason);
+        }
+
+        var liveState = await deviceHostGateway.QueryHostSessionStateAsync(cancellationToken).ConfigureAwait(false);
+        if (!liveState.Reachable ||
+            liveState.PendingSpoolChunks > 0 ||
+            !string.IsNullOrWhiteSpace(liveState.ActiveOperationId))
+        {
+            return new ReconciliationCompletionOutcome(false, runtime.GateState, runtime.GateReason);
+        }
+
+        deviceHostGateway.MarkReconciliationCompleted();
+
+        var needsConfirm = runtime.RequiresOperatorConfirmation || session.RequiresOperatorConfirmation;
+        var nextState = needsConfirm
+            ? InstrumentGateStates.BlockedOperatorConfirmation
+            : InstrumentGateStates.Open;
+        var nextReason = needsConfirm
+            ? "Reconciliation complete; operator PreSecurityTechnicalConfirmation required."
+            : null;
+
+        var updated = await runtimeService.UpdateGateStateAsync(
+            instrumentId,
+            nextState,
+            nextReason,
+            needsConfirm,
+            session.HostGeneration > 0 ? session.HostGeneration : null,
+            session.ConnectionGeneration > 0 ? session.ConnectionGeneration : null,
+            cancellationToken).ConfigureAwait(false);
+
+        return new ReconciliationCompletionOutcome(true, updated.GateState, updated.GateReason);
+    }
+
     /// <summary>
     /// Decodes raw 12-byte little-endian (float WavelengthNm, int SampleAdc, int ReferenceAdc) tuples
     /// preserving the exact discrete instrument wavelength coordinate without snapping to any uniform grid.
+    /// Validates exact byte length (expectedPointCount * 12) and never silently fabricates 0.0 for non-positive ADC values.
     /// </summary>
-    private static IReadOnlyList<SpectrumPointDto> DecodeRawPhoenixPoints(byte[] payload, int expectedPointCount)
+    internal static IReadOnlyList<SpectrumPointDto> DecodeRawPhoenixPoints(byte[] payload, int expectedPointCount)
     {
-        var available = payload.Length / 12;
-        var count = expectedPointCount > 0 ? Math.Min(available, expectedPointCount) : available;
-        var points = new SpectrumPointDto[count];
+        ArgumentNullException.ThrowIfNull(payload);
+        if (expectedPointCount < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(expectedPointCount), "Expected point count must not be negative.");
+        }
+
+        const int bytesPerPoint = 12;
+        var expectedByteLength = checked(expectedPointCount * bytesPerPoint);
+        if (payload.Length != expectedByteLength)
+        {
+            throw new InvalidDataException(
+                $"Raw Phoenix spool chunk byte length mismatch: expected {expectedByteLength} bytes for {expectedPointCount} point(s), got {payload.Length} bytes.");
+        }
+
+        var points = new SpectrumPointDto[expectedPointCount];
         var span = payload.AsSpan();
 
-        for (var i = 0; i < count; i++)
+        for (var i = 0; i < expectedPointCount; i++)
         {
-            var offset = i * 12;
+            var offset = i * bytesPerPoint;
             var wavelengthNm = (double)BinaryPrimitives.ReadSingleLittleEndian(span.Slice(offset, 4));
             var sampleAdc = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(offset + 4, 4));
             var referenceAdc = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(offset + 8, 4));
 
+            // Never fabricate 0.0 when ADC is non-positive; preserve honest IEEE-754 NaN.
             var absorbance = sampleAdc > 0 && referenceAdc > 0
                 ? -Math.Log10((double)sampleAdc / referenceAdc)
-                : 0.0;
+                : double.NaN;
 
             points[i] = new SpectrumPointDto(wavelengthNm, absorbance);
         }

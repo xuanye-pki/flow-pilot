@@ -151,6 +151,13 @@ public sealed record DeviceSpoolAckResult(
     uint DeletedCount,
     string? Detail);
 
+public sealed record DeviceHostLiveSessionState(
+    bool Reachable,
+    bool InstrumentConnected,
+    uint PendingSpoolChunks,
+    string? ActiveOperationId,
+    string? Detail = null);
+
 /// <summary>
 /// Clean business port owned by FlowPilot.Modules.Instruments (zero gRPC/Protobuf/SDK types).
 /// Implemented by FlowPilot.Server.DeviceHostAdapter.
@@ -158,6 +165,9 @@ public sealed record DeviceSpoolAckResult(
 public interface IDeviceHostGateway
 {
     DeviceHostSessionSnapshot GetSessionSnapshot();
+
+    Task<DeviceHostLiveSessionState> QueryHostSessionStateAsync(
+        CancellationToken cancellationToken = default);
 
     Task<DeviceCommandDispatchResult> DispatchPassiveScanAsync(
         PassiveScanCommandRequest request,
@@ -185,6 +195,8 @@ public interface IDeviceHostGateway
         uint fromChunkIndex,
         uint toChunkIndexInclusive,
         CancellationToken cancellationToken = default);
+
+    void MarkReconciliationRequired(string reason);
 
     void MarkReconciliationCompleted();
 

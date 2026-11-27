@@ -8,24 +8,37 @@ namespace FlowPilot.Server.Endpoints;
 
 public static class AcquisitionEndpoints
 {
+    private static IResult PersistenceNotConfiguredResult() =>
+        Results.Problem(
+            title: "Persistence not configured",
+            detail: "PostgreSQL persistence is not configured for FlowPilot.Server.",
+            statusCode: StatusCodes.Status503ServiceUnavailable);
+
+    private static ValueTask<object?> RequireServiceFilter<TService>(
+        EndpointFilterInvocationContext context,
+        EndpointFilterDelegate next)
+        where TService : class
+    {
+        if (context.HttpContext.RequestServices.GetService<TService>() is null)
+        {
+            return ValueTask.FromResult<object?>(PersistenceNotConfiguredResult());
+        }
+
+        return next(context);
+    }
+
     public static void MapAcquisitionApi(this WebApplication app)
     {
         var api = app.MapGroup("/api");
+        var acquisitions = api.MapGroup("/acquisitions")
+            .AddEndpointFilter(RequireServiceFilter<IMeasurementAcquisitionService>);
 
-        api.MapPost("/acquisitions", async (
+        acquisitions.MapPost(string.Empty, async (
             [FromBody] StartAcquisitionHttpRequest body,
             IServiceProvider sp,
             CancellationToken ct) =>
         {
-            var service = sp.GetService<IMeasurementAcquisitionService>();
-            if (service is null)
-            {
-                return Results.Problem(
-                    title: "Persistence not configured",
-                    detail: "PostgreSQL persistence is not configured for FlowPilot.Server.",
-                    statusCode: StatusCodes.Status503ServiceUnavailable);
-            }
-
+            var service = sp.GetRequiredService<IMeasurementAcquisitionService>();
             var result = await service.StartAcquisitionAsync(
                 new StartAcquisitionRequest(
                     IdempotencyKey: body.IdempotencyKey ?? Guid.NewGuid().ToString("N"),
@@ -48,20 +61,13 @@ public static class AcquisitionEndpoints
             };
         });
 
-        api.MapPost("/acquisitions/{id:guid}/stop", async (
+        acquisitions.MapPost("/{id:guid}/stop", async (
             Guid id,
             [FromBody] StopAcquisitionHttpRequest? body,
             IServiceProvider sp,
             CancellationToken ct) =>
         {
-            var service = sp.GetService<IMeasurementAcquisitionService>();
-            if (service is null)
-            {
-                return Results.Problem(
-                    title: "Persistence not configured",
-                    statusCode: StatusCodes.Status503ServiceUnavailable);
-            }
-
+            var service = sp.GetRequiredService<IMeasurementAcquisitionService>();
             var result = await service.StopAcquisitionAsync(id, body?.Reason, ct).ConfigureAwait(false);
             return result.Status switch
             {
@@ -76,56 +82,35 @@ public static class AcquisitionEndpoints
             };
         });
 
-        api.MapGet("/acquisitions", async (
+        acquisitions.MapGet(string.Empty, async (
             int? limit,
             int? offset,
             IServiceProvider sp,
             CancellationToken ct) =>
         {
-            var service = sp.GetService<IMeasurementAcquisitionService>();
-            if (service is null)
-            {
-                return Results.Problem(
-                    title: "Persistence not configured",
-                    statusCode: StatusCodes.Status503ServiceUnavailable);
-            }
-
+            var service = sp.GetRequiredService<IMeasurementAcquisitionService>();
             var list = await service.ListAcquisitionsAsync(limit ?? 50, offset ?? 0, ct).ConfigureAwait(false);
             return Results.Ok(list);
         });
 
-        api.MapGet("/acquisitions/{id:guid}", async (
+        acquisitions.MapGet("/{id:guid}", async (
             Guid id,
             IServiceProvider sp,
             CancellationToken ct) =>
         {
-            var service = sp.GetService<IMeasurementAcquisitionService>();
-            if (service is null)
-            {
-                return Results.Problem(
-                    title: "Persistence not configured",
-                    statusCode: StatusCodes.Status503ServiceUnavailable);
-            }
-
+            var service = sp.GetRequiredService<IMeasurementAcquisitionService>();
             var acq = await service.GetAcquisitionAsync(id, ct).ConfigureAwait(false);
             return acq is null
                 ? Results.NotFound(new ApiErrorResponse("NotFound", $"Acquisition '{id:D}' not found."))
                 : Results.Ok(acq);
         });
 
-        api.MapGet("/acquisitions/{id:guid}/spectrum", async (
+        acquisitions.MapGet("/{id:guid}/spectrum", async (
             Guid id,
             IServiceProvider sp,
             CancellationToken ct) =>
         {
-            var service = sp.GetService<IMeasurementAcquisitionService>();
-            if (service is null)
-            {
-                return Results.Problem(
-                    title: "Persistence not configured",
-                    statusCode: StatusCodes.Status503ServiceUnavailable);
-            }
-
+            var service = sp.GetRequiredService<IMeasurementAcquisitionService>();
             var spectrum = await service.GetSpectrumAsync(id, ct).ConfigureAwait(false);
             return spectrum is null
                 ? Results.NotFound(new ApiErrorResponse("NotFound", $"Acquisition '{id:D}' not found."))
@@ -134,14 +119,7 @@ public static class AcquisitionEndpoints
 
         async Task<IResult> DownloadArtifactAsync(Guid id, HttpContext httpContext, IServiceProvider sp, CancellationToken ct)
         {
-            var service = sp.GetService<IMeasurementAcquisitionService>();
-            if (service is null)
-            {
-                return Results.Problem(
-                    title: "Persistence not configured",
-                    statusCode: StatusCodes.Status503ServiceUnavailable);
-            }
-
+            var service = sp.GetRequiredService<IMeasurementAcquisitionService>();
             var download = await service.GetArtifactDownloadAsync(id, ct).ConfigureAwait(false);
             if (download is null)
             {
@@ -152,21 +130,19 @@ public static class AcquisitionEndpoints
             return Results.File(download.Content, "application/octet-stream", download.FileName);
         }
 
-        api.MapGet("/acquisitions/{id:guid}/artifact", DownloadArtifactAsync);
-        api.MapGet("/acquisitions/{id:guid}/sp", DownloadArtifactAsync);
+        acquisitions.MapGet("/{id:guid}/artifact", DownloadArtifactAsync);
+        acquisitions.MapGet("/{id:guid}/sp", DownloadArtifactAsync);
 
-        api.MapGet("/acquisitions/{id:guid}/artifact-info", async (
+        acquisitions.MapGet("/{id:guid}/artifact-info", async (
             Guid id,
             IServiceProvider sp,
             CancellationToken ct) =>
         {
-            var service = sp.GetService<IMeasurementAcquisitionService>();
+            var service = sp.GetRequiredService<IMeasurementAcquisitionService>();
             var storage = sp.GetService<IManagedSpectrumStorage>();
-            if (service is null || storage is null)
+            if (storage is null)
             {
-                return Results.Problem(
-                    title: "Persistence not configured",
-                    statusCode: StatusCodes.Status503ServiceUnavailable);
+                return PersistenceNotConfiguredResult();
             }
 
             var acq = await service.GetAcquisitionAsync(id, ct).ConfigureAwait(false);
@@ -244,9 +220,37 @@ public static class AcquisitionEndpoints
             var options = sp.GetService<InstrumentsPersistenceOptions>();
             if (runtimeService is null)
             {
-                return Results.Problem(
-                    title: "Persistence not configured",
-                    statusCode: StatusCodes.Status503ServiceUnavailable);
+                return PersistenceNotConfiguredResult();
+            }
+
+            var hostSession = deviceHostGateway.GetSessionSnapshot();
+            if (!hostSession.ControlStreamConnected || !hostSession.SpectrumStreamConnected)
+            {
+                return Results.Conflict(new ApiErrorResponse(
+                    TechnicalConfirmationStatus.BlockedByCommunicationDown.ToString(),
+                    "DeviceHost communication is currently down; reconnect and reconcile before confirming."));
+            }
+
+            if (hostSession.RequiresReconciliation)
+            {
+                return Results.Conflict(new ApiErrorResponse(
+                    TechnicalConfirmationStatus.BlockedByReconciling.ToString(),
+                    "Reconciliation is still in progress; wait until reconciliation completes before confirming."));
+            }
+
+            var liveHostState = await deviceHostGateway.QueryHostSessionStateAsync(ct).ConfigureAwait(false);
+            if (!liveHostState.Reachable)
+            {
+                return Results.Conflict(new ApiErrorResponse(
+                    TechnicalConfirmationStatus.BlockedByCommunicationDown.ToString(),
+                    liveHostState.Detail ?? "DeviceHost is unreachable; cannot verify reconciliation status."));
+            }
+
+            if (liveHostState.PendingSpoolChunks > 0 || !string.IsNullOrWhiteSpace(liveHostState.ActiveOperationId))
+            {
+                return Results.Conflict(new ApiErrorResponse(
+                    TechnicalConfirmationStatus.BlockedByReconciling.ToString(),
+                    $"DeviceHost still has {liveHostState.PendingSpoolChunks} un-ACKed spool chunk(s) or an active operation pending reconciliation."));
             }
 
             var targetInstrumentId = string.IsNullOrWhiteSpace(body.InstrumentId)
@@ -269,7 +273,6 @@ public static class AcquisitionEndpoints
             }
 
             processGate.ApplyOperatorConfirmation(body.OperatorName.Trim(), body.Reason.Trim());
-            deviceHostGateway.MarkReconciliationCompleted();
             deviceHostGateway.ConfirmRecoveryAndReopenAcceptance(body.OperatorName.Trim(), body.Reason.Trim());
 
             var publisher = sp.GetService<IAcquisitionEventPublisher>();
