@@ -248,6 +248,13 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             return;
         }
 
+        await Journal.ClearRecoveryConfirmationAsync(cancellationToken).ConfigureAwait(false);
+        if (Journal.HasUnreconciledState)
+        {
+            _canAcceptNewOrdinaryWork = false;
+            return;
+        }
+
         if (_runtimeGateState is { RequiresOperatorConfirmation: true })
         {
             _runtimeGateState.ApplyOperatorConfirmation(
@@ -255,8 +262,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 string.IsNullOrWhiteSpace(reason) ? "Server confirmed recovery and reopened gate." : reason);
         }
 
-        await Journal.ClearRecoveryConfirmationAsync(cancellationToken).ConfigureAwait(false);
-        _canAcceptNewOrdinaryWork = !Journal.HasUnreconciledState;
+        _canAcceptNewOrdinaryWork = true;
     }
 
     public void NotifyLocalCliStopExecuted(string targetOperationId, uint observedPoints, string detail)

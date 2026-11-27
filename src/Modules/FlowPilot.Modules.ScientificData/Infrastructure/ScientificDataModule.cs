@@ -33,7 +33,7 @@ public static class ScientificDataModule
             var storageOptions = sp.GetRequiredService<ManagedStorageOptions>();
             if (OperatingSystem.IsLinux())
             {
-                return new LinuxDurableFilePublisher();
+                return new LinuxDurableFilePublisher(storageOptions.StorageRoot);
             }
 
             return new WindowsDurableFilePublisher(

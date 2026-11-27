@@ -356,30 +356,40 @@ public sealed class ManagedSpectrumStorageCrashWindowTests
         }
 
         var rootDir = Path.Combine(Path.GetTempPath(), $"fp-ancestor-fsync-{Guid.NewGuid():N}");
+        var artifactsDir = Path.Combine(rootDir, "artifacts");
+        var yearDir = Path.Combine(artifactsDir, "2026");
+        var monthDir = Path.Combine(yearDir, "11");
         var stagingDir = Path.Combine(rootDir, "staging");
         var opDir = Path.Combine(stagingDir, Guid.NewGuid().ToString("D"));
         var chunksFile = Path.Combine(opDir, "chunks.bin");
 
         try
         {
-            // Simulate a previous crash right after mkdir(staging/{id}) and partial chunks.bin creation,
-            // before fsync(staging) completed.
+            // Simulate recovery after crash right after recursive mkdir before directory fsyncs finished.
+            Directory.CreateDirectory(monthDir);
             Directory.CreateDirectory(opDir);
             await File.WriteAllBytesAsync(chunksFile, [1, 2, 3, 4]);
 
             var syncedDirs = new List<string>();
-            var publisher = new LinuxDurableFilePublisher(path => syncedDirs.Add(Path.GetFullPath(path)));
+            var publisher = new LinuxDurableFilePublisher(rootDir, path => syncedDirs.Add(Path.GetFullPath(path)));
 
+            // 1. Multi-level pre-existing artifact directory path MUST sync every ancestor from StorageRoot down top-down.
+            await publisher.EnsureDirectoryDurableAsync(monthDir);
+            Assert.Equal(
+                [Path.GetFullPath(rootDir), Path.GetFullPath(artifactsDir), Path.GetFullPath(yearDir), Path.GetFullPath(monthDir)],
+                syncedDirs);
+
+            // 2. Pre-existing staging/{id}/chunks.bin recovery MUST sync StorageRoot -> staging -> staging/{id} top-down.
+            syncedDirs.Clear();
             await publisher.EnsureFileCreatedDurableAsync(chunksFile);
 
-            var fullStaging = Path.GetFullPath(stagingDir);
-            var fullOpDir = Path.GetFullPath(opDir);
-            var ancestorIdx = syncedDirs.IndexOf(fullStaging);
-            var targetIdx = syncedDirs.IndexOf(fullOpDir);
+            var rootIdx = syncedDirs.IndexOf(Path.GetFullPath(rootDir));
+            var stagingIdx = syncedDirs.IndexOf(Path.GetFullPath(stagingDir));
+            var opIdx = syncedDirs.IndexOf(Path.GetFullPath(opDir));
 
-            Assert.True(ancestorIdx >= 0, $"Expected ancestor directory '{fullStaging}' to be fsynced.");
-            Assert.True(targetIdx >= 0, $"Expected operation directory '{fullOpDir}' to be fsynced.");
-            Assert.True(ancestorIdx < targetIdx, "Ancestor directory must be fsynced before completing operation directory barrier.");
+            Assert.True(rootIdx >= 0, $"Expected StorageRoot '{rootDir}' to be fsynced.");
+            Assert.True(stagingIdx > rootIdx, $"Expected staging '{stagingDir}' to be fsynced after StorageRoot.");
+            Assert.True(opIdx > stagingIdx, $"Expected operation directory '{opDir}' to be fsynced after staging.");
         }
         finally
         {

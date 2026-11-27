@@ -480,9 +480,10 @@ internal sealed class ManagedSpectrumStorage : IManagedSpectrumStorage
 
         if (File.Exists(finalPath))
         {
-            // Crash Window 4 recovery: final .sp already published on disk; enforce parent directory
-            // persistence barrier (in case prior run crashed between rename and fsync), verify checksum,
+            // Crash Window 4 recovery: final .sp already published on disk; enforce full directory chain
+            // persistence barrier (in case prior run crashed between mkdir/rename and fsync), verify checksum,
             // and reconcile DB without overwriting.
+            await _publisher.EnsureDirectoryDurableAsync(artifactDir, cancellationToken).ConfigureAwait(false);
             await _publisher.SyncDirectoryAsync(artifactDir, cancellationToken).ConfigureAwait(false);
             (authoritativeSha256, authoritativeByteLength, authoritativePointCount) =
                 await VerifyPublishedSpFileAsync(finalPath, cancellationToken).ConfigureAwait(false);
@@ -512,6 +513,7 @@ internal sealed class ManagedSpectrumStorage : IManagedSpectrumStorage
             var publishOutcome = await _publisher.PublishNoReplaceAsync(tmpPath, finalPath, cancellationToken).ConfigureAwait(false);
             if (publishOutcome == DurablePublishOutcome.AlreadyExists)
             {
+                await _publisher.SyncDirectoryAsync(artifactDir, cancellationToken).ConfigureAwait(false);
                 (authoritativeSha256, authoritativeByteLength, authoritativePointCount) =
                     await VerifyPublishedSpFileAsync(finalPath, cancellationToken).ConfigureAwait(false);
                 TryDeleteTempFileOnly(tmpPath);
@@ -1011,10 +1013,11 @@ internal sealed class ManagedSpectrumStorage : IManagedSpectrumStorage
 
             if (File.Exists(finalPath))
             {
-                // Crash Window 4 recovery: enforce parent directory fsync barrier before verifying
+                // Crash Window 4 recovery: enforce full directory chain fsync barrier before verifying
                 // published .sp file and completing DB commit under original CommitOperationId.
                 string artifactDir = Path.GetDirectoryName(finalPath)
                     ?? throw new InvalidOperationException($"Cannot determine directory for '{finalPath}'.");
+                await _publisher.EnsureDirectoryDurableAsync(artifactDir, cancellationToken).ConfigureAwait(false);
                 await _publisher.SyncDirectoryAsync(artifactDir, cancellationToken).ConfigureAwait(false);
 
                 byte[] bytes = await File.ReadAllBytesAsync(finalPath, cancellationToken).ConfigureAwait(false);

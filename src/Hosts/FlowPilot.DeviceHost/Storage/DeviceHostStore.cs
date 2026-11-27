@@ -964,16 +964,6 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
         try
         {
             using var tx = _connection.BeginTransaction();
-            await using var cmd = _connection.CreateCommand();
-            cmd.Transaction = tx;
-            cmd.CommandText = """
-                UPDATE recovery_flags
-                SET requires_confirmation = 0,
-                    updated_utc = $now
-                WHERE id = 1;
-                """;
-            cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
-            await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
             var pendingSpoolCount = await ExecuteScalarInt64Async(
                 _connection,
@@ -981,18 +971,39 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
                 cancellationToken,
                 tx).ConfigureAwait(false);
 
+            var unsettledOrUnknownCount = await ExecuteScalarInt64Async(
+                _connection,
+                "SELECT COUNT(*) FROM command_journal WHERE state IN ('Unknown', 'PreInvokeJournaled', 'InFlight');",
+                cancellationToken,
+                tx).ConfigureAwait(false);
+
+            if (pendingSpoolCount == 0 && unsettledOrUnknownCount == 0)
+            {
+                await using var cmd = _connection.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = """
+                    UPDATE recovery_flags
+                    SET requires_confirmation = 0,
+                        updated_utc = $now
+                    WHERE id = 1;
+                    """;
+                cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+                await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             tx.Commit();
 
             if (pendingSpoolCount == 0)
             {
                 PendingSpoolOperationIds = [];
-                RecoveredUnknownOperationIds = [];
-                HasUnreconciledState = false;
             }
-            else
+
+            if (unsettledOrUnknownCount == 0)
             {
-                HasUnreconciledState = true;
+                RecoveredUnknownOperationIds = [];
             }
+
+            HasUnreconciledState = pendingSpoolCount > 0 || unsettledOrUnknownCount > 0;
         }
         finally
         {
@@ -1171,25 +1182,8 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
         }
 
         // Recover any unsettled operations from prior process lifetime -> transition to Unknown.
-        var recoveredUnknown = new List<string>();
-        await using (var findUnsettled = _connection.CreateCommand())
+        await using (var markUnknown = _connection.CreateCommand())
         {
-            findUnsettled.Transaction = tx;
-            findUnsettled.CommandText = """
-                SELECT operation_id
-                FROM command_journal
-                WHERE state IN ('PreInvokeJournaled', 'InFlight');
-                """;
-            await using var reader = await findUnsettled.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-            {
-                recoveredUnknown.Add(reader.GetString(0));
-            }
-        }
-
-        if (recoveredUnknown.Count > 0)
-        {
-            await using var markUnknown = _connection.CreateCommand();
             markUnknown.Transaction = tx;
             markUnknown.CommandText = """
                 UPDATE command_journal
@@ -1202,12 +1196,23 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
             await markUnknown.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        // Also check any already-Unknown operations or unacked spool chunks.
-        var existingUnknownCount = await ExecuteScalarInt64Async(
-            _connection,
-            "SELECT COUNT(*) FROM command_journal WHERE state = 'Unknown';",
-            cancellationToken,
-            tx).ConfigureAwait(false);
+        // Load ALL unresolved Unknown operations (newly transitioned and pre-existing from earlier runs).
+        var recoveredUnknown = new List<string>();
+        await using (var findUnknown = _connection.CreateCommand())
+        {
+            findUnknown.Transaction = tx;
+            findUnknown.CommandText = """
+                SELECT operation_id
+                FROM command_journal
+                WHERE state = 'Unknown'
+                ORDER BY created_utc ASC;
+                """;
+            await using var reader = await findUnknown.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                recoveredUnknown.Add(reader.GetString(0));
+            }
+        }
 
         var pendingSpoolOps = new List<string>();
         await using (var findPendingSpool = _connection.CreateCommand())
@@ -1235,7 +1240,7 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
         _connectionSessionId = nextConnSession;
         RecoveredUnknownOperationIds = recoveredUnknown;
         PendingSpoolOperationIds = pendingSpoolOps;
-        HasUnreconciledState = recoveredUnknown.Count > 0 || existingUnknownCount > 0 || pendingSpoolOps.Count > 0 || recoveryFlagCount > 0;
+        HasUnreconciledState = recoveredUnknown.Count > 0 || pendingSpoolOps.Count > 0 || recoveryFlagCount > 0;
     }
 
     private async Task<CommandJournalRecord?> ReadCommandByIdInternalAsync(

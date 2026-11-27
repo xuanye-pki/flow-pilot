@@ -687,6 +687,70 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
             await session.ApplyServerGateUpdateAsync(true, "Should not override exclusivity loss");
             Assert.False(session.CanAcceptNewOrdinaryWork);
         }
+
+        // Case C: Unknown operation in Command Journal + EMPTY Spool MUST NEVER be bypassed by ApplyServerGateUpdateAsync(true)!
+        {
+            var sim = StartSimulator(out var faults);
+            var dbPath = Path.Combine(_tempDir, "unknown-empty-spool-block.db");
+            var options = new PhoenixConnectionOptions
+            {
+                Host = "127.0.0.1",
+                Port = sim.Port,
+                CommandTimeout = TimeSpan.FromSeconds(3),
+                StopTimeout = TimeSpan.FromSeconds(3),
+                PollInterval = TimeSpan.FromMilliseconds(15),
+            };
+            var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 400, 404, 1, (uint)PhoenixScanSpeed.Speed2880);
+
+            var lock1 = AcquireLock(dbPath);
+            await using (var s1 = await PhoenixResidentSession.StartStrictAsync(lock1, dbPath, options))
+            {
+                var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 0);
+                var initial = await s1.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+                    "op-unknown-empty", "cmd-unknown-empty", "PassiveScan", "v1", digest,
+                    s1.Journal.HostGeneration, 400, 404, 1, PhoenixScanSpeed.Speed2880));
+                Assert.Equal(PreInvokeJournalOutcome.Journaled, initial.JournalOutcome);
+
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                await barrier.WaitUntilReachedAsync(cts.Token);
+
+                faults.InjectCommandFault(
+                    PhoenixCommandIds.CancelStop,
+                    new CommandFaultRule(OverrideResponse: PhoenixResponseType.Failure, RemainingCount: 1));
+                var stopRes = await s1.DispatchStopAsync("stop-unknown-empty", "op-unknown-empty", "simulate unknown with zero spool chunks");
+                Assert.Equal(StopExecutionStatus.Failed, stopRes.Status);
+
+                barrier.Release();
+                await initial.CompletionTask!;
+                Assert.Equal(0u, await s1.Spool.CountTotalUnackedSpoolChunksAsync());
+            }
+            lock1.Dispose();
+
+            var gate2 = new RuntimeGateState();
+            gate2.MarkStartupReconciled(requiresOperatorConfirmation: true);
+            var lock2 = AcquireLock(dbPath);
+            _disposables.Add(lock2);
+            await using var s2 = await PhoenixResidentSession.StartStrictAsync(lock2, dbPath, options, runtimeGateState: gate2);
+
+            Assert.Equal(0u, await s2.Spool.CountTotalUnackedSpoolChunksAsync());
+            Assert.True(s2.Journal.HasUnreconciledState);
+            Assert.Contains("op-unknown-empty", s2.Journal.RecoveredUnknownOperationIds);
+            Assert.True(s2.RequiresLocalOperatorConfirmation);
+            Assert.False(s2.CanAcceptNewOrdinaryWork);
+
+            // Empty spool MUST NOT allow Server GateUpdate(true) to clear Unknown gate or local confirmation!
+            await s2.ApplyServerGateUpdateAsync(true, "Attempt to bypass Unknown with empty spool");
+            Assert.True(s2.Journal.HasUnreconciledState);
+            Assert.Contains("op-unknown-empty", s2.Journal.RecoveredUnknownOperationIds);
+            Assert.True(s2.RequiresLocalOperatorConfirmation);
+            Assert.False(s2.CanAcceptNewOrdinaryWork);
+
+            var blockedFollowUp = await s2.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+                "op-after-unknown-bypass-attempt", "cmd-after-unknown-bypass-attempt", "PassiveScan", "v1", digest,
+                s2.Journal.HostGeneration, 400, 404, 1, PhoenixScanSpeed.Speed2880));
+            Assert.True(blockedFollowUp.GateRejected);
+            Assert.Null(await s2.Journal.GetOperationAsync("op-after-unknown-bypass-attempt"));
+        }
     }
 
     [Fact]
