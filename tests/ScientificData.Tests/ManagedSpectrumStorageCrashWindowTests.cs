@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Dapper;
 using FlowPilot.Modules.ScientificData.Contracts.SpFormat;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
+using FlowPilot.Modules.ScientificData.Infrastructure.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -344,6 +345,49 @@ public sealed class ManagedSpectrumStorageCrashWindowTests
 
         var content = await File.ReadAllTextAsync(finalFile);
         Assert.Equal("ORIGINAL-IMMUTABLE", content);
+    }
+
+    [Fact]
+    public async Task LinuxDurableFilePublisherSyncsAncestorAndTargetDirectoriesWhenDirectoryAlreadyExists()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        var rootDir = Path.Combine(Path.GetTempPath(), $"fp-ancestor-fsync-{Guid.NewGuid():N}");
+        var stagingDir = Path.Combine(rootDir, "staging");
+        var opDir = Path.Combine(stagingDir, Guid.NewGuid().ToString("D"));
+        var chunksFile = Path.Combine(opDir, "chunks.bin");
+
+        try
+        {
+            // Simulate a previous crash right after mkdir(staging/{id}) and partial chunks.bin creation,
+            // before fsync(staging) completed.
+            Directory.CreateDirectory(opDir);
+            await File.WriteAllBytesAsync(chunksFile, [1, 2, 3, 4]);
+
+            var syncedDirs = new List<string>();
+            var publisher = new LinuxDurableFilePublisher(path => syncedDirs.Add(Path.GetFullPath(path)));
+
+            await publisher.EnsureFileCreatedDurableAsync(chunksFile);
+
+            var fullStaging = Path.GetFullPath(stagingDir);
+            var fullOpDir = Path.GetFullPath(opDir);
+            var ancestorIdx = syncedDirs.IndexOf(fullStaging);
+            var targetIdx = syncedDirs.IndexOf(fullOpDir);
+
+            Assert.True(ancestorIdx >= 0, $"Expected ancestor directory '{fullStaging}' to be fsynced.");
+            Assert.True(targetIdx >= 0, $"Expected operation directory '{fullOpDir}' to be fsynced.");
+            Assert.True(ancestorIdx < targetIdx, "Ancestor directory must be fsynced before completing operation directory barrier.");
+        }
+        finally
+        {
+            if (Directory.Exists(rootDir))
+            {
+                Directory.Delete(rootDir, recursive: true);
+            }
+        }
     }
 
     private static async Task<Guid?> RunHarnessAndSigkillAtWindowAsync(

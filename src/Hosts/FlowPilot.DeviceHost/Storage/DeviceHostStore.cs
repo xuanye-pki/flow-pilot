@@ -483,6 +483,39 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
         }
     }
 
+    public async Task<CommandJournalRecord?> GetCommandAsync(
+        string deviceCommandId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(deviceCommandId);
+
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var cmd = _connection.CreateCommand();
+            cmd.CommandText = """
+                SELECT device_command_id, operation_id, action_type, action_version, semantic_digest,
+                       host_generation, connection_generation, state, observed_points, evidence_gap,
+                       detail, created_utc, updated_utc
+                FROM command_journal
+                WHERE device_command_id = $cmdId
+                LIMIT 1;
+                """;
+            cmd.Parameters.AddWithValue("$cmdId", deviceCommandId);
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return null;
+            }
+
+            return ReadJournalRecord(reader);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public async Task<IReadOnlyList<SemanticConflictRecord>> GetSemanticConflictsAsync(
         string deviceCommandId,
         CancellationToken cancellationToken = default)
@@ -918,6 +951,48 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
             cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
             await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             tx.Commit();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task ClearRecoveryConfirmationAsync(CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            using var tx = _connection.BeginTransaction();
+            await using var cmd = _connection.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                UPDATE recovery_flags
+                SET requires_confirmation = 0,
+                    updated_utc = $now
+                WHERE id = 1;
+                """;
+            cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+            await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+            var pendingSpoolCount = await ExecuteScalarInt64Async(
+                _connection,
+                "SELECT COUNT(*) FROM spool_chunks;",
+                cancellationToken,
+                tx).ConfigureAwait(false);
+
+            tx.Commit();
+
+            if (pendingSpoolCount == 0)
+            {
+                PendingSpoolOperationIds = [];
+                RecoveredUnknownOperationIds = [];
+                HasUnreconciledState = false;
+            }
+            else
+            {
+                HasUnreconciledState = true;
+            }
         }
         finally
         {

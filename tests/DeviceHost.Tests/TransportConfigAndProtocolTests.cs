@@ -121,10 +121,16 @@ public sealed class TransportConfigAndProtocolTests
         var d2 = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 200.0000, 400.0000, 1.0000, 7);
         var d3 = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 200.0, 400.0, 0.5, 7);
         var d4 = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 200.0, 400.0, 1.0, 8);
+        var fineA = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 190.0, 1100.0, 0.01001, 7);
+        var fineB = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 190.0, 1100.0, 0.01004, 7);
+        var edgeA = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 500.00001, 600.0, 1.0, 7);
+        var edgeB = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 500.00004, 600.0, 1.0, 7);
 
         Assert.Equal(d1, d2);
         Assert.NotEqual(d1, d3);
         Assert.NotEqual(d1, d4);
+        Assert.NotEqual(fineA, fineB);
+        Assert.NotEqual(edgeA, edgeB);
         Assert.Equal(64, d1.Length);
     }
 

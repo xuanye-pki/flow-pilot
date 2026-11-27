@@ -70,6 +70,18 @@ internal static partial class LinuxStorageInterop
 [SupportedOSPlatform("linux")]
 internal sealed class LinuxDurableFilePublisher : IDurableFilePublisher
 {
+    private readonly Action<string> _fsyncDirectory;
+
+    public LinuxDurableFilePublisher()
+        : this(null)
+    {
+    }
+
+    internal LinuxDurableFilePublisher(Action<string>? fsyncDirectoryOverride)
+    {
+        _fsyncDirectory = fsyncDirectoryOverride ?? LinuxStorageInterop.FsyncDirectory;
+    }
+
     public DurablePublishCapabilities Capabilities { get; } = new(
         SupportsNativeNoReplaceRename: true,
         SupportsDirectoryMetadataFsync: true,
@@ -84,6 +96,15 @@ internal sealed class LinuxDurableFilePublisher : IDurableFilePublisher
         var fullPath = Path.GetFullPath(directoryPath);
         if (Directory.Exists(fullPath))
         {
+            // Recovery path: an existing operation directory may have survived a crash between
+            // mkdir(child) and fsync(parent), so sync both the parent directory entry and target directory.
+            var existingParent = Path.GetDirectoryName(fullPath);
+            if (!string.IsNullOrEmpty(existingParent) && Directory.Exists(existingParent))
+            {
+                _fsyncDirectory(existingParent);
+            }
+
+            _fsyncDirectory(fullPath);
             return ValueTask.CompletedTask;
         }
 
@@ -100,13 +121,13 @@ internal sealed class LinuxDurableFilePublisher : IDurableFilePublisher
 
         if (!string.IsNullOrEmpty(current) && Directory.Exists(current))
         {
-            LinuxStorageInterop.FsyncDirectory(current);
+            _fsyncDirectory(current);
         }
 
         while (missingDirs.Count > 0)
         {
             var created = missingDirs.Pop();
-            LinuxStorageInterop.FsyncDirectory(created);
+            _fsyncDirectory(created);
         }
 
         return ValueTask.CompletedTask;
@@ -127,7 +148,7 @@ internal sealed class LinuxDurableFilePublisher : IDurableFilePublisher
         {
             // Recovery path (e.g. Crash Window 1): file may already exist from a prior run that crashed
             // before parent directory fsync completed; always enforce the directory metadata barrier.
-            LinuxStorageInterop.FsyncDirectory(parentDir);
+            _fsyncDirectory(parentDir);
             return;
         }
 
@@ -136,7 +157,7 @@ internal sealed class LinuxDurableFilePublisher : IDurableFilePublisher
             fs.Flush(flushToDisk: true);
         }
 
-        LinuxStorageInterop.FsyncDirectory(parentDir);
+        _fsyncDirectory(parentDir);
     }
 
     public ValueTask WriteAtOffsetDurableAsync(
@@ -185,7 +206,7 @@ internal sealed class LinuxDurableFilePublisher : IDurableFilePublisher
 
         if (rc == 0)
         {
-            LinuxStorageInterop.FsyncDirectory(finalDir);
+            _fsyncDirectory(finalDir);
             return ValueTask.FromResult(DurablePublishOutcome.Published);
         }
 
@@ -204,7 +225,7 @@ internal sealed class LinuxDurableFilePublisher : IDurableFilePublisher
         ArgumentException.ThrowIfNullOrWhiteSpace(directoryPath);
         cancellationToken.ThrowIfCancellationRequested();
 
-        LinuxStorageInterop.FsyncDirectory(Path.GetFullPath(directoryPath));
+        _fsyncDirectory(Path.GetFullPath(directoryPath));
         return ValueTask.CompletedTask;
     }
 }

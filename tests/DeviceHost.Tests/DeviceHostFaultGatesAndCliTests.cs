@@ -543,6 +543,150 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
         Assert.True(unlinkBlocked.GateRejected);
         Assert.True(gateState2.IsExclusivityLost);
         Assert.Null(await session2.Journal.GetOperationAsync("op-unlink-blocked"));
+
+        // 4. Reusing an existing OperationId with a NEW DeviceCommandId MUST NEVER bypass lock/gate!
+        // Simulate an already-journaled operation before lock loss, then reuse its OperationId with a new CommandId.
+        var sim3 = StartSimulator(out var faults3);
+        var options3 = new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = sim3.Port,
+            CommandTimeout = TimeSpan.FromSeconds(3),
+            StopTimeout = TimeSpan.FromSeconds(3),
+            PollInterval = TimeSpan.FromMilliseconds(15),
+        };
+        var dbPath3 = Path.Combine(_tempDir, "opid-bypass-guard.db");
+        var lockObj3 = SingleInstanceLockFactory.Acquire(new SingleInstanceLockOptions
+        {
+            LockName = SingleInstanceLockIdentity.ComputeDeviceHostLockName(dbPath3),
+            LockDirectory = lockDir,
+        });
+        _disposables.Add(lockObj3);
+        var gateState3 = new RuntimeGateState();
+        gateState3.MarkStartupReconciled(requiresOperatorConfirmation: false);
+
+        await using var session3 = await PhoenixResidentSession.StartStrictAsync(
+            lockObj3,
+            dbPath3,
+            options3,
+            runtimeGateState: gateState3);
+
+        var initialScan = await session3.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-shared-1", "cmd-initial-1", "PassiveScan", "v1", digest,
+            session3.Journal.HostGeneration, 400, 404, 1, PhoenixScanSpeed.Speed2880));
+        Assert.Equal(PreInvokeJournalOutcome.Journaled, initialScan.JournalOutcome);
+        await initialScan.CompletionTask!;
+
+        gateState3.TripExclusivityLoss("Simulated lock loss after prior operation");
+        var bypassAttempt = await session3.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-shared-1", "cmd-new-bypass-2", "PassiveScan", "v1", digest,
+            session3.Journal.HostGeneration, 400, 410, 1, PhoenixScanSpeed.Speed480));
+        Assert.True(bypassAttempt.GateRejected);
+        Assert.Null(await session3.Journal.GetCommandAsync("cmd-new-bypass-2"));
+    }
+
+    [Fact]
+    public async Task ServerGateConfirmationClearsUnreconciledAndLocalConfirmationGatesAndAllowsSubsequentScan()
+    {
+        // Case A: Pending spool chunks across restart keep HasUnreconciledState=true until ACKed AND Server confirms.
+        {
+            var sim = StartSimulator(out _);
+            var dbPath = Path.Combine(_tempDir, "reconcile-gate-reopen.db");
+            var options = new PhoenixConnectionOptions
+            {
+                Host = "127.0.0.1",
+                Port = sim.Port,
+                CommandTimeout = TimeSpan.FromSeconds(3),
+                StopTimeout = TimeSpan.FromSeconds(3),
+                PollInterval = TimeSpan.FromMilliseconds(15),
+            };
+            var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 400, 404, 1, (uint)PhoenixScanSpeed.Speed2880);
+
+            var lock1 = AcquireLock(dbPath);
+            await using (var s1 = await PhoenixResidentSession.StartStrictAsync(lock1, dbPath, options))
+            {
+                var first = await s1.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+                    "op-pre-restart", "cmd-pre-restart", "PassiveScan", "v1", digest,
+                    s1.Journal.HostGeneration, 400, 404, 1, PhoenixScanSpeed.Speed2880));
+                Assert.Equal(PreInvokeJournalOutcome.Journaled, first.JournalOutcome);
+                await first.CompletionTask!;
+                Assert.True(await s1.Spool.CountUnackedSpoolChunksForOperationAsync("op-pre-restart") > 0);
+            }
+            lock1.Dispose();
+
+            var gate2 = new RuntimeGateState();
+            gate2.MarkStartupReconciled(requiresOperatorConfirmation: false);
+            var lock2 = AcquireLock(dbPath);
+            _disposables.Add(lock2);
+            await using var s2 = await PhoenixResidentSession.StartStrictAsync(lock2, dbPath, options, runtimeGateState: gate2);
+            Assert.True(s2.Journal.HasUnreconciledState);
+            Assert.False(s2.CanAcceptNewOrdinaryWork);
+
+            // Premature GateUpdate BEFORE spool is ACKed MUST keep HasUnreconciledState=true and gate closed!
+            await s2.ApplyServerGateUpdateAsync(true, "Premature gate open test");
+            Assert.True(s2.Journal.HasUnreconciledState);
+            Assert.False(s2.CanAcceptNewOrdinaryWork);
+
+            // Drain/ACK all pending spool chunks, then apply Server GateUpdate -> clears unreconciled state and opens scan acceptance.
+            var batch = await s2.Spool.FetchSpoolChunksAsync("op-pre-restart", "primary", 0, 64, 1024 * 1024);
+            Assert.NotEmpty(batch.Chunks);
+            await s2.Spool.AckSpoolRangeAsync("op-pre-restart", "primary", 0, batch.Chunks[^1].ChunkIndex);
+            Assert.Equal(0u, await s2.Spool.CountTotalUnackedSpoolChunksAsync());
+
+            await s2.ApplyServerGateUpdateAsync(true, "Operator confirmed after handoff");
+            Assert.False(s2.Journal.HasUnreconciledState);
+            Assert.True(s2.CanAcceptNewOrdinaryWork);
+
+            var followUp = await s2.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+                "op-post-reconcile", "cmd-post-reconcile", "PassiveScan", "v1", digest,
+                s2.Journal.HostGeneration, 400, 404, 1, PhoenixScanSpeed.Speed2880));
+            Assert.Equal(PreInvokeJournalOutcome.Journaled, followUp.JournalOutcome);
+            await followUp.CompletionTask!;
+            var followUpRecord = await s2.Journal.GetOperationAsync("op-post-reconcile");
+            Assert.Equal(JournalExecutionState.Completed, followUpRecord?.State);
+        }
+
+        // Case B: Abandoned lock recovery (Windows pattern: RequiresOperatorConfirmation=true on RuntimeGateState) clears on Server confirmation.
+        {
+            var sim = StartSimulator(out _);
+            var dbPath = Path.Combine(_tempDir, "abandoned-lock-confirm.db");
+            var heldLock = AcquireLock(dbPath);
+            var options = new PhoenixConnectionOptions
+            {
+                Host = "127.0.0.1",
+                Port = sim.Port,
+                CommandTimeout = TimeSpan.FromSeconds(3),
+                StopTimeout = TimeSpan.FromSeconds(3),
+                PollInterval = TimeSpan.FromMilliseconds(15),
+            };
+            var gate = new RuntimeGateState();
+            gate.MarkStartupReconciled(requiresOperatorConfirmation: true);
+
+            await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options, runtimeGateState: gate);
+            Assert.True(session.RequiresLocalOperatorConfirmation);
+            Assert.False(session.CanAcceptNewOrdinaryWork);
+
+            var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 400, 404, 1, (uint)PhoenixScanSpeed.Speed2880);
+            var blocked = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+                "op-win-blocked", "cmd-win-blocked", "PassiveScan", "v1", digest,
+                session.Journal.HostGeneration, 400, 404, 1, PhoenixScanSpeed.Speed2880));
+            Assert.True(blocked.GateRejected);
+
+            await session.ApplyServerGateUpdateAsync(true, "Server confirmed abandoned-lock recovery");
+            Assert.False(session.RequiresLocalOperatorConfirmation);
+            Assert.True(session.CanAcceptNewOrdinaryWork);
+
+            var reopenedScan = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+                "op-win-reopened", "cmd-win-reopened", "PassiveScan", "v1", digest,
+                session.Journal.HostGeneration, 400, 404, 1, PhoenixScanSpeed.Speed2880));
+            Assert.Equal(PreInvokeJournalOutcome.Journaled, reopenedScan.JournalOutcome);
+            await reopenedScan.CompletionTask!;
+
+            // Exclusivity loss stays strictly irreversible even after Server GateUpdate(true)!
+            gate.TripExclusivityLoss("Simulated lock loss after confirm");
+            await session.ApplyServerGateUpdateAsync(true, "Should not override exclusivity loss");
+            Assert.False(session.CanAcceptNewOrdinaryWork);
+        }
     }
 
     [Fact]
@@ -635,6 +779,59 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
             barrier.Release();
             await scan.CompletionTask!;
         }
+
+        // Case C: Local fault stop (in-flight spool failure) with CancelStop=Success but GetSysState=Busy
+        // MUST record Unknown + EvidenceGap=true rather than settling Interrupted!
+        {
+            var sim = StartSimulator(out var faults);
+            var dbPath = Path.Combine(_tempDir, "local-stop-unconfirmed-idle.db");
+            var heldLock = AcquireLock(dbPath);
+            var failSpoolAfterChunk = int.MaxValue;
+            var options = new PhoenixConnectionOptions
+            {
+                Host = "127.0.0.1",
+                Port = sim.Port,
+                CommandTimeout = TimeSpan.FromSeconds(3),
+                StopTimeout = TimeSpan.FromSeconds(3),
+                PollInterval = TimeSpan.FromMilliseconds(15),
+            };
+
+            await using var session = await PhoenixResidentSession.StartStrictAsync(
+                heldLock,
+                dbPath,
+                options,
+                spoolDecorator: inner => new FaultingSpoolStoreDecorator(inner, chunkIndex => chunkIndex >= (uint)Volatile.Read(ref failSpoolAfterChunk)));
+
+            Volatile.Write(ref failSpoolAfterChunk, 0);
+            var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
+            var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 300, 600, 1, (uint)PhoenixScanSpeed.Speed480);
+
+            faults.InjectCommandFault(
+                PhoenixCommandIds.GetSysState,
+                new CommandFaultRule(OverrideResponse: PhoenixResponseType.SystemBusy, RemainingCount: 1));
+
+            var scan = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+                "op-local-stop-busy", "cmd-local-stop-busy", "PassiveScan", "v1", digest,
+                session.Journal.HostGeneration, 300, 600, 1, PhoenixScanSpeed.Speed480));
+            Assert.Equal(PreInvokeJournalOutcome.Journaled, scan.JournalOutcome);
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await barrier.WaitUntilReachedAsync(cts.Token);
+
+            try
+            {
+                await scan.CompletionTask!;
+            }
+            finally
+            {
+                barrier.Release();
+            }
+
+            var op = await session.Journal.GetOperationAsync("op-local-stop-busy");
+            Assert.NotNull(op);
+            Assert.Equal(JournalExecutionState.Unknown, op!.State);
+            Assert.True(op.EvidenceGap);
+        }
     }
 
     [Fact]
@@ -693,6 +890,9 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
         public Task<CommandJournalRecord?> GetOperationAsync(string operationId, CancellationToken cancellationToken = default)
             => inner.GetOperationAsync(operationId, cancellationToken);
 
+        public Task<CommandJournalRecord?> GetCommandAsync(string deviceCommandId, CancellationToken cancellationToken = default)
+            => inner.GetCommandAsync(deviceCommandId, cancellationToken);
+
         public Task<IReadOnlyList<SemanticConflictRecord>> GetSemanticConflictsAsync(string deviceCommandId, CancellationToken cancellationToken = default)
             => inner.GetSemanticConflictsAsync(deviceCommandId, cancellationToken);
 
@@ -704,6 +904,9 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
 
         public Task MarkRequiresRecoveryConfirmationAsync(string reason, CancellationToken cancellationToken = default)
             => inner.MarkRequiresRecoveryConfirmationAsync(reason, cancellationToken);
+
+        public Task ClearRecoveryConfirmationAsync(CancellationToken cancellationToken = default)
+            => inner.ClearRecoveryConfirmationAsync(cancellationToken);
 
         public Task<int> PurgeSettledHistoryAsync(DateTimeOffset olderThanUtc, CancellationToken cancellationToken = default)
             => inner.PurgeSettledHistoryAsync(olderThanUtc, cancellationToken);

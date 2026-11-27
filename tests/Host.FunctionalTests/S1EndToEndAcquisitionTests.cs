@@ -940,6 +940,28 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         var spBytes = await harness.HttpClient.GetByteArrayAsync($"/api/acquisitions/{created.AcquisitionId:D}/sp");
         var decoded = harness.SpCodec.Decode(spBytes);
         Assert.True(double.IsNaN(decoded.DSets["Spectrum"].Y.Values[1]));
+
+        // 3. Same IdempotencyKey with distinct sub-1e-4 intervals (0.01001 vs 0.01004) MUST be rejected as semantic conflict (409)!
+        var fineKey = "g17-interval-conflict";
+        var firstFine = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = fineKey,
+            startWavelengthNm = 500.0,
+            endWavelengthNm = 500.05,
+            intervalNm = 0.01001,
+            scanSpeedCode = 7,
+        });
+        Assert.Equal(HttpStatusCode.Accepted, firstFine.StatusCode);
+
+        var secondFineDifferent = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = fineKey,
+            startWavelengthNm = 500.0,
+            endWavelengthNm = 500.05,
+            intervalNm = 0.01004,
+            scanSpeedCode = 7,
+        });
+        Assert.Equal(HttpStatusCode.Conflict, secondFineDifferent.StatusCode);
     }
 
     private static int GetFreeTcpPort()

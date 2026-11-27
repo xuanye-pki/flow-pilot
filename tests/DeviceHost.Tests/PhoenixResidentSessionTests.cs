@@ -291,6 +291,9 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
         public Task<CommandJournalRecord?> GetOperationAsync(string operationId, CancellationToken cancellationToken = default)
             => inner.GetOperationAsync(operationId, cancellationToken);
 
+        public Task<CommandJournalRecord?> GetCommandAsync(string deviceCommandId, CancellationToken cancellationToken = default)
+            => inner.GetCommandAsync(deviceCommandId, cancellationToken);
+
         public Task<IReadOnlyList<SemanticConflictRecord>> GetSemanticConflictsAsync(string deviceCommandId, CancellationToken cancellationToken = default)
             => inner.GetSemanticConflictsAsync(deviceCommandId, cancellationToken);
 
@@ -302,6 +305,9 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
 
         public Task MarkRequiresRecoveryConfirmationAsync(string reason, CancellationToken cancellationToken = default)
             => inner.MarkRequiresRecoveryConfirmationAsync(reason, cancellationToken);
+
+        public Task ClearRecoveryConfirmationAsync(CancellationToken cancellationToken = default)
+            => inner.ClearRecoveryConfirmationAsync(cancellationToken);
 
         public Task<int> PurgeSettledHistoryAsync(DateTimeOffset olderThanUtc, CancellationToken cancellationToken = default)
             => inner.PurgeSettledHistoryAsync(olderThanUtc, cancellationToken);

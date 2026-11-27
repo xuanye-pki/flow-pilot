@@ -58,6 +58,10 @@ public interface ICommandJournal
         string operationId,
         CancellationToken cancellationToken = default);
 
+    Task<CommandJournalRecord?> GetCommandAsync(
+        string deviceCommandId,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<SemanticConflictRecord>> GetSemanticConflictsAsync(
         string deviceCommandId,
         CancellationToken cancellationToken = default);
@@ -72,6 +76,9 @@ public interface ICommandJournal
 
     Task MarkRequiresRecoveryConfirmationAsync(
         string reason,
+        CancellationToken cancellationToken = default);
+
+    Task ClearRecoveryConfirmationAsync(
         CancellationToken cancellationToken = default);
 
     Task<int> PurgeSettledHistoryAsync(
@@ -176,6 +183,9 @@ public sealed class NoOpCommandJournalDecorator(ICommandJournal inner) : IComman
     public Task<CommandJournalRecord?> GetOperationAsync(string operationId, CancellationToken cancellationToken = default)
         => _inner.GetOperationAsync(operationId, cancellationToken);
 
+    public Task<CommandJournalRecord?> GetCommandAsync(string deviceCommandId, CancellationToken cancellationToken = default)
+        => _inner.GetCommandAsync(deviceCommandId, cancellationToken);
+
     public Task<IReadOnlyList<SemanticConflictRecord>> GetSemanticConflictsAsync(string deviceCommandId, CancellationToken cancellationToken = default)
         => _inner.GetSemanticConflictsAsync(deviceCommandId, cancellationToken);
 
@@ -187,6 +197,9 @@ public sealed class NoOpCommandJournalDecorator(ICommandJournal inner) : IComman
 
     public Task MarkRequiresRecoveryConfirmationAsync(string reason, CancellationToken cancellationToken = default)
         => _inner.MarkRequiresRecoveryConfirmationAsync(reason, cancellationToken);
+
+    public Task ClearRecoveryConfirmationAsync(CancellationToken cancellationToken = default)
+        => _inner.ClearRecoveryConfirmationAsync(cancellationToken);
 
     public Task<int> PurgeSettledHistoryAsync(DateTimeOffset olderThanUtc, CancellationToken cancellationToken = default)
         => _inner.PurgeSettledHistoryAsync(olderThanUtc, cancellationToken);

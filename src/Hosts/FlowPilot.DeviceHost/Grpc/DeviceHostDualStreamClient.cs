@@ -295,7 +295,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                     HardwareVersion = hw.HardwareVersion,
                 }
                 : null,
-            HasUnreconciledState = _session.Store.HasUnreconciledState,
+            HasUnreconciledState = _session.Journal.HasUnreconciledState || _session.RequiresLocalOperatorConfirmation,
             InstrumentConnected = _session.IsConnected,
         };
         hello.Capabilities.Add("PassiveScan.v1");
@@ -549,7 +549,10 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                         break;
 
                     case ControlServerMessage.PayloadOneofCase.GateUpdate:
-                        _session.SetCanAcceptNewOrdinaryWork(msg.GateUpdate.CanAcceptNewOrdinaryWork);
+                        await _session.ApplyServerGateUpdateAsync(
+                            msg.GateUpdate.CanAcceptNewOrdinaryWork,
+                            msg.GateUpdate.HasReason ? msg.GateUpdate.Reason : null,
+                            ct).ConfigureAwait(false);
                         break;
 
                     case ControlServerMessage.PayloadOneofCase.HeartbeatPing:

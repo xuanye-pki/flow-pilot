@@ -83,10 +83,13 @@ internal static class PassiveScanMethodRules
     {
         var canonical = string.Create(
             CultureInfo.InvariantCulture,
-            $"v1|{actionType.Trim()}|{actionVersion.Trim()}|{startWavelengthNm:F4}|{endWavelengthNm:F4}|{intervalNm:F4}|{scanSpeedCode}");
+            $"v1|{actionType.Trim()}|{actionVersion.Trim()}|{FormatCanonicalDouble(startWavelengthNm)}|{FormatCanonicalDouble(endWavelengthNm)}|{FormatCanonicalDouble(intervalNm)}|{scanSpeedCode}");
 
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }
+
+    private static string FormatCanonicalDouble(double value) =>
+        (value == 0.0 ? 0.0 : value).ToString("G17", CultureInfo.InvariantCulture);
 
     public static PassiveScanMethodSnapshot CreateSnapshot(StartAcquisitionRequest request)
     {

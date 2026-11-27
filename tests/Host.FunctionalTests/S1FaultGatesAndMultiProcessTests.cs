@@ -1053,6 +1053,31 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Assert.NotNull(openRt);
         Assert.Equal(InstrumentGateStates.Open, openRt!.GateState);
         Assert.True(openRt.CanAcceptNewWork);
+
+        // DeviceHost must ALSO have cleared HasUnreconciledState and reopened local acceptance for subsequent scans!
+        await WaitUntilAsync(
+            () => Task.FromResult(fx.DeviceSession.CanAcceptNewOrdinaryWork && !fx.DeviceSession.Journal.HasUnreconciledState),
+            TimeSpan.FromSeconds(5));
+
+        var followUpResp = await fx.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = "post-reconcile-scan-002",
+            startWavelengthNm = 400.0,
+            endWavelengthNm = 405.0,
+            intervalNm = 1.0,
+            scanSpeedCode = 7,
+            sampleLabel = "Post-Reconcile-Scan",
+        });
+        Assert.Equal(HttpStatusCode.Accepted, followUpResp.StatusCode);
+        var followUpCreated = await followUpResp.Content.ReadFromJsonAsync<AcquisitionRecord>(JsonOptions);
+
+        AcquisitionRecord? followUpSettled = null;
+        await WaitUntilAsync(async () =>
+        {
+            await fx.AcquisitionService.AdvancePendingAcquisitionsOnceAsync();
+            followUpSettled = await fx.HttpClient.GetFromJsonAsync<AcquisitionRecord>($"/api/acquisitions/{followUpCreated!.AcquisitionId:D}", JsonOptions);
+            return followUpSettled is { State: AcquisitionState.Completed };
+        }, TimeSpan.FromSeconds(10), () => $"followUpState={followUpSettled?.State}, fail={followUpSettled?.FailureReason}, hostHasUnreconciled={fx.DeviceSession.Journal.HasUnreconciledState}");
     }
 
     [Fact]

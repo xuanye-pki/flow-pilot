@@ -132,6 +132,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     public ISpoolStore Spool { get; }
     public PhoenixHardwareIdentity? HardwareIdentity { get; private set; }
     public bool IsConnected => _transport.IsConnected;
+    public bool RequiresLocalOperatorConfirmation => _runtimeGateState?.RequiresOperatorConfirmation ?? false;
     public bool CanAcceptNewOrdinaryWork =>
         _canAcceptNewOrdinaryWork &&
         (_runtimeGateState?.CanAcceptNewWork ?? true) &&
@@ -236,6 +237,28 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         _canAcceptNewOrdinaryWork = allowed;
     }
 
+    public async Task ApplyServerGateUpdateAsync(
+        bool allowed,
+        string? reason = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!allowed || _runtimeGateState is { IsExclusivityLost: true })
+        {
+            _canAcceptNewOrdinaryWork = false;
+            return;
+        }
+
+        if (_runtimeGateState is { RequiresOperatorConfirmation: true })
+        {
+            _runtimeGateState.ApplyOperatorConfirmation(
+                "ServerAuthority",
+                string.IsNullOrWhiteSpace(reason) ? "Server confirmed recovery and reopened gate." : reason);
+        }
+
+        await Journal.ClearRecoveryConfirmationAsync(cancellationToken).ConfigureAwait(false);
+        _canAcceptNewOrdinaryWork = !Journal.HasUnreconciledState;
+    }
+
     public void NotifyLocalCliStopExecuted(string targetOperationId, uint observedPoints, string detail)
     {
         _canAcceptNewOrdinaryWork = false;
@@ -315,10 +338,10 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 Detail: "Instrument is disconnected.");
         }
 
-        // Check if this is already a journaled command (idempotent replay check happens inside Journal,
-        // while brand-new scans enforce runtime gate, lock integrity, and pre-scan disk capacity).
-        var existingOp = await Journal.GetOperationAsync(command.OperationId, cancellationToken).ConfigureAwait(false);
-        if (existingOp is null)
+        // Gate/lock/capacity checks apply to every new DeviceCommandId; ONLY an exact DeviceCommandId
+        // idempotent replay bypasses new-work acceptance gates (reusing an old OperationId must never bypass).
+        var existingCmd = await Journal.GetCommandAsync(command.DeviceCommandId, cancellationToken).ConfigureAwait(false);
+        if (existingCmd is null)
         {
             var lockIntegrity = _heldLock.VerifyIntegrity();
             if (!lockIntegrity.IsValid)
@@ -680,29 +703,11 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             }
 
             // Confirm physical stop completed: GetSysState MUST succeed and report Idle.
-            var stateExchange = await _transport.SendSingleResponseAsync(
-                PhoenixCommandIds.GetSysState,
-                arguments: null,
-                timeout: _options.StopTimeout,
-                cancellationToken).ConfigureAwait(false);
-
-            var stateQuerySucceeded = stateExchange.Succeeded &&
-                stateExchange.FinalResponse is { ResponseType: PhoenixResponseType.Success, Data.Length: >= 5 };
-            var observedState = stateQuerySucceeded
-                ? (PhoenixSystemState)stateExchange.FinalResponse!.Data[0]
-                : PhoenixSystemState.Error;
-            if (stateQuerySucceeded)
-            {
-                _lastObservedState = observedState;
-                _lastObservedErrorCode = BinaryPrimitives.ReadUInt32LittleEndian(stateExchange.FinalResponse!.Data.AsSpan(1, 4));
-            }
-
-            if (!stateQuerySucceeded || observedState != PhoenixSystemState.Idle)
+            var idleCheck = await ConfirmInstrumentIdleAsync(_options.StopTimeout, cancellationToken).ConfigureAwait(false);
+            if (!idleCheck.ConfirmedIdle)
             {
                 _canAcceptNewOrdinaryWork = false;
-                var unconfirmedDetail = stateQuerySucceeded
-                    ? $"Stop '{stopOperationId}' did not stop instrument; GetSysState reported '{observedState}'."
-                    : $"Stop '{stopOperationId}' failed to confirm Idle state: {stateExchange.ErrorDetail ?? stateExchange.FinalResponse?.ResponseType.ToString() ?? "query failed"}.";
+                var unconfirmedDetail = $"Stop '{stopOperationId}': {idleCheck.FailureDetail}";
 
                 await BestEffortTransitionAsync(
                     targetOperationId,
@@ -1276,6 +1281,38 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         }
     }
 
+    private async Task<(bool ConfirmedIdle, string? FailureDetail)> ConfirmInstrumentIdleAsync(
+        TimeSpan timeout,
+        CancellationToken cancellationToken)
+    {
+        var stateExchange = await _transport.SendSingleResponseAsync(
+            PhoenixCommandIds.GetSysState,
+            arguments: null,
+            timeout: timeout,
+            cancellationToken).ConfigureAwait(false);
+
+        var stateQuerySucceeded = stateExchange.Succeeded &&
+            stateExchange.FinalResponse is { ResponseType: PhoenixResponseType.Success, Data.Length: >= 5 };
+        var observedState = stateQuerySucceeded
+            ? (PhoenixSystemState)stateExchange.FinalResponse!.Data[0]
+            : PhoenixSystemState.Error;
+        if (stateQuerySucceeded)
+        {
+            _lastObservedState = observedState;
+            _lastObservedErrorCode = BinaryPrimitives.ReadUInt32LittleEndian(stateExchange.FinalResponse!.Data.AsSpan(1, 4));
+        }
+
+        if (stateQuerySucceeded && observedState == PhoenixSystemState.Idle)
+        {
+            return (true, null);
+        }
+
+        var failureDetail = stateQuerySucceeded
+            ? $"did not stop instrument; GetSysState reported '{observedState}'"
+            : $"failed to confirm Idle state: {stateExchange.ErrorDetail ?? stateExchange.FinalResponse?.ResponseType.ToString() ?? "query failed"}";
+        return (false, failureDetail);
+    }
+
     private async Task ExecuteLocalControlledStopLockedAsync(
         string operationId,
         uint preservedPoints,
@@ -1284,6 +1321,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     {
         _canAcceptNewOrdinaryWork = false;
         var stopConfirmed = !sendCancelStop;
+        string? unconfirmedDetail = null;
 
         if (sendCancelStop && IsConnected)
         {
@@ -1296,22 +1334,42 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             if (cancelExchange.TimedOut)
             {
                 _transport.Close();
+                unconfirmedDetail = "CancelStop timed out during local controlled stop";
             }
             else if (cancelExchange.Succeeded && cancelExchange.FinalResponse?.ResponseType == PhoenixResponseType.Success)
             {
-                stopConfirmed = true;
+                var idleCheck = await ConfirmInstrumentIdleAsync(_options.StopTimeout, CancellationToken.None).ConfigureAwait(false);
+                stopConfirmed = idleCheck.ConfirmedIdle;
+                if (!stopConfirmed)
+                {
+                    unconfirmedDetail = $"CancelStop accepted, but {idleCheck.FailureDetail}";
+                }
+            }
+            else
+            {
+                unconfirmedDetail = $"CancelStop failed or rejected: {cancelExchange.ErrorDetail ?? cancelExchange.FinalResponse?.ResponseType.ToString() ?? "no response"}";
             }
         }
+        else if (sendCancelStop)
+        {
+            unconfirmedDetail = "Instrument disconnected before local controlled stop";
+        }
+
+        var detail = stopConfirmed
+            ? reason
+            : string.IsNullOrWhiteSpace(unconfirmedDetail)
+                ? reason
+                : $"{reason} ({unconfirmedDetail})";
 
         await BestEffortTransitionAsync(
             operationId,
             stopConfirmed ? JournalExecutionState.Interrupted : JournalExecutionState.Unknown,
             observedPoints: preservedPoints,
             evidenceGap: !stopConfirmed,
-            detail: reason,
+            detail: detail,
             CancellationToken.None).ConfigureAwait(false);
 
-        HostEventEmitted?.Invoke("LocalControlledStop", operationId, preservedPoints, reason);
+        HostEventEmitted?.Invoke("LocalControlledStop", operationId, preservedPoints, detail);
     }
 
     private async Task BestEffortTransitionAsync(
