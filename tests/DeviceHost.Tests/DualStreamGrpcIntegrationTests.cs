@@ -140,6 +140,46 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task ServerShutdownClosesBothStreamsWithoutWaitingForDeviceHostToDisconnect()
+    {
+        var simulator = StartSimulator(out _);
+        var session = await StartPhoenixSessionAsync(simulator.Port, "shutdown.db");
+        var socketPath = Path.Combine(_tempDir, "shutdown.sock");
+        var (app, coordinator) = await StartGrpcServerAsync(
+            new DeviceHostServerTransportOptions { Transport = "uds", UdsSocketPath = socketPath },
+            new DeviceHostRegistration("host-1"));
+        var client = new DeviceHostDualStreamClient(
+            new DeviceHostClientTransportOptions
+            {
+                DeviceHostId = "host-1",
+                Transport = "uds",
+                UdsSocketPath = socketPath,
+            },
+            session);
+        _asyncDisposables.Add(client);
+
+        var connection = await client.ConnectAsync();
+        Assert.True(connection.ControlAccepted);
+        Assert.True(connection.SpectrumAccepted);
+
+        var shutdown = app.StopAsync();
+        try
+        {
+            await shutdown.WaitAsync(TimeSpan.FromSeconds(3));
+            var snapshot = coordinator.GetSessionSnapshot();
+            Assert.False(snapshot.ControlStreamConnected);
+            Assert.False(snapshot.SpectrumStreamConnected);
+            Assert.False(snapshot.CanAcceptNewOrdinaryWork);
+            Assert.True(snapshot.RequiresReconciliation);
+        }
+        finally
+        {
+            await client.DisposeAsync();
+            await shutdown.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Fact]
     public async Task SameArtifactSwitchesBetweenUdsAndTcpMtlsWithIndependentUnderlyingConnections()
     {
         // --- 1. UDS Mode ---

@@ -1,5 +1,6 @@
 using FlowPilot.DeviceHost.Protocol.V1;
 using Grpc.Core;
+using Microsoft.Extensions.Hosting;
 
 namespace FlowPilot.Server.DeviceHostAdapter;
 
@@ -9,39 +10,46 @@ namespace FlowPilot.Server.DeviceHostAdapter;
 public sealed class DeviceHostGrpcService : DeviceHostBridge.DeviceHostBridgeBase
 {
     private readonly DeviceHostBridgeCoordinator _coordinator;
+    private readonly IHostApplicationLifetime _lifetime;
 
-    public DeviceHostGrpcService(DeviceHostBridgeCoordinator coordinator)
+    public DeviceHostGrpcService(DeviceHostBridgeCoordinator coordinator, IHostApplicationLifetime lifetime)
     {
         _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
+        _lifetime = lifetime ?? throw new ArgumentNullException(nameof(lifetime));
     }
 
-    public override Task ControlStream(
+    public override async Task ControlStream(
         IAsyncStreamReader<ControlHostMessage> requestStream,
         IServerStreamWriter<ControlServerMessage> responseStream,
         ServerCallContext context)
     {
         var httpContext = context.GetHttpContext();
-        return _coordinator.HandleControlStreamAsync(
+        // Long-lived calls must end when shutdown begins, before Kestrel waits for requests to drain.
+        using var streamCts = CancellationTokenSource.CreateLinkedTokenSource(
+            context.CancellationToken, _lifetime.ApplicationStopping);
+        await _coordinator.HandleControlStreamAsync(
             requestStream,
             responseStream,
             connectionId: httpContext.Connection.Id,
             isTls: httpContext.Request.IsHttps,
             clientCertificate: httpContext.Connection.ClientCertificate,
-            cancellationToken: context.CancellationToken);
+            cancellationToken: streamCts.Token);
     }
 
-    public override Task RawSpectrumStream(
+    public override async Task RawSpectrumStream(
         IAsyncStreamReader<SpectrumHostMessage> requestStream,
         IServerStreamWriter<SpectrumServerMessage> responseStream,
         ServerCallContext context)
     {
         var httpContext = context.GetHttpContext();
-        return _coordinator.HandleRawSpectrumStreamAsync(
+        using var streamCts = CancellationTokenSource.CreateLinkedTokenSource(
+            context.CancellationToken, _lifetime.ApplicationStopping);
+        await _coordinator.HandleRawSpectrumStreamAsync(
             requestStream,
             responseStream,
             connectionId: httpContext.Connection.Id,
             isTls: httpContext.Request.IsHttps,
             clientCertificate: httpContext.Connection.ClientCertificate,
-            cancellationToken: context.CancellationToken);
+            cancellationToken: streamCts.Token);
     }
 }

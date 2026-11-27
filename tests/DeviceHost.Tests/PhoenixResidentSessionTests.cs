@@ -128,6 +128,44 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task IdleResidentConnectionRemainsUsablePastSimulatorIdleTimeout()
+    {
+        var sim = StartSimulator(out _, options => options.SessionIdleTimeout = TimeSpan.FromMilliseconds(400));
+        var dbPath = Path.Combine(_tempDir, "idle-keepalive.db");
+        using var heldLock = AcquireTempLock(dbPath);
+        await using var session = await PhoenixResidentSession.StartStrictAsync(
+            heldLock,
+            dbPath,
+            new PhoenixConnectionOptions
+            {
+                Host = "127.0.0.1",
+                Port = sim.Port,
+                IdleObservationInterval = TimeSpan.FromMilliseconds(50),
+            });
+        var originalGeneration = session.Store.ConnectionGeneration;
+
+        await Task.Delay(TimeSpan.FromMilliseconds(1200));
+
+        var observation = await session.ObserveIdleSystemStateAsync();
+        Assert.True(observation.Succeeded, observation.ErrorDetail);
+        Assert.Equal(originalGeneration, session.Store.ConnectionGeneration);
+        Assert.True(session.CanAcceptNewOrdinaryWork);
+
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest(
+            "PassiveScan", "v1", 200, 210, 1, (uint)PhoenixScanSpeed.Speed480);
+        var dispatch = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-after-idle", "cmd-after-idle", "PassiveScan", "v1", digest,
+            session.Store.HostGeneration, 200, 210, 1, PhoenixScanSpeed.Speed480));
+        Assert.Equal(PreInvokeJournalOutcome.Journaled, dispatch.JournalOutcome);
+        Assert.NotNull(dispatch.CompletionTask);
+        await dispatch.CompletionTask!.WaitAsync(TimeSpan.FromSeconds(5));
+        var operation = await session.Store.GetOperationAsync("op-after-idle");
+        Assert.NotNull(operation);
+        Assert.Equal(JournalExecutionState.Completed, operation.State);
+        Assert.Equal(11u, operation.ObservedPoints);
+    }
+
+    [Fact]
     public async Task IdleGetSysStateFailureDoesNotTriggerBlindDisconnectOrRetry()
     {
         var sim = StartSimulator(out var faults);

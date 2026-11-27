@@ -35,6 +35,7 @@ public sealed class PhoenixConnectionOptions
     public TimeSpan CommandTimeout { get; set; } = TimeSpan.FromSeconds(5);
     public TimeSpan StopTimeout { get; set; } = TimeSpan.FromSeconds(3);
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromMilliseconds(20);
+    public TimeSpan IdleObservationInterval { get; set; } = TimeSpan.FromSeconds(5);
     public TimeSpan GracefulShutdownBudget { get; set; } = TimeSpan.FromSeconds(10);
     public LocalStorageCapacityOptions Capacity { get; set; } = new();
 }
@@ -98,12 +99,14 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     private readonly PhoenixConnectionOptions _options;
     private readonly PhoenixTcpTransport _transport = new();
     private readonly SemaphoreSlim _serialChannel = new(1, 1);
+    private readonly CancellationTokenSource _idleObservationCts = new();
     private readonly List<StartupStage> _completedStages = [];
     private readonly object _activeOpSync = new();
     private readonly ILocalStorageSpaceMonitor _spaceMonitor;
 
     private string? _activeOperationId;
     private Task? _activeScanTask;
+    private Task? _idleObservationTask;
     private volatile bool _stopRequested;
     private volatile bool _canAcceptNewOrdinaryWork;
     private volatile bool _shuttingDown;
@@ -172,6 +175,10 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(heldLock);
         ArgumentNullException.ThrowIfNull(options);
+        if (options.IdleObservationInterval <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "Idle observation interval must be positive.");
+        }
 
         // Stage 1: Verify single-instance lock is held and valid.
         var lockIntegrity = heldLock.VerifyIntegrity();
@@ -217,6 +224,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             // Open new ordinary acceptance ONLY if no unreconciled state remains.
             session._canAcceptNewOrdinaryWork = !store.HasUnreconciledState;
             session._completedStages.Add(StartupStage.Reconciled);
+            session._idleObservationTask = session.RunIdleObservationLoopAsync(session._idleObservationCts.Token);
 
             return session;
         }
@@ -224,6 +232,25 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         {
             await session.DisposeAsync().ConfigureAwait(false);
             throw;
+        }
+    }
+
+    private async Task RunIdleObservationLoopAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(_options.IdleObservationInterval);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (!_shuttingDown && ActiveOperationId is null)
+                {
+                    await ObserveIdleSystemStateAsync(cancellationToken).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Normal session shutdown cancels any pending observation before closing the transport.
         }
     }
 
@@ -944,6 +971,19 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         using var budgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budgetCts.CancelAfter(budget);
 
+        _idleObservationCts.Cancel();
+        if (_idleObservationTask is not null)
+        {
+            try
+            {
+                await _idleObservationTask.WaitAsync(budgetCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (budgetCts.IsCancellationRequested)
+            {
+                // The remaining shutdown steps share this same bounded budget.
+            }
+        }
+
         var activeOp = ActiveOperationId;
         Task? activeTask;
         lock (_activeOpSync)
@@ -1051,6 +1091,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         await _transport.DisposeAsync().ConfigureAwait(false);
         await Store.DisposeAsync().ConfigureAwait(false);
         _serialChannel.Dispose();
+        _idleObservationCts.Dispose();
     }
 
     private async Task ConnectAndLoginExclusiveAsync(CancellationToken cancellationToken)

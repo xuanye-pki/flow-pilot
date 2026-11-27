@@ -108,6 +108,8 @@ using (singleInstanceLock)
             Port = instrumentPort.Value,
             ExpectedSerialNumber = builder.Configuration["FlowPilot:Instrument:ExpectedSerialNumber"],
             ExpectedModel = builder.Configuration["FlowPilot:Instrument:ExpectedModel"],
+            IdleObservationInterval = TimeSpan.FromMilliseconds(
+                builder.Configuration.GetValue<int?>("FlowPilot:Instrument:IdleObservationIntervalMs") ?? 5000),
             GracefulShutdownBudget = shutdownBudget,
         };
 
