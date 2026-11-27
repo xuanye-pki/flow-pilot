@@ -334,6 +334,11 @@ public sealed record AckSpoolRangeOutcome(
     uint DeletedCount,
     string? Detail = null);
 
+public sealed record ReconciliationCompletionOutcome(
+    bool Transitioned,
+    string? GateState = null,
+    string? GateReason = null);
+
 public interface IAcquisitionInstrumentPort
 {
     Task<ArmInstrumentOperationOutcome> TryArmOperationInTransactionAsync(
@@ -371,6 +376,10 @@ public interface IAcquisitionInstrumentPort
         string streamId,
         uint fromChunkIndex,
         uint toChunkIndexInclusive,
+        CancellationToken cancellationToken = default);
+
+    Task<ReconciliationCompletionOutcome> TryCompleteReconciliationAsync(
+        string instrumentId,
         CancellationToken cancellationToken = default);
 
     Task<AdvanceInstrumentOperationOutcome> AdvanceOperationStateAsync(

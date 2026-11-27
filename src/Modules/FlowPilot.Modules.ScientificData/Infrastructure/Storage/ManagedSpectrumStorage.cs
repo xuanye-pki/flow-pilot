@@ -1,6 +1,7 @@
 using Dapper;
 using FlowPilot.Modules.ScientificData.Contracts.SpFormat;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
+using FlowPilot.Modules.ScientificData.Domain;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
@@ -142,11 +143,12 @@ internal sealed class ManagedSpectrumStorage : IManagedSpectrumStorage
             {
                 await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
 
-                bool matches =
-                    string.Equals(existingChunk.ChunkSha256, computedSha256, StringComparison.OrdinalIgnoreCase) &&
-                    existingChunk.StartIndex == request.StartIndex &&
-                    existingChunk.PointCount == request.Points.Count &&
-                    existingChunk.ByteLength == payload.Length;
+                bool matches = ChunkIntegrityRules.IsIdempotentReplay(
+                    ToManifestEntry(existingChunk),
+                    computedSha256,
+                    request.StartIndex,
+                    request.Points.Count,
+                    payload.Length);
 
                 if (matches)
                 {
@@ -169,7 +171,7 @@ internal sealed class ManagedSpectrumStorage : IManagedSpectrumStorage
             }
 
             var currentState = ParseState(opRow.State);
-            if (currentState != CommitOperationState.Staging)
+            if (!CommitLifecyclePolicy.CanAcceptChunks(currentState))
             {
                 await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
                 return new ChunkReceiveResult(
@@ -200,17 +202,18 @@ internal sealed class ManagedSpectrumStorage : IManagedSpectrumStorage
                 transaction: tx,
                 cancellationToken: cancellationToken)).ConfigureAwait(false);
 
-            int expectedChunkIndex = lastStreamChunk is null ? 0 : lastStreamChunk.ChunkIndex + 1;
-            int expectedStartIndex = lastStreamChunk is null ? 0 : lastStreamChunk.StartIndex + lastStreamChunk.PointCount;
-
-            if (request.ChunkIndex != expectedChunkIndex || request.StartIndex != expectedStartIndex)
+            if (!ChunkIntegrityRules.ValidateContinuity(
+                    request.StreamId,
+                    lastStreamChunk is null ? null : ToManifestEntry(lastStreamChunk),
+                    request.ChunkIndex,
+                    request.StartIndex,
+                    out string? continuityError))
             {
                 await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
                 return new ChunkReceiveResult(
                     ChunkReceiveStatus.RejectedContinuityViolation,
                     Ack: null,
-                    DiagnosticMessage:
-                        $"Chunk continuity violation for stream '{request.StreamId}': expected (ChunkIndex={expectedChunkIndex}, StartIndex={expectedStartIndex}), received (ChunkIndex={request.ChunkIndex}, StartIndex={request.StartIndex}).");
+                    DiagnosticMessage: continuityError);
             }
 
             // Deterministic offset serialized by the FOR UPDATE lock on commit_operations.
@@ -224,11 +227,15 @@ internal sealed class ManagedSpectrumStorage : IManagedSpectrumStorage
                 transaction: tx,
                 cancellationToken: cancellationToken)).ConfigureAwait(false);
 
-            string chunksFilePath = ManagedStoragePathLayout.ResolveRelativePath(_options.StorageRoot, opRow.StagingPath);
+            bool useDbStagingFallback = _publisher.Capabilities.RequiresDatabaseStagingFallback;
+            if (!useDbStagingFallback)
+            {
+                string chunksFilePath = ManagedStoragePathLayout.ResolveRelativePath(_options.StorageRoot, opRow.StagingPath);
 
-            // Staging creation barrier (dir metadata fsync on Linux) + deterministic offset write + Flush(true).
-            await _publisher.EnsureFileCreatedDurableAsync(chunksFilePath, cancellationToken).ConfigureAwait(false);
-            await _publisher.WriteAtOffsetDurableAsync(chunksFilePath, byteOffset, payload, cancellationToken).ConfigureAwait(false);
+                // Staging creation barrier (dir metadata fsync on Linux) + deterministic offset write + Flush(true).
+                await _publisher.EnsureFileCreatedDurableAsync(chunksFilePath, cancellationToken).ConfigureAwait(false);
+                await _publisher.WriteAtOffsetDurableAsync(chunksFilePath, byteOffset, payload, cancellationToken).ConfigureAwait(false);
+            }
 
             stageContext = new CommitStageContext(
                 request.CommitOperationId,
@@ -244,9 +251,9 @@ internal sealed class ManagedSpectrumStorage : IManagedSpectrumStorage
             await conn.ExecuteAsync(new CommandDefinition(
                 """
                 INSERT INTO scientific_data.staging_chunks
-                    (commit_operation_id, stream_id, chunk_index, start_index, point_count, chunk_sha256, byte_offset, byte_length, received_at_utc)
+                    (commit_operation_id, stream_id, chunk_index, start_index, point_count, chunk_sha256, byte_offset, byte_length, payload_bytes, received_at_utc)
                 VALUES
-                    (@CommitOperationId, @StreamId, @ChunkIndex, @StartIndex, @PointCount, @ChunkSha256, @ByteOffset, @ByteLength, @ReceivedAtUtc);
+                    (@CommitOperationId, @StreamId, @ChunkIndex, @StartIndex, @PointCount, @ChunkSha256, @ByteOffset, @ByteLength, @PayloadBytes, @ReceivedAtUtc);
                 """,
                 new
                 {
@@ -258,6 +265,7 @@ internal sealed class ManagedSpectrumStorage : IManagedSpectrumStorage
                     ChunkSha256 = computedSha256,
                     ByteOffset = byteOffset,
                     ByteLength = payload.Length,
+                    PayloadBytes = useDbStagingFallback ? payload : null,
                     ReceivedAtUtc = nowUtc,
                 },
                 transaction: tx,
@@ -370,7 +378,8 @@ internal sealed class ManagedSpectrumStorage : IManagedSpectrumStorage
                            point_count         AS PointCount,
                            chunk_sha256        AS ChunkSha256,
                            byte_offset         AS ByteOffset,
-                           byte_length         AS ByteLength
+                           byte_length         AS ByteLength,
+                           payload_bytes       AS PayloadBytes
                     FROM scientific_data.staging_chunks
                     WHERE commit_operation_id = @CommitOperationId
                       AND stream_id = @StreamId
@@ -800,7 +809,8 @@ internal sealed class ManagedSpectrumStorage : IManagedSpectrumStorage
                    point_count         AS PointCount,
                    chunk_sha256        AS ChunkSha256,
                    byte_offset         AS ByteOffset,
-                   byte_length         AS ByteLength
+                   byte_length         AS ByteLength,
+                   payload_bytes       AS PayloadBytes
             FROM scientific_data.staging_chunks
             WHERE commit_operation_id = @CommitOperationId
               AND stream_id = @StreamId
@@ -1357,51 +1367,22 @@ internal sealed class ManagedSpectrumStorage : IManagedSpectrumStorage
             transaction: tx,
             cancellationToken: cancellationToken));
 
+    private static ChunkManifestEntry ToManifestEntry(StagingChunkRow row) =>
+        new(row.ChunkIndex, row.StartIndex, row.PointCount, row.ChunkSha256, row.ByteLength);
+
     private static bool TryValidateManifest(
         IReadOnlyList<StagingChunkRow> chunks,
         int? expectedChunkCount,
         int? expectedPointCount,
         out string? error)
     {
-        if (chunks.Count == 0)
-        {
-            error = "Cannot seal a CommitOperation with zero staged chunks.";
-            return false;
-        }
-
-        if (expectedChunkCount.HasValue && chunks.Count != expectedChunkCount.Value)
-        {
-            error = $"Chunk manifest count mismatch: expected {expectedChunkCount.Value}, found {chunks.Count}.";
-            return false;
-        }
-
-        int runningStart = 0;
+        var entries = new ChunkManifestEntry[chunks.Count];
         for (int i = 0; i < chunks.Count; i++)
         {
-            var c = chunks[i];
-            if (c.ChunkIndex != i)
-            {
-                error = $"Chunk manifest gap at index {i}: observed ChunkIndex={c.ChunkIndex}.";
-                return false;
-            }
-
-            if (c.StartIndex != runningStart)
-            {
-                error = $"Chunk StartIndex discontinuity at ChunkIndex={i}: expected {runningStart}, observed {c.StartIndex}.";
-                return false;
-            }
-
-            runningStart += c.PointCount;
+            entries[i] = ToManifestEntry(chunks[i]);
         }
 
-        if (expectedPointCount.HasValue && runningStart != expectedPointCount.Value)
-        {
-            error = $"Total point count mismatch: expected {expectedPointCount.Value}, found {runningStart}.";
-            return false;
-        }
-
-        error = null;
-        return true;
+        return ChunkIntegrityRules.ValidateManifest(entries, expectedChunkCount, expectedPointCount, out error);
     }
 
     private static bool TryReadAndVerifyChunks(
@@ -1414,7 +1395,8 @@ internal sealed class ManagedSpectrumStorage : IManagedSpectrumStorage
         wavelengths = [];
         signals = [];
 
-        if (!File.Exists(chunksFilePath))
+        bool needsDiskFile = chunks.Any(c => c.PayloadBytes is null);
+        if (needsDiskFile && !File.Exists(chunksFilePath))
         {
             error = $"Staging chunks file '{chunksFilePath}' is missing.";
             return false;
@@ -1429,30 +1411,46 @@ internal sealed class ManagedSpectrumStorage : IManagedSpectrumStorage
         var xs = new double[totalPoints];
         var ys = new double[totalPoints];
 
-        using var fs = new FileStream(chunksFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var fs = needsDiskFile
+            ? new FileStream(chunksFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)
+            : null;
         int cursor = 0;
         foreach (var chunk in chunks)
         {
-            var buffer = new byte[chunk.ByteLength];
-            fs.Seek(chunk.ByteOffset, SeekOrigin.Begin);
-            int totalRead = 0;
-            while (totalRead < buffer.Length)
+            byte[] buffer;
+            if (chunk.PayloadBytes is not null)
             {
-                int read = fs.Read(buffer, totalRead, buffer.Length - totalRead);
-                if (read == 0)
+                if (chunk.PayloadBytes.Length != chunk.ByteLength)
                 {
-                    error = $"Unexpected EOF reading chunk {chunk.ChunkIndex} at offset {chunk.ByteOffset} (length {chunk.ByteLength}).";
+                    error = $"DB-staged chunk {chunk.ChunkIndex} length mismatch: expected {chunk.ByteLength}, actual {chunk.PayloadBytes.Length}.";
                     return false;
                 }
 
-                totalRead += read;
+                buffer = chunk.PayloadBytes;
+            }
+            else
+            {
+                buffer = new byte[chunk.ByteLength];
+                fs!.Seek(chunk.ByteOffset, SeekOrigin.Begin);
+                int totalRead = 0;
+                while (totalRead < buffer.Length)
+                {
+                    int read = fs.Read(buffer, totalRead, buffer.Length - totalRead);
+                    if (read == 0)
+                    {
+                        error = $"Unexpected EOF reading chunk {chunk.ChunkIndex} at offset {chunk.ByteOffset} (length {chunk.ByteLength}).";
+                        return false;
+                    }
+
+                    totalRead += read;
+                }
             }
 
             string actualSha = ChunkBinaryCodec.ComputeSha256Hex(buffer);
             if (!string.Equals(actualSha, chunk.ChunkSha256, StringComparison.OrdinalIgnoreCase))
             {
                 error =
-                    $"Chunk {chunk.ChunkIndex} integrity mismatch in chunks.bin: expected '{chunk.ChunkSha256}', actual '{actualSha}'.";
+                    $"Chunk {chunk.ChunkIndex} integrity mismatch: expected '{chunk.ChunkSha256}', actual '{actualSha}'.";
                 return false;
             }
 
@@ -1552,14 +1550,8 @@ internal sealed class ManagedSpectrumStorage : IManagedSpectrumStorage
             row.PointCount,
             row.CreatedAtUtc);
 
-    private static CommitOperationState ParseState(string state) => state switch
-    {
-        "Staging" => CommitOperationState.Staging,
-        "Sealing" => CommitOperationState.Sealing,
-        "Committed" => CommitOperationState.Committed,
-        "ClosedFailed" => CommitOperationState.ClosedFailed,
-        _ => throw new InvalidOperationException($"Unknown commit_operations state '{state}'."),
-    };
+    private static CommitOperationState ParseState(string state) =>
+        CommitLifecyclePolicy.ParseState(state);
 
     private static CommitOperationSnapshot MapCommitOperation(CommitOperationRow row) =>
         new(
@@ -1610,6 +1602,7 @@ internal sealed class ManagedSpectrumStorage : IManagedSpectrumStorage
         public string ChunkSha256 { get; init; } = string.Empty;
         public long ByteOffset { get; init; }
         public int ByteLength { get; init; }
+        public byte[]? PayloadBytes { get; init; }
     }
 
     private sealed class ArtifactRow

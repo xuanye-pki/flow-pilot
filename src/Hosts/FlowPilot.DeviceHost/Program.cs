@@ -123,31 +123,65 @@ using (singleInstanceLock)
         if (clientTransportOptions is not null)
         {
             grpcClient = new DeviceHostDualStreamClient(clientTransportOptions, phoenixSession);
-            var connectResult = await grpcClient.ConnectAsync();
-            if (!connectResult.ControlAccepted || !connectResult.SpectrumAccepted)
-            {
-                logger.LogError(
-                    "FlowPilot.DeviceHost rejected by Server (control={ControlCode}:{ControlReason}, spectrum={SpectrumCode}:{SpectrumReason}).",
-                    connectResult.ControlRejectCode,
-                    connectResult.ControlRejectReason,
-                    connectResult.SpectrumRejectCode,
-                    connectResult.SpectrumRejectReason);
-                await grpcClient.DisposeAsync();
-                await localAdminServer.DisposeAsync();
-                await phoenixSession.DisposeAsync();
-                return 1;
-            }
         }
     }
+
+    var reconnectInitialMs = deviceHostSection.GetValue<int?>("ReconnectInitialBackoffMs") ?? 250;
+    var reconnectMaxMs = deviceHostSection.GetValue<int?>("ReconnectMaxBackoffMs") ?? 5_000;
+    var reconnectOptions = new DeviceHostReconnectOptions
+    {
+        InitialBackoff = TimeSpan.FromMilliseconds(Math.Max(20, reconnectInitialMs)),
+        MaxBackoff = TimeSpan.FromMilliseconds(Math.Max(Math.Max(20, reconnectInitialMs), reconnectMaxMs)),
+    };
 
     logger.LogInformation(
         "FlowPilot.DeviceHost started (lock={LockName}, transport={Transport}).",
         singleInstanceLock.LockName,
         deviceHostSection["Transport"] ?? "uds");
 
+    var exitCode = 0;
+    var lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
+    Task? reconnectLoopTask = null;
+
+    if (grpcClient is not null)
+    {
+        reconnectLoopTask = Task.Run(async () =>
+        {
+            try
+            {
+                await grpcClient.RunReconnectLoopAsync(
+                    reconnectOptions,
+                    onConnected: res => logger.LogInformation(
+                        "FlowPilot.DeviceHost connected to Server (accessGeneration={AccessGeneration}).",
+                        res.BoundAccessGeneration),
+                    cancellationToken: lifetime.ApplicationStopping);
+            }
+            catch (DeviceHostPermanentRejectionException ex)
+            {
+                logger.LogError(
+                    ex,
+                    "FlowPilot.DeviceHost permanently rejected by Server ({RejectCode}): {Reason}",
+                    ex.RejectCode,
+                    ex.Message);
+                exitCode = 1;
+                lifetime.StopApplication();
+            }
+            catch (DeviceHostConfigurationException ex)
+            {
+                logger.LogError(ex, "FlowPilot.DeviceHost fatal transport configuration error: {Reason}", ex.Message);
+                exitCode = 1;
+                lifetime.StopApplication();
+            }
+        });
+    }
+
     try
     {
         await host.RunAsync();
+        if (reconnectLoopTask is not null)
+        {
+            await reconnectLoopTask;
+        }
     }
     finally
     {
@@ -172,5 +206,5 @@ using (singleInstanceLock)
         }
     }
 
-    return 0;
+    return exitCode;
 }

@@ -807,6 +807,404 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Conflict, blockedScan.StatusCode);
     }
 
+    [Fact]
+    public async Task ServerRestartOverExistingOpenRowEnforcesBlockedReconcilingThenOperatorConfirmationBeforeNewScans()
+    {
+        var connStr = GetPostgresConnectionString();
+        if (string.IsNullOrWhiteSpace(connStr)) return;
+
+        // 1. First Server boot: clean fresh DB -> DeviceHost connects -> gate becomes Open.
+        var fx1 = await StartFullStackAsync(connStr, enableBackgroundWorker: true);
+        var rtOpen = await fx1.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
+        Assert.NotNull(rtOpen);
+        Assert.Equal(InstrumentGateStates.Open, rtOpen!.GateState);
+        Assert.True(rtOpen.CanAcceptNewWork);
+        var versionBeforeRestart = rtOpen.Version;
+
+        // Shut down first Server cleanly (normal restart, NOT abandoned lock!) while DB row is still Open.
+        await fx1.DualStreamClient!.DisconnectAllAsync();
+        await fx1.App.StopAsync();
+
+        // Force DB row back to Open as if Server stopped cleanly right while Open.
+        await using (var conn = new NpgsqlConnection(connStr))
+        {
+            await conn.OpenAsync();
+            await conn.ExecuteAsync(
+                """
+                UPDATE instruments.instrument_runtime
+                SET gate_state = 'Open',
+                    gate_reason = NULL,
+                    requires_operator_confirmation = false
+                WHERE instrument_id = 'inst-phoenix-1';
+                """);
+        }
+
+        // 2. Second Server boot over the EXISTING Open DB row (with openGateImmediately: false).
+        var udsPath2 = Path.Combine(_tempDir, "restart-server-grpc.sock");
+        var httpPort2 = GetFreeTcpPort();
+        var builder2 = WebApplication.CreateSlimBuilder();
+        builder2.Logging.ClearProviders();
+        builder2.WebHost.ConfigureKestrel(kestrel =>
+        {
+            kestrel.Listen(IPAddress.Loopback, httpPort2);
+            DeviceHostServerTransportConfigurator.ConfigureKestrelListener(kestrel, new DeviceHostServerTransportOptions
+            {
+                Transport = "uds",
+                UdsSocketPath = udsPath2,
+            });
+        });
+
+        var gateState2 = new RuntimeGateState();
+        gateState2.MarkStartupReconciled(requiresOperatorConfirmation: false);
+
+        builder2.Services.AddHealthChecks();
+        builder2.Services.AddSingleton(gateState2);
+        builder2.Services.AddSingleton<IExclusivityLossProvider>(new FixtureExclusivityLossProvider(gateState2));
+        builder2.Services.AddSingleton<IDeviceHostGateObserver>(sp => new FixtureGateObserver(gateState2, "inst-phoenix-1", sp));
+        builder2.Services.AddInstrumentsPersistence(new InstrumentsPersistenceOptions
+        {
+            ConnectionString = connStr,
+            DefaultDeviceHostId = "host-1",
+            DefaultInstrumentId = "inst-phoenix-1",
+            DefaultInstrumentModel = "GA",
+            DefaultInstrumentSerialNumber = "SIM-L35-S106-E2E",
+            TransportMode = "uds",
+        });
+        builder2.Services.AddScientificDataManagedStorage(new ManagedStorageOptions
+        {
+            ConnectionString = connStr,
+            StorageRoot = Path.Combine(_tempDir, "storage"),
+        });
+        builder2.Services.AddMeasurementRuntime(
+            new MeasurementPersistenceOptions
+            {
+                ConnectionString = connStr,
+                DefaultInstrumentId = "inst-phoenix-1",
+            },
+            new MeasurementAdvancementOptions
+            {
+                RescanInterval = TimeSpan.FromMilliseconds(100),
+                PageLimit = 50,
+                ActivePollDelay = TimeSpan.FromMilliseconds(25),
+                EnableBackgroundWorker = true,
+            });
+        builder2.Services.AddServerDeviceHostAdapter(new DeviceHostRegistration("host-1"));
+        builder2.Services.AddServerIntegration();
+
+        var app2 = builder2.Build();
+        var runtime2 = app2.Services.GetRequiredService<IInstrumentRuntimeService>();
+        var seededAfterRestart = await runtime2.EnsureDefaultInstrumentSeededAsync(openGateImmediately: false);
+
+        // MUST have reset Open -> BlockedReconciling with RequiresOperatorConfirmation = true and bumped Version!
+        Assert.Equal(InstrumentGateStates.BlockedReconciling, seededAfterRestart.GateState);
+        Assert.True(seededAfterRestart.RequiresOperatorConfirmation);
+        Assert.False(seededAfterRestart.CanAcceptNewWork);
+        Assert.True(seededAfterRestart.Version > versionBeforeRestart);
+
+        if (seededAfterRestart.RequiresOperatorConfirmation)
+        {
+            gateState2.MarkStartupReconciled(requiresOperatorConfirmation: true);
+            app2.Services.GetRequiredService<IDeviceHostGateway>().MarkReconciliationRequired(
+                "Server restarted over existing state; reconciliation and operator confirmation required.");
+        }
+
+        app2.MapHealthChecks("/health/live");
+        app2.MapDeviceHostGrpcBridge();
+        app2.MapAcquisitionApi();
+        await app2.StartAsync();
+        _asyncDisposables.Add(app2);
+
+        using var http2 = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{httpPort2}") };
+
+        // Connect DeviceHost to restarted Server -> reconciles -> transitions to BlockedOperatorConfirmation (NOT Open!).
+        await using var client2 = new DeviceHostDualStreamClient(
+            new DeviceHostClientTransportOptions
+            {
+                Transport = "uds",
+                UdsSocketPath = udsPath2,
+                DeviceHostId = "host-1",
+            },
+            fx1.DeviceSession!);
+        var conn2 = await client2.ConnectAsync();
+        Assert.True(conn2.ControlAccepted);
+        Assert.True(conn2.SpectrumAccepted);
+
+        InstrumentRuntimeSnapshot? afterReconcile = null;
+        await WaitUntilAsync(async () =>
+        {
+            afterReconcile = await runtime2.GetRuntimeAsync("inst-phoenix-1");
+            return afterReconcile is { GateState: InstrumentGateStates.BlockedOperatorConfirmation, RequiresOperatorConfirmation: true };
+        }, TimeSpan.FromSeconds(10));
+
+        // New scan MUST be rejected until operator confirms!
+        var rejectedBeforeConfirm = await http2.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = "restart-blocked-scan-001",
+            startWavelengthNm = 400.0,
+            endWavelengthNm = 405.0,
+            intervalNm = 1.0,
+        });
+        Assert.Equal(HttpStatusCode.Conflict, rejectedBeforeConfirm.StatusCode);
+
+        // Apply PreSecurityTechnicalConfirmation -> opens acceptance!
+        var confirmResp = await http2.PostAsJsonAsync("/api/system/confirm-recovery", new
+        {
+            operatorName = "Restart Operator",
+            reason = "Verified instrument state after Server restart",
+            expectedRuntimeVersion = afterReconcile!.Version,
+        });
+        Assert.Equal(HttpStatusCode.OK, confirmResp.StatusCode);
+
+        var acceptedAfterConfirm = await http2.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = "restart-accepted-scan-001",
+            startWavelengthNm = 400.0,
+            endWavelengthNm = 405.0,
+            intervalNm = 1.0,
+        });
+        Assert.Equal(HttpStatusCode.Accepted, acceptedAfterConfirm.StatusCode);
+    }
+
+    [Fact]
+    public async Task OperatorConfirmationRejectedWhileReconcilingOrBacklogPendingAndSucceedsAfterReconciliationCompletes()
+    {
+        var connStr = GetPostgresConnectionString();
+        if (string.IsNullOrWhiteSpace(connStr)) return;
+
+        // Disable background worker so we control exact timing of reconciliation!
+        var fx = await StartFullStackAsync(connStr, enableBackgroundWorker: false);
+
+        // Start an acquisition, dispatch it, and disconnect mid-scan so DeviceHost finishes offline with un-ACKed spool backlog.
+        var startResp = await fx.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = "confirm-reconcile-gate-001",
+            startWavelengthNm = 400.0,
+            endWavelengthNm = 410.0,
+            intervalNm = 1.0,
+            scanSpeedCode = 7,
+            sampleLabel = "Confirm-Reconcile-Gate",
+        });
+        Assert.Equal(HttpStatusCode.Accepted, startResp.StatusCode);
+        var created = await startResp.Content.ReadFromJsonAsync<AcquisitionRecord>(JsonOptions);
+        var opId = created!.OperationId!.Value.ToString("D");
+
+        // Advance once to dispatch the scan to DeviceHost, then disconnect while DeviceHost finishes locally.
+        await fx.AcquisitionService.AdvancePendingAcquisitionsOnceAsync();
+        await fx.DualStreamClient!.DisconnectAllAsync();
+
+        await WaitUntilAsync(async () =>
+        {
+            var hostOp = await fx.DeviceSession!.Journal.GetOperationAsync(opId);
+            return hostOp is { State: JournalExecutionState.Completed };
+        }, TimeSpan.FromSeconds(10));
+        Assert.True(await fx.DeviceSession!.Spool.CountUnackedSpoolChunksForOperationAsync(opId) > 0);
+
+        // Reconnect DeviceHost: gate MUST enter BlockedReconciling (NOT BlockedOperatorConfirmation!) because backlog is pending.
+        var reconnect = await fx.DualStreamClient.ConnectAsync();
+        Assert.True(reconnect.ControlAccepted);
+        Assert.True(reconnect.SpectrumAccepted);
+
+        InstrumentRuntimeSnapshot? reconcilingRt = null;
+        await WaitUntilAsync(async () =>
+        {
+            reconcilingRt = await fx.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
+            return reconcilingRt is { GateState: InstrumentGateStates.BlockedReconciling, RequiresOperatorConfirmation: true };
+        }, TimeSpan.FromSeconds(5));
+
+        // Attempt operator confirmation while BlockedReconciling + un-ACKed backlog exists -> MUST be rejected (409 Conflict)!
+        var earlyConfirm = await fx.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
+        {
+            operatorName = "Premature Operator",
+            reason = "Trying to confirm before backlog handoff completes",
+            expectedRuntimeVersion = reconcilingRt!.Version,
+        });
+        Assert.Equal(HttpStatusCode.Conflict, earlyConfirm.StatusCode);
+        var earlyBody = await earlyConfirm.Content.ReadAsStringAsync();
+        Assert.Contains("BlockedByReconciling", earlyBody);
+
+        // Now run reconciliation passes until the acquisition settles, spool is drained/ACKed, and gate transitions to BlockedOperatorConfirmation.
+        for (var i = 0; i < 15; i++)
+        {
+            await fx.AcquisitionService.AdvancePendingAcquisitionsOnceAsync();
+            var rtCheck = await fx.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
+            if (rtCheck is { GateState: InstrumentGateStates.BlockedOperatorConfirmation })
+            {
+                break;
+            }
+        }
+
+        Assert.Equal(0u, await fx.DeviceSession.Spool.CountUnackedSpoolChunksForOperationAsync(opId));
+        var readyForConfirm = await fx.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
+        Assert.NotNull(readyForConfirm);
+        Assert.Equal(InstrumentGateStates.BlockedOperatorConfirmation, readyForConfirm!.GateState);
+        Assert.True(readyForConfirm.RequiresOperatorConfirmation);
+        Assert.False(readyForConfirm.CanAcceptNewWork);
+
+        // Now operator confirmation MUST succeed and reopen acceptance!
+        var validConfirm = await fx.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
+        {
+            operatorName = "Dr. Reconciled",
+            reason = "All spool backlog handed off and verified",
+            expectedRuntimeVersion = readyForConfirm.Version,
+        });
+        Assert.Equal(HttpStatusCode.OK, validConfirm.StatusCode);
+
+        var openRt = await fx.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
+        Assert.NotNull(openRt);
+        Assert.Equal(InstrumentGateStates.Open, openRt!.GateState);
+        Assert.True(openRt.CanAcceptNewWork);
+    }
+
+    [Fact]
+    public async Task DeviceHostAutomaticallyReconnectsAfterServerRestartAndHandsOffOfflineSpoolBacklog()
+    {
+        var connStr = GetPostgresConnectionString();
+        if (string.IsNullOrWhiteSpace(connStr)) return;
+
+        var fx = await StartFullStackAsync(connStr, startInProcessDeviceHost: false, enableBackgroundWorker: true);
+        var hostDbPath = Path.Combine(_tempDir, "auto-reconnect.db");
+        var adminSock = Path.Combine(_tempDir, "auto-reconnect-admin.sock");
+
+        // Spawn REAL FlowPilot.DeviceHost child process with fast exponential reconnect backoff.
+        var child = StartDeviceHostChildProcess(fx.UdsSocketPath, fx.Simulator.Port, hostDbPath, adminSock, fx.LockDir);
+
+        await WaitUntilAsync(async () =>
+        {
+            var rt = await fx.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
+            return rt is { CanAcceptNewWork: true };
+        }, TimeSpan.FromSeconds(15));
+
+        // Start a Passive Scan and pause mid-scan.
+        var barrier = fx.Faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
+        var postResp = await fx.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = "auto-reconnect-offline-001",
+            startWavelengthNm = 400.0,
+            endWavelengthNm = 415.0,
+            intervalNm = 1.0,
+            scanSpeedCode = 7,
+            sampleLabel = "AutoReconnect-Offline",
+        });
+        Assert.Equal(HttpStatusCode.Accepted, postResp.StatusCode);
+        var created = await postResp.Content.ReadFromJsonAsync<AcquisitionRecord>(JsonOptions);
+        var opId = created!.OperationId!.Value.ToString("D");
+
+        using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+        {
+            await barrier.WaitUntilReachedAsync(cts.Token);
+        }
+
+        // Stop Server 1 completely while DeviceHost child stays alive!
+        await fx.App.StopAsync();
+        if (File.Exists(fx.UdsSocketPath))
+        {
+            File.Delete(fx.UdsSocketPath);
+        }
+
+        // Release barrier so DeviceHost finishes the finite-wavelength scan locally while Server is down!
+        barrier.Release();
+        await WaitUntilAsync(async () =>
+        {
+            var q = await LocalAdminUdsClient.QueryAsync(adminSock, opId);
+            return q.Succeeded && q.Operation is { Found: true, ExecutionState: "Completed", UnackedChunkCount: > 0 };
+        }, TimeSpan.FromSeconds(10));
+        Assert.False(child.HasExited);
+
+        // Start Server 2 on the SAME UDS socket & Postgres DB (NO manual ConnectAsync(), NO DeviceHost restart!).
+        var httpPort2 = GetFreeTcpPort();
+        var builder2 = WebApplication.CreateSlimBuilder();
+        builder2.Logging.ClearProviders();
+        builder2.WebHost.ConfigureKestrel(kestrel =>
+        {
+            kestrel.Listen(IPAddress.Loopback, httpPort2);
+            DeviceHostServerTransportConfigurator.ConfigureKestrelListener(kestrel, new DeviceHostServerTransportOptions
+            {
+                Transport = "uds",
+                UdsSocketPath = fx.UdsSocketPath,
+            });
+        });
+
+        var gateState2 = new RuntimeGateState();
+        gateState2.MarkStartupReconciled(requiresOperatorConfirmation: false);
+
+        builder2.Services.AddHealthChecks();
+        builder2.Services.AddSingleton(gateState2);
+        builder2.Services.AddSingleton<IExclusivityLossProvider>(new FixtureExclusivityLossProvider(gateState2));
+        builder2.Services.AddSingleton<IDeviceHostGateObserver>(sp => new FixtureGateObserver(gateState2, "inst-phoenix-1", sp));
+        builder2.Services.AddInstrumentsPersistence(new InstrumentsPersistenceOptions
+        {
+            ConnectionString = connStr,
+            DefaultDeviceHostId = "host-1",
+            DefaultInstrumentId = "inst-phoenix-1",
+            DefaultInstrumentModel = "GA",
+            DefaultInstrumentSerialNumber = "SIM-L35-S106-E2E",
+            TransportMode = "uds",
+        });
+        builder2.Services.AddScientificDataManagedStorage(new ManagedStorageOptions
+        {
+            ConnectionString = connStr,
+            StorageRoot = Path.Combine(_tempDir, "storage"),
+        });
+        builder2.Services.AddMeasurementRuntime(
+            new MeasurementPersistenceOptions
+            {
+                ConnectionString = connStr,
+                DefaultInstrumentId = "inst-phoenix-1",
+            },
+            new MeasurementAdvancementOptions
+            {
+                RescanInterval = TimeSpan.FromMilliseconds(150),
+                PageLimit = 50,
+                ActivePollDelay = TimeSpan.FromMilliseconds(25),
+                EnableBackgroundWorker = true,
+            });
+        builder2.Services.AddServerDeviceHostAdapter(new DeviceHostRegistration("host-1"));
+        builder2.Services.AddServerIntegration();
+
+        var app2 = builder2.Build();
+        var runtime2 = app2.Services.GetRequiredService<IInstrumentRuntimeService>();
+        var seeded2 = await runtime2.EnsureDefaultInstrumentSeededAsync(openGateImmediately: false);
+        if (seeded2.RequiresOperatorConfirmation)
+        {
+            gateState2.MarkStartupReconciled(requiresOperatorConfirmation: true);
+            app2.Services.GetRequiredService<IDeviceHostGateway>().MarkReconciliationRequired(
+                "Server restarted over existing state; reconciliation and operator confirmation required.");
+        }
+
+        app2.MapHealthChecks("/health/live");
+        app2.MapDeviceHostGrpcBridge();
+        app2.MapAcquisitionApi();
+        await app2.StartAsync();
+        _asyncDisposables.Add(app2);
+
+        using var http2 = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{httpPort2}") };
+
+        // DeviceHost MUST automatically reconnect and hand off all offline spool chunks -> acquisition settles Completed!
+        AcquisitionRecord? settled = null;
+        await WaitUntilAsync(async () =>
+        {
+            settled = await http2.GetFromJsonAsync<AcquisitionRecord>($"/api/acquisitions/{created.AcquisitionId:D}", JsonOptions);
+            return settled is { State: AcquisitionState.Completed };
+        }, TimeSpan.FromSeconds(15), () => $"state={settled?.State}, received={settled?.ReceivedPointCount}/{settled?.ExpectedPointCount}");
+
+        Assert.NotNull(settled);
+        Assert.Equal(AcquisitionState.Completed, settled!.State);
+        Assert.Equal(SpectrumCoverageState.Full, settled.CoverageState);
+        Assert.NotNull(settled.ArtifactId);
+
+        // Verify DeviceHost spool backlog is completely drained/ACKed and gate is at BlockedOperatorConfirmation!
+        var hostQueryAfter = await LocalAdminUdsClient.QueryAsync(adminSock, opId);
+        Assert.True(hostQueryAfter.Succeeded);
+        Assert.Equal(0u, hostQueryAfter.Operation!.UnackedChunkCount);
+
+        InstrumentRuntimeSnapshot? rtFinal = null;
+        await WaitUntilAsync(async () =>
+        {
+            rtFinal = await runtime2.GetRuntimeAsync("inst-phoenix-1");
+            return rtFinal is { GateState: InstrumentGateStates.BlockedOperatorConfirmation, RequiresOperatorConfirmation: true };
+        }, TimeSpan.FromSeconds(10));
+    }
+
     private Process StartDeviceHostChildProcess(
         string serverUdsPath,
         int instrumentPort,
@@ -828,6 +1226,8 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         psi.Environment["FlowPilot__DeviceHost__DeviceHostId"] = "host-1";
         psi.Environment["FlowPilot__DeviceHost__JournalPath"] = journalDbPath;
         psi.Environment["FlowPilot__DeviceHost__LocalAdminUdsPath"] = adminSocketPath;
+        psi.Environment["FlowPilot__DeviceHost__ReconnectInitialBackoffMs"] = "50";
+        psi.Environment["FlowPilot__DeviceHost__ReconnectMaxBackoffMs"] = "200";
         psi.Environment["FlowPilot__Runtime__LockDirectory"] = lockDir;
         psi.Environment["FlowPilot__Instrument__Host"] = "127.0.0.1";
         psi.Environment["FlowPilot__Instrument__Port"] = instrumentPort.ToString();
@@ -904,16 +1304,53 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         public void OnCommunicationReconnected(string deviceHostId, bool hasUnreconciledState)
         {
             gateState.NotifyCommunicationRecovered();
+            _ = HandleReconnectedAsync(hasUnreconciledState);
+        }
+
+        private async Task HandleReconnectedAsync(bool hasUnreconciledState)
+        {
+            var rtService = serviceProvider.GetService<IInstrumentRuntimeService>();
             var gateway = serviceProvider.GetService<IDeviceHostGateway>();
             var session = gateway?.GetSessionSnapshot();
-            var needsConfirm = hasUnreconciledState || gateState.RequiresOperatorConfirmation;
-            var nextState = needsConfirm
-                ? InstrumentGateStates.BlockedOperatorConfirmation
-                : InstrumentGateStates.Open;
-            var nextReason = needsConfirm
-                ? "DeviceHost reconnected or local CLI intervention occurred; operator confirmation required."
-                : null;
-            _ = SyncAsync(nextState, nextReason, needsConfirm, session?.HostGeneration, session?.ConnectionGeneration);
+
+            InstrumentRuntimeSnapshot? current = null;
+            if (rtService is not null)
+            {
+                try { current = await rtService.GetRuntimeAsync(instrumentId); } catch { }
+            }
+
+            var needsReconciliation =
+                hasUnreconciledState ||
+                gateState.RequiresOperatorConfirmation ||
+                (session?.RequiresReconciliation ?? false) ||
+                (session?.RequiresOperatorConfirmation ?? false) ||
+                (current?.RequiresOperatorConfirmation ?? false) ||
+                current?.ActiveOperationId is not null;
+
+            if (needsReconciliation)
+            {
+                await SyncAsync(
+                    InstrumentGateStates.BlockedReconciling,
+                    "DeviceHost connected; reconciling pending operations and spool backlog.",
+                    requiresConfirmation: true,
+                    session?.HostGeneration,
+                    session?.ConnectionGeneration);
+
+                var signal = serviceProvider.GetService<ISignalDispatcher>();
+                if (signal is not null)
+                {
+                    try { await signal.SignalWorkAvailableAsync("devicehost-reconnected"); } catch { }
+                }
+            }
+            else
+            {
+                await SyncAsync(
+                    InstrumentGateStates.Open,
+                    null,
+                    requiresConfirmation: false,
+                    session?.HostGeneration,
+                    session?.ConnectionGeneration);
+            }
         }
 
         private async Task SyncAsync(string gateStateName, string? reason, bool requiresConfirmation, long? hostGen, long? connGen)

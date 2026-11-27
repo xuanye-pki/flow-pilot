@@ -1,9 +1,7 @@
-using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Dapper;
 using FlowPilot.Modules.Measurement.Contracts;
+using FlowPilot.Modules.Measurement.Domain;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
@@ -13,8 +11,6 @@ namespace FlowPilot.Modules.Measurement.Infrastructure;
 internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionService
 {
     private const string PrimaryStreamId = "primary";
-    private const string PassiveScanActionType = "PassiveScan";
-    private const int PassiveScanActionVersion = 1;
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -57,30 +53,15 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
             ? _persistenceOptions.DefaultInstrumentId
             : request.InstrumentId.Trim();
 
-        var validationError = ValidateScanParameters(request);
+        var validationError = PassiveScanMethodRules.ValidateParameters(request);
         if (validationError is not null)
         {
             return new StartAcquisitionResult(StartAcquisitionStatus.InvalidParameters, null, validationError);
         }
 
-        var expectedPoints = ComputeExpectedPointCount(request.StartWavelengthNm, request.EndWavelengthNm, request.IntervalNm);
-        var semanticDigest = ComputePassiveScanDigest(
-            PassiveScanActionType,
-            PassiveScanActionVersion.ToString(CultureInfo.InvariantCulture),
-            request.StartWavelengthNm,
-            request.EndWavelengthNm,
-            request.IntervalNm,
-            request.ScanSpeedCode);
-
-        var methodSnapshot = new PassiveScanMethodSnapshot(
-            request.StartWavelengthNm,
-            request.EndWavelengthNm,
-            request.IntervalNm,
-            request.ScanSpeedCode,
-            expectedPoints,
-            PassiveScanActionType,
-            PassiveScanActionVersion,
-            semanticDigest);
+        var methodSnapshot = PassiveScanMethodRules.CreateSnapshot(request);
+        var expectedPoints = methodSnapshot.ExpectedPointCount;
+        var semanticDigest = methodSnapshot.SemanticDigest;
         var snapshotJson = JsonSerializer.Serialize(methodSnapshot, JsonOptions);
         var sampleLabel = string.IsNullOrWhiteSpace(request.SampleLabel) ? null : request.SampleLabel.Trim();
 
@@ -185,8 +166,8 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                     operationId,
                     instrumentId,
                     deviceCommandId,
-                    PassiveScanActionType,
-                    PassiveScanActionVersion,
+                    PassiveScanMethodRules.PassiveScanActionType,
+                    PassiveScanMethodRules.PassiveScanActionVersion,
                     semanticDigest),
                 cancellationToken).ConfigureAwait(false);
 
@@ -194,7 +175,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
             {
                 await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
                 return new StartAcquisitionResult(
-                    MapArmFailureStatus(armOutcome.Status),
+                    AcquisitionStateMachine.MapArmFailureStatus(armOutcome.Status),
                     null,
                     armOutcome.DiagnosticMessage);
             }
@@ -261,7 +242,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
             return new StopAcquisitionResult(StopAcquisitionStatus.NotFound, null, $"Acquisition '{acquisitionId:D}' not found.");
         }
 
-        if (IsTerminal(acquisition.State))
+        if (AcquisitionStateMachine.IsTerminal(acquisition.State))
         {
             return new StopAcquisitionResult(
                 StopAcquisitionStatus.AlreadyTerminal,
@@ -290,7 +271,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         if (stopOutcome.Status == PortStopStatus.TimedOutIsolated)
         {
             var evidence = await _instrumentPort.GetOperationEvidenceAsync(acquisition.OperationId.Value, cancellationToken).ConfigureAwait(false);
-            if (evidence is not null && !IsTerminalOperation(evidence.State))
+            if (evidence is not null && !AcquisitionStateMachine.IsTerminalOperation(evidence.State))
             {
                 await _instrumentPort.AdvanceOperationStateAsync(
                     new AdvanceInstrumentOperationCommand(
@@ -484,7 +465,41 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
             }
         }
 
+        // Check whether any non-terminal acquisitions remain; if none remain, allow
+        // BlockedReconciling -> BlockedOperatorConfirmation (or Open on fresh startup)
+        // ONLY after DeviceHost reports 0 pending un-ACKed spool chunks and no active operation.
+        var remainingCount = pending.Count == 0
+            ? 0
+            : await CountNonTerminalAcquisitionsAsync(cancellationToken).ConfigureAwait(false);
+        if (remainingCount == 0)
+        {
+            var recon = await _instrumentPort.TryCompleteReconciliationAsync(
+                _persistenceOptions.DefaultInstrumentId,
+                cancellationToken).ConfigureAwait(false);
+            if (recon.Transitioned && recon.GateState is not null)
+            {
+                await _eventPublisher.PublishSystemStatusChangedAsync(
+                    _persistenceOptions.DefaultInstrumentId,
+                    recon.GateState,
+                    recon.GateReason,
+                    cancellationToken).ConfigureAwait(false);
+            }
+        }
+
         return pending.Count;
+    }
+
+    private async Task<int> CountNonTerminalAcquisitionsAsync(CancellationToken cancellationToken)
+    {
+        await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await conn.ExecuteScalarAsync<int>(
+            new CommandDefinition(
+                """
+                SELECT COUNT(*)::int
+                FROM measurement.acquisitions
+                WHERE state IN ('Accepted', 'Armed', 'Running', 'Completing');
+                """,
+                cancellationToken: cancellationToken)).ConfigureAwait(false);
     }
 
     private async Task AdvanceSingleAcquisitionAsync(AcquisitionRecord acq, CancellationToken cancellationToken)
@@ -719,17 +734,15 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
 
         if (receivedPoints != acq.ReceivedPointCount)
         {
-            var coverage = receivedPoints >= acq.ExpectedPointCount
-                ? SpectrumCoverageState.Full
-                : SpectrumCoverageState.Partial;
+            var coverage = AcquisitionStateMachine.ComputeCoverage(receivedPoints, acq.ExpectedPointCount);
             acq = await UpdateAcquisitionProgressAsync(acq, receivedPoints, coverage, cancellationToken).ConfigureAwait(false);
         }
 
         // Re-check DeviceHost state if terminal and all chunks drained.
-        if (IsTerminalOperation(query.ExecutionState) && (query.UnackedChunkCount == 0 || drainedAllUnacked))
+        if (AcquisitionStateMachine.IsTerminalOperation(query.ExecutionState) && (query.UnackedChunkCount == 0 || drainedAllUnacked))
         {
             var evidence = await _instrumentPort.GetOperationEvidenceAsync(operationId, cancellationToken).ConfigureAwait(false);
-            if (evidence is not null && !IsTerminalOperation(evidence.State))
+            if (evidence is not null && !AcquisitionStateMachine.IsTerminalOperation(evidence.State))
             {
                 await _instrumentPort.AdvanceOperationStateAsync(
                     new AdvanceInstrumentOperationCommand(
@@ -751,7 +764,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
     {
         var operationId = acq.OperationId!.Value;
         var evidence = await _instrumentPort.GetOperationEvidenceAsync(operationId, cancellationToken).ConfigureAwait(false);
-        var finalAcqState = MapOperationStateToAcquisitionState(evidence?.State ?? PortOperationExecutionState.Unknown);
+        var finalAcqState = AcquisitionStateMachine.MapOperationStateToAcquisitionState(evidence?.State ?? PortOperationExecutionState.Unknown);
 
         var stagedPoints = await _scientificDataPort.ReadStagedSpectrumPointsAsync(operationId, PrimaryStreamId, cancellationToken).ConfigureAwait(false);
         var totalPoints = Math.Max(acq.ReceivedPointCount, stagedPoints.Count);
@@ -1072,86 +1085,6 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         CancellationToken cancellationToken) =>
         conn.ExecuteAsync(
             new CommandDefinition("SET LOCAL synchronous_commit = on;", transaction: tx, cancellationToken: cancellationToken));
-
-    private static string? ValidateScanParameters(StartAcquisitionRequest request)
-    {
-        if (double.IsNaN(request.StartWavelengthNm) || double.IsInfinity(request.StartWavelengthNm) ||
-            request.StartWavelengthNm < 190.0 || request.StartWavelengthNm > 1100.0)
-        {
-            return "StartWavelengthNm must be between 190 and 1100 nm.";
-        }
-
-        if (double.IsNaN(request.EndWavelengthNm) || double.IsInfinity(request.EndWavelengthNm) ||
-            request.EndWavelengthNm < 190.0 || request.EndWavelengthNm > 1100.0)
-        {
-            return "EndWavelengthNm must be between 190 and 1100 nm.";
-        }
-
-        if (Math.Abs(request.StartWavelengthNm - request.EndWavelengthNm) < 1e-6)
-        {
-            return "StartWavelengthNm and EndWavelengthNm must be distinct.";
-        }
-
-        if (double.IsNaN(request.IntervalNm) || double.IsInfinity(request.IntervalNm) ||
-            request.IntervalNm <= 0.0 || request.IntervalNm > 100.0)
-        {
-            return "IntervalNm must be positive and at most 100 nm.";
-        }
-
-        if (request.ScanSpeedCode > 10)
-        {
-            return "ScanSpeedCode must be between 0 and 10.";
-        }
-
-        return null;
-    }
-
-    private static int ComputeExpectedPointCount(double startNm, double endNm, double intervalNm)
-    {
-        var span = Math.Abs(endNm - startNm);
-        var tolerance = intervalNm * 1e-6;
-        var stepCount = (int)Math.Floor((span + tolerance) / intervalNm);
-        return stepCount + 1;
-    }
-
-    private static string ComputePassiveScanDigest(
-        string actionType,
-        string actionVersion,
-        double startWavelengthNm,
-        double endWavelengthNm,
-        double intervalNm,
-        uint scanSpeedCode)
-    {
-        var canonical = string.Create(
-            CultureInfo.InvariantCulture,
-            $"v1|{actionType.Trim()}|{actionVersion.Trim()}|{startWavelengthNm:F4}|{endWavelengthNm:F4}|{intervalNm:F4}|{scanSpeedCode}");
-
-        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
-    }
-
-    private static StartAcquisitionStatus MapArmFailureStatus(PortArmStatus status) => status switch
-    {
-        PortArmStatus.GateClosed => StartAcquisitionStatus.GateClosed,
-        PortArmStatus.InstrumentBusy => StartAcquisitionStatus.InstrumentBusy,
-        PortArmStatus.UnknownOperationBlocking => StartAcquisitionStatus.UnknownOperationBlocking,
-        PortArmStatus.ExclusivityLost => StartAcquisitionStatus.ExclusivityLost,
-        PortArmStatus.InstrumentNotFound => StartAcquisitionStatus.InstrumentNotFound,
-        _ => StartAcquisitionStatus.GateClosed,
-    };
-
-    private static AcquisitionState MapOperationStateToAcquisitionState(PortOperationExecutionState state) => state switch
-    {
-        PortOperationExecutionState.Completed => AcquisitionState.Completed,
-        PortOperationExecutionState.Interrupted => AcquisitionState.Interrupted,
-        PortOperationExecutionState.Failed or PortOperationExecutionState.NotExecuted => AcquisitionState.Failed,
-        _ => AcquisitionState.Unknown,
-    };
-
-    private static bool IsTerminal(AcquisitionState state) =>
-        state is AcquisitionState.Completed or AcquisitionState.Interrupted or AcquisitionState.Failed or AcquisitionState.Unknown or AcquisitionState.Rejected;
-
-    private static bool IsTerminalOperation(PortOperationExecutionState state) =>
-        state is PortOperationExecutionState.Completed or PortOperationExecutionState.Interrupted or PortOperationExecutionState.Failed or PortOperationExecutionState.Unknown or PortOperationExecutionState.NotExecuted;
 
     private static AcquisitionRecord MapAcquisition(AcquisitionRow row)
     {

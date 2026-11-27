@@ -1,6 +1,7 @@
 using System.Data.Common;
 using Dapper;
 using FlowPilot.Modules.Instruments.Contracts;
+using FlowPilot.Modules.Instruments.Domain;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
@@ -71,27 +72,54 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                     tx,
                     cancellationToken: cancellationToken)).ConfigureAwait(false);
 
-            var initialGate = openGateImmediately
-                ? InstrumentGateStates.Open
-                : InstrumentGateStates.BlockedReconciling;
+            var existing = await LoadRuntimeSnapshotAsync(conn, tx, _options.DefaultInstrumentId, forUpdate: true, cancellationToken).ConfigureAwait(false);
+            if (existing is null)
+            {
+                var initialGate = openGateImmediately
+                    ? InstrumentGateStates.Open
+                    : InstrumentGateStates.BlockedReconciling;
 
-            await conn.ExecuteAsync(
-                new CommandDefinition(
-                    """
-                    INSERT INTO instruments.instrument_runtime
-                        (instrument_id, authority_epoch, host_generation, connection_generation,
-                         active_operation_id, gate_state, gate_reason, requires_operator_confirmation, version)
-                    VALUES (@InstrumentId, 1, 0, 0, NULL, @GateState, @GateReason, false, 1)
-                    ON CONFLICT (instrument_id) DO NOTHING;
-                    """,
-                    new
-                    {
-                        InstrumentId = _options.DefaultInstrumentId,
-                        GateState = initialGate,
-                        GateReason = openGateImmediately ? (string?)null : "Awaiting initial DeviceHost handshake and reconciliation.",
-                    },
-                    tx,
-                    cancellationToken: cancellationToken)).ConfigureAwait(false);
+                await conn.ExecuteAsync(
+                    new CommandDefinition(
+                        """
+                        INSERT INTO instruments.instrument_runtime
+                            (instrument_id, authority_epoch, host_generation, connection_generation,
+                             active_operation_id, gate_state, gate_reason, requires_operator_confirmation, version)
+                        VALUES (@InstrumentId, 1, 0, 0, NULL, @GateState, @GateReason, false, 1);
+                        """,
+                        new
+                        {
+                            InstrumentId = _options.DefaultInstrumentId,
+                            GateState = initialGate,
+                            GateReason = openGateImmediately ? (string?)null : "Awaiting initial DeviceHost handshake and reconciliation.",
+                        },
+                        tx,
+                        cancellationToken: cancellationToken)).ConfigureAwait(false);
+            }
+            else if (InstrumentGatePolicy.ShouldResetToReconcilingOnRestart(existing, openGateImmediately))
+            {
+                // Server restart over an existing DB row MUST NEVER leave a prior Open gate open.
+                // Force BlockedReconciling + requires_operator_confirmation = true and bump version.
+                await conn.ExecuteAsync(
+                    new CommandDefinition(
+                        """
+                        UPDATE instruments.instrument_runtime
+                        SET gate_state = @GateState,
+                            gate_reason = @GateReason,
+                            requires_operator_confirmation = true,
+                            version = version + 1,
+                            updated_at_utc = now()
+                        WHERE instrument_id = @InstrumentId;
+                        """,
+                        new
+                        {
+                            InstrumentId = _options.DefaultInstrumentId,
+                            GateState = InstrumentGateStates.BlockedReconciling,
+                            GateReason = "Server restarted; awaiting DeviceHost reconciliation and operator confirmation.",
+                        },
+                        tx,
+                        cancellationToken: cancellationToken)).ConfigureAwait(false);
+            }
 
             var snapshot = await LoadRuntimeSnapshotAsync(conn, tx, _options.DefaultInstrumentId, forUpdate: false, cancellationToken).ConfigureAwait(false);
             await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -171,31 +199,15 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
             var current = await LoadRuntimeSnapshotAsync(conn, tx, instrumentId, forUpdate: true, cancellationToken).ConfigureAwait(false)
                 ?? throw new InvalidOperationException($"Instrument '{instrumentId}' not found.");
 
-            // Never reopen gate if process exclusivity is lost or an Unknown operation exists.
-            var effectiveGateState = gateState;
-            var effectiveGateReason = gateReason;
-            var effectiveRequiresConfirmation = requiresOperatorConfirmation;
-
-            if (_exclusivityLossProvider.IsExclusivityLost)
-            {
-                effectiveGateState = InstrumentGateStates.BlockedExclusivityLost;
-                effectiveGateReason = _exclusivityLossProvider.ExclusivityLossReason ?? "Server exclusivity lock lost.";
-            }
-            else if (current.HasUnknownOperation && string.Equals(effectiveGateState, InstrumentGateStates.Open, StringComparison.Ordinal))
-            {
-                effectiveGateState = InstrumentGateStates.BlockedUnknownOperation;
-                effectiveGateReason = "Unresolved Unknown operation blocks new acceptance.";
-            }
-            else if (hostGeneration.HasValue &&
-                     current.HostGeneration > 0 &&
-                     hostGeneration.Value != current.HostGeneration &&
-                     string.Equals(effectiveGateState, InstrumentGateStates.Open, StringComparison.Ordinal))
-            {
-                // FT-15: A HostGeneration jump MUST NOT automatically reopen ordinary execution rights.
-                effectiveGateState = InstrumentGateStates.BlockedOperatorConfirmation;
-                effectiveGateReason = $"HostGeneration changed ({current.HostGeneration} -> {hostGeneration.Value}); operator confirmation required.";
-                effectiveRequiresConfirmation = true;
-            }
+            var (effectiveGateState, effectiveGateReason, effectiveRequiresConfirmation) =
+                InstrumentGatePolicy.EvaluateGateTransition(
+                    current,
+                    gateState,
+                    gateReason,
+                    requiresOperatorConfirmation,
+                    hostGeneration,
+                    _exclusivityLossProvider.IsExclusivityLost,
+                    _exclusivityLossProvider.ExclusivityLossReason);
 
             await conn.ExecuteAsync(
                 new CommandDefinition(
@@ -290,43 +302,13 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
             return new ArmOperationResult(ArmOperationStatus.InstrumentNotFound, null, null, $"Instrument '{request.InstrumentId}' is not registered.");
         }
 
-        if (_exclusivityLossProvider.IsExclusivityLost ||
-            string.Equals(runtime.GateState, InstrumentGateStates.BlockedExclusivityLost, StringComparison.Ordinal))
+        var (armStatus, armDiagnostic) = InstrumentGatePolicy.EvaluateArmEligibility(
+            runtime,
+            _exclusivityLossProvider.IsExclusivityLost,
+            _exclusivityLossProvider.ExclusivityLossReason);
+        if (armStatus != ArmOperationStatus.Armed)
         {
-            return new ArmOperationResult(
-                ArmOperationStatus.ExclusivityLost,
-                null,
-                runtime,
-                _exclusivityLossProvider.ExclusivityLossReason ?? runtime.GateReason ?? "Server exclusivity lock lost.");
-        }
-
-        if (runtime.HasUnknownOperation ||
-            string.Equals(runtime.GateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal))
-        {
-            return new ArmOperationResult(
-                ArmOperationStatus.UnknownOperationBlocking,
-                null,
-                runtime,
-                "An unresolved Unknown operation is blocking new acquisition acceptance.");
-        }
-
-        if (!string.Equals(runtime.GateState, InstrumentGateStates.Open, StringComparison.Ordinal) ||
-            runtime.RequiresOperatorConfirmation)
-        {
-            return new ArmOperationResult(
-                ArmOperationStatus.GateClosed,
-                null,
-                runtime,
-                runtime.GateReason ?? $"Instrument gate is '{runtime.GateState}' (requiresConfirmation={runtime.RequiresOperatorConfirmation}).");
-        }
-
-        if (runtime.ActiveOperationId is not null)
-        {
-            return new ArmOperationResult(
-                ArmOperationStatus.InstrumentBusy,
-                null,
-                runtime,
-                $"Instrument '{request.InstrumentId}' already has active operation '{runtime.ActiveOperationId:D}'.");
+            return new ArmOperationResult(armStatus, null, runtime, armDiagnostic);
         }
 
         // Fixed row lock order step 3: insert into instruments.instrument_operations.
@@ -451,35 +433,15 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
 
             var currentOp = MapOperation(opRow);
 
-            // FT-04: Reject stale AuthorityEpoch.
-            if (currentOp.AuthorityEpoch != request.ExpectedAuthorityEpoch ||
-                (runtime is not null && runtime.AuthorityEpoch != request.ExpectedAuthorityEpoch && !IsTerminal(currentOp.State)))
+            var (advanceStatus, advanceDiagnostic) = OperationTransitionPolicy.ValidateAdvance(
+                currentOp,
+                runtime,
+                request.ExpectedVersion,
+                request.ExpectedAuthorityEpoch);
+            if (advanceStatus != AdvanceOperationStatus.Updated)
             {
                 await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                return new AdvanceOperationStateResult(
-                    AdvanceOperationStatus.RejectedStaleEpoch,
-                    currentOp,
-                    $"Stale authority epoch: expected {request.ExpectedAuthorityEpoch}, current operation epoch is {currentOp.AuthorityEpoch} (runtime epoch {runtime?.AuthorityEpoch}).");
-            }
-
-            // FT-04: Reject stale Version.
-            if (currentOp.Version != request.ExpectedVersion)
-            {
-                await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                return new AdvanceOperationStateResult(
-                    AdvanceOperationStatus.RejectedStaleVersion,
-                    currentOp,
-                    $"Stale operation version: expected {request.ExpectedVersion}, current is {currentOp.Version}.");
-            }
-
-            // Never overwrite terminal evidence with a late/stale transition.
-            if (IsTerminal(currentOp.State))
-            {
-                await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                return new AdvanceOperationStateResult(
-                    AdvanceOperationStatus.RejectedTerminalState,
-                    currentOp,
-                    $"Operation '{request.OperationId:D}' is already in terminal state '{currentOp.State}'.");
+                return new AdvanceOperationStateResult(advanceStatus, currentOp, advanceDiagnostic);
             }
 
             var targetStateStr = request.TargetState.ToString();
@@ -593,59 +555,14 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                 return new TechnicalConfirmationResult(TechnicalConfirmationStatus.NotFound, null, null, $"Instrument '{request.InstrumentId}' not found.");
             }
 
-            // NEVER bypass process exclusivity-loss latch!
-            if (_exclusivityLossProvider.IsExclusivityLost ||
-                string.Equals(runtime.GateState, InstrumentGateStates.BlockedExclusivityLost, StringComparison.Ordinal))
+            var (confirmStatus, confirmDiagnostic) = InstrumentGatePolicy.EvaluateTechnicalConfirmation(
+                runtime,
+                request.ExpectedRuntimeVersion,
+                _exclusivityLossProvider.IsExclusivityLost);
+            if (confirmStatus != TechnicalConfirmationStatus.Confirmed)
             {
                 await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                return new TechnicalConfirmationResult(
-                    TechnicalConfirmationStatus.BlockedByExclusivityLoss,
-                    null,
-                    runtime,
-                    "Exclusivity loss is irreversible for this Server process; operator confirmation cannot reopen acceptance.");
-            }
-
-            // NEVER bypass Unknown operation!
-            if (runtime.HasUnknownOperation ||
-                string.Equals(runtime.GateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal))
-            {
-                await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                return new TechnicalConfirmationResult(
-                    TechnicalConfirmationStatus.BlockedByUnknownOperation,
-                    null,
-                    runtime,
-                    "An unresolved Unknown operation exists; operator confirmation cannot bypass Unknown.");
-            }
-
-            if (string.Equals(runtime.GateState, InstrumentGateStates.BlockedCommunication, StringComparison.Ordinal))
-            {
-                await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                return new TechnicalConfirmationResult(
-                    TechnicalConfirmationStatus.BlockedByCommunicationDown,
-                    null,
-                    runtime,
-                    "DeviceHost communication is currently down; reconnect and reconcile before confirming.");
-            }
-
-            if (string.Equals(runtime.GateState, InstrumentGateStates.BlockedReconciling, StringComparison.Ordinal))
-            {
-                await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                return new TechnicalConfirmationResult(
-                    TechnicalConfirmationStatus.BlockedByReconciling,
-                    null,
-                    runtime,
-                    "Reconciliation is still in progress; wait until reconciliation completes before confirming.");
-            }
-
-            // Optimistic concurrency lock on expectedRuntimeVersion.
-            if (runtime.Version != request.ExpectedRuntimeVersion)
-            {
-                await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                return new TechnicalConfirmationResult(
-                    TechnicalConfirmationStatus.RejectedStaleVersion,
-                    null,
-                    runtime,
-                    $"Stale runtime version: expected {request.ExpectedRuntimeVersion}, actual is {runtime.Version}.");
+                return new TechnicalConfirmationResult(confirmStatus, null, runtime, confirmDiagnostic);
             }
 
             var confirmationId = Guid.NewGuid();
@@ -812,9 +729,6 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
         CancellationToken cancellationToken) =>
         conn.ExecuteAsync(
             new CommandDefinition("SET LOCAL synchronous_commit = on;", transaction: tx, cancellationToken: cancellationToken));
-
-    private static bool IsTerminal(InstrumentOperationState state) =>
-        state is InstrumentOperationState.Completed or InstrumentOperationState.Interrupted or InstrumentOperationState.Failed or InstrumentOperationState.Unknown;
 
     private static InstrumentOperationRecord MapOperation(OperationRow row) =>
         new(

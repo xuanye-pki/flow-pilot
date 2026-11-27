@@ -22,7 +22,6 @@ public sealed class DeviceHostServerTransportOptions
     public int TcpPort { get; set; }
     public string? ServerCertificatePath { get; set; }
     public string? ServerCertificatePasswordEnvVar { get; set; }
-    public string? ServerCertificatePassword { get; set; }
     public string? ClientCaCertificatePath { get; set; }
 
     public DeviceHostTransportMode ValidateOrThrow()
@@ -78,15 +77,10 @@ public sealed class DeviceHostServerTransportOptions
             $"Unsupported DeviceHost Server transport '{Transport}'. Expected 'uds' or 'tcp' (no silent downgrade allowed).");
     }
 
-    public string? ResolveServerCertificatePassword()
-    {
-        if (!string.IsNullOrWhiteSpace(ServerCertificatePasswordEnvVar))
-        {
-            return Environment.GetEnvironmentVariable(ServerCertificatePasswordEnvVar);
-        }
-
-        return ServerCertificatePassword;
-    }
+    public string? ResolveServerCertificatePassword() =>
+        string.IsNullOrWhiteSpace(ServerCertificatePasswordEnvVar)
+            ? null
+            : Environment.GetEnvironmentVariable(ServerCertificatePasswordEnvVar);
 }
 
 /// <summary>
@@ -102,7 +96,6 @@ public sealed class DeviceHostClientTransportOptions
     public int TcpPort { get; set; }
     public string? ClientCertificatePath { get; set; }
     public string? ClientCertificatePasswordEnvVar { get; set; }
-    public string? ClientCertificatePassword { get; set; }
     public string? ServerCaCertificatePath { get; set; }
     public string? ExpectedServerTargetHost { get; set; }
 
@@ -158,13 +151,8 @@ public sealed class DeviceHostClientTransportOptions
             $"Unsupported DeviceHost client transport '{Transport}'. Expected 'uds' or 'tcp' (no silent downgrade allowed).");
     }
 
-    public string? ResolveClientCertificatePassword()
-    {
-        if (!string.IsNullOrWhiteSpace(ClientCertificatePasswordEnvVar))
-        {
-            return Environment.GetEnvironmentVariable(ClientCertificatePasswordEnvVar);
-        }
-
-        return ClientCertificatePassword;
-    }
+    public string? ResolveClientCertificatePassword() =>
+        string.IsNullOrWhiteSpace(ClientCertificatePasswordEnvVar)
+            ? null
+            : Environment.GetEnvironmentVariable(ClientCertificatePasswordEnvVar);
 }

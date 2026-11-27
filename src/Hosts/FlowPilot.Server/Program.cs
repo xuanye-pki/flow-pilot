@@ -203,7 +203,13 @@ using (singleInstanceLock)
     if (!string.IsNullOrWhiteSpace(connectionString))
     {
         var runtimeService = app.Services.GetRequiredService<IInstrumentRuntimeService>();
-        await runtimeService.EnsureDefaultInstrumentSeededAsync(openGateImmediately: false);
+        var seededRuntime = await runtimeService.EnsureDefaultInstrumentSeededAsync(openGateImmediately: false);
+        if (seededRuntime.RequiresOperatorConfirmation)
+        {
+            gateState.MarkStartupReconciled(requiresOperatorConfirmation: true);
+            app.Services.GetRequiredService<IDeviceHostGateway>().MarkReconciliationRequired(
+                "Server restarted over existing state; reconciliation and operator confirmation required.");
+        }
     }
 
     app.MapHealthChecks("/health/live");
@@ -244,23 +250,67 @@ internal sealed class RuntimeGateDeviceHostObserver(
     public void OnCommunicationReconnected(string deviceHostId, bool hasUnreconciledState)
     {
         gateState.NotifyCommunicationRecovered();
+        _ = HandleReconnectedAsync(hasUnreconciledState);
+    }
 
+    private async Task HandleReconnectedAsync(bool hasUnreconciledState)
+    {
+        var runtimeService = serviceProvider.GetService<IInstrumentRuntimeService>();
         var gateway = serviceProvider.GetService<IDeviceHostGateway>();
         var session = gateway?.GetSessionSnapshot();
-        var needsConfirm = hasUnreconciledState || gateState.RequiresOperatorConfirmation;
-        var nextState = needsConfirm
-            ? InstrumentGateStates.BlockedOperatorConfirmation
-            : InstrumentGateStates.Open;
-        var nextReason = needsConfirm
-            ? "DeviceHost reconnected; operator PreSecurityTechnicalConfirmation required."
-            : null;
 
-        _ = SyncDatabaseGateAsync(
-            nextState,
-            nextReason,
-            requiresOperatorConfirmation: needsConfirm,
-            hostGen: session?.HostGeneration,
-            connGen: session?.ConnectionGeneration);
+        InstrumentRuntimeSnapshot? currentRuntime = null;
+        if (runtimeService is not null)
+        {
+            try
+            {
+                currentRuntime = await runtimeService.GetRuntimeAsync(defaultInstrumentId).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Best-effort read from background transport callback.
+            }
+        }
+
+        var needsReconciliation =
+            hasUnreconciledState ||
+            gateState.RequiresOperatorConfirmation ||
+            (session?.RequiresReconciliation ?? false) ||
+            (session?.RequiresOperatorConfirmation ?? false) ||
+            (currentRuntime?.RequiresOperatorConfirmation ?? false) ||
+            currentRuntime?.ActiveOperationId is not null;
+
+        if (needsReconciliation)
+        {
+            await SyncDatabaseGateAsync(
+                InstrumentGateStates.BlockedReconciling,
+                "DeviceHost connected; reconciling pending operations and spool backlog.",
+                requiresOperatorConfirmation: true,
+                hostGen: session?.HostGeneration,
+                connGen: session?.ConnectionGeneration).ConfigureAwait(false);
+
+            var signalDispatcher = serviceProvider.GetService<ISignalDispatcher>();
+            if (signalDispatcher is not null)
+            {
+                try
+                {
+                    await signalDispatcher.SignalWorkAvailableAsync("devicehost-reconnected").ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Best-effort wakeup; PeriodicTimer also reconciles.
+                }
+            }
+        }
+        else
+        {
+            await SyncDatabaseGateAsync(
+                InstrumentGateStates.Open,
+                null,
+                requiresOperatorConfirmation: false,
+                hostGen: session?.HostGeneration,
+                connGen: session?.ConnectionGeneration).ConfigureAwait(false);
+        }
     }
 
     private async Task SyncDatabaseGateAsync(

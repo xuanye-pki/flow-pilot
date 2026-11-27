@@ -91,17 +91,23 @@ internal sealed class ManagedStorageTestHost : IDisposable
             return;
         }
 
-        var sqlPath = ResolveInitialMigrationPath();
-        var sql = await File.ReadAllTextAsync(sqlPath).ConfigureAwait(false);
+        var migrationsDir = ResolveMigrationsDirectory();
+        var migrationFiles = Directory.GetFiles(migrationsDir, "*.sql")
+            .OrderBy(Path.GetFileName, StringComparer.Ordinal)
+            .ToArray();
 
         await using var conn = new NpgsqlConnection(connectionString);
         await conn.OpenAsync().ConfigureAwait(false);
-        await conn.ExecuteAsync(sql).ConfigureAwait(false);
+        foreach (var sqlPath in migrationFiles)
+        {
+            var sql = await File.ReadAllTextAsync(sqlPath).ConfigureAwait(false);
+            await conn.ExecuteAsync(sql).ConfigureAwait(false);
+        }
 
         Volatile.Write(ref _schemaInitialized, 1);
     }
 
-    private static string ResolveInitialMigrationPath()
+    private static string ResolveMigrationsDirectory()
     {
         // AppContext.BaseDirectory = .../tests/ScientificData.Tests/bin/<Config>/net10.0/
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -113,9 +119,8 @@ internal sealed class ManagedStorageTestHost : IDisposable
                 "Hosts",
                 "FlowPilot.Server",
                 "Persistence",
-                "Migrations",
-                "0001_s1_initial_schemas.sql");
-            if (File.Exists(candidate))
+                "Migrations");
+            if (Directory.Exists(candidate) && File.Exists(Path.Combine(candidate, "0001_s1_initial_schemas.sql")))
             {
                 return candidate;
             }
@@ -123,7 +128,7 @@ internal sealed class ManagedStorageTestHost : IDisposable
             dir = dir.Parent;
         }
 
-        throw new FileNotFoundException("Could not locate 0001_s1_initial_schemas.sql from test base directory.");
+        throw new DirectoryNotFoundException("Could not locate Persistence/Migrations directory from test base directory.");
     }
 
     public void Dispose()

@@ -9,4 +9,7 @@
     <ProjectReference Include="../../Modules/FlowPilot.Modules.Instruments/FlowPilot.Modules.Instruments.csproj" />
     <ProjectReference Include="../../Modules/FlowPilot.Modules.ScientificData/FlowPilot.Modules.ScientificData.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Host.FunctionalTests" />
+  </ItemGroup>
 </Project>

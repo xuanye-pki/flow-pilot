@@ -77,11 +77,77 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
         }
     }
 
+    public void MarkReconciliationRequired(string reason)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+
+        lock (_stateLock)
+        {
+            _requiresReconciliation = true;
+            _requiresOperatorConfirmation = true;
+            _canAcceptNewOrdinaryWork = false;
+            _lastGateReason = reason;
+        }
+    }
+
     public void MarkReconciliationCompleted()
     {
         lock (_stateLock)
         {
             _requiresReconciliation = false;
+        }
+    }
+
+    public async Task<DeviceHostLiveSessionState> QueryHostSessionStateAsync(
+        CancellationToken cancellationToken = default)
+    {
+        ControlStreamHandle? control;
+        lock (_stateLock)
+        {
+            control = _activeControl;
+        }
+
+        if (control is null)
+        {
+            return new DeviceHostLiveSessionState(
+                Reachable: false,
+                InstrumentConnected: false,
+                PendingSpoolChunks: 0,
+                ActiveOperationId: null,
+                Detail: "ControlStream is not connected.");
+        }
+
+        try
+        {
+            var correlationId = Guid.NewGuid().ToString("N");
+            var message = new ControlServerMessage
+            {
+                CorrelationId = correlationId,
+                GetSessionState = new GetSessionStateRequest(),
+            };
+
+            var reply = await SendControlRequestAsync(control, correlationId, message, isUrgentStop: false, cancellationToken).ConfigureAwait(false);
+            var report = reply.SessionReport;
+            return new DeviceHostLiveSessionState(
+                Reachable: true,
+                InstrumentConnected: report.InstrumentConnected,
+                PendingSpoolChunks: report.PendingSpoolChunks,
+                ActiveOperationId: report.HasActiveOperationId && !string.IsNullOrWhiteSpace(report.ActiveOperationId)
+                    ? report.ActiveOperationId
+                    : null);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new DeviceHostLiveSessionState(
+                Reachable: false,
+                InstrumentConnected: false,
+                PendingSpoolChunks: 0,
+                ActiveOperationId: null,
+                Detail: ex.Message);
         }
     }
 
@@ -395,6 +461,8 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
         string? bindRejectReason = null;
         bool shouldNotifyReconnected = false;
         bool hasUnreconciled = false;
+        ControlStreamHandle? controlToOpen = null;
+        long openEpoch = 0;
 
         lock (_stateLock)
         {
@@ -423,6 +491,8 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
                 {
                     _canAcceptNewOrdinaryWork = true;
                     _lastGateReason = null;
+                    controlToOpen = _activeControl;
+                    openEpoch = _authorityEpoch;
                 }
 
                 shouldNotifyReconnected = true;
@@ -454,6 +524,17 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
                 RejectCode = RejectCode.Unspecified,
             },
         }, cancellationToken).ConfigureAwait(false);
+
+        controlToOpen?.TryEnqueueNormal(new ControlServerMessage
+        {
+            CorrelationId = Guid.NewGuid().ToString("N"),
+            GateUpdate = new GateUpdateNotice
+            {
+                CanAcceptNewOrdinaryWork = true,
+                AuthorityEpoch = openEpoch,
+                Reason = "Initial clean dual-stream binding accepted.",
+            },
+        });
 
         if (shouldNotifyReconnected)
         {
