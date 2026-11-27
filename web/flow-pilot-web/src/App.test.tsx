@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { App } from './App';
-import type { FlowPilotApiClient } from './services/apiClient';
+import { createHttpApiClient, type FlowPilotApiClient } from './services/apiClient';
 import type { AcquisitionRealtimeClient } from './services/realtimeClient';
 import type {
   AcquisitionRecord,
@@ -179,6 +179,58 @@ function makeAcquisition(overrides?: Partial<AcquisitionRecord>): AcquisitionRec
 }
 
 describe('App Operator Console', () => {
+  it('keeps connected hardware visible when history fails because persistence is not configured', async () => {
+    const status = { ...makeOpenStatus(), canAcceptNewWork: false, instrumentRuntime: null };
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      if (String(input).startsWith('/api/system/status')) {
+        return Response.json(status);
+      }
+      return Response.json({
+        title: 'Persistence not configured',
+        detail: 'PostgreSQL persistence is not configured for FlowPilot.Server.',
+      }, { status: 503 });
+    });
+
+    render(<App apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
+
+    expect(await screen.findByText('Online')).toBeInTheDocument();
+    expect(await screen.findByText(/GA · S\/N L35-9901/)).toBeInTheDocument();
+    expect(screen.getByText('host-1 (Gen 2/1)')).toBeInTheDocument();
+    expect(screen.getByText(/Blocked \(Persistence not configured\)/)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(/PostgreSQL persistence is not configured/);
+    expect(screen.queryByText('No acquisitions recorded yet.')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Start Scan/i })).toBeDisabled();
+  });
+
+  it('marks failed status as unknown, blocks stale readiness, and recovers after manual resync', async () => {
+    const user = userEvent.setup();
+    let failStatus = false;
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      if (String(input).startsWith('/api/system/status')) {
+        if (failStatus) {
+          return Response.json({ title: 'Status unavailable', detail: 'Status query failed.' }, { status: 500 });
+        }
+        return Response.json(makeOpenStatus());
+      }
+      return Response.json({ items: [], totalCount: 0 });
+    });
+    render(<App apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
+    await screen.findByText('Open (Ready)');
+
+    failStatus = true;
+    await user.click(screen.getByRole('button', { name: /Resync Authoritative State/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Status query failed.');
+    expect(screen.getByText('Online')).toBeInTheDocument();
+    expect(screen.queryByText(/GA · S\/N L35-9901/)).not.toBeInTheDocument();
+    expect(screen.getAllByText('Unknown')).toHaveLength(2);
+    expect(screen.getByRole('button', { name: /Start Scan/i })).toBeDisabled();
+
+    failStatus = false;
+    await user.click(screen.getByRole('button', { name: /Resync Authoritative State/i }));
+    expect(await screen.findByText('Open (Ready)')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('streams real-time SignalR progress and discrete 2D spectrum, and supports Stop interaction', async () => {
     const user = userEvent.setup();
     const realtime = new FakeRealtimeClient();

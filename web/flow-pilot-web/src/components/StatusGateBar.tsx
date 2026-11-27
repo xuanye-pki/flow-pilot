@@ -9,6 +9,7 @@ export interface StatusGateBarProps {
   serverReachable: boolean;
   realtimeState: SignalRConnectionState;
   systemStatus: SystemStatusResponse | null;
+  statusError?: string | null;
   confirming: boolean;
   confirmError: string | null;
   onConfirmRecovery: (payload: ConfirmRecoveryPayload) => Promise<void>;
@@ -19,6 +20,7 @@ export function StatusGateBar({
   serverReachable,
   realtimeState,
   systemStatus,
+  statusError,
   confirming,
   confirmError,
   onConfirmRecovery,
@@ -67,17 +69,22 @@ export function StatusGateBar({
   const hardware = hostSession?.hardwareIdentity ?? null;
 
   const blockingReason =
+    statusError ??
     processGate?.exclusivityLossReason ??
     runtime?.gateReason ??
     processGate?.communicationGateReason ??
     hostSession?.lastGateReason ??
     (!serverReachable
       ? 'Server is unreachable.'
-      : !deviceHostConnected
-        ? 'DeviceHost dual streams are not connected.'
-        : runtime?.activeOperationId
-          ? `Instrument busy with operation ${runtime.activeOperationId}.`
-          : null);
+      : !systemStatus
+        ? 'Authoritative system status is unavailable.'
+        : !runtime
+          ? 'Acquisition persistence is not configured; configure PostgreSQL on Server.'
+          : !deviceHostConnected
+            ? 'DeviceHost dual streams are not connected.'
+            : runtime.activeOperationId
+              ? `Instrument busy with operation ${runtime.activeOperationId}.`
+              : null);
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -139,7 +146,7 @@ export function StatusGateBar({
           <span className="pill-value">
             {deviceHostConnected
               ? `${hostSession?.deviceHostId ?? 'Connected'} (Gen ${hostSession?.hostGeneration ?? 0}/${hostSession?.connectionGeneration ?? 0})`
-              : 'Disconnected'}
+              : systemStatus ? 'Disconnected' : 'Unknown'}
           </span>
         </div>
 
@@ -148,17 +155,23 @@ export function StatusGateBar({
           <span className="pill-value">
             {hardware
               ? `${hardware.model} · S/N ${hardware.serialNumber} · FW ${hardware.firmwareVersion}`
-              : 'Not Attached'}
+              : systemStatus ? 'Not Attached' : 'Unknown'}
           </span>
         </div>
 
         <div className={`status-pill ${canAcceptNewWork ? 'pill-ok' : 'pill-error'}`}>
           <span className="pill-label">CanAcceptNewWork</span>
           <span className="pill-value">
-            {canAcceptNewWork ? 'Open (Ready)' : `Blocked (${runtime?.gateState ?? 'Unavailable'})`}
+            {canAcceptNewWork ? 'Open (Ready)' : `Blocked (${runtime?.gateState ?? (systemStatus ? 'Persistence not configured' : 'Unavailable')})`}
           </span>
         </div>
       </div>
+
+      {statusError && (
+        <div className="gate-notice gate-notice-critical" role="alert">
+          <strong>System Status Unavailable:</strong> {statusError}
+        </div>
+      )}
 
       {!canAcceptNewWork && blockingReason && !isExclusivityLost && !hasUnknownOperation && (
         <div className="gate-notice gate-notice-warn" role="status">

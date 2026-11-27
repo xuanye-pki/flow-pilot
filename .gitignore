@@ -42,3 +42,4 @@ Thumbs.db
 artifacts
 *.drawio.bkp
 .codegraph
+*.Development.json

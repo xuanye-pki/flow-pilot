@@ -12,6 +12,7 @@ docs/
 │   ├── figures/                    # 正文引用的 SVG 插图
 │   └── diagrams/                   # 可编辑的 draw.io 源图
 ├── concepts/                       # 产品概念说明
+├── verification/                   # 切片手动验证步骤与验收记录模板
 └── references/
     └── wine-analysis/              # 葡萄酒分析参考资料
 ```
@@ -42,6 +43,10 @@ docs/
 
 - [UV-Vis 可配置工作流图解](concepts/uvvis_workflow_explained_visual.html)：产品概念和操作场景说明，不代表功能已实现或客户场景已验证。
 - [业务架构 draw.io 源图](architecture/diagrams/uvvis_business_architechture_diagram.drawio)：可编辑的业务架构参考图；首发实施范围以架构基线为准。
+
+## 手动验证与验收
+
+- [S1 手动验证与验收指引](verification/s1-manual-acceptance.md)：独立采集、部分谱、断连与重启恢复，以及目标存储和 Windows 平台门禁；包含证据记录模板。
 
 ## 外部参考资料
 

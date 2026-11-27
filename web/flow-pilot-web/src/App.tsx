@@ -47,6 +47,8 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
   const [serverReachable, setServerReachable] = useState(true);
   const [realtimeState, setRealtimeState] = useState<SignalRConnectionState>('connecting');
   const [systemStatus, setSystemStatus] = useState<SystemStatusResponse | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [acquisitions, setAcquisitions] = useState<AcquisitionRecord[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -105,35 +107,46 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
   // Called on initial mount, browser refresh, SignalR reconnect, confirmation, and manual resync.
   const resyncAll = useCallback(
     async (preferredSelectedId?: string | null) => {
-      try {
-        const [status, list] = await Promise.all([
-          api.getSystemStatus(),
-          api.listAcquisitions(50, 0),
-        ]);
+      const [statusResult, listResult] = await Promise.allSettled([
+        api.getSystemStatus(),
+        api.listAcquisitions(50, 0),
+      ]);
 
+      if (statusResult.status === 'fulfilled') {
         setServerReachable(true);
-        setSystemStatus(status);
-        instrumentIdRef.current = status.instrumentId;
-        setAcquisitions(list.items);
-        setTotalCount(list.totalCount);
+        setSystemStatus(statusResult.value);
+        setStatusError(null);
+        instrumentIdRef.current = statusResult.value.instrumentId;
+      } else {
+        setServerReachable(statusResult.reason instanceof ApiError);
+        setSystemStatus(null);
+        setStatusError(formatError(statusResult.reason));
+      }
 
-        const targetId =
-          preferredSelectedId ??
-          selectedIdRef.current ??
-          (list.items.length > 0 ? list.items[0].acquisitionId : null);
+      if (listResult.status === 'rejected') {
+        setHistoryError(formatError(listResult.reason));
+        return;
+      }
 
-        if (targetId) {
-          selectedIdRef.current = targetId;
-          setSelectedId(targetId);
-          await loadAuthoritativeDetail(targetId);
-        } else {
-          setSelectedDetail(null);
-          setSpectrum(null);
-          setArtifactInfo(null);
-          setIsLivePreview(false);
-        }
-      } catch {
-        setServerReachable(false);
+      const list = listResult.value;
+      setHistoryError(null);
+      setAcquisitions(list.items);
+      setTotalCount(list.totalCount);
+
+      const targetId =
+        preferredSelectedId ??
+        selectedIdRef.current ??
+        (list.items.length > 0 ? list.items[0].acquisitionId : null);
+
+      if (targetId) {
+        selectedIdRef.current = targetId;
+        setSelectedId(targetId);
+        await loadAuthoritativeDetail(targetId);
+      } else {
+        setSelectedDetail(null);
+        setSpectrum(null);
+        setArtifactInfo(null);
+        setIsLivePreview(false);
       }
     },
     [api, loadAuthoritativeDetail],
@@ -225,19 +238,9 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
     });
 
     const unsubStatus = realtime.onSystemStatusChanged(() => {
-      void api
-        .getSystemStatus()
-        .then((status) => {
-          if (!disposed) {
-            setServerReachable(true);
-            setSystemStatus(status);
-          }
-        })
-        .catch(() => {
-          if (!disposed) {
-            setServerReachable(false);
-          }
-        });
+      if (!disposed) {
+        void resyncAll(selectedIdRef.current);
+      }
     });
 
     const unsubReconnecting = realtime.onReconnecting(() => {
@@ -395,6 +398,7 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
         serverReachable={serverReachable}
         realtimeState={realtimeState}
         systemStatus={systemStatus}
+        statusError={statusError}
         confirming={confirming}
         confirmError={confirmError}
         onConfirmRecovery={handleConfirmRecovery}
@@ -418,6 +422,7 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
           <AcquisitionHistoryList
             acquisitions={acquisitions}
             totalCount={totalCount}
+            error={historyError}
             selectedId={selectedId}
             onSelect={handleSelectAcquisition}
           />

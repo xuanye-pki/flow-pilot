@@ -3,6 +3,7 @@ import type { AcquisitionRecord } from '../types/api';
 export interface AcquisitionHistoryListProps {
   acquisitions: readonly AcquisitionRecord[];
   totalCount: number;
+  error?: string | null;
   selectedId: string | null;
   onSelect: (acquisitionId: string) => void;
 }
@@ -10,6 +11,7 @@ export interface AcquisitionHistoryListProps {
 export function AcquisitionHistoryList({
   acquisitions,
   totalCount,
+  error,
   selectedId,
   onSelect,
 }: AcquisitionHistoryListProps) {
@@ -17,11 +19,15 @@ export function AcquisitionHistoryList({
     <section className="panel history-panel" aria-labelledby="history-heading">
       <div className="panel-header">
         <h2 id="history-heading">Acquisition History</h2>
-        <span className="panel-subtitle">{totalCount} total</span>
+        <span className="panel-subtitle">{error ? 'Unavailable' : `${totalCount} total`}</span>
       </div>
 
+      {error && (
+        <p className="form-error" role="alert">History unavailable: {error}</p>
+      )}
+
       {acquisitions.length === 0 ? (
-        <p className="empty-hint">No acquisitions recorded yet.</p>
+        !error && <p className="empty-hint">No acquisitions recorded yet.</p>
       ) : (
         <ul className="history-list" aria-label="Acquisitions">
           {acquisitions.map((acq) => {
