@@ -167,6 +167,227 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
         Assert.True(record.ObservedPoints >= 6);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StopJournaledBeforeNaturalCompletionSettlesWithoutBlockingRecovery(bool replayPendingStop)
+    {
+        const string operationId = "op-completes-before-stop";
+        const string stopId = "stop-journaled-before-completion";
+        var sim = StartSimulator(out var faults);
+        var dbPath = Path.Combine(_tempDir, "stop-journal-race.db");
+        var options = new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = sim.Port,
+            CommandTimeout = TimeSpan.FromSeconds(3),
+            StopTimeout = TimeSpan.FromSeconds(3),
+            PollInterval = TimeSpan.FromMilliseconds(10),
+        };
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var journaled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resumeStop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 0);
+        using (var heldLock = AcquireLock(dbPath))
+        {
+            await using var session = await PhoenixResidentSession.StartStrictAsync(
+                heldLock, dbPath, options,
+                journalDecorator: inner => new StopFaultingCommandJournalDecorator(
+                    inner, () => false, afterStopJournaled: async () =>
+                    {
+                        journaled.SetResult();
+                        await resumeStop.Task.WaitAsync(cts.Token);
+                    }));
+            var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 400, 405, 1, (uint)PhoenixScanSpeed.Speed2880);
+            var scan = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+                operationId, "cmd-completes-before-stop", "PassiveScan", "v1", digest,
+                session.Journal.HostGeneration, 400, 405, 1, PhoenixScanSpeed.Speed2880), cts.Token);
+            Assert.Equal(PreInvokeJournalOutcome.Journaled, scan.JournalOutcome);
+            await barrier.WaitUntilReachedAsync(cts.Token);
+
+            var stop = session.DispatchStopAsync(stopId, operationId, "operator stop", cancellationToken: cts.Token);
+            try
+            {
+                await journaled.Task.WaitAsync(cts.Token);
+                Assert.Equal(JournalExecutionState.InFlight, (await session.Journal.GetOperationAsync(stopId, cts.Token))?.State);
+                if (replayPendingStop)
+                {
+                    var replay = await session.DispatchStopAsync(stopId, operationId, "operator stop", cancellationToken: cts.Token);
+                    Assert.Equal(StopExecutionStatus.Failed, replay.Status);
+                    Assert.True(replay.EvidenceGap);
+                    Assert.Equal(JournalExecutionState.InFlight, (await session.Journal.GetOperationAsync(stopId, cts.Token))?.State);
+                }
+
+                barrier.Release();
+                await scan.CompletionTask!.WaitAsync(cts.Token);
+            }
+            finally
+            {
+                barrier.Release();
+                resumeStop.SetResult();
+            }
+
+            var result = await stop.WaitAsync(cts.Token);
+            Assert.Equal(StopExecutionStatus.AlreadyCompleted, result.Status);
+            Assert.Equal(JournalExecutionState.Completed, (await session.Journal.GetOperationAsync(operationId, cts.Token))?.State);
+            var settledStop = await session.Journal.GetOperationAsync(stopId, cts.Token);
+            Assert.NotNull(settledStop);
+            Assert.Equal(JournalExecutionState.NotExecuted, settledStop.State);
+            Assert.Contains($"Stop target={operationId}; reason=operator stop", settledStop.Detail);
+
+            var batch = await session.Spool.FetchSpoolChunksAsync(operationId, "primary", 0, 64, 1024 * 1024, cts.Token);
+            Assert.NotEmpty(batch.Chunks);
+            await session.Spool.AckSpoolRangeAsync(operationId, "primary", 0, batch.Chunks[^1].ChunkIndex, cts.Token);
+            Assert.Equal(0u, await session.Spool.CountTotalUnackedSpoolChunksAsync(cts.Token));
+
+            await session.Journal.MarkRequiresRecoveryConfirmationAsync("Test recovery confirmation", cts.Token);
+            Assert.False(session.CanAcceptNewOrdinaryWork);
+            await session.ApplyServerGateUpdateAsync(true, "Operator confirmed after handoff", cts.Token);
+            Assert.True(session.CanAcceptNewOrdinaryWork);
+        }
+
+        using var restartedLock = AcquireLock(dbPath);
+        await using var restarted = await PhoenixResidentSession.StartStrictAsync(restartedLock, dbPath, options, cancellationToken: cts.Token);
+        Assert.Equal(JournalExecutionState.NotExecuted, (await restarted.Journal.GetOperationAsync(stopId, cts.Token))?.State);
+        Assert.DoesNotContain(stopId, restarted.Journal.RecoveredUnknownOperationIds);
+    }
+
+    [Fact]
+    public async Task AcceptedStopCompletesAfterCallerCancellationWithoutBlockingRecovery()
+    {
+        const string operationId = "op-cancelled-stop-request";
+        const string stopId = "stop-cancelled-request";
+        var sim = StartSimulator(out var faults);
+        var dbPath = Path.Combine(_tempDir, "cancelled-stop-request.db");
+        using var heldLock = AcquireLock(dbPath);
+        using var requestCts = new CancellationTokenSource();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var options = new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = sim.Port,
+            CommandTimeout = TimeSpan.FromSeconds(3),
+            StopTimeout = TimeSpan.FromSeconds(3),
+            PollInterval = TimeSpan.FromMilliseconds(10),
+        };
+
+        await using var session = await PhoenixResidentSession.StartStrictAsync(
+            heldLock, dbPath, options,
+            journalDecorator: inner => new StopFaultingCommandJournalDecorator(
+                inner, () => false, afterStopJournaled: () =>
+                {
+                    requestCts.Cancel();
+                    return Task.CompletedTask;
+                }));
+        var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 400, 430, 1, (uint)PhoenixScanSpeed.Speed480);
+        var scan = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            operationId, "cmd-cancelled-stop-request", "PassiveScan", "v1", digest,
+            session.Journal.HostGeneration, 400, 430, 1, PhoenixScanSpeed.Speed480), deadline.Token);
+        Assert.Equal(PreInvokeJournalOutcome.Journaled, scan.JournalOutcome);
+        await barrier.WaitUntilReachedAsync(deadline.Token);
+
+        try
+        {
+            var stop = await session.DispatchStopAsync(
+                stopId, operationId, "operator stop", cancellationToken: requestCts.Token).WaitAsync(deadline.Token);
+
+            Assert.True(requestCts.IsCancellationRequested);
+            Assert.Equal(StopExecutionStatus.Stopped, stop.Status);
+            Assert.False(stop.EvidenceGap);
+            await scan.CompletionTask!.WaitAsync(deadline.Token);
+            Assert.Equal(JournalExecutionState.Interrupted, (await session.Journal.GetOperationAsync(operationId))?.State);
+            Assert.Equal(JournalExecutionState.Completed, (await session.Journal.GetOperationAsync(stopId))?.State);
+            var observation = await session.ObserveIdleSystemStateAsync(deadline.Token);
+            Assert.True(observation.Succeeded);
+            Assert.Equal(PhoenixSystemState.Idle, observation.SystemState);
+        }
+        finally
+        {
+            barrier.Release();
+        }
+
+        var batch = await session.Spool.FetchSpoolChunksAsync(operationId, "primary", 0, 64, 1024 * 1024, deadline.Token);
+        if (batch.Chunks.Count > 0)
+        {
+            await session.Spool.AckSpoolRangeAsync(operationId, "primary", 0, batch.Chunks[^1].ChunkIndex, deadline.Token);
+        }
+
+        await session.Journal.MarkRequiresRecoveryConfirmationAsync("Confirm after cancelled request", deadline.Token);
+        await session.ApplyServerGateUpdateAsync(true, "Operator confirmed after handoff", deadline.Token);
+        Assert.True(session.CanAcceptNewOrdinaryWork);
+
+        var followUp = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-after-cancelled-stop", "cmd-after-cancelled-stop", "PassiveScan", "v1", digest,
+            session.Journal.HostGeneration, 400, 430, 1, PhoenixScanSpeed.Speed480), deadline.Token);
+        Assert.Equal(PreInvokeJournalOutcome.Journaled, followUp.JournalOutcome);
+        await followUp.CompletionTask!.WaitAsync(deadline.Token);
+        Assert.Equal(JournalExecutionState.Completed, (await session.Journal.GetOperationAsync("op-after-cancelled-stop"))?.State);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AcceptedStopRemainsBoundedAndPreservesUnknownWhenExecutionBudgetExpires(bool shutdown)
+    {
+        const string operationId = "op-stop-budget";
+        const string stopId = "stop-budget";
+        var sim = StartSimulator(out var faults);
+        var dbPath = Path.Combine(_tempDir, "stop-budget.db");
+        using var heldLock = AcquireLock(dbPath);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var budget = TimeSpan.FromMilliseconds(250);
+        var options = new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = sim.Port,
+            CommandTimeout = TimeSpan.FromSeconds(3),
+            StopTimeout = TimeSpan.FromSeconds(3),
+            PollInterval = TimeSpan.FromMilliseconds(10),
+            GracefulShutdownBudget = shutdown ? TimeSpan.FromSeconds(10) : budget,
+        };
+        await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options);
+        var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 400, 430, 1, (uint)PhoenixScanSpeed.Speed480);
+        var scan = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            operationId, "cmd-stop-budget", "PassiveScan", "v1", digest,
+            session.Journal.HostGeneration, 400, 430, 1, PhoenixScanSpeed.Speed480), deadline.Token);
+        await barrier.WaitUntilReachedAsync(deadline.Token);
+        faults.InjectCommandFault(PhoenixCommandIds.CancelStop, new CommandFaultRule(DropSilently: true));
+
+        try
+        {
+            var timer = Stopwatch.StartNew();
+            if (shutdown)
+            {
+                await session.GracefulShutdownAsync(budget).WaitAsync(deadline.Token);
+            }
+            else
+            {
+                var stop = await session.DispatchStopAsync(stopId, operationId, "operator stop").WaitAsync(deadline.Token);
+                Assert.Equal(StopExecutionStatus.TimedOutIsolated, stop.Status);
+                Assert.True(stop.EvidenceGap);
+                Assert.Equal(JournalExecutionState.Unknown, (await session.Journal.GetOperationAsync(stopId))?.State);
+            }
+
+            Assert.True(timer.Elapsed < TimeSpan.FromSeconds(2), $"Stop exceeded execution budget: {timer.Elapsed}");
+            Assert.False(session.IsConnected);
+            Assert.False(session.CanAcceptNewOrdinaryWork);
+            var original = await session.Journal.GetOperationAsync(operationId);
+            Assert.Equal(JournalExecutionState.Unknown, original?.State);
+            Assert.True(original!.EvidenceGap);
+            await session.ApplyServerGateUpdateAsync(true, "Must not clear unknown operation", deadline.Token);
+            Assert.False(session.CanAcceptNewOrdinaryWork);
+        }
+        finally
+        {
+            barrier.Release();
+        }
+
+        await scan.CompletionTask!.WaitAsync(deadline.Token);
+    }
+
     [Fact]
     public async Task LateStopVerifiedAgainstOriginalTargetAndSessionNeverMisStopsSubsequentScan()
     {
@@ -920,7 +1141,8 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
 
     private sealed class StopFaultingCommandJournalDecorator(
         ICommandJournal inner,
-        Func<bool> shouldFailStop) : ICommandJournal
+        Func<bool> shouldFailStop,
+        Func<Task>? afterStopJournaled = null) : ICommandJournal
     {
         public string DatabasePath => inner.DatabasePath;
         public long HostGeneration => inner.HostGeneration;
@@ -937,15 +1159,21 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
         public Task<PreInvokeJournalResult> TryJournalPreInvokeAsync(string operationId, string deviceCommandId, string actionType, string actionVersion, string semanticDigest, long expectedHostGeneration, CancellationToken cancellationToken = default)
             => inner.TryJournalPreInvokeAsync(operationId, deviceCommandId, actionType, actionVersion, semanticDigest, expectedHostGeneration, cancellationToken);
 
-        public Task<PreInvokeJournalResult> TryJournalStopAsync(string stopOperationId, string targetOperationId, string reason, string? technicalOriginSummary = null, CancellationToken cancellationToken = default)
+        public async Task<PreInvokeJournalResult> TryJournalStopAsync(string stopOperationId, string targetOperationId, string reason, string? technicalOriginSummary = null, CancellationToken cancellationToken = default)
         {
             if (shouldFailStop())
             {
-                return Task.FromResult(new PreInvokeJournalResult(
-                    PreInvokeJournalOutcome.JournalWriteFailed, null, "Seam B injected total Stop journal failure."));
+                return new PreInvokeJournalResult(
+                    PreInvokeJournalOutcome.JournalWriteFailed, null, "Seam B injected total Stop journal failure.");
             }
 
-            return inner.TryJournalStopAsync(stopOperationId, targetOperationId, reason, technicalOriginSummary, cancellationToken);
+            var result = await inner.TryJournalStopAsync(stopOperationId, targetOperationId, reason, technicalOriginSummary, cancellationToken);
+            if (result.Outcome == PreInvokeJournalOutcome.Journaled && afterStopJournaled is not null)
+            {
+                await afterStopJournaled();
+            }
+
+            return result;
         }
 
         public Task TransitionOperationStateAsync(string operationId, JournalExecutionState newState, uint? observedPoints = null, bool? evidenceGap = null, string? detail = null, CancellationToken cancellationToken = default)

@@ -156,12 +156,17 @@ using (singleInstanceLock)
     builder.Services.AddReportingModule();
     builder.Services.AddServerDeviceHostAdapter(preRegisteredHost);
 
-    if (!string.IsNullOrWhiteSpace(connectionString))
+    var storageOptions = string.IsNullOrWhiteSpace(connectionString)
+        ? null
+        : new ManagedStorageOptions
+        {
+            ConnectionString = connectionString,
+            StorageRoot = builder.Configuration["FlowPilot:Storage:RootPath"]
+                ?? Path.Combine(AppContext.BaseDirectory, "flowpilot-storage"),
+        };
+    if (storageOptions is not null)
     {
         builder.Services.AddServerIntegration();
-        var storageRoot = builder.Configuration["FlowPilot:Storage:RootPath"]
-            ?? Path.Combine(AppContext.BaseDirectory, "flowpilot-storage");
-        Directory.CreateDirectory(storageRoot);
 
         var rescanMs = builder.Configuration.GetValue<int?>("FlowPilot:Measurement:RescanIntervalMs") ?? 2000;
         var pageLimit = builder.Configuration.GetValue<int?>("FlowPilot:Measurement:PageLimit") ?? 50;
@@ -169,7 +174,7 @@ using (singleInstanceLock)
 
         builder.Services.AddInstrumentsPersistence(new InstrumentsPersistenceOptions
         {
-            ConnectionString = connectionString,
+            ConnectionString = storageOptions.ConnectionString,
             DefaultDeviceHostId = registeredHostId,
             DefaultInstrumentId = defaultInstrumentId,
             DefaultInstrumentModel = builder.Configuration["FlowPilot:Instruments:DefaultModel"] ?? "GA",
@@ -177,16 +182,12 @@ using (singleInstanceLock)
             TransportMode = string.IsNullOrWhiteSpace(rawTransport) ? "uds" : rawTransport,
         });
 
-        builder.Services.AddScientificDataManagedStorage(new ManagedStorageOptions
-        {
-            ConnectionString = connectionString,
-            StorageRoot = storageRoot,
-        });
+        builder.Services.AddScientificDataManagedStorage(storageOptions);
 
         builder.Services.AddMeasurementRuntime(
             new MeasurementPersistenceOptions
             {
-                ConnectionString = connectionString,
+                ConnectionString = storageOptions.ConnectionString,
                 DefaultInstrumentId = defaultInstrumentId,
             },
             new MeasurementAdvancementOptions
@@ -200,8 +201,11 @@ using (singleInstanceLock)
 
     var app = builder.Build();
 
-    if (!string.IsNullOrWhiteSpace(connectionString))
+    if (storageOptions is not null)
     {
+        var durablePublisher = app.Services.GetRequiredService<IDurableFilePublisher>();
+        await durablePublisher.EnsureDirectoryDurableAsync(storageOptions.StorageRoot);
+
         var runtimeService = app.Services.GetRequiredService<IInstrumentRuntimeService>();
         var seededRuntime = await runtimeService.EnsureDefaultInstrumentSeededAsync(openGateImmediately: false);
         if (seededRuntime.RequiresOperatorConfirmation)

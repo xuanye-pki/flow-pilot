@@ -10,8 +10,8 @@ internal static partial class LinuxStorageInterop
     internal const int AtFdCwd = -100;
     internal const uint RenameNoReplace = 1; // RENAME_NOREPLACE
     internal const int OpenReadOnly = 0; // O_RDONLY
-    internal const int ErrnoEexist = 17;
     internal const int ErrnoEintr = 4;
+    internal const int ErrnoEexist = 17;
 
     [LibraryImport("libc", EntryPoint = "open", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int OpenNative(string pathname, int flags);
@@ -70,20 +70,16 @@ internal static partial class LinuxStorageInterop
 [SupportedOSPlatform("linux")]
 internal sealed class LinuxDurableFilePublisher : IDurableFilePublisher
 {
-    private readonly string? _boundaryRoot;
-    private readonly Action<string> _fsyncDirectory;
+    private readonly Action<string> _syncDirectory;
 
-    public LinuxDurableFilePublisher(string? boundaryRoot = null)
-        : this(boundaryRoot, null)
+    public LinuxDurableFilePublisher()
+        : this(LinuxStorageInterop.FsyncDirectory)
     {
     }
 
-    internal LinuxDurableFilePublisher(string? boundaryRoot, Action<string>? fsyncDirectoryOverride)
+    internal LinuxDurableFilePublisher(Action<string> syncDirectory)
     {
-        _boundaryRoot = string.IsNullOrWhiteSpace(boundaryRoot)
-            ? null
-            : NormalizeDirectoryPath(boundaryRoot);
-        _fsyncDirectory = fsyncDirectoryOverride ?? LinuxStorageInterop.FsyncDirectory;
+        _syncDirectory = syncDirectory;
     }
 
     public DurablePublishCapabilities Capabilities { get; } = new(
@@ -97,105 +93,30 @@ internal sealed class LinuxDurableFilePublisher : IDurableFilePublisher
         ArgumentException.ThrowIfNullOrWhiteSpace(directoryPath);
         cancellationToken.ThrowIfCancellationRequested();
 
-        var fullPath = NormalizeDirectoryPath(directoryPath);
-        var missingDirs = new Stack<string>();
-        var current = fullPath;
-        while (!string.IsNullOrEmpty(current) && !Directory.Exists(current))
+        var target = new DirectoryInfo(Path.TrimEndingDirectorySeparator(Path.GetFullPath(directoryPath)));
+        var chain = new Stack<DirectoryInfo>();
+        for (DirectoryInfo? dir = target; dir is not null; dir = dir.Parent)
         {
-            missingDirs.Push(current);
-            current = GetParentDirectoryOrNull(current);
+            chain.Push(dir);
         }
 
-        if (missingDirs.Count > 0)
+        foreach (var dir in chain)
         {
-            Directory.CreateDirectory(fullPath);
-        }
-
-        if (_boundaryRoot is not null && IsWithinBoundary(fullPath, _boundaryRoot))
-        {
-            // Sync any newly created directories above the StorageRoot boundary (plus their existing parent),
-            // then sync the full directory chain from StorageRoot down to target top-down.
-            if (missingDirs.Count > 0 && !string.IsNullOrEmpty(current) && !IsWithinBoundary(current, _boundaryRoot))
+            if (dir.LinkTarget is not null)
             {
-                if (Directory.Exists(current))
-                {
-                    _fsyncDirectory(current);
-                }
-
-                while (missingDirs.Count > 0 && !IsWithinBoundary(missingDirs.Peek(), _boundaryRoot))
-                {
-                    _fsyncDirectory(missingDirs.Pop());
-                }
+                throw new IOException($"Cannot establish directory durability through symbolic link '{dir.FullName}'.");
             }
-
-            var boundaryChain = new Stack<string>();
-            var cursor = fullPath;
-            while (!string.IsNullOrEmpty(cursor))
-            {
-                boundaryChain.Push(cursor);
-                if (string.Equals(cursor, _boundaryRoot, StringComparison.Ordinal))
-                {
-                    break;
-                }
-
-                cursor = GetParentDirectoryOrNull(cursor);
-            }
-
-            while (boundaryChain.Count > 0)
-            {
-                _fsyncDirectory(boundaryChain.Pop());
-            }
-
-            return ValueTask.CompletedTask;
         }
 
-        if (missingDirs.Count == 0)
-        {
-            // Fallback when no explicit boundary root is configured: sync immediate parent and target.
-            var existingParent = GetParentDirectoryOrNull(fullPath);
-            if (!string.IsNullOrEmpty(existingParent) && Directory.Exists(existingParent))
-            {
-                _fsyncDirectory(existingParent);
-            }
+        target.Create();
 
-            _fsyncDirectory(fullPath);
-            return ValueTask.CompletedTask;
-        }
-
-        if (!string.IsNullOrEmpty(current) && Directory.Exists(current))
+        // An existing directory may still be missing a durable entry in its parent after a crash.
+        foreach (var dir in chain)
         {
-            _fsyncDirectory(current);
-        }
-
-        while (missingDirs.Count > 0)
-        {
-            _fsyncDirectory(missingDirs.Pop());
+            _syncDirectory(dir.FullName);
         }
 
         return ValueTask.CompletedTask;
-    }
-
-    private static string NormalizeDirectoryPath(string path)
-    {
-        var full = Path.GetFullPath(path);
-        return full.Length > 1 ? Path.TrimEndingDirectorySeparator(full) : full;
-    }
-
-    private static string? GetParentDirectoryOrNull(string normalizedPath)
-    {
-        var parent = Path.GetDirectoryName(normalizedPath);
-        return string.IsNullOrEmpty(parent) ? null : NormalizeDirectoryPath(parent);
-    }
-
-    private static bool IsWithinBoundary(string candidate, string boundaryRoot)
-    {
-        if (string.Equals(candidate, boundaryRoot, StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        var prefix = boundaryRoot == "/" ? "/" : boundaryRoot + Path.DirectorySeparatorChar;
-        return candidate.StartsWith(prefix, StringComparison.Ordinal);
     }
 
     public async ValueTask EnsureFileCreatedDurableAsync(string filePath, CancellationToken cancellationToken = default)
@@ -213,7 +134,7 @@ internal sealed class LinuxDurableFilePublisher : IDurableFilePublisher
         {
             // Recovery path (e.g. Crash Window 1): file may already exist from a prior run that crashed
             // before parent directory fsync completed; always enforce the directory metadata barrier.
-            _fsyncDirectory(parentDir);
+            _syncDirectory(parentDir);
             return;
         }
 
@@ -222,7 +143,7 @@ internal sealed class LinuxDurableFilePublisher : IDurableFilePublisher
             fs.Flush(flushToDisk: true);
         }
 
-        _fsyncDirectory(parentDir);
+        _syncDirectory(parentDir);
     }
 
     public ValueTask WriteAtOffsetDurableAsync(
@@ -271,7 +192,7 @@ internal sealed class LinuxDurableFilePublisher : IDurableFilePublisher
 
         if (rc == 0)
         {
-            _fsyncDirectory(finalDir);
+            _syncDirectory(finalDir);
             return ValueTask.FromResult(DurablePublishOutcome.Published);
         }
 
@@ -290,7 +211,7 @@ internal sealed class LinuxDurableFilePublisher : IDurableFilePublisher
         ArgumentException.ThrowIfNullOrWhiteSpace(directoryPath);
         cancellationToken.ThrowIfCancellationRequested();
 
-        _fsyncDirectory(Path.GetFullPath(directoryPath));
+        _syncDirectory(Path.GetFullPath(directoryPath));
         return ValueTask.CompletedTask;
     }
 }

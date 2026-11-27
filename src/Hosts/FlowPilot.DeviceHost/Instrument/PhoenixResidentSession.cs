@@ -3,6 +3,7 @@ using FlowPilot.DeviceHost.Protocol;
 using FlowPilot.DeviceHost.Storage;
 using FlowPilot.HostRuntime;
 using FlowPilot.Integrations.PhoenixProtocol;
+using Microsoft.Data.Sqlite;
 
 namespace FlowPilot.DeviceHost.Instrument;
 
@@ -479,7 +480,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             CompletionTask: completionTask);
     }
 
-    public async Task<StopExecutionResult> DispatchStopAsync(
+    public Task<StopExecutionResult> DispatchStopAsync(
         string stopOperationId,
         string targetOperationId,
         string reason,
@@ -487,6 +488,25 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         long? targetHostGeneration = null,
         string? technicalOriginSummary = null,
         CancellationToken cancellationToken = default)
+        => DispatchStopCoreAsync(
+            stopOperationId,
+            targetOperationId,
+            reason,
+            targetHostSessionId,
+            targetHostGeneration,
+            technicalOriginSummary,
+            cancellationToken,
+            CancellationToken.None);
+
+    private async Task<StopExecutionResult> DispatchStopCoreAsync(
+        string stopOperationId,
+        string targetOperationId,
+        string reason,
+        string? targetHostSessionId,
+        long? targetHostGeneration,
+        string? technicalOriginSummary,
+        CancellationToken cancellationToken,
+        CancellationToken executionCancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(stopOperationId);
         ArgumentException.ThrowIfNullOrWhiteSpace(targetOperationId);
@@ -554,6 +574,15 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 Detail: $"Operation '{targetOperationId}' is already in terminal state '{opRecord.State}' and is not the active scan.");
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
+        // Once admission starts, communication cancellation must not abandon the Stop.
+        // Host shutdown supplies its remaining budget separately.
+        using var stopCts = CancellationTokenSource.CreateLinkedTokenSource(executionCancellationToken);
+        stopCts.CancelAfter(_options.GracefulShutdownBudget > TimeSpan.Zero
+            ? _options.GracefulShutdownBudget
+            : TimeSpan.FromMilliseconds(100));
+        var stopToken = stopCts.Token;
+
         // FT-14: Journal Stop intent before invoking CancelStop.
         // Narrow exception: if Stop journal write fails completely, ONLY allow safe Stop when target is
         // the known currently active operation, and explicitly record EvidenceGap = true!
@@ -566,7 +595,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 targetOperationId,
                 reason,
                 technicalOriginSummary,
-                cancellationToken).ConfigureAwait(false);
+                stopToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -574,6 +603,33 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 PreInvokeJournalOutcome.JournalWriteFailed,
                 null,
                 $"Stop journal write threw: {ex.Message}");
+        }
+
+        if (stopJournalResult.Outcome is PreInvokeJournalOutcome.SemanticConflict or PreInvokeJournalOutcome.StaleGeneration)
+        {
+            return new StopExecutionResult(
+                stopOperationId,
+                targetOperationId,
+                StopExecutionStatus.Failed,
+                EvidenceGap: false,
+                ObservedPoints: opRecord.ObservedPoints,
+                Detail: stopJournalResult.ErrorDetail ?? $"Stop '{stopOperationId}' was rejected by the journal ({stopJournalResult.Outcome}).");
+        }
+
+        if (stopJournalResult.Outcome == PreInvokeJournalOutcome.IdempotentReplay)
+        {
+            var priorStop = stopJournalResult.Record;
+            return new StopExecutionResult(
+                stopOperationId,
+                targetOperationId,
+                priorStop?.State == JournalExecutionState.Completed ? StopExecutionStatus.Stopped : StopExecutionStatus.Failed,
+                EvidenceGap: priorStop is not
+                {
+                    State: JournalExecutionState.Completed or JournalExecutionState.NotExecuted or JournalExecutionState.Failed,
+                    EvidenceGap: false,
+                },
+                ObservedPoints: opRecord.ObservedPoints,
+                Detail: $"Stop '{stopOperationId}' was already journaled as '{priorStop?.State}'; CancelStop was not reissued.");
         }
 
         if (stopJournalResult.Outcome == PreInvokeJournalOutcome.JournalWriteFailed)
@@ -593,71 +649,128 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             _canAcceptNewOrdinaryWork = false;
         }
 
+        async Task<StopExecutionResult> SettleUnissuedStopAsync(
+            StopExecutionStatus status,
+            CommandJournalRecord? target,
+            string detail,
+            bool evidenceGap = false)
+        {
+            if (stopJournalResult.Outcome == PreInvokeJournalOutcome.Journaled)
+            {
+                try
+                {
+                    await Journal.TransitionOperationStateAsync(
+                        stopOperationId,
+                        JournalExecutionState.NotExecuted,
+                        cancellationToken: CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is SqliteException or IOException)
+                {
+                    _canAcceptNewOrdinaryWork = false;
+                    return new StopExecutionResult(
+                        stopOperationId,
+                        targetOperationId,
+                        StopExecutionStatus.Failed,
+                        EvidenceGap: true,
+                        ObservedPoints: target?.ObservedPoints ?? 0,
+                        Detail: $"{detail} Could not settle unissued Stop '{stopOperationId}' in the journal: {ex.Message}");
+                }
+            }
+
+            return new StopExecutionResult(
+                stopOperationId,
+                targetOperationId,
+                status,
+                EvidenceGap: evidenceGap || stopLogDegraded || target?.EvidenceGap == true,
+                ObservedPoints: target?.ObservedPoints ?? 0,
+                Detail: detail);
+        }
+
+        Task SettleIssuedStopAsync(JournalExecutionState state, string detail, bool? evidenceGap = null) =>
+            stopJournalResult.Outcome == PreInvokeJournalOutcome.Journaled
+                ? BestEffortTransitionAsync(stopOperationId, state, evidenceGap: evidenceGap, detail: detail)
+                : Task.CompletedTask;
+
         // Only signal high-priority preemption when targeting the active operation (never mis-stop another scan!).
         if (string.Equals(ActiveOperationId, targetOperationId, StringComparison.Ordinal))
         {
             _stopRequested = true;
         }
 
-        await _serialChannel.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var serialAcquired = false;
+        var stopIssued = false;
         try
         {
+            await _serialChannel.WaitAsync(stopToken).ConfigureAwait(false);
+            serialAcquired = true;
+
             // Re-check whether natural completion won the race before acquiring serial channel.
-            opRecord = await Journal.GetOperationAsync(targetOperationId, cancellationToken).ConfigureAwait(false);
+            opRecord = await Journal.GetOperationAsync(targetOperationId, stopToken).ConfigureAwait(false);
             if (opRecord is { State: JournalExecutionState.Completed })
             {
-                return new StopExecutionResult(
-                    stopOperationId,
-                    targetOperationId,
+                if (ActiveOperationId is null)
+                {
+                    _stopRequested = false;
+                }
+
+                return await SettleUnissuedStopAsync(
                     StopExecutionStatus.AlreadyCompleted,
-                    EvidenceGap: opRecord.EvidenceGap,
-                    ObservedPoints: opRecord.ObservedPoints,
-                    Detail: "Operation completed naturally before Stop reached instrument.");
+                    opRecord,
+                    "Operation completed naturally before Stop reached instrument.").ConfigureAwait(false);
             }
 
-            // Re-verify active target under serial channel so a late Stop never sends CancelStop to a newer scan!
+            // Re-verify target settled state and active target under serial channel so a late Stop
+            // never leaves an unissued InFlight Stop journal row or sends CancelStop to a newer scan.
             var activeNow = ActiveOperationId;
+            if (!string.Equals(activeNow, targetOperationId, StringComparison.Ordinal) &&
+                opRecord is { State: JournalExecutionState.Interrupted or JournalExecutionState.Failed or JournalExecutionState.NotExecuted or JournalExecutionState.Unknown or JournalExecutionState.SemanticConflict })
+            {
+                return await SettleUnissuedStopAsync(
+                    StopExecutionStatus.TargetNotFound,
+                    opRecord,
+                    $"Operation '{targetOperationId}' settled as '{opRecord.State}' before Stop reached serial channel.").ConfigureAwait(false);
+            }
+
             if (activeNow is not null && !string.Equals(activeNow, targetOperationId, StringComparison.Ordinal))
             {
-                return new StopExecutionResult(
-                    stopOperationId,
-                    targetOperationId,
+                return await SettleUnissuedStopAsync(
                     StopExecutionStatus.TargetNotFound,
-                    EvidenceGap: opRecord?.EvidenceGap ?? false,
-                    ObservedPoints: opRecord?.ObservedPoints ?? 0,
-                    Detail: $"Active operation is now '{activeNow}', not '{targetOperationId}'; late Stop isolated.");
+                    opRecord,
+                    $"Active operation is now '{activeNow}', not '{targetOperationId}'; late Stop isolated.").ConfigureAwait(false);
             }
 
             if (!IsConnected)
             {
-                return new StopExecutionResult(
-                    stopOperationId,
-                    targetOperationId,
+                return await SettleUnissuedStopAsync(
                     StopExecutionStatus.Failed,
-                    EvidenceGap: true,
-                    ObservedPoints: opRecord?.ObservedPoints ?? 0,
-                    Detail: "Instrument connection already closed.");
+                    opRecord,
+                    "Instrument connection already closed before CancelStop could be sent.",
+                    evidenceGap: true).ConfigureAwait(false);
             }
 
             // Send CancelStop(0x06, 0x02) targeting ScanPassive (0x02, 0x12).
             byte[] cancelArgs = [PhoenixCommandIds.ScanPassive.Command, PhoenixCommandIds.ScanPassive.SubCommand];
+            stopToken.ThrowIfCancellationRequested();
+            stopIssued = true;
             var cancelExchange = await _transport.SendMultiResponseAsync(
                 PhoenixCommandIds.CancelStop,
                 cancelArgs,
                 _options.StopTimeout,
-                cancellationToken).ConfigureAwait(false);
+                stopToken).ConfigureAwait(false);
 
             if (cancelExchange.TimedOut)
             {
                 // Controlled fault isolation: Stop timed out -> actively close TCP socket!
                 _transport.Close();
                 _canAcceptNewOrdinaryWork = false;
+                var timeoutDetail = $"Stop '{stopOperationId}' timed out; TCP closed for controlled fault isolation.";
                 await BestEffortTransitionAsync(
                     targetOperationId,
                     JournalExecutionState.Unknown,
                     evidenceGap: true,
-                    detail: $"Stop '{stopOperationId}' timed out; TCP closed for controlled fault isolation.",
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
+                    detail: timeoutDetail,
+                    cancellationToken: stopToken).ConfigureAwait(false);
+                await SettleIssuedStopAsync(JournalExecutionState.Unknown, timeoutDetail, evidenceGap: true).ConfigureAwait(false);
 
                 return new StopExecutionResult(
                     stopOperationId,
@@ -671,12 +784,14 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             if (cancelExchange.Disconnected)
             {
                 _canAcceptNewOrdinaryWork = false;
+                var disconnectDetail = $"Instrument disconnected during Stop '{stopOperationId}'.";
                 await BestEffortTransitionAsync(
                     targetOperationId,
                     JournalExecutionState.Unknown,
                     evidenceGap: true,
-                    detail: $"Instrument disconnected during Stop '{stopOperationId}'.",
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
+                    detail: disconnectDetail,
+                    cancellationToken: stopToken).ConfigureAwait(false);
+                await SettleIssuedStopAsync(JournalExecutionState.Unknown, disconnectDetail, evidenceGap: true).ConfigureAwait(false);
 
                 return new StopExecutionResult(
                     stopOperationId,
@@ -697,7 +812,8 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                     JournalExecutionState.Unknown,
                     evidenceGap: true,
                     detail: rejectDetail,
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
+                    cancellationToken: stopToken).ConfigureAwait(false);
+                await SettleIssuedStopAsync(JournalExecutionState.Failed, rejectDetail, evidenceGap: true).ConfigureAwait(false);
 
                 return new StopExecutionResult(
                     stopOperationId,
@@ -709,7 +825,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             }
 
             // Confirm physical stop completed: GetSysState MUST succeed and report Idle.
-            var idleCheck = await ConfirmInstrumentIdleAsync(_options.StopTimeout, cancellationToken).ConfigureAwait(false);
+            var idleCheck = await ConfirmInstrumentIdleAsync(_options.StopTimeout, stopToken).ConfigureAwait(false);
             if (!idleCheck.ConfirmedIdle)
             {
                 _canAcceptNewOrdinaryWork = false;
@@ -720,7 +836,8 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                     JournalExecutionState.Unknown,
                     evidenceGap: true,
                     detail: unconfirmedDetail,
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
+                    cancellationToken: stopToken).ConfigureAwait(false);
+                await SettleIssuedStopAsync(JournalExecutionState.Failed, unconfirmedDetail, evidenceGap: true).ConfigureAwait(false);
 
                 return new StopExecutionResult(
                     stopOperationId,
@@ -742,21 +859,14 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 JournalExecutionState.Interrupted,
                 evidenceGap: stopLogDegraded ? true : null,
                 detail: stopDetail,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+                cancellationToken: stopToken).ConfigureAwait(false);
 
-            if (!stopLogDegraded)
-            {
-                await BestEffortTransitionAsync(
-                    stopOperationId,
-                    JournalExecutionState.Completed,
-                    detail: stopDetail,
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
-            }
+            await SettleIssuedStopAsync(JournalExecutionState.Completed, stopDetail).ConfigureAwait(false);
 
             CommandJournalRecord? updated = null;
             try
             {
-                updated = await Journal.GetOperationAsync(targetOperationId, cancellationToken).ConfigureAwait(false);
+                updated = await Journal.GetOperationAsync(targetOperationId, stopToken).ConfigureAwait(false);
             }
             catch
             {
@@ -773,9 +883,40 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                     ? "Stopped via narrow Stop-journal-failure exception; evidence gap recorded."
                     : "Stopped cleanly.");
         }
+        catch (OperationCanceledException) when (stopToken.IsCancellationRequested)
+        {
+            _canAcceptNewOrdinaryWork = false;
+            _transport.Close();
+            var detail = $"Stop '{stopOperationId}' execution budget expired; instrument TCP closed for controlled fault isolation.";
+            if (!stopIssued)
+            {
+                return await SettleUnissuedStopAsync(
+                    StopExecutionStatus.TimedOutIsolated,
+                    opRecord,
+                    detail,
+                    evidenceGap: true).ConfigureAwait(false);
+            }
+
+            await BestEffortTransitionAsync(
+                targetOperationId,
+                JournalExecutionState.Unknown,
+                evidenceGap: true,
+                detail: detail).ConfigureAwait(false);
+            await SettleIssuedStopAsync(JournalExecutionState.Unknown, detail, evidenceGap: true).ConfigureAwait(false);
+            return new StopExecutionResult(
+                stopOperationId,
+                targetOperationId,
+                StopExecutionStatus.TimedOutIsolated,
+                EvidenceGap: true,
+                ObservedPoints: opRecord?.ObservedPoints ?? 0,
+                Detail: detail);
+        }
         finally
         {
-            _serialChannel.Release();
+            if (serialAcquired)
+            {
+                _serialChannel.Release();
+            }
         }
     }
 
@@ -814,11 +955,15 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         {
             try
             {
-                await DispatchStopAsync(
+                await DispatchStopCoreAsync(
                     stopOperationId: $"shutdown-stop-{Guid.NewGuid():N}",
                     targetOperationId: activeOp,
                     reason: "DeviceHost graceful shutdown",
-                    cancellationToken: budgetCts.Token).ConfigureAwait(false);
+                    targetHostSessionId: null,
+                    targetHostGeneration: null,
+                    technicalOriginSummary: null,
+                    cancellationToken: budgetCts.Token,
+                    executionCancellationToken: budgetCts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {

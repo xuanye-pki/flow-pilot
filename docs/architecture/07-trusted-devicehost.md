@@ -79,7 +79,7 @@ Lifecycle Prepared / Admitted / Active / Settled；Unknown 属于知识不足及
 
 ExecutionReceipt Journal 追加不可变记录，稳定回执键、来源及适用证明范围，乱序/重复/冲突核对。旧 Worker/Host 的真实回执可合法保存，但过期执行者不能提交当前协调状态或输出。迟到证据不重开原结算，必要时记录异常及隔离。
 
-StopOperation 复用 InstrumentOperation，独立 OperationId + 目标原操作。取消请求、停止受理、停止命令完成、原动作停止、资源可释放不同。DrainOnly/CooperativeStop/OutOfBandStop/HardwareInterlock 按 SDK 及设备验证；不能为强制停止而任意并发 SDK。全局 Stop() 的迟到风险必须在资源交接前排除，否则会误停下一任务。扫描自然完成时保留 Completed 事实，即使上游 Cancelled。
+StopOperation 复用 InstrumentOperation，独立 OperationId + 目标原操作。取消请求、停止受理、停止命令完成、原动作停止、资源可释放不同。DrainOnly/CooperativeStop/OutOfBandStop/HardwareInterlock 按 SDK 及设备验证；不能为强制停止而任意并发 SDK。全局 Stop() 的迟到风险必须在资源交接前排除，否则会误停下一任务。扫描自然完成时保留 Completed 事实，即使上游 Cancelled。若已记入日志的 Stop 在下发前观察到原扫描自然完成，则将这次 Stop 单独结清为 NotExecuted；不能据此改写其他可能已下发的 Stop。Stop 开始调用前日志受理后，其执行与证据结算不随控制流或 CLI 请求取消而撤销，由 Host 的本地有界预算约束；服务退出仍服从剩余退出预算。预算耗尽时隔离仪器连接，尚未下发的 Stop 结清为 NotExecuted，已进入调用窗口但结果未确认的 Stop 保留 Unknown。
 
 ReplayPolicy：NeverAutomaticallyReplay / ReplayWhenNonExecutionProven / ReplayWithVerifiedDeviceIdempotency；原命令重放资格需真实未执行且排除迟到执行，或实际设备原生幂等契约。设备重启、命令键保留期限及参数冲突均需验证。软件请求唯一、消息幂等、结算唯一不等于物理 Exactly-once：Armed 无回执状态无法区分零次与已执行，对无查询/幂等设备安全优先，保留阻塞。不得强行重放。
 

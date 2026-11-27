@@ -62,6 +62,7 @@ status: accepted
   - `yyyy/MM` 分区在首次建立 `CommitOperation` 时冻结并持久化于 `commit_operations`，跨月重试不得改变目标路径。
 - **五项硬约束**：
   1. **Staging 创建屏障**：首次写入前创建 `staging/{commitOperationId}` 与 `chunks.bin` 并完成目录元数据持久化；不把文件级 `Flush(flushToDisk: true)` 推定为新建目录项已落盘。PostgreSQL 端须保证 `synchronous_commit = on` 且 `fsync = on`。
+     Linux 上 Server 启动时先通过发布器建立 `StorageRoot` 的耐久屏障；创建或恢复目录时，从 `/` 到目标目录逐级 `fsync`，包括 `StorageRoot` 的父目录。目录已存在不代表其父目录项已落盘。路径须使用不经符号链接的受管目录；不能完成必要同步时不得启动该存储路径或确认本次交接。
   2. **Chunk 幂等与受控写入**：以 `(CommitOperationId, StreamId, ChunkIndex)` 为唯一逻辑块键，记录 `byte_offset`、`byte_length` 与 `chunk_sha256`。同键同内容幂等返回原 ACK；同键异内容隔离并报冲突。单一 `chunks.bin` 须串行追加或按受保护的确定性偏移写入，禁止并发乱序覆盖。
   3. **两级 ACK 语义**：`AckSpoolRange` 仅证明指定块已由 `ScientificData` 可靠接管（由受保护的 staging 承担保管责任），不意味着可无条件销毁唯一原始数据；在最终 `Artifact` 提交及原始数据保留责任结算前，暂存清理不得破坏该保管责任。
   4. **可恢复的文件发布抽象（`IDurableFilePublisher`）**：底层发布须满足同文件系统原子 no-replace（Linux 评估 `renameat2(RENAME_NOREPLACE)` 及目标文件系统支持 + 父目录 `fsync`；Windows NTFS 不得仅凭普通文件句柄 `FlushFileBuffers` 推定目录元数据耐久，须经目标机实测探针验证，未验证前不启用该路径的强 Durable Commit 语义，可回退数据库持久化暂存）。

@@ -347,56 +347,127 @@ public sealed class ManagedSpectrumStorageCrashWindowTests
         Assert.Equal("ORIGINAL-IMMUTABLE", content);
     }
 
-    [Fact]
-    public async Task LinuxDurableFilePublisherSyncsAncestorAndTargetDirectoriesWhenDirectoryAlreadyExists()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LinuxDurableFilePublisherSyncsStorageRootAndAncestorsOnInitialization(bool precreated)
     {
         if (!OperatingSystem.IsLinux())
         {
             return;
         }
 
-        var rootDir = Path.Combine(Path.GetTempPath(), $"fp-ancestor-fsync-{Guid.NewGuid():N}");
-        var artifactsDir = Path.Combine(rootDir, "artifacts");
-        var yearDir = Path.Combine(artifactsDir, "2026");
-        var monthDir = Path.Combine(yearDir, "11");
-        var stagingDir = Path.Combine(rootDir, "staging");
-        var opDir = Path.Combine(stagingDir, Guid.NewGuid().ToString("D"));
-        var chunksFile = Path.Combine(opDir, "chunks.bin");
+        var testDir = Path.Combine(Path.GetTempPath(), $"fp-ancestor-fsync-{Guid.NewGuid():N}");
+        var storageParent = Path.Combine(testDir, "installation", "data");
+        var storageRoot = Path.Combine(storageParent, "storage");
 
         try
         {
-            // Simulate recovery after crash right after recursive mkdir before directory fsyncs finished.
-            Directory.CreateDirectory(monthDir);
-            Directory.CreateDirectory(opDir);
-            await File.WriteAllBytesAsync(chunksFile, [1, 2, 3, 4]);
+            if (precreated)
+            {
+                Directory.CreateDirectory(storageRoot);
+            }
 
             var syncedDirs = new List<string>();
-            var publisher = new LinuxDurableFilePublisher(rootDir, path => syncedDirs.Add(Path.GetFullPath(path)));
+            var publisher = new LinuxDurableFilePublisher(syncedDirs.Add);
 
-            // 1. Multi-level pre-existing artifact directory path MUST sync every ancestor from StorageRoot down top-down.
-            await publisher.EnsureDirectoryDurableAsync(monthDir);
+            await publisher.EnsureDirectoryDurableAsync(storageRoot);
+
+            Assert.True(Directory.Exists(storageRoot));
+            Assert.Equal("/", syncedDirs[0]);
             Assert.Equal(
-                [Path.GetFullPath(rootDir), Path.GetFullPath(artifactsDir), Path.GetFullPath(yearDir), Path.GetFullPath(monthDir)],
-                syncedDirs);
+                [testDir, Path.Combine(testDir, "installation"), storageParent, storageRoot],
+                syncedDirs.TakeLast(4));
 
-            // 2. Pre-existing staging/{id}/chunks.bin recovery MUST sync StorageRoot -> staging -> staging/{id} top-down.
+            var stagingDir = Path.Combine(storageRoot, "staging");
+            var opDir = Path.Combine(stagingDir, Guid.NewGuid().ToString("D"));
+            var chunksFile = Path.Combine(opDir, "chunks.bin");
+            Directory.CreateDirectory(opDir);
+            await File.WriteAllBytesAsync(chunksFile, [1, 2, 3, 4]);
             syncedDirs.Clear();
             await publisher.EnsureFileCreatedDurableAsync(chunksFile);
 
-            var rootIdx = syncedDirs.IndexOf(Path.GetFullPath(rootDir));
-            var stagingIdx = syncedDirs.IndexOf(Path.GetFullPath(stagingDir));
-            var opIdx = syncedDirs.IndexOf(Path.GetFullPath(opDir));
-
-            Assert.True(rootIdx >= 0, $"Expected StorageRoot '{rootDir}' to be fsynced.");
-            Assert.True(stagingIdx > rootIdx, $"Expected staging '{stagingDir}' to be fsynced after StorageRoot.");
-            Assert.True(opIdx > stagingIdx, $"Expected operation directory '{opDir}' to be fsynced after staging.");
+            Assert.Equal(
+                [storageParent, storageRoot, stagingDir, opDir, opDir],
+                syncedDirs.TakeLast(5));
         }
         finally
         {
-            if (Directory.Exists(rootDir))
+            if (Directory.Exists(testDir))
             {
-                Directory.Delete(rootDir, recursive: true);
+                Directory.Delete(testDir, recursive: true);
             }
+        }
+    }
+
+    [Fact]
+    public async Task LinuxDurableFilePublisherDoesNotCreateStagingFileWhenAncestorSyncFails()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        var testDir = Path.Combine(Path.GetTempPath(), $"fp-failed-ancestor-fsync-{Guid.NewGuid():N}");
+        var storageRoot = Path.Combine(testDir, "data", "storage");
+        var chunksFile = Path.Combine(storageRoot, "staging", "chunks.bin");
+        var unavailable = true;
+        var failure = new IOException("Injected ancestor fsync failure");
+        Action<string> syncDirectory = LinuxStorageInterop.FsyncDirectory;
+        IDurableFilePublisher publisher = new LinuxDurableFilePublisher(dir =>
+        {
+            if (unavailable && dir == testDir)
+            {
+                throw failure;
+            }
+
+            syncDirectory(dir);
+        });
+
+        try
+        {
+            Assert.Same(failure, await Assert.ThrowsAsync<IOException>(
+                () => publisher.EnsureFileCreatedDurableAsync(chunksFile).AsTask()));
+            Assert.False(File.Exists(chunksFile));
+
+            unavailable = false;
+            await publisher.EnsureFileCreatedDurableAsync(chunksFile);
+            Assert.True(File.Exists(chunksFile));
+        }
+        finally
+        {
+            if (Directory.Exists(testDir))
+            {
+                Directory.Delete(testDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task LinuxDurableFilePublisherRejectsSymlinkAncestorsBeforeCreatingStorageRoot()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        var testDir = Directory.CreateTempSubdirectory("fp-symlink-ancestor-");
+        try
+        {
+            var dataDir = testDir.CreateSubdirectory("data");
+            var link = Path.Combine(testDir.FullName, "link");
+            Directory.CreateSymbolicLink(link, dataDir.FullName);
+            IDurableFilePublisher publisher = new LinuxDurableFilePublisher();
+
+            var error = await Assert.ThrowsAsync<IOException>(
+                () => publisher.EnsureDirectoryDurableAsync(Path.Combine(link, "storage")).AsTask());
+
+            Assert.Contains(link, error.Message);
+            Assert.False(Directory.Exists(Path.Combine(dataDir.FullName, "storage")));
+        }
+        finally
+        {
+            testDir.Delete(recursive: true);
         }
     }
 
