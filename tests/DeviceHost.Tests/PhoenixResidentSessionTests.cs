@@ -178,7 +178,7 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
             heldLock,
             dbPath,
             options,
-            faultOnJournalWrite: _ => failNextJournal);
+            journalDecorator: inner => new FaultingCommandJournalDecorator(inner, _ => failNextJournal));
 
         var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 200, 210, 1, (uint)PhoenixScanSpeed.Speed480);
 
@@ -251,5 +251,59 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
         {
             await dispatch.CompletionTask;
         }
+    }
+
+    private sealed class FaultingCommandJournalDecorator(
+        ICommandJournal inner,
+        Func<string, bool> shouldFailPreInvoke) : ICommandJournal
+    {
+        public string DatabasePath => inner.DatabasePath;
+        public long HostGeneration => inner.HostGeneration;
+        public long ConnectionGeneration => inner.ConnectionGeneration;
+        public string HostSessionId => inner.HostSessionId;
+        public string ConnectionSessionId => inner.ConnectionSessionId;
+        public bool HasUnreconciledState => inner.HasUnreconciledState;
+        public IReadOnlyList<string> RecoveredUnknownOperationIds => inner.RecoveredUnknownOperationIds;
+        public IReadOnlyList<string> PendingSpoolOperationIds => inner.PendingSpoolOperationIds;
+
+        public Task<(long ConnectionGeneration, string ConnectionSessionId)> IncrementConnectionGenerationAsync(CancellationToken cancellationToken = default)
+            => inner.IncrementConnectionGenerationAsync(cancellationToken);
+
+        public Task<PreInvokeJournalResult> TryJournalPreInvokeAsync(
+            string operationId, string deviceCommandId, string actionType, string actionVersion,
+            string semanticDigest, long expectedHostGeneration, CancellationToken cancellationToken = default)
+        {
+            if (shouldFailPreInvoke(deviceCommandId))
+            {
+                return Task.FromResult(new PreInvokeJournalResult(
+                    PreInvokeJournalOutcome.JournalWriteFailed, null, "Seam B injected journal write failure."));
+            }
+
+            return inner.TryJournalPreInvokeAsync(operationId, deviceCommandId, actionType, actionVersion, semanticDigest, expectedHostGeneration, cancellationToken);
+        }
+
+        public Task<PreInvokeJournalResult> TryJournalStopAsync(string stopOperationId, string targetOperationId, string reason, string? technicalOriginSummary = null, CancellationToken cancellationToken = default)
+            => inner.TryJournalStopAsync(stopOperationId, targetOperationId, reason, technicalOriginSummary, cancellationToken);
+
+        public Task TransitionOperationStateAsync(string operationId, JournalExecutionState newState, uint? observedPoints = null, bool? evidenceGap = null, string? detail = null, CancellationToken cancellationToken = default)
+            => inner.TransitionOperationStateAsync(operationId, newState, observedPoints, evidenceGap, detail, cancellationToken);
+
+        public Task<CommandJournalRecord?> GetOperationAsync(string operationId, CancellationToken cancellationToken = default)
+            => inner.GetOperationAsync(operationId, cancellationToken);
+
+        public Task<IReadOnlyList<SemanticConflictRecord>> GetSemanticConflictsAsync(string deviceCommandId, CancellationToken cancellationToken = default)
+            => inner.GetSemanticConflictsAsync(deviceCommandId, cancellationToken);
+
+        public Task RecordLocalCliInterventionAsync(LocalCliInterventionRecord intervention, CancellationToken cancellationToken = default)
+            => inner.RecordLocalCliInterventionAsync(intervention, cancellationToken);
+
+        public Task<IReadOnlyList<LocalCliInterventionRecord>> GetLocalCliInterventionsAsync(string? targetOperationId = null, CancellationToken cancellationToken = default)
+            => inner.GetLocalCliInterventionsAsync(targetOperationId, cancellationToken);
+
+        public Task MarkRequiresRecoveryConfirmationAsync(string reason, CancellationToken cancellationToken = default)
+            => inner.MarkRequiresRecoveryConfirmationAsync(reason, cancellationToken);
+
+        public Task<int> PurgeSettledHistoryAsync(DateTimeOffset olderThanUtc, CancellationToken cancellationToken = default)
+            => inner.PurgeSettledHistoryAsync(olderThanUtc, cancellationToken);
     }
 }

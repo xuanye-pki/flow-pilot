@@ -1,0 +1,548 @@
+using System.Diagnostics;
+using FlowPilot.DeviceHost.Instrument;
+using FlowPilot.DeviceHost.LocalAdmin;
+using FlowPilot.DeviceHost.Protocol;
+using FlowPilot.DeviceHost.Storage;
+using FlowPilot.HostRuntime;
+using FlowPilot.Integrations.PhoenixProtocol;
+using FlowPilot.InstrumentSimulator.Configuration;
+using FlowPilot.InstrumentSimulator.Faults;
+using FlowPilot.InstrumentSimulator.Phoenix;
+
+namespace FlowPilot.Tests.DeviceHost;
+
+public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
+{
+    private readonly string _tempDir;
+    private readonly List<IAsyncDisposable> _asyncDisposables = [];
+    private readonly List<IDisposable> _disposables = [];
+
+    public DeviceHostFaultGatesAndCliTests()
+    {
+        _tempDir = Path.Combine(Path.GetTempPath(), $"fp-s1-06-dh-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(_tempDir);
+    }
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        for (var i = _asyncDisposables.Count - 1; i >= 0; i--)
+        {
+            try { await _asyncDisposables[i].DisposeAsync(); } catch { }
+        }
+
+        for (var i = _disposables.Count - 1; i >= 0; i--)
+        {
+            try { _disposables[i].Dispose(); } catch { }
+        }
+
+        try
+        {
+            if (Directory.Exists(_tempDir))
+            {
+                Directory.Delete(_tempDir, recursive: true);
+            }
+        }
+        catch { }
+    }
+
+    private PhoenixVirtualInstrument StartSimulator(out SimulatorFaultController faults)
+    {
+        var opts = new PhoenixInstrumentOptions
+        {
+            Port = 0,
+            SerialNumber = "SIM-L35-S106",
+            Model = "GA",
+        };
+        opts.ApplyHardwareProfile(SimulatorHardwareProfile.Lambda35Peak_0_4_5_18);
+        faults = new SimulatorFaultController();
+        var sim = new PhoenixVirtualInstrument(opts, faults: faults);
+        sim.Start();
+        _asyncDisposables.Add(sim);
+        return sim;
+    }
+
+    private ISingleInstanceLock AcquireLock(string dbPath)
+    {
+        var lockObj = SingleInstanceLockFactory.Acquire(new SingleInstanceLockOptions
+        {
+            LockName = SingleInstanceLockIdentity.ComputeDeviceHostLockName(dbPath),
+            LockDirectory = Path.Combine(_tempDir, "locks"),
+        });
+        _disposables.Add(lockObj);
+        return lockObj;
+    }
+
+    [Fact]
+    public async Task FT14_StopJournalTotalFailureAppliesNarrowExceptionOnlyForKnownActiveTargetWithEvidenceGap()
+    {
+        var sim = StartSimulator(out var faults);
+        var dbPath = Path.Combine(_tempDir, "ft14-stop-narrow.db");
+        var heldLock = AcquireLock(dbPath);
+
+        var failStopJournal = true;
+        var options = new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = sim.Port,
+            CommandTimeout = TimeSpan.FromSeconds(3),
+            StopTimeout = TimeSpan.FromSeconds(3),
+            PollInterval = TimeSpan.FromMilliseconds(15),
+        };
+
+        await using var session = await PhoenixResidentSession.StartStrictAsync(
+            heldLock,
+            dbPath,
+            options,
+            journalDecorator: inner => new StopFaultingCommandJournalDecorator(inner, () => failStopJournal));
+
+        var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 300, 350, 1, (uint)PhoenixScanSpeed.Speed480);
+
+        // Start a real scan and wait until it is mid-flight.
+        var dispatch = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-active-1", "cmd-active-1", "PassiveScan", "v1", digest,
+            session.Journal.HostGeneration, 300, 350, 1, PhoenixScanSpeed.Speed480));
+        Assert.Equal(PreInvokeJournalOutcome.Journaled, dispatch.JournalOutcome);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await barrier.WaitUntilReachedAsync(cts.Token);
+
+        // 1. Unknown/non-active target with failing Stop journal MUST be refused (narrow exception does NOT apply).
+        var unknownTargetStop = await session.DispatchStopAsync("stop-bad", "op-never-existed", "bad-target");
+        Assert.Equal(StopExecutionStatus.TargetNotFound, unknownTargetStop.Status);
+        Assert.Equal("op-active-1", session.ActiveOperationId);
+
+        // 2. Known currently active target with failing Stop journal -> narrow exception applies!
+        var degradedStop = await session.DispatchStopAsync("stop-narrow-1", "op-active-1", "emergency-stop-under-journal-fault");
+        Assert.Equal(StopExecutionStatus.StopLogDegradedStopped, degradedStop.Status);
+        Assert.True(degradedStop.EvidenceGap);
+        Assert.False(session.CanAcceptNewOrdinaryWork);
+
+        barrier.Release();
+        if (dispatch.CompletionTask is not null)
+        {
+            await dispatch.CompletionTask;
+        }
+
+        // Verify instrument returned to Idle (physical CancelStop actually succeeded!).
+        var obs = await session.ObserveIdleSystemStateAsync();
+        Assert.True(obs.Succeeded);
+        Assert.Equal(PhoenixSystemState.Idle, obs.SystemState);
+    }
+
+    [Fact]
+    public async Task StopRacingNaturalCompletionPreservesRealCompletedResult()
+    {
+        var sim = StartSimulator(out _);
+        var dbPath = Path.Combine(_tempDir, "stop-race-complete.db");
+        var heldLock = AcquireLock(dbPath);
+
+        var options = new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = sim.Port,
+            CommandTimeout = TimeSpan.FromSeconds(3),
+            StopTimeout = TimeSpan.FromSeconds(3),
+            PollInterval = TimeSpan.FromMilliseconds(10),
+        };
+
+        await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options);
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 400, 405, 1, (uint)PhoenixScanSpeed.Speed2880);
+
+        var dispatch = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-fast-complete", "cmd-fast-complete", "PassiveScan", "v1", digest,
+            session.Journal.HostGeneration, 400, 405, 1, PhoenixScanSpeed.Speed2880));
+        Assert.Equal(PreInvokeJournalOutcome.Journaled, dispatch.JournalOutcome);
+        await dispatch.CompletionTask!;
+
+        // Stop arrives right after natural completion -> MUST return AlreadyCompleted and preserve Completed!
+        var stopResult = await session.DispatchStopAsync("stop-late-1", "op-fast-complete", "late-race-stop");
+        Assert.Equal(StopExecutionStatus.AlreadyCompleted, stopResult.Status);
+
+        var record = await session.Journal.GetOperationAsync("op-fast-complete");
+        Assert.NotNull(record);
+        Assert.Equal(JournalExecutionState.Completed, record!.State);
+        Assert.True(record.ObservedPoints >= 6);
+    }
+
+    [Fact]
+    public async Task LateStopVerifiedAgainstOriginalTargetAndSessionNeverMisStopsSubsequentScan()
+    {
+        var sim = StartSimulator(out var faults);
+        var dbPath = Path.Combine(_tempDir, "late-stop-isolation.db");
+        var heldLock = AcquireLock(dbPath);
+
+        var options = new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = sim.Port,
+            CommandTimeout = TimeSpan.FromSeconds(3),
+            StopTimeout = TimeSpan.FromSeconds(3),
+            PollInterval = TimeSpan.FromMilliseconds(10),
+        };
+
+        await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options);
+        var digest1 = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 400, 404, 1, (uint)PhoenixScanSpeed.Speed2880);
+        var digest2 = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 500, 520, 1, (uint)PhoenixScanSpeed.Speed480);
+
+        // Scan #1 completes naturally.
+        var scan1 = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-scan-1", "cmd-scan-1", "PassiveScan", "v1", digest1,
+            session.Journal.HostGeneration, 400, 404, 1, PhoenixScanSpeed.Speed2880));
+        await scan1.CompletionTask!;
+
+        // Start Scan #2 and pause it mid-flight.
+        var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 4);
+        var scan2 = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-scan-2", "cmd-scan-2", "PassiveScan", "v1", digest2,
+            session.Journal.HostGeneration, 500, 520, 1, PhoenixScanSpeed.Speed480));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await barrier.WaitUntilReachedAsync(cts.Token);
+
+        // 1. Late Stop for Scan #1 arrives while Scan #2 is active -> MUST NOT mis-stop Scan #2!
+        var lateStop1 = await session.DispatchStopAsync("stop-late-for-1", "op-scan-1", "late-stop");
+        Assert.Equal(StopExecutionStatus.AlreadyCompleted, lateStop1.Status);
+        Assert.Equal("op-scan-2", session.ActiveOperationId);
+
+        // 2. Late Stop targeting Scan #2 with WRONG HostSessionId -> MUST be rejected and NOT stop Scan #2!
+        var wrongSessionStop = await session.DispatchStopAsync(
+            "stop-wrong-session",
+            "op-scan-2",
+            "wrong-session",
+            targetHostSessionId: "host-999-stale-session");
+        Assert.Equal(StopExecutionStatus.TargetNotFound, wrongSessionStop.Status);
+        Assert.Equal("op-scan-2", session.ActiveOperationId);
+
+        // Release Scan #2 and verify it completes cleanly with all points!
+        barrier.Release();
+        await scan2.CompletionTask!;
+        var scan2Record = await session.Journal.GetOperationAsync("op-scan-2");
+        Assert.NotNull(scan2Record);
+        Assert.Equal(JournalExecutionState.Completed, scan2Record!.State);
+        Assert.True(scan2Record.ObservedPoints >= 21);
+    }
+
+    [Fact]
+    public async Task PreScanDiskCapacityGateRejectsStartAndInFlightExhaustionOrWriteFailureTriggersControlledStopPreservingPartialSpectrum()
+    {
+        var sim = StartSimulator(out var faults);
+        var dbPath = Path.Combine(_tempDir, "disk-capacity.db");
+        var heldLock = AcquireLock(dbPath);
+
+        long simulatedFreeBytes = 1024; // Only 1 KiB free (< 32 MiB default safety margin).
+        var spaceMonitor = new ConfigurableSpaceMonitor(() => Volatile.Read(ref simulatedFreeBytes));
+        var failSpoolAfterChunk = int.MaxValue;
+
+        var options = new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = sim.Port,
+            CommandTimeout = TimeSpan.FromSeconds(3),
+            StopTimeout = TimeSpan.FromSeconds(3),
+            PollInterval = TimeSpan.FromMilliseconds(15),
+        };
+
+        await using var session = await PhoenixResidentSession.StartStrictAsync(
+            heldLock,
+            dbPath,
+            options,
+            spoolDecorator: inner => new FaultingSpoolStoreDecorator(inner, chunkIndex => chunkIndex >= (uint)Volatile.Read(ref failSpoolAfterChunk)),
+            spaceMonitor: spaceMonitor);
+
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 300, 340, 1, (uint)PhoenixScanSpeed.Speed480);
+
+        // 1. Pre-scan insufficient disk space -> rejected BEFORE journaling or touching SDK!
+        var rejected = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-no-space", "cmd-no-space", "PassiveScan", "v1", digest,
+            session.Journal.HostGeneration, 300, 340, 1, PhoenixScanSpeed.Speed480));
+        Assert.True(rejected.InsufficientDiskSpace);
+        Assert.Null(await session.Journal.GetOperationAsync("op-no-space"));
+
+        // 2. Grant ample disk space, start scan paused at barrier so chunk 0 spools first,
+        // then inject in-flight spool write failure at chunk 1!
+        Volatile.Write(ref simulatedFreeBytes, 512L * 1024 * 1024);
+        Volatile.Write(ref failSpoolAfterChunk, 1);
+        var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
+
+        var scan = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-inflight-fail", "cmd-inflight-fail", "PassiveScan", "v1", digest,
+            session.Journal.HostGeneration, 300, 340, 1, PhoenixScanSpeed.Speed480));
+        Assert.Equal(PreInvokeJournalOutcome.Journaled, scan.JournalOutcome);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await barrier.WaitUntilReachedAsync(cts.Token);
+        // Wait until chunk 0 is durably spooled before releasing barrier for chunk 1.
+        for (var i = 0; i < 40; i++)
+        {
+            if (await session.Spool.CountUnackedSpoolChunksForOperationAsync("op-inflight-fail") >= 1) break;
+            await Task.Delay(25);
+        }
+
+        barrier.Release();
+        await scan.CompletionTask!;
+
+        var op = await session.Journal.GetOperationAsync("op-inflight-fail");
+        Assert.NotNull(op);
+        Assert.Equal(JournalExecutionState.Interrupted, op!.State);
+        Assert.True(op.ObservedPoints > 0, "Already-spooled partial points must be preserved.");
+        Assert.False(session.CanAcceptNewOrdinaryWork);
+
+        var spooled = await session.Spool.FetchSpoolChunksAsync("op-inflight-fail", "primary", 0, 64, 1024 * 1024);
+        Assert.Single(spooled.Chunks); // Chunk 0 preserved!
+    }
+
+    [Fact]
+    public async Task GracefulShutdownWithin10sBudgetStopsActiveScanPreservesPartialSpectrumAndUnackedSpool()
+    {
+        var sim = StartSimulator(out var faults);
+        var dbPath = Path.Combine(_tempDir, "graceful-shutdown.db");
+        var heldLock = AcquireLock(dbPath);
+
+        var options = new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = sim.Port,
+            CommandTimeout = TimeSpan.FromSeconds(3),
+            StopTimeout = TimeSpan.FromSeconds(3),
+            PollInterval = TimeSpan.FromMilliseconds(15),
+            GracefulShutdownBudget = TimeSpan.FromSeconds(10),
+        };
+
+        await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options);
+        var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 6);
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 300, 380, 1, (uint)PhoenixScanSpeed.Speed480);
+
+        var scan = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-shutdown", "cmd-shutdown", "PassiveScan", "v1", digest,
+            session.Journal.HostGeneration, 300, 380, 1, PhoenixScanSpeed.Speed480));
+        Assert.Equal(PreInvokeJournalOutcome.Journaled, scan.JournalOutcome);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await barrier.WaitUntilReachedAsync(cts.Token);
+
+        // Wait briefly so at least 1 chunk is spooled before shutdown.
+        var spooledCount = 0u;
+        for (var i = 0; i < 40; i++)
+        {
+            spooledCount = await session.Spool.CountUnackedSpoolChunksForOperationAsync("op-shutdown");
+            if (spooledCount > 0) break;
+            await Task.Delay(25);
+        }
+        Assert.True(spooledCount > 0);
+
+        var sw = Stopwatch.StartNew();
+        barrier.Release();
+        await session.GracefulShutdownAsync(TimeSpan.FromSeconds(10));
+        sw.Stop();
+
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), $"Graceful shutdown exceeded 10s budget: {sw.Elapsed}");
+        Assert.False(session.IsConnected);
+        Assert.False(session.CanAcceptNewOrdinaryWork);
+
+        // Verify unacked spool chunks & settled Interrupted state remain intact in SQLite!
+        var op = await session.Journal.GetOperationAsync("op-shutdown");
+        Assert.NotNull(op);
+        Assert.True(op!.State is JournalExecutionState.Interrupted or JournalExecutionState.Completed);
+        Assert.True(await session.Spool.CountUnackedSpoolChunksForOperationAsync("op-shutdown") >= spooledCount);
+
+        // New scan after shutdown MUST be rejected!
+        var afterShutdown = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-after-shutdown", "cmd-after-shutdown", "PassiveScan", "v1", digest,
+            session.Journal.HostGeneration, 300, 310, 1, PhoenixScanSpeed.Speed480));
+        Assert.Null(await session.Journal.GetOperationAsync("op-after-shutdown"));
+    }
+
+    [Fact]
+    public async Task LocalUdsAdminServerAndCliQueryAndStopVerifyErrorsAndRecordTechnicalOrigin()
+    {
+        var missingSocket = Path.Combine(_tempDir, "not-running.sock");
+
+        // 1. When Host is not running -> CLI returns exit code 2 with clear HOST_NOT_RUNNING error.
+        using (var stdout = new StringWriter())
+        using (var stderr = new StringWriter())
+        {
+            var exitCode = await LocalAdminCliRunner.RunAsync(["query", "--socket", missingSocket], stdout, stderr);
+            Assert.Equal(2, exitCode);
+            Assert.Contains("HOST_NOT_RUNNING", stdout.ToString());
+        }
+
+        // 2. Start managed DeviceHost + LocalAdminUdsServer.
+        var sim = StartSimulator(out var faults);
+        var dbPath = Path.Combine(_tempDir, "uds-cli.db");
+        var adminSock = Path.Combine(_tempDir, "devicehost-admin.sock");
+        var heldLock = AcquireLock(dbPath);
+
+        var options = new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = sim.Port,
+            CommandTimeout = TimeSpan.FromSeconds(3),
+            StopTimeout = TimeSpan.FromSeconds(3),
+            PollInterval = TimeSpan.FromMilliseconds(15),
+        };
+
+        await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options);
+        await using var adminServer = LocalAdminUdsServer.Start(heldLock, adminSock, session);
+
+        // 3. Forbidden action ('start' / 'clear-unknown') MUST be rejected!
+        var forbidden = await LocalAdminUdsClient.SendAsync(adminSock, new LocalAdminRequest("start"));
+        Assert.False(forbidden.Succeeded);
+        Assert.Equal("UNSUPPORTED_ACTION", forbidden.ErrorCode);
+
+        // 4. Start an active scan paused at barrier, then query & stop via CLI!
+        var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 300, 360, 1, (uint)PhoenixScanSpeed.Speed480);
+        var scan = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-cli-target", "cmd-cli-target", "PassiveScan", "v1", digest,
+            session.Journal.HostGeneration, 300, 360, 1, PhoenixScanSpeed.Speed480));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await barrier.WaitUntilReachedAsync(cts.Token);
+
+        // Query via UDS client.
+        var queryResp = await LocalAdminUdsClient.QueryAsync(adminSock, "op-cli-target");
+        Assert.True(queryResp.Succeeded);
+        Assert.Equal(session.Journal.HostSessionId, queryResp.Session!.HostSessionId);
+        Assert.Equal("op-cli-target", queryResp.Session.ActiveOperationId);
+        Assert.NotNull(queryResp.Operation);
+        Assert.True(queryResp.Operation!.Found);
+
+        // Unverified target -> CLI returns exit code 3 with TARGET_NOT_VERIFIED.
+        using (var stdout = new StringWriter())
+        using (var stderr = new StringWriter())
+        {
+            var exitCode = await LocalAdminCliRunner.RunAsync(
+                ["stop", "--socket", adminSock, "--target-operation-id", "op-does-not-exist", "--stop-operation-id", "stop-bad-1"],
+                stdout,
+                stderr);
+            Assert.Equal(3, exitCode);
+            Assert.Contains("TARGET_NOT_VERIFIED", stdout.ToString());
+        }
+
+        // Valid CLI stop bound to stable StopOperationId + TargetOperationId!
+        using (var stdout = new StringWriter())
+        using (var stderr = new StringWriter())
+        {
+            var exitCode = await LocalAdminCliRunner.RunAsync(
+                [
+                    "stop",
+                    "--socket", adminSock,
+                    "--target-operation-id", "op-cli-target",
+                    "--stop-operation-id", "cli-stop-stable-001",
+                    "--target-session-id", session.Journal.HostSessionId,
+                    "--reason", "Server unreachable emergency stop",
+                ],
+                stdout,
+                stderr);
+            Assert.Equal(0, exitCode);
+            Assert.Contains("cli-stop-stable-001", stdout.ToString());
+            Assert.Contains("\"recoveryGateTriggered\": true", stdout.ToString());
+        }
+
+        barrier.Release();
+        await scan.CompletionTask!;
+
+        // Verify technical origin recorded in SQLite & recovery confirmation gate flagged!
+        var interventions = await session.Journal.GetLocalCliInterventionsAsync("op-cli-target");
+        Assert.Single(interventions);
+        Assert.Equal("cli-stop-stable-001", interventions[0].StopOperationId);
+        Assert.False(string.IsNullOrWhiteSpace(interventions[0].LocalUser));
+        Assert.True(session.Journal.HasUnreconciledState);
+        Assert.False(session.CanAcceptNewOrdinaryWork);
+    }
+
+    private sealed class ConfigurableSpaceMonitor(Func<long> getFreeBytes) : ILocalStorageSpaceMonitor
+    {
+        public long GetAvailableFreeBytes(string path) => getFreeBytes();
+    }
+
+    private sealed class StopFaultingCommandJournalDecorator(
+        ICommandJournal inner,
+        Func<bool> shouldFailStop) : ICommandJournal
+    {
+        public string DatabasePath => inner.DatabasePath;
+        public long HostGeneration => inner.HostGeneration;
+        public long ConnectionGeneration => inner.ConnectionGeneration;
+        public string HostSessionId => inner.HostSessionId;
+        public string ConnectionSessionId => inner.ConnectionSessionId;
+        public bool HasUnreconciledState => inner.HasUnreconciledState;
+        public IReadOnlyList<string> RecoveredUnknownOperationIds => inner.RecoveredUnknownOperationIds;
+        public IReadOnlyList<string> PendingSpoolOperationIds => inner.PendingSpoolOperationIds;
+
+        public Task<(long ConnectionGeneration, string ConnectionSessionId)> IncrementConnectionGenerationAsync(CancellationToken cancellationToken = default)
+            => inner.IncrementConnectionGenerationAsync(cancellationToken);
+
+        public Task<PreInvokeJournalResult> TryJournalPreInvokeAsync(string operationId, string deviceCommandId, string actionType, string actionVersion, string semanticDigest, long expectedHostGeneration, CancellationToken cancellationToken = default)
+            => inner.TryJournalPreInvokeAsync(operationId, deviceCommandId, actionType, actionVersion, semanticDigest, expectedHostGeneration, cancellationToken);
+
+        public Task<PreInvokeJournalResult> TryJournalStopAsync(string stopOperationId, string targetOperationId, string reason, string? technicalOriginSummary = null, CancellationToken cancellationToken = default)
+        {
+            if (shouldFailStop())
+            {
+                return Task.FromResult(new PreInvokeJournalResult(
+                    PreInvokeJournalOutcome.JournalWriteFailed, null, "Seam B injected total Stop journal failure."));
+            }
+
+            return inner.TryJournalStopAsync(stopOperationId, targetOperationId, reason, technicalOriginSummary, cancellationToken);
+        }
+
+        public Task TransitionOperationStateAsync(string operationId, JournalExecutionState newState, uint? observedPoints = null, bool? evidenceGap = null, string? detail = null, CancellationToken cancellationToken = default)
+            => inner.TransitionOperationStateAsync(operationId, newState, observedPoints, evidenceGap, detail, cancellationToken);
+
+        public Task<CommandJournalRecord?> GetOperationAsync(string operationId, CancellationToken cancellationToken = default)
+            => inner.GetOperationAsync(operationId, cancellationToken);
+
+        public Task<IReadOnlyList<SemanticConflictRecord>> GetSemanticConflictsAsync(string deviceCommandId, CancellationToken cancellationToken = default)
+            => inner.GetSemanticConflictsAsync(deviceCommandId, cancellationToken);
+
+        public Task RecordLocalCliInterventionAsync(LocalCliInterventionRecord intervention, CancellationToken cancellationToken = default)
+            => inner.RecordLocalCliInterventionAsync(intervention, cancellationToken);
+
+        public Task<IReadOnlyList<LocalCliInterventionRecord>> GetLocalCliInterventionsAsync(string? targetOperationId = null, CancellationToken cancellationToken = default)
+            => inner.GetLocalCliInterventionsAsync(targetOperationId, cancellationToken);
+
+        public Task MarkRequiresRecoveryConfirmationAsync(string reason, CancellationToken cancellationToken = default)
+            => inner.MarkRequiresRecoveryConfirmationAsync(reason, cancellationToken);
+
+        public Task<int> PurgeSettledHistoryAsync(DateTimeOffset olderThanUtc, CancellationToken cancellationToken = default)
+            => inner.PurgeSettledHistoryAsync(olderThanUtc, cancellationToken);
+    }
+
+    private sealed class FaultingSpoolStoreDecorator(
+        ISpoolStore inner,
+        Func<uint, bool> shouldFailChunk) : ISpoolStore
+    {
+        public string DatabasePath => inner.DatabasePath;
+
+        public Task AppendSpoolChunkAsync(string operationId, string streamId, uint chunkIndex, uint startPointIndex, uint pointCount, byte[] payload, string chunkDigest, bool isFinalChunk, CancellationToken cancellationToken = default)
+        {
+            if (shouldFailChunk(chunkIndex))
+            {
+                throw new IOException($"Seam B injected in-flight spool write failure at chunk {chunkIndex}.");
+            }
+
+            return inner.AppendSpoolChunkAsync(operationId, streamId, chunkIndex, startPointIndex, pointCount, payload, chunkDigest, isFinalChunk, cancellationToken);
+        }
+
+        public Task<SpoolChunkBatch> FetchSpoolChunksAsync(string operationId, string streamId, uint fromChunkIndex, int maxChunks, int maxBytes, CancellationToken cancellationToken = default)
+            => inner.FetchSpoolChunksAsync(operationId, streamId, fromChunkIndex, maxChunks, maxBytes, cancellationToken);
+
+        public Task<uint> AckSpoolRangeAsync(string operationId, string streamId, uint fromChunkIndex, uint toChunkIndexInclusive, CancellationToken cancellationToken = default)
+            => inner.AckSpoolRangeAsync(operationId, streamId, fromChunkIndex, toChunkIndexInclusive, cancellationToken);
+
+        public Task<uint> CountTotalUnackedSpoolChunksAsync(CancellationToken cancellationToken = default)
+            => inner.CountTotalUnackedSpoolChunksAsync(cancellationToken);
+
+        public Task<uint> CountUnackedSpoolChunksForOperationAsync(string operationId, CancellationToken cancellationToken = default)
+            => inner.CountUnackedSpoolChunksForOperationAsync(operationId, cancellationToken);
+
+        public Task<long> GetTotalUnackedSpoolBytesAsync(CancellationToken cancellationToken = default)
+            => inner.GetTotalUnackedSpoolBytesAsync(cancellationToken);
+
+        public long GetDatabaseAndWalBytes() => inner.GetDatabaseAndWalBytes();
+
+        public Task<WalCheckpointResult> CheckpointTruncateAsync(CancellationToken cancellationToken = default)
+            => inner.CheckpointTruncateAsync(cancellationToken);
+    }
+}

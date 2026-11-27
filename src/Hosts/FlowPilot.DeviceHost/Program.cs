@@ -1,11 +1,19 @@
 using FlowPilot.DeviceHost.Grpc;
 using FlowPilot.DeviceHost.Instrument;
+using FlowPilot.DeviceHost.LocalAdmin;
 using FlowPilot.DeviceHost.Protocol;
 using FlowPilot.HostRuntime;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+
+// Local UDS query/stop CLI mode: strictly talks ONLY to the single running managed DeviceHost via local UDS.
+// Never acquires Host lock, never opens SQLite, never connects to instrument directly.
+if (args.Length > 0 && string.Equals(args[0], "cli", StringComparison.OrdinalIgnoreCase))
+{
+    return await LocalAdminCliRunner.RunAsync(args[1..], Console.Out, Console.Error);
+}
 
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 {
@@ -80,11 +88,16 @@ using (singleInstanceLock)
     builder.Services.AddSingleton(gateState);
     builder.Services.AddHostedService<SingleInstanceLockWatchdog>();
 
+    var shutdownBudgetMs = deviceHostSection.GetValue<int?>("GracefulShutdownBudgetMs") ?? 10_000;
+    var shutdownBudget = TimeSpan.FromMilliseconds(Math.Max(500, shutdownBudgetMs));
+    builder.Services.Configure<HostOptions>(opt => opt.ShutdownTimeout = shutdownBudget);
+
     using var host = builder.Build();
     var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("FlowPilot.DeviceHost");
 
     PhoenixResidentSession? phoenixSession = null;
     DeviceHostDualStreamClient? grpcClient = null;
+    LocalAdminUdsServer? localAdminServer = null;
 
     var instrumentPort = builder.Configuration.GetValue<int?>("FlowPilot:Instrument:Port");
     if (instrumentPort is > 0)
@@ -95,12 +108,17 @@ using (singleInstanceLock)
             Port = instrumentPort.Value,
             ExpectedSerialNumber = builder.Configuration["FlowPilot:Instrument:ExpectedSerialNumber"],
             ExpectedModel = builder.Configuration["FlowPilot:Instrument:ExpectedModel"],
+            GracefulShutdownBudget = shutdownBudget,
         };
 
         phoenixSession = await PhoenixResidentSession.StartStrictAsync(
             singleInstanceLock,
             journalPath,
             phoenixOptions);
+
+        var adminSocketPath = deviceHostSection["LocalAdminUdsPath"]
+            ?? LocalAdminCliRunner.ResolveDefaultSocketPath(journalPath);
+        localAdminServer = LocalAdminUdsServer.Start(singleInstanceLock, adminSocketPath, phoenixSession);
 
         if (clientTransportOptions is not null)
         {
@@ -115,6 +133,7 @@ using (singleInstanceLock)
                     connectResult.SpectrumRejectCode,
                     connectResult.SpectrumRejectReason);
                 await grpcClient.DisposeAsync();
+                await localAdminServer.DisposeAsync();
                 await phoenixSession.DisposeAsync();
                 return 1;
             }
@@ -132,6 +151,16 @@ using (singleInstanceLock)
     }
     finally
     {
+        if (localAdminServer is not null)
+        {
+            await localAdminServer.DisposeAsync();
+        }
+
+        if (phoenixSession is not null)
+        {
+            await phoenixSession.GracefulShutdownAsync(shutdownBudget);
+        }
+
         if (grpcClient is not null)
         {
             await grpcClient.DisposeAsync();

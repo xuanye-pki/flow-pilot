@@ -186,6 +186,16 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                 effectiveGateState = InstrumentGateStates.BlockedUnknownOperation;
                 effectiveGateReason = "Unresolved Unknown operation blocks new acceptance.";
             }
+            else if (hostGeneration.HasValue &&
+                     current.HostGeneration > 0 &&
+                     hostGeneration.Value != current.HostGeneration &&
+                     string.Equals(effectiveGateState, InstrumentGateStates.Open, StringComparison.Ordinal))
+            {
+                // FT-15: A HostGeneration jump MUST NOT automatically reopen ordinary execution rights.
+                effectiveGateState = InstrumentGateStates.BlockedOperatorConfirmation;
+                effectiveGateReason = $"HostGeneration changed ({current.HostGeneration} -> {hostGeneration.Value}); operator confirmation required.";
+                effectiveRequiresConfirmation = true;
+            }
 
             await conn.ExecuteAsync(
                 new CommandDefinition(

@@ -33,7 +33,7 @@ using Xunit.Abstractions;
 namespace FlowPilot.Tests.Host;
 
 [Collection("Postgres")]
-public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyncDisposable
+public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyncLifetime
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -48,12 +48,19 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         return dir;
     }
 
-    public async ValueTask DisposeAsync()
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
     {
         for (var i = _asyncDisposables.Count - 1; i >= 0; i--)
         {
             try
             {
+                if (_asyncDisposables[i] is WebApplication webApp)
+                {
+                    await webApp.StopAsync();
+                }
+
                 await _asyncDisposables[i].DisposeAsync();
             }
             catch
@@ -528,7 +535,9 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
                     return settled is { State: AcquisitionState.Completed or AcquisitionState.Failed or AcquisitionState.Interrupted or AcquisitionState.Unknown };
                 }, TimeSpan.FromSeconds(15), () => $"trial={trial}, state={settled?.State}, received={settled?.ReceivedPointCount}/{settled?.ExpectedPointCount}, failure={settled?.FailureReason}");
 
-                Assert.Equal(AcquisitionState.Completed, settled!.State);
+                Assert.True(
+                    settled!.State == AcquisitionState.Completed,
+                    $"trial={trial}: Expected Completed, got {settled.State} (received={settled.ReceivedPointCount}/{settled.ExpectedPointCount}, failure={settled.FailureReason})");
                 Assert.NotNull(settled.ArtifactId);
 
                 // Verify NO duplicate scan was executed: exactly 1 operation record in PostgreSQL for this acquisition.

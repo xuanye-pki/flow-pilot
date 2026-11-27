@@ -519,6 +519,33 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
 
         if (evidence.State == PortOperationExecutionState.Armed)
         {
+            // FT-13: Reconcile against DeviceHost by original OperationId BEFORE dispatching!
+            // If Server crashed in Armed or Host ACK was lost, we MUST NOT replay the SDK command.
+            var existingOnHost = await _instrumentPort.QueryOperationAsync(operationId, cancellationToken).ConfigureAwait(false);
+            if (!existingOnHost.Reachable)
+            {
+                // DeviceHost unreachable: keep Armed and wait for reconnect + reconciliation.
+                return;
+            }
+
+            if (existingOnHost.Found)
+            {
+                await _instrumentPort.AdvanceOperationStateAsync(
+                    new AdvanceInstrumentOperationCommand(
+                        operationId,
+                        PortOperationExecutionState.Running,
+                        evidence.Version,
+                        evidence.AuthorityEpoch,
+                        existingOnHost.HostGeneration,
+                        existingOnHost.ConnectionGeneration,
+                        "Reconciled existing operation on DeviceHost without replaying SDK command (FT-13)."),
+                    cancellationToken).ConfigureAwait(false);
+
+                await _scientificDataPort.EnsureCommitOperationAsync(operationId, operationId, cancellationToken).ConfigureAwait(false);
+                await TransitionAcquisitionStateAsync(acq, AcquisitionState.Running, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
             var dispatch = await _instrumentPort.DispatchScanAsync(
                 new DispatchInstrumentScanCommand(
                     operationId,
@@ -585,7 +612,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         var operationId = acq.OperationId!.Value;
 
         var query = await _instrumentPort.QueryOperationAsync(operationId, cancellationToken).ConfigureAwait(false);
-        if (!query.Reachable)
+        if (!query.Reachable || !query.Found)
         {
             return;
         }
@@ -663,12 +690,17 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
 
             if (ackRangeStart is not null)
             {
-                await _instrumentPort.AckSpoolRangeAsync(
+                var ackOutcome = await _instrumentPort.AckSpoolRangeAsync(
                     operationId,
                     PrimaryStreamId,
                     ackRangeStart.Value,
                     ackRangeEnd,
                     cancellationToken).ConfigureAwait(false);
+
+                if (!ackOutcome.Accepted)
+                {
+                    break;
+                }
 
                 nextFromChunk = ackRangeEnd + 1;
             }
