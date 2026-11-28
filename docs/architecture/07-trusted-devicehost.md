@@ -47,7 +47,7 @@ Readiness 按动作：L1 实际执行安全，L2 设备就绪，L3 科学适用�
 
 五层权威：UserAuthorization、InstrumentOwnership（联机控制范围）、ResourceDelegation、ExecutionOccupancy、InstrumentLease；Lease 是技术接管，不是物理互斥或释放。Held/ReleaseRequested/RecoveryRequired 均在必要范围阻塞冲突占用；新业务占用使用新 OccupancyId。释放必须满足安全、无待消费许可及未结算冲突责任；RetainOnPause/ReleaseOnPause 均合法，默认未确认。资源仲裁默认建议 FIFO，优先级/aging 可受控，不危险抢占；安全停止/恢复不与普通动作排同一 FIFO。多资源优先复合互斥范围，否则原子全量预留或确定性顺序，不能靠虚假释放解除死锁。
 
-**三层 fencing：** Software Claim/Fence（可变运行状态）、Instrument AuthorityEpoch（物理占用/受理权限）、Physical Access Fencing（SDK/通道真实访问）。前两层不能证明旧进程无法发送真实命令。所有 Workflow/Task/Manual/旧软件必须通过统一可验证执行边界，否则禁止并行冲突访问。DeviceHost 统一拥有 SDK 对象、连接、线程模型及冲突命令 lane，许可绑定 OperationId、资源、Occupancy、Connection/Host generation、epoch、动作和参数。首发采用独立 DeviceHost；具体适配器进程粒度按 SDK 的线程与隔离能力确定。Worker 接管不同于 Host 接管；后者需排除旧访问、核对当前物理安全及原责任，任何一个不满足不得开启新普通动作。RuntimeSafetyGate Normal/RecoveryRequired/Isolated 独立于设备 Idle；隔离仍允许必要事实/安全操作。
+**三层 fencing：** Software Claim/Fence（可变运行状态）、Instrument AuthorityEpoch（物理占用/受理权限）、Physical Access Fencing（SDK/通道真实访问）。前两层不能证明旧进程无法发送真实命令。所有 Workflow/Task/Manual/旧软件必须通过统一可验证执行边界，否则禁止并行冲突访问。DeviceHost 统一拥有 SDK 对象、连接、线程模型及冲突命令 lane。许可绑定原操作、资源、占用及冻结动作；首发新扫描许可的会话和业务版本核验见 [ADR-0002](../adr/0002-server-devicehost-ipc-journal-and-handoff.md)。首发采用独立 DeviceHost；具体适配器进程粒度按 SDK 的线程与隔离能力确定。Worker 接管不同于 Host 接管；后者需排除旧访问、核对当前物理安全及原责任，任何一个不满足不得开启新普通动作。RuntimeSafetyGate Normal/RecoveryRequired/Isolated 独立于设备 Idle；隔离仍允许必要事实/安全操作。
 
 附件能力、配置、实际安装/运行分离；LoadingContext + LoadingRevision + AnalysisRowKey + SampleId + PhysicalPosition 固定实际依据；计划位置、人工装载确认、目标位置及设备回读分离。行拖拽不移动物理附件，安装或移动后按实际契约重核验。不虚构回读。Instrument 不更新物理 Sample 或行主体。
 
@@ -93,7 +93,7 @@ OperationSettlement: Completed/Failed/Interrupted/NotExecuted（不是用户取�
 
 首发仅接入一个管理员预登记的受管 Host；`DeviceHostId`、进程会话和真实仪器身份分别核验。TCP 使用 mTLS 并将证书身份映射到 Host 登记，UDS 使用受控服务账号及 socket ACL；维护换证后关闭旧连接并重新鉴别。控制与原谱流使用独立 Channel、连接池和底层连接，显式绑定同一 Host、HostSession 与接入代次；重复有效控制连接不得自动替换旧连接。各流收发及内存队列有界。
 
-Server–Host 失联而仪器连接及耐久存储正常时，Host 继续读回并保存当前有限波长扫描，禁止下一次扫描和自动换样；启动前核验点数及存储余量，在途空间不足/写入失败时尝试受控停止并保全可靠部分谱，不允许无界离线采集。仅原谱连接失效也关闭新扫描；本次积压全部获 Durable ACK、原责任与安全对账完成，并经操作员确认后才可免重启开放新受理，本机排他资格失效则仍须重启。
+Server–Host 失联而仪器连接及耐久存储正常时，Host 继续读回并保存当前有限波长扫描，禁止下一次扫描和自动换样。扫描前按预计新增写入预留容量，运行中按时间间隔检查；空间不足或写入失败时尝试受控停止并保全可靠部分谱。仅原谱连接失效也关闭新扫描；积压获得 Durable ACK、原责任和安全对账完成并经操作员确认后可免重启恢复。仪器 TCP 断开、仅采点超时及历史 `Unknown` 后恢复独立扫描的规则见 [ADR-0005](../adr/0005-s1-module-boundaries-persistence-and-sp-storage.md)。
 
 最小本机查询/停止 CLI 不增加产品登录、角色鉴权或专用运维账号/组白名单，沿用本机 IPC 端点访问边界，请求已经运行的 Host；沿用同一 SDK 连接及停止仲裁，绑定当前原操作，不自行控制仪器或打开 Host SQLite，不授予新采集、解除 Unknown 或业务结算能力。本机 Stop 不依赖 Server 在线授权普通采集，Host 关联原目标与来源并进入测量恢复门禁；可取得的 OS 来源信息作为技术证据，不冒充产品用户审计或签名，Server 恢复后按原责任核对。
 
@@ -120,6 +120,6 @@ Host 正常服务退出先关闭新受理，对当前原操作有界受控停止
 2. **L2 Instrument:** InstrumentRuntime AuthorityEpoch + Occupancy + InstrumentOperation Admission，防止冲突业务物理受理。
 3. **L3 Physical:** DeviceHost/SDK 真实访问排他及旧 Host 隔离，防止旧命令继续影响设备。
 
-L1/L2 的数值正确 **不证明 L3 已成立**。R0～R4 是按设备/动作的能力分类而不是线性等级；Unknown 保留恢复责任及冲突门禁。在缺少经批准的例外处置规则时，不得 ForceRelease/ForcedSettlement。
+L1/L2 的数值正确 **不证明 L3 已成立**。R0～R4 是按设备/动作的能力分类而不是线性等级。历史 `Unknown` 的独立扫描恢复按 ADR-0005 核对安全、交接并一次确认。此规则只恢复新独立扫描受理，原操作结果、科学数据和工作流结算按证据保留。通用 `ForceRelease` 和 `ForcedSettlement` 不在首发范围内。
 
 回执与数据是两条独立通道。收到停止回调可确认目标动作结果，不能据此重建漏收光谱。操作员重启后确认继续也不能授权重放结果未知的扫描。

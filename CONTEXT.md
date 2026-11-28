@@ -65,5 +65,5 @@ _Avoid_: FileUpload（普通文件上传）、SaveJob（通用保存任务）
 _Avoid_: TempFile（临时文件）、StagingFile（暂存文件）、Preview（非权威预览）
 
 **PreSecurityTechnicalConfirmation（安全集成前技术确认）**:
-在既有产品安全系统（EXT-01）尚未接入的早期切片中，操作员用于解除通信或重启恢复门禁并持久化记录的技术确认事实；仅作运行门禁证据，不冒充产品电子签名或正式 Audit Trail。
+在既有产品安全系统（EXT-01）尚未接入的早期切片中，操作员在对账后对恢复测量受理作出的持久化技术确认。它记录对应恢复事项的处置，不判定原扫描的历史结果。
 _Avoid_: ElectronicSignature（电子签名）、AuditApproval（正式合规审批）

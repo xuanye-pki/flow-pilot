@@ -132,7 +132,7 @@ pnpm --dir web/flow-pilot-web dev
 
 Open <http://127.0.0.1:5173>. Vite proxies `/api`, `/health` and `/hubs` (including WebSockets) to Server on port 5100. Both HTTP development servers bind to loopback. Check Server, SignalR, DeviceHost and hardware identity, then wait for `CanAcceptNewWork: Open (Ready)`.
 
-Recovery may require `PreSecurityTechnicalConfirmation`: reconcile the prior operation and verify physical safety before entering operator name and reason. This is a technical confirmation, not an electronic signature. `Unknown` cannot be cleared by confirmation or an instrument Idle report; no automatic continuation or rescan is permitted.
+Recovery may require `PreSecurityTechnicalConfirmation`: reconcile the prior operation and verify physical safety before entering operator name and reason. This is a technical confirmation, not an electronic signature. In the current implementation, an unresolved `Unknown` keeps new scans blocked. The [revised S1 design](docs/adr/0005-s1-module-boundaries-persistence-and-sp-storage.md#2026-11-28-决策修订仪器重连及独立扫描恢复) specifies when to reopen independent scans after recovery while preserving the historical `Unknown`. That change is pending implementation and verification. Automatic continuation and rescanning remain prohibited.
 
 ### Transport and platform boundaries
 
