@@ -112,6 +112,11 @@ using (singleInstanceLock)
                 builder.Configuration.GetValue<int?>("FlowPilot:Instrument:IdleObservationIntervalMs") ?? 5000),
             GracefulShutdownBudget = shutdownBudget,
         };
+        deviceHostSection.GetSection("Capacity").Bind(phoenixOptions.Capacity);
+        if (deviceHostSection.GetValue<int?>("Capacity:InFlightSpaceCheckIntervalMs") is { } inFlightCheckIntervalMs)
+        {
+            phoenixOptions.Capacity.InFlightSpaceCheckInterval = TimeSpan.FromMilliseconds(inFlightCheckIntervalMs);
+        }
 
         phoenixSession = await PhoenixResidentSession.StartStrictAsync(
             singleInstanceLock,

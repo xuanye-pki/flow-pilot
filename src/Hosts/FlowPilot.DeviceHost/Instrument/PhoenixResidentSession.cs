@@ -38,6 +38,7 @@ public sealed class PhoenixConnectionOptions
     public TimeSpan IdleObservationInterval { get; set; } = TimeSpan.FromSeconds(5);
     public TimeSpan GracefulShutdownBudget { get; set; } = TimeSpan.FromSeconds(10);
     public LocalStorageCapacityOptions Capacity { get; set; } = new();
+    public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
 }
 
 public sealed record IdleStateObservation(
@@ -103,6 +104,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     private readonly List<StartupStage> _completedStages = [];
     private readonly object _activeOpSync = new();
     private readonly ILocalStorageSpaceMonitor _spaceMonitor;
+    private readonly TimeProvider _timeProvider;
 
     private string? _activeOperationId;
     private Task? _activeScanTask;
@@ -120,7 +122,8 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         ISpoolStore spool,
         ILocalStorageSpaceMonitor spaceMonitor,
         PhoenixConnectionOptions options,
-        RuntimeGateState? runtimeGateState)
+        RuntimeGateState? runtimeGateState,
+        TimeProvider timeProvider)
     {
         _heldLock = heldLock;
         Store = store;
@@ -129,6 +132,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         _spaceMonitor = spaceMonitor;
         _options = options;
         _runtimeGateState = runtimeGateState;
+        _timeProvider = timeProvider;
     }
 
     public DeviceHostStore Store { get; }
@@ -171,6 +175,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         Func<ISpoolStore, ISpoolStore>? spoolDecorator = null,
         ILocalStorageSpaceMonitor? spaceMonitor = null,
         RuntimeGateState? runtimeGateState = null,
+        TimeProvider? timeProvider = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(heldLock);
@@ -178,6 +183,11 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         if (options.IdleObservationInterval <= TimeSpan.Zero)
         {
             throw new ArgumentOutOfRangeException(nameof(options), "Idle observation interval must be positive.");
+        }
+
+        if (options.Capacity.InFlightSpaceCheckInterval < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "In-flight space check interval cannot be negative.");
         }
 
         // Stage 1: Verify single-instance lock is held and valid.
@@ -204,8 +214,10 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             ? spoolDecorator(store)
             : new NoOpSpoolStoreDecorator(store);
         var monitor = spaceMonitor ?? DriveInfoLocalStorageSpaceMonitor.Instance;
+        var resolvedTimeProvider = timeProvider ?? options.TimeProvider ?? TimeProvider.System;
 
-        var session = new PhoenixResidentSession(heldLock, store, journal, spool, monitor, options, runtimeGateState);
+        var session = new PhoenixResidentSession(
+            heldLock, store, journal, spool, monitor, options, runtimeGateState, resolvedTimeProvider);
         session._completedStages.Add(StartupStage.LockVerified);
         session._completedStages.Add(StartupStage.DirectoryPermissionsVerified);
         session._completedStages.Add(StartupStage.SqliteOpenedAndRecovered);
@@ -1162,6 +1174,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         uint nextPointIndex = 0;
         uint nextChunkIndex = 0;
         var emptyReads = 0;
+        DateTimeOffset? lastSpaceCheckUtc = null;
 
         try
         {
@@ -1263,14 +1276,12 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                         if (decodedFinal.Points.Count > 0)
                         {
                             var rawBytes = PhoenixPayloadCodec.EncodeWavelengthPoints(decodedFinal.Points);
-                            var inFlightCheck = LocalStorageCapacityEvaluator.EvaluateInFlight(
-                                Spool.DatabasePath, _spaceMonitor, _options.Capacity, rawBytes.Length);
-                            if (!inFlightCheck.Sufficient)
+                            if (!TryEvaluateInFlightSpaceIfDue(ref lastSpaceCheckUtc, rawBytes.Length, out var inFlightCheck))
                             {
                                 await ExecuteLocalControlledStopLockedAsync(
                                     command.OperationId,
                                     nextPointIndex,
-                                    inFlightCheck.DiagnosticMessage ?? "Local storage exhausted during final chunk.",
+                                    inFlightCheck?.DiagnosticMessage ?? "Local storage exhausted during final chunk.",
                                     sendCancelStop: false).ConfigureAwait(false);
                                 return;
                             }
@@ -1378,15 +1389,13 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                     emptyReads = 0;
                     var rawBytes = PhoenixPayloadCodec.EncodeWavelengthPoints(decoded.Points);
 
-                    // Continuous in-flight local disk space check (ADR-0005).
-                    var inFlightCheck = LocalStorageCapacityEvaluator.EvaluateInFlight(
-                        Spool.DatabasePath, _spaceMonitor, _options.Capacity, rawBytes.Length);
-                    if (!inFlightCheck.Sufficient)
+                    // Interval-based in-flight local disk space check (ADR-0002 / ADR-0005).
+                    if (!TryEvaluateInFlightSpaceIfDue(ref lastSpaceCheckUtc, rawBytes.Length, out var inFlightCheck))
                     {
                         await ExecuteLocalControlledStopAsync(
                             command.OperationId,
                             nextPointIndex,
-                            inFlightCheck.DiagnosticMessage ?? "Local storage exhausted during active scan.").ConfigureAwait(false);
+                            inFlightCheck?.DiagnosticMessage ?? "Local storage exhausted during active scan.").ConfigureAwait(false);
                         return;
                     }
 
@@ -1455,6 +1464,27 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         {
             ReleaseActiveOperation(command.OperationId);
         }
+    }
+
+    private bool TryEvaluateInFlightSpaceIfDue(
+        ref DateTimeOffset? lastSpaceCheckUtc,
+        int incomingChunkBytes,
+        out StorageCapacityCheckResult? checkResult)
+    {
+        var now = _timeProvider.GetUtcNow();
+        var interval = _options.Capacity.InFlightSpaceCheckInterval;
+        if (lastSpaceCheckUtc is not null &&
+            now >= lastSpaceCheckUtc.Value &&
+            (now - lastSpaceCheckUtc.Value) < interval)
+        {
+            checkResult = null;
+            return true;
+        }
+
+        lastSpaceCheckUtc = now;
+        checkResult = LocalStorageCapacityEvaluator.EvaluateInFlight(
+            Spool.DatabasePath, _spaceMonitor, _options.Capacity, incomingChunkBytes);
+        return checkResult.Sufficient;
     }
 
     private async Task ExecuteLocalControlledStopAsync(
