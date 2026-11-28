@@ -1,3 +1,4 @@
+using FlowPilot.DeviceHost.Protocol;
 using FlowPilot.DeviceHost.Protocol.V1;
 using FlowPilot.DeviceHost.Storage;
 using FlowPilot.Integrations.PhoenixProtocol;
@@ -178,32 +179,11 @@ public static class HostExecutionEligibility
             BlockingReasons: reasons);
     }
 
-    public static string FormatLinkStateCode(InstrumentLinkState state) => state switch
-    {
-        InstrumentLinkState.Connected => "CONNECTED",
-        InstrumentLinkState.ReconnectingFast => "RECONNECTING_FAST",
-        InstrumentLinkState.OfflineRetrying => "OFFLINE_RETRYING",
-        InstrumentLinkState.PollingTimeoutHold => "POLLING_TIMEOUT_HOLD",
-        InstrumentLinkState.HardwareIdentityMismatch => "HARDWARE_IDENTITY_MISMATCH",
-        _ => "UNSPECIFIED",
-    };
+    public static string FormatLinkStateCode(InstrumentLinkState state) =>
+        ProtocolStatusCodeFormatter.ToWireCode(state);
 
-    public static string FormatBlockingReasonCode(HostBlockingReasonCode code) => code switch
-    {
-        HostBlockingReasonCode.InstrumentReconnecting => "INSTRUMENT_RECONNECTING",
-        HostBlockingReasonCode.InstrumentOffline => "INSTRUMENT_OFFLINE",
-        HostBlockingReasonCode.InstrumentPollingTimeoutHold => "INSTRUMENT_POLLING_TIMEOUT_HOLD",
-        HostBlockingReasonCode.InstrumentNotIdle => "INSTRUMENT_NOT_IDLE",
-        HostBlockingReasonCode.HardwareIdentityMismatch => "HARDWARE_IDENTITY_MISMATCH",
-        HostBlockingReasonCode.ActiveOperationInProgress => "ACTIVE_OPERATION_IN_PROGRESS",
-        HostBlockingReasonCode.PendingSpoolBacklog => "PENDING_SPOOL_BACKLOG",
-        HostBlockingReasonCode.UnconfirmedUnknownOperation => "UNCONFIRMED_UNKNOWN_OPERATION",
-        HostBlockingReasonCode.RecoveryConfirmationRequired => "RECOVERY_CONFIRMATION_REQUIRED",
-        HostBlockingReasonCode.InsufficientStorageSpace => "INSUFFICIENT_STORAGE_SPACE",
-        HostBlockingReasonCode.ConfirmationSyncPending => "CONFIRMATION_SYNC_PENDING",
-        HostBlockingReasonCode.ShuttingDown => "SHUTTING_DOWN",
-        _ => "UNSPECIFIED",
-    };
+    public static string FormatBlockingReasonCode(HostBlockingReasonCode code) =>
+        ProtocolStatusCodeFormatter.ToWireCode(code);
 
     private static InstrumentLinkState ResolveEffectiveLinkState(HostEligibilityInputs inputs)
     {

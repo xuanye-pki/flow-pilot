@@ -14,6 +14,8 @@ public interface IDeviceHostRegistry
 public interface IDeviceHostGateObserver
 {
     void OnCommunicationDisconnected(string reason);
+    void OnCommunicationDisconnected(string reason, bool runtimeAlreadySynced)
+        => OnCommunicationDisconnected(reason);
     void OnCommunicationReconnected(string deviceHostId, bool hasUnreconciledState);
     void OnHostStatusChanged(DeviceHostSessionSnapshot snapshot) { }
 }
@@ -52,32 +54,33 @@ public sealed record HostBlockingReason(
 
 public static class HostStatusCodeFormatter
 {
-    public static string ToWireCode(InstrumentLinkState state) => state switch
-    {
-        InstrumentLinkState.Connected => "CONNECTED",
-        InstrumentLinkState.ReconnectingFast => "RECONNECTING_FAST",
-        InstrumentLinkState.OfflineRetrying => "OFFLINE_RETRYING",
-        InstrumentLinkState.PollingTimeoutHold => "POLLING_TIMEOUT_HOLD",
-        InstrumentLinkState.HardwareIdentityMismatch => "HARDWARE_IDENTITY_MISMATCH",
-        _ => "UNSPECIFIED",
-    };
+    public static string ToWireCode(InstrumentLinkState state) => ToScreamingSnakeCase(state);
 
-    public static string ToWireCode(HostBlockingReasonCode code) => code switch
+    public static string ToWireCode(HostBlockingReasonCode code) => ToScreamingSnakeCase(code);
+
+    private static string ToScreamingSnakeCase<TEnum>(TEnum value)
+        where TEnum : struct, Enum
     {
-        HostBlockingReasonCode.InstrumentReconnecting => "INSTRUMENT_RECONNECTING",
-        HostBlockingReasonCode.InstrumentOffline => "INSTRUMENT_OFFLINE",
-        HostBlockingReasonCode.InstrumentPollingTimeoutHold => "INSTRUMENT_POLLING_TIMEOUT_HOLD",
-        HostBlockingReasonCode.InstrumentNotIdle => "INSTRUMENT_NOT_IDLE",
-        HostBlockingReasonCode.HardwareIdentityMismatch => "HARDWARE_IDENTITY_MISMATCH",
-        HostBlockingReasonCode.ActiveOperationInProgress => "ACTIVE_OPERATION_IN_PROGRESS",
-        HostBlockingReasonCode.PendingSpoolBacklog => "PENDING_SPOOL_BACKLOG",
-        HostBlockingReasonCode.UnconfirmedUnknownOperation => "UNCONFIRMED_UNKNOWN_OPERATION",
-        HostBlockingReasonCode.RecoveryConfirmationRequired => "RECOVERY_CONFIRMATION_REQUIRED",
-        HostBlockingReasonCode.InsufficientStorageSpace => "INSUFFICIENT_STORAGE_SPACE",
-        HostBlockingReasonCode.ConfirmationSyncPending => "CONFIRMATION_SYNC_PENDING",
-        HostBlockingReasonCode.ShuttingDown => "SHUTTING_DOWN",
-        _ => "UNSPECIFIED",
-    };
+        var name = Enum.GetName(value);
+        if (string.IsNullOrEmpty(name))
+        {
+            return "UNSPECIFIED";
+        }
+
+        var sb = new System.Text.StringBuilder(name.Length + 6);
+        for (var i = 0; i < name.Length; i++)
+        {
+            var ch = name[i];
+            if (i > 0 && char.IsUpper(ch) && !char.IsUpper(name[i - 1]))
+            {
+                sb.Append('_');
+            }
+
+            sb.Append(char.ToUpperInvariant(ch));
+        }
+
+        return sb.ToString();
+    }
 }
 
 public sealed record DeviceHardwareIdentity(
@@ -199,7 +202,8 @@ public sealed record DeviceOperationQueryResult(
     uint ObservedPoints,
     uint UnackedChunkCount,
     bool EvidenceGap,
-    string? Detail);
+    string? Detail,
+    bool RequiresRecoveryConfirmation = false);
 
 public sealed record DeviceSpoolChunk(
     string OperationId,

@@ -58,7 +58,8 @@ public interface ICommandJournal
         uint? observedPoints = null,
         bool? evidenceGap = null,
         string? detail = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        bool? requiresRecoveryConfirmation = null);
 
     Task<CommandJournalRecord?> GetOperationAsync(
         string operationId,
@@ -196,8 +197,9 @@ public sealed class NoOpCommandJournalDecorator(ICommandJournal inner) : IComman
         uint? observedPoints = null,
         bool? evidenceGap = null,
         string? detail = null,
-        CancellationToken cancellationToken = default)
-        => _inner.TransitionOperationStateAsync(operationId, newState, observedPoints, evidenceGap, detail, cancellationToken);
+        CancellationToken cancellationToken = default,
+        bool? requiresRecoveryConfirmation = null)
+        => _inner.TransitionOperationStateAsync(operationId, newState, observedPoints, evidenceGap, detail, cancellationToken, requiresRecoveryConfirmation);
 
     public Task<CommandJournalRecord?> GetOperationAsync(string operationId, CancellationToken cancellationToken = default)
         => _inner.GetOperationAsync(operationId, cancellationToken);

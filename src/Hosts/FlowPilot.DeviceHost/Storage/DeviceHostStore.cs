@@ -38,7 +38,8 @@ public sealed record CommandJournalRecord(
     bool EvidenceGap,
     string? Detail,
     DateTimeOffset CreatedUtc,
-    DateTimeOffset UpdatedUtc);
+    DateTimeOffset UpdatedUtc,
+    bool RequiresRecoveryConfirmation = false);
 
 public sealed record PreInvokeJournalResult(
     PreInvokeJournalOutcome Outcome,
@@ -305,11 +306,11 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
                 INSERT INTO command_journal (
                     device_command_id, operation_id, action_type, action_version, semantic_digest,
                     host_generation, connection_generation, state, observed_points, evidence_gap,
-                    detail, created_utc, updated_utc
+                    detail, created_utc, updated_utc, requires_recovery_confirmation
                 ) VALUES (
                     $cmdId, $opId, $actionType, $actionVersion, $digest,
                     $hostGen, $connGen, $state, 0, 0,
-                    NULL, $now, $now
+                    NULL, $now, $now, 0
                 );
                 """;
             insertCmd.Parameters.AddWithValue("$cmdId", deviceCommandId);
@@ -399,7 +400,8 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
         uint? observedPoints = null,
         bool? evidenceGap = null,
         string? detail = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool? requiresRecoveryConfirmation = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(operationId);
 
@@ -423,6 +425,8 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
                 }
             }
 
+            var markRecovery = (requiresRecoveryConfirmation ?? false) || newState == JournalExecutionState.Unknown;
+
             await using var cmd = _connection.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = """
@@ -431,6 +435,10 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
                     observed_points = COALESCE($points, observed_points),
                     evidence_gap = COALESCE($gap, evidence_gap),
                     detail = COALESCE($detail, detail),
+                    requires_recovery_confirmation = CASE
+                        WHEN $markRecovery = 1 THEN 1
+                        ELSE requires_recovery_confirmation
+                    END,
                     updated_utc = $now
                 WHERE operation_id = $opId;
                 """;
@@ -438,6 +446,7 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
             cmd.Parameters.AddWithValue("$points", observedPoints.HasValue ? (object)(long)observedPoints.Value : DBNull.Value);
             cmd.Parameters.AddWithValue("$gap", evidenceGap.HasValue ? (object)(evidenceGap.Value ? 1 : 0) : DBNull.Value);
             cmd.Parameters.AddWithValue("$detail", detail is not null ? (object)detail : DBNull.Value);
+            cmd.Parameters.AddWithValue("$markRecovery", markRecovery ? 1 : 0);
             cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
             cmd.Parameters.AddWithValue("$opId", operationId);
             await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
@@ -473,7 +482,7 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
             cmd.CommandText = """
                 SELECT device_command_id, operation_id, action_type, action_version, semantic_digest,
                        host_generation, connection_generation, state, observed_points, evidence_gap,
-                       detail, created_utc, updated_utc
+                       detail, created_utc, updated_utc, requires_recovery_confirmation
                 FROM command_journal
                 WHERE operation_id = $opId
                 ORDER BY created_utc DESC
@@ -507,7 +516,7 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
             cmd.CommandText = """
                 SELECT device_command_id, operation_id, action_type, action_version, semantic_digest,
                        host_generation, connection_generation, state, observed_points, evidence_gap,
-                       detail, created_utc, updated_utc
+                       detail, created_utc, updated_utc, requires_recovery_confirmation
                 FROM command_journal
                 WHERE device_command_id = $cmdId
                 LIMIT 1;
@@ -993,44 +1002,7 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
         try
         {
             using var tx = _connection.BeginTransaction();
-
-            var unconfirmedUnknown = await QueryUnconfirmedUnknownOperationIdsInternalAsync(tx, cancellationToken).ConfigureAwait(false);
-            var pendingSpoolOps = await QueryPendingSpoolOperationIdsInternalAsync(tx, cancellationToken).ConfigureAwait(false);
-            var pendingSpoolCount = await ExecuteScalarInt64Async(
-                _connection,
-                "SELECT COUNT(*) FROM spool_chunks;",
-                cancellationToken,
-                tx).ConfigureAwait(false);
-
-            var unsettledInFlightCount = await ExecuteScalarInt64Async(
-                _connection,
-                "SELECT COUNT(*) FROM command_journal WHERE state IN ('PreInvokeJournaled', 'InFlight');",
-                cancellationToken,
-                tx).ConfigureAwait(false);
-
-            if (pendingSpoolCount == 0 && unsettledInFlightCount == 0 && unconfirmedUnknown.Count == 0)
-            {
-                await using var cmd = _connection.CreateCommand();
-                cmd.Transaction = tx;
-                cmd.CommandText = """
-                    UPDATE recovery_flags
-                    SET requires_confirmation = 0,
-                        updated_utc = $now
-                    WHERE id = 1;
-                    """;
-                cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
-                await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-                _hasRecoveryConfirmationFlag = false;
-            }
-
-            tx.Commit();
-
-            PendingSpoolOperationIds = pendingSpoolOps;
-            _unknownOperationIds.Clear();
-            _unknownOperationIds.AddRange(unconfirmedUnknown);
-            RecoveredUnknownOperationIds = unconfirmedUnknown;
-
-            HasUnreconciledState = pendingSpoolCount > 0 || unsettledInFlightCount > 0 || unconfirmedUnknown.Count > 0 || _hasRecoveryConfirmationFlag;
+            await ReconcileRecoveryFlagsAndCommitAsync(tx, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -1073,47 +1045,55 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
                 await insertCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            var unconfirmedUnknown = await QueryUnconfirmedUnknownOperationIdsInternalAsync(tx, cancellationToken).ConfigureAwait(false);
-            var pendingSpoolOps = await QueryPendingSpoolOperationIdsInternalAsync(tx, cancellationToken).ConfigureAwait(false);
-            var pendingSpoolCount = await ExecuteScalarInt64Async(
-                _connection,
-                "SELECT COUNT(*) FROM spool_chunks;",
-                cancellationToken,
-                tx).ConfigureAwait(false);
-            var unsettledInFlightCount = await ExecuteScalarInt64Async(
-                _connection,
-                "SELECT COUNT(*) FROM command_journal WHERE state IN ('PreInvokeJournaled', 'InFlight');",
-                cancellationToken,
-                tx).ConfigureAwait(false);
-
-            if (pendingSpoolCount == 0 && unsettledInFlightCount == 0 && unconfirmedUnknown.Count == 0)
-            {
-                await using var clearCmd = _connection.CreateCommand();
-                clearCmd.Transaction = tx;
-                clearCmd.CommandText = """
-                    UPDATE recovery_flags
-                    SET requires_confirmation = 0,
-                        updated_utc = $now
-                    WHERE id = 1;
-                    """;
-                clearCmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
-                await clearCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-                _hasRecoveryConfirmationFlag = false;
-            }
-
-            tx.Commit();
-
-            PendingSpoolOperationIds = pendingSpoolOps;
-            _unknownOperationIds.Clear();
-            _unknownOperationIds.AddRange(unconfirmedUnknown);
-            RecoveredUnknownOperationIds = unconfirmedUnknown;
-
-            HasUnreconciledState = pendingSpoolCount > 0 || unsettledInFlightCount > 0 || unconfirmedUnknown.Count > 0 || _hasRecoveryConfirmationFlag;
+            await ReconcileRecoveryFlagsAndCommitAsync(tx, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             _gate.Release();
         }
+    }
+
+    private async Task ReconcileRecoveryFlagsAndCommitAsync(
+        SqliteTransaction tx,
+        CancellationToken cancellationToken)
+    {
+        var unconfirmedUnknown = await QueryUnconfirmedUnknownOperationIdsInternalAsync(tx, cancellationToken).ConfigureAwait(false);
+        var pendingSpoolOps = await QueryPendingSpoolOperationIdsInternalAsync(tx, cancellationToken).ConfigureAwait(false);
+        var pendingSpoolCount = await ExecuteScalarInt64Async(
+            _connection,
+            "SELECT COUNT(*) FROM spool_chunks;",
+            cancellationToken,
+            tx).ConfigureAwait(false);
+
+        var unsettledInFlightCount = await ExecuteScalarInt64Async(
+            _connection,
+            "SELECT COUNT(*) FROM command_journal WHERE state IN ('PreInvokeJournaled', 'InFlight');",
+            cancellationToken,
+            tx).ConfigureAwait(false);
+
+        if (pendingSpoolCount == 0 && unsettledInFlightCount == 0 && unconfirmedUnknown.Count == 0)
+        {
+            await using var cmd = _connection.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                UPDATE recovery_flags
+                SET requires_confirmation = 0,
+                    updated_utc = $now
+                WHERE id = 1;
+                """;
+            cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+            await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            _hasRecoveryConfirmationFlag = false;
+        }
+
+        tx.Commit();
+
+        PendingSpoolOperationIds = pendingSpoolOps;
+        _unknownOperationIds.Clear();
+        _unknownOperationIds.AddRange(unconfirmedUnknown);
+        RecoveredUnknownOperationIds = unconfirmedUnknown;
+
+        HasUnreconciledState = pendingSpoolCount > 0 || unsettledInFlightCount > 0 || unconfirmedUnknown.Count > 0 || _hasRecoveryConfirmationFlag;
     }
 
     public async Task<IReadOnlyList<ConfirmedRecoveryOperationRecord>> GetConfirmedRecoveryOperationsAsync(
@@ -1229,7 +1209,8 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
                 evidence_gap INTEGER NOT NULL,
                 detail TEXT NULL,
                 created_utc TEXT NOT NULL,
-                updated_utc TEXT NOT NULL
+                updated_utc TEXT NOT NULL,
+                requires_recovery_confirmation INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE INDEX IF NOT EXISTS ix_command_journal_operation_id
@@ -1283,6 +1264,31 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
             );
             """, cancellationToken, tx).ConfigureAwait(false);
 
+        var hasRequiresRecoveryColumn = false;
+        await using (var pragmaCmd = _connection.CreateCommand())
+        {
+            pragmaCmd.Transaction = tx;
+            pragmaCmd.CommandText = "PRAGMA table_info(command_journal);";
+            await using var reader = await pragmaCmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (string.Equals(reader.GetString(1), "requires_recovery_confirmation", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasRequiresRecoveryColumn = true;
+                    break;
+                }
+            }
+        }
+
+        if (!hasRequiresRecoveryColumn)
+        {
+            await ExecuteNonQueryAsync(
+                _connection,
+                "ALTER TABLE command_journal ADD COLUMN requires_recovery_confirmation INTEGER NOT NULL DEFAULT 0;",
+                cancellationToken,
+                tx).ConfigureAwait(false);
+        }
+
         var nowStr = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
 
         long currentHostGen = 0;
@@ -1329,6 +1335,7 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
             markUnknown.CommandText = """
                 UPDATE command_journal
                 SET state = 'Unknown',
+                    requires_recovery_confirmation = 1,
                     detail = COALESCE(detail, 'Recovered unsettled operation after DeviceHost restart'),
                     updated_utc = $now
                 WHERE state IN ('PreInvokeJournaled', 'InFlight');
@@ -1415,7 +1422,7 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
         cmd.CommandText = """
             SELECT device_command_id, operation_id, action_type, action_version, semantic_digest,
                    host_generation, connection_generation, state, observed_points, evidence_gap,
-                   detail, created_utc, updated_utc
+                   detail, created_utc, updated_utc, requires_recovery_confirmation
             FROM command_journal
             WHERE device_command_id = $cmdId;
             """;
@@ -1459,7 +1466,8 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
             EvidenceGap: reader.GetInt32(9) != 0,
             Detail: reader.IsDBNull(10) ? null : reader.GetString(10),
             CreatedUtc: DateTimeOffset.Parse(reader.GetString(11), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
-            UpdatedUtc: DateTimeOffset.Parse(reader.GetString(12), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind));
+            UpdatedUtc: DateTimeOffset.Parse(reader.GetString(12), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+            RequiresRecoveryConfirmation: reader.GetInt32(13) != 0);
 
     private static async Task ExecuteNonQueryAsync(
         SqliteConnection connection,

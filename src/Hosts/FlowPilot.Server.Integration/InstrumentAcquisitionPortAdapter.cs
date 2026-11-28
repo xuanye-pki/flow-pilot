@@ -185,7 +185,8 @@ internal sealed class InstrumentAcquisitionPortAdapter(
                 ObservedPoints: result.ObservedPoints,
                 UnackedChunkCount: result.UnackedChunkCount,
                 EvidenceGap: result.EvidenceGap,
-                Detail: result.Detail);
+                Detail: result.Detail,
+                RequiresRecoveryConfirmation: result.RequiresRecoveryConfirmation);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

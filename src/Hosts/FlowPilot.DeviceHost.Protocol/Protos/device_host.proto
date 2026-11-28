@@ -256,6 +256,7 @@ message OperationQueryResponse {
   uint32 unacked_chunk_count = 9;
   bool evidence_gap = 10;
   optional string detail = 11;
+  bool requires_recovery_confirmation = 12;
 }
 
 message GetSessionStateRequest {

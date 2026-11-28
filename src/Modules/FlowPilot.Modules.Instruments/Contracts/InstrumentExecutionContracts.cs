@@ -1,4 +1,5 @@
 using System.Data.Common;
+using FlowPilot.Modules.Instruments.Domain;
 
 namespace FlowPilot.Modules.Instruments.Contracts;
 
@@ -56,6 +57,11 @@ public sealed record InstrumentRuntimeSnapshot(
         !RequiresOperatorConfirmation &&
         !HasUnknownOperation &&
         ActiveOperationId is null;
+
+    public bool CanSubmitConfirmation(
+        DeviceHostSessionSnapshot hostSession,
+        bool processRequiresOperatorConfirmation = false) =>
+        InstrumentGatePolicy.CanSubmitConfirmation(this, hostSession, processRequiresOperatorConfirmation);
 }
 
 public sealed record InstrumentOperationRecord(

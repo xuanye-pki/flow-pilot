@@ -164,4 +164,39 @@ internal static class InstrumentGatePolicy
 
         return (TechnicalConfirmationStatus.Confirmed, null);
     }
+
+    public static bool CanSubmitConfirmation(
+        InstrumentRuntimeSnapshot runtime,
+        DeviceHostSessionSnapshot hostSession,
+        bool processRequiresOperatorConfirmation = false)
+    {
+        ArgumentNullException.ThrowIfNull(runtime);
+        ArgumentNullException.ThrowIfNull(hostSession);
+
+        var requiresConfirmation = runtime.RequiresOperatorConfirmation || processRequiresOperatorConfirmation;
+        var hasUnknownOp = runtime.HasUnknownOperation;
+        var dualStreamConnected = hostSession.ControlStreamConnected && hostSession.SpectrumStreamConnected;
+        var hostConnectedAndIdle =
+            hostSession.InstrumentLinkState == InstrumentLinkState.Connected &&
+            string.Equals(hostSession.InstrumentState, "Idle", StringComparison.OrdinalIgnoreCase);
+        var needsConfirmation =
+            !string.Equals(runtime.GateState, InstrumentGateStates.Open, StringComparison.Ordinal) ||
+            requiresConfirmation ||
+            hasUnknownOp;
+
+        return dualStreamConnected &&
+               hostConnectedAndIdle &&
+               !hostSession.RequiresReconciliation &&
+               hostSession.PendingSpoolChunks == 0 &&
+               string.IsNullOrWhiteSpace(hostSession.ActiveOperationId) &&
+               !string.Equals(runtime.GateState, InstrumentGateStates.BlockedCommunication, StringComparison.Ordinal) &&
+               !string.Equals(runtime.GateState, InstrumentGateStates.BlockedReconciling, StringComparison.Ordinal) &&
+               runtime.ActiveOperationId is null &&
+               needsConfirmation &&
+               (requiresConfirmation ||
+                hasUnknownOp ||
+                hostSession.RequiresOperatorConfirmation ||
+                string.Equals(runtime.GateState, InstrumentGateStates.BlockedOperatorConfirmation, StringComparison.Ordinal) ||
+                string.Equals(runtime.GateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal));
+    }
 }

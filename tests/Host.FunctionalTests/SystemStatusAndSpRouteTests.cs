@@ -666,6 +666,46 @@ public sealed class SystemStatusAndSpRouteTests : IAsyncLifetime
         Assert.Equal(confirmationId, gateway.LastConfirmationId);
     }
 
+    [Fact]
+    public void InstrumentRuntimeSnapshotCanSubmitConfirmationEnforcesDomainAndHostPreconditions()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var blockedUnknownRuntime = new InstrumentRuntimeSnapshot(
+            "inst-phoenix-1", "host-1", 4, 2, 3, null,
+            InstrumentGateStates.BlockedUnknownOperation, "Unknown", true, true, 10, now);
+
+        var connectedIdleHost = new DeviceHostSessionSnapshot(
+            "host-1", "hs-1", 2, "cs-1", 3, 1, 4,
+            ControlStreamConnected: true,
+            SpectrumStreamConnected: true,
+            "c1", "s1",
+            CanAcceptNewOrdinaryWork: false,
+            RequiresReconciliation: false,
+            RequiresOperatorConfirmation: true,
+            HardwareIdentity: null,
+            LastGateReason: null,
+            InstrumentLinkState: InstrumentLinkState.Connected,
+            InstrumentState: "Idle",
+            PendingSpoolChunks: 0,
+            ActiveOperationId: null);
+
+        Assert.True(blockedUnknownRuntime.CanSubmitConfirmation(connectedIdleHost));
+        Assert.False(blockedUnknownRuntime.CanSubmitConfirmation(connectedIdleHost with { InstrumentState = "Busy" }));
+        Assert.False(blockedUnknownRuntime.CanSubmitConfirmation(connectedIdleHost with { PendingSpoolChunks = 1 }));
+        Assert.False(blockedUnknownRuntime.CanSubmitConfirmation(connectedIdleHost with { RequiresReconciliation = true }));
+        Assert.False((blockedUnknownRuntime with { GateState = InstrumentGateStates.BlockedCommunication }).CanSubmitConfirmation(connectedIdleHost));
+        Assert.False((blockedUnknownRuntime with { GateState = InstrumentGateStates.BlockedReconciling }).CanSubmitConfirmation(connectedIdleHost));
+
+        var openRuntime = blockedUnknownRuntime with
+        {
+            GateState = InstrumentGateStates.Open,
+            RequiresOperatorConfirmation = false,
+            HasUnknownOperation = false,
+        };
+        Assert.False(openRuntime.CanSubmitConfirmation(connectedIdleHost with { RequiresOperatorConfirmation = false }));
+        Assert.True(openRuntime.CanSubmitConfirmation(connectedIdleHost with { RequiresOperatorConfirmation = false }, processRequiresOperatorConfirmation: true));
+    }
+
     private sealed class StubInstrumentRuntimeService : IInstrumentRuntimeService
     {
         public InstrumentRuntimeSnapshot? Runtime { get; set; }

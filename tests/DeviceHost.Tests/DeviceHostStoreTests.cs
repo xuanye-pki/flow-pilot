@@ -272,4 +272,39 @@ public sealed class DeviceHostStoreTests : IDisposable
         Assert.Equal("op-unk-1", record.OperationId);
         Assert.Equal("conf-abc", record.ConfirmationId);
     }
+
+    [Fact]
+    public async Task CommandJournalTracksRequiresRecoveryConfirmationPerOperation()
+    {
+        var dbPath = Path.Combine(_tempDir, "journal-recovery-flag.db");
+        await using var store = await DeviceHostStore.OpenAndRecoverAsync(dbPath);
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 200, 210, 1, 7);
+
+        await store.TryJournalPreInvokeAsync("op-normal", "cmd-normal", "PassiveScan", "v1", digest);
+        await store.TransitionOperationStateAsync("op-normal", JournalExecutionState.Completed, observedPoints: 11);
+
+        await store.TryJournalPreInvokeAsync("op-local-stop", "cmd-local-stop", "PassiveScan", "v1", digest);
+        await store.TransitionOperationStateAsync(
+            "op-local-stop",
+            JournalExecutionState.Interrupted,
+            observedPoints: 4,
+            detail: "Stopped cleanly.",
+            requiresRecoveryConfirmation: true);
+
+        await store.TryJournalPreInvokeAsync("op-unknown", "cmd-unknown", "PassiveScan", "v1", digest);
+        await store.TransitionOperationStateAsync("op-unknown", JournalExecutionState.Unknown, evidenceGap: true);
+
+        var normal = await store.GetOperationAsync("op-normal");
+        var localStop = await store.GetOperationAsync("op-local-stop");
+        var unknown = await store.GetOperationAsync("op-unknown");
+
+        Assert.NotNull(normal);
+        Assert.False(normal!.RequiresRecoveryConfirmation);
+
+        Assert.NotNull(localStop);
+        Assert.True(localStop!.RequiresRecoveryConfirmation);
+
+        Assert.NotNull(unknown);
+        Assert.True(unknown!.RequiresRecoveryConfirmation);
+    }
 }

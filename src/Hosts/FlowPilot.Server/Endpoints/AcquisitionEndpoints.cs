@@ -223,29 +223,9 @@ public static class AcquisitionEndpoints
             var requiresConfirmation = (runtime?.RequiresOperatorConfirmation ?? false) || procGate.RequiresOperatorConfirmation;
             var hasUnknownOp = runtime?.HasUnknownOperation ?? false;
             var dualStreamConnected = hostSession.ControlStreamConnected && hostSession.SpectrumStreamConnected;
-            var hostConnectedAndIdle =
-                hostSession.InstrumentLinkState == InstrumentLinkState.Connected &&
-                string.Equals(hostSession.InstrumentState, "Idle", StringComparison.OrdinalIgnoreCase);
-            var needsConfirmation = runtime is not null &&
-                (!string.Equals(runtime.GateState, InstrumentGateStates.Open, StringComparison.Ordinal) ||
-                 requiresConfirmation ||
-                 hasUnknownOp);
-            var canSubmitConfirmation =
-                runtime is not null &&
-                dualStreamConnected &&
-                hostConnectedAndIdle &&
-                !hostSession.RequiresReconciliation &&
-                hostSession.PendingSpoolChunks == 0 &&
-                string.IsNullOrWhiteSpace(hostSession.ActiveOperationId) &&
-                !string.Equals(runtime.GateState, InstrumentGateStates.BlockedCommunication, StringComparison.Ordinal) &&
-                !string.Equals(runtime.GateState, InstrumentGateStates.BlockedReconciling, StringComparison.Ordinal) &&
-                runtime.ActiveOperationId is null &&
-                needsConfirmation &&
-                (requiresConfirmation ||
-                 hasUnknownOp ||
-                 hostSession.RequiresOperatorConfirmation ||
-                 string.Equals(runtime.GateState, InstrumentGateStates.BlockedOperatorConfirmation, StringComparison.Ordinal) ||
-                 string.Equals(runtime.GateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal));
+            var canSubmitConfirmation = runtime?.CanSubmitConfirmation(
+                hostSession,
+                procGate.RequiresOperatorConfirmation) ?? false;
 
             var latestConfirmDto = latestConfirm is not null
                 ? new LatestConfirmationHttpDto(

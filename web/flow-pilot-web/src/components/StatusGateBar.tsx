@@ -1,9 +1,33 @@
 import { useState, type FormEvent } from 'react';
 import type {
   ConfirmRecoveryPayload,
+  PendingConfirmationOperation,
   SignalRConnectionState,
   SystemStatusResponse,
 } from '../types/api';
+
+function renderPendingConfirmationOperationsList(
+  operations: PendingConfirmationOperation[],
+  emphasizeState = false,
+) {
+  return (
+    <ul className="pending-ops-list">
+      {operations.map((op) => (
+        <li key={op.operationId}>
+          <code>{op.operationId}</code> · {emphasizeState ? <strong>{op.state}</strong> : op.state}
+          {op.coverageState
+            ? ` · ${op.coverageState}${
+                op.receivedPointCount != null && op.expectedPointCount != null
+                  ? ` (${op.receivedPointCount}/${op.expectedPointCount} pts)`
+                  : ''
+              }`
+            : ''}
+          {op.statusDetail ? ` — ${op.statusDetail}` : ''}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export interface StatusGateBarProps {
   serverReachable: boolean;
@@ -244,21 +268,7 @@ export function StatusGateBar({
             {serverPermit.pendingConfirmationOperations.length > 0 && (
               <div className="pending-ops-box">
                 <strong>待核对原操作 ({serverPermit.pendingConfirmationOperations.length})</strong>
-                <ul className="pending-ops-list">
-                  {serverPermit.pendingConfirmationOperations.map((op) => (
-                    <li key={op.operationId}>
-                      <code>{op.operationId}</code> · {op.state}
-                      {op.coverageState
-                        ? ` · ${op.coverageState}${
-                            op.receivedPointCount != null && op.expectedPointCount != null
-                              ? ` (${op.receivedPointCount}/${op.expectedPointCount} pts)`
-                              : ''
-                          }`
-                        : ''}
-                      {op.statusDetail ? ` — ${op.statusDetail}` : ''}
-                    </li>
-                  ))}
-                </ul>
+                {renderPendingConfirmationOperationsList(serverPermit.pendingConfirmationOperations)}
               </div>
             )}
 
@@ -382,21 +392,7 @@ export function StatusGateBar({
           {serverPermit.pendingConfirmationOperations.length > 0 && (
             <div className="confirm-ops-preview">
               <strong>本次确认将关联以下待核对原操作 ({serverPermit.pendingConfirmationOperations.length})：</strong>
-              <ul className="pending-ops-list">
-                {serverPermit.pendingConfirmationOperations.map((op) => (
-                  <li key={op.operationId}>
-                    <code>{op.operationId}</code> · <strong>{op.state}</strong>
-                    {op.coverageState
-                      ? ` · ${op.coverageState}${
-                          op.receivedPointCount != null && op.expectedPointCount != null
-                            ? ` (${op.receivedPointCount}/${op.expectedPointCount} pts)`
-                            : ''
-                        }`
-                      : ''}
-                    {op.statusDetail ? ` — ${op.statusDetail}` : ''}
-                  </li>
-                ))}
-              </ul>
+              {renderPendingConfirmationOperationsList(serverPermit.pendingConfirmationOperations, true)}
             </div>
           )}
 

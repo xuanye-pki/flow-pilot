@@ -34,6 +34,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
     private long _accessGeneration;
     private string? _boundAccessSessionId;
     private long _syncedAuthorityEpoch = 1;
+    private long _epochUpdateSequence;
     private Contracts.DeviceHardwareIdentity? _hardwareIdentity;
     private bool _hasConnectedBefore;
     private bool _requiresReconciliation;
@@ -164,15 +165,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                 updatedSnap = GetSessionSnapshot();
             }
 
-            var instrumentStateStr = updatedSnap?.InstrumentState ?? report.InstrumentState switch
-            {
-                InstrumentStateCode.Idle => "Idle",
-                InstrumentStateCode.Busy => "Busy",
-                InstrumentStateCode.Init => "Init",
-                InstrumentStateCode.Error => "Error",
-                InstrumentStateCode.Disconnected => "Disconnected",
-                _ => "Unknown",
-            };
+            var instrumentStateStr = updatedSnap?.InstrumentState ?? FormatInstrumentState(report.InstrumentState);
 
             return new Contracts.DeviceHostLiveSessionState(
                 Reachable: true,
@@ -227,11 +220,13 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
             _lastGateReason = null;
             if (authorityEpoch.HasValue)
             {
-                _syncedAuthorityEpoch = authorityEpoch.Value;
+                _syncedAuthorityEpoch = Math.Max(_syncedAuthorityEpoch, authorityEpoch.Value);
+                _epochUpdateSequence++;
             }
             else if (_runtimeService is null)
             {
                 _syncedAuthorityEpoch++;
+                _epochUpdateSequence++;
             }
 
             epoch = _syncedAuthorityEpoch;
@@ -430,6 +425,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         long assignedAccessGen = 0;
         var assignedAccessSessionId = string.Empty;
         long currentEpoch = 0;
+        long epochSeqAfterRead = 0;
         bool canAcceptNow = false;
         RejectCode? dupRejectCode = null;
         string? dupRejectReason = null;
@@ -451,6 +447,10 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         if (dupRejectCode is null)
         {
             currentEpoch = await ReadAuthoritativeEpochAsync(cancellationToken).ConfigureAwait(false);
+            lock (_stateLock)
+            {
+                epochSeqAfterRead = _epochUpdateSequence;
+            }
             if (_runtimeService is not null)
             {
                 var candidateIds = hello.LocalUnknownOperationIds
@@ -487,7 +487,15 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                 assignedAccessGen = _accessGeneration;
                 assignedAccessSessionId = Guid.NewGuid().ToString("D");
                 _boundAccessSessionId = assignedAccessSessionId;
-                _syncedAuthorityEpoch = currentEpoch;
+                if (_epochUpdateSequence == epochSeqAfterRead && _syncedAuthorityEpoch < currentEpoch)
+                {
+                    _syncedAuthorityEpoch = currentEpoch;
+                    _epochUpdateSequence++;
+                }
+                else
+                {
+                    currentEpoch = _syncedAuthorityEpoch;
+                }
                 _activeControl = handle;
                 _boundDeviceHostId = hello.DeviceHostId;
                 _boundHostSessionId = hello.HostSessionId;
@@ -628,7 +636,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                             }
                         }
 
-                        var revokedEpoch = await RevokePermitInRuntimeAsync(
+                        var (revokedEpoch, _) = await RevokePermitInRuntimeAsync(
                             Contracts.InstrumentGateStates.BlockedReconciling,
                             triggerReason!,
                             streamCts.Token).ConfigureAwait(false);
@@ -702,11 +710,11 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
             if (wasActive)
             {
                 FailAllPending(_pendingControlRequests, "ControlStream disconnected.");
-                await RevokePermitInRuntimeAsync(
+                var (_, runtimeSynced) = await RevokePermitInRuntimeAsync(
                     Contracts.InstrumentGateStates.BlockedCommunication,
                     "ControlStream disconnected.",
                     CancellationToken.None).ConfigureAwait(false);
-                _gateObserver?.OnCommunicationDisconnected("ControlStream disconnected.");
+                _gateObserver?.OnCommunicationDisconnected("ControlStream disconnected.", runtimeSynced);
             }
         }
     }
@@ -899,7 +907,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
             if (wasActive)
             {
                 FailAllPending(_pendingSpectrumRequests, "RawSpectrumStream disconnected.");
-                var revokedEpoch = await RevokePermitInRuntimeAsync(
+                var (revokedEpoch, runtimeSynced) = await RevokePermitInRuntimeAsync(
                     Contracts.InstrumentGateStates.BlockedCommunication,
                     "RawSpectrumStream disconnected.",
                     CancellationToken.None).ConfigureAwait(false);
@@ -915,7 +923,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                     },
                 });
 
-                _gateObserver?.OnCommunicationDisconnected("RawSpectrumStream disconnected.");
+                _gateObserver?.OnCommunicationDisconnected("RawSpectrumStream disconnected.", runtimeSynced);
             }
         }
     }
@@ -928,8 +936,6 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
 
         ControlStreamHandle control;
         string hostSessionId;
-        long connGen;
-        long accessGen;
 
         lock (_stateLock)
         {
@@ -948,8 +954,6 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
 
             control = _activeControl;
             hostSessionId = _boundHostSessionId ?? string.Empty;
-            connGen = _boundConnectionGeneration;
-            accessGen = _accessGeneration;
         }
 
         var correlationId = Guid.NewGuid().ToString("N");
@@ -965,8 +969,8 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                 SemanticDigest = request.SemanticDigest,
                 ExpectedHostSessionId = hostSessionId,
                 ExpectedConnectionSessionId = request.ExpectedConnectionSessionId ?? string.Empty,
-                ExpectedConnectionGeneration = connGen,
-                ExpectedAccessGeneration = accessGen,
+                ExpectedConnectionGeneration = 0,
+                ExpectedAccessGeneration = 0,
                 ExpectedAccessSessionId = request.ExpectedAccessSessionId ?? string.Empty,
                 AuthorityEpoch = request.AuthorityEpoch ?? 0,
                 PassiveScan = new PassiveScanParameters
@@ -1076,7 +1080,8 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
             resp.ObservedPoints,
             resp.UnackedChunkCount,
             resp.EvidenceGap,
-            resp.HasDetail ? resp.Detail : null);
+            resp.HasDetail ? resp.Detail : null,
+            resp.RequiresRecoveryConfirmation);
     }
 
     public async Task<Contracts.DeviceSpoolBatchResult> FetchSpoolChunksAsync(
@@ -1231,15 +1236,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         }
 
         _instrumentLinkState = (Contracts.InstrumentLinkState)snap.InstrumentLinkState;
-        _instrumentState = snap.InstrumentState switch
-        {
-            InstrumentStateCode.Idle => "Idle",
-            InstrumentStateCode.Busy => "Busy",
-            InstrumentStateCode.Init => "Init",
-            InstrumentStateCode.Error => "Error",
-            InstrumentStateCode.Disconnected => "Disconnected",
-            _ => "Unknown",
-        };
+        _instrumentState = FormatInstrumentState(snap.InstrumentState);
         _instrumentErrorCode = snap.HasInstrumentErrorCode ? snap.InstrumentErrorCode : null;
         _hostCanExecuteNewScan = snap.CanExecuteNewScan;
         _hostBlockingReasons = snap.BlockingReasons
@@ -1253,6 +1250,16 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
             ? snap.ActiveOperationId
             : null;
     }
+
+    private static string FormatInstrumentState(InstrumentStateCode state) => state switch
+    {
+        InstrumentStateCode.Idle => "Idle",
+        InstrumentStateCode.Busy => "Busy",
+        InstrumentStateCode.Init => "Init",
+        InstrumentStateCode.Error => "Error",
+        InstrumentStateCode.Disconnected => "Disconnected",
+        _ => "Unknown",
+    };
 
     private string? AuthenticateHost(
         string deviceHostId,
@@ -1413,14 +1420,28 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         await _epochSyncLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            long seqBefore;
+            lock (_stateLock)
+            {
+                seqBefore = _epochUpdateSequence;
+            }
+
             var runtime = await _runtimeService.GetRuntimeAsync(_instrumentId, cancellationToken).ConfigureAwait(false);
             var epoch = runtime?.AuthorityEpoch ?? 1;
             lock (_stateLock)
             {
-                _syncedAuthorityEpoch = epoch;
-            }
+                if (_epochUpdateSequence == seqBefore)
+                {
+                    _syncedAuthorityEpoch = Math.Max(_syncedAuthorityEpoch, epoch);
+                    _epochUpdateSequence++;
+                }
+                else
+                {
+                    _syncedAuthorityEpoch = Math.Max(_syncedAuthorityEpoch, epoch);
+                }
 
-            return epoch;
+                return _syncedAuthorityEpoch;
+            }
         }
         finally
         {
@@ -1428,7 +1449,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         }
     }
 
-    private async Task<long> RevokePermitInRuntimeAsync(
+    private async Task<(long AuthorityEpoch, bool RuntimeSynced)> RevokePermitInRuntimeAsync(
         string gateState,
         string reason,
         CancellationToken cancellationToken)
@@ -1437,7 +1458,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         {
             lock (_stateLock)
             {
-                return _syncedAuthorityEpoch;
+                return (_syncedAuthorityEpoch, false);
             }
         }
 
@@ -1453,16 +1474,16 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
 
             lock (_stateLock)
             {
-                _syncedAuthorityEpoch = updated.AuthorityEpoch;
+                _syncedAuthorityEpoch = Math.Max(_syncedAuthorityEpoch, updated.AuthorityEpoch);
+                _epochUpdateSequence++;
+                return (_syncedAuthorityEpoch, true);
             }
-
-            return updated.AuthorityEpoch;
         }
         catch
         {
             lock (_stateLock)
             {
-                return _syncedAuthorityEpoch;
+                return (_syncedAuthorityEpoch, false);
             }
         }
         finally

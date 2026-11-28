@@ -829,6 +829,8 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             ObservedPoints = record?.ObservedPoints ?? 0,
             UnackedChunkCount = unacked,
             EvidenceGap = record?.EvidenceGap ?? false,
+            RequiresRecoveryConfirmation = record is not null &&
+                (record.State == JournalExecutionState.Unknown || record.RequiresRecoveryConfirmation),
         };
         if (record is not null)
         {

@@ -300,7 +300,8 @@ public sealed record QueryInstrumentOperationOutcome(
     uint ObservedPoints,
     uint UnackedChunkCount,
     bool EvidenceGap,
-    string? Detail = null);
+    string? Detail = null,
+    bool RequiresRecoveryConfirmation = false);
 
 public sealed record InstrumentOperationEvidence(
     Guid OperationId,

@@ -130,6 +130,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     private Task? _idleObservationTask;
     private CancellationTokenSource? _reconnectCts;
     private Task? _reconnectTask;
+    private bool _rebuildingSession;
     private volatile bool _stopRequested;
     private volatile bool _canAcceptNewOrdinaryWork;
     private volatile bool _shuttingDown;
@@ -584,6 +585,19 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         var existingCmd = await Journal.GetCommandAsync(command.DeviceCommandId, cancellationToken).ConfigureAwait(false);
         if (existingCmd is null)
         {
+            lock (_activeOpSync)
+            {
+                if (_rebuildingSession)
+                {
+                    return new PassiveScanDispatchOutcome(
+                        PreInvokeJournalOutcome.JournalWriteFailed,
+                        null,
+                        InstrumentBusy: false,
+                        InstrumentDisconnected: false,
+                        Detail: "Instrument session rebuild is in progress.",
+                        GateRejected: true);
+                }
+            }
             if (command.ExpectedConnectionSessionId is not null &&
                 !string.Equals(command.ExpectedConnectionSessionId, Store.ConnectionSessionId, StringComparison.Ordinal))
             {
@@ -703,6 +717,39 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                     InstrumentBusy: false,
                     InstrumentDisconnected: false,
                     Detail: "DeviceHost is shutting down.");
+            }
+
+            if (_rebuildingSession)
+            {
+                _ = Journal.TransitionOperationStateAsync(
+                    command.OperationId,
+                    JournalExecutionState.NotExecuted,
+                    detail: "Instrument session rebuild is in progress before instrument invoke.",
+                    cancellationToken: CancellationToken.None);
+
+                return new PassiveScanDispatchOutcome(
+                    PreInvokeJournalOutcome.Journaled,
+                    journalResult.Record,
+                    InstrumentBusy: false,
+                    InstrumentDisconnected: false,
+                    Detail: "Instrument session rebuild is in progress.",
+                    GateRejected: true);
+            }
+
+            if (!IsConnected)
+            {
+                _ = Journal.TransitionOperationStateAsync(
+                    command.OperationId,
+                    JournalExecutionState.NotExecuted,
+                    detail: "Instrument disconnected before instrument invoke.",
+                    cancellationToken: CancellationToken.None);
+
+                return new PassiveScanDispatchOutcome(
+                    PreInvokeJournalOutcome.Journaled,
+                    journalResult.Record,
+                    InstrumentBusy: false,
+                    InstrumentDisconnected: true,
+                    Detail: "Instrument is disconnected.");
             }
 
             if (command.ExpectedConnectionSessionId is not null &&
@@ -1147,7 +1194,8 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 JournalExecutionState.Interrupted,
                 evidenceGap: stopLogDegraded ? true : null,
                 detail: stopDetail,
-                cancellationToken: stopToken).ConfigureAwait(false);
+                cancellationToken: stopToken,
+                requiresRecoveryConfirmation: !string.IsNullOrWhiteSpace(technicalOriginSummary) ? true : null).ConfigureAwait(false);
 
             await SettleIssuedStopAsync(JournalExecutionState.Completed, stopDetail).ConfigureAwait(false);
 
@@ -1712,10 +1760,12 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                         shouldStartReconnect = true;
                     }
 
+                    var unknownOutcome = speedExchange.TimedOut || speedExchange.Disconnected;
                     await Journal.TransitionOperationStateAsync(
                         command.OperationId,
-                        speedExchange.TimedOut || speedExchange.Disconnected ? JournalExecutionState.Unknown : JournalExecutionState.Failed,
-                        detail: $"SetScanSpeed failed: {speedExchange.ErrorDetail ?? speedExchange.FinalResponse?.ResponseType.ToString()}").ConfigureAwait(false);
+                        unknownOutcome ? JournalExecutionState.Unknown : JournalExecutionState.Failed,
+                        detail: $"SetScanSpeed failed: {speedExchange.ErrorDetail ?? speedExchange.FinalResponse?.ResponseType.ToString()}",
+                        requiresRecoveryConfirmation: unknownOutcome).ConfigureAwait(false);
                     return;
                 }
 
@@ -1748,10 +1798,12 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                         shouldStartReconnect = true;
                     }
 
+                    var unknownOutcome = startExchange.TimedOut || startExchange.Disconnected;
                     await Journal.TransitionOperationStateAsync(
                         command.OperationId,
-                        startExchange.TimedOut || startExchange.Disconnected ? JournalExecutionState.Unknown : JournalExecutionState.Failed,
-                        detail: $"ScanPassive failed: {startExchange.ErrorDetail ?? startExchange.FinalResponse?.ResponseType.ToString()}").ConfigureAwait(false);
+                        unknownOutcome ? JournalExecutionState.Unknown : JournalExecutionState.Failed,
+                        detail: $"ScanPassive failed: {startExchange.ErrorDetail ?? startExchange.FinalResponse?.ResponseType.ToString()}",
+                        requiresRecoveryConfirmation: unknownOutcome).ConfigureAwait(false);
                     return;
                 }
             }
@@ -1781,18 +1833,12 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
                     if (!IsConnected)
                     {
-                        _canAcceptNewOrdinaryWork = false;
-                        await BestEffortMarkRecoveryConfirmationAsync("Instrument disconnected during passive scan.", CancellationToken.None).ConfigureAwait(false);
-                        await Journal.TransitionOperationStateAsync(
+                        await HandleMidScanDisconnectAsync(
                             command.OperationId,
-                            nextPointIndex > 0 ? JournalExecutionState.Interrupted : JournalExecutionState.Unknown,
-                            observedPoints: nextPointIndex,
-                            evidenceGap: nextPointIndex == 0,
-                            detail: "Instrument disconnected during passive scan (ADR-0004 Branch A); partial spectrum preserved.").ConfigureAwait(false);
-                        await Journal.MarkRequiresRecoveryConfirmationAsync(
-                            "Instrument TCP disconnected during passive scan.",
-                            CancellationToken.None).ConfigureAwait(false);
-                        HostEventEmitted?.Invoke("InstrumentDisconnected", command.OperationId, nextPointIndex, "Instrument disconnected mid-scan.");
+                            nextPointIndex,
+                            detail: "Instrument disconnected during passive scan (ADR-0004 Branch A); partial spectrum preserved.",
+                            recoveryReason: "Instrument TCP disconnected during passive scan.",
+                            eventDetail: "Instrument disconnected mid-scan.").ConfigureAwait(false);
                         shouldStartReconnect = true;
                         return;
                     }
@@ -1871,22 +1917,15 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 {
                     // ADR-0004 Branch A: TCP disconnect aborts the passive scan on Lambda35Peak_0_4_5_18;
                     // preserve all reliably read partial chunks honestly without fabricating or rescanning.
-                    _canAcceptNewOrdinaryWork = false;
-                    await BestEffortMarkRecoveryConfirmationAsync(
-                        $"Instrument TCP disconnected during passive scan '{command.OperationId}'.",
-                        CancellationToken.None).ConfigureAwait(false);
-                    await Journal.TransitionOperationStateAsync(
+                    var detail = nextPointIndex > 0
+                        ? $"Instrument TCP disconnected mid-scan (ADR-0004 Branch A); preserved {nextPointIndex} reliable partial points."
+                        : $"Instrument TCP disconnected before reading any points: {readExchange.ErrorDetail}";
+                    await HandleMidScanDisconnectAsync(
                         command.OperationId,
-                        nextPointIndex > 0 ? JournalExecutionState.Interrupted : JournalExecutionState.Unknown,
-                        observedPoints: nextPointIndex,
-                        evidenceGap: nextPointIndex == 0,
-                        detail: nextPointIndex > 0
-                            ? $"Instrument TCP disconnected mid-scan (ADR-0004 Branch A); preserved {nextPointIndex} reliable partial points."
-                            : $"Instrument TCP disconnected before reading any points: {readExchange.ErrorDetail}").ConfigureAwait(false);
-                    await Journal.MarkRequiresRecoveryConfirmationAsync(
-                        "Instrument TCP disconnected mid-scan; operator confirmation required.",
-                        CancellationToken.None).ConfigureAwait(false);
-                    HostEventEmitted?.Invoke("InstrumentDisconnected", command.OperationId, nextPointIndex, readExchange.ErrorDetail);
+                        nextPointIndex,
+                        detail: detail,
+                        recoveryReason: $"Instrument TCP disconnected during passive scan '{command.OperationId}'.",
+                        eventDetail: readExchange.ErrorDetail).ConfigureAwait(false);
                     shouldStartReconnect = true;
                     return;
                 }
@@ -2029,32 +2068,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         string? reason = null,
         CancellationToken cancellationToken = default)
     {
-        if (_shuttingDown)
-        {
-            return new RebuildInstrumentSessionOutcome(
-                Accepted: false,
-                Succeeded: false,
-                Store.ConnectionSessionId,
-                Store.ConnectionGeneration,
-                CurrentInstrumentLinkState,
-                "DeviceHost is shutting down.");
-        }
-
-        if (ActiveOperationId is { } activeOp)
-        {
-            return new RebuildInstrumentSessionOutcome(
-                Accepted: false,
-                Succeeded: false,
-                Store.ConnectionSessionId,
-                Store.ConnectionGeneration,
-                CurrentInstrumentLinkState,
-                $"Cannot rebuild instrument session while operation '{activeOp}' is active.");
-        }
-
-        await StopReconnectLoopAsync(cancellationToken).ConfigureAwait(false);
-
-        await _serialChannel.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        lock (_activeOpSync)
         {
             if (_shuttingDown)
             {
@@ -2067,7 +2081,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                     "DeviceHost is shutting down.");
             }
 
-            if (ActiveOperationId is { } activeInsideLock)
+            if (_activeOperationId is { } activeOp)
             {
                 return new RebuildInstrumentSessionOutcome(
                     Accepted: false,
@@ -2075,93 +2089,144 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                     Store.ConnectionSessionId,
                     Store.ConnectionGeneration,
                     CurrentInstrumentLinkState,
-                    $"Cannot rebuild instrument session while operation '{activeInsideLock}' is active.");
+                    $"Cannot rebuild instrument session while operation '{activeOp}' is active.");
             }
 
-            if (IsConnected)
+            if (_rebuildingSession)
             {
-                try
-                {
-                    var logoutArgs = PhoenixPayloadCodec.EncodeLoginRequest(
-                        PhoenixLoginType.Logout,
-                        _options.AuthKey,
-                        _options.ControllerUserName);
-                    await _transport.SendSingleResponseAsync(
-                        PhoenixCommandIds.UserLogin,
-                        logoutArgs,
-                        TimeSpan.FromMilliseconds(Math.Min(1500, Math.Max(200, _options.CommandTimeout.TotalMilliseconds))),
-                        cancellationToken).ConfigureAwait(false);
-                }
-                catch
-                {
-                    // Best-effort Logout before closing TCP socket.
-                }
-
-                _transport.Close();
+                return new RebuildInstrumentSessionOutcome(
+                    Accepted: false,
+                    Succeeded: false,
+                    Store.ConnectionSessionId,
+                    Store.ConnectionGeneration,
+                    CurrentInstrumentLinkState,
+                    "Instrument session rebuild is already in progress.");
             }
 
-            _pollingTimeoutHold = false;
-            _idleTimeoutHold = false;
-            _hardwareIdentityMismatch = false;
+            _rebuildingSession = true;
+        }
 
+        try
+        {
+            await StopReconnectLoopAsync(cancellationToken).ConfigureAwait(false);
+
+            await _serialChannel.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                await ConnectLoginAndVerifyAsync(cancellationToken).ConfigureAwait(false);
-                RecordConnectedStartupStages();
-                NotifyStatusSnapshotChanged();
-
-                if (_lastObservedState != PhoenixSystemState.Idle)
+                if (_shuttingDown)
                 {
+                    return new RebuildInstrumentSessionOutcome(
+                        Accepted: false,
+                        Succeeded: false,
+                        Store.ConnectionSessionId,
+                        Store.ConnectionGeneration,
+                        CurrentInstrumentLinkState,
+                        "DeviceHost is shutting down.");
+                }
+
+                if (ActiveOperationId is { } activeInsideLock)
+                {
+                    return new RebuildInstrumentSessionOutcome(
+                        Accepted: false,
+                        Succeeded: false,
+                        Store.ConnectionSessionId,
+                        Store.ConnectionGeneration,
+                        CurrentInstrumentLinkState,
+                        $"Cannot rebuild instrument session while operation '{activeInsideLock}' is active.");
+                }
+
+                if (IsConnected)
+                {
+                    try
+                    {
+                        var logoutArgs = PhoenixPayloadCodec.EncodeLoginRequest(
+                            PhoenixLoginType.Logout,
+                            _options.AuthKey,
+                            _options.ControllerUserName);
+                        await _transport.SendSingleResponseAsync(
+                            PhoenixCommandIds.UserLogin,
+                            logoutArgs,
+                            TimeSpan.FromMilliseconds(Math.Min(1500, Math.Max(200, _options.CommandTimeout.TotalMilliseconds))),
+                            cancellationToken).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        // Best-effort Logout before closing TCP socket.
+                    }
+
+                    _transport.Close();
+                }
+
+                _pollingTimeoutHold = false;
+                _idleTimeoutHold = false;
+                _hardwareIdentityMismatch = false;
+
+                try
+                {
+                    await ConnectLoginAndVerifyAsync(cancellationToken).ConfigureAwait(false);
+                    RecordConnectedStartupStages();
+                    NotifyStatusSnapshotChanged();
+
+                    if (_lastObservedState != PhoenixSystemState.Idle)
+                    {
+                        return new RebuildInstrumentSessionOutcome(
+                            Accepted: true,
+                            Succeeded: false,
+                            Store.ConnectionSessionId,
+                            Store.ConnectionGeneration,
+                            CurrentInstrumentLinkState,
+                            $"Instrument reconnected, but GetSysState reported '{_lastObservedState}' instead of Idle.");
+                    }
+
+                    return new RebuildInstrumentSessionOutcome(
+                        Accepted: true,
+                        Succeeded: true,
+                        Store.ConnectionSessionId,
+                        Store.ConnectionGeneration,
+                        CurrentInstrumentLinkState,
+                        string.IsNullOrWhiteSpace(reason)
+                            ? "Instrument session rebuilt and verified Connected & Idle."
+                            : $"Instrument session rebuilt ({reason.Trim()}) and verified Connected & Idle.");
+                }
+                catch (HardwareIdentityMismatchException ex)
+                {
+                    NotifyStatusSnapshotChanged();
+                    return new RebuildInstrumentSessionOutcome(
+                        Accepted: true,
+                        Succeeded: false,
+                        Store.ConnectionSessionId,
+                        Store.ConnectionGeneration,
+                        InstrumentLinkState.HardwareIdentityMismatch,
+                        ex.Message);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _transport.Close();
+                    StartInProcessReconnectLoop();
                     return new RebuildInstrumentSessionOutcome(
                         Accepted: true,
                         Succeeded: false,
                         Store.ConnectionSessionId,
                         Store.ConnectionGeneration,
                         CurrentInstrumentLinkState,
-                        $"Instrument reconnected, but GetSysState reported '{_lastObservedState}' instead of Idle.");
+                        $"Instrument session rebuild could not reconnect: {ex.Message}");
                 }
-
-                return new RebuildInstrumentSessionOutcome(
-                    Accepted: true,
-                    Succeeded: true,
-                    Store.ConnectionSessionId,
-                    Store.ConnectionGeneration,
-                    CurrentInstrumentLinkState,
-                    string.IsNullOrWhiteSpace(reason)
-                        ? "Instrument session rebuilt and verified Connected & Idle."
-                        : $"Instrument session rebuilt ({reason.Trim()}) and verified Connected & Idle.");
             }
-            catch (HardwareIdentityMismatchException ex)
+            finally
             {
-                NotifyStatusSnapshotChanged();
-                return new RebuildInstrumentSessionOutcome(
-                    Accepted: true,
-                    Succeeded: false,
-                    Store.ConnectionSessionId,
-                    Store.ConnectionGeneration,
-                    InstrumentLinkState.HardwareIdentityMismatch,
-                    ex.Message);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                _transport.Close();
-                StartInProcessReconnectLoop();
-                return new RebuildInstrumentSessionOutcome(
-                    Accepted: true,
-                    Succeeded: false,
-                    Store.ConnectionSessionId,
-                    Store.ConnectionGeneration,
-                    CurrentInstrumentLinkState,
-                    $"Instrument session rebuild could not reconnect: {ex.Message}");
+                _serialChannel.Release();
             }
         }
         finally
         {
-            _serialChannel.Release();
+            lock (_activeOpSync)
+            {
+                _rebuildingSession = false;
+            }
         }
     }
 
@@ -2288,10 +2353,31 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             observedPoints: preservedPoints,
             evidenceGap: !stopConfirmed,
             detail: detail,
-            CancellationToken.None).ConfigureAwait(false);
+            CancellationToken.None,
+            requiresRecoveryConfirmation: true).ConfigureAwait(false);
         await BestEffortMarkRecoveryConfirmationAsync(detail, CancellationToken.None).ConfigureAwait(false);
 
         HostEventEmitted?.Invoke("LocalControlledStop", operationId, preservedPoints, detail);
+    }
+
+    private async Task HandleMidScanDisconnectAsync(
+        string operationId,
+        uint observedPoints,
+        string detail,
+        string recoveryReason,
+        string? eventDetail)
+    {
+        _canAcceptNewOrdinaryWork = false;
+        await BestEffortTransitionAsync(
+            operationId,
+            observedPoints > 0 ? JournalExecutionState.Interrupted : JournalExecutionState.Unknown,
+            observedPoints: observedPoints,
+            evidenceGap: observedPoints == 0,
+            detail: detail,
+            CancellationToken.None,
+            requiresRecoveryConfirmation: true).ConfigureAwait(false);
+        await BestEffortMarkRecoveryConfirmationAsync(recoveryReason, CancellationToken.None).ConfigureAwait(false);
+        HostEventEmitted?.Invoke("InstrumentDisconnected", operationId, observedPoints, eventDetail);
     }
 
     private async Task BestEffortMarkRecoveryConfirmationAsync(
@@ -2314,7 +2400,8 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         uint? observedPoints = null,
         bool? evidenceGap = null,
         string? detail = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool? requiresRecoveryConfirmation = null)
     {
         try
         {
@@ -2324,7 +2411,8 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 observedPoints,
                 evidenceGap,
                 detail,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                requiresRecoveryConfirmation).ConfigureAwait(false);
         }
         catch
         {

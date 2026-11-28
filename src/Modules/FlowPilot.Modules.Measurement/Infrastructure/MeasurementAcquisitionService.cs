@@ -826,7 +826,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
             if (evidence is not null && !AcquisitionStateMachine.IsTerminalOperation(evidence.State))
             {
                 var requiresRecoveryConfirm = query.ExecutionState == PortOperationExecutionState.Unknown ||
-                    RequiresRecoveryConfirmationFromDetail(query.Detail);
+                    query.RequiresRecoveryConfirmation;
 
                 await _instrumentPort.AdvanceOperationStateAsync(
                     new AdvanceInstrumentOperationCommand(
@@ -1175,20 +1175,6 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         var conn = new NpgsqlConnection(_persistenceOptions.ConnectionString);
         await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
         return conn;
-    }
-
-    private static bool RequiresRecoveryConfirmationFromDetail(string? detail)
-    {
-        if (string.IsNullOrWhiteSpace(detail))
-        {
-            return false;
-        }
-
-        return detail.Contains("disconnected", StringComparison.OrdinalIgnoreCase) ||
-               detail.Contains("controlled stop", StringComparison.OrdinalIgnoreCase) ||
-               detail.Contains("local storage exhausted", StringComparison.OrdinalIgnoreCase) ||
-               detail.Contains("spool write failed", StringComparison.OrdinalIgnoreCase) ||
-               detail.Contains("; origin=", StringComparison.OrdinalIgnoreCase);
     }
 
     private static Task SetSynchronousCommitOnAsync(
