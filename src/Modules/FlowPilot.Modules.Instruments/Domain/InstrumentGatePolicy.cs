@@ -18,9 +18,7 @@ internal static class InstrumentGatePolicy
         }
 
         return !existing.HasUnknownOperation &&
-               !existing.IsExclusivityLost &&
-               !string.Equals(existing.GateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal) &&
-               !string.Equals(existing.GateState, InstrumentGateStates.BlockedExclusivityLost, StringComparison.Ordinal);
+               !string.Equals(existing.GateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal);
     }
 
     public static (string GateState, string? GateReason, bool RequiresConfirmation) EvaluateGateTransition(
@@ -28,18 +26,8 @@ internal static class InstrumentGatePolicy
         string requestedGateState,
         string? requestedGateReason,
         bool requestedRequiresConfirmation,
-        long? hostGeneration,
-        bool isExclusivityLost,
-        string? exclusivityLossReason)
+        long? hostGeneration)
     {
-        if (isExclusivityLost)
-        {
-            return (
-                InstrumentGateStates.BlockedExclusivityLost,
-                exclusivityLossReason ?? "Server exclusivity lock lost.",
-                requestedRequiresConfirmation);
-        }
-
         if (current.HasUnknownOperation &&
             string.Equals(requestedGateState, InstrumentGateStates.Open, StringComparison.Ordinal))
         {
@@ -65,18 +53,8 @@ internal static class InstrumentGatePolicy
     }
 
     public static (ArmOperationStatus Status, string? DiagnosticMessage) EvaluateArmEligibility(
-        InstrumentRuntimeSnapshot runtime,
-        bool isExclusivityLost,
-        string? exclusivityLossReason)
+        InstrumentRuntimeSnapshot runtime)
     {
-        if (isExclusivityLost ||
-            string.Equals(runtime.GateState, InstrumentGateStates.BlockedExclusivityLost, StringComparison.Ordinal))
-        {
-            return (
-                ArmOperationStatus.ExclusivityLost,
-                exclusivityLossReason ?? runtime.GateReason ?? "Server exclusivity lock lost.");
-        }
-
         if (runtime.HasUnknownOperation ||
             string.Equals(runtime.GateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal))
         {
@@ -105,17 +83,8 @@ internal static class InstrumentGatePolicy
 
     public static (TechnicalConfirmationStatus Status, string? DiagnosticMessage) EvaluateTechnicalConfirmation(
         InstrumentRuntimeSnapshot runtime,
-        long expectedRuntimeVersion,
-        bool isExclusivityLost)
+        long expectedRuntimeVersion)
     {
-        if (isExclusivityLost ||
-            string.Equals(runtime.GateState, InstrumentGateStates.BlockedExclusivityLost, StringComparison.Ordinal))
-        {
-            return (
-                TechnicalConfirmationStatus.BlockedByExclusivityLoss,
-                "Exclusivity loss is irreversible for this Server process; operator confirmation cannot reopen acceptance.");
-        }
-
         if (runtime.HasUnknownOperation ||
             string.Equals(runtime.GateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal))
         {

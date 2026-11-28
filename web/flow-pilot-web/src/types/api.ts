@@ -141,8 +141,6 @@ export interface RuntimeGateSnapshot {
   isStartupReconciled: boolean;
   isCommunicationHealthy: boolean;
   requiresOperatorConfirmation: boolean;
-  isExclusivityLost: boolean;
-  exclusivityLossReason: string | null;
   communicationGateReason: string | null;
   lastConfirmedBy: string | null;
   lastConfirmedAtUtc: string | null;
@@ -185,7 +183,6 @@ export interface InstrumentRuntimeSnapshot {
   gateReason: string | null;
   requiresOperatorConfirmation: boolean;
   hasUnknownOperation: boolean;
-  isExclusivityLost: boolean;
   version: number;
   updatedAtUtc: string;
   canAcceptNewWork: boolean;

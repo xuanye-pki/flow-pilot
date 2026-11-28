@@ -1,8 +1,8 @@
 namespace FlowPilot.HostRuntime;
 
 /// <summary>
-/// Tracks process-level work acceptance gates, separating recoverable communication gates
-/// from the one-way irreversible exclusivity-loss latch (ADR-0003).
+/// Tracks process-level work acceptance gates for startup reconciliation,
+/// communication health, and operator recovery confirmation (ADR-0003).
 /// </summary>
 public sealed class RuntimeGateState
 {
@@ -10,8 +10,6 @@ public sealed class RuntimeGateState
     private bool _isStartupReconciled;
     private bool _isCommunicationHealthy = true;
     private bool _requiresOperatorConfirmation;
-    private bool _isExclusivityLost;
-    private string? _exclusivityLossReason;
     private string? _communicationGateReason;
     private string? _lastConfirmedBy;
     private DateTimeOffset? _lastConfirmedAtUtc;
@@ -31,16 +29,6 @@ public sealed class RuntimeGateState
         get { lock (_sync) return _requiresOperatorConfirmation; }
     }
 
-    public bool IsExclusivityLost
-    {
-        get { lock (_sync) return _isExclusivityLost; }
-    }
-
-    public string? ExclusivityLossReason
-    {
-        get { lock (_sync) return _exclusivityLossReason; }
-    }
-
     public string? CommunicationGateReason
     {
         get { lock (_sync) return _communicationGateReason; }
@@ -54,8 +42,7 @@ public sealed class RuntimeGateState
             {
                 return _isStartupReconciled &&
                        _isCommunicationHealthy &&
-                       !_requiresOperatorConfirmation &&
-                       !_isExclusivityLost;
+                       !_requiresOperatorConfirmation;
             }
         }
     }
@@ -100,8 +87,7 @@ public sealed class RuntimeGateState
 
         lock (_sync)
         {
-            // Exclusivity loss is one-way and irreversible for the process lifetime.
-            if (_isExclusivityLost || !_isStartupReconciled || !_isCommunicationHealthy)
+            if (!_isStartupReconciled || !_isCommunicationHealthy)
             {
                 return false;
             }
@@ -113,31 +99,15 @@ public sealed class RuntimeGateState
         }
     }
 
-    public void TripExclusivityLoss(string reason)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
-
-        lock (_sync)
-        {
-            if (!_isExclusivityLost)
-            {
-                _isExclusivityLost = true;
-                _exclusivityLossReason = reason;
-            }
-        }
-    }
-
     public RuntimeGateSnapshot GetSnapshot()
     {
         lock (_sync)
         {
             return new RuntimeGateSnapshot(
-                CanAcceptNewWork: _isStartupReconciled && _isCommunicationHealthy && !_requiresOperatorConfirmation && !_isExclusivityLost,
+                CanAcceptNewWork: _isStartupReconciled && _isCommunicationHealthy && !_requiresOperatorConfirmation,
                 IsStartupReconciled: _isStartupReconciled,
                 IsCommunicationHealthy: _isCommunicationHealthy,
                 RequiresOperatorConfirmation: _requiresOperatorConfirmation,
-                IsExclusivityLost: _isExclusivityLost,
-                ExclusivityLossReason: _exclusivityLossReason,
                 CommunicationGateReason: _communicationGateReason,
                 LastConfirmedBy: _lastConfirmedBy,
                 LastConfirmedAtUtc: _lastConfirmedAtUtc);
@@ -150,8 +120,6 @@ public sealed record RuntimeGateSnapshot(
     bool IsStartupReconciled,
     bool IsCommunicationHealthy,
     bool RequiresOperatorConfirmation,
-    bool IsExclusivityLost,
-    string? ExclusivityLossReason,
     string? CommunicationGateReason,
     string? LastConfirmedBy,
     DateTimeOffset? LastConfirmedAtUtc);

@@ -215,57 +215,6 @@ public sealed class MultiProcessExclusivityTests : IDisposable
         Assert.True(Path.Exists(udsPath));
     }
 
-    [Fact]
-    public async Task DeletingLockFileOfRunningServerTripsIrreversibleLatchObservableOverHttp()
-    {
-        if (!OperatingSystem.IsLinux())
-        {
-            return;
-        }
-
-        var lockDir = Path.Combine(_tempDir, "locks");
-        int port = GetAvailableLoopbackPort();
-
-        var server = StartDotNetApp(
-            GetServerDllPath(),
-            _tempDir,
-            new Dictionary<string, string?>
-            {
-                ["ASPNETCORE_URLS"] = $"http://127.0.0.1:{port}",
-                ["FlowPilot__Runtime__LockDirectory"] = lockDir,
-                ["FlowPilot__Runtime__WatchdogIntervalMs"] = "30",
-            });
-
-        await WaitForHealthLiveAsync(port, server, TimeSpan.FromSeconds(10));
-
-        using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-        var initialGate = await http.GetFromJsonAsync<RuntimeGateSnapshot>("/health/gate");
-        Assert.NotNull(initialGate);
-        Assert.True(initialGate!.CanAcceptNewWork);
-        Assert.False(initialGate.IsExclusivityLost);
-
-        var lockFilePath = Path.Combine(lockDir, $"{SingleInstanceLockIdentity.ServerLockName}.lock");
-        Assert.True(File.Exists(lockFilePath));
-        File.Delete(lockFilePath);
-
-        RuntimeGateSnapshot? latchedGate = null;
-        var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(5);
-        while (DateTimeOffset.UtcNow < deadline)
-        {
-            latchedGate = await http.GetFromJsonAsync<RuntimeGateSnapshot>("/health/gate");
-            if (latchedGate is { IsExclusivityLost: true })
-            {
-                break;
-            }
-
-            await Task.Delay(30);
-        }
-
-        Assert.NotNull(latchedGate);
-        Assert.True(latchedGate!.IsExclusivityLost);
-        Assert.False(latchedGate.CanAcceptNewWork);
-    }
-
     private Process StartDotNetApp(string dllPath, string workingDirectory, IDictionary<string, string?> envVars)
     {
         var psi = new ProcessStartInfo("dotnet", $"\"{dllPath}\"")

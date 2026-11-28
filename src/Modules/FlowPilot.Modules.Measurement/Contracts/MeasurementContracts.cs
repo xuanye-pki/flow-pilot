@@ -84,9 +84,8 @@ public enum StartAcquisitionStatus
     GateClosed = 3,
     InstrumentBusy = 4,
     UnknownOperationBlocking = 5,
-    ExclusivityLost = 6,
-    IdempotencyConflict = 7,
-    InstrumentNotFound = 8,
+    IdempotencyConflict = 6,
+    InstrumentNotFound = 7,
 }
 
 public sealed record StartAcquisitionResult(
@@ -202,8 +201,7 @@ public enum PortArmStatus
     GateClosed = 1,
     InstrumentBusy = 2,
     UnknownOperationBlocking = 3,
-    ExclusivityLost = 4,
-    InstrumentNotFound = 5,
+    InstrumentNotFound = 4,
 }
 
 public sealed record ArmInstrumentOperationCommand(

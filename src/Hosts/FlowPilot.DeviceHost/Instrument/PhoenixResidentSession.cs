@@ -95,7 +95,6 @@ public sealed record StopExecutionResult(
 /// </summary>
 public sealed class PhoenixResidentSession : IAsyncDisposable
 {
-    private readonly ISingleInstanceLock _heldLock;
     private readonly RuntimeGateState? _runtimeGateState;
     private readonly PhoenixConnectionOptions _options;
     private readonly PhoenixTcpTransport _transport = new();
@@ -116,7 +115,6 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     private uint _lastObservedErrorCode;
 
     private PhoenixResidentSession(
-        ISingleInstanceLock heldLock,
         DeviceHostStore store,
         ICommandJournal journal,
         ISpoolStore spool,
@@ -125,7 +123,6 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         RuntimeGateState? runtimeGateState,
         TimeProvider timeProvider)
     {
-        _heldLock = heldLock;
         Store = store;
         Journal = journal;
         Spool = spool;
@@ -179,6 +176,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(heldLock);
+        ArgumentException.ThrowIfNullOrWhiteSpace(sqliteDatabasePath);
         ArgumentNullException.ThrowIfNull(options);
         if (options.IdleObservationInterval <= TimeSpan.Zero)
         {
@@ -190,12 +188,12 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             throw new ArgumentOutOfRangeException(nameof(options), "In-flight space check interval cannot be negative.");
         }
 
-        // Stage 1: Verify single-instance lock is held and valid.
-        var lockIntegrity = heldLock.VerifyIntegrity();
-        if (!lockIntegrity.IsValid)
+        // Stage 1: Verify single-instance lock matches expected DeviceHost lock identity.
+        var expectedLockName = SingleInstanceLockIdentity.ComputeDeviceHostLockName(sqliteDatabasePath);
+        if (!string.Equals(heldLock.LockName, expectedLockName, StringComparison.Ordinal))
         {
             throw new InvalidOperationException(
-                $"Cannot start PhoenixResidentSession: single-instance lock invalid ({lockIntegrity.Reason}).");
+                $"Cannot start PhoenixResidentSession: held lock '{heldLock.LockName}' does not match expected DeviceHost lock '{expectedLockName}'.");
         }
 
         // Stage 2: Verify local directory permissions before touching SQLite.
@@ -217,7 +215,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         var resolvedTimeProvider = timeProvider ?? options.TimeProvider ?? TimeProvider.System;
 
         var session = new PhoenixResidentSession(
-            heldLock, store, journal, spool, monitor, options, runtimeGateState, resolvedTimeProvider);
+            store, journal, spool, monitor, options, runtimeGateState, resolvedTimeProvider);
         session._completedStages.Add(StartupStage.LockVerified);
         session._completedStages.Add(StartupStage.DirectoryPermissionsVerified);
         session._completedStages.Add(StartupStage.SqliteOpenedAndRecovered);
@@ -268,12 +266,6 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
     public void SetCanAcceptNewOrdinaryWork(bool allowed)
     {
-        if (allowed && _runtimeGateState is { IsExclusivityLost: true })
-        {
-            _canAcceptNewOrdinaryWork = false;
-            return;
-        }
-
         _canAcceptNewOrdinaryWork = allowed;
     }
 
@@ -282,7 +274,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         string? reason = null,
         CancellationToken cancellationToken = default)
     {
-        if (!allowed || _runtimeGateState is { IsExclusivityLost: true })
+        if (!allowed)
         {
             _canAcceptNewOrdinaryWork = false;
             return;
@@ -384,33 +376,16 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 Detail: "Instrument is disconnected.");
         }
 
-        // Gate/lock/capacity checks apply to every new DeviceCommandId; ONLY an exact DeviceCommandId
+        // Gate/capacity checks apply to every new DeviceCommandId; ONLY an exact DeviceCommandId
         // idempotent replay bypasses new-work acceptance gates (reusing an old OperationId must never bypass).
         var existingCmd = await Journal.GetCommandAsync(command.DeviceCommandId, cancellationToken).ConfigureAwait(false);
         if (existingCmd is null)
         {
-            var lockIntegrity = _heldLock.VerifyIntegrity();
-            if (!lockIntegrity.IsValid)
-            {
-                var reason = lockIntegrity.Reason ?? "DeviceHost single-instance lock integrity failed.";
-                _canAcceptNewOrdinaryWork = false;
-                _runtimeGateState?.TripExclusivityLoss(reason);
-                return new PassiveScanDispatchOutcome(
-                    PreInvokeJournalOutcome.JournalWriteFailed,
-                    null,
-                    InstrumentBusy: false,
-                    InstrumentDisconnected: false,
-                    Detail: $"DeviceHost exclusivity lost; new ordinary scan rejected ({reason}).",
-                    GateRejected: true);
-            }
-
             if (!CanAcceptNewOrdinaryWork)
             {
-                var gateReason = _runtimeGateState is { IsExclusivityLost: true }
-                    ? $"DeviceHost exclusivity lost ({_runtimeGateState.ExclusivityLossReason})."
-                    : _runtimeGateState is { CanAcceptNewWork: false }
-                        ? "DeviceHost runtime gate is closed."
-                        : "DeviceHost acceptance gate is closed.";
+                var gateReason = _runtimeGateState is { CanAcceptNewWork: false }
+                    ? "DeviceHost runtime gate is closed."
+                    : "DeviceHost acceptance gate is closed.";
                 return new PassiveScanDispatchOutcome(
                     PreInvokeJournalOutcome.JournalWriteFailed,
                     null,

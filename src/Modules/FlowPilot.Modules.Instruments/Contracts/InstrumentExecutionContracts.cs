@@ -8,7 +8,6 @@ public static class InstrumentGateStates
     public const string BlockedReconciling = "BlockedReconciling";
     public const string BlockedCommunication = "BlockedCommunication";
     public const string BlockedOperatorConfirmation = "BlockedOperatorConfirmation";
-    public const string BlockedExclusivityLost = "BlockedExclusivityLost";
     public const string BlockedUnknownOperation = "BlockedUnknownOperation";
 }
 
@@ -38,13 +37,6 @@ public sealed record InstrumentsPersistenceOptions
     public string TransportMode { get; init; } = "uds";
 }
 
-public interface IExclusivityLossProvider
-{
-    bool IsExclusivityLost { get; }
-
-    string? ExclusivityLossReason { get; }
-}
-
 public sealed record InstrumentRuntimeSnapshot(
     string InstrumentId,
     string DeviceHostId,
@@ -56,7 +48,6 @@ public sealed record InstrumentRuntimeSnapshot(
     string? GateReason,
     bool RequiresOperatorConfirmation,
     bool HasUnknownOperation,
-    bool IsExclusivityLost,
     long Version,
     DateTimeOffset UpdatedAtUtc)
 {
@@ -64,7 +55,6 @@ public sealed record InstrumentRuntimeSnapshot(
         string.Equals(GateState, InstrumentGateStates.Open, StringComparison.Ordinal) &&
         !RequiresOperatorConfirmation &&
         !HasUnknownOperation &&
-        !IsExclusivityLost &&
         ActiveOperationId is null;
 }
 
@@ -90,8 +80,7 @@ public enum ArmOperationStatus
     GateClosed = 1,
     InstrumentBusy = 2,
     UnknownOperationBlocking = 3,
-    ExclusivityLost = 4,
-    InstrumentNotFound = 5,
+    InstrumentNotFound = 4,
 }
 
 public sealed record ArmOperationRequest(
@@ -136,10 +125,9 @@ public enum TechnicalConfirmationStatus
     Confirmed = 0,
     RejectedStaleVersion = 1,
     BlockedByUnknownOperation = 2,
-    BlockedByExclusivityLoss = 3,
-    BlockedByCommunicationDown = 4,
-    BlockedByReconciling = 5,
-    NotFound = 6,
+    BlockedByCommunicationDown = 3,
+    BlockedByReconciling = 4,
+    NotFound = 5,
 }
 
 public sealed record TechnicalConfirmationRequest(
