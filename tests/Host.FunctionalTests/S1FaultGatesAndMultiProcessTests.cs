@@ -215,7 +215,6 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
 
         builder.Services.AddHealthChecks();
         builder.Services.AddSingleton(gateState);
-        builder.Services.AddSingleton<IExclusivityLossProvider>(new FixtureExclusivityLossProvider(gateState));
         builder.Services.AddSingleton<IDeviceHostGateObserver>(sp => new FixtureGateObserver(gateState, "inst-phoenix-1", sp));
 
         builder.Services.AddInstrumentsPersistence(new InstrumentsPersistenceOptions
@@ -859,7 +858,6 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
 
         builder2.Services.AddHealthChecks();
         builder2.Services.AddSingleton(gateState2);
-        builder2.Services.AddSingleton<IExclusivityLossProvider>(new FixtureExclusivityLossProvider(gateState2));
         builder2.Services.AddSingleton<IDeviceHostGateObserver>(sp => new FixtureGateObserver(gateState2, "inst-phoenix-1", sp));
         builder2.Services.AddInstrumentsPersistence(new InstrumentsPersistenceOptions
         {
@@ -1154,7 +1152,6 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
 
         builder2.Services.AddHealthChecks();
         builder2.Services.AddSingleton(gateState2);
-        builder2.Services.AddSingleton<IExclusivityLossProvider>(new FixtureExclusivityLossProvider(gateState2));
         builder2.Services.AddSingleton<IDeviceHostGateObserver>(sp => new FixtureGateObserver(gateState2, "inst-phoenix-1", sp));
         builder2.Services.AddInstrumentsPersistence(new InstrumentsPersistenceOptions
         {
@@ -1307,12 +1304,6 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         return ((IPEndPoint)listener.LocalEndpoint).Port;
-    }
-
-    private sealed class FixtureExclusivityLossProvider(RuntimeGateState gateState) : IExclusivityLossProvider
-    {
-        public bool IsExclusivityLost => gateState.IsExclusivityLost;
-        public string? ExclusivityLossReason => gateState.ExclusivityLossReason;
     }
 
     private sealed class FixtureGateObserver(

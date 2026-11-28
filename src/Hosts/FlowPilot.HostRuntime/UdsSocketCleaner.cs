@@ -23,13 +23,6 @@ public static class UdsSocketCleaner
                 $"Only FlowPilot.Server (holding '{SingleInstanceLockIdentity.ServerLockName}') may clean up Server UDS sockets; lock '{heldLock.LockName}' is not authorized.");
         }
 
-        var integrity = heldLock.VerifyIntegrity();
-        if (!integrity.IsValid)
-        {
-            throw new InvalidOperationException(
-                $"Cannot clean up UDS socket '{socketPath}' because single-instance lock integrity is not valid: {integrity.Reason}");
-        }
-
         var fullSocketPath = Path.GetFullPath(socketPath);
 
         if (OperatingSystem.IsLinux())

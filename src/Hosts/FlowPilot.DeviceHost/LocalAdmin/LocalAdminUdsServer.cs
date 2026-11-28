@@ -40,10 +40,10 @@ public sealed class LocalAdminUdsServer : IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(socketPath);
         ArgumentNullException.ThrowIfNull(session);
 
-        var integrity = heldLock.VerifyIntegrity();
-        if (!integrity.IsValid)
+        if (!SingleInstanceLockIdentity.IsDeviceHostLockName(heldLock.LockName))
         {
-            throw new InvalidOperationException($"Cannot start LocalAdminUdsServer without valid single-instance lock: {integrity.Reason}");
+            throw new InvalidOperationException(
+                $"Cannot start LocalAdminUdsServer without a valid DeviceHost single-instance lock (got '{heldLock.LockName}').");
         }
 
         var fullPath = Path.GetFullPath(socketPath);

@@ -152,7 +152,6 @@ public sealed class SignalRHubIntegrationTests : IAsyncLifetime
         builder.Services.AddSignalR();
         builder.Services.AddSingleton<IAcquisitionEventPublisher, SignalRAcquisitionEventPublisher>();
         builder.Services.AddSingleton(gateState);
-        builder.Services.AddSingleton<IExclusivityLossProvider>(new TestExclusivityLossAdapter(gateState));
         builder.Services.AddSingleton<IDeviceHostGateObserver>(sp => new TestGateObserver(gateState, "inst-phoenix-1", sp));
 
         builder.Services.AddInstrumentsPersistence(new InstrumentsPersistenceOptions
@@ -423,12 +422,6 @@ public sealed class SignalRHubIntegrationTests : IAsyncLifetime
     {
         public Task SendCoreAsync(string method, object?[] args, CancellationToken cancellationToken = default) =>
             Task.FromException(new InvalidOperationException("Simulated SignalR transport failure"));
-    }
-
-    private sealed class TestExclusivityLossAdapter(RuntimeGateState gateState) : IExclusivityLossProvider
-    {
-        public bool IsExclusivityLost => gateState.IsExclusivityLost;
-        public string? ExclusivityLossReason => gateState.ExclusivityLossReason;
     }
 
     private sealed class TestGateObserver(

@@ -182,7 +182,6 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
 
         builder.Services.AddHealthChecks();
         builder.Services.AddSingleton(gateState);
-        builder.Services.AddSingleton<IExclusivityLossProvider>(new TestExclusivityLossProvider(gateState));
         builder.Services.AddSingleton<IDeviceHostGateObserver>(sp => new TestDeviceHostGateObserver(gateState, "inst-phoenix-1", sp));
 
         builder.Services.AddInstrumentsPersistence(new InstrumentsPersistenceOptions
@@ -747,7 +746,7 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
     }
 
     [Fact]
-    public async Task PreSecurityTechnicalConfirmationClearsRecoveryGateRejectsStaleVersionAndNeverBypassesUnknownOrExclusivityLoss()
+    public async Task PreSecurityTechnicalConfirmationClearsRecoveryGateRejectsStaleVersionAndNeverBypassesUnknown()
     {
         var connStr = GetPostgresConnectionString();
         if (string.IsNullOrWhiteSpace(connStr))
@@ -840,40 +839,6 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
             intervalNm = 1.0,
         });
         Assert.Equal(HttpStatusCode.Conflict, scanWhileUnknown.StatusCode);
-
-        // 5. Exclusivity-loss latch MUST NEVER be bypassed by PreSecurityTechnicalConfirmation!
-        // (Use a clean DB state with no Unknown op so we isolate exclusivity-loss specifically.)
-        await using (var conn = new NpgsqlConnection(connStr))
-        {
-            await conn.OpenAsync();
-            await conn.ExecuteAsync("DELETE FROM instruments.instrument_operations;");
-            await conn.ExecuteAsync(
-                "UPDATE instruments.instrument_runtime SET active_operation_id = NULL, gate_state = 'BlockedOperatorConfirmation', requires_operator_confirmation = true, version = version + 1;");
-        }
-
-        harness.GateState.TripExclusivityLoss("Server lock file unlinked externally");
-        var runtimeWithExclLoss = await harness.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
-        Assert.True(runtimeWithExclLoss!.IsExclusivityLost);
-        Assert.False(runtimeWithExclLoss.CanAcceptNewWork);
-
-        var bypassExclAttempt = await harness.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
-        {
-            operatorName = "Dr. Bob",
-            reason = "Attempting to bypass exclusivity loss",
-            expectedRuntimeVersion = runtimeWithExclLoss.Version,
-        });
-        Assert.Equal(HttpStatusCode.Conflict, bypassExclAttempt.StatusCode);
-        var exclBody = await bypassExclAttempt.Content.ReadAsStringAsync();
-        Assert.Contains("BlockedByExclusivityLoss", exclBody);
-
-        var scanWhileExclLost = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
-        {
-            idempotencyKey = "confirm-while-excl-lost",
-            startWavelengthNm = 400.0,
-            endWavelengthNm = 405.0,
-            intervalNm = 1.0,
-        });
-        Assert.Equal(HttpStatusCode.Conflict, scanWhileExclLost.StatusCode);
     }
 
     [Fact]
@@ -998,12 +963,6 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
             Interlocked.Increment(ref _droppedCount);
             return ValueTask.CompletedTask;
         }
-    }
-
-    private sealed class TestExclusivityLossProvider(RuntimeGateState gateState) : IExclusivityLossProvider
-    {
-        public bool IsExclusivityLost => gateState.IsExclusivityLost;
-        public string? ExclusivityLossReason => gateState.ExclusivityLossReason;
     }
 
     private sealed class TestDeviceHostGateObserver(

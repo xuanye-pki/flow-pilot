@@ -34,12 +34,6 @@ export function StatusGateBar({
   const processGate = systemStatus?.processGate ?? null;
   const hostSession = systemStatus?.deviceHostSession ?? null;
 
-  const isExclusivityLost = Boolean(
-    processGate?.isExclusivityLost ||
-      runtime?.isExclusivityLost ||
-      runtime?.gateState === 'BlockedExclusivityLost',
-  );
-
   const hasUnknownOperation = Boolean(
     runtime?.hasUnknownOperation || runtime?.gateState === 'BlockedUnknownOperation',
   );
@@ -50,8 +44,7 @@ export function StatusGateBar({
   );
 
   const requiresConfirmation = Boolean(
-    !isExclusivityLost &&
-      !hasUnknownOperation &&
+    !hasUnknownOperation &&
       !isCommunicationDown &&
       runtime &&
       (runtime.requiresOperatorConfirmation ||
@@ -70,7 +63,6 @@ export function StatusGateBar({
 
   const blockingReason =
     statusError ??
-    processGate?.exclusivityLossReason ??
     runtime?.gateReason ??
     processGate?.communicationGateReason ??
     hostSession?.lastGateReason ??
@@ -173,21 +165,13 @@ export function StatusGateBar({
         </div>
       )}
 
-      {!canAcceptNewWork && blockingReason && !isExclusivityLost && !hasUnknownOperation && (
+      {!canAcceptNewWork && blockingReason && !hasUnknownOperation && (
         <div className="gate-notice gate-notice-warn" role="status">
           <strong>Acceptance Gate Closed:</strong> {blockingReason}
         </div>
       )}
 
-      {isExclusivityLost && (
-        <div className="gate-notice gate-notice-critical" role="alert">
-          <strong>Irreversible Exclusivity-Loss Latch Active:</strong>{' '}
-          {processGate?.exclusivityLossReason ?? runtime?.gateReason ?? 'Single-instance exclusivity was lost.'}{' '}
-          This latch cannot be bypassed by operator confirmation and requires an administrator restart and reconciliation.
-        </div>
-      )}
-
-      {!isExclusivityLost && hasUnknownOperation && (
+      {hasUnknownOperation && (
         <div className="gate-notice gate-notice-critical" role="alert">
           <strong>Unknown Operation Blocking Gate:</strong>{' '}
           {runtime?.gateReason ?? 'A prior physical operation outcome is Unknown.'}{' '}

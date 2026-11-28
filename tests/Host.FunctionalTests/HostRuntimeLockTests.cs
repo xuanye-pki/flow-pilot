@@ -68,7 +68,6 @@ public sealed class HostRuntimeLockTests : IDisposable
             Assert.NotNull(first.LockFilePath);
             lockFilePath = first.LockFilePath!;
             Assert.True(File.Exists(lockFilePath));
-            Assert.True(first.VerifyIntegrity().IsValid);
 
             Assert.Throws<SingleInstanceLockException>(() =>
                 SingleInstanceLockFactory.Acquire(options, NullLogger.Instance));
@@ -78,89 +77,63 @@ public sealed class HostRuntimeLockTests : IDisposable
         Assert.True(File.Exists(lockFilePath));
 
         using var reacquired = SingleInstanceLockFactory.Acquire(options, NullLogger.Instance);
-        Assert.True(reacquired.VerifyIntegrity().IsValid);
+        Assert.False(reacquired.RecoveredFromAbandonedLock);
     }
 
     [Fact]
-    public async Task ExternalLockFileDeletionTripsIrreversibleLatchThatCannotBeCleared()
+    public void WindowsLockRejectsContentionAndDetectsAbandonedMutexTakeover()
     {
-        if (!OperatingSystem.IsLinux())
+        if (!OperatingSystem.IsWindows())
         {
             return;
         }
 
         var options = new SingleInstanceLockOptions
         {
-            LockName = SingleInstanceLockIdentity.ServerLockName,
-            LockDirectory = _tempDir,
-            WatchdogInterval = TimeSpan.FromMilliseconds(25),
-        };
-
-        using var heldLock = SingleInstanceLockFactory.Acquire(options, NullLogger.Instance);
-        var gate = new RuntimeGateState();
-        gate.MarkStartupReconciled(requiresOperatorConfirmation: false);
-        Assert.True(gate.CanAcceptNewWork);
-
-        using var watchdog = new SingleInstanceLockWatchdog(heldLock, gate, options, NullLogger<SingleInstanceLockWatchdog>.Instance);
-        await watchdog.StartAsync(CancellationToken.None);
-
-        try
-        {
-            File.Delete(heldLock.LockFilePath!);
-
-            await WaitUntilAsync(() => gate.IsExclusivityLost, TimeSpan.FromSeconds(2));
-
-            Assert.True(gate.IsExclusivityLost);
-            Assert.False(gate.CanAcceptNewWork);
-
-            // Neither communication recovery nor operator confirmation may clear exclusivity loss.
-            gate.NotifyCommunicationRecovered();
-            var confirmed = gate.ApplyOperatorConfirmation("operator-a", "attempting recovery after lock loss");
-            Assert.False(confirmed);
-            Assert.True(gate.IsExclusivityLost);
-            Assert.False(gate.CanAcceptNewWork);
-        }
-        finally
-        {
-            await watchdog.StopAsync(CancellationToken.None);
-        }
-    }
-
-    [Fact]
-    public void ExternalLockFileReplacementDetectsInodeMismatchAndTripsLatch()
-    {
-        if (!OperatingSystem.IsLinux())
-        {
-            return;
-        }
-
-        var options = new SingleInstanceLockOptions
-        {
-            LockName = SingleInstanceLockIdentity.ServerLockName,
+            LockName = $"flowpilot-test-abandoned-{Guid.NewGuid():N}",
             LockDirectory = _tempDir,
         };
 
-        using var heldLock = SingleInstanceLockFactory.Acquire(options, NullLogger.Instance);
-        var gate = new RuntimeGateState();
-        gate.MarkStartupReconciled(requiresOperatorConfirmation: false);
+        // Acquire on a background thread and exit without releasing/disposing to simulate process termination.
+        Exception? threadError = null;
+        var worker = new Thread(() =>
+        {
+            try
+            {
+                _ = SingleInstanceLockFactory.Acquire(options, NullLogger.Instance);
+            }
+            catch (Exception ex)
+            {
+                threadError = ex;
+            }
+        });
+        worker.Start();
+        worker.Join();
+        Assert.Null(threadError);
 
-        // Delete and recreate a different file at the same path (different inode).
-        var lockPath = heldLock.LockFilePath!;
-        File.Delete(lockPath);
-        File.WriteAllText(lockPath, "impostor");
+        using var recovered = SingleInstanceLockFactory.Acquire(options, NullLogger.Instance);
+        Assert.True(recovered.RecoveredFromAbandonedLock);
 
-        var check = heldLock.VerifyIntegrity();
-        Assert.False(check.IsValid);
-
-        using var watchdog = new SingleInstanceLockWatchdog(heldLock, gate, options, NullLogger<SingleInstanceLockWatchdog>.Instance);
-        watchdog.CheckNow();
-
-        Assert.True(gate.IsExclusivityLost);
-        Assert.False(gate.CanAcceptNewWork);
+        // While held by current thread/process, a separate thread must fail-fast with SingleInstanceLockException.
+        Exception? contentionEx = null;
+        var contender = new Thread(() =>
+        {
+            try
+            {
+                using var _ = SingleInstanceLockFactory.Acquire(options, NullLogger.Instance);
+            }
+            catch (Exception ex)
+            {
+                contentionEx = ex;
+            }
+        });
+        contender.Start();
+        contender.Join();
+        Assert.IsType<SingleInstanceLockException>(contentionEx);
     }
 
     [Fact]
-    public void CommunicationGateCanBeClearedAfterRecoveryAndOperatorConfirmationWhenExclusivityIntact()
+    public void CommunicationGateCanBeClearedAfterRecoveryAndOperatorConfirmation()
     {
         var gate = new RuntimeGateState();
         gate.MarkStartupReconciled(requiresOperatorConfirmation: false);
@@ -168,7 +141,6 @@ public sealed class HostRuntimeLockTests : IDisposable
 
         gate.TripCommunicationGate("gRPC control stream disconnected");
         Assert.False(gate.CanAcceptNewWork);
-        Assert.False(gate.IsExclusivityLost);
 
         // Cannot confirm before communication recovers.
         Assert.False(gate.ApplyOperatorConfirmation("operator-a", "too early"));
@@ -232,12 +204,4 @@ public sealed class HostRuntimeLockTests : IDisposable
         Assert.True(File.Exists(regularFile));
     }
 
-    private static async Task WaitUntilAsync(Func<bool> predicate, TimeSpan timeout)
-    {
-        var deadline = DateTimeOffset.UtcNow + timeout;
-        while (!predicate() && DateTimeOffset.UtcNow < deadline)
-        {
-            await Task.Delay(15);
-        }
-    }
 }

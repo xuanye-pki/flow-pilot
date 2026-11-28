@@ -8,28 +8,16 @@ using Npgsql;
 
 namespace FlowPilot.Modules.Instruments.Infrastructure;
 
-internal sealed class DefaultExclusivityLossProvider : IExclusivityLossProvider
-{
-    public static readonly DefaultExclusivityLossProvider Instance = new();
-
-    public bool IsExclusivityLost => false;
-
-    public string? ExclusivityLossReason => null;
-}
-
 internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeService
 {
     private readonly InstrumentsPersistenceOptions _options;
-    private readonly IExclusivityLossProvider _exclusivityLossProvider;
     private readonly ILogger<PostgresInstrumentRuntimeService> _logger;
 
     public PostgresInstrumentRuntimeService(
         InstrumentsPersistenceOptions options,
-        IExclusivityLossProvider? exclusivityLossProvider = null,
         ILogger<PostgresInstrumentRuntimeService>? logger = null)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
-        _exclusivityLossProvider = exclusivityLossProvider ?? DefaultExclusivityLossProvider.Instance;
         _logger = logger ?? NullLogger<PostgresInstrumentRuntimeService>.Instance;
     }
 
@@ -205,9 +193,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                     gateState,
                     gateReason,
                     requiresOperatorConfirmation,
-                    hostGeneration,
-                    _exclusivityLossProvider.IsExclusivityLost,
-                    _exclusivityLossProvider.ExclusivityLossReason);
+                    hostGeneration);
 
             await conn.ExecuteAsync(
                 new CommandDefinition(
@@ -302,10 +288,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
             return new ArmOperationResult(ArmOperationStatus.InstrumentNotFound, null, null, $"Instrument '{request.InstrumentId}' is not registered.");
         }
 
-        var (armStatus, armDiagnostic) = InstrumentGatePolicy.EvaluateArmEligibility(
-            runtime,
-            _exclusivityLossProvider.IsExclusivityLost,
-            _exclusivityLossProvider.ExclusivityLossReason);
+        var (armStatus, armDiagnostic) = InstrumentGatePolicy.EvaluateArmEligibility(runtime);
         if (armStatus != ArmOperationStatus.Armed)
         {
             return new ArmOperationResult(armStatus, null, runtime, armDiagnostic);
@@ -557,8 +540,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
 
             var (confirmStatus, confirmDiagnostic) = InstrumentGatePolicy.EvaluateTechnicalConfirmation(
                 runtime,
-                request.ExpectedRuntimeVersion,
-                _exclusivityLossProvider.IsExclusivityLost);
+                request.ExpectedRuntimeVersion);
             if (confirmStatus != TechnicalConfirmationStatus.Confirmed)
             {
                 await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
@@ -697,9 +679,6 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                 transaction,
                 cancellationToken: cancellationToken)).ConfigureAwait(false);
 
-        var isExclusivityLost = _exclusivityLossProvider.IsExclusivityLost ||
-            string.Equals(row.GateState, InstrumentGateStates.BlockedExclusivityLost, StringComparison.Ordinal);
-
         return new InstrumentRuntimeSnapshot(
             InstrumentId: row.InstrumentId,
             DeviceHostId: row.DeviceHostId,
@@ -707,11 +686,10 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
             HostGeneration: row.HostGeneration,
             ConnectionGeneration: row.ConnectionGeneration,
             ActiveOperationId: row.ActiveOperationId,
-            GateState: isExclusivityLost ? InstrumentGateStates.BlockedExclusivityLost : row.GateState,
-            GateReason: isExclusivityLost ? (_exclusivityLossProvider.ExclusivityLossReason ?? row.GateReason) : row.GateReason,
+            GateState: row.GateState,
+            GateReason: row.GateReason,
             RequiresOperatorConfirmation: row.RequiresOperatorConfirmation,
             HasUnknownOperation: hasUnknown,
-            IsExclusivityLost: isExclusivityLost,
             Version: row.Version,
             UpdatedAtUtc: row.UpdatedAtUtc);
     }

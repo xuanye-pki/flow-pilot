@@ -38,7 +38,6 @@ internal sealed class InstrumentAcquisitionPortAdapter(
             ArmOperationStatus.GateClosed => PortArmStatus.GateClosed,
             ArmOperationStatus.InstrumentBusy => PortArmStatus.InstrumentBusy,
             ArmOperationStatus.UnknownOperationBlocking => PortArmStatus.UnknownOperationBlocking,
-            ArmOperationStatus.ExclusivityLost => PortArmStatus.ExclusivityLost,
             ArmOperationStatus.InstrumentNotFound => PortArmStatus.InstrumentNotFound,
             _ => PortArmStatus.GateClosed,
         };
@@ -310,8 +309,7 @@ internal sealed class InstrumentAcquisitionPortAdapter(
         if (runtime is null ||
             !string.Equals(runtime.GateState, InstrumentGateStates.BlockedReconciling, StringComparison.Ordinal) ||
             runtime.ActiveOperationId is not null ||
-            runtime.HasUnknownOperation ||
-            runtime.IsExclusivityLost)
+            runtime.HasUnknownOperation)
         {
             return new ReconciliationCompletionOutcome(false, runtime?.GateState, runtime?.GateReason);
         }

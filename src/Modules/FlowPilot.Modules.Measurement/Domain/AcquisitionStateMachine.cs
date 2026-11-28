@@ -26,7 +26,6 @@ internal static class AcquisitionStateMachine
         PortArmStatus.GateClosed => StartAcquisitionStatus.GateClosed,
         PortArmStatus.InstrumentBusy => StartAcquisitionStatus.InstrumentBusy,
         PortArmStatus.UnknownOperationBlocking => StartAcquisitionStatus.UnknownOperationBlocking,
-        PortArmStatus.ExclusivityLost => StartAcquisitionStatus.ExclusivityLost,
         PortArmStatus.InstrumentNotFound => StartAcquisitionStatus.InstrumentNotFound,
         _ => StartAcquisitionStatus.GateClosed,
     };

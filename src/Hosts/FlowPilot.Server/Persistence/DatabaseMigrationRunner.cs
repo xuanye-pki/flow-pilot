@@ -35,13 +35,6 @@ public static class DatabaseMigrationRunner
                 $"Database migrations may only run under '{SingleInstanceLockIdentity.ServerLockName}', not '{heldLock.LockName}'.");
         }
 
-        var integrity = heldLock.VerifyIntegrity();
-        if (!integrity.IsValid)
-        {
-            throw new InvalidOperationException(
-                $"Cannot execute database migrations because single-instance lock integrity failed: {integrity.Reason}");
-        }
-
         var scripts = LoadEmbeddedScripts(typeof(DatabaseMigrationRunner).Assembly);
         var appliedVersions = new List<string>();
         var skippedVersions = new List<string>();

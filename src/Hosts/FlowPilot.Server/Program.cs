@@ -21,12 +21,10 @@ var builder = WebApplication.CreateBuilder(args);
 
 var lockDirectory = builder.Configuration["FlowPilot:Runtime:LockDirectory"]
     ?? Environment.GetEnvironmentVariable("FLOWPILOT_LOCK_DIR");
-var watchdogIntervalMs = builder.Configuration.GetValue<int?>("FlowPilot:Runtime:WatchdogIntervalMs") ?? 1000;
 var lockOptions = new SingleInstanceLockOptions
 {
     LockName = SingleInstanceLockIdentity.ServerLockName,
     LockDirectory = lockDirectory,
-    WatchdogInterval = TimeSpan.FromMilliseconds(Math.Max(20, watchdogIntervalMs)),
 };
 
 ISingleInstanceLock singleInstanceLock;
@@ -136,12 +134,10 @@ using (singleInstanceLock)
     builder.Services.AddSingleton(lockOptions);
     builder.Services.AddSingleton(singleInstanceLock);
     builder.Services.AddSingleton(gateState);
-    builder.Services.AddSingleton<IExclusivityLossProvider>(new RuntimeGateExclusivityLossAdapter(gateState));
     builder.Services.AddSingleton<IDeviceHostGateObserver>(sp => new RuntimeGateDeviceHostObserver(
         gateState,
         defaultInstrumentId,
         sp));
-    builder.Services.AddHostedService<SingleInstanceLockWatchdog>();
 
     builder.Services.AddHealthChecks();
     builder.Services.AddSignalR();
@@ -227,13 +223,6 @@ using (singleInstanceLock)
 }
 
 public partial class Program;
-
-internal sealed class RuntimeGateExclusivityLossAdapter(RuntimeGateState gateState) : IExclusivityLossProvider
-{
-    public bool IsExclusivityLost => gateState.IsExclusivityLost;
-
-    public string? ExclusivityLossReason => gateState.ExclusivityLossReason;
-}
 
 internal sealed class RuntimeGateDeviceHostObserver(
     RuntimeGateState gateState,
