@@ -103,6 +103,7 @@ public sealed record DeviceHostSessionSnapshot(
     bool RequiresOperatorConfirmation,
     DeviceHardwareIdentity? HardwareIdentity,
     string? LastGateReason,
+    string? AccessSessionId = null,
     InstrumentLinkState InstrumentLinkState = InstrumentLinkState.Unspecified,
     string InstrumentState = "Unknown",
     uint? InstrumentErrorCode = null,
@@ -122,6 +123,7 @@ public enum DeviceCommandStatus
     InstrumentBusy = 6,
     InstrumentDisconnected = 7,
     Rejected = 8,
+    StalePermit = 9,
 }
 
 public enum DeviceOperationState
@@ -158,7 +160,9 @@ public sealed record PassiveScanCommandRequest(
     double EndWavelengthNm,
     double IntervalNm,
     uint ScanSpeedCode,
-    long? OverrideExpectedHostGeneration = null);
+    string? ExpectedConnectionSessionId = null,
+    string? ExpectedAccessSessionId = null,
+    long? AuthorityEpoch = null);
 
 public sealed record DeviceCommandDispatchResult(
     string OperationId,
@@ -273,5 +277,5 @@ public interface IDeviceHostGateway
 
     void MarkReconciliationCompleted();
 
-    bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason);
+    bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason, long? authorityEpoch = null);
 }

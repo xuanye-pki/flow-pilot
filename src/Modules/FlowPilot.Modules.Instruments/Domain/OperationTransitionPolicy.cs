@@ -19,12 +19,11 @@ internal static class OperationTransitionPolicy
         long expectedVersion,
         long expectedAuthorityEpoch)
     {
-        if (currentOp.AuthorityEpoch != expectedAuthorityEpoch ||
-            (runtime is not null && runtime.AuthorityEpoch != expectedAuthorityEpoch && !IsTerminal(currentOp.State)))
+        if (currentOp.AuthorityEpoch != expectedAuthorityEpoch)
         {
             return (
                 AdvanceOperationStatus.RejectedStaleEpoch,
-                $"Stale authority epoch: expected {expectedAuthorityEpoch}, current operation epoch is {currentOp.AuthorityEpoch} (runtime epoch {runtime?.AuthorityEpoch}).");
+                $"Stale authority epoch: expected {expectedAuthorityEpoch}, current operation epoch is {currentOp.AuthorityEpoch}.");
         }
 
         if (currentOp.Version != expectedVersion)

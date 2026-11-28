@@ -1148,7 +1148,7 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
         public Task<(long ConnectionGeneration, string ConnectionSessionId)> IncrementConnectionGenerationAsync(CancellationToken cancellationToken = default)
             => inner.IncrementConnectionGenerationAsync(cancellationToken);
 
-        public Task<PreInvokeJournalResult> TryJournalPreInvokeAsync(string operationId, string deviceCommandId, string actionType, string actionVersion, string semanticDigest, long expectedHostGeneration, CancellationToken cancellationToken = default)
+        public Task<PreInvokeJournalResult> TryJournalPreInvokeAsync(string operationId, string deviceCommandId, string actionType, string actionVersion, string semanticDigest, long? expectedHostGeneration = null, CancellationToken cancellationToken = default)
             => inner.TryJournalPreInvokeAsync(operationId, deviceCommandId, actionType, actionVersion, semanticDigest, expectedHostGeneration, cancellationToken);
 
         public async Task<PreInvokeJournalResult> TryJournalStopAsync(string stopOperationId, string targetOperationId, string reason, string? technicalOriginSummary = null, CancellationToken cancellationToken = default)

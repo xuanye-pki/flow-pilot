@@ -237,7 +237,7 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
         string actionType,
         string actionVersion,
         string semanticDigest,
-        long expectedHostGeneration,
+        long? expectedHostGeneration = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(operationId);
@@ -285,14 +285,15 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
                     $"SemanticDigest mismatch for DeviceCommandId '{deviceCommandId}'.");
             }
 
-            // Ordinary new command must match current HostGeneration.
-            if (expectedHostGeneration != _hostGeneration)
+            // Enforce HostGeneration match only when explicitly requested (e.g., direct store tests).
+            // New gRPC scan dispatch validates HostSessionId + frozen permit triplet instead of duplicating HostGeneration.
+            if (expectedHostGeneration.HasValue && expectedHostGeneration.Value != _hostGeneration)
             {
                 tx.Rollback();
                 return new PreInvokeJournalResult(
                     PreInvokeJournalOutcome.StaleGeneration,
                     null,
-                    $"Expected HostGeneration {expectedHostGeneration} does not match current {_hostGeneration}.");
+                    $"Expected HostGeneration {expectedHostGeneration.Value} does not match current {_hostGeneration}.");
             }
 
             var now = DateTimeOffset.UtcNow;

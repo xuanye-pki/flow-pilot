@@ -290,6 +290,8 @@ public static class AcquisitionEndpoints
                 ConnectionSessionId: hostSession.ConnectionSessionId,
                 ConnectionGeneration: hostSession.ConnectionGeneration,
                 AccessGeneration: hostSession.AccessGeneration,
+                AccessSessionId: hostSession.AccessSessionId,
+                AuthorityEpoch: hostSession.AuthorityEpoch,
                 ControlStreamConnected: hostSession.ControlStreamConnected,
                 SpectrumStreamConnected: hostSession.SpectrumStreamConnected,
                 ControlConnectionId: hostSession.ControlConnectionId,
@@ -385,7 +387,10 @@ public static class AcquisitionEndpoints
             }
 
             processGate.ApplyOperatorConfirmation(body.OperatorName.Trim(), body.Reason.Trim());
-            deviceHostGateway.ConfirmRecoveryAndReopenAcceptance(body.OperatorName.Trim(), body.Reason.Trim());
+            deviceHostGateway.ConfirmRecoveryAndReopenAcceptance(
+                body.OperatorName.Trim(),
+                body.Reason.Trim(),
+                result.Runtime?.AuthorityEpoch);
 
             var publisher = sp.GetService<IAcquisitionEventPublisher>();
             if (publisher is not null && result.Runtime is not null)
@@ -472,6 +477,8 @@ public static class AcquisitionEndpoints
         string? ConnectionSessionId,
         long ConnectionGeneration,
         long AccessGeneration,
+        string? AccessSessionId,
+        long AuthorityEpoch,
         bool ControlStreamConnected,
         bool SpectrumStreamConnected,
         string? ControlConnectionId,

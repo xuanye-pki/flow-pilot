@@ -36,6 +36,7 @@ enum CommandDispatchStatus {
   COMMAND_DISPATCH_STATUS_INSTRUMENT_BUSY = 6;
   COMMAND_DISPATCH_STATUS_INSTRUMENT_DISCONNECTED = 7;
   COMMAND_DISPATCH_STATUS_REJECTED = 8;
+  COMMAND_DISPATCH_STATUS_STALE_PERMIT = 9;
 }
 
 enum OperationExecutionState {
@@ -177,6 +178,7 @@ message ControlWelcome {
   int64 authority_epoch = 7;
   string server_protocol_version = 8;
   bool can_accept_new_ordinary_work = 9;
+  string bound_access_session_id = 10;
 }
 
 message PassiveScanParameters {
@@ -193,12 +195,14 @@ message DispatchCommandRequest {
   string action_version = 4;
   string semantic_digest = 5;
   string expected_host_session_id = 6;
-  int64 expected_host_generation = 7;
+  reserved 7;
+  reserved "expected_host_generation";
   string expected_connection_session_id = 8;
   int64 expected_connection_generation = 9;
   int64 expected_access_generation = 10;
   int64 authority_epoch = 11;
   PassiveScanParameters passive_scan = 12;
+  string expected_access_session_id = 13;
 }
 
 message CommandDispatchResponse {
@@ -263,6 +267,7 @@ message SessionStateReport {
   optional string active_operation_id = 9;
   bool can_accept_new_ordinary_work = 10;
   uint32 pending_spool_chunks = 11;
+  string access_session_id = 12;
   HostStatusSnapshot status_snapshot = 13;
 }
 
@@ -320,6 +325,7 @@ message SpectrumBindRequest {
   string host_session_id = 3;
   int64 host_generation = 4;
   int64 access_generation = 5;
+  string access_session_id = 6;
 }
 
 message SpectrumBindResponse {

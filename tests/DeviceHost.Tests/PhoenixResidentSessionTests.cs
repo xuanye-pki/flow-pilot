@@ -309,7 +309,7 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
 
         public Task<PreInvokeJournalResult> TryJournalPreInvokeAsync(
             string operationId, string deviceCommandId, string actionType, string actionVersion,
-            string semanticDigest, long expectedHostGeneration, CancellationToken cancellationToken = default)
+            string semanticDigest, long? expectedHostGeneration = null, CancellationToken cancellationToken = default)
         {
             if (shouldFailPreInvoke(deviceCommandId))
             {

@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using FlowPilot.Modules.Instruments.Contracts;
+using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Server.Integration;
 
 namespace FlowPilot.Tests.Host;
@@ -59,6 +60,62 @@ public sealed class PhoenixPointDecodingTests
         Assert.Single(okBatch.Chunks);
     }
 
+    [Fact]
+    public async Task DispatchScanAsyncForwardsFrozenTripletAndMapsStalePermitToRejectedNotExecuted()
+    {
+        var opId = Guid.NewGuid();
+        var cmdId = Guid.NewGuid();
+        var gateway = new CapturingDispatchGateway(new DeviceCommandDispatchResult(
+            opId.ToString("D"),
+            cmdId.ToString("D"),
+            DeviceCommandStatus.StalePermit,
+            HostGeneration: 2,
+            ConnectionGeneration: 3,
+            DeviceOperationState.NotExecuted,
+            ObservedPoints: 0,
+            Detail: "Stale permit triplet"));
+
+        var adapter = new InstrumentAcquisitionPortAdapter(new StubRuntimeService(), gateway);
+        var outcome = await adapter.DispatchScanAsync(new DispatchInstrumentScanCommand(
+            opId,
+            cmdId,
+            "PassiveScan",
+            1,
+            "sha256:test",
+            400,
+            405,
+            1,
+            7,
+            ExpectedConnectionSessionId: "conn-frozen-1",
+            ExpectedAccessSessionId: "access-frozen-1",
+            AuthorityEpoch: 42));
+
+        Assert.Equal(PortDispatchStatus.RejectedNotExecuted, outcome.Status);
+        Assert.NotNull(gateway.LastRequest);
+        Assert.Equal("conn-frozen-1", gateway.LastRequest!.ExpectedConnectionSessionId);
+        Assert.Equal("access-frozen-1", gateway.LastRequest.ExpectedAccessSessionId);
+        Assert.Equal(42L, gateway.LastRequest.AuthorityEpoch);
+    }
+
+    private sealed class CapturingDispatchGateway(DeviceCommandDispatchResult resultToReturn) : IDeviceHostGateway
+    {
+        public PassiveScanCommandRequest? LastRequest { get; private set; }
+        public DeviceHostSessionSnapshot GetSessionSnapshot() => throw new NotSupportedException();
+        public Task<DeviceHostLiveSessionState> QueryHostSessionStateAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DeviceCommandDispatchResult> DispatchPassiveScanAsync(PassiveScanCommandRequest request, CancellationToken cancellationToken = default)
+        {
+            LastRequest = request;
+            return Task.FromResult(resultToReturn);
+        }
+        public Task<DeviceStopResult> DispatchStopAsync(DeviceStopRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DeviceOperationQueryResult> QueryOperationAsync(string operationId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DeviceSpoolBatchResult> FetchSpoolChunksAsync(string operationId, string streamId, uint fromChunkIndex, uint maxChunks = 64, uint maxBytes = 1048576, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DeviceSpoolAckResult> AckSpoolRangeAsync(string operationId, string streamId, uint fromChunkIndex, uint toChunkIndexInclusive, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public void MarkReconciliationRequired(string reason) => throw new NotSupportedException();
+        public void MarkReconciliationCompleted() => throw new NotSupportedException();
+        public bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason, long? authorityEpoch = null) => throw new NotSupportedException();
+    }
+
     private sealed class SingleChunkGateway(DeviceSpoolBatchResult initialBatch) : IDeviceHostGateway
     {
         public DeviceSpoolBatchResult NextBatch { get; set; } = initialBatch;
@@ -72,7 +129,7 @@ public sealed class PhoenixPointDecodingTests
         public Task<DeviceSpoolAckResult> AckSpoolRangeAsync(string operationId, string streamId, uint fromChunkIndex, uint toChunkIndexInclusive, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public void MarkReconciliationRequired(string reason) => throw new NotSupportedException();
         public void MarkReconciliationCompleted() => throw new NotSupportedException();
-        public bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason) => throw new NotSupportedException();
+        public bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason, long? authorityEpoch = null) => throw new NotSupportedException();
     }
 
     private sealed class StubRuntimeService : IInstrumentRuntimeService

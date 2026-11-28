@@ -52,6 +52,37 @@ internal static class InstrumentGatePolicy
         return (requestedGateState, requestedGateReason, requestedRequiresConfirmation);
     }
 
+    public static bool ShouldIncrementAuthorityEpochOnGateTransition(
+        InstrumentRuntimeSnapshot current,
+        string effectiveGateState,
+        bool effectiveRequiresConfirmation)
+    {
+        if (string.Equals(effectiveGateState, InstrumentGateStates.BlockedCommunication, StringComparison.Ordinal))
+        {
+            // Increment once when communication drop revokes ordinary acceptance.
+            return !string.Equals(current.GateState, InstrumentGateStates.BlockedCommunication, StringComparison.Ordinal);
+        }
+
+        if (string.Equals(effectiveGateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal))
+        {
+            return !string.Equals(current.GateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal);
+        }
+
+        if (string.Equals(current.GateState, InstrumentGateStates.Open, StringComparison.Ordinal) &&
+            (!string.Equals(effectiveGateState, InstrumentGateStates.Open, StringComparison.Ordinal) || effectiveRequiresConfirmation))
+        {
+            return true;
+        }
+
+        if (string.Equals(effectiveGateState, InstrumentGateStates.BlockedReconciling, StringComparison.Ordinal) &&
+            string.Equals(current.GateState, InstrumentGateStates.BlockedOperatorConfirmation, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
     public static (ArmOperationStatus Status, string? DiagnosticMessage) EvaluateArmEligibility(
         InstrumentRuntimeSnapshot runtime)
     {

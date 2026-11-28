@@ -262,7 +262,7 @@ public sealed class SystemStatusAndSpRouteTests : IAsyncLifetime
         public Task<DeviceSpoolAckResult> AckSpoolRangeAsync(string operationId, string streamId, uint fromChunkIndex, uint toChunkIndexInclusive, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public void MarkReconciliationRequired(string reason) => throw new NotSupportedException();
         public void MarkReconciliationCompleted() => throw new NotSupportedException();
-        public bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason) => throw new NotSupportedException();
+        public bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason, long? authorityEpoch = null) => throw new NotSupportedException();
     }
 
     private sealed class StubMeasurementService(Guid acqId) : IMeasurementAcquisitionService
