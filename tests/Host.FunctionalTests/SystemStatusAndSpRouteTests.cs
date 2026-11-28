@@ -1,10 +1,13 @@
 using System.Net;
+using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
 using FlowPilot.DeviceHost.Grpc;
 using FlowPilot.DeviceHost.Instrument;
 using FlowPilot.DeviceHost.Protocol;
 using FlowPilot.HostRuntime;
+using FlowPilot.Integrations.PhoenixProtocol;
 using FlowPilot.InstrumentSimulator.Configuration;
 using FlowPilot.InstrumentSimulator.Faults;
 using FlowPilot.InstrumentSimulator.Phoenix;
@@ -15,6 +18,7 @@ using FlowPilot.Modules.ScientificData.Contracts.Storage;
 using FlowPilot.Server.DeviceHostAdapter;
 using FlowPilot.Server.Endpoints;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -222,6 +226,249 @@ public sealed class SystemStatusAndSpRouteTests : IAsyncLifetime
         Assert.Equal($"/api/acquisitions/{acqId:D}/sp", infoDoc.RootElement.GetProperty("downloadUrl").GetString());
     }
 
+    [Fact]
+    public async Task RebuildInstrumentSessionEndpointValidatesActiveScanAndPublishesStatusChanged()
+    {
+        var gateway = new StubDeviceHostGateway
+        {
+            Snapshot = new DeviceHostSessionSnapshot(
+                DeviceHostId: "host-1",
+                HostSessionId: "hs-1",
+                HostGeneration: 1,
+                ConnectionSessionId: "cs-1",
+                ConnectionGeneration: 1,
+                AccessGeneration: 1,
+                AuthorityEpoch: 1,
+                ControlStreamConnected: true,
+                SpectrumStreamConnected: true,
+                ControlConnectionId: "c1",
+                SpectrumConnectionId: "s1",
+                CanAcceptNewOrdinaryWork: true,
+                RequiresReconciliation: false,
+                RequiresOperatorConfirmation: false,
+                HardwareIdentity: new DeviceHardwareIdentity("SN-001", "GA", "0.4.5.18", "1.0"),
+                LastGateReason: null,
+                InstrumentLinkState: InstrumentLinkState.PollingTimeoutHold,
+                InstrumentState: "Idle",
+                InstrumentErrorCode: 0,
+                CanExecuteNewScan: false,
+                BlockingReasons: [],
+                PendingSpoolChunks: 0,
+                ActiveOperationId: null),
+            LiveState = new DeviceHostLiveSessionState(true, true, 0, null, null, InstrumentLinkState.PollingTimeoutHold, false, []),
+            RebuildResult = new RebuildInstrumentSessionResult(true, true, "cs-2", 2, InstrumentLinkState.Connected, "Rebuilt"),
+        };
+
+        var gateState = new RuntimeGateState();
+        gateState.MarkStartupReconciled(requiresOperatorConfirmation: false);
+        var publisher = new RecordingEventPublisher();
+
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(gateState);
+        builder.Services.AddSingleton<IDeviceHostGateway>(gateway);
+        builder.Services.AddSingleton<IAcquisitionEventPublisher>(publisher);
+
+        var app = builder.Build();
+        app.MapAcquisitionApi();
+        await app.StartAsync();
+        _asyncDisposables.Add(app);
+
+        var client = app.GetTestClient();
+
+        // 1. Success path returns 200 OK and publishes SystemStatusChanged.
+        var okResp = await client.PostAsJsonAsync("/api/system/rebuild-instrument-session", new { reason = "Operator check" });
+        Assert.Equal(HttpStatusCode.OK, okResp.StatusCode);
+        using (var doc = JsonDocument.Parse(await okResp.Content.ReadAsStringAsync()))
+        {
+            Assert.True(doc.RootElement.GetProperty("succeeded").GetBoolean());
+            Assert.Equal("cs-2", doc.RootElement.GetProperty("connectionSessionId").GetString());
+            Assert.Equal("CONNECTED", doc.RootElement.GetProperty("instrumentLinkState").GetString());
+        }
+
+        Assert.Single(publisher.StatusEvents);
+
+        // 2. Active operation on DeviceHost -> 409 Conflict without calling Rebuild.
+        gateway.Snapshot = gateway.Snapshot with { ActiveOperationId = "op-running-1" };
+        var activeResp = await client.PostAsJsonAsync("/api/system/rebuild-instrument-session", new { });
+        Assert.Equal(HttpStatusCode.Conflict, activeResp.StatusCode);
+
+        // 3. ControlStream disconnected -> 409 Conflict.
+        gateway.Snapshot = gateway.Snapshot with { ActiveOperationId = null, ControlStreamConnected = false };
+        var discResp = await client.PostAsJsonAsync("/api/system/rebuild-instrument-session", new { });
+        Assert.Equal(HttpStatusCode.Conflict, discResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task EndToEndStartupOfflineAutoRecoverPollingTimeoutHoldAndRebuildViaHttpEndpoint()
+    {
+        var freeInstrumentPort = GetFreeTcpPort();
+        var udsPath = Path.Combine(_tempDir, "bridge-r5.sock");
+        var dbPath = Path.Combine(_tempDir, "host-r5.db");
+        var lockObj = SingleInstanceLockFactory.Acquire(new SingleInstanceLockOptions
+        {
+            LockName = SingleInstanceLockIdentity.ComputeDeviceHostLockName(dbPath),
+            LockDirectory = Path.Combine(_tempDir, "locks"),
+        });
+        _disposables.Add(lockObj);
+
+        // Start DeviceHost while Phoenix Mainboard TCP port is offline!
+        var session = await PhoenixResidentSession.StartStrictAsync(
+            lockObj,
+            dbPath,
+            new PhoenixConnectionOptions
+            {
+                Host = "127.0.0.1",
+                Port = freeInstrumentPort,
+                ExpectedSerialNumber = "SIM-L35-E2E",
+                ExpectedModel = "GA",
+                ConnectTimeout = TimeSpan.FromMilliseconds(150),
+                CommandTimeout = TimeSpan.FromMilliseconds(250),
+                FastReconnectWindow = TimeSpan.FromMilliseconds(300),
+                FastReconnectBackoffs = [TimeSpan.FromMilliseconds(75)],
+                OfflineRetryInterval = TimeSpan.FromMilliseconds(100),
+                IdleObservationInterval = TimeSpan.FromMilliseconds(80),
+            });
+        _asyncDisposables.Add(session);
+
+        // Start real Kestrel Server with UDS gRPC bridge + AcquisitionApi.
+        var httpPort = GetFreeTcpPort();
+        var gateState = new RuntimeGateState();
+        gateState.MarkStartupReconciled(requiresOperatorConfirmation: false);
+
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(k =>
+        {
+            k.ListenLocalhost(httpPort);
+            DeviceHostServerTransportConfigurator.ConfigureKestrelListener(
+                k,
+                new DeviceHostServerTransportOptions
+                {
+                    Transport = "uds",
+                    UdsSocketPath = udsPath,
+                });
+        });
+        builder.Services.AddSingleton(gateState);
+        builder.Services.AddServerDeviceHostAdapter(new DeviceHostRegistration("host-1"));
+
+        var app = builder.Build();
+        app.MapDeviceHostGrpcBridge();
+        app.MapAcquisitionApi();
+        await app.StartAsync();
+        _asyncDisposables.Add(app);
+
+        var client = new DeviceHostDualStreamClient(
+            new DeviceHostClientTransportOptions
+            {
+                DeviceHostId = "host-1",
+                Transport = "uds",
+                UdsSocketPath = udsPath,
+            },
+            session);
+        _asyncDisposables.Add(client);
+
+        var conn = await client.ConnectAsync();
+        Assert.True(conn.ControlAccepted && conn.SpectrumAccepted);
+
+        using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{httpPort}") };
+
+        // 1. Server sees DeviceHost online over gRPC while instrument transitions to OFFLINE_RETRYING.
+        await WaitUntilAsync(async () =>
+        {
+            using var doc = JsonDocument.Parse(await http.GetStringAsync("/api/system/status"));
+            var readiness = doc.RootElement.GetProperty("deviceHostReadiness");
+            return readiness.GetProperty("controlStreamConnected").GetBoolean() &&
+                   readiness.GetProperty("instrumentLinkState").GetString() == "OFFLINE_RETRYING";
+        }, TimeSpan.FromSeconds(5));
+
+        // 2. Start simulator on the configured port -> DeviceHost auto-connects & reports CONNECTED!
+        var faults = new SimulatorFaultController();
+        var simOpts = new PhoenixInstrumentOptions
+        {
+            Port = freeInstrumentPort,
+            SerialNumber = "SIM-L35-E2E",
+            Model = "GA",
+        };
+        simOpts.ApplyHardwareProfile(SimulatorHardwareProfile.Lambda35Peak_0_4_5_18);
+        var sim = new PhoenixVirtualInstrument(simOpts, faults: faults);
+        sim.Start();
+        _asyncDisposables.Add(sim);
+
+        string? lastStatusJson = null;
+        await WaitUntilAsync(async () =>
+        {
+            lastStatusJson = await http.GetStringAsync("/api/system/status");
+            using var doc = JsonDocument.Parse(lastStatusJson);
+            var readiness = doc.RootElement.GetProperty("deviceHostReadiness");
+            return readiness.GetProperty("canExecuteNewScan").GetBoolean() &&
+                   readiness.GetProperty("instrumentLinkState").GetString() == "CONNECTED";
+        }, TimeSpan.FromSeconds(5), () => $"Last status: {lastStatusJson}, session.IsConnected={session.IsConnected}, link={session.CurrentInstrumentLinkState}, canAccept={session.CanAcceptNewOrdinaryWork}");
+
+        string? initialConnSessionId;
+        using (var doc = JsonDocument.Parse(await http.GetStringAsync("/api/system/status")))
+        {
+            initialConnSessionId = doc.RootElement.GetProperty("deviceHostReadiness").GetProperty("connectionSessionId").GetString();
+        }
+
+        // 3. Put instrument into POLLING_TIMEOUT_HOLD via GetSysState timeout, then rebuild via HTTP POST!
+        faults.InjectCommandFault(PhoenixCommandIds.GetSysState, new CommandFaultRule(DropSilently: true, RemainingCount: 100));
+        await WaitUntilAsync(async () =>
+        {
+            using var doc = JsonDocument.Parse(await http.GetStringAsync("/api/system/status"));
+            var readiness = doc.RootElement.GetProperty("deviceHostReadiness");
+            return readiness.GetProperty("instrumentLinkState").GetString() == "POLLING_TIMEOUT_HOLD";
+        }, TimeSpan.FromSeconds(5));
+
+        faults.Reset();
+        var rebuildResp = await http.PostAsJsonAsync("/api/system/rebuild-instrument-session", new { reason = "E2E HTTP rebuild" });
+        Assert.Equal(HttpStatusCode.OK, rebuildResp.StatusCode);
+
+        using (var doc = JsonDocument.Parse(await http.GetStringAsync("/api/system/status")))
+        {
+            var readiness = doc.RootElement.GetProperty("deviceHostReadiness");
+            Assert.Equal("CONNECTED", readiness.GetProperty("instrumentLinkState").GetString());
+            Assert.True(readiness.GetProperty("canExecuteNewScan").GetBoolean());
+            Assert.NotEqual(initialConnSessionId, readiness.GetProperty("connectionSessionId").GetString());
+        }
+    }
+
+    private static int GetFreeTcpPort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
+    private static async Task WaitUntilAsync(Func<Task<bool>> predicate, TimeSpan timeout, Func<string>? failureMessage = null)
+    {
+        var deadline = DateTimeOffset.UtcNow + timeout;
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            if (await predicate())
+            {
+                return;
+            }
+
+            await Task.Delay(30);
+        }
+
+        Assert.True(await predicate(), failureMessage?.Invoke() ?? "Condition was not satisfied within timeout.");
+    }
+
+    private sealed class RecordingEventPublisher : IAcquisitionEventPublisher
+    {
+        public List<(string InstrumentId, string GateState, string? Reason)> StatusEvents { get; } = [];
+        public ValueTask PublishAcquisitionUpdatedAsync(AcquisitionRecord acquisition, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
+        public ValueTask PublishSpectrumChunkStagedAsync(Guid acquisitionId, int startIndex, IReadOnlyList<SpectrumPointDto> points, int totalReceivedPoints, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
+        public ValueTask PublishSystemStatusChangedAsync(string instrumentId, string gateState, string? reason, CancellationToken cancellationToken = default)
+        {
+            StatusEvents.Add((instrumentId, gateState, reason));
+            return ValueTask.CompletedTask;
+        }
+    }
+
     private sealed class StubInstrumentRuntimeService : IInstrumentRuntimeService
     {
         public InstrumentRuntimeSnapshot? Runtime { get; set; }
@@ -253,8 +500,10 @@ public sealed class SystemStatusAndSpRouteTests : IAsyncLifetime
     private sealed class StubDeviceHostGateway : IDeviceHostGateway
     {
         public required DeviceHostSessionSnapshot Snapshot { get; set; }
+        public DeviceHostLiveSessionState LiveState { get; set; } = new(true, true, 0, null);
+        public RebuildInstrumentSessionResult RebuildResult { get; set; } = new(true, true, "cs-2", 2, InstrumentLinkState.Connected, "Rebuilt");
         public DeviceHostSessionSnapshot GetSessionSnapshot() => Snapshot;
-        public Task<DeviceHostLiveSessionState> QueryHostSessionStateAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DeviceHostLiveSessionState> QueryHostSessionStateAsync(CancellationToken cancellationToken = default) => Task.FromResult(LiveState);
         public Task<DeviceCommandDispatchResult> DispatchPassiveScanAsync(PassiveScanCommandRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<DeviceStopResult> DispatchStopAsync(DeviceStopRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<DeviceOperationQueryResult> QueryOperationAsync(string operationId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
@@ -263,6 +512,7 @@ public sealed class SystemStatusAndSpRouteTests : IAsyncLifetime
         public void MarkReconciliationRequired(string reason) => throw new NotSupportedException();
         public void MarkReconciliationCompleted() => throw new NotSupportedException();
         public bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason, long? authorityEpoch = null) => throw new NotSupportedException();
+        public Task<RebuildInstrumentSessionResult> RebuildInstrumentSessionAsync(string? reason = null, CancellationToken cancellationToken = default) => Task.FromResult(RebuildResult);
     }
 
     private sealed class StubMeasurementService(Guid acqId) : IMeasurementAcquisitionService

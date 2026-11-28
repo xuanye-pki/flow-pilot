@@ -211,4 +211,182 @@ describe('StatusGateBar', () => {
     expect(screen.getByText(/Free disk space on the DeviceHost journal\/spool volume\./)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Submit Confirmation/i })).not.toBeInTheDocument();
   });
+
+  it('shows rebuild instrument session button only when no active scan and link state is POLLING_TIMEOUT_HOLD, OFFLINE_RETRYING, or INSTRUMENT_NOT_IDLE', async () => {
+    const user = userEvent.setup();
+    const onRebuild = vi.fn().mockResolvedValue(undefined);
+    const base = makeStatus();
+
+    // 1. Hidden when CONNECTED and Idle
+    const { rerender } = render(
+      <StatusGateBar
+        serverReachable={true}
+        realtimeState="connected"
+        systemStatus={base}
+        confirming={false}
+        confirmError={null}
+        onConfirmRecovery={vi.fn()}
+        onManualResync={vi.fn()}
+        onRebuildInstrumentSession={onRebuild}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: '重建仪器会话' })).not.toBeInTheDocument();
+
+    // 2. Hidden when RECONNECTING_FAST or HARDWARE_IDENTITY_MISMATCH
+    rerender(
+      <StatusGateBar
+        serverReachable={true}
+        realtimeState="connected"
+        systemStatus={{
+          ...base,
+          canAcceptNewWork: false,
+          deviceHostReadiness: {
+            ...base.deviceHostReadiness,
+            instrumentLinkState: 'RECONNECTING_FAST',
+            canExecuteNewScan: false,
+          },
+        }}
+        confirming={false}
+        confirmError={null}
+        onConfirmRecovery={vi.fn()}
+        onManualResync={vi.fn()}
+        onRebuildInstrumentSession={onRebuild}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: '重建仪器会话' })).not.toBeInTheDocument();
+
+    rerender(
+      <StatusGateBar
+        serverReachable={true}
+        realtimeState="connected"
+        systemStatus={{
+          ...base,
+          canAcceptNewWork: false,
+          deviceHostReadiness: {
+            ...base.deviceHostReadiness,
+            instrumentLinkState: 'HARDWARE_IDENTITY_MISMATCH',
+            canExecuteNewScan: false,
+          },
+        }}
+        confirming={false}
+        confirmError={null}
+        onConfirmRecovery={vi.fn()}
+        onManualResync={vi.fn()}
+        onRebuildInstrumentSession={onRebuild}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: '重建仪器会话' })).not.toBeInTheDocument();
+
+    // 3. Hidden when active scan is in progress even if POLLING_TIMEOUT_HOLD
+    rerender(
+      <StatusGateBar
+        serverReachable={true}
+        realtimeState="connected"
+        systemStatus={{
+          ...base,
+          canAcceptNewWork: false,
+          deviceHostReadiness: {
+            ...base.deviceHostReadiness,
+            instrumentLinkState: 'POLLING_TIMEOUT_HOLD',
+            activeOperationId: 'op-active-1',
+            canExecuteNewScan: false,
+          },
+        }}
+        confirming={false}
+        confirmError={null}
+        onConfirmRecovery={vi.fn()}
+        onManualResync={vi.fn()}
+        onRebuildInstrumentSession={onRebuild}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: '重建仪器会话' })).not.toBeInTheDocument();
+
+    // 4. Shown for INSTRUMENT_NOT_IDLE (when no active scan)
+    rerender(
+      <StatusGateBar
+        serverReachable={true}
+        realtimeState="connected"
+        systemStatus={{
+          ...base,
+          canAcceptNewWork: false,
+          deviceHostReadiness: {
+            ...base.deviceHostReadiness,
+            instrumentLinkState: 'CONNECTED',
+            instrumentState: 'Error',
+            canExecuteNewScan: false,
+            blockingReasons: [
+              {
+                code: 'INSTRUMENT_NOT_IDLE',
+                summary: "Instrument state is 'Error' instead of Idle.",
+                nextStep: 'Wait for Idle or rebuild instrument session.',
+              },
+            ],
+          },
+        }}
+        confirming={false}
+        confirmError={null}
+        onConfirmRecovery={vi.fn()}
+        onManualResync={vi.fn()}
+        onRebuildInstrumentSession={onRebuild}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '重建仪器会话' })).toBeInTheDocument();
+
+    // 5. Shown for OFFLINE_RETRYING
+    rerender(
+      <StatusGateBar
+        serverReachable={true}
+        realtimeState="connected"
+        systemStatus={{
+          ...base,
+          canAcceptNewWork: false,
+          deviceHostReadiness: {
+            ...base.deviceHostReadiness,
+            instrumentLinkState: 'OFFLINE_RETRYING',
+            canExecuteNewScan: false,
+          },
+        }}
+        confirming={false}
+        confirmError={null}
+        onConfirmRecovery={vi.fn()}
+        onManualResync={vi.fn()}
+        onRebuildInstrumentSession={onRebuild}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '重建仪器会话' })).toBeInTheDocument();
+
+    // 6. Shown for POLLING_TIMEOUT_HOLD and opens lightweight confirmation dialog before calling handler
+    rerender(
+      <StatusGateBar
+        serverReachable={true}
+        realtimeState="connected"
+        systemStatus={{
+          ...base,
+          canAcceptNewWork: false,
+          deviceHostReadiness: {
+            ...base.deviceHostReadiness,
+            instrumentLinkState: 'POLLING_TIMEOUT_HOLD',
+            canExecuteNewScan: false,
+          },
+        }}
+        confirming={false}
+        confirmError={null}
+        onConfirmRecovery={vi.fn()}
+        onManualResync={vi.fn()}
+        onRebuildInstrumentSession={onRebuild}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: '重建仪器会话' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(onRebuild).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: '取消' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(onRebuild).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: '重建仪器会话' }));
+    await user.click(screen.getByRole('button', { name: '确认重建' }));
+    expect(onRebuild).toHaveBeenCalledTimes(1);
+  });
 });

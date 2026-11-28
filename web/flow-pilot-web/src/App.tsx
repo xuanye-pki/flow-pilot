@@ -59,6 +59,8 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
 
   const [confirming, setConfirming] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [rebuilding, setRebuilding] = useState(false);
+  const [rebuildError, setRebuildError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -339,6 +341,22 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
     }
   }
 
+  async function handleRebuildInstrumentSession(reason?: string) {
+    setRebuilding(true);
+    setRebuildError(null);
+    try {
+      await api.rebuildInstrumentSession({
+        instrumentId: instrumentIdRef.current,
+        reason,
+      });
+    } catch (err) {
+      setRebuildError(formatError(err));
+    } finally {
+      await resyncAll(selectedIdRef.current);
+      setRebuilding(false);
+    }
+  }
+
   async function handleStartScan(payload: StartAcquisitionPayload) {
     setStarting(true);
     setActionError(null);
@@ -401,7 +419,11 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
         statusError={statusError}
         confirming={confirming}
         confirmError={confirmError}
+        hasActiveAcquisition={Boolean(activeAcquisition)}
+        rebuilding={rebuilding}
+        rebuildError={rebuildError}
         onConfirmRecovery={handleConfirmRecovery}
+        onRebuildInstrumentSession={handleRebuildInstrumentSession}
         onManualResync={() => void resyncAll(selectedIdRef.current)}
       />
 

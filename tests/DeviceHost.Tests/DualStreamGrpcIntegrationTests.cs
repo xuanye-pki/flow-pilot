@@ -73,7 +73,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         }
     }
 
-    private PhoenixVirtualInstrument StartSimulator(out SimulatorFaultController faults)
+    private PhoenixVirtualInstrument StartSimulator(out SimulatorFaultController faults, Action<PhoenixInstrumentOptions>? configure = null)
     {
         var opts = new PhoenixInstrumentOptions
         {
@@ -82,6 +82,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
             Model = "GA",
         };
         opts.ApplyHardwareProfile(SimulatorHardwareProfile.Lambda35Peak_0_4_5_18);
+        configure?.Invoke(opts);
         faults = new SimulatorFaultController();
         var sim = new PhoenixVirtualInstrument(opts, faults: faults);
         sim.Start();
@@ -876,10 +877,203 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
 
         // Full reconnect receives authoritative epoch 10 in ControlWelcome!
         await client.DisconnectAllAsync();
+        await WaitUntilAsync(() => !coordinator.GetSessionSnapshot().ControlStreamConnected);
         var connAfterReconnect = await client.ConnectAsync();
         Assert.True(connAfterReconnect.ControlAccepted);
         Assert.Equal(10L, connAfterReconnect.BoundAuthorityEpoch);
         Assert.Equal(10L, client.BoundAuthorityEpoch);
+    }
+
+    [Fact]
+    public async Task IdleTcpDisconnectPushesReconnectSnapshotAndAutoRecoversWithNewConnectionSessionIdAndInvalidatesOldPermit()
+    {
+        var freePort = GetFreeTcpPort();
+        var sim = StartSimulator(out _, o => o.Port = freePort);
+        var dbPath = Path.Combine(_tempDir, "grpc-idle-autorecover.db");
+        var heldLock = SingleInstanceLockFactory.Acquire(new SingleInstanceLockOptions
+        {
+            LockName = SingleInstanceLockIdentity.ComputeDeviceHostLockName(dbPath),
+            LockDirectory = Path.Combine(_tempDir, "locks"),
+        });
+        _disposables.Add(heldLock);
+
+        var session = await PhoenixResidentSession.StartStrictAsync(
+            heldLock,
+            dbPath,
+            new PhoenixConnectionOptions
+            {
+                Host = "127.0.0.1",
+                Port = freePort,
+                ExpectedSerialNumber = "SIM-L35-GRPC",
+                ExpectedModel = "GA",
+                ConnectTimeout = TimeSpan.FromMilliseconds(200),
+                CommandTimeout = TimeSpan.FromSeconds(2),
+                FastReconnectWindow = TimeSpan.FromMilliseconds(400),
+                FastReconnectBackoffs = [TimeSpan.FromMilliseconds(80)],
+                OfflineRetryInterval = TimeSpan.FromMilliseconds(100),
+                IdleObservationInterval = TimeSpan.FromMilliseconds(60),
+            });
+        _asyncDisposables.Add(session);
+
+        var udsPath = Path.Combine(_tempDir, "grpc-idle-autorecover.sock");
+        var fakeRuntime = new FakeInstrumentRuntimeService(initialAuthorityEpoch: 1);
+        var observer = new RecordingHostStatusObserver();
+        var (_, coordinator) = await StartGrpcServerAsync(
+            new DeviceHostServerTransportOptions { Transport = "uds", UdsSocketPath = udsPath },
+            new DeviceHostRegistration("host-1"),
+            gateObserver: observer,
+            runtimeService: fakeRuntime);
+
+        var client = new DeviceHostDualStreamClient(
+            new DeviceHostClientTransportOptions { DeviceHostId = "host-1", Transport = "uds", UdsSocketPath = udsPath },
+            session);
+        _asyncDisposables.Add(client);
+
+        var conn = await client.ConnectAsync();
+        Assert.True(conn.ControlAccepted && conn.SpectrumAccepted);
+        await WaitUntilAsync(() => coordinator.GetSessionSnapshot().CanExecuteNewScan);
+        var oldSnap = coordinator.GetSessionSnapshot();
+
+        // Drop instrument TCP while idle -> Host pushes RECONNECTING_FAST / OFFLINE_RETRYING without triggering confirmation!
+        await sim.DisposeAsync();
+        await WaitUntilAsync(() => !coordinator.GetSessionSnapshot().CanExecuteNewScan &&
+                                   coordinator.GetSessionSnapshot().InstrumentLinkState is Contracts.InstrumentLinkState.ReconnectingFast or Contracts.InstrumentLinkState.OfflineRetrying);
+
+        Assert.False(coordinator.GetSessionSnapshot().RequiresOperatorConfirmation);
+        Assert.Equal(1L, fakeRuntime.CurrentEpoch);
+
+        // Bring simulator back -> Host reconnects, mints new ConnectionSessionId, pushes CONNECTED & auto-recovers!
+        StartSimulator(out _, o => o.Port = freePort);
+        await WaitUntilAsync(() => coordinator.GetSessionSnapshot().CanExecuteNewScan &&
+                                   coordinator.GetSessionSnapshot().InstrumentLinkState == Contracts.InstrumentLinkState.Connected);
+
+        var newSnap = coordinator.GetSessionSnapshot();
+        Assert.NotEqual(oldSnap.ConnectionSessionId, newSnap.ConnectionSessionId);
+        Assert.True(newSnap.ConnectionGeneration > oldSnap.ConnectionGeneration);
+        Assert.False(newSnap.RequiresOperatorConfirmation);
+
+        // Old frozen ConnectionSessionId MUST be rejected with StalePermit!
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 200, 205, 1, (uint)PhoenixScanSpeed.Speed480);
+        var staleDispatch = await coordinator.DispatchPassiveScanAsync(new PassiveScanCommandRequest(
+            "op-stale-after-idle-reconn", "cmd-stale-after-idle-reconn", "PassiveScan", "v1", digest,
+            200, 205, 1, (uint)PhoenixScanSpeed.Speed480,
+            oldSnap.ConnectionSessionId, oldSnap.AccessSessionId, oldSnap.AuthorityEpoch));
+        Assert.Equal(DeviceCommandStatus.StalePermit, staleDispatch.Status);
+        Assert.Equal(DeviceOperationState.NotExecuted, staleDispatch.ExecutionState);
+    }
+
+    [Fact]
+    public async Task RebuildInstrumentSessionViaControlStreamRebuildsTcpAndPreservesOperatorConfirmationGate()
+    {
+        var sim = StartSimulator(out var faults);
+        var session = await StartPhoenixSessionAsync(sim.Port, "grpc-rebuild.db");
+        var udsPath = Path.Combine(_tempDir, "grpc-rebuild.sock");
+        var fakeRuntime = new FakeInstrumentRuntimeService(initialAuthorityEpoch: 2);
+        var observer = new RecordingHostStatusObserver();
+
+        var (_, coordinator) = await StartGrpcServerAsync(
+            new DeviceHostServerTransportOptions { Transport = "uds", UdsSocketPath = udsPath },
+            new DeviceHostRegistration("host-1"),
+            gateObserver: observer,
+            runtimeService: fakeRuntime);
+
+        var client = new DeviceHostDualStreamClient(
+            new DeviceHostClientTransportOptions { DeviceHostId = "host-1", Transport = "uds", UdsSocketPath = udsPath },
+            session);
+        _asyncDisposables.Add(client);
+
+        var conn = await client.ConnectAsync();
+        Assert.True(conn.ControlAccepted && conn.SpectrumAccepted);
+        await WaitUntilAsync(() => coordinator.GetSessionSnapshot().CanExecuteNewScan);
+        var oldConnSessionId = coordinator.GetSessionSnapshot().ConnectionSessionId;
+
+        // Put DeviceHost into POLLING_TIMEOUT_HOLD via idle GetSysState drop, AND mark local recovery confirmation required.
+        faults.InjectCommandFault(PhoenixCommandIds.GetSysState, new CommandFaultRule(DropSilently: true, RemainingCount: 1));
+        var obs = await session.ObserveIdleSystemStateAsync();
+        Assert.False(obs.Succeeded);
+        await WaitUntilAsync(() => coordinator.GetSessionSnapshot().InstrumentLinkState == Contracts.InstrumentLinkState.PollingTimeoutHold);
+
+        await session.Journal.MarkRequiresRecoveryConfirmationAsync("Pending recovery confirmation before rebuild");
+        coordinator.MarkReconciliationRequired("Operator confirmation pending");
+
+        var rebuildResult = await ((Contracts.IDeviceHostGateway)coordinator).RebuildInstrumentSessionAsync("Operator rebuild from Server");
+        Assert.True(rebuildResult.Accepted);
+        Assert.True(rebuildResult.Succeeded, rebuildResult.Detail);
+        Assert.Equal(Contracts.InstrumentLinkState.Connected, rebuildResult.InstrumentLinkState);
+        Assert.NotEqual(oldConnSessionId, rebuildResult.ConnectionSessionId);
+
+        var snapAfter = coordinator.GetSessionSnapshot();
+        Assert.Equal(Contracts.InstrumentLinkState.Connected, snapAfter.InstrumentLinkState);
+        Assert.Equal(rebuildResult.ConnectionSessionId, snapAfter.ConnectionSessionId);
+        // Confirmation gate MUST remain required!
+        Assert.True(snapAfter.RequiresOperatorConfirmation);
+        Assert.False(snapAfter.CanExecuteNewScan);
+    }
+
+    [Fact]
+    public async Task MidScanTcpDisconnectRevokesServerPermitWhileGrpcRemainsConnected()
+    {
+        var freePort = GetFreeTcpPort();
+        var sim = StartSimulator(out var faults, o => o.Port = freePort);
+        var dbPath = Path.Combine(_tempDir, "grpc-midscan-revoke.db");
+        var heldLock = SingleInstanceLockFactory.Acquire(new SingleInstanceLockOptions
+        {
+            LockName = SingleInstanceLockIdentity.ComputeDeviceHostLockName(dbPath),
+            LockDirectory = Path.Combine(_tempDir, "locks"),
+        });
+        _disposables.Add(heldLock);
+
+        var session = await PhoenixResidentSession.StartStrictAsync(
+            heldLock,
+            dbPath,
+            new PhoenixConnectionOptions
+            {
+                Host = "127.0.0.1",
+                Port = freePort,
+                ExpectedSerialNumber = "SIM-L35-GRPC",
+                ExpectedModel = "GA",
+                ConnectTimeout = TimeSpan.FromMilliseconds(200),
+                CommandTimeout = TimeSpan.FromSeconds(2),
+                FastReconnectWindow = TimeSpan.FromMilliseconds(400),
+                FastReconnectBackoffs = [TimeSpan.FromMilliseconds(80)],
+                OfflineRetryInterval = TimeSpan.FromMilliseconds(100),
+                IdleObservationInterval = TimeSpan.FromSeconds(30),
+            });
+        _asyncDisposables.Add(session);
+
+        var udsPath = Path.Combine(_tempDir, "grpc-midscan-revoke.sock");
+        var fakeRuntime = new FakeInstrumentRuntimeService(initialAuthorityEpoch: 1);
+        var (_, coordinator) = await StartGrpcServerAsync(
+            new DeviceHostServerTransportOptions { Transport = "uds", UdsSocketPath = udsPath },
+            new DeviceHostRegistration("host-1"),
+            runtimeService: fakeRuntime);
+
+        var client = new DeviceHostDualStreamClient(
+            new DeviceHostClientTransportOptions { DeviceHostId = "host-1", Transport = "uds", UdsSocketPath = udsPath },
+            session);
+        _asyncDisposables.Add(client);
+
+        var conn = await client.ConnectAsync();
+        Assert.True(conn.ControlAccepted && conn.SpectrumAccepted);
+        await WaitUntilAsync(() => coordinator.GetSessionSnapshot().CanExecuteNewScan);
+
+        var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 3);
+        var snap = coordinator.GetSessionSnapshot();
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 200, 220, 1, (uint)PhoenixScanSpeed.Speed480);
+        var dispatch = await coordinator.DispatchPassiveScanAsync(new PassiveScanCommandRequest(
+            "op-mid-grpc", "cmd-mid-grpc", "PassiveScan", "v1", digest,
+            200, 220, 1, (uint)PhoenixScanSpeed.Speed480,
+            snap.ConnectionSessionId, snap.AccessSessionId, snap.AuthorityEpoch));
+        Assert.Equal(DeviceCommandStatus.Accepted, dispatch.Status);
+
+        await barrier.WaitUntilReachedAsync(CancellationToken.None);
+        faults.InjectDisconnectBeforePassiveRead(readOrdinal: 1);
+        barrier.Release();
+
+        await WaitUntilAsync(() => coordinator.GetSessionSnapshot().RequiresOperatorConfirmation && !coordinator.GetSessionSnapshot().CanAcceptNewOrdinaryWork);
+        Assert.True(fakeRuntime.CurrentEpoch > 1);
+        Assert.True(coordinator.GetSessionSnapshot().ControlStreamConnected);
+        Assert.True(coordinator.GetSessionSnapshot().SpectrumStreamConnected);
     }
 
     private sealed class FakeInstrumentRuntimeService(long initialAuthorityEpoch) : IInstrumentRuntimeService

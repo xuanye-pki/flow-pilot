@@ -12,7 +12,11 @@ export interface StatusGateBarProps {
   statusError?: string | null;
   confirming: boolean;
   confirmError: string | null;
+  hasActiveAcquisition?: boolean;
+  rebuilding?: boolean;
+  rebuildError?: string | null;
   onConfirmRecovery: (payload: ConfirmRecoveryPayload) => Promise<void>;
+  onRebuildInstrumentSession?: (reason?: string) => Promise<void>;
   onManualResync: () => void;
 }
 
@@ -23,12 +27,17 @@ export function StatusGateBar({
   statusError,
   confirming,
   confirmError,
+  hasActiveAcquisition = false,
+  rebuilding = false,
+  rebuildError = null,
   onConfirmRecovery,
+  onRebuildInstrumentSession,
   onManualResync,
 }: StatusGateBarProps) {
   const [operatorName, setOperatorName] = useState('');
   const [reason, setReason] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [confirmRebuildOpen, setConfirmRebuildOpen] = useState(false);
 
   const serverPermit = systemStatus?.serverPermit ?? null;
   const hostReadiness = systemStatus?.deviceHostReadiness ?? null;
@@ -53,6 +62,23 @@ export function StatusGateBar({
 
   const deviceHostConnected = Boolean(
     hostReadiness?.controlStreamConnected && hostReadiness?.spectrumStreamConnected,
+  );
+
+  const hasActiveScan = Boolean(
+    hasActiveAcquisition ||
+      hostReadiness?.activeOperationId ||
+      serverPermit?.activeOperationId ||
+      hostReadiness?.blockingReasons.some((r) => r.code === 'ACTIVE_OPERATION_IN_PROGRESS'),
+  );
+
+  const canRebuildInstrumentSession = Boolean(
+    onRebuildInstrumentSession &&
+      serverReachable &&
+      hostReadiness?.controlStreamConnected &&
+      !hasActiveScan &&
+      (hostReadiness.instrumentLinkState === 'POLLING_TIMEOUT_HOLD' ||
+        hostReadiness.instrumentLinkState === 'OFFLINE_RETRYING' ||
+        hostReadiness.blockingReasons.some((r) => r.code === 'INSTRUMENT_NOT_IDLE')),
   );
 
   const hardware = hostReadiness?.hardwareIdentity ?? null;
@@ -281,6 +307,54 @@ export function StatusGateBar({
               </ul>
             ) : (
               <p className="empty-hint">No active DeviceHost blocking reasons.</p>
+            )}
+
+            {canRebuildInstrumentSession && (
+              <div className="rebuild-actions">
+                {!confirmRebuildOpen ? (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={rebuilding}
+                    onClick={() => setConfirmRebuildOpen(true)}
+                  >
+                    重建仪器会话
+                  </button>
+                ) : (
+                  <div className="rebuild-confirm-dialog" role="dialog" aria-label="确认重建仪器会话">
+                    <p className="rebuild-confirm-text">
+                      将受控关闭当前仪器 TCP 连接并重新执行排他登录、硬件身份核验与 Idle 检查；旧连接会话许可将立即失效，且不会跳过任何待完成的人工恢复确认门禁。
+                    </p>
+                    <div className="rebuild-confirm-buttons">
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={rebuilding}
+                        onClick={async () => {
+                          setConfirmRebuildOpen(false);
+                          await onRebuildInstrumentSession?.('Operator confirmed instrument session rebuild');
+                        }}
+                      >
+                        {rebuilding ? '重建中…' : '确认重建'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={rebuilding}
+                        onClick={() => setConfirmRebuildOpen(false)}
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {rebuildError && (
+                  <p className="form-error" role="alert">
+                    {rebuildError}
+                  </p>
+                )}
+              </div>
             )}
           </section>
         </div>

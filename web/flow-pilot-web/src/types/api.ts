@@ -256,6 +256,20 @@ export interface ConfirmRecoveryPayload {
   expectedRuntimeVersion: number;
 }
 
+export interface RebuildInstrumentSessionPayload {
+  instrumentId?: string;
+  reason?: string;
+}
+
+export interface RebuildInstrumentSessionResult {
+  accepted: boolean;
+  succeeded: boolean;
+  connectionSessionId: string | null;
+  connectionGeneration: number;
+  instrumentLinkState: InstrumentLinkState | string;
+  detail: string | null;
+}
+
 export interface AcquisitionUpdatedHubEvent {
   acquisitionId: string;
   instrumentId: string;

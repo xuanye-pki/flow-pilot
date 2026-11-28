@@ -1,5 +1,8 @@
+using System.Net;
+using System.Net.Sockets;
 using FlowPilot.DeviceHost.Instrument;
 using FlowPilot.DeviceHost.Protocol;
+using FlowPilot.DeviceHost.Protocol.V1;
 using FlowPilot.DeviceHost.Storage;
 using FlowPilot.HostRuntime;
 using FlowPilot.Integrations.PhoenixProtocol;
@@ -123,8 +126,252 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
             CommandTimeout = TimeSpan.FromSeconds(3),
         };
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options));
+        await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options);
+        Assert.False(session.IsConnected);
+        Assert.False(session.CanAcceptNewOrdinaryWork);
+        Assert.Equal(InstrumentLinkState.HardwareIdentityMismatch, session.CurrentInstrumentLinkState);
+        var elig = await session.EvaluateExecutionEligibilityAsync();
+        Assert.False(elig.CanExecuteNewScan);
+        Assert.Contains(elig.BlockingReasons, r => r.Code == HostBlockingReasonCode.HardwareIdentityMismatch);
+    }
+
+    [Fact]
+    public async Task RuntimeReconnectHardwareIdentityMismatchStopsAutoRetryAndHardBlocks()
+    {
+        var freePort = GetFreeTcpPort();
+        var sim = StartSimulator(out _, o =>
+        {
+            o.Port = freePort;
+            o.SerialNumber = "SIM-EXPECTED-001";
+            o.Model = "GA";
+        });
+        var dbPath = Path.Combine(_tempDir, "runtime-mismatch.db");
+        using var heldLock = AcquireTempLock(dbPath);
+        var fakeTime = new TestFakeTimeProvider(new DateTimeOffset(2026, 11, 28, 4, 20, 0, TimeSpan.Zero));
+
+        var options = new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = freePort,
+            ExpectedSerialNumber = "SIM-EXPECTED-001",
+            ExpectedModel = "GA",
+            ConnectTimeout = TimeSpan.FromMilliseconds(200),
+            CommandTimeout = TimeSpan.FromSeconds(2),
+            FastReconnectWindow = TimeSpan.FromSeconds(5),
+            FastReconnectBackoffs = [TimeSpan.FromMilliseconds(200)],
+            OfflineRetryInterval = TimeSpan.FromSeconds(2),
+            IdleObservationInterval = TimeSpan.FromSeconds(30),
+            TimeProvider = fakeTime,
+        };
+
+        await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options);
+        Assert.True(session.CanAcceptNewOrdinaryWork);
+        var initialConnGen = session.Store.ConnectionGeneration;
+
+        // Disconnect expected instrument and swap in an instrument with a mismatched model/serial on the same port.
+        await sim.DisposeAsync();
+        var obs = await session.ObserveIdleSystemStateAsync();
+        Assert.False(obs.Succeeded);
+        Assert.Equal(InstrumentLinkState.ReconnectingFast, session.CurrentInstrumentLinkState);
+
+        var wrongSim = StartSimulator(out _, o =>
+        {
+            o.Port = freePort;
+            o.SerialNumber = "SIM-WRONG-999";
+            o.Model = "GB";
+        });
+
+        await AdvanceUntilAsync(
+            fakeTime,
+            TimeSpan.FromMilliseconds(200),
+            () => session.CurrentInstrumentLinkState == InstrumentLinkState.HardwareIdentityMismatch);
+
+        Assert.False(session.IsConnected);
+        Assert.False(session.CanAcceptNewOrdinaryWork);
+        Assert.Equal(initialConnGen, session.Store.ConnectionGeneration);
+
+        // Even if the expected instrument is restored later, auto-retry MUST remain stopped in hard-block state.
+        await wrongSim.DisposeAsync();
+        StartSimulator(out _, o =>
+        {
+            o.Port = freePort;
+            o.SerialNumber = "SIM-EXPECTED-001";
+            o.Model = "GA";
+        });
+
+        fakeTime.Advance(TimeSpan.FromSeconds(30));
+        await Task.Delay(100);
+        Assert.False(session.IsConnected);
+        Assert.Equal(InstrumentLinkState.HardwareIdentityMismatch, session.CurrentInstrumentLinkState);
+        var elig = await session.EvaluateExecutionEligibilityAsync();
+        Assert.False(elig.CanExecuteNewScan);
+        Assert.Contains(elig.BlockingReasons, r => r.Code == HostBlockingReasonCode.HardwareIdentityMismatch);
+    }
+
+    [Fact]
+    public async Task MidScanDisconnectEntersReconnectAndKeepsRecoveryConfirmationRequiredAfterReconnect()
+    {
+        var freePort = GetFreeTcpPort();
+        var sim = StartSimulator(out var faults, o => o.Port = freePort);
+        var dbPath = Path.Combine(_tempDir, "midscan-disconnect.db");
+        using var heldLock = AcquireTempLock(dbPath);
+        var fakeTime = new TestFakeTimeProvider(new DateTimeOffset(2026, 11, 28, 4, 30, 0, TimeSpan.Zero));
+
+        var options = new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = freePort,
+            ExpectedSerialNumber = "SIM-L35-001",
+            ExpectedModel = "GA",
+            ConnectTimeout = TimeSpan.FromMilliseconds(200),
+            CommandTimeout = TimeSpan.FromSeconds(2),
+            FastReconnectWindow = TimeSpan.FromSeconds(5),
+            FastReconnectBackoffs = [TimeSpan.FromMilliseconds(200)],
+            OfflineRetryInterval = TimeSpan.FromSeconds(2),
+            IdleObservationInterval = TimeSpan.FromSeconds(30),
+            TimeProvider = fakeTime,
+        };
+
+        await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options);
+        var oldConnSessionId = session.Store.ConnectionSessionId;
+        var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 3);
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 200, 220, 1, (uint)PhoenixScanSpeed.Speed480);
+
+        var dispatch = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-midscan-disc", "cmd-midscan-disc", "PassiveScan", "v1", digest,
+            session.Store.HostGeneration, 200, 220, 1, PhoenixScanSpeed.Speed480));
+        Assert.Equal(PreInvokeJournalOutcome.Journaled, dispatch.JournalOutcome);
+
+        await barrier.WaitUntilReachedAsync(CancellationToken.None);
+        faults.InjectDisconnectBeforePassiveRead(readOrdinal: 1);
+        barrier.Release();
+        await dispatch.CompletionTask!;
+
+        Assert.False(session.IsConnected);
+        Assert.True(session.Journal.RequiresRecoveryConfirmationFlag);
+        Assert.Equal(InstrumentLinkState.ReconnectingFast, session.CurrentInstrumentLinkState);
+
+        // Wait for reconnect on the still-listening simulator -> TCP reconnects and mints new ConnectionSessionId,
+        // but CanExecuteNewScan MUST remain false until Server confirms recovery!
+        await AdvanceUntilAsync(fakeTime, TimeSpan.FromMilliseconds(200), () => session.IsConnected);
+        Assert.Equal(InstrumentLinkState.Connected, session.CurrentInstrumentLinkState);
+        Assert.NotEqual(oldConnSessionId, session.Store.ConnectionSessionId);
+        Assert.False(session.CanAcceptNewOrdinaryWork);
+
+        // Even after spool drains, RequiresRecoveryConfirmationFlag keeps CanExecuteNewScan closed until Server confirms.
+        await session.Spool.AckSpoolRangeAsync("op-midscan-disc", "primary", 0, 100);
+        var eligBeforeConfirm = await session.EvaluateExecutionEligibilityAsync();
+        Assert.False(eligBeforeConfirm.CanExecuteNewScan);
+        Assert.Contains(eligBeforeConfirm.BlockingReasons, r => r.Code == HostBlockingReasonCode.RecoveryConfirmationRequired);
+    }
+
+    [Fact]
+    public async Task PollingTimeoutHoldPreservesTcpAndManualRebuildMintsNewSessionWithoutBypassingUnknownGate()
+    {
+        var sim = StartSimulator(out var faults);
+        var dbPath = Path.Combine(_tempDir, "polling-timeout-rebuild.db");
+        using var heldLock = AcquireTempLock(dbPath);
+
+        var options = new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = sim.Port,
+            ExpectedSerialNumber = "SIM-L35-001",
+            ExpectedModel = "GA",
+            CommandTimeout = TimeSpan.FromMilliseconds(250),
+            StopTimeout = TimeSpan.FromSeconds(2),
+            IdleObservationInterval = TimeSpan.FromSeconds(30),
+        };
+
+        await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options);
+        var oldConnSessionId = session.Store.ConnectionSessionId;
+        var oldConnGen = session.Store.ConnectionGeneration;
+
+        // 1. Trigger pure polling timeout mid-scan -> preserves TCP connection, marks POLLING_TIMEOUT_HOLD.
+        var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 3);
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 200, 220, 1, (uint)PhoenixScanSpeed.Speed480);
+        var dispatch = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-poll-timeout", "cmd-poll-timeout", "PassiveScan", "v1", digest,
+            session.Store.HostGeneration, 200, 220, 1, PhoenixScanSpeed.Speed480));
+        await barrier.WaitUntilReachedAsync(CancellationToken.None);
+
+        faults.InjectCommandFault(PhoenixCommandIds.ScanPassiveRead, new CommandFaultRule(DropSilently: true, RemainingCount: 1));
+        barrier.Release();
+        await dispatch.CompletionTask!;
+
+        Assert.True(session.IsConnected);
+        Assert.Equal(InstrumentLinkState.PollingTimeoutHold, session.CurrentInstrumentLinkState);
+        var holdElig = await session.EvaluateExecutionEligibilityAsync();
+        Assert.False(holdElig.CanExecuteNewScan);
+        Assert.Contains(holdElig.BlockingReasons, r => r.Code == HostBlockingReasonCode.InstrumentPollingTimeoutHold);
+        Assert.Contains(holdElig.BlockingReasons, r => r.Code == HostBlockingReasonCode.UnconfirmedUnknownOperation);
+
+        // Reset simulator faults and let rebuild reconnect cleanly.
+        faults.Reset();
+        var rebuild = await session.RebuildInstrumentSessionAsync("Operator inspected scan evidence");
+        Assert.True(rebuild.Accepted);
+        Assert.True(rebuild.Succeeded, rebuild.Detail);
+        Assert.Equal(InstrumentLinkState.Connected, rebuild.InstrumentLinkState);
+        Assert.NotEqual(oldConnSessionId, rebuild.ConnectionSessionId);
+        Assert.Equal(oldConnGen + 1, rebuild.ConnectionGeneration);
+        Assert.True(session.IsConnected);
+        Assert.Equal(InstrumentLinkState.Connected, session.CurrentInstrumentLinkState);
+        Assert.Equal(PhoenixSystemState.Idle, session.LastObservedSystemState);
+
+        // Pending Unknown / confirmation gate MUST NOT be bypassed by RebuildInstrumentSession!
+        var afterRebuildElig = await session.EvaluateExecutionEligibilityAsync();
+        Assert.False(afterRebuildElig.CanExecuteNewScan);
+        Assert.Contains(afterRebuildElig.BlockingReasons, r => r.Code == HostBlockingReasonCode.UnconfirmedUnknownOperation);
+        Assert.DoesNotContain(afterRebuildElig.BlockingReasons, r => r.Code == HostBlockingReasonCode.InstrumentPollingTimeoutHold);
+    }
+
+    [Fact]
+    public async Task RebuildInstrumentSessionRejectsWhenActiveScanIsInProgressAndRecoversFromIdleTimeoutHold()
+    {
+        var sim = StartSimulator(out var faults);
+        var dbPath = Path.Combine(_tempDir, "rebuild-idle-hold.db");
+        using var heldLock = AcquireTempLock(dbPath);
+
+        var options = new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = sim.Port,
+            CommandTimeout = TimeSpan.FromMilliseconds(250),
+            IdleObservationInterval = TimeSpan.FromSeconds(30),
+        };
+
+        await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options);
+
+        // 1. Reject rebuild while an active scan is running.
+        var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 2);
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 200, 210, 1, (uint)PhoenixScanSpeed.Speed480);
+        var scan = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-active-rebuild", "cmd-active-rebuild", "PassiveScan", "v1", digest,
+            session.Store.HostGeneration, 200, 210, 1, PhoenixScanSpeed.Speed480));
+        await barrier.WaitUntilReachedAsync(CancellationToken.None);
+
+        var rejectedRebuild = await session.RebuildInstrumentSessionAsync("Should reject while active");
+        Assert.False(rejectedRebuild.Accepted);
+        Assert.False(rejectedRebuild.Succeeded);
+
+        barrier.Release();
+        await scan.CompletionTask!;
+
+        // 2. Idle GetSysState timeout -> POLLING_TIMEOUT_HOLD without Unknown -> rebuild restores CanExecuteNewScan!
+        faults.InjectCommandFault(PhoenixCommandIds.GetSysState, new CommandFaultRule(DropSilently: true, RemainingCount: 1));
+        var failedObs = await session.ObserveIdleSystemStateAsync();
+        Assert.False(failedObs.Succeeded);
+        Assert.Equal(InstrumentLinkState.PollingTimeoutHold, session.CurrentInstrumentLinkState);
+
+        var beforeConnGen = session.Store.ConnectionGeneration;
+        var okRebuild = await session.RebuildInstrumentSessionAsync("Clear idle polling timeout hold");
+        Assert.True(okRebuild.Accepted);
+        Assert.True(okRebuild.Succeeded, okRebuild.Detail);
+        Assert.Equal(InstrumentLinkState.Connected, okRebuild.InstrumentLinkState);
+        Assert.Equal(beforeConnGen + 1, okRebuild.ConnectionGeneration);
+        Assert.True(session.CanAcceptNewOrdinaryWork);
+        var elig = await session.EvaluateExecutionEligibilityAsync();
+        Assert.True(elig.CanExecuteNewScan);
     }
 
     [Fact]
@@ -288,6 +535,282 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
         if (dispatch.CompletionTask is not null)
         {
             await dispatch.CompletionTask;
+        }
+    }
+
+    [Fact]
+    public async Task StartupOfflineToleranceTransitionsFastReconnectToOfflineRetryingAndConnectsWhenInstrumentAppears()
+    {
+        var freePort = GetFreeTcpPort();
+        var dbPath = Path.Combine(_tempDir, "startup-offline.db");
+        using var heldLock = AcquireTempLock(dbPath);
+        var fakeTime = new TestFakeTimeProvider(new DateTimeOffset(2026, 11, 28, 4, 0, 0, TimeSpan.Zero));
+
+        var options = new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = freePort,
+            ExpectedSerialNumber = "SIM-L35-001",
+            ExpectedModel = "GA",
+            ConnectTimeout = TimeSpan.FromMilliseconds(150),
+            CommandTimeout = TimeSpan.FromSeconds(2),
+            FastReconnectWindow = TimeSpan.FromSeconds(5),
+            FastReconnectBackoffs = [TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1)],
+            OfflineRetryInterval = TimeSpan.FromSeconds(10),
+            IdleObservationInterval = TimeSpan.FromSeconds(30),
+            TimeProvider = fakeTime,
+        };
+
+        // 1. Instrument unreachable at startup -> StartStrictAsync MUST succeed and enter RECONNECTING_FAST!
+        await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options);
+        Assert.False(session.IsConnected);
+        Assert.False(session.CanAcceptNewOrdinaryWork);
+        Assert.Equal(InstrumentLinkState.ReconnectingFast, session.CurrentInstrumentLinkState);
+        Assert.Equal(
+            [
+                StartupStage.LockVerified,
+                StartupStage.DirectoryPermissionsVerified,
+                StartupStage.SqliteOpenedAndRecovered,
+            ],
+            session.CompletedStartupStages);
+
+        var fastElig = await session.EvaluateExecutionEligibilityAsync();
+        Assert.False(fastElig.CanExecuteNewScan);
+        Assert.Contains(fastElig.BlockingReasons, r => r.Code == HostBlockingReasonCode.InstrumentReconnecting);
+
+        // 2. Advance TimeProvider past 5s FastReconnectWindow -> transitions to OFFLINE_RETRYING.
+        await AdvanceUntilAsync(fakeTime, TimeSpan.FromSeconds(1), () => session.CurrentInstrumentLinkState == InstrumentLinkState.OfflineRetrying);
+        var offlineElig = await session.EvaluateExecutionEligibilityAsync();
+        Assert.False(offlineElig.CanExecuteNewScan);
+        Assert.Equal(InstrumentLinkState.OfflineRetrying, offlineElig.InstrumentLinkState);
+        Assert.Contains(offlineElig.BlockingReasons, r => r.Code == HostBlockingReasonCode.InstrumentOffline);
+
+        // 3. Start instrument on the configured port and advance past OfflineRetryInterval -> connects, logs in, verifies identity & Idle, opens scan acceptance!
+        var sim = StartSimulator(out _, o => o.Port = freePort);
+        Assert.Equal(freePort, sim.Port);
+
+        await AdvanceUntilAsync(fakeTime, TimeSpan.FromSeconds(10), () => session.IsConnected && session.CanAcceptNewOrdinaryWork);
+        Assert.Equal(InstrumentLinkState.Connected, session.CurrentInstrumentLinkState);
+        Assert.Equal("SIM-L35-001", session.HardwareIdentity!.SerialNumber);
+        Assert.True(session.Store.ConnectionGeneration >= 1);
+        Assert.False(session.Journal.RequiresRecoveryConfirmationFlag);
+
+        var readyElig = await session.EvaluateExecutionEligibilityAsync();
+        Assert.True(readyElig.CanExecuteNewScan);
+        Assert.Empty(readyElig.BlockingReasons);
+    }
+
+    [Fact]
+    public async Task IdleTcpDisconnectAutoRecoversWithinFastWindowWithoutTriggeringRecoveryConfirmation()
+    {
+        var freePort = GetFreeTcpPort();
+        var sim = StartSimulator(out _, o => o.Port = freePort);
+        var dbPath = Path.Combine(_tempDir, "idle-disconnect-autorecover.db");
+        using var heldLock = AcquireTempLock(dbPath);
+        var fakeTime = new TestFakeTimeProvider(new DateTimeOffset(2026, 11, 28, 4, 10, 0, TimeSpan.Zero));
+
+        var options = new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = freePort,
+            ExpectedSerialNumber = "SIM-L35-001",
+            ExpectedModel = "GA",
+            ConnectTimeout = TimeSpan.FromMilliseconds(200),
+            CommandTimeout = TimeSpan.FromSeconds(2),
+            FastReconnectWindow = TimeSpan.FromSeconds(5),
+            FastReconnectBackoffs = [TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1)],
+            OfflineRetryInterval = TimeSpan.FromSeconds(10),
+            IdleObservationInterval = TimeSpan.FromSeconds(30),
+            TimeProvider = fakeTime,
+        };
+
+        await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options);
+        var oldConnSessionId = session.Store.ConnectionSessionId;
+        var oldConnGen = session.Store.ConnectionGeneration;
+        Assert.True(session.CanAcceptNewOrdinaryWork);
+
+        // Drop simulator TCP while completely idle, then detect via idle observation.
+        await sim.DisposeAsync();
+        var obs = await session.ObserveIdleSystemStateAsync();
+        Assert.False(obs.Succeeded);
+        Assert.False(session.IsConnected);
+        Assert.False(session.CanAcceptNewOrdinaryWork);
+        Assert.Equal(InstrumentLinkState.ReconnectingFast, session.CurrentInstrumentLinkState);
+        Assert.False(session.Journal.RequiresRecoveryConfirmationFlag);
+        Assert.False(session.Journal.HasUnreconciledState);
+
+        // Bring simulator back on same port within the 5s fast window.
+        StartSimulator(out _, o => o.Port = freePort);
+        await AdvanceUntilAsync(fakeTime, TimeSpan.FromMilliseconds(500), () => session.IsConnected && session.CanAcceptNewOrdinaryWork);
+
+        Assert.Equal(InstrumentLinkState.Connected, session.CurrentInstrumentLinkState);
+        Assert.False(session.Journal.RequiresRecoveryConfirmationFlag);
+        Assert.False(session.Journal.HasUnreconciledState);
+        Assert.NotEqual(oldConnSessionId, session.Store.ConnectionSessionId);
+        Assert.True(session.Store.ConnectionGeneration > oldConnGen);
+
+        var elig = await session.EvaluateExecutionEligibilityAsync();
+        Assert.True(elig.CanExecuteNewScan);
+        Assert.Empty(elig.BlockingReasons);
+    }
+
+    private static int GetFreeTcpPort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
+    private static async Task AdvanceUntilAsync(
+        TestFakeTimeProvider timeProvider,
+        TimeSpan step,
+        Func<bool> condition,
+        int maxSteps = 40)
+    {
+        for (var i = 0; i < maxSteps; i++)
+        {
+            if (condition())
+            {
+                return;
+            }
+
+            timeProvider.Advance(step);
+            // Allow background reconnect tasks to run through TCP/gRPC awaits.
+            for (var j = 0; j < 20; j++)
+            {
+                if (condition())
+                {
+                    return;
+                }
+
+                await Task.Delay(25);
+            }
+        }
+
+        Assert.True(condition(), "Condition was not satisfied within expected TimeProvider advances.");
+    }
+
+    private sealed class TestFakeTimeProvider(DateTimeOffset initialUtcNow) : TimeProvider
+    {
+        private readonly Lock _lock = new();
+        private readonly List<FakeTimer> _timers = [];
+        private long _utcTicks = initialUtcNow.ToUniversalTime().UtcTicks;
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            lock (_lock)
+            {
+                return new DateTimeOffset(_utcTicks, TimeSpan.Zero);
+            }
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new FakeTimer(this, callback, state, dueTime, period);
+            lock (_lock)
+            {
+                _timers.Add(timer);
+            }
+
+            if (dueTime == TimeSpan.Zero)
+            {
+                timer.Invoke();
+            }
+
+            return timer;
+        }
+
+        public void Advance(TimeSpan delta)
+        {
+            List<FakeTimer> toFire = [];
+            lock (_lock)
+            {
+                _utcTicks += delta.Ticks;
+                var now = _utcTicks;
+                foreach (var t in _timers)
+                {
+                    if (!t.Disposed && t.DueTicks <= now)
+                    {
+                        toFire.Add(t);
+                        if (t.PeriodTicks > 0)
+                        {
+                            t.DueTicks = now + t.PeriodTicks;
+                        }
+                        else
+                        {
+                            t.DueTicks = long.MaxValue;
+                        }
+                    }
+                }
+            }
+
+            foreach (var t in toFire)
+            {
+                t.Invoke();
+            }
+        }
+
+        internal void Remove(FakeTimer timer)
+        {
+            lock (_lock)
+            {
+                _timers.Remove(timer);
+            }
+        }
+
+        internal long CurrentTicks
+        {
+            get { lock (_lock) return _utcTicks; }
+        }
+
+        internal sealed class FakeTimer : ITimer
+        {
+            private readonly TestFakeTimeProvider _owner;
+            private readonly TimerCallback _callback;
+            private readonly object? _state;
+
+            public FakeTimer(
+                TestFakeTimeProvider owner,
+                TimerCallback callback,
+                object? state,
+                TimeSpan dueTime,
+                TimeSpan period)
+            {
+                _owner = owner;
+                _callback = callback;
+                _state = state;
+                Change(dueTime, period);
+            }
+
+            public long DueTicks { get; set; } = long.MaxValue;
+            public long PeriodTicks { get; private set; } = -1;
+            public bool Disposed { get; private set; }
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                if (Disposed) return false;
+                DueTicks = dueTime == Timeout.InfiniteTimeSpan
+                    ? long.MaxValue
+                    : _owner.CurrentTicks + Math.Max(0, dueTime.Ticks);
+                PeriodTicks = period == Timeout.InfiniteTimeSpan || period <= TimeSpan.Zero
+                    ? -1
+                    : period.Ticks;
+                return true;
+            }
+
+            public void Invoke() => ThreadPool.QueueUserWorkItem(_ => _callback(_state));
+
+            public void Dispose()
+            {
+                Disposed = true;
+                _owner.Remove(this);
+            }
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
         }
     }
 

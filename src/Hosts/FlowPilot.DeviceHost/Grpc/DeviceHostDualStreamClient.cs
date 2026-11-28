@@ -580,6 +580,10 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                         _ = Task.Run(() => HandleGetSessionStateAsync(msg.CorrelationId, ct), ct);
                         break;
 
+                    case ControlServerMessage.PayloadOneofCase.RebuildInstrument:
+                        _ = Task.Run(() => HandleRebuildInstrumentAsync(msg.CorrelationId, msg.RebuildInstrument, ct), ct);
+                        break;
+
                     case ControlServerMessage.PayloadOneofCase.GateUpdate:
                         BoundAuthorityEpoch = msg.GateUpdate.AuthorityEpoch;
                         await _session.ApplyServerGateUpdateAsync(
@@ -624,7 +628,8 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
 
     private void OnSessionHostEventEmitted(string eventType, string operationId, uint observedPoints, string? detail)
     {
-        if (!string.Equals(eventType, "LocalCliStopExecuted", StringComparison.Ordinal))
+        if (!string.Equals(eventType, "LocalCliStopExecuted", StringComparison.Ordinal) &&
+            !string.Equals(eventType, "InstrumentDisconnected", StringComparison.Ordinal))
         {
             return;
         }
@@ -847,6 +852,38 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             {
                 CorrelationId = correlationId,
                 SessionReport = report,
+            }, ct).ConfigureAwait(false);
+        }
+    }
+
+    private async Task HandleRebuildInstrumentAsync(
+        string correlationId,
+        RebuildInstrumentSessionRequest req,
+        CancellationToken ct)
+    {
+        var outcome = await _session.RebuildInstrumentSessionAsync(req.Reason, ct).ConfigureAwait(false);
+        var snapshot = await BuildProtoStatusSnapshotAsync(ct).ConfigureAwait(false);
+
+        var resp = new RebuildInstrumentSessionResponse
+        {
+            Accepted = outcome.Accepted,
+            Succeeded = outcome.Succeeded,
+            ConnectionSessionId = outcome.ConnectionSessionId,
+            ConnectionGeneration = outcome.ConnectionGeneration,
+            InstrumentLinkState = outcome.InstrumentLinkState,
+            StatusSnapshot = snapshot,
+        };
+        if (outcome.Detail is not null)
+        {
+            resp.Detail = outcome.Detail;
+        }
+
+        if (_controlNormalOutbound is not null)
+        {
+            await _controlNormalOutbound.Writer.WriteAsync(new ControlHostMessage
+            {
+                CorrelationId = correlationId,
+                RebuildInstrumentResponse = resp,
             }, ct).ConfigureAwait(false);
         }
     }
