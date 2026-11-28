@@ -260,13 +260,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
             gateUpdate.ConfirmedAtUtc = confirmedAtUtc.Value.ToString("O");
         }
 
-        controlToNotify?.TryEnqueueNormal(new ControlServerMessage
-        {
-            CorrelationId = Guid.NewGuid().ToString("N"),
-            GateUpdate = gateUpdate,
-        });
-
-        return true;
+        return controlToNotify.EnqueueGateUpdate(gateUpdate);
     }
 
     public async Task<Contracts.RebuildInstrumentSessionResult> RebuildInstrumentSessionAsync(
@@ -641,15 +635,11 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                             triggerReason!,
                             streamCts.Token).ConfigureAwait(false);
 
-                        handle.TryEnqueueNormal(new ControlServerMessage
+                        handle.EnqueueGateUpdate(new GateUpdateNotice
                         {
-                            CorrelationId = Guid.NewGuid().ToString("N"),
-                            GateUpdate = new GateUpdateNotice
-                            {
-                                CanAcceptNewOrdinaryWork = false,
-                                AuthorityEpoch = revokedEpoch,
-                                Reason = triggerReason!,
-                            },
+                            CanAcceptNewOrdinaryWork = false,
+                            AuthorityEpoch = revokedEpoch,
+                            Reason = triggerReason!,
                         });
 
                         _gateObserver?.OnCommunicationReconnected(hello.DeviceHostId, hasUnreconciledState: true);
@@ -836,15 +826,11 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
             },
         }, cancellationToken).ConfigureAwait(false);
 
-        controlToOpen?.TryEnqueueNormal(new ControlServerMessage
+        controlToOpen?.EnqueueGateUpdate(new GateUpdateNotice
         {
-            CorrelationId = Guid.NewGuid().ToString("N"),
-            GateUpdate = new GateUpdateNotice
-            {
-                CanAcceptNewOrdinaryWork = true,
-                AuthorityEpoch = openEpoch,
-                Reason = "Initial clean dual-stream binding accepted.",
-            },
+            CanAcceptNewOrdinaryWork = true,
+            AuthorityEpoch = openEpoch,
+            Reason = "Initial clean dual-stream binding accepted.",
         });
 
         if (shouldNotifyReconnected)
@@ -912,15 +898,11 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                     "RawSpectrumStream disconnected.",
                     CancellationToken.None).ConfigureAwait(false);
 
-                activeControlForNotice?.TryEnqueueNormal(new ControlServerMessage
+                activeControlForNotice?.EnqueueGateUpdate(new GateUpdateNotice
                 {
-                    CorrelationId = Guid.NewGuid().ToString("N"),
-                    GateUpdate = new GateUpdateNotice
-                    {
-                        CanAcceptNewOrdinaryWork = false,
-                        AuthorityEpoch = revokedEpoch,
-                        Reason = "RawSpectrumStream disconnected.",
-                    },
+                    CanAcceptNewOrdinaryWork = false,
+                    AuthorityEpoch = revokedEpoch,
+                    Reason = "RawSpectrumStream disconnected.",
                 });
 
                 _gateObserver?.OnCommunicationDisconnected("RawSpectrumStream disconnected.", runtimeSynced);
@@ -1508,6 +1490,13 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         private readonly IServerStreamWriter<ControlServerMessage> _writer;
         private readonly Channel<ControlServerMessage> _urgentStopQueue;
         private readonly Channel<ControlServerMessage> _normalQueue;
+        private readonly Channel<byte> _wakeSignal;
+        private readonly Lock _gateLock = new();
+        private readonly HashSet<string> _pendingConfirmedOpIds = new(StringComparer.Ordinal);
+        private GateUpdateNotice? _pendingGateUpdate;
+        private string? _pendingConfirmationId;
+        private string? _pendingConfirmedAtUtc;
+        private bool _completed;
 
         public ControlStreamHandle(string connectionId, IServerStreamWriter<ControlServerMessage> writer)
         {
@@ -1525,33 +1514,150 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                 SingleReader = true,
                 SingleWriter = false,
             });
+            _wakeSignal = Channel.CreateBounded<byte>(new BoundedChannelOptions(1)
+            {
+                FullMode = BoundedChannelFullMode.DropWrite,
+                SingleReader = true,
+                SingleWriter = false,
+            });
         }
 
         public string ConnectionId { get; }
 
-        public ValueTask WriteUrgentStopAsync(ControlServerMessage message, CancellationToken ct)
-            => _urgentStopQueue.Writer.WriteAsync(message, ct);
+        public async ValueTask WriteUrgentStopAsync(ControlServerMessage message, CancellationToken ct)
+        {
+            await _urgentStopQueue.Writer.WriteAsync(message, ct).ConfigureAwait(false);
+            _wakeSignal.Writer.TryWrite(1);
+        }
 
-        public ValueTask WriteNormalAsync(ControlServerMessage message, CancellationToken ct)
-            => _normalQueue.Writer.WriteAsync(message, ct);
+        public async ValueTask WriteNormalAsync(ControlServerMessage message, CancellationToken ct)
+        {
+            await _normalQueue.Writer.WriteAsync(message, ct).ConfigureAwait(false);
+            _wakeSignal.Writer.TryWrite(1);
+        }
 
-        public bool TryEnqueueNormal(ControlServerMessage message)
-            => _normalQueue.Writer.TryWrite(message);
+        public bool EnqueueGateUpdate(GateUpdateNotice notice)
+        {
+            ArgumentNullException.ThrowIfNull(notice);
+
+            lock (_gateLock)
+            {
+                if (_completed)
+                {
+                    return false;
+                }
+
+                if (_pendingGateUpdate is null || notice.AuthorityEpoch >= _pendingGateUpdate.AuthorityEpoch)
+                {
+                    _pendingGateUpdate = notice.Clone();
+                    _pendingGateUpdate.ConfirmedOperationIds.Clear();
+                }
+                else if (!notice.CanAcceptNewOrdinaryWork)
+                {
+                    // Preserve higher epoch while tightening fail-closed gate closure.
+                    _pendingGateUpdate.CanAcceptNewOrdinaryWork = false;
+                    if (notice.HasReason)
+                    {
+                        _pendingGateUpdate.Reason = notice.Reason;
+                    }
+                }
+
+                foreach (var opId in notice.ConfirmedOperationIds)
+                {
+                    if (!string.IsNullOrWhiteSpace(opId))
+                    {
+                        _pendingConfirmedOpIds.Add(opId);
+                    }
+                }
+
+                if (notice.HasConfirmationId && !string.IsNullOrWhiteSpace(notice.ConfirmationId))
+                {
+                    _pendingConfirmationId = notice.ConfirmationId;
+                }
+
+                if (notice.HasConfirmedAtUtc && !string.IsNullOrWhiteSpace(notice.ConfirmedAtUtc))
+                {
+                    _pendingConfirmedAtUtc = notice.ConfirmedAtUtc;
+                }
+            }
+
+            _wakeSignal.Writer.TryWrite(1);
+            return true;
+        }
+
+        private ControlServerMessage? TryTakePendingGateUpdate()
+        {
+            GateUpdateNotice? notice;
+            lock (_gateLock)
+            {
+                if (_pendingGateUpdate is null)
+                {
+                    return null;
+                }
+
+                notice = _pendingGateUpdate;
+                _pendingGateUpdate = null;
+
+                foreach (var opId in _pendingConfirmedOpIds)
+                {
+                    notice.ConfirmedOperationIds.Add(opId);
+                }
+
+                _pendingConfirmedOpIds.Clear();
+
+                if (!string.IsNullOrWhiteSpace(_pendingConfirmationId) && !notice.HasConfirmationId)
+                {
+                    notice.ConfirmationId = _pendingConfirmationId;
+                }
+
+                if (!string.IsNullOrWhiteSpace(_pendingConfirmedAtUtc) && !notice.HasConfirmedAtUtc)
+                {
+                    notice.ConfirmedAtUtc = _pendingConfirmedAtUtc;
+                }
+
+                _pendingConfirmationId = null;
+                _pendingConfirmedAtUtc = null;
+            }
+
+            return new ControlServerMessage
+            {
+                CorrelationId = Guid.NewGuid().ToString("N"),
+                GateUpdate = notice,
+            };
+        }
 
         public void CompleteWriters()
         {
+            lock (_gateLock)
+            {
+                _completed = true;
+            }
+
             _urgentStopQueue.Writer.TryComplete();
             _normalQueue.Writer.TryComplete();
+            _wakeSignal.Writer.TryComplete();
         }
 
         public async Task RunWriterLoopAsync(CancellationToken ct)
         {
             while (!ct.IsCancellationRequested)
             {
-                // Always drain ALL urgent Stop messages before ANY normal message.
-                while (_urgentStopQueue.Reader.TryRead(out var urgent))
+                while (_wakeSignal.Reader.TryRead(out _))
+                {
+                }
+
+                // Always drain ALL urgent Stop messages before ANY GateUpdate or normal message.
+                if (_urgentStopQueue.Reader.TryRead(out var urgent))
                 {
                     await _writer.WriteAsync(urgent, ct).ConfigureAwait(false);
+                    continue;
+                }
+
+                // Coalesced control-plane GateUpdate preempts normal messages and is never dropped when normal queue is full.
+                if (TryTakePendingGateUpdate() is { } gateMsg)
+                {
+                    await _writer.WriteAsync(gateMsg, ct).ConfigureAwait(false);
+                    continue;
                 }
 
                 if (_normalQueue.Reader.TryRead(out var normal))
@@ -1560,18 +1666,23 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                     continue;
                 }
 
-                var urgentWait = _urgentStopQueue.Reader.WaitToReadAsync(ct).AsTask();
-                var normalWait = _normalQueue.Reader.WaitToReadAsync(ct).AsTask();
-                var completed = await Task.WhenAny(urgentWait, normalWait).ConfigureAwait(false);
-                if (completed == urgentWait && !await urgentWait.ConfigureAwait(false) &&
-                    _normalQueue.Reader.Completion.IsCompleted)
+                if (!await _wakeSignal.Reader.WaitToReadAsync(ct).ConfigureAwait(false))
                 {
-                    break;
-                }
+                    while (_urgentStopQueue.Reader.TryRead(out var finalUrgent))
+                    {
+                        await _writer.WriteAsync(finalUrgent, ct).ConfigureAwait(false);
+                    }
 
-                if (completed == normalWait && !await normalWait.ConfigureAwait(false) &&
-                    _urgentStopQueue.Reader.Completion.IsCompleted)
-                {
+                    if (TryTakePendingGateUpdate() is { } finalGate)
+                    {
+                        await _writer.WriteAsync(finalGate, ct).ConfigureAwait(false);
+                    }
+
+                    while (_normalQueue.Reader.TryRead(out var finalNormal))
+                    {
+                        await _writer.WriteAsync(finalNormal, ct).ConfigureAwait(false);
+                    }
+
                     break;
                 }
             }

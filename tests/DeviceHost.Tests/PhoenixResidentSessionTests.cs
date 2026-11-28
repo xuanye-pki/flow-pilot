@@ -884,4 +884,386 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
         public Task<int> PurgeSettledHistoryAsync(DateTimeOffset olderThanUtc, CancellationToken cancellationToken = default)
             => inner.PurgeSettledHistoryAsync(olderThanUtc, cancellationToken);
     }
+
+    [Fact]
+    public async Task DispatchPassiveScanRejectsStalePermitWhenRevokedDuringJournalWrite()
+    {
+        var sim = StartSimulator(out _);
+        var dbPath = Path.Combine(_tempDir, "revoke-during-journal.db");
+        using var heldLock = AcquireTempLock(dbPath);
+        var enteredJournal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseJournal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var session = await PhoenixResidentSession.StartStrictAsync(
+            heldLock,
+            dbPath,
+            new PhoenixConnectionOptions
+            {
+                Host = "127.0.0.1",
+                Port = sim.Port,
+                ExpectedSerialNumber = "SIM-L35-001",
+                ExpectedModel = "GA",
+                CommandTimeout = TimeSpan.FromSeconds(5),
+                IdleObservationInterval = TimeSpan.FromSeconds(30),
+            },
+            journalDecorator: inner => new PausingJournalDecorator(inner, enteredJournal, releaseJournal));
+
+        session.UpdateActivePermitBinding("access-1", 5);
+        session.SetCanAcceptNewOrdinaryWork(true);
+
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest(
+            "PassiveScan", "v1", 200, 205, 1, (uint)PhoenixScanSpeed.Speed480);
+
+        var dispatchTask = session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-revoke-journal",
+            "cmd-revoke-journal",
+            "PassiveScan",
+            "v1",
+            digest,
+            session.Store.HostGeneration,
+            200,
+            205,
+            1,
+            PhoenixScanSpeed.Speed480,
+            ExpectedConnectionSessionId: session.Store.ConnectionSessionId,
+            FrozenPermit: new FrozenScanPermit(
+                session.Store.HostSessionId,
+                session.Store.ConnectionSessionId,
+                "access-1",
+                5)));
+
+        await enteredJournal.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        // Revoke AuthorityEpoch while DispatchPassiveScanAsync is awaiting Journal persistence.
+        session.UpdateActivePermitBinding("access-1", 6);
+        releaseJournal.TrySetResult();
+
+        var outcome = await dispatchTask;
+        Assert.True(outcome.StalePermit);
+        Assert.Null(outcome.CompletionTask);
+        Assert.Null(session.ActiveOperationId);
+
+        var persisted = await session.Journal.GetOperationAsync("op-revoke-journal");
+        Assert.NotNull(persisted);
+        Assert.Equal(JournalExecutionState.NotExecuted, persisted!.State);
+        Assert.Equal(0u, persisted.ObservedPoints);
+    }
+
+    [Fact]
+    public async Task RunPassiveScanLoopRejectsRevokedPermitAfterAcquiringSerialChannelWithoutInvokingInstrument()
+    {
+        var sim = StartSimulator(out var faults);
+        var dbPath = Path.Combine(_tempDir, "revoke-on-serial-wait.db");
+        using var heldLock = AcquireTempLock(dbPath);
+
+        await using var session = await PhoenixResidentSession.StartStrictAsync(
+            heldLock,
+            dbPath,
+            new PhoenixConnectionOptions
+            {
+                Host = "127.0.0.1",
+                Port = sim.Port,
+                ExpectedSerialNumber = "SIM-L35-001",
+                ExpectedModel = "GA",
+                CommandTimeout = TimeSpan.FromSeconds(5),
+                IdleObservationInterval = TimeSpan.FromSeconds(30),
+            });
+
+        session.UpdateActivePermitBinding("access-1", 10);
+        session.SetCanAcceptNewOrdinaryWork(true);
+
+        // Hold _serialChannel via a delayed GetSysState observation so the queued scan waits on _serialChannel.
+        faults.InjectFrameInterference(
+            PhoenixCommandIds.GetSysState,
+            new FrameInterferenceRule(ResponseDelay: TimeSpan.FromMilliseconds(300), RemainingCount: 1));
+        var idleObsTask = session.ObserveIdleSystemStateAsync();
+        await Task.Delay(40);
+
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest(
+            "PassiveScan", "v1", 200, 210, 1, (uint)PhoenixScanSpeed.Speed480);
+        var dispatch = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-revoke-serial",
+            "cmd-revoke-serial",
+            "PassiveScan",
+            "v1",
+            digest,
+            session.Store.HostGeneration,
+            200,
+            210,
+            1,
+            PhoenixScanSpeed.Speed480,
+            ExpectedConnectionSessionId: session.Store.ConnectionSessionId,
+            FrozenPermit: new FrozenScanPermit(
+                session.Store.HostSessionId,
+                session.Store.ConnectionSessionId,
+                "access-1",
+                10)));
+
+        Assert.Equal(PreInvokeJournalOutcome.Journaled, dispatch.JournalOutcome);
+        Assert.NotNull(dispatch.CompletionTask);
+
+        // Revoke the permit while RunPassiveScanLoopAsync is waiting to acquire _serialChannel.
+        session.UpdateActivePermitBinding(string.Empty, 0);
+        session.SetCanAcceptNewOrdinaryWork(false);
+
+        var idleObs = await idleObsTask;
+        Assert.True(idleObs.Succeeded);
+        await dispatch.CompletionTask!;
+
+        Assert.Null(session.ActiveOperationId);
+        var record = await session.Journal.GetOperationAsync("op-revoke-serial");
+        Assert.NotNull(record);
+        Assert.Equal(JournalExecutionState.NotExecuted, record!.State);
+        Assert.Equal(0u, record.ObservedPoints);
+    }
+
+    [Fact]
+    public async Task StartStrictAsyncSerializesInitialHandshakeAgainstShortIdleObservationInterval()
+    {
+        var sim = StartSimulator(out var faults);
+        var dbPath = Path.Combine(_tempDir, "handshake-serial.db");
+        using var heldLock = AcquireTempLock(dbPath);
+
+        faults.InjectFrameInterference(
+            PhoenixCommandIds.UserLogin,
+            new FrameInterferenceRule(ResponseDelay: TimeSpan.FromMilliseconds(150), RemainingCount: 1));
+        faults.InjectFrameInterference(
+            PhoenixCommandIds.GetSysInfo,
+            new FrameInterferenceRule(ResponseDelay: TimeSpan.FromMilliseconds(150), RemainingCount: 1));
+
+        await using var session = await PhoenixResidentSession.StartStrictAsync(
+            heldLock,
+            dbPath,
+            new PhoenixConnectionOptions
+            {
+                Host = "127.0.0.1",
+                Port = sim.Port,
+                ExpectedSerialNumber = "SIM-L35-001",
+                ExpectedModel = "GA",
+                CommandTimeout = TimeSpan.FromSeconds(5),
+                IdleObservationInterval = TimeSpan.FromMilliseconds(20),
+            });
+
+        Assert.True(session.IsConnected);
+        Assert.Contains(StartupStage.Reconciled, session.CompletedStartupStages);
+        Assert.Equal("SIM-L35-001", session.HardwareIdentity?.SerialNumber);
+
+        var obs = await session.ObserveIdleSystemStateAsync();
+        Assert.True(obs.Succeeded);
+        Assert.Equal(PhoenixSystemState.Idle, obs.SystemState);
+    }
+
+    [Fact]
+    public async Task ApplyServerGateUpdateAsyncPersistsConfirmedOperationsEvenWhenAllowedIsFalse()
+    {
+        var sim = StartSimulator(out _);
+        var dbPath = Path.Combine(_tempDir, "coalesced-gate-confirm.db");
+        var opId = Guid.NewGuid().ToString("D");
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest(
+            "PassiveScan", "v1", 200, 205, 1, (uint)PhoenixScanSpeed.Speed480);
+
+        await using (var preStore = await DeviceHostStore.OpenAndRecoverAsync(dbPath))
+        {
+            await preStore.TryJournalPreInvokeAsync(opId, Guid.NewGuid().ToString("D"), "PassiveScan", "v1", digest, preStore.HostGeneration);
+            await preStore.TransitionOperationStateAsync(opId, JournalExecutionState.InFlight, observedPoints: 2);
+        }
+
+        using var heldLock = AcquireTempLock(dbPath);
+        await using var session = await PhoenixResidentSession.StartStrictAsync(
+            heldLock,
+            dbPath,
+            new PhoenixConnectionOptions
+            {
+                Host = "127.0.0.1",
+                Port = sim.Port,
+                ExpectedSerialNumber = "SIM-L35-001",
+                ExpectedModel = "GA",
+                CommandTimeout = TimeSpan.FromSeconds(5),
+                IdleObservationInterval = TimeSpan.FromSeconds(30),
+            });
+
+        Assert.Contains(opId, session.Journal.RecoveredUnknownOperationIds);
+
+        var confirmedAt = new DateTimeOffset(2026, 11, 28, 6, 0, 0, TimeSpan.Zero);
+        await session.ApplyServerGateUpdateAsync(
+            allowed: false,
+            reason: "Coalesced revocation after confirmation",
+            confirmedOperationIds: [opId],
+            confirmationId: "conf-coalesced-1",
+            confirmedAtUtc: confirmedAt);
+
+        Assert.False(session.CanAcceptNewOrdinaryWork);
+        Assert.Empty(session.Journal.RecoveredUnknownOperationIds);
+
+        var confirmed = await session.Journal.GetConfirmedRecoveryOperationsAsync();
+        var record = Assert.Single(confirmed);
+        Assert.Equal(opId, record.OperationId);
+        Assert.Equal("conf-coalesced-1", record.ConfirmationId);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RunPassiveScanLoopRejectsRevokedPermitDuringInFlightTransitionWithoutPhysicalInvoke(bool revokeByEpoch)
+    {
+        var sim = StartSimulator(out _);
+        sim.State.SetScanSpeed(PhoenixScanSpeed.Speed480);
+
+        var dbPath = Path.Combine(_tempDir, $"revoke-inflight-{revokeByEpoch}.db");
+        using var heldLock = AcquireTempLock(dbPath);
+        var enteredInFlight = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseInFlight = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var session = await PhoenixResidentSession.StartStrictAsync(
+            heldLock,
+            dbPath,
+            new PhoenixConnectionOptions
+            {
+                Host = "127.0.0.1",
+                Port = sim.Port,
+                ExpectedSerialNumber = "SIM-L35-001",
+                ExpectedModel = "GA",
+                CommandTimeout = TimeSpan.FromSeconds(5),
+                IdleObservationInterval = TimeSpan.FromSeconds(30),
+            },
+            journalDecorator: inner => new PausingJournalDecorator(
+                inner,
+                enteredInFlight,
+                releaseInFlight,
+                pauseOnTransitionState: JournalExecutionState.InFlight));
+
+        session.UpdateActivePermitBinding("access-1", 10);
+        session.SetCanAcceptNewOrdinaryWork(true);
+
+        var opId = $"op-revoke-inflight-{revokeByEpoch}";
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest(
+            "PassiveScan", "v1", 200, 210, 1, (uint)PhoenixScanSpeed.Speed60);
+        var dispatch = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            opId,
+            $"cmd-revoke-inflight-{revokeByEpoch}",
+            "PassiveScan",
+            "v1",
+            digest,
+            session.Store.HostGeneration,
+            200,
+            210,
+            1,
+            PhoenixScanSpeed.Speed60,
+            ExpectedConnectionSessionId: session.Store.ConnectionSessionId,
+            FrozenPermit: new FrozenScanPermit(
+                session.Store.HostSessionId,
+                session.Store.ConnectionSessionId,
+                "access-1",
+                10)));
+
+        Assert.Equal(PreInvokeJournalOutcome.Journaled, dispatch.JournalOutcome);
+        Assert.NotNull(dispatch.CompletionTask);
+
+        // Wait until InFlight transition has persisted and RunPassiveScanLoopAsync is paused right before SetScanSpeed.
+        await enteredInFlight.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        if (revokeByEpoch)
+        {
+            session.UpdateActivePermitBinding("access-1", 11);
+        }
+        else
+        {
+            session.UpdateActivePermitBinding(string.Empty, 0);
+            session.SetCanAcceptNewOrdinaryWork(false);
+        }
+
+        releaseInFlight.TrySetResult();
+        await dispatch.CompletionTask!;
+
+        // Assert zero physical command reached the simulator (SetScanSpeed(Speed60) was never sent).
+        Assert.Equal(PhoenixScanSpeed.Speed480, sim.State.GetScanSpeed());
+        Assert.False(sim.State.IsInstrumentBusy);
+        Assert.Null(session.ActiveOperationId);
+        Assert.Equal(0u, await session.Spool.CountUnackedSpoolChunksForOperationAsync(opId));
+
+        var record = await session.Journal.GetOperationAsync(opId);
+        Assert.NotNull(record);
+        Assert.Equal(JournalExecutionState.NotExecuted, record!.State);
+        Assert.Equal(0u, record.ObservedPoints);
+    }
+
+    private sealed class PausingJournalDecorator(
+        ICommandJournal inner,
+        TaskCompletionSource entered,
+        TaskCompletionSource release,
+        JournalExecutionState? pauseOnTransitionState = null) : ICommandJournal
+    {
+        public string DatabasePath => inner.DatabasePath;
+        public long HostGeneration => inner.HostGeneration;
+        public long ConnectionGeneration => inner.ConnectionGeneration;
+        public string HostSessionId => inner.HostSessionId;
+        public string ConnectionSessionId => inner.ConnectionSessionId;
+        public bool HasUnreconciledState => inner.HasUnreconciledState;
+        public IReadOnlyList<string> RecoveredUnknownOperationIds => inner.RecoveredUnknownOperationIds;
+        public IReadOnlyList<string> PendingSpoolOperationIds => inner.PendingSpoolOperationIds;
+
+        public Task<(long ConnectionGeneration, string ConnectionSessionId)> IncrementConnectionGenerationAsync(CancellationToken cancellationToken = default)
+            => inner.IncrementConnectionGenerationAsync(cancellationToken);
+
+        public async Task<PreInvokeJournalResult> TryJournalPreInvokeAsync(
+            string operationId, string deviceCommandId, string actionType, string actionVersion,
+            string semanticDigest, long? expectedHostGeneration = null, CancellationToken cancellationToken = default)
+        {
+            var result = await inner.TryJournalPreInvokeAsync(
+                operationId, deviceCommandId, actionType, actionVersion, semanticDigest, expectedHostGeneration, cancellationToken);
+            if (pauseOnTransitionState is null)
+            {
+                entered.TrySetResult();
+                await release.Task.WaitAsync(cancellationToken);
+            }
+
+            return result;
+        }
+
+        public Task<PreInvokeJournalResult> TryJournalStopAsync(string stopOperationId, string targetOperationId, string reason, string? technicalOriginSummary = null, CancellationToken cancellationToken = default)
+            => inner.TryJournalStopAsync(stopOperationId, targetOperationId, reason, technicalOriginSummary, cancellationToken);
+
+        public async Task TransitionOperationStateAsync(string operationId, JournalExecutionState newState, uint? observedPoints = null, bool? evidenceGap = null, string? detail = null, CancellationToken cancellationToken = default, bool? requiresRecoveryConfirmation = null)
+        {
+            await inner.TransitionOperationStateAsync(operationId, newState, observedPoints, evidenceGap, detail, cancellationToken, requiresRecoveryConfirmation);
+            if (pauseOnTransitionState == newState)
+            {
+                entered.TrySetResult();
+                await release.Task.WaitAsync(cancellationToken);
+            }
+        }
+
+        public Task<CommandJournalRecord?> GetOperationAsync(string operationId, CancellationToken cancellationToken = default)
+            => inner.GetOperationAsync(operationId, cancellationToken);
+
+        public Task<CommandJournalRecord?> GetCommandAsync(string deviceCommandId, CancellationToken cancellationToken = default)
+            => inner.GetCommandAsync(deviceCommandId, cancellationToken);
+
+        public Task<IReadOnlyList<SemanticConflictRecord>> GetSemanticConflictsAsync(string deviceCommandId, CancellationToken cancellationToken = default)
+            => inner.GetSemanticConflictsAsync(deviceCommandId, cancellationToken);
+
+        public Task RecordLocalCliInterventionAsync(LocalCliInterventionRecord intervention, CancellationToken cancellationToken = default)
+            => inner.RecordLocalCliInterventionAsync(intervention, cancellationToken);
+
+        public Task<IReadOnlyList<LocalCliInterventionRecord>> GetLocalCliInterventionsAsync(string? targetOperationId = null, CancellationToken cancellationToken = default)
+            => inner.GetLocalCliInterventionsAsync(targetOperationId, cancellationToken);
+
+        public Task MarkRequiresRecoveryConfirmationAsync(string reason, CancellationToken cancellationToken = default)
+            => inner.MarkRequiresRecoveryConfirmationAsync(reason, cancellationToken);
+
+        public Task ClearRecoveryConfirmationAsync(CancellationToken cancellationToken = default)
+            => inner.ClearRecoveryConfirmationAsync(cancellationToken);
+
+        public Task RecordConfirmedRecoveryOperationsAsync(
+            IReadOnlyList<string> operationIds,
+            string confirmationId,
+            DateTimeOffset confirmedUtc,
+            CancellationToken cancellationToken = default)
+            => inner.RecordConfirmedRecoveryOperationsAsync(operationIds, confirmationId, confirmedUtc, cancellationToken);
+
+        public Task<IReadOnlyList<ConfirmedRecoveryOperationRecord>> GetConfirmedRecoveryOperationsAsync(CancellationToken cancellationToken = default)
+            => inner.GetConfirmedRecoveryOperationsAsync(cancellationToken);
+
+        public Task<int> PurgeSettledHistoryAsync(DateTimeOffset olderThanUtc, CancellationToken cancellationToken = default)
+            => inner.PurgeSettledHistoryAsync(olderThanUtc, cancellationToken);
+    }
 }

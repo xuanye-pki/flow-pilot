@@ -75,9 +75,47 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         _transportOptions.ValidateOrThrow();
     }
 
+    private readonly Lock _bindingLock = new();
+    private ActivePermitBinding _permitBinding = new(string.Empty, 0);
+
     public long BoundAccessGeneration { get; private set; }
-    public string BoundAccessSessionId { get; private set; } = string.Empty;
-    public long BoundAuthorityEpoch { get; private set; }
+    public string BoundAccessSessionId => Volatile.Read(ref _permitBinding).AccessSessionId;
+    public long BoundAuthorityEpoch => Volatile.Read(ref _permitBinding).AuthorityEpoch;
+
+    private void SetPermitBinding(string accessSessionId, long authorityEpoch)
+    {
+        var normalizedAccess = accessSessionId ?? string.Empty;
+        var normalizedEpoch = authorityEpoch > 0 ? authorityEpoch : 0;
+        lock (_bindingLock)
+        {
+            Volatile.Write(ref _permitBinding, new ActivePermitBinding(normalizedAccess, normalizedEpoch));
+        }
+
+        _session.UpdateActivePermitBinding(normalizedAccess, normalizedEpoch);
+    }
+
+    private void UpdateBoundAuthorityEpoch(long authorityEpoch)
+    {
+        var normalizedEpoch = authorityEpoch > 0 ? authorityEpoch : 0;
+        string currentAccess;
+        lock (_bindingLock)
+        {
+            currentAccess = _permitBinding.AccessSessionId;
+            Volatile.Write(ref _permitBinding, new ActivePermitBinding(currentAccess, normalizedEpoch));
+        }
+
+        _session.UpdateActivePermitBinding(currentAccess, normalizedEpoch);
+    }
+
+    private void ClearPermitBinding()
+    {
+        lock (_bindingLock)
+        {
+            Volatile.Write(ref _permitBinding, new ActivePermitBinding(string.Empty, 0));
+        }
+
+        _session.UpdateActivePermitBinding(string.Empty, 0);
+    }
     public bool IsControlConnected =>
         _controlCall is not null &&
         _controlCts is { IsCancellationRequested: false } &&
@@ -339,8 +377,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         }
 
         BoundAccessGeneration = welcomeMsg.Welcome.BoundAccessGeneration;
-        BoundAccessSessionId = welcomeMsg.Welcome.BoundAccessSessionId;
-        BoundAuthorityEpoch = welcomeMsg.Welcome.AuthorityEpoch;
+        SetPermitBinding(welcomeMsg.Welcome.BoundAccessSessionId, welcomeMsg.Welcome.AuthorityEpoch);
 
         var backfilled = false;
         if (welcomeMsg.Welcome.ConfirmedOperationIds.Count > 0)
@@ -456,8 +493,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             _session.SetCanAcceptNewOrdinaryWork(false);
         }
 
-        BoundAccessSessionId = string.Empty;
-        BoundAuthorityEpoch = 0;
+        ClearPermitBinding();
         BoundAccessGeneration = 0;
 
         var cts = _controlCts;
@@ -606,7 +642,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                         break;
 
                     case ControlServerMessage.PayloadOneofCase.GateUpdate:
-                        BoundAuthorityEpoch = msg.GateUpdate.AuthorityEpoch;
+                        UpdateBoundAuthorityEpoch(msg.GateUpdate.AuthorityEpoch);
                         DateTimeOffset? gateConfirmedAt = msg.GateUpdate.HasConfirmedAtUtc &&
                             DateTimeOffset.TryParse(msg.GateUpdate.ConfirmedAtUtc, out var parsedGateTs)
                             ? parsedGateTs
@@ -648,8 +684,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         {
             // Server-Host gRPC disconnected: refuse any new ordinary scan while letting an already-authorized
             // active finite-wavelength scan finish locally into SQLite Spool.
-            BoundAccessSessionId = string.Empty;
-            BoundAuthorityEpoch = 0;
+            ClearPermitBinding();
             _session.SetCanAcceptNewOrdinaryWork(false);
         }
     }
@@ -718,12 +753,13 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         uint observedPoints = 0;
         string? detail = null;
 
+        var binding = Volatile.Read(ref _permitBinding);
         if (!string.Equals(req.ExpectedHostSessionId, _session.Store.HostSessionId, StringComparison.Ordinal) ||
-            string.IsNullOrWhiteSpace(BoundAccessSessionId) ||
-            !string.Equals(req.ExpectedAccessSessionId, BoundAccessSessionId, StringComparison.Ordinal) ||
+            string.IsNullOrWhiteSpace(binding.AccessSessionId) ||
+            !string.Equals(req.ExpectedAccessSessionId, binding.AccessSessionId, StringComparison.Ordinal) ||
             !string.Equals(req.ExpectedConnectionSessionId, _session.Store.ConnectionSessionId, StringComparison.Ordinal) ||
-            BoundAuthorityEpoch <= 0 ||
-            req.AuthorityEpoch != BoundAuthorityEpoch)
+            binding.AuthorityEpoch <= 0 ||
+            req.AuthorityEpoch != binding.AuthorityEpoch)
         {
             status = CommandDispatchStatus.StalePermit;
             execState = OperationExecutionState.NotExecuted;
@@ -736,6 +772,11 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         }
         else
         {
+            var frozenPermit = new FrozenScanPermit(
+                req.ExpectedHostSessionId,
+                req.ExpectedConnectionSessionId,
+                req.ExpectedAccessSessionId,
+                req.AuthorityEpoch);
             var outcome = await _session.DispatchPassiveScanAsync(
                 new PassiveScanDispatchCommand(
                     req.OperationId,
@@ -748,7 +789,8 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                     req.PassiveScan.EndWavelengthNm,
                     req.PassiveScan.IntervalNm,
                     (PhoenixScanSpeed)req.PassiveScan.ScanSpeedCode,
-                    ExpectedConnectionSessionId: req.ExpectedConnectionSessionId),
+                    ExpectedConnectionSessionId: req.ExpectedConnectionSessionId,
+                    FrozenPermit: frozenPermit),
                 ct).ConfigureAwait(false);
 
             detail = outcome.Detail;

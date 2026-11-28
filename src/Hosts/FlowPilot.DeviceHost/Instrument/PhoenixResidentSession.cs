@@ -56,6 +56,16 @@ public sealed record IdleStateObservation(
     uint ErrorCode,
     string? ErrorDetail);
 
+public sealed record ActivePermitBinding(
+    string AccessSessionId,
+    long AuthorityEpoch);
+
+public sealed record FrozenScanPermit(
+    string HostSessionId,
+    string ConnectionSessionId,
+    string AccessSessionId,
+    long AuthorityEpoch);
+
 public sealed record PassiveScanDispatchCommand(
     string OperationId,
     string DeviceCommandId,
@@ -67,7 +77,8 @@ public sealed record PassiveScanDispatchCommand(
     double EndWavelengthNm,
     double IntervalNm,
     PhoenixScanSpeed ScanSpeed,
-    string? ExpectedConnectionSessionId = null);
+    string? ExpectedConnectionSessionId = null,
+    FrozenScanPermit? FrozenPermit = null);
 
 public sealed record PassiveScanDispatchOutcome(
     PreInvokeJournalOutcome JournalOutcome,
@@ -121,6 +132,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     private readonly CancellationTokenSource _idleObservationCts = new();
     private readonly List<StartupStage> _completedStages = [];
     private readonly object _activeOpSync = new();
+    private readonly Lock _permitInvokeSync = new();
     private readonly ILocalStorageSpaceMonitor _spaceMonitor;
     private readonly TimeProvider _timeProvider;
     private readonly Lock _reconnectSync = new();
@@ -130,7 +142,8 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     private Task? _idleObservationTask;
     private CancellationTokenSource? _reconnectCts;
     private Task? _reconnectTask;
-    private bool _rebuildingSession;
+    private volatile bool _rebuildingSession;
+    private ActivePermitBinding _activePermitBinding = new(string.Empty, 0);
     private volatile bool _stopRequested;
     private volatile bool _canAcceptNewOrdinaryWork;
     private volatile bool _shuttingDown;
@@ -206,6 +219,126 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     public string? ActiveOperationId
     {
         get { lock (_activeOpSync) return _activeOperationId; }
+    }
+
+    public ActivePermitBinding CurrentPermitBinding => Volatile.Read(ref _activePermitBinding);
+
+    public void UpdateActivePermitBinding(string? accessSessionId, long authorityEpoch)
+    {
+        lock (_permitInvokeSync)
+        {
+            Volatile.Write(
+                ref _activePermitBinding,
+                new ActivePermitBinding(accessSessionId ?? string.Empty, authorityEpoch > 0 ? authorityEpoch : 0));
+        }
+    }
+
+    private void SetAcceptanceGate(bool allowed)
+    {
+        lock (_permitInvokeSync)
+        {
+            _canAcceptNewOrdinaryWork = allowed;
+        }
+    }
+
+    private bool TryValidateScanPermit(
+        PassiveScanDispatchCommand command,
+        bool requireOpenAcceptanceGate,
+        out string staleDetail)
+    {
+        lock (_permitInvokeSync)
+        {
+            return TryValidateScanPermitLocked(command, requireOpenAcceptanceGate, out staleDetail);
+        }
+    }
+
+    // Arbitrates revocation, disconnect, rebuild, and shutdown atomically against entering the physical wire write window (ADR-0002 / #27).
+    private bool TryEnterPhysicalInvokeWindow(
+        PassiveScanDispatchCommand command,
+        out bool disconnected,
+        out string rejectionDetail)
+    {
+        lock (_permitInvokeSync)
+        {
+            if (!IsConnected)
+            {
+                disconnected = true;
+                rejectionDetail = "Disconnected before send.";
+                return false;
+            }
+
+            disconnected = false;
+            if (_shuttingDown)
+            {
+                rejectionDetail = "DeviceHost entered shutdown before instrument invoke.";
+                return false;
+            }
+
+            if (_rebuildingSession)
+            {
+                rejectionDetail = "Instrument session rebuild in progress before instrument invoke.";
+                return false;
+            }
+
+            return TryValidateScanPermitLocked(
+                command,
+                requireOpenAcceptanceGate: command.FrozenPermit is not null,
+                out rejectionDetail);
+        }
+    }
+
+    private bool TryValidateScanPermitLocked(
+        PassiveScanDispatchCommand command,
+        bool requireOpenAcceptanceGate,
+        out string staleDetail)
+    {
+        if (command.FrozenPermit is { } permit)
+        {
+            if (!string.Equals(permit.HostSessionId, Store.HostSessionId, StringComparison.Ordinal))
+            {
+                staleDetail = $"Stale HostSessionId '{permit.HostSessionId}'; active session is '{Store.HostSessionId}'.";
+                return false;
+            }
+
+            if (!string.Equals(permit.ConnectionSessionId, Store.ConnectionSessionId, StringComparison.Ordinal))
+            {
+                staleDetail = $"Stale ConnectionSessionId '{permit.ConnectionSessionId}'; active session is '{Store.ConnectionSessionId}'.";
+                return false;
+            }
+
+            var binding = _activePermitBinding;
+            if (string.IsNullOrWhiteSpace(binding.AccessSessionId) ||
+                !string.Equals(permit.AccessSessionId, binding.AccessSessionId, StringComparison.Ordinal))
+            {
+                staleDetail = $"Stale AccessSessionId '{permit.AccessSessionId}'; active binding is '{binding.AccessSessionId}'.";
+                return false;
+            }
+
+            if (binding.AuthorityEpoch <= 0 || permit.AuthorityEpoch != binding.AuthorityEpoch)
+            {
+                staleDetail = $"Stale AuthorityEpoch {permit.AuthorityEpoch}; active epoch is {binding.AuthorityEpoch}.";
+                return false;
+            }
+
+            if (requireOpenAcceptanceGate && !_canAcceptNewOrdinaryWork)
+            {
+                staleDetail = "Server acceptance gate closed before instrument invoke.";
+                return false;
+            }
+
+            staleDetail = string.Empty;
+            return true;
+        }
+
+        if (command.ExpectedConnectionSessionId is not null &&
+            !string.Equals(command.ExpectedConnectionSessionId, Store.ConnectionSessionId, StringComparison.Ordinal))
+        {
+            staleDetail = $"Stale ConnectionSessionId '{command.ExpectedConnectionSessionId}'; active session is '{Store.ConnectionSessionId}'.";
+            return false;
+        }
+
+        staleDetail = string.Empty;
+        return true;
     }
 
     public event Action<string, string, uint, string?>? HostEventEmitted;
@@ -337,32 +470,46 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         {
             // Open Server-gate acceptance mirror ONLY if no unreconciled state remains.
             session._canAcceptNewOrdinaryWork = !store.HasUnreconciledState;
-            session._idleObservationTask = session.RunIdleObservationLoopAsync(session._idleObservationCts.Token);
 
             // Stage 4-6: Attempt initial TCP connect, Exclusive Controller login, GetSysInfo identity & Idle check.
-            // Startup offline tolerance (ADR-0005 / S1-R5): if Phoenix Mainboard is unreachable at startup,
-            // complete startup and enter in-process two-phase reconnect (RECONNECTING_FAST -> OFFLINE_RETRYING).
+            // Hold _serialChannel during initial handshake and start idle observation only after initial attempt settles
+            // so GetSysState polling cannot race with login / GetSysInfo on PhoenixTcpTransport (ADR-0005).
+            var shouldStartReconnect = false;
+            await session._serialChannel.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                await session.ConnectLoginAndVerifyAsync(cancellationToken).ConfigureAwait(false);
-                session.RecordConnectedStartupStages();
+                try
+                {
+                    await session.ConnectLoginAndVerifyAsync(cancellationToken).ConfigureAwait(false);
+                    session.RecordConnectedStartupStages();
+                }
+                catch (HardwareIdentityMismatchException)
+                {
+                    // Hard-block with HARDWARE_IDENTITY_MISMATCH and do NOT start auto-retry;
+                    // return session so DeviceHost can report the mismatch to Server / local CLI.
+                    session._transport.Close();
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch
+                {
+                    session._transport.Close();
+                    shouldStartReconnect = true;
+                }
             }
-            catch (HardwareIdentityMismatchException)
+            finally
             {
-                // Hard-block with HARDWARE_IDENTITY_MISMATCH and do NOT start auto-retry;
-                // return session so DeviceHost can report the mismatch to Server / local CLI.
-                session._transport.Close();
+                session._serialChannel.Release();
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+
+            if (shouldStartReconnect)
             {
-                throw;
-            }
-            catch
-            {
-                session._transport.Close();
                 session.StartInProcessReconnectLoop();
             }
 
+            session._idleObservationTask = session.RunIdleObservationLoopAsync(session._idleObservationCts.Token);
             return session;
         }
         catch
@@ -393,7 +540,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
     public void SetCanAcceptNewOrdinaryWork(bool allowed)
     {
-        _canAcceptNewOrdinaryWork = allowed;
+        SetAcceptanceGate(allowed);
         NotifyStatusSnapshotChanged();
     }
 
@@ -411,13 +558,6 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         DateTimeOffset? confirmedAtUtc = null,
         CancellationToken cancellationToken = default)
     {
-        if (!allowed)
-        {
-            _canAcceptNewOrdinaryWork = false;
-            NotifyStatusSnapshotChanged();
-            return;
-        }
-
         if (confirmedOperationIds is { Count: > 0 })
         {
             await Journal.RecordConfirmedRecoveryOperationsAsync(
@@ -427,10 +567,17 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 cancellationToken).ConfigureAwait(false);
         }
 
+        if (!allowed)
+        {
+            SetAcceptanceGate(false);
+            NotifyStatusSnapshotChanged();
+            return;
+        }
+
         await Journal.ClearRecoveryConfirmationAsync(cancellationToken).ConfigureAwait(false);
         if (Journal.HasUnreconciledState)
         {
-            _canAcceptNewOrdinaryWork = false;
+            SetAcceptanceGate(false);
             NotifyStatusSnapshotChanged();
             return;
         }
@@ -442,7 +589,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 string.IsNullOrWhiteSpace(reason) ? "Server confirmed recovery and reopened gate." : reason);
         }
 
-        _canAcceptNewOrdinaryWork = true;
+        SetAcceptanceGate(true);
         NotifyStatusSnapshotChanged();
     }
 
@@ -468,7 +615,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
     public void NotifyLocalCliStopExecuted(string targetOperationId, uint observedPoints, string detail)
     {
-        _canAcceptNewOrdinaryWork = false;
+        SetAcceptanceGate(false);
         HostEventEmitted?.Invoke("LocalCliStopExecuted", targetOperationId, observedPoints, detail);
         NotifyStatusSnapshotChanged();
     }
@@ -598,15 +745,14 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                         GateRejected: true);
                 }
             }
-            if (command.ExpectedConnectionSessionId is not null &&
-                !string.Equals(command.ExpectedConnectionSessionId, Store.ConnectionSessionId, StringComparison.Ordinal))
+            if (!TryValidateScanPermit(command, requireOpenAcceptanceGate: false, out var preEvalStaleDetail))
             {
                 return new PassiveScanDispatchOutcome(
                     PreInvokeJournalOutcome.JournalWriteFailed,
                     null,
                     InstrumentBusy: false,
                     InstrumentDisconnected: false,
-                    Detail: $"Stale ConnectionSessionId '{command.ExpectedConnectionSessionId}'; active session is '{Store.ConnectionSessionId}'.",
+                    Detail: preEvalStaleDetail,
                     StalePermit: true);
             }
 
@@ -701,33 +847,25 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 Detail: journalResult.ErrorDetail);
         }
 
+        string? preLaunchRejectionDetail = null;
+        PassiveScanDispatchOutcome? preLaunchRejectedOutcome = null;
+
         lock (_activeOpSync)
         {
             if (_shuttingDown)
             {
-                _ = Journal.TransitionOperationStateAsync(
-                    command.OperationId,
-                    JournalExecutionState.NotExecuted,
-                    detail: "DeviceHost entered shutdown before invoking instrument.",
-                    cancellationToken: CancellationToken.None);
-
-                return new PassiveScanDispatchOutcome(
+                preLaunchRejectionDetail = "DeviceHost entered shutdown before invoking instrument.";
+                preLaunchRejectedOutcome = new PassiveScanDispatchOutcome(
                     PreInvokeJournalOutcome.Journaled,
                     journalResult.Record,
                     InstrumentBusy: false,
                     InstrumentDisconnected: false,
                     Detail: "DeviceHost is shutting down.");
             }
-
-            if (_rebuildingSession)
+            else if (_rebuildingSession)
             {
-                _ = Journal.TransitionOperationStateAsync(
-                    command.OperationId,
-                    JournalExecutionState.NotExecuted,
-                    detail: "Instrument session rebuild is in progress before instrument invoke.",
-                    cancellationToken: CancellationToken.None);
-
-                return new PassiveScanDispatchOutcome(
+                preLaunchRejectionDetail = "Instrument session rebuild is in progress before instrument invoke.";
+                preLaunchRejectedOutcome = new PassiveScanDispatchOutcome(
                     PreInvokeJournalOutcome.Journaled,
                     journalResult.Record,
                     InstrumentBusy: false,
@@ -735,61 +873,56 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                     Detail: "Instrument session rebuild is in progress.",
                     GateRejected: true);
             }
-
-            if (!IsConnected)
+            else if (!IsConnected)
             {
-                _ = Journal.TransitionOperationStateAsync(
-                    command.OperationId,
-                    JournalExecutionState.NotExecuted,
-                    detail: "Instrument disconnected before instrument invoke.",
-                    cancellationToken: CancellationToken.None);
-
-                return new PassiveScanDispatchOutcome(
+                preLaunchRejectionDetail = "Instrument disconnected before instrument invoke.";
+                preLaunchRejectedOutcome = new PassiveScanDispatchOutcome(
                     PreInvokeJournalOutcome.Journaled,
                     journalResult.Record,
                     InstrumentBusy: false,
                     InstrumentDisconnected: true,
                     Detail: "Instrument is disconnected.");
             }
-
-            if (command.ExpectedConnectionSessionId is not null &&
-                !string.Equals(command.ExpectedConnectionSessionId, Store.ConnectionSessionId, StringComparison.Ordinal))
+            else if (!TryValidateScanPermit(command, requireOpenAcceptanceGate: command.FrozenPermit is not null, out var lockStaleDetail))
             {
-                _ = Journal.TransitionOperationStateAsync(
-                    command.OperationId,
-                    JournalExecutionState.NotExecuted,
-                    detail: $"Stale ConnectionSessionId '{command.ExpectedConnectionSessionId}' before instrument invoke.",
-                    cancellationToken: CancellationToken.None);
-
-                return new PassiveScanDispatchOutcome(
+                preLaunchRejectionDetail = lockStaleDetail;
+                preLaunchRejectedOutcome = new PassiveScanDispatchOutcome(
                     PreInvokeJournalOutcome.Journaled,
                     journalResult.Record,
                     InstrumentBusy: false,
                     InstrumentDisconnected: false,
-                    Detail: $"Stale ConnectionSessionId '{command.ExpectedConnectionSessionId}'; active session is '{Store.ConnectionSessionId}'.",
+                    Detail: lockStaleDetail,
                     StalePermit: true);
             }
-
-            if (_activeOperationId is not null)
+            else if (_activeOperationId is not null)
             {
                 // Another scan is currently running on this exclusive controller.
                 // Transition this journaled command to NotExecuted because we never wrote to socket.
-                _ = Journal.TransitionOperationStateAsync(
-                    command.OperationId,
-                    JournalExecutionState.NotExecuted,
-                    detail: "Instrument busy with another active operation.",
-                    cancellationToken: CancellationToken.None);
-
-                return new PassiveScanDispatchOutcome(
+                preLaunchRejectionDetail = "Instrument busy with another active operation.";
+                preLaunchRejectedOutcome = new PassiveScanDispatchOutcome(
                     PreInvokeJournalOutcome.Journaled,
                     journalResult.Record,
                     InstrumentBusy: true,
                     InstrumentDisconnected: false,
                     Detail: $"Instrument busy with active operation '{_activeOperationId}'.");
             }
+            else
+            {
+                _activeOperationId = command.OperationId;
+                _stopRequested = false;
+            }
+        }
 
-            _activeOperationId = command.OperationId;
-            _stopRequested = false;
+        if (preLaunchRejectedOutcome is not null)
+        {
+            await Journal.TransitionOperationStateAsync(
+                command.OperationId,
+                JournalExecutionState.NotExecuted,
+                detail: preLaunchRejectionDetail,
+                cancellationToken: CancellationToken.None).ConfigureAwait(false);
+
+            var updatedRecord = await Journal.GetOperationAsync(command.OperationId, CancellationToken.None).ConfigureAwait(false);
+            return preLaunchRejectedOutcome with { Record = updatedRecord ?? preLaunchRejectedOutcome.Record };
         }
 
         NotifyStatusSnapshotChanged();
@@ -1273,8 +1406,12 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         TimeSpan? totalBudget = null,
         CancellationToken cancellationToken = default)
     {
-        _shuttingDown = true;
-        _canAcceptNewOrdinaryWork = false;
+        lock (_permitInvokeSync)
+        {
+            _shuttingDown = true;
+            _canAcceptNewOrdinaryWork = false;
+        }
+
         NotifyStatusSnapshotChanged();
 
         var budget = totalBudget ?? _options.GracefulShutdownBudget;
@@ -1370,7 +1507,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
     public async Task GracefulLogoutAndCloseAsync(CancellationToken cancellationToken = default)
     {
-        _canAcceptNewOrdinaryWork = false;
+        SetAcceptanceGate(false);
         await _serialChannel.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -1725,16 +1862,31 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             await _serialChannel.WaitAsync().ConfigureAwait(false);
             try
             {
-                if (!IsConnected)
+                if (!TryEnterPhysicalInvokeWindow(command, out var preInFlightDisconnected, out var preInFlightDetail))
                 {
                     await Journal.TransitionOperationStateAsync(
-                        command.OperationId, JournalExecutionState.NotExecuted, detail: "Disconnected before send.").ConfigureAwait(false);
-                    shouldStartReconnect = true;
+                        command.OperationId,
+                        JournalExecutionState.NotExecuted,
+                        detail: preInFlightDetail,
+                        cancellationToken: CancellationToken.None).ConfigureAwait(false);
+                    shouldStartReconnect = preInFlightDisconnected;
                     return;
                 }
 
                 await Journal.TransitionOperationStateAsync(
                     command.OperationId, JournalExecutionState.InFlight).ConfigureAwait(false);
+
+                // Authoritative post-InFlight linearization check: zero awaits remain before writing SetScanSpeed to _transport.
+                if (!TryEnterPhysicalInvokeWindow(command, out var postInFlightDisconnected, out var postInFlightDetail))
+                {
+                    await Journal.TransitionOperationStateAsync(
+                        command.OperationId,
+                        JournalExecutionState.NotExecuted,
+                        detail: postInFlightDetail,
+                        cancellationToken: CancellationToken.None).ConfigureAwait(false);
+                    shouldStartReconnect = postInFlightDisconnected;
+                    return;
+                }
 
                 var speedExchange = await _transport.SendSingleResponseAsync(
                     PhoenixCommandIds.SetScanSpeed,

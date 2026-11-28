@@ -1371,6 +1371,303 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         }
     }
 
+    [Fact]
+    public async Task DispatchCommandQueuedOnSerialChannelAbortsAsNotExecutedWhenSpectrumDisconnectRevokesPermit()
+    {
+        var sim = StartSimulator(out var faults);
+        var session = await StartPhoenixSessionAsync(sim.Port, "grpc-revoke-serial.db");
+        var udsPath = Path.Combine(_tempDir, "grpc-revoke-serial.sock");
+        var fakeRuntime = new FakeInstrumentRuntimeService(initialAuthorityEpoch: 3);
+
+        var (_, coordinator) = await StartGrpcServerAsync(
+            new DeviceHostServerTransportOptions { Transport = "uds", UdsSocketPath = udsPath },
+            new DeviceHostRegistration("host-1"),
+            gateObserver: null,
+            runtimeService: fakeRuntime);
+
+        var client = new DeviceHostDualStreamClient(
+            new DeviceHostClientTransportOptions { DeviceHostId = "host-1", Transport = "uds", UdsSocketPath = udsPath },
+            session);
+        _asyncDisposables.Add(client);
+
+        var conn = await client.ConnectAsync();
+        Assert.True(conn.ControlAccepted);
+        Assert.True(conn.SpectrumAccepted);
+        await WaitUntilAsync(() => session.CanAcceptNewOrdinaryWork && client.BoundAuthorityEpoch == 3);
+
+        var snap = coordinator.GetSessionSnapshot();
+
+        // Occupy _serialChannel with a delayed GetSysState so the dispatched scan waits on _serialChannel.
+        faults.InjectFrameInterference(
+            PhoenixCommandIds.GetSysState,
+            new FrameInterferenceRule(ResponseDelay: TimeSpan.FromMilliseconds(350), RemainingCount: 1));
+        var idleObsTask = session.ObserveIdleSystemStateAsync();
+        await Task.Delay(40);
+
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest(
+            "PassiveScan", "v1", 200, 210, 1, (uint)PhoenixScanSpeed.Speed480);
+        var dispatch = await coordinator.DispatchPassiveScanAsync(new PassiveScanCommandRequest(
+            "op-grpc-revoke-serial",
+            "cmd-grpc-revoke-serial",
+            "PassiveScan",
+            "v1",
+            digest,
+            200,
+            210,
+            1,
+            (uint)PhoenixScanSpeed.Speed480,
+            snap.ConnectionSessionId,
+            snap.AccessSessionId,
+            snap.AuthorityEpoch));
+        Assert.Equal(DeviceCommandStatus.Accepted, dispatch.Status);
+
+        // Immediately disconnect RawSpectrumStream -> revokes permit (AuthorityEpoch bumped + GateUpdate sent) while scan waits on _serialChannel.
+        await client.DisconnectSpectrumStreamAsync();
+        await WaitUntilAsync(() => client.BoundAuthorityEpoch == 4 && !session.CanAcceptNewOrdinaryWork);
+
+        var obs = await idleObsTask;
+        Assert.True(obs.Succeeded);
+
+        await WaitUntilAsync(async () =>
+        {
+            var r = await session.Journal.GetOperationAsync("op-grpc-revoke-serial");
+            return r is { State: JournalExecutionState.NotExecuted };
+        });
+
+        var record = await session.Journal.GetOperationAsync("op-grpc-revoke-serial");
+        Assert.NotNull(record);
+        Assert.Equal(JournalExecutionState.NotExecuted, record!.State);
+        Assert.Equal(0u, record.ObservedPoints);
+        Assert.Null(session.ActiveOperationId);
+    }
+
+    [Fact]
+    public async Task ConfirmRecoveryGateUpdateIsNotDroppedWhenNormalQueueIsFullAndCoalescesWithRevocation()
+    {
+        var registry = new SingleRegisteredDeviceHostRegistry(new DeviceHostRegistration("host-1"));
+        var fakeRuntime = new FakeInstrumentRuntimeService(initialAuthorityEpoch: 5);
+        var coordinator = new DeviceHostBridgeCoordinator(registry, runtimeService: fakeRuntime);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var controlReader = new TestAsyncStreamReader<ControlHostMessage>();
+        var spectrumReader = new TestAsyncStreamReader<SpectrumHostMessage>();
+        var controlWriter = new ControllableServerStreamWriter<ControlServerMessage>();
+        var spectrumWriter = new ControllableServerStreamWriter<SpectrumServerMessage>();
+
+        var controlTask = coordinator.HandleControlStreamAsync(
+            controlReader, controlWriter, "conn-ctrl-1", isTls: false, clientCertificate: null, cts.Token);
+
+        controlReader.Enqueue(new ControlHostMessage
+        {
+            CorrelationId = "hello-1",
+            Hello = new ControlHello
+            {
+                ProtocolVersion = DeviceHostProtocolVersion.Current,
+                DeviceHostId = "host-1",
+                HostSessionId = "host-sess-1",
+                HostGeneration = 1,
+                ConnectionSessionId = "conn-sess-1",
+                ConnectionGeneration = 1,
+                HasUnreconciledState = true,
+            },
+        });
+
+        var welcome = await controlWriter.WaitNextWrittenAsync(cts.Token);
+        Assert.Equal(ControlServerMessage.PayloadOneofCase.Welcome, welcome.PayloadCase);
+        Assert.True(welcome.Welcome.Accepted);
+
+        var spectrumTask = coordinator.HandleRawSpectrumStreamAsync(
+            spectrumReader, spectrumWriter, "conn-spec-1", isTls: false, clientCertificate: null, cts.Token);
+
+        spectrumReader.Enqueue(new SpectrumHostMessage
+        {
+            CorrelationId = "bind-1",
+            Bind = new SpectrumBindRequest
+            {
+                ProtocolVersion = DeviceHostProtocolVersion.Current,
+                DeviceHostId = "host-1",
+                HostSessionId = "host-sess-1",
+                HostGeneration = 1,
+                AccessGeneration = welcome.Welcome.BoundAccessGeneration,
+                AccessSessionId = welcome.Welcome.BoundAccessSessionId,
+            },
+        });
+
+        var bindResp = await spectrumWriter.WaitNextWrittenAsync(cts.Token);
+        Assert.Equal(SpectrumServerMessage.PayloadOneofCase.BindResponse, bindResp.PayloadCase);
+        Assert.True(bindResp.BindResponse.Accepted);
+
+        // Pause control writer on the first ping (so RunWriterLoopAsync is blocked inside WriteAsync),
+        // then saturate all 256 slots of _normalQueue.
+        controlWriter.PauseWrites();
+        var writeEntered = controlWriter.WaitForNextPausedWriteAsync();
+        await coordinator.EnqueueNormalControlPingAsync("ping-in-flight", cts.Token);
+        await writeEntered.WaitAsync(cts.Token);
+
+        for (var i = 0; i < DeviceHostProtocolLimits.PerStreamQueueCapacity; i++)
+        {
+            await coordinator.EnqueueNormalControlPingAsync($"ping-{i}", cts.Token);
+        }
+
+        // Confirm recovery while _normalQueue is completely full -> MUST NOT drop or block!
+        coordinator.MarkReconciliationCompleted();
+        var op1 = Guid.NewGuid();
+        var conf1 = Guid.NewGuid();
+        var confAt1 = DateTimeOffset.UtcNow;
+        Assert.True(coordinator.ConfirmRecoveryAndReopenAcceptance(
+            "op-user", "verified-1", authorityEpoch: 6, confirmedOperationIds: [op1], confirmationId: conf1, confirmedAtUtc: confAt1));
+
+        controlWriter.ResumeWrites();
+        var inFlightPing = await controlWriter.WaitNextWrittenAsync(cts.Token);
+        Assert.Equal(ControlServerMessage.PayloadOneofCase.HeartbeatPing, inFlightPing.PayloadCase);
+
+        var gateAfterInFlight = await controlWriter.WaitNextWrittenAsync(cts.Token);
+        Assert.Equal(ControlServerMessage.PayloadOneofCase.GateUpdate, gateAfterInFlight.PayloadCase);
+        Assert.True(gateAfterInFlight.GateUpdate.CanAcceptNewOrdinaryWork);
+        Assert.Equal(6L, gateAfterInFlight.GateUpdate.AuthorityEpoch);
+        Assert.Contains(op1.ToString("D"), gateAfterInFlight.GateUpdate.ConfirmedOperationIds);
+
+        // Drain the remaining 256 queued pings before the second phase so the writer is idle again.
+        for (var i = 0; i < DeviceHostProtocolLimits.PerStreamQueueCapacity; i++)
+        {
+            var queuedPing = await controlWriter.WaitNextWrittenAsync(cts.Token);
+            Assert.Equal(ControlServerMessage.PayloadOneofCase.HeartbeatPing, queuedPing.PayloadCase);
+        }
+
+        // Pause again, issue confirmation + immediate spectrum disconnect before writer drains -> coalesced monotonic GateUpdate preserves confirmed op + revocation.
+        controlWriter.PauseWrites();
+        var secondWriteEntered = controlWriter.WaitForNextPausedWriteAsync();
+        await coordinator.EnqueueNormalControlPingAsync("ping-barrier-2", cts.Token);
+        await secondWriteEntered.WaitAsync(cts.Token);
+
+        var op2 = Guid.NewGuid();
+        var conf2 = Guid.NewGuid();
+        Assert.True(coordinator.ConfirmRecoveryAndReopenAcceptance(
+            "op-user", "verified-2", authorityEpoch: 7, confirmedOperationIds: [op2], confirmationId: conf2, confirmedAtUtc: DateTimeOffset.UtcNow));
+
+        spectrumReader.Complete();
+        await spectrumTask;
+        await WaitUntilAsync(() => !coordinator.GetSessionSnapshot().SpectrumStreamConnected);
+
+        controlWriter.ResumeWrites();
+        var barrierPing = await controlWriter.WaitNextWrittenAsync(cts.Token);
+        Assert.Equal(ControlServerMessage.PayloadOneofCase.HeartbeatPing, barrierPing.PayloadCase);
+
+        var coalescedNotice = await controlWriter.WaitNextWrittenAsync(cts.Token);
+        Assert.Equal(ControlServerMessage.PayloadOneofCase.GateUpdate, coalescedNotice.PayloadCase);
+        Assert.False(coalescedNotice.GateUpdate.CanAcceptNewOrdinaryWork);
+        Assert.True(coalescedNotice.GateUpdate.AuthorityEpoch >= 7L);
+        Assert.Contains(op2.ToString("D"), coalescedNotice.GateUpdate.ConfirmedOperationIds);
+
+        controlReader.Complete();
+        await controlTask;
+    }
+
+    private static async Task WaitUntilAsync(Func<Task<bool>> condition)
+    {
+        var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(5);
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            if (await condition())
+            {
+                return;
+            }
+
+            await Task.Delay(20);
+        }
+    }
+
+    private sealed class TestAsyncStreamReader<T> : IAsyncStreamReader<T>
+    {
+        private readonly System.Threading.Channels.Channel<T> _channel = System.Threading.Channels.Channel.CreateUnbounded<T>();
+
+        public T Current { get; private set; } = default!;
+
+        public void Enqueue(T item) => _channel.Writer.TryWrite(item);
+
+        public void Complete() => _channel.Writer.TryComplete();
+
+        public async Task<bool> MoveNext(CancellationToken cancellationToken)
+        {
+            while (await _channel.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (_channel.Reader.TryRead(out var item))
+                {
+                    Current = item;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    private sealed class ControllableServerStreamWriter<T> : IServerStreamWriter<T>
+    {
+        private readonly System.Threading.Channels.Channel<T> _written = System.Threading.Channels.Channel.CreateUnbounded<T>();
+        private readonly Lock _pauseLock = new();
+        private TaskCompletionSource? _pauseGate;
+        private TaskCompletionSource? _writeEntered;
+
+        public WriteOptions? WriteOptions { get; set; }
+
+        public Task WaitForNextPausedWriteAsync()
+        {
+            lock (_pauseLock)
+            {
+                _writeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                return _writeEntered.Task;
+            }
+        }
+
+        public void PauseWrites()
+        {
+            lock (_pauseLock)
+            {
+                _pauseGate ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+        }
+
+        public void ResumeWrites()
+        {
+            TaskCompletionSource? gate;
+            lock (_pauseLock)
+            {
+                gate = _pauseGate;
+                _pauseGate = null;
+            }
+
+            gate?.TrySetResult();
+        }
+
+        public Task WriteAsync(T message, CancellationToken cancellationToken) => WriteAsync(message);
+
+        public async Task WriteAsync(T message)
+        {
+            Task? waitTask = null;
+            TaskCompletionSource? entered = null;
+            lock (_pauseLock)
+            {
+                waitTask = _pauseGate?.Task;
+                if (waitTask is not null)
+                {
+                    entered = _writeEntered;
+                    _writeEntered = null;
+                }
+            }
+
+            entered?.TrySetResult();
+            if (waitTask is not null)
+            {
+                await waitTask.ConfigureAwait(false);
+            }
+
+            _written.Writer.TryWrite(message);
+        }
+
+        public Task<T> WaitNextWrittenAsync(CancellationToken ct) => _written.Reader.ReadAsync(ct).AsTask();
+    }
+
     private sealed class EnvVarCleanup(string name) : IDisposable
     {
         public void Dispose() => Environment.SetEnvironmentVariable(name, null);
