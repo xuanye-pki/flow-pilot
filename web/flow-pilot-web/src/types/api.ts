@@ -160,6 +160,7 @@ export interface DeviceHostSessionSnapshot {
   connectionSessionId: string | null;
   connectionGeneration: number;
   accessGeneration: number;
+  accessSessionId?: string | null;
   authorityEpoch: number;
   controlStreamConnected: boolean;
   spectrumStreamConnected: boolean;

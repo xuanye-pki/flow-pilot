@@ -72,7 +72,9 @@ public sealed record InstrumentOperationRecord(
     string? StatusDetail,
     long Version,
     DateTimeOffset CreatedAtUtc,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    string? ConnectionSessionId = null,
+    string? AccessSessionId = null);
 
 public enum ArmOperationStatus
 {
@@ -89,7 +91,9 @@ public sealed record ArmOperationRequest(
     Guid DeviceCommandId,
     string ActionType,
     int ActionVersion,
-    string SemanticDigest);
+    string SemanticDigest,
+    string? ConnectionSessionId = null,
+    string? AccessSessionId = null);
 
 public sealed record ArmOperationResult(
     ArmOperationStatus Status,

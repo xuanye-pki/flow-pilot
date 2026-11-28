@@ -12,13 +12,16 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
 {
     private readonly InstrumentsPersistenceOptions _options;
     private readonly ILogger<PostgresInstrumentRuntimeService> _logger;
+    private readonly IDeviceHostGateway? _deviceHostGateway;
 
     public PostgresInstrumentRuntimeService(
         InstrumentsPersistenceOptions options,
-        ILogger<PostgresInstrumentRuntimeService>? logger = null)
+        ILogger<PostgresInstrumentRuntimeService>? logger = null,
+        IDeviceHostGateway? deviceHostGateway = null)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? NullLogger<PostgresInstrumentRuntimeService>.Instance;
+        _deviceHostGateway = deviceHostGateway;
     }
 
     public async Task<InstrumentRuntimeSnapshot> EnsureDefaultInstrumentSeededAsync(
@@ -87,7 +90,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
             else if (InstrumentGatePolicy.ShouldResetToReconcilingOnRestart(existing, openGateImmediately))
             {
                 // Server restart over an existing DB row MUST NEVER leave a prior Open gate open.
-                // Force BlockedReconciling + requires_operator_confirmation = true and bump version.
+                // Force BlockedReconciling + requires_operator_confirmation = true, increment authority_epoch, and bump version.
                 await conn.ExecuteAsync(
                     new CommandDefinition(
                         """
@@ -95,6 +98,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                         SET gate_state = @GateState,
                             gate_reason = @GateReason,
                             requires_operator_confirmation = true,
+                            authority_epoch = authority_epoch + 1,
                             version = version + 1,
                             updated_at_utc = now()
                         WHERE instrument_id = @InstrumentId;
@@ -152,6 +156,8 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                        authority_epoch AS AuthorityEpoch,
                        host_generation AS HostGeneration,
                        connection_generation AS ConnectionGeneration,
+                       connection_session_id AS ConnectionSessionId,
+                       access_session_id AS AccessSessionId,
                        state AS State,
                        status_detail AS StatusDetail,
                        version AS Version,
@@ -195,6 +201,11 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                     requiresOperatorConfirmation,
                     hostGeneration);
 
+            var shouldIncrementEpoch = InstrumentGatePolicy.ShouldIncrementAuthorityEpochOnGateTransition(
+                current,
+                effectiveGateState,
+                effectiveRequiresConfirmation);
+
             await conn.ExecuteAsync(
                 new CommandDefinition(
                     """
@@ -202,6 +213,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                     SET gate_state = @GateState,
                         gate_reason = @GateReason,
                         requires_operator_confirmation = @RequiresOperatorConfirmation,
+                        authority_epoch = CASE WHEN @IncrementEpoch THEN authority_epoch + 1 ELSE authority_epoch END,
                         host_generation = COALESCE(@HostGeneration, host_generation),
                         connection_generation = COALESCE(@ConnectionGeneration, connection_generation),
                         version = version + 1,
@@ -214,6 +226,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                         GateState = effectiveGateState,
                         GateReason = effectiveGateReason,
                         RequiresOperatorConfirmation = effectiveRequiresConfirmation,
+                        IncrementEpoch = shouldIncrementEpoch,
                         HostGeneration = hostGeneration,
                         ConnectionGeneration = connectionGeneration,
                     },
@@ -294,6 +307,10 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
             return new ArmOperationResult(armStatus, null, runtime, armDiagnostic);
         }
 
+        var boundSession = _deviceHostGateway?.GetSessionSnapshot();
+        var frozenConnectionSessionId = request.ConnectionSessionId ?? boundSession?.ConnectionSessionId;
+        var frozenAccessSessionId = request.AccessSessionId ?? boundSession?.AccessSessionId;
+
         // Fixed row lock order step 3: insert into instruments.instrument_operations.
         var inserted = await connection.QuerySingleAsync<OperationRow>(
             new CommandDefinition(
@@ -301,11 +318,11 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                 INSERT INTO instruments.instrument_operations
                     (operation_id, instrument_id, device_command_id, action_type, action_version,
                      semantic_digest, authority_epoch, host_generation, connection_generation,
-                     state, status_detail, version)
+                     connection_session_id, access_session_id, state, status_detail, version)
                 VALUES
                     (@OperationId, @InstrumentId, @DeviceCommandId, @ActionType, @ActionVersion,
                      @SemanticDigest, @AuthorityEpoch, @HostGeneration, @ConnectionGeneration,
-                     'Armed', 'Armed for dispatch', 1)
+                     @ConnectionSessionId, @AccessSessionId, 'Armed', 'Armed for dispatch', 1)
                 RETURNING operation_id AS OperationId,
                           instrument_id AS InstrumentId,
                           device_command_id AS DeviceCommandId,
@@ -315,6 +332,8 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                           authority_epoch AS AuthorityEpoch,
                           host_generation AS HostGeneration,
                           connection_generation AS ConnectionGeneration,
+                          connection_session_id AS ConnectionSessionId,
+                          access_session_id AS AccessSessionId,
                           state AS State,
                           status_detail AS StatusDetail,
                           version AS Version,
@@ -332,6 +351,8 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                     runtime.AuthorityEpoch,
                     runtime.HostGeneration,
                     runtime.ConnectionGeneration,
+                    ConnectionSessionId = frozenConnectionSessionId,
+                    AccessSessionId = frozenAccessSessionId,
                 },
                 transaction,
                 cancellationToken: cancellationToken)).ConfigureAwait(false);
@@ -395,6 +416,8 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                            authority_epoch AS AuthorityEpoch,
                            host_generation AS HostGeneration,
                            connection_generation AS ConnectionGeneration,
+                           connection_session_id AS ConnectionSessionId,
+                           access_session_id AS AccessSessionId,
                            state AS State,
                            status_detail AS StatusDetail,
                            version AS Version,
@@ -449,6 +472,8 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                               authority_epoch AS AuthorityEpoch,
                               host_generation AS HostGeneration,
                               connection_generation AS ConnectionGeneration,
+                              connection_session_id AS ConnectionSessionId,
+                              access_session_id AS AccessSessionId,
                               state AS State,
                               status_detail AS StatusDetail,
                               version AS Version,
@@ -476,6 +501,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                         UPDATE instruments.instrument_runtime
                         SET gate_state = @BlockedUnknown,
                             gate_reason = @Reason,
+                            authority_epoch = authority_epoch + 1,
                             version = version + 1,
                             updated_at_utc = now()
                         WHERE instrument_id = @InstrumentId;
@@ -723,7 +749,9 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
             row.StatusDetail,
             row.Version,
             row.CreatedAtUtc,
-            row.UpdatedAtUtc);
+            row.UpdatedAtUtc,
+            row.ConnectionSessionId,
+            row.AccessSessionId);
 
     private sealed class RuntimeRow
     {
@@ -751,6 +779,8 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
         public long AuthorityEpoch { get; init; }
         public long HostGeneration { get; init; }
         public long ConnectionGeneration { get; init; }
+        public string? ConnectionSessionId { get; init; }
+        public string? AccessSessionId { get; init; }
         public string State { get; init; } = string.Empty;
         public string? StatusDetail { get; init; }
         public long Version { get; init; }

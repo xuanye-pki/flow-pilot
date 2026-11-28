@@ -18,7 +18,10 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
 {
     private readonly IDeviceHostRegistry _registry;
     private readonly IDeviceHostGateObserver? _gateObserver;
+    private readonly IInstrumentRuntimeService? _runtimeService;
+    private readonly string _instrumentId;
     private readonly Lock _stateLock = new();
+    private readonly SemaphoreSlim _epochSyncLock = new(1, 1);
 
     private ControlStreamHandle? _activeControl;
     private SpectrumStreamHandle? _activeSpectrum;
@@ -29,7 +32,8 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
     private string? _boundConnectionSessionId;
     private long _boundConnectionGeneration;
     private long _accessGeneration;
-    private long _authorityEpoch = 1;
+    private string? _boundAccessSessionId;
+    private long _syncedAuthorityEpoch = 1;
     private DeviceHardwareIdentity? _hardwareIdentity;
     private bool _hasConnectedBefore;
     private bool _requiresReconciliation;
@@ -44,10 +48,16 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
 
     public DeviceHostBridgeCoordinator(
         IDeviceHostRegistry registry,
-        IDeviceHostGateObserver? gateObserver = null)
+        IDeviceHostGateObserver? gateObserver = null,
+        IInstrumentRuntimeService? runtimeService = null,
+        InstrumentsPersistenceOptions? persistenceOptions = null)
     {
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
         _gateObserver = gateObserver;
+        _runtimeService = runtimeService;
+        _instrumentId = string.IsNullOrWhiteSpace(persistenceOptions?.DefaultInstrumentId)
+            ? "inst-phoenix-1"
+            : persistenceOptions.DefaultInstrumentId.Trim();
     }
 
     public TimeSpan ControlRequestTimeout { get; set; } = DeviceHostProtocolLimits.ControlRequestTimeout;
@@ -64,7 +74,7 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
                 ConnectionSessionId: _boundConnectionSessionId,
                 ConnectionGeneration: _boundConnectionGeneration,
                 AccessGeneration: _accessGeneration,
-                AuthorityEpoch: _authorityEpoch,
+                AuthorityEpoch: _syncedAuthorityEpoch,
                 ControlStreamConnected: _activeControl is not null,
                 SpectrumStreamConnected: _activeSpectrum is not null,
                 ControlConnectionId: _activeControl?.ConnectionId,
@@ -73,7 +83,8 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
                 RequiresReconciliation: _requiresReconciliation,
                 RequiresOperatorConfirmation: _requiresOperatorConfirmation,
                 HardwareIdentity: _hardwareIdentity,
-                LastGateReason: _lastGateReason);
+                LastGateReason: _lastGateReason,
+                AccessSessionId: _boundAccessSessionId);
         }
     }
 
@@ -151,7 +162,7 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
         }
     }
 
-    public bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason)
+    public bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason, long? authorityEpoch = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(operatorName);
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
@@ -169,8 +180,16 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
             _requiresOperatorConfirmation = false;
             _canAcceptNewOrdinaryWork = true;
             _lastGateReason = null;
-            _authorityEpoch++;
-            epoch = _authorityEpoch;
+            if (authorityEpoch.HasValue)
+            {
+                _syncedAuthorityEpoch = authorityEpoch.Value;
+            }
+            else if (_runtimeService is null)
+            {
+                _syncedAuthorityEpoch++;
+            }
+
+            epoch = _syncedAuthorityEpoch;
             controlToNotify = _activeControl;
         }
 
@@ -255,10 +274,29 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
 
         var handle = new ControlStreamHandle(connectionId, responseStream);
         long assignedAccessGen = 0;
+        var assignedAccessSessionId = string.Empty;
         long currentEpoch = 0;
         bool canAcceptNow = false;
         RejectCode? dupRejectCode = null;
         string? dupRejectReason = null;
+
+        lock (_stateLock)
+        {
+            if (_activeControl is not null)
+            {
+                dupRejectCode = string.Equals(_boundDeviceHostId, hello.DeviceHostId, StringComparison.Ordinal)
+                    ? RejectCode.DuplicateActiveControl
+                    : RejectCode.ExtraHostNotAllowed;
+                dupRejectReason = dupRejectCode == RejectCode.DuplicateActiveControl
+                    ? $"Duplicate active ControlStream for DeviceHostId '{hello.DeviceHostId}' rejected."
+                    : $"Extra DeviceHostId '{hello.DeviceHostId}' rejected; single-host limit active.";
+            }
+        }
+
+        if (dupRejectCode is null)
+        {
+            currentEpoch = await ReadAuthoritativeEpochAsync(cancellationToken).ConfigureAwait(false);
+        }
 
         lock (_stateLock)
         {
@@ -276,6 +314,9 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
             {
                 _accessGeneration++;
                 assignedAccessGen = _accessGeneration;
+                assignedAccessSessionId = Guid.NewGuid().ToString("D");
+                _boundAccessSessionId = assignedAccessSessionId;
+                _syncedAuthorityEpoch = currentEpoch;
                 _activeControl = handle;
                 _boundDeviceHostId = hello.DeviceHostId;
                 _boundHostSessionId = hello.HostSessionId;
@@ -302,7 +343,6 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
                 }
 
                 _hasConnectedBefore = true;
-                currentEpoch = _authorityEpoch;
                 // Control stream alone never opens ordinary work; RawSpectrumStream must also bind.
                 canAcceptNow = false;
             }
@@ -329,6 +369,7 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
                 BoundDeviceHostId = hello.DeviceHostId,
                 BoundHostSessionId = hello.HostSessionId,
                 BoundAccessGeneration = assignedAccessGen,
+                BoundAccessSessionId = assignedAccessSessionId,
                 AuthorityEpoch = currentEpoch,
                 ServerProtocolVersion = DeviceHostProtocolVersion.Current,
                 CanAcceptNewOrdinaryWork = canAcceptNow,
@@ -355,6 +396,22 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
                         _requiresOperatorConfirmation = true;
                         _lastGateReason = cliReason;
                     }
+
+                    var revokedEpoch = await RevokePermitInRuntimeAsync(
+                        InstrumentGateStates.BlockedReconciling,
+                        cliReason,
+                        streamCts.Token).ConfigureAwait(false);
+
+                    handle.TryEnqueueNormal(new ControlServerMessage
+                    {
+                        CorrelationId = Guid.NewGuid().ToString("N"),
+                        GateUpdate = new GateUpdateNotice
+                        {
+                            CanAcceptNewOrdinaryWork = false,
+                            AuthorityEpoch = revokedEpoch,
+                            Reason = cliReason,
+                        },
+                    });
 
                     _gateObserver?.OnCommunicationReconnected(hello.DeviceHostId, hasUnreconciledState: true);
                     continue;
@@ -394,6 +451,7 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
                 if (ReferenceEquals(_activeControl, handle))
                 {
                     _activeControl = null;
+                    _boundAccessSessionId = null;
                     _canAcceptNewOrdinaryWork = false;
                     _requiresReconciliation = true;
                     _requiresOperatorConfirmation = true;
@@ -405,6 +463,10 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
             if (wasActive)
             {
                 FailAllPending(_pendingControlRequests, "ControlStream disconnected.");
+                await RevokePermitInRuntimeAsync(
+                    InstrumentGateStates.BlockedCommunication,
+                    "ControlStream disconnected.",
+                    CancellationToken.None).ConfigureAwait(false);
                 _gateObserver?.OnCommunicationDisconnected("ControlStream disconnected.");
             }
         }
@@ -472,10 +534,12 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
                 bindRejectReason = "RawSpectrumStream cannot bind before an active ControlStream is established.";
             }
             else if (!string.Equals(_boundDeviceHostId, bind.DeviceHostId, StringComparison.Ordinal) ||
-                     !string.Equals(_boundHostSessionId, bind.HostSessionId, StringComparison.Ordinal))
+                     !string.Equals(_boundHostSessionId, bind.HostSessionId, StringComparison.Ordinal) ||
+                     string.IsNullOrWhiteSpace(_boundAccessSessionId) ||
+                     !string.Equals(_boundAccessSessionId, bind.AccessSessionId, StringComparison.Ordinal))
             {
                 bindRejectCode = RejectCode.SessionMismatch;
-                bindRejectReason = "RawSpectrumStream DeviceHostId or HostSessionId does not match active ControlStream.";
+                bindRejectReason = "RawSpectrumStream DeviceHostId, HostSessionId, or AccessSessionId does not match active ControlStream.";
             }
             else if (_boundHostGeneration != bind.HostGeneration ||
                      _accessGeneration != bind.AccessGeneration)
@@ -492,7 +556,7 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
                     _canAcceptNewOrdinaryWork = true;
                     _lastGateReason = null;
                     controlToOpen = _activeControl;
-                    openEpoch = _authorityEpoch;
+                    openEpoch = _syncedAuthorityEpoch;
                 }
 
                 shouldNotifyReconnected = true;
@@ -578,6 +642,7 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
             }
 
             var wasActive = false;
+            ControlStreamHandle? activeControlForNotice = null;
             lock (_stateLock)
             {
                 if (ReferenceEquals(_activeSpectrum, handle))
@@ -587,6 +652,7 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
                     _requiresReconciliation = true;
                     _requiresOperatorConfirmation = true;
                     _lastGateReason = "RawSpectrumStream disconnected.";
+                    activeControlForNotice = _activeControl;
                     wasActive = true;
                 }
             }
@@ -594,6 +660,22 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
             if (wasActive)
             {
                 FailAllPending(_pendingSpectrumRequests, "RawSpectrumStream disconnected.");
+                var revokedEpoch = await RevokePermitInRuntimeAsync(
+                    InstrumentGateStates.BlockedCommunication,
+                    "RawSpectrumStream disconnected.",
+                    CancellationToken.None).ConfigureAwait(false);
+
+                activeControlForNotice?.TryEnqueueNormal(new ControlServerMessage
+                {
+                    CorrelationId = Guid.NewGuid().ToString("N"),
+                    GateUpdate = new GateUpdateNotice
+                    {
+                        CanAcceptNewOrdinaryWork = false,
+                        AuthorityEpoch = revokedEpoch,
+                        Reason = "RawSpectrumStream disconnected.",
+                    },
+                });
+
                 _gateObserver?.OnCommunicationDisconnected("RawSpectrumStream disconnected.");
             }
         }
@@ -607,11 +689,8 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
 
         ControlStreamHandle control;
         string hostSessionId;
-        long hostGen;
-        string connSessionId;
         long connGen;
         long accessGen;
-        long epoch;
 
         lock (_stateLock)
         {
@@ -630,11 +709,8 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
 
             control = _activeControl;
             hostSessionId = _boundHostSessionId ?? string.Empty;
-            hostGen = request.OverrideExpectedHostGeneration ?? _boundHostGeneration;
-            connSessionId = _boundConnectionSessionId ?? string.Empty;
             connGen = _boundConnectionGeneration;
             accessGen = _accessGeneration;
-            epoch = _authorityEpoch;
         }
 
         var correlationId = Guid.NewGuid().ToString("N");
@@ -649,11 +725,11 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
                 ActionVersion = request.ActionVersion,
                 SemanticDigest = request.SemanticDigest,
                 ExpectedHostSessionId = hostSessionId,
-                ExpectedHostGeneration = hostGen,
-                ExpectedConnectionSessionId = connSessionId,
+                ExpectedConnectionSessionId = request.ExpectedConnectionSessionId ?? string.Empty,
                 ExpectedConnectionGeneration = connGen,
                 ExpectedAccessGeneration = accessGen,
-                AuthorityEpoch = epoch,
+                ExpectedAccessSessionId = request.ExpectedAccessSessionId ?? string.Empty,
+                AuthorityEpoch = request.AuthorityEpoch ?? 0,
                 PassiveScan = new PassiveScanParameters
                 {
                     StartWavelengthNm = request.StartWavelengthNm,
@@ -1039,6 +1115,77 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
                 ServerProtocolVersion = DeviceHostProtocolVersion.Current,
             },
         }, cancellationToken);
+
+    private async Task<long> ReadAuthoritativeEpochAsync(CancellationToken cancellationToken)
+    {
+        if (_runtimeService is null)
+        {
+            lock (_stateLock)
+            {
+                return _syncedAuthorityEpoch;
+            }
+        }
+
+        await _epochSyncLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var runtime = await _runtimeService.GetRuntimeAsync(_instrumentId, cancellationToken).ConfigureAwait(false);
+            var epoch = runtime?.AuthorityEpoch ?? 1;
+            lock (_stateLock)
+            {
+                _syncedAuthorityEpoch = epoch;
+            }
+
+            return epoch;
+        }
+        finally
+        {
+            _epochSyncLock.Release();
+        }
+    }
+
+    private async Task<long> RevokePermitInRuntimeAsync(
+        string gateState,
+        string reason,
+        CancellationToken cancellationToken)
+    {
+        if (_runtimeService is null)
+        {
+            lock (_stateLock)
+            {
+                return _syncedAuthorityEpoch;
+            }
+        }
+
+        await _epochSyncLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var updated = await _runtimeService.UpdateGateStateAsync(
+                _instrumentId,
+                gateState,
+                reason,
+                requiresOperatorConfirmation: true,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            lock (_stateLock)
+            {
+                _syncedAuthorityEpoch = updated.AuthorityEpoch;
+            }
+
+            return updated.AuthorityEpoch;
+        }
+        catch
+        {
+            lock (_stateLock)
+            {
+                return _syncedAuthorityEpoch;
+            }
+        }
+        finally
+        {
+            _epochSyncLock.Release();
+        }
+    }
 
     private static void FailAllPending<T>(ConcurrentDictionary<string, TaskCompletionSource<T>> pending, string reason)
     {

@@ -571,7 +571,10 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                     acq.MethodSnapshot.StartWavelengthNm,
                     acq.MethodSnapshot.EndWavelengthNm,
                     acq.MethodSnapshot.IntervalNm,
-                    acq.MethodSnapshot.ScanSpeedCode),
+                    acq.MethodSnapshot.ScanSpeedCode,
+                    evidence.ConnectionSessionId,
+                    evidence.AccessSessionId,
+                    evidence.AuthorityEpoch),
                 cancellationToken).ConfigureAwait(false);
 
             if (dispatch.Status == PortDispatchStatus.TransientCommunicationError)
