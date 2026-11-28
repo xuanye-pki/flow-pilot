@@ -107,6 +107,10 @@ using (singleInstanceLock)
             ExpectedModel = builder.Configuration["FlowPilot:Instrument:ExpectedModel"],
             IdleObservationInterval = TimeSpan.FromMilliseconds(
                 builder.Configuration.GetValue<int?>("FlowPilot:Instrument:IdleObservationIntervalMs") ?? 5000),
+            FastReconnectWindow = TimeSpan.FromMilliseconds(
+                builder.Configuration.GetValue<int?>("FlowPilot:Instrument:FastReconnectWindowMs") ?? 5000),
+            OfflineRetryInterval = TimeSpan.FromMilliseconds(
+                builder.Configuration.GetValue<int?>("FlowPilot:Instrument:OfflineRetryIntervalMs") ?? 10000),
             GracefulShutdownBudget = shutdownBudget,
         };
         deviceHostSection.GetSection("Capacity").Bind(phoenixOptions.Capacity);

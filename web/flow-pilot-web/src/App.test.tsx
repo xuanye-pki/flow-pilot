@@ -300,6 +300,14 @@ describe('App Operator Console', () => {
         return runningAcq;
       }),
       stopAcquisition: vi.fn(async () => undefined),
+      rebuildInstrumentSession: vi.fn(async () => ({
+        accepted: true,
+        succeeded: true,
+        connectionSessionId: 'conn-2',
+        connectionGeneration: 2,
+        instrumentLinkState: 'CONNECTED',
+        detail: null,
+      })),
     };
 
     render(<App apiClient={apiClient} realtimeClient={realtime} />);
@@ -430,6 +438,14 @@ describe('App Operator Console', () => {
       getArtifactInfo: vi.fn(async () => null),
       startAcquisition: vi.fn(async () => initialAcq),
       stopAcquisition: vi.fn(async () => undefined),
+      rebuildInstrumentSession: vi.fn(async () => ({
+        accepted: true,
+        succeeded: true,
+        connectionSessionId: 'conn-2',
+        connectionGeneration: 2,
+        instrumentLinkState: 'CONNECTED',
+        detail: null,
+      })),
     };
 
     render(<App apiClient={apiClient} realtimeClient={realtime} />);
@@ -497,6 +513,14 @@ describe('App Operator Console', () => {
       })),
       startAcquisition: vi.fn(async () => acq),
       stopAcquisition: vi.fn(async () => undefined),
+      rebuildInstrumentSession: vi.fn(async () => ({
+        accepted: true,
+        succeeded: true,
+        connectionSessionId: 'conn-2',
+        connectionGeneration: 2,
+        instrumentLinkState: 'CONNECTED',
+        detail: null,
+      })),
     };
 
     render(<App apiClient={apiClient} realtimeClient={realtime} />);
@@ -553,6 +577,14 @@ describe('App Operator Console', () => {
       getArtifactInfo: vi.fn(async () => null),
       startAcquisition: vi.fn(async () => makeAcquisition()),
       stopAcquisition: vi.fn(async () => undefined),
+      rebuildInstrumentSession: vi.fn(async () => ({
+        accepted: true,
+        succeeded: true,
+        connectionSessionId: 'conn-2',
+        connectionGeneration: 2,
+        instrumentLinkState: 'CONNECTED',
+        detail: null,
+      })),
     };
 
     render(<App apiClient={apiClient} realtimeClient={realtime} />);
@@ -638,6 +670,14 @@ describe('App Operator Console', () => {
       getArtifactInfo: vi.fn(async () => null),
       startAcquisition: vi.fn(async () => runningAcq),
       stopAcquisition: vi.fn(async () => undefined),
+      rebuildInstrumentSession: vi.fn(async () => ({
+        accepted: true,
+        succeeded: true,
+        connectionSessionId: 'conn-2',
+        connectionGeneration: 2,
+        instrumentLinkState: 'CONNECTED',
+        detail: null,
+      })),
     };
 
     render(<App apiClient={apiClient} realtimeClient={realtime} />);
@@ -704,6 +744,14 @@ describe('App Operator Console', () => {
       getArtifactInfo: vi.fn(async () => null),
       startAcquisition: vi.fn(async () => makeAcquisition()),
       stopAcquisition: vi.fn(async () => undefined),
+      rebuildInstrumentSession: vi.fn(async () => ({
+        accepted: true,
+        succeeded: true,
+        connectionSessionId: 'conn-2',
+        connectionGeneration: 2,
+        instrumentLinkState: 'CONNECTED',
+        detail: null,
+      })),
     };
 
     render(<App apiClient={apiClient} realtimeClient={realtime} />);
@@ -724,6 +772,87 @@ describe('App Operator Console', () => {
       expect(screen.getByText(/Server 确认已记录，无需重复提交；请按 DeviceHost 下一步处理/)).toBeInTheDocument();
       expect(screen.getByText('INSTRUMENT_OFFLINE')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Start Scan/i })).toBeDisabled();
+    });
+  });
+
+  it('rebuilds instrument session via lightweight confirmation and resyncs authoritative status', async () => {
+    const user = userEvent.setup();
+    const realtime = new FakeRealtimeClient();
+    let rebuilt = false;
+
+    const apiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => {
+        const base = makeOpenStatus(6);
+        if (rebuilt) {
+          return {
+            ...base,
+            deviceHostReadiness: {
+              ...base.deviceHostReadiness,
+              connectionSessionId: 'conn-rebuilt-2',
+              connectionGeneration: 2,
+              instrumentLinkState: 'CONNECTED',
+              canExecuteNewScan: true,
+              blockingReasons: [],
+            },
+          };
+        }
+        return {
+          ...base,
+          canAcceptNewWork: false,
+          deviceHostReadiness: {
+            ...base.deviceHostReadiness,
+            instrumentLinkState: 'POLLING_TIMEOUT_HOLD',
+            canExecuteNewScan: false,
+            blockingReasons: [
+              {
+                code: 'INSTRUMENT_POLLING_TIMEOUT_HOLD',
+                summary: 'Instrument polling timed out while TCP connection remained open; execution is held.',
+                nextStep: 'Inspect the active or interrupted scan evidence and rebuild the instrument session if needed.',
+              },
+            ],
+          },
+        };
+      }),
+      confirmRecovery: vi.fn(async () => undefined),
+      listAcquisitions: vi.fn(async () => ({ items: [], totalCount: 0 })),
+      getAcquisition: vi.fn(async () => makeAcquisition()),
+      getSpectrum: vi.fn(async () => ({
+        acquisitionId: '11111111-1111-1111-1111-111111111111',
+        artifactId: null,
+        isPartial: true,
+        pointCount: 0,
+        xUnit: 'nm',
+        yUnit: 'A',
+        points: [],
+      })),
+      getArtifactInfo: vi.fn(async () => null),
+      startAcquisition: vi.fn(async () => makeAcquisition()),
+      stopAcquisition: vi.fn(async () => undefined),
+      rebuildInstrumentSession: vi.fn(async () => {
+        rebuilt = true;
+        return {
+          accepted: true,
+          succeeded: true,
+          connectionSessionId: 'conn-rebuilt-2',
+          connectionGeneration: 2,
+          instrumentLinkState: 'CONNECTED',
+          detail: 'Instrument session rebuilt',
+        };
+      }),
+    };
+
+    render(<App apiClient={apiClient} realtimeClient={realtime} />);
+    await screen.findByText('POLLING_TIMEOUT_HOLD');
+    expect(screen.getByRole('button', { name: /Start Scan/i })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: '重建仪器会话' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '确认重建' }));
+
+    await waitFor(() => {
+      expect(apiClient.rebuildInstrumentSession).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('Open (Ready)')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Start Scan/i })).toBeEnabled();
     });
   });
 });

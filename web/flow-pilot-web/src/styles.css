@@ -735,4 +735,38 @@ a:focus-visible {
   .chart-point {
     fill: #38bdf8;
   }
+
+  .rebuild-confirm-dialog {
+    background: #291802;
+    border-color: #b45309;
+  }
+
+  .rebuild-confirm-text {
+    color: #fde68a;
+  }
+}
+
+.rebuild-actions {
+  margin-top: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.rebuild-confirm-dialog {
+  border: 1px solid var(--warn);
+  background: #fffbeb;
+  border-radius: 0.5rem;
+  padding: 0.65rem 0.8rem;
+}
+
+.rebuild-confirm-text {
+  margin: 0 0 0.55rem;
+  font-size: 0.82rem;
+  color: #78350f;
+}
+
+.rebuild-confirm-buttons {
+  display: flex;
+  gap: 0.5rem;
 }

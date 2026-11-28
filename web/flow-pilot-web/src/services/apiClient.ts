@@ -6,6 +6,8 @@ import {
   type AcquisitionSpectrumResult,
   type ArtifactInfo,
   type ConfirmRecoveryPayload,
+  type RebuildInstrumentSessionPayload,
+  type RebuildInstrumentSessionResult,
   type StartAcquisitionPayload,
   type SystemStatusResponse,
 } from '../types/api';
@@ -31,6 +33,7 @@ export interface FlowPilotApiClient {
   getArtifactInfo(id: string): Promise<ArtifactInfo | null>;
   startAcquisition(payload: StartAcquisitionPayload): Promise<AcquisitionRecord>;
   stopAcquisition(id: string, reason?: string): Promise<void>;
+  rebuildInstrumentSession(payload?: RebuildInstrumentSessionPayload): Promise<RebuildInstrumentSessionResult>;
 }
 
 interface RawAcquisitionRecord extends Omit<AcquisitionRecord, 'state' | 'coverageState'> {
@@ -144,6 +147,15 @@ export function createHttpApiClient(fetchImpl: typeof fetch = fetch): FlowPilotA
       await requestJson<unknown>(`/api/acquisitions/${encodeURIComponent(id)}/stop`, {
         method: 'POST',
         body: JSON.stringify({ reason: reason ?? 'Operator requested stop from Web Console' }),
+      });
+    },
+
+    async rebuildInstrumentSession(
+      payload?: RebuildInstrumentSessionPayload,
+    ): Promise<RebuildInstrumentSessionResult> {
+      return requestJson<RebuildInstrumentSessionResult>('/api/system/rebuild-instrument-session', {
+        method: 'POST',
+        body: JSON.stringify(payload ?? {}),
       });
     },
   };

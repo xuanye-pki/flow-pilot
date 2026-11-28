@@ -1,3 +1,4 @@
+using System.Text.Json;
 using FlowPilot.HostRuntime;
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement.Contracts;
@@ -409,6 +410,104 @@ public static class AcquisitionEndpoints
                 runtime = result.Runtime,
             });
         });
+
+        api.MapPost("/system/rebuild-instrument-session", async (
+            HttpContext httpContext,
+            IDeviceHostGateway deviceHostGateway,
+            IServiceProvider sp,
+            CancellationToken ct) =>
+        {
+            RebuildInstrumentSessionHttpRequest? body = null;
+            if (httpContext.Request.ContentLength is > 0 || httpContext.Request.Headers.TransferEncoding.Count > 0)
+            {
+                try
+                {
+                    body = await httpContext.Request.ReadFromJsonAsync<RebuildInstrumentSessionHttpRequest>(ct).ConfigureAwait(false);
+                }
+                catch (JsonException)
+                {
+                    return Results.BadRequest(new ApiErrorResponse("InvalidRequest", "Invalid JSON payload."));
+                }
+            }
+
+            var options = sp.GetService<InstrumentsPersistenceOptions>();
+            var targetInstrumentId = string.IsNullOrWhiteSpace(body?.InstrumentId)
+                ? options?.DefaultInstrumentId ?? "inst-phoenix-1"
+                : body.InstrumentId.Trim();
+
+            var hostSession = deviceHostGateway.GetSessionSnapshot();
+            if (!hostSession.ControlStreamConnected)
+            {
+                return Results.Conflict(new ApiErrorResponse(
+                    "DeviceHostDisconnected",
+                    "DeviceHost ControlStream is not connected; cannot rebuild instrument session."));
+            }
+
+            if (!string.IsNullOrWhiteSpace(hostSession.ActiveOperationId))
+            {
+                return Results.Conflict(new ApiErrorResponse(
+                    "ActiveOperationInProgress",
+                    $"Cannot rebuild instrument session while operation '{hostSession.ActiveOperationId}' is active."));
+            }
+
+            var liveHostState = await deviceHostGateway.QueryHostSessionStateAsync(ct).ConfigureAwait(false);
+            if (!liveHostState.Reachable)
+            {
+                return Results.Conflict(new ApiErrorResponse(
+                    "DeviceHostDisconnected",
+                    liveHostState.Detail ?? "DeviceHost is unreachable; cannot rebuild instrument session."));
+            }
+
+            if (!string.IsNullOrWhiteSpace(liveHostState.ActiveOperationId))
+            {
+                return Results.Conflict(new ApiErrorResponse(
+                    "ActiveOperationInProgress",
+                    $"Cannot rebuild instrument session while operation '{liveHostState.ActiveOperationId}' is active."));
+            }
+
+            var result = await deviceHostGateway.RebuildInstrumentSessionAsync(body?.Reason, ct).ConfigureAwait(false);
+
+            var publisher = sp.GetService<IAcquisitionEventPublisher>();
+            if (publisher is not null)
+            {
+                try
+                {
+                    await publisher.PublishSystemStatusChangedAsync(
+                        targetInstrumentId,
+                        HostStatusCodeFormatter.ToWireCode(result.InstrumentLinkState),
+                        result.Detail,
+                        ct).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Best-effort non-authoritative SignalR broadcast.
+                }
+            }
+
+            if (!result.Accepted)
+            {
+                return Results.Conflict(new ApiErrorResponse(
+                    "RebuildRejected",
+                    result.Detail ?? "Rebuild instrument session was rejected."));
+            }
+
+            if (!result.Succeeded)
+            {
+                return Results.Conflict(new ApiErrorResponse(
+                    "RebuildFailed",
+                    result.Detail ?? "Instrument session rebuild did not reach Connected & Idle."));
+            }
+
+            return Results.Ok(new
+            {
+                accepted = result.Accepted,
+                succeeded = result.Succeeded,
+                connectionSessionId = result.ConnectionSessionId,
+                connectionGeneration = result.ConnectionGeneration,
+                instrumentLinkState = HostStatusCodeFormatter.ToWireCode(result.InstrumentLinkState),
+                detail = result.Detail,
+            });
+        });
     }
 
     internal sealed record StartAcquisitionHttpRequest(
@@ -427,6 +526,10 @@ public static class AcquisitionEndpoints
         string OperatorName,
         string Reason,
         long ExpectedRuntimeVersion);
+
+    internal sealed record RebuildInstrumentSessionHttpRequest(
+        string? InstrumentId,
+        string? Reason);
 
     internal sealed record ApiErrorResponse(string Code, string Message);
 

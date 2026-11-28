@@ -235,6 +235,93 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         return true;
     }
 
+    public async Task<Contracts.RebuildInstrumentSessionResult> RebuildInstrumentSessionAsync(
+        string? reason = null,
+        CancellationToken cancellationToken = default)
+    {
+        ControlStreamHandle? control;
+        string? activeOp;
+        string? currentConnSessionId;
+        long currentConnGen;
+        Contracts.InstrumentLinkState currentLinkState;
+        lock (_stateLock)
+        {
+            control = _activeControl;
+            activeOp = _activeOperationId;
+            currentConnSessionId = _boundConnectionSessionId;
+            currentConnGen = _boundConnectionGeneration;
+            currentLinkState = _instrumentLinkState;
+        }
+
+        if (control is null)
+        {
+            return new Contracts.RebuildInstrumentSessionResult(
+                Accepted: false,
+                Succeeded: false,
+                ConnectionSessionId: currentConnSessionId,
+                ConnectionGeneration: currentConnGen,
+                InstrumentLinkState: currentLinkState,
+                Detail: "ControlStream is not connected.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(activeOp))
+        {
+            return new Contracts.RebuildInstrumentSessionResult(
+                Accepted: false,
+                Succeeded: false,
+                ConnectionSessionId: currentConnSessionId,
+                ConnectionGeneration: currentConnGen,
+                InstrumentLinkState: currentLinkState,
+                Detail: $"Cannot rebuild instrument session while operation '{activeOp}' is active.");
+        }
+
+        var correlationId = Guid.NewGuid().ToString("N");
+        var message = new ControlServerMessage
+        {
+            CorrelationId = correlationId,
+            RebuildInstrument = new RebuildInstrumentSessionRequest
+            {
+                Reason = reason?.Trim() ?? string.Empty,
+            },
+        };
+
+        var reply = await SendControlRequestAsync(control, correlationId, message, isUrgentStop: false, cancellationToken)
+            .ConfigureAwait(false);
+        var resp = reply.RebuildInstrumentResponse;
+
+        lock (_stateLock)
+        {
+            if (resp.StatusSnapshot is not null)
+            {
+                ApplyHostStatusSnapshotLocked(resp.StatusSnapshot);
+            }
+            else
+            {
+                if (!string.IsNullOrWhiteSpace(resp.ConnectionSessionId))
+                {
+                    _boundConnectionSessionId = resp.ConnectionSessionId;
+                }
+
+                if (resp.ConnectionGeneration > 0)
+                {
+                    _boundConnectionGeneration = resp.ConnectionGeneration;
+                }
+
+                _instrumentLinkState = (Contracts.InstrumentLinkState)resp.InstrumentLinkState;
+            }
+        }
+
+        _gateObserver?.OnHostStatusChanged(GetSessionSnapshot());
+
+        return new Contracts.RebuildInstrumentSessionResult(
+            Accepted: resp.Accepted,
+            Succeeded: resp.Succeeded,
+            ConnectionSessionId: string.IsNullOrWhiteSpace(resp.ConnectionSessionId) ? null : resp.ConnectionSessionId,
+            ConnectionGeneration: resp.ConnectionGeneration,
+            InstrumentLinkState: (Contracts.InstrumentLinkState)resp.InstrumentLinkState,
+            Detail: resp.HasDetail ? resp.Detail : null);
+    }
+
     public async Task HandleControlStreamAsync(
         IAsyncStreamReader<ControlHostMessage> requestStream,
         IServerStreamWriter<ControlServerMessage> responseStream,
@@ -421,8 +508,9 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                 {
                     var notice = msg.EventNotice;
                     var isCliStop = string.Equals(notice.EventType, "LocalCliStopExecuted", StringComparison.Ordinal);
+                    var isInstrumentDisconnected = string.Equals(notice.EventType, "InstrumentDisconnected", StringComparison.Ordinal);
                     var hasSnapshot = notice.StatusSnapshot is not null;
-                    string? cliReason = null;
+                    string? revokeReason = null;
 
                     lock (_stateLock)
                     {
@@ -431,22 +519,24 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                             ApplyHostStatusSnapshotLocked(statusSnap);
                         }
 
-                        if (isCliStop)
+                        if (isCliStop || isInstrumentDisconnected)
                         {
-                            cliReason = notice.HasDetail
+                            revokeReason = notice.HasDetail
                                 ? notice.Detail
-                                : "Local CLI stop executed on DeviceHost; operator recovery confirmation required.";
+                                : isCliStop
+                                    ? "Local CLI stop executed on DeviceHost; operator recovery confirmation required."
+                                    : "Instrument TCP disconnected during active operation; reconciliation and operator confirmation required.";
                             _canAcceptNewOrdinaryWork = false;
                             _requiresOperatorConfirmation = true;
-                            _lastGateReason = cliReason;
+                            _lastGateReason = revokeReason;
                         }
                     }
 
-                    if (isCliStop)
+                    if (isCliStop || isInstrumentDisconnected)
                     {
                         var revokedEpoch = await RevokePermitInRuntimeAsync(
                             Contracts.InstrumentGateStates.BlockedReconciling,
-                            cliReason!,
+                            revokeReason!,
                             streamCts.Token).ConfigureAwait(false);
 
                         handle.TryEnqueueNormal(new ControlServerMessage
@@ -456,7 +546,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                             {
                                 CanAcceptNewOrdinaryWork = false,
                                 AuthorityEpoch = revokedEpoch,
-                                Reason = cliReason!,
+                                Reason = revokeReason!,
                             },
                         });
 

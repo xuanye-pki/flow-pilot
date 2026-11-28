@@ -527,6 +527,23 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
         }
     }
 
+    public async Task<bool> HasPendingInFlightCommandsAsync(CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var count = await ExecuteScalarInt64Async(
+                _connection,
+                "SELECT COUNT(*) FROM command_journal WHERE state IN ('PreInvokeJournaled', 'InFlight');",
+                cancellationToken).ConfigureAwait(false);
+            return count > 0;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public async Task<IReadOnlyList<SemanticConflictRecord>> GetSemanticConflictsAsync(
         string deviceCommandId,
         CancellationToken cancellationToken = default)

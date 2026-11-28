@@ -63,6 +63,9 @@ public interface ICommandJournal
         string deviceCommandId,
         CancellationToken cancellationToken = default);
 
+    Task<bool> HasPendingInFlightCommandsAsync(
+        CancellationToken cancellationToken = default) => Task.FromResult(false);
+
     Task<IReadOnlyList<SemanticConflictRecord>> GetSemanticConflictsAsync(
         string deviceCommandId,
         CancellationToken cancellationToken = default);
@@ -187,6 +190,9 @@ public sealed class NoOpCommandJournalDecorator(ICommandJournal inner) : IComman
 
     public Task<CommandJournalRecord?> GetCommandAsync(string deviceCommandId, CancellationToken cancellationToken = default)
         => _inner.GetCommandAsync(deviceCommandId, cancellationToken);
+
+    public Task<bool> HasPendingInFlightCommandsAsync(CancellationToken cancellationToken = default)
+        => _inner.HasPendingInFlightCommandsAsync(cancellationToken);
 
     public Task<IReadOnlyList<SemanticConflictRecord>> GetSemanticConflictsAsync(string deviceCommandId, CancellationToken cancellationToken = default)
         => _inner.GetSemanticConflictsAsync(deviceCommandId, cancellationToken);

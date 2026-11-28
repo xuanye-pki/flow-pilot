@@ -130,6 +130,7 @@ message ControlHostMessage {
     SessionStateReport session_report = 6;
     HostEventNotice event_notice = 7;
     HeartbeatPong heartbeat_pong = 8;
+    RebuildInstrumentSessionResponse rebuild_instrument_response = 9;
   }
 }
 
@@ -143,6 +144,7 @@ message ControlServerMessage {
     GetSessionStateRequest get_session_state = 6;
     GateUpdateNotice gate_update = 7;
     HeartbeatPing heartbeat_ping = 8;
+    RebuildInstrumentSessionRequest rebuild_instrument = 9;
   }
 }
 
@@ -293,6 +295,20 @@ message HeartbeatPing {
 message HeartbeatPong {
   string nonce = 1;
   int64 unix_ms = 2;
+}
+
+message RebuildInstrumentSessionRequest {
+  string reason = 1;
+}
+
+message RebuildInstrumentSessionResponse {
+  bool accepted = 1;
+  bool succeeded = 2;
+  string connection_session_id = 3;
+  int64 connection_generation = 4;
+  InstrumentLinkState instrument_link_state = 5;
+  optional string detail = 6;
+  HostStatusSnapshot status_snapshot = 7;
 }
 
 // ============================================================================

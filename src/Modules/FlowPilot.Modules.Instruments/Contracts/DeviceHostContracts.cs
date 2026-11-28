@@ -235,6 +235,14 @@ public sealed record DeviceHostLiveSessionState(
     bool CanExecuteNewScan = false,
     IReadOnlyList<HostBlockingReason>? BlockingReasons = null);
 
+public sealed record RebuildInstrumentSessionResult(
+    bool Accepted,
+    bool Succeeded,
+    string? ConnectionSessionId,
+    long ConnectionGeneration,
+    InstrumentLinkState InstrumentLinkState,
+    string? Detail);
+
 /// <summary>
 /// Clean business port owned by FlowPilot.Modules.Instruments (zero gRPC/Protobuf/SDK types).
 /// Implemented by FlowPilot.Server.DeviceHostAdapter.
@@ -278,4 +286,8 @@ public interface IDeviceHostGateway
     void MarkReconciliationCompleted();
 
     bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason, long? authorityEpoch = null);
+
+    Task<RebuildInstrumentSessionResult> RebuildInstrumentSessionAsync(
+        string? reason = null,
+        CancellationToken cancellationToken = default);
 }
