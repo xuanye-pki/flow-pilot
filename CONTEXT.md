@@ -42,6 +42,14 @@ _Avoid_: HostSessionId、HardwareIdentity、网络地址
 `DeviceHost` 单次进程生命周期内建立的可信执行会话身份（伴随单调递增的宿主机代次）；重启后必须生成新会话，旧会话不得再受理新的普通采集或控制命令。
 _Avoid_: Connection（单条仪器网络连接属于 `ConnectionSession`，不等于宿主机进程会话）
 
+**ConnectionSession（仪器排他连接会话）**:
+`DeviceHost` 与某台 `Phoenix Mainboard` 之间单次 TCP 连接并完成 `Exclusive Controller` 登录、硬件身份核验后建立的排他控制会话；每次仪器断连重连或人工重建会话都会产生新的连接会话，使旧会话下签发的普通扫描许可失效。
+_Avoid_: HostSession（宿主机进程会话）、AccessSession（Server 与 DeviceHost 之间的控制接入会话）
+
+**AccessSession（受管接入会话）**:
+`DeviceHost` 主动接入 `FlowPilot.Server` 并通过控制流握手鉴别后建立的单次有效通信接入会话；控制流或原谱流失效重连会建立新的接入会话，使旧接入会话下签发的普通扫描许可失效，但不改变宿主机进程会话或仪器连接会话。
+_Avoid_: HostSession、ConnectionSession、DeviceHostId
+
 **Command Journal（调用前命令日志）**:
 `DeviceHost` 针对物理指令保存的原操作意图、语义摘要与可能调用窗口记录，是去重、冲突识别与 `Unknown` 核对的证据；普通写/采集指令依赖调用前已耐久保存的记录。
 _Avoid_: Audit Log（审计日志）、Application Log（运行日志）
