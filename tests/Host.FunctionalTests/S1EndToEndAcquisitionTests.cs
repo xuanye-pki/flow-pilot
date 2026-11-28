@@ -182,7 +182,6 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
 
         builder.Services.AddHealthChecks();
         builder.Services.AddSingleton(gateState);
-        builder.Services.AddSingleton<IExclusivityLossProvider>(new TestExclusivityLossProvider(gateState));
         builder.Services.AddSingleton<IDeviceHostGateObserver>(sp => new TestDeviceHostGateObserver(gateState, "inst-phoenix-1", sp));
 
         builder.Services.AddInstrumentsPersistence(new InstrumentsPersistenceOptions
@@ -195,6 +194,7 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
             TransportMode = "uds",
         });
 
+        builder.Services.AddSingleton<IWindowsDurabilityProbe, TestVerifiedWindowsDurabilityProbe>();
         builder.Services.AddScientificDataManagedStorage(new ManagedStorageOptions
         {
             ConnectionString = connectionString,
@@ -310,12 +310,14 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
 
         var harness = await StartFullStackAsync(connStr);
 
-        // 1. Check GET /api/system/status reports open gate.
+        // 1. Check GET /api/system/status reports open gate and split readiness.
         var statusResp = await harness.HttpClient.GetAsync("/api/system/status");
         Assert.Equal(HttpStatusCode.OK, statusResp.StatusCode);
         using (var statusDoc = JsonDocument.Parse(await statusResp.Content.ReadAsStringAsync()))
         {
             Assert.True(statusDoc.RootElement.GetProperty("canAcceptNewWork").GetBoolean());
+            Assert.True(statusDoc.RootElement.GetProperty("serverPermit").GetProperty("canAcceptNewWork").GetBoolean());
+            Assert.True(statusDoc.RootElement.GetProperty("deviceHostReadiness").GetProperty("canExecuteNewScan").GetBoolean());
         }
 
         // 2. Start independent wavelength Passive Scan via POST /api/acquisitions.
@@ -373,8 +375,8 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         Assert.Equal(settled.ExpectedPointCount, spectrum.PointCount);
         Assert.Equal(settled.ArtifactId, spectrum.ArtifactId);
 
-        // 7. Download immutable .sp via GET /api/acquisitions/{id}/artifact and decode with ISpSpectrumCodec.
-        var downloadResp = await harness.HttpClient.GetAsync($"/api/acquisitions/{created.AcquisitionId:D}/artifact");
+        // 7. Download immutable .sp via GET /api/acquisitions/{id}/sp and decode with ISpSpectrumCodec.
+        var downloadResp = await harness.HttpClient.GetAsync($"/api/acquisitions/{created.AcquisitionId:D}/sp");
         Assert.Equal(HttpStatusCode.OK, downloadResp.StatusCode);
         var shaHeader = downloadResp.Headers.GetValues("X-Content-Sha256").Single();
         var spBytes = await downloadResp.Content.ReadAsByteArrayAsync();
@@ -747,7 +749,7 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
     }
 
     [Fact]
-    public async Task PreSecurityTechnicalConfirmationClearsRecoveryGateRejectsStaleVersionAndNeverBypassesUnknownOrExclusivityLoss()
+    public async Task PreSecurityTechnicalConfirmationClearsRecoveryGateRejectsStaleVersionAndNeverBypassesUnknown()
     {
         var connStr = GetPostgresConnectionString();
         if (string.IsNullOrWhiteSpace(connStr))
@@ -798,7 +800,7 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         Assert.Equal(blocked.Version + 1, reopened.Version);
         Assert.Equal(blocked.AuthorityEpoch + 1, reopened.AuthorityEpoch);
 
-        // 4. Unknown operation MUST NEVER be bypassed by PreSecurityTechnicalConfirmation!
+        // 4. Unknown operation requires active slot release (after .sp settlement) and exact confirmedOperationIds!
         var unknownOpId = Guid.NewGuid();
         var armed = await harness.InstrumentRuntime.TryArmOperationAsync(new ArmOperationRequest(
             unknownOpId,
@@ -821,17 +823,34 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         Assert.True(runtimeWithUnknown!.HasUnknownOperation);
         Assert.False(runtimeWithUnknown.CanAcceptNewWork);
 
-        var bypassUnknownAttempt = await harness.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
+        // Before active slot is released (simulating pre-.sp settlement), confirmation MUST be rejected.
+        var prematureConfirm = await harness.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
         {
             operatorName = "Dr. Bob",
-            reason = "Attempting to bypass Unknown",
+            reason = "Premature confirm before slot release",
             expectedRuntimeVersion = runtimeWithUnknown.Version,
+            confirmedOperationIds = new[] { unknownOpId },
         });
-        Assert.Equal(HttpStatusCode.Conflict, bypassUnknownAttempt.StatusCode);
-        var unknownBody = await bypassUnknownAttempt.Content.ReadAsStringAsync();
-        Assert.Contains("BlockedByUnknownOperation", unknownBody);
+        Assert.Equal(HttpStatusCode.Conflict, prematureConfirm.StatusCode);
 
-        // New scan MUST still be blocked!
+        // Release active slot (as MeasurementAcquisitionService does once .sp / terminal Unknown settles).
+        Assert.True(await harness.InstrumentRuntime.ReleaseActiveOperationSlotAsync("inst-phoenix-1", unknownOpId));
+        var runtimeSlotReleased = await harness.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
+        Assert.Null(runtimeSlotReleased!.ActiveOperationId);
+
+        // Blind-sign attempt without confirmedOperationIds MUST return 409 Conflict!
+        var blindSignAttempt = await harness.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
+        {
+            operatorName = "Dr. Bob",
+            reason = "Blind sign without op IDs",
+            expectedRuntimeVersion = runtimeSlotReleased.Version,
+            confirmedOperationIds = Array.Empty<Guid>(),
+        });
+        Assert.Equal(HttpStatusCode.Conflict, blindSignAttempt.StatusCode);
+        var blindBody = await blindSignAttempt.Content.ReadAsStringAsync();
+        Assert.Contains("RejectedOperationSetMismatch", blindBody);
+
+        // New scan MUST still be blocked until confirmed!
         var scanWhileUnknown = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
         {
             idempotencyKey = "confirm-while-unknown",
@@ -841,39 +860,23 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         });
         Assert.Equal(HttpStatusCode.Conflict, scanWhileUnknown.StatusCode);
 
-        // 5. Exclusivity-loss latch MUST NEVER be bypassed by PreSecurityTechnicalConfirmation!
-        // (Use a clean DB state with no Unknown op so we isolate exclusivity-loss specifically.)
-        await using (var conn = new NpgsqlConnection(connStr))
-        {
-            await conn.OpenAsync();
-            await conn.ExecuteAsync("DELETE FROM instruments.instrument_operations;");
-            await conn.ExecuteAsync(
-                "UPDATE instruments.instrument_runtime SET active_operation_id = NULL, gate_state = 'BlockedOperatorConfirmation', requires_operator_confirmation = true, version = version + 1;");
-        }
-
-        harness.GateState.TripExclusivityLoss("Server lock file unlinked externally");
-        var runtimeWithExclLoss = await harness.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
-        Assert.True(runtimeWithExclLoss!.IsExclusivityLost);
-        Assert.False(runtimeWithExclLoss.CanAcceptNewWork);
-
-        var bypassExclAttempt = await harness.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
+        // Exact confirmedOperationIds match succeeds once, reopens acceptance, and preserves Unknown state permanently!
+        var confirmUnknownValid = await harness.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
         {
             operatorName = "Dr. Bob",
-            reason = "Attempting to bypass exclusivity loss",
-            expectedRuntimeVersion = runtimeWithExclLoss.Version,
+            reason = "Verified physical safety and partial spectrum",
+            expectedRuntimeVersion = runtimeSlotReleased.Version,
+            confirmedOperationIds = new[] { unknownOpId },
         });
-        Assert.Equal(HttpStatusCode.Conflict, bypassExclAttempt.StatusCode);
-        var exclBody = await bypassExclAttempt.Content.ReadAsStringAsync();
-        Assert.Contains("BlockedByExclusivityLoss", exclBody);
+        Assert.Equal(HttpStatusCode.OK, confirmUnknownValid.StatusCode);
 
-        var scanWhileExclLost = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
-        {
-            idempotencyKey = "confirm-while-excl-lost",
-            startWavelengthNm = 400.0,
-            endWavelengthNm = 405.0,
-            intervalNm = 1.0,
-        });
-        Assert.Equal(HttpStatusCode.Conflict, scanWhileExclLost.StatusCode);
+        var opAfterConfirm = await harness.InstrumentRuntime.GetOperationAsync(unknownOpId);
+        Assert.NotNull(opAfterConfirm);
+        Assert.Equal(InstrumentOperationState.Unknown, opAfterConfirm!.State);
+
+        var runtimeAfterConfirm = await harness.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
+        Assert.True(runtimeAfterConfirm!.CanAcceptNewWork);
+        Assert.False(runtimeAfterConfirm.HasUnknownOperation);
     }
 
     [Fact]
@@ -998,12 +1001,6 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
             Interlocked.Increment(ref _droppedCount);
             return ValueTask.CompletedTask;
         }
-    }
-
-    private sealed class TestExclusivityLossProvider(RuntimeGateState gateState) : IExclusivityLossProvider
-    {
-        public bool IsExclusivityLost => gateState.IsExclusivityLost;
-        public string? ExclusivityLossReason => gateState.ExclusivityLossReason;
     }
 
     private sealed class TestDeviceHostGateObserver(

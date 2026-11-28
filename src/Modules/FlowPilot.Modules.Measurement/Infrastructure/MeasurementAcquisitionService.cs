@@ -309,7 +309,18 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         }
 
         await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await LoadAcquisitionByIdAsync(conn, transaction: null, acquisitionId, cancellationToken).ConfigureAwait(false);
+        var acq = await LoadAcquisitionByIdAsync(conn, transaction: null, acquisitionId, cancellationToken).ConfigureAwait(false);
+        if (acq is null || acq.OperationId is null)
+        {
+            return acq;
+        }
+
+        var confirmations = await _instrumentPort.GetRecoveryConfirmationsByOperationIdsAsync(
+            [acq.OperationId.Value],
+            cancellationToken).ConfigureAwait(false);
+        return confirmations.TryGetValue(acq.OperationId.Value, out var info)
+            ? acq with { RecoveryConfirmation = info }
+            : acq;
     }
 
     public async Task<AcquisitionListResult> ListAcquisitionsAsync(
@@ -349,7 +360,74 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                 new { Limit = clampedLimit, Offset = clampedOffset },
                 cancellationToken: cancellationToken)).ConfigureAwait(false);
 
-        return new AcquisitionListResult(rows.Select(MapAcquisition).ToArray(), total);
+        var items = rows.Select(MapAcquisition).ToArray();
+        var opIds = items.Where(a => a.OperationId.HasValue).Select(a => a.OperationId!.Value).Distinct().ToArray();
+        if (opIds.Length > 0)
+        {
+            var confirmations = await _instrumentPort.GetRecoveryConfirmationsByOperationIdsAsync(
+                opIds,
+                cancellationToken).ConfigureAwait(false);
+            if (confirmations.Count > 0)
+            {
+                for (var i = 0; i < items.Length; i++)
+                {
+                    if (items[i].OperationId is { } opId && confirmations.TryGetValue(opId, out var info))
+                    {
+                        items[i] = items[i] with { RecoveryConfirmation = info };
+                    }
+                }
+            }
+        }
+
+        return new AcquisitionListResult(items, total);
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, AcquisitionRecord>> GetAcquisitionsByOperationIdsAsync(
+        IReadOnlyList<Guid> operationIds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(operationIds);
+        var validIds = operationIds.Where(id => id != Guid.Empty).Distinct().ToArray();
+        if (validIds.Length == 0)
+        {
+            return new Dictionary<Guid, AcquisitionRecord>();
+        }
+
+        await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var rows = await conn.QueryAsync<AcquisitionRow>(
+            new CommandDefinition(
+                """
+                SELECT acquisition_id AS AcquisitionId,
+                       request_id AS RequestId,
+                       instrument_id AS InstrumentId,
+                       operation_id AS OperationId,
+                       sample_label AS SampleLabel,
+                       method_snapshot_json::text AS MethodSnapshotJson,
+                       coverage_state AS CoverageState,
+                       received_point_count AS ReceivedPointCount,
+                       expected_point_count AS ExpectedPointCount,
+                       artifact_id AS ArtifactId,
+                       state AS State,
+                       failure_reason AS FailureReason,
+                       version AS Version,
+                       created_at_utc AS CreatedAtUtc,
+                       updated_at_utc AS UpdatedAtUtc
+                FROM measurement.acquisitions
+                WHERE operation_id = ANY(@OperationIds);
+                """,
+                new { OperationIds = validIds },
+                cancellationToken: cancellationToken)).ConfigureAwait(false);
+
+        var result = new Dictionary<Guid, AcquisitionRecord>();
+        foreach (var row in rows)
+        {
+            if (row.OperationId is { } opId)
+            {
+                result[opId] = MapAcquisition(row);
+            }
+        }
+
+        return result;
     }
 
     public async Task<AcquisitionSpectrumResult?> GetSpectrumAsync(
@@ -571,7 +649,10 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                     acq.MethodSnapshot.StartWavelengthNm,
                     acq.MethodSnapshot.EndWavelengthNm,
                     acq.MethodSnapshot.IntervalNm,
-                    acq.MethodSnapshot.ScanSpeedCode),
+                    acq.MethodSnapshot.ScanSpeedCode,
+                    evidence.ConnectionSessionId,
+                    evidence.AccessSessionId,
+                    evidence.AuthorityEpoch),
                 cancellationToken).ConfigureAwait(false);
 
             if (dispatch.Status == PortDispatchStatus.TransientCommunicationError)
@@ -582,16 +663,22 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
 
             if (dispatch.Status == PortDispatchStatus.RejectedNotExecuted)
             {
-                await _instrumentPort.AdvanceOperationStateAsync(
-                    new AdvanceInstrumentOperationCommand(
-                        operationId,
-                        PortOperationExecutionState.Failed,
-                        evidence.Version,
-                        evidence.AuthorityEpoch,
-                        dispatch.HostGeneration,
-                        dispatch.ConnectionGeneration,
-                        dispatch.Detail ?? "DeviceHost rejected command before execution."),
+                var failureDetail = dispatch.Detail ?? "DeviceHost rejected command before execution.";
+                var advanced = await TryAdvanceOperationWithRefreshAsync(
+                    operationId,
+                    PortOperationExecutionState.Failed,
+                    evidence.Version,
+                    evidence.AuthorityEpoch,
+                    dispatch.HostGeneration,
+                    dispatch.ConnectionGeneration,
+                    failureDetail,
+                    requiresRecoveryConfirmation: false,
                     cancellationToken).ConfigureAwait(false);
+
+                if (!advanced)
+                {
+                    return;
+                }
 
                 await SettleAcquisitionAsync(
                     acq,
@@ -599,7 +686,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                     SpectrumCoverageState.None,
                     receivedPointCount: 0,
                     artifactId: null,
-                    failureReason: dispatch.Detail ?? "DeviceHost rejected command before execution.",
+                    failureReason: failureDetail,
                     cancellationToken).ConfigureAwait(false);
                 return;
             }
@@ -744,16 +831,24 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
             var evidence = await _instrumentPort.GetOperationEvidenceAsync(operationId, cancellationToken).ConfigureAwait(false);
             if (evidence is not null && !AcquisitionStateMachine.IsTerminalOperation(evidence.State))
             {
-                await _instrumentPort.AdvanceOperationStateAsync(
-                    new AdvanceInstrumentOperationCommand(
-                        operationId,
-                        query.ExecutionState,
-                        evidence.Version,
-                        evidence.AuthorityEpoch,
-                        query.HostGeneration,
-                        query.ConnectionGeneration,
-                        query.Detail),
+                var requiresRecoveryConfirm = query.ExecutionState == PortOperationExecutionState.Unknown ||
+                    query.RequiresRecoveryConfirmation;
+
+                var advanced = await TryAdvanceOperationWithRefreshAsync(
+                    operationId,
+                    query.ExecutionState,
+                    evidence.Version,
+                    evidence.AuthorityEpoch,
+                    query.HostGeneration,
+                    query.ConnectionGeneration,
+                    query.Detail,
+                    requiresRecoveryConfirm,
                     cancellationToken).ConfigureAwait(false);
+
+                if (!advanced)
+                {
+                    return;
+                }
             }
 
             await TransitionAcquisitionStateAsync(acq, AcquisitionState.Completing, cancellationToken).ConfigureAwait(false);
@@ -805,6 +900,12 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                 publish.ArtifactId,
                 failureReason,
                 cancellationToken).ConfigureAwait(false);
+
+            if (finalAcqState == AcquisitionState.Unknown)
+            {
+                // Release instrument_runtime.active_operation_id ONLY after partial .sp Artifact and terminal Unknown settle.
+                await _instrumentPort.ReleaseActiveOperationSlotAsync(acq.InstrumentId, operationId, cancellationToken).ConfigureAwait(false);
+            }
         }
         else
         {
@@ -813,14 +914,20 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                 evidence?.StatusDetail ?? $"Acquisition settled in state '{finalAcqState}' with 0 points.",
                 cancellationToken).ConfigureAwait(false);
 
+            var settledTerminalState = finalAcqState == AcquisitionState.Completed ? AcquisitionState.Failed : finalAcqState;
             await SettleAcquisitionAsync(
                 acq,
-                finalAcqState == AcquisitionState.Completed ? AcquisitionState.Failed : finalAcqState,
+                settledTerminalState,
                 SpectrumCoverageState.None,
                 receivedPointCount: 0,
                 artifactId: null,
                 failureReason: evidence?.StatusDetail ?? "No spectrum points received.",
                 cancellationToken).ConfigureAwait(false);
+
+            if (settledTerminalState == AcquisitionState.Unknown)
+            {
+                await _instrumentPort.ReleaseActiveOperationSlotAsync(acq.InstrumentId, operationId, cancellationToken).ConfigureAwait(false);
+            }
         }
     }
 
@@ -1078,6 +1185,71 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         var conn = new NpgsqlConnection(_persistenceOptions.ConnectionString);
         await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
         return conn;
+    }
+
+    private async Task<bool> TryAdvanceOperationWithRefreshAsync(
+        Guid operationId,
+        PortOperationExecutionState targetState,
+        long expectedVersion,
+        long expectedAuthorityEpoch,
+        long? hostGeneration,
+        long? connectionGeneration,
+        string? statusDetail,
+        bool requiresRecoveryConfirmation,
+        CancellationToken cancellationToken)
+    {
+        var outcome = await _instrumentPort.AdvanceOperationStateAsync(
+            new AdvanceInstrumentOperationCommand(
+                operationId,
+                targetState,
+                expectedVersion,
+                expectedAuthorityEpoch,
+                hostGeneration,
+                connectionGeneration,
+                statusDetail,
+                requiresRecoveryConfirmation),
+            cancellationToken).ConfigureAwait(false);
+
+        if (outcome.Updated)
+        {
+            return true;
+        }
+
+        // Refresh once in case an intervening gate/recovery flag update incremented operation version.
+        var refreshed = await _instrumentPort.GetOperationEvidenceAsync(operationId, cancellationToken).ConfigureAwait(false);
+        if (refreshed is null)
+        {
+            return false;
+        }
+
+        if (refreshed.State == targetState ||
+            (AcquisitionStateMachine.IsTerminalOperation(targetState) && AcquisitionStateMachine.IsTerminalOperation(refreshed.State)))
+        {
+            return true;
+        }
+
+        var retryOutcome = await _instrumentPort.AdvanceOperationStateAsync(
+            new AdvanceInstrumentOperationCommand(
+                operationId,
+                targetState,
+                refreshed.Version,
+                refreshed.AuthorityEpoch,
+                hostGeneration,
+                connectionGeneration,
+                statusDetail,
+                requiresRecoveryConfirmation),
+            cancellationToken).ConfigureAwait(false);
+
+        if (!retryOutcome.Updated)
+        {
+            _logger.LogWarning(
+                "Deferred settling acquisition because operation {OperationId} failed to advance to {TargetState}: {Diagnostic}",
+                operationId,
+                targetState,
+                retryOutcome.DiagnosticMessage);
+        }
+
+        return retryOutcome.Updated;
     }
 
     private static Task SetSynchronousCommitOnAsync(

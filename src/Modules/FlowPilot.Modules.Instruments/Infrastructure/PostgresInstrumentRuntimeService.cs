@@ -8,28 +8,16 @@ using Npgsql;
 
 namespace FlowPilot.Modules.Instruments.Infrastructure;
 
-internal sealed class DefaultExclusivityLossProvider : IExclusivityLossProvider
-{
-    public static readonly DefaultExclusivityLossProvider Instance = new();
-
-    public bool IsExclusivityLost => false;
-
-    public string? ExclusivityLossReason => null;
-}
-
 internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeService
 {
     private readonly InstrumentsPersistenceOptions _options;
-    private readonly IExclusivityLossProvider _exclusivityLossProvider;
     private readonly ILogger<PostgresInstrumentRuntimeService> _logger;
 
     public PostgresInstrumentRuntimeService(
         InstrumentsPersistenceOptions options,
-        IExclusivityLossProvider? exclusivityLossProvider = null,
         ILogger<PostgresInstrumentRuntimeService>? logger = null)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
-        _exclusivityLossProvider = exclusivityLossProvider ?? DefaultExclusivityLossProvider.Instance;
         _logger = logger ?? NullLogger<PostgresInstrumentRuntimeService>.Instance;
     }
 
@@ -99,7 +87,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
             else if (InstrumentGatePolicy.ShouldResetToReconcilingOnRestart(existing, openGateImmediately))
             {
                 // Server restart over an existing DB row MUST NEVER leave a prior Open gate open.
-                // Force BlockedReconciling + requires_operator_confirmation = true and bump version.
+                // Force BlockedReconciling + requires_operator_confirmation = true, increment authority_epoch, and bump version.
                 await conn.ExecuteAsync(
                     new CommandDefinition(
                         """
@@ -107,6 +95,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                         SET gate_state = @GateState,
                             gate_reason = @GateReason,
                             requires_operator_confirmation = true,
+                            authority_epoch = authority_epoch + 1,
                             version = version + 1,
                             updated_at_utc = now()
                         WHERE instrument_id = @InstrumentId;
@@ -119,6 +108,22 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                         },
                         tx,
                         cancellationToken: cancellationToken)).ConfigureAwait(false);
+
+                if (existing.ActiveOperationId is { } restartActiveOpId)
+                {
+                    await conn.ExecuteAsync(
+                        new CommandDefinition(
+                            """
+                            UPDATE instruments.instrument_operations
+                            SET requires_recovery_confirmation = true,
+                                version = version + 1,
+                                updated_at_utc = now()
+                            WHERE operation_id = @OperationId;
+                            """,
+                            new { OperationId = restartActiveOpId },
+                            tx,
+                            cancellationToken: cancellationToken)).ConfigureAwait(false);
+                }
             }
 
             var snapshot = await LoadRuntimeSnapshotAsync(conn, tx, _options.DefaultInstrumentId, forUpdate: false, cancellationToken).ConfigureAwait(false);
@@ -164,11 +169,14 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                        authority_epoch AS AuthorityEpoch,
                        host_generation AS HostGeneration,
                        connection_generation AS ConnectionGeneration,
+                       connection_session_id AS ConnectionSessionId,
+                       access_session_id AS AccessSessionId,
                        state AS State,
                        status_detail AS StatusDetail,
                        version AS Version,
                        created_at_utc AS CreatedAtUtc,
-                       updated_at_utc AS UpdatedAtUtc
+                       updated_at_utc AS UpdatedAtUtc,
+                       requires_recovery_confirmation AS RequiresRecoveryConfirmation
                 FROM instruments.instrument_operations
                 WHERE operation_id = @OperationId;
                 """,
@@ -176,6 +184,75 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                 cancellationToken: cancellationToken)).ConfigureAwait(false);
 
         return row is null ? null : MapOperation(row);
+    }
+
+    public async Task<IReadOnlyList<InstrumentOperationRecord>> GetPendingConfirmationOperationsAsync(
+        string instrumentId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(instrumentId);
+
+        await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var rows = await conn.QueryAsync<OperationRow>(
+            new CommandDefinition(
+                """
+                SELECT o.operation_id AS OperationId,
+                       o.instrument_id AS InstrumentId,
+                       o.device_command_id AS DeviceCommandId,
+                       o.action_type AS ActionType,
+                       o.action_version AS ActionVersion,
+                       o.semantic_digest AS SemanticDigest,
+                       o.authority_epoch AS AuthorityEpoch,
+                       o.host_generation AS HostGeneration,
+                       o.connection_generation AS ConnectionGeneration,
+                       o.connection_session_id AS ConnectionSessionId,
+                       o.access_session_id AS AccessSessionId,
+                       o.state AS State,
+                       o.status_detail AS StatusDetail,
+                       o.version AS Version,
+                       o.created_at_utc AS CreatedAtUtc,
+                       o.updated_at_utc AS UpdatedAtUtc,
+                       o.requires_recovery_confirmation AS RequiresRecoveryConfirmation
+                FROM instruments.instrument_operations o
+                WHERE o.instrument_id = @InstrumentId
+                  AND (o.state = 'Unknown' OR o.requires_recovery_confirmation = true)
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM instruments.technical_confirmation_operations tco
+                      WHERE tco.operation_id = o.operation_id
+                  )
+                ORDER BY o.created_at_utc DESC;
+                """,
+                new { InstrumentId = instrumentId },
+                cancellationToken: cancellationToken)).ConfigureAwait(false);
+
+        return rows.Select(MapOperation).ToArray();
+    }
+
+    public async Task<TechnicalConfirmationSummary?> GetLatestConfirmationAsync(
+        string instrumentId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(instrumentId);
+
+        await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await conn.QuerySingleOrDefaultAsync<TechnicalConfirmationSummary>(
+            new CommandDefinition(
+                """
+                SELECT confirmation_id AS ConfirmationId,
+                       instrument_id AS InstrumentId,
+                       operator_name AS OperatorName,
+                       reason AS Reason,
+                       expected_runtime_version AS ExpectedRuntimeVersion,
+                       resulting_runtime_version AS ResultingRuntimeVersion,
+                       confirmed_at_utc AS ConfirmedAtUtc
+                FROM instruments.technical_confirmations
+                WHERE instrument_id = @InstrumentId
+                ORDER BY confirmed_at_utc DESC
+                LIMIT 1;
+                """,
+                new { InstrumentId = instrumentId },
+                cancellationToken: cancellationToken)).ConfigureAwait(false);
     }
 
     public async Task<InstrumentRuntimeSnapshot> UpdateGateStateAsync(
@@ -205,9 +282,12 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                     gateState,
                     gateReason,
                     requiresOperatorConfirmation,
-                    hostGeneration,
-                    _exclusivityLossProvider.IsExclusivityLost,
-                    _exclusivityLossProvider.ExclusivityLossReason);
+                    hostGeneration);
+
+            var shouldIncrementEpoch = InstrumentGatePolicy.ShouldIncrementAuthorityEpochOnGateTransition(
+                current,
+                effectiveGateState,
+                effectiveRequiresConfirmation);
 
             await conn.ExecuteAsync(
                 new CommandDefinition(
@@ -216,6 +296,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                     SET gate_state = @GateState,
                         gate_reason = @GateReason,
                         requires_operator_confirmation = @RequiresOperatorConfirmation,
+                        authority_epoch = CASE WHEN @IncrementEpoch THEN authority_epoch + 1 ELSE authority_epoch END,
                         host_generation = COALESCE(@HostGeneration, host_generation),
                         connection_generation = COALESCE(@ConnectionGeneration, connection_generation),
                         version = version + 1,
@@ -228,11 +309,30 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                         GateState = effectiveGateState,
                         GateReason = effectiveGateReason,
                         RequiresOperatorConfirmation = effectiveRequiresConfirmation,
+                        IncrementEpoch = shouldIncrementEpoch,
                         HostGeneration = hostGeneration,
                         ConnectionGeneration = connectionGeneration,
                     },
                     tx,
                     cancellationToken: cancellationToken)).ConfigureAwait(false);
+
+            if (current.ActiveOperationId is { } affectedOpId &&
+                (string.Equals(effectiveGateState, InstrumentGateStates.BlockedCommunication, StringComparison.Ordinal) ||
+                 (string.Equals(effectiveGateState, InstrumentGateStates.BlockedReconciling, StringComparison.Ordinal) && effectiveRequiresConfirmation)))
+            {
+                await conn.ExecuteAsync(
+                    new CommandDefinition(
+                        """
+                        UPDATE instruments.instrument_operations
+                        SET requires_recovery_confirmation = true,
+                            version = version + 1,
+                            updated_at_utc = now()
+                        WHERE operation_id = @OperationId;
+                        """,
+                        new { OperationId = affectedOpId },
+                        tx,
+                        cancellationToken: cancellationToken)).ConfigureAwait(false);
+            }
 
             var updated = await LoadRuntimeSnapshotAsync(conn, tx, instrumentId, forUpdate: false, cancellationToken).ConfigureAwait(false);
             await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -302,10 +402,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
             return new ArmOperationResult(ArmOperationStatus.InstrumentNotFound, null, null, $"Instrument '{request.InstrumentId}' is not registered.");
         }
 
-        var (armStatus, armDiagnostic) = InstrumentGatePolicy.EvaluateArmEligibility(
-            runtime,
-            _exclusivityLossProvider.IsExclusivityLost,
-            _exclusivityLossProvider.ExclusivityLossReason);
+        var (armStatus, armDiagnostic) = InstrumentGatePolicy.EvaluateArmEligibility(runtime);
         if (armStatus != ArmOperationStatus.Armed)
         {
             return new ArmOperationResult(armStatus, null, runtime, armDiagnostic);
@@ -318,11 +415,11 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                 INSERT INTO instruments.instrument_operations
                     (operation_id, instrument_id, device_command_id, action_type, action_version,
                      semantic_digest, authority_epoch, host_generation, connection_generation,
-                     state, status_detail, version)
+                     connection_session_id, access_session_id, state, status_detail, version)
                 VALUES
                     (@OperationId, @InstrumentId, @DeviceCommandId, @ActionType, @ActionVersion,
                      @SemanticDigest, @AuthorityEpoch, @HostGeneration, @ConnectionGeneration,
-                     'Armed', 'Armed for dispatch', 1)
+                     @ConnectionSessionId, @AccessSessionId, 'Armed', 'Armed for dispatch', 1)
                 RETURNING operation_id AS OperationId,
                           instrument_id AS InstrumentId,
                           device_command_id AS DeviceCommandId,
@@ -332,11 +429,14 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                           authority_epoch AS AuthorityEpoch,
                           host_generation AS HostGeneration,
                           connection_generation AS ConnectionGeneration,
+                          connection_session_id AS ConnectionSessionId,
+                          access_session_id AS AccessSessionId,
                           state AS State,
                           status_detail AS StatusDetail,
                           version AS Version,
                           created_at_utc AS CreatedAtUtc,
-                          updated_at_utc AS UpdatedAtUtc;
+                          updated_at_utc AS UpdatedAtUtc,
+                          requires_recovery_confirmation AS RequiresRecoveryConfirmation;
                 """,
                 new
                 {
@@ -349,6 +449,8 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                     runtime.AuthorityEpoch,
                     runtime.HostGeneration,
                     runtime.ConnectionGeneration,
+                    request.ConnectionSessionId,
+                    request.AccessSessionId,
                 },
                 transaction,
                 cancellationToken: cancellationToken)).ConfigureAwait(false);
@@ -412,11 +514,14 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                            authority_epoch AS AuthorityEpoch,
                            host_generation AS HostGeneration,
                            connection_generation AS ConnectionGeneration,
+                           connection_session_id AS ConnectionSessionId,
+                           access_session_id AS AccessSessionId,
                            state AS State,
                            status_detail AS StatusDetail,
                            version AS Version,
                            created_at_utc AS CreatedAtUtc,
-                           updated_at_utc AS UpdatedAtUtc
+                           updated_at_utc AS UpdatedAtUtc,
+                           requires_recovery_confirmation AS RequiresRecoveryConfirmation
                     FROM instruments.instrument_operations
                     WHERE operation_id = @OperationId
                     FOR UPDATE;
@@ -445,6 +550,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
             }
 
             var targetStateStr = request.TargetState.ToString();
+            var markRecoveryConfirm = request.TargetState == InstrumentOperationState.Unknown || request.RequiresRecoveryConfirmation;
             var updatedRow = await conn.QuerySingleAsync<OperationRow>(
                 new CommandDefinition(
                     """
@@ -453,6 +559,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                         host_generation = COALESCE(@HostGeneration, host_generation),
                         connection_generation = COALESCE(@ConnectionGeneration, connection_generation),
                         status_detail = COALESCE(@StatusDetail, status_detail),
+                        requires_recovery_confirmation = CASE WHEN @MarkRecoveryConfirm THEN true ELSE requires_recovery_confirmation END,
                         version = version + 1,
                         updated_at_utc = now()
                     WHERE operation_id = @OperationId
@@ -466,11 +573,14 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                               authority_epoch AS AuthorityEpoch,
                               host_generation AS HostGeneration,
                               connection_generation AS ConnectionGeneration,
+                              connection_session_id AS ConnectionSessionId,
+                              access_session_id AS AccessSessionId,
                               state AS State,
                               status_detail AS StatusDetail,
                               version AS Version,
                               created_at_utc AS CreatedAtUtc,
-                              updated_at_utc AS UpdatedAtUtc;
+                              updated_at_utc AS UpdatedAtUtc,
+                              requires_recovery_confirmation AS RequiresRecoveryConfirmation;
                     """,
                     new
                     {
@@ -479,6 +589,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                         request.HostGeneration,
                         request.ConnectionGeneration,
                         request.StatusDetail,
+                        MarkRecoveryConfirm = markRecoveryConfirm,
                         request.ExpectedVersion,
                     },
                     tx,
@@ -486,13 +597,15 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
 
             if (request.TargetState == InstrumentOperationState.Unknown)
             {
-                // Unknown operation MUST block new acceptance and cannot be cleared by operator confirmation!
+                // Unknown operation blocks new acceptance until partial .sp settles (active slot cleared) and operator confirms once.
                 await conn.ExecuteAsync(
                     new CommandDefinition(
                         """
                         UPDATE instruments.instrument_runtime
                         SET gate_state = @BlockedUnknown,
                             gate_reason = @Reason,
+                            requires_operator_confirmation = true,
+                            authority_epoch = authority_epoch + 1,
                             version = version + 1,
                             updated_at_utc = now()
                         WHERE instrument_id = @InstrumentId;
@@ -508,17 +621,33 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
             }
             else if (request.TargetState is InstrumentOperationState.Completed or InstrumentOperationState.Interrupted or InstrumentOperationState.Failed)
             {
-                // Clear active_operation_id if this operation was the active one.
+                // Clear active_operation_id if this operation was the active one; if recovery confirmation is required and gate was Open, close gate.
+                var shouldCloseGate = request.RequiresRecoveryConfirmation &&
+                    runtime is not null &&
+                    string.Equals(runtime.GateState, InstrumentGateStates.Open, StringComparison.Ordinal);
+
                 await conn.ExecuteAsync(
                     new CommandDefinition(
                         """
                         UPDATE instruments.instrument_runtime
                         SET active_operation_id = CASE WHEN active_operation_id = @OperationId THEN NULL ELSE active_operation_id END,
+                            gate_state = CASE WHEN @ShouldCloseGate THEN @BlockedConfirm ELSE gate_state END,
+                            gate_reason = CASE WHEN @ShouldCloseGate THEN COALESCE(@StatusDetail, gate_reason) ELSE gate_reason END,
+                            requires_operator_confirmation = CASE WHEN @RequiresRecoveryConfirmation THEN true ELSE requires_operator_confirmation END,
+                            authority_epoch = CASE WHEN @ShouldCloseGate THEN authority_epoch + 1 ELSE authority_epoch END,
                             version = version + 1,
                             updated_at_utc = now()
                         WHERE instrument_id = @InstrumentId;
                         """,
-                        new { InstrumentId = instrumentId, request.OperationId },
+                        new
+                        {
+                            InstrumentId = instrumentId,
+                            request.OperationId,
+                            ShouldCloseGate = shouldCloseGate,
+                            BlockedConfirm = InstrumentGateStates.BlockedOperatorConfirmation,
+                            request.StatusDetail,
+                            request.RequiresRecoveryConfirmation,
+                        },
                         tx,
                         cancellationToken: cancellationToken)).ConfigureAwait(false);
             }
@@ -555,10 +684,31 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                 return new TechnicalConfirmationResult(TechnicalConfirmationStatus.NotFound, null, null, $"Instrument '{request.InstrumentId}' not found.");
             }
 
+            // Lock pending confirmation operations in fixed lock order (instrument_runtime -> instrument_operations).
+            var pendingOpIds = (await conn.QueryAsync<Guid>(
+                new CommandDefinition(
+                    """
+                    SELECT o.operation_id
+                    FROM instruments.instrument_operations o
+                    WHERE o.instrument_id = @InstrumentId
+                      AND (o.state = 'Unknown' OR o.requires_recovery_confirmation = true)
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM instruments.technical_confirmation_operations tco
+                          WHERE tco.operation_id = o.operation_id
+                      )
+                    ORDER BY o.created_at_utc ASC
+                    FOR UPDATE OF o;
+                    """,
+                    new { request.InstrumentId },
+                    tx,
+                    cancellationToken: cancellationToken)).ConfigureAwait(false)).ToArray();
+
             var (confirmStatus, confirmDiagnostic) = InstrumentGatePolicy.EvaluateTechnicalConfirmation(
                 runtime,
                 request.ExpectedRuntimeVersion,
-                _exclusivityLossProvider.IsExclusivityLost);
+                pendingOpIds,
+                request.ConfirmedOperationIds);
             if (confirmStatus != TechnicalConfirmationStatus.Confirmed)
             {
                 await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
@@ -591,7 +741,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                     tx,
                     cancellationToken: cancellationToken)).ConfigureAwait(false);
 
-            await conn.ExecuteAsync(
+            var confirmedAtRaw = await conn.ExecuteScalarAsync<DateTime>(
                 new CommandDefinition(
                     """
                     INSERT INTO instruments.technical_confirmations
@@ -599,7 +749,8 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                          expected_runtime_version, resulting_runtime_version)
                     VALUES
                         (@ConfirmationId, @InstrumentId, @OperatorName, @Reason,
-                         @ExpectedRuntimeVersion, @ResultingRuntimeVersion);
+                         @ExpectedRuntimeVersion, @ResultingRuntimeVersion)
+                    RETURNING confirmed_at_utc;
                     """,
                     new
                     {
@@ -612,25 +763,218 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                     },
                     tx,
                     cancellationToken: cancellationToken)).ConfigureAwait(false);
+            var confirmedAtUtc = new DateTimeOffset(DateTime.SpecifyKind(confirmedAtRaw, DateTimeKind.Utc));
+
+            foreach (var opId in pendingOpIds)
+            {
+                await conn.ExecuteAsync(
+                    new CommandDefinition(
+                        """
+                        INSERT INTO instruments.technical_confirmation_operations (confirmation_id, operation_id)
+                        VALUES (@ConfirmationId, @OperationId)
+                        ON CONFLICT DO NOTHING;
+                        """,
+                        new { ConfirmationId = confirmationId, OperationId = opId },
+                        tx,
+                        cancellationToken: cancellationToken)).ConfigureAwait(false);
+            }
 
             var updated = await LoadRuntimeSnapshotAsync(conn, tx, request.InstrumentId, forUpdate: false, cancellationToken).ConfigureAwait(false);
             await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
 
             _logger.LogInformation(
-                "PreSecurityTechnicalConfirmation {ConfirmationId} applied by '{Operator}' for '{InstrumentId}' (version {OldVersion} -> {NewVersion}).",
+                "PreSecurityTechnicalConfirmation {ConfirmationId} applied by '{Operator}' for '{InstrumentId}' covering {OpCount} operation(s) (version {OldVersion} -> {NewVersion}).",
                 confirmationId,
                 request.OperatorName,
                 request.InstrumentId,
+                pendingOpIds.Length,
                 runtime.Version,
                 resultingVersion);
 
-            return new TechnicalConfirmationResult(TechnicalConfirmationStatus.Confirmed, confirmationId, updated);
+            return new TechnicalConfirmationResult(
+                TechnicalConfirmationStatus.Confirmed,
+                confirmationId,
+                updated,
+                ConfirmedOperationIds: pendingOpIds,
+                ConfirmedAtUtc: confirmedAtUtc);
         }
         catch
         {
             await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
             throw;
         }
+    }
+
+    public async Task<bool> ReleaseActiveOperationSlotAsync(
+        string instrumentId,
+        Guid operationId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(instrumentId);
+        if (operationId == Guid.Empty)
+        {
+            return false;
+        }
+
+        await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var tx = await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await SetSynchronousCommitOnAsync(conn, tx, cancellationToken).ConfigureAwait(false);
+            var rows = await conn.ExecuteAsync(
+                new CommandDefinition(
+                    """
+                    UPDATE instruments.instrument_runtime
+                    SET active_operation_id = NULL,
+                        version = version + 1,
+                        updated_at_utc = now()
+                    WHERE instrument_id = @InstrumentId
+                      AND active_operation_id = @OperationId;
+                    """,
+                    new { InstrumentId = instrumentId, OperationId = operationId },
+                    tx,
+                    cancellationToken: cancellationToken)).ConfigureAwait(false);
+
+            await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+            return rows > 0;
+        }
+        catch
+        {
+            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    public async Task MarkOperationRequiresRecoveryConfirmationAsync(
+        Guid operationId,
+        string? detail = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (operationId == Guid.Empty)
+        {
+            return;
+        }
+
+        await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var tx = await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await SetSynchronousCommitOnAsync(conn, tx, cancellationToken).ConfigureAwait(false);
+            await conn.ExecuteAsync(
+                new CommandDefinition(
+                    """
+                    UPDATE instruments.instrument_operations
+                    SET requires_recovery_confirmation = true,
+                        status_detail = COALESCE(@Detail, status_detail),
+                        version = version + 1,
+                        updated_at_utc = now()
+                    WHERE operation_id = @OperationId;
+                    """,
+                    new { OperationId = operationId, Detail = detail },
+                    tx,
+                    cancellationToken: cancellationToken)).ConfigureAwait(false);
+            await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    public async Task<ConfirmedOperationsBackfillResult> GetConfirmedOperationIntersectionAsync(
+        IReadOnlyList<Guid> operationIds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(operationIds);
+        var validIds = operationIds.Where(id => id != Guid.Empty).Distinct().ToArray();
+        if (validIds.Length == 0)
+        {
+            return new ConfirmedOperationsBackfillResult([]);
+        }
+
+        await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var rows = (await conn.QueryAsync<(Guid OperationId, Guid ConfirmationId, DateTimeOffset ConfirmedAtUtc)>(
+            new CommandDefinition(
+                """
+                SELECT DISTINCT ON (tco.operation_id)
+                       tco.operation_id AS OperationId,
+                       tc.confirmation_id AS ConfirmationId,
+                       tc.confirmed_at_utc AS ConfirmedAtUtc
+                FROM instruments.technical_confirmation_operations tco
+                JOIN instruments.technical_confirmations tc ON tc.confirmation_id = tco.confirmation_id
+                WHERE tco.operation_id = ANY(@OperationIds)
+                ORDER BY tco.operation_id, tc.confirmed_at_utc DESC;
+                """,
+                new { OperationIds = validIds },
+                cancellationToken: cancellationToken)).ConfigureAwait(false)).ToArray();
+
+        if (rows.Length == 0)
+        {
+            return new ConfirmedOperationsBackfillResult([]);
+        }
+
+        var latest = rows.OrderByDescending(r => r.ConfirmedAtUtc).First();
+        return new ConfirmedOperationsBackfillResult(
+            rows.Select(r => r.OperationId).ToArray(),
+            latest.ConfirmationId,
+            latest.ConfirmedAtUtc);
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, TechnicalConfirmationSummary>> GetConfirmationsByOperationIdsAsync(
+        IReadOnlyList<Guid> operationIds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(operationIds);
+        var validIds = operationIds.Where(id => id != Guid.Empty).Distinct().ToArray();
+        if (validIds.Length == 0)
+        {
+            return new Dictionary<Guid, TechnicalConfirmationSummary>();
+        }
+
+        await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var rows = await conn.QueryAsync<(
+            Guid OperationId,
+            Guid ConfirmationId,
+            string InstrumentId,
+            string OperatorName,
+            string Reason,
+            long ExpectedRuntimeVersion,
+            long ResultingRuntimeVersion,
+            DateTimeOffset ConfirmedAtUtc)>(
+            new CommandDefinition(
+                """
+                SELECT DISTINCT ON (tco.operation_id)
+                       tco.operation_id AS OperationId,
+                       tc.confirmation_id AS ConfirmationId,
+                       tc.instrument_id AS InstrumentId,
+                       tc.operator_name AS OperatorName,
+                       tc.reason AS Reason,
+                       tc.expected_runtime_version AS ExpectedRuntimeVersion,
+                       tc.resulting_runtime_version AS ResultingRuntimeVersion,
+                       tc.confirmed_at_utc AS ConfirmedAtUtc
+                FROM instruments.technical_confirmation_operations tco
+                JOIN instruments.technical_confirmations tc ON tc.confirmation_id = tco.confirmation_id
+                WHERE tco.operation_id = ANY(@OperationIds)
+                ORDER BY tco.operation_id, tc.confirmed_at_utc DESC;
+                """,
+                new { OperationIds = validIds },
+                cancellationToken: cancellationToken)).ConfigureAwait(false);
+
+        var dict = new Dictionary<Guid, TechnicalConfirmationSummary>();
+        foreach (var row in rows)
+        {
+            dict[row.OperationId] = new TechnicalConfirmationSummary(
+                row.ConfirmationId,
+                row.InstrumentId,
+                row.OperatorName,
+                row.Reason,
+                row.ExpectedRuntimeVersion,
+                row.ResultingRuntimeVersion,
+                row.ConfirmedAtUtc);
+        }
+
+        return dict;
     }
 
     private async Task<InstrumentRuntimeSnapshot?> LoadRuntimeSnapshotAsync(
@@ -688,17 +1032,19 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                 """
                 SELECT EXISTS(
                     SELECT 1
-                    FROM instruments.instrument_operations
-                    WHERE instrument_id = @InstrumentId
-                      AND state = 'Unknown'
+                    FROM instruments.instrument_operations o
+                    WHERE o.instrument_id = @InstrumentId
+                      AND o.state = 'Unknown'
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM instruments.technical_confirmation_operations tco
+                          WHERE tco.operation_id = o.operation_id
+                      )
                 );
                 """,
                 new { InstrumentId = instrumentId },
                 transaction,
                 cancellationToken: cancellationToken)).ConfigureAwait(false);
-
-        var isExclusivityLost = _exclusivityLossProvider.IsExclusivityLost ||
-            string.Equals(row.GateState, InstrumentGateStates.BlockedExclusivityLost, StringComparison.Ordinal);
 
         return new InstrumentRuntimeSnapshot(
             InstrumentId: row.InstrumentId,
@@ -707,11 +1053,10 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
             HostGeneration: row.HostGeneration,
             ConnectionGeneration: row.ConnectionGeneration,
             ActiveOperationId: row.ActiveOperationId,
-            GateState: isExclusivityLost ? InstrumentGateStates.BlockedExclusivityLost : row.GateState,
-            GateReason: isExclusivityLost ? (_exclusivityLossProvider.ExclusivityLossReason ?? row.GateReason) : row.GateReason,
+            GateState: row.GateState,
+            GateReason: row.GateReason,
             RequiresOperatorConfirmation: row.RequiresOperatorConfirmation,
             HasUnknownOperation: hasUnknown,
-            IsExclusivityLost: isExclusivityLost,
             Version: row.Version,
             UpdatedAtUtc: row.UpdatedAtUtc);
     }
@@ -745,7 +1090,10 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
             row.StatusDetail,
             row.Version,
             row.CreatedAtUtc,
-            row.UpdatedAtUtc);
+            row.UpdatedAtUtc,
+            row.ConnectionSessionId,
+            row.AccessSessionId,
+            row.RequiresRecoveryConfirmation);
 
     private sealed class RuntimeRow
     {
@@ -773,10 +1121,13 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
         public long AuthorityEpoch { get; init; }
         public long HostGeneration { get; init; }
         public long ConnectionGeneration { get; init; }
+        public string? ConnectionSessionId { get; init; }
+        public string? AccessSessionId { get; init; }
         public string State { get; init; } = string.Empty;
         public string? StatusDetail { get; init; }
         public long Version { get; init; }
         public DateTimeOffset CreatedAtUtc { get; init; }
         public DateTimeOffset UpdatedAtUtc { get; init; }
+        public bool RequiresRecoveryConfirmation { get; init; }
     }
 }

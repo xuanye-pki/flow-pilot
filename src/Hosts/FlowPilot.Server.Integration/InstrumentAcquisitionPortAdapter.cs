@@ -20,6 +20,7 @@ internal sealed class InstrumentAcquisitionPortAdapter(
         ArmInstrumentOperationCommand command,
         CancellationToken cancellationToken = default)
     {
+        var boundSession = deviceHostGateway.GetSessionSnapshot();
         var result = await runtimeService.TryArmOperationInTransactionAsync(
             connection,
             transaction,
@@ -29,7 +30,9 @@ internal sealed class InstrumentAcquisitionPortAdapter(
                 command.DeviceCommandId,
                 command.ActionType,
                 command.ActionVersion,
-                command.SemanticDigest),
+                command.SemanticDigest,
+                ConnectionSessionId: boundSession.ConnectionSessionId,
+                AccessSessionId: boundSession.AccessSessionId),
             cancellationToken).ConfigureAwait(false);
 
         var status = result.Status switch
@@ -38,7 +41,6 @@ internal sealed class InstrumentAcquisitionPortAdapter(
             ArmOperationStatus.GateClosed => PortArmStatus.GateClosed,
             ArmOperationStatus.InstrumentBusy => PortArmStatus.InstrumentBusy,
             ArmOperationStatus.UnknownOperationBlocking => PortArmStatus.UnknownOperationBlocking,
-            ArmOperationStatus.ExclusivityLost => PortArmStatus.ExclusivityLost,
             ArmOperationStatus.InstrumentNotFound => PortArmStatus.InstrumentNotFound,
             _ => PortArmStatus.GateClosed,
         };
@@ -69,7 +71,9 @@ internal sealed class InstrumentAcquisitionPortAdapter(
             op.ConnectionGeneration,
             MapFromInstrumentState(op.State),
             op.Version,
-            op.StatusDetail);
+            op.StatusDetail,
+            op.ConnectionSessionId,
+            op.AccessSessionId);
     }
 
     public async Task<DispatchInstrumentScanOutcome> DispatchScanAsync(
@@ -88,13 +92,17 @@ internal sealed class InstrumentAcquisitionPortAdapter(
                     StartWavelengthNm: command.StartWavelengthNm,
                     EndWavelengthNm: command.EndWavelengthNm,
                     IntervalNm: command.IntervalNm,
-                    ScanSpeedCode: command.ScanSpeedCode),
+                    ScanSpeedCode: command.ScanSpeedCode,
+                    ExpectedConnectionSessionId: command.ExpectedConnectionSessionId ?? string.Empty,
+                    ExpectedAccessSessionId: command.ExpectedAccessSessionId ?? string.Empty,
+                    AuthorityEpoch: command.AuthorityEpoch),
                 cancellationToken).ConfigureAwait(false);
 
             var status = result.Status switch
             {
                 DeviceCommandStatus.Accepted => PortDispatchStatus.Accepted,
                 DeviceCommandStatus.IdempotentReplay => PortDispatchStatus.IdempotentReplay,
+                DeviceCommandStatus.StalePermit => PortDispatchStatus.RejectedNotExecuted,
                 DeviceCommandStatus.InstrumentDisconnected => PortDispatchStatus.TransientCommunicationError,
                 _ when result.ExecutionState == DeviceOperationState.NotExecuted => PortDispatchStatus.RejectedNotExecuted,
                 _ => PortDispatchStatus.TransientCommunicationError,
@@ -180,7 +188,8 @@ internal sealed class InstrumentAcquisitionPortAdapter(
                 ObservedPoints: result.ObservedPoints,
                 UnackedChunkCount: result.UnackedChunkCount,
                 EvidenceGap: result.EvidenceGap,
-                Detail: result.Detail);
+                Detail: result.Detail,
+                RequiresRecoveryConfirmation: result.RequiresRecoveryConfirmation);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -294,7 +303,8 @@ internal sealed class InstrumentAcquisitionPortAdapter(
                 command.ExpectedAuthorityEpoch,
                 command.HostGeneration,
                 command.ConnectionGeneration,
-                command.StatusDetail),
+                command.StatusDetail,
+                command.RequiresRecoveryConfirmation),
             cancellationToken).ConfigureAwait(false);
 
         return new AdvanceInstrumentOperationOutcome(
@@ -302,18 +312,38 @@ internal sealed class InstrumentAcquisitionPortAdapter(
             result.DiagnosticMessage);
     }
 
+    public Task<bool> ReleaseActiveOperationSlotAsync(
+        string instrumentId,
+        Guid operationId,
+        CancellationToken cancellationToken = default)
+        => runtimeService.ReleaseActiveOperationSlotAsync(instrumentId, operationId, cancellationToken);
+
+    public async Task<IReadOnlyDictionary<Guid, RecoveryConfirmationInfo>> GetRecoveryConfirmationsByOperationIdsAsync(
+        IReadOnlyList<Guid> operationIds,
+        CancellationToken cancellationToken = default)
+    {
+        var summaries = await runtimeService.GetConfirmationsByOperationIdsAsync(operationIds, cancellationToken).ConfigureAwait(false);
+        var result = new Dictionary<Guid, RecoveryConfirmationInfo>(summaries.Count);
+        foreach (var kvp in summaries)
+        {
+            result[kvp.Key] = new RecoveryConfirmationInfo(
+                kvp.Value.ConfirmationId,
+                kvp.Value.OperatorName,
+                kvp.Value.Reason,
+                kvp.Value.ConfirmedAtUtc);
+        }
+
+        return result;
+    }
+
     public async Task<ReconciliationCompletionOutcome> TryCompleteReconciliationAsync(
         string instrumentId,
         CancellationToken cancellationToken = default)
     {
         var runtime = await runtimeService.GetRuntimeAsync(instrumentId, cancellationToken).ConfigureAwait(false);
-        if (runtime is null ||
-            !string.Equals(runtime.GateState, InstrumentGateStates.BlockedReconciling, StringComparison.Ordinal) ||
-            runtime.ActiveOperationId is not null ||
-            runtime.HasUnknownOperation ||
-            runtime.IsExclusivityLost)
+        if (runtime is null)
         {
-            return new ReconciliationCompletionOutcome(false, runtime?.GateState, runtime?.GateReason);
+            return new ReconciliationCompletionOutcome(false, null, null);
         }
 
         var session = deviceHostGateway.GetSessionSnapshot();
@@ -330,21 +360,63 @@ internal sealed class InstrumentAcquisitionPortAdapter(
             return new ReconciliationCompletionOutcome(false, runtime.GateState, runtime.GateReason);
         }
 
+        // Crash-window recovery: if Server previously crashed after Acquisition reached terminal state
+        // but before ReleaseActiveOperationSlotAsync cleared active_operation_id, release the terminal slot now.
+        if (runtime.ActiveOperationId is { } staleActiveOpId)
+        {
+            var activeOp = await runtimeService.GetOperationAsync(staleActiveOpId, cancellationToken).ConfigureAwait(false);
+            var isTerminalOp = activeOp is null || activeOp.State is
+                InstrumentOperationState.Completed or
+                InstrumentOperationState.Interrupted or
+                InstrumentOperationState.Failed or
+                InstrumentOperationState.Unknown;
+
+            if (!isTerminalOp)
+            {
+                return new ReconciliationCompletionOutcome(false, runtime.GateState, runtime.GateReason);
+            }
+
+            await runtimeService.ReleaseActiveOperationSlotAsync(instrumentId, staleActiveOpId, cancellationToken).ConfigureAwait(false);
+            runtime = await runtimeService.GetRuntimeAsync(instrumentId, cancellationToken).ConfigureAwait(false);
+            if (runtime is null || runtime.ActiveOperationId is not null)
+            {
+                return new ReconciliationCompletionOutcome(false, runtime?.GateState, runtime?.GateReason);
+            }
+        }
+
+        if (!string.Equals(runtime.GateState, InstrumentGateStates.BlockedReconciling, StringComparison.Ordinal))
+        {
+            if (session.RequiresReconciliation &&
+                string.Equals(runtime.GateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal))
+            {
+                // All spool backlog is drained and active_operation_id is released, while Unknown transition
+                // already moved gate_state to BlockedUnknownOperation; clear host-side reconciliation hold.
+                deviceHostGateway.MarkReconciliationCompleted();
+                return new ReconciliationCompletionOutcome(true, runtime.GateState, runtime.GateReason);
+            }
+
+            return new ReconciliationCompletionOutcome(false, runtime.GateState, runtime.GateReason);
+        }
+
         deviceHostGateway.MarkReconciliationCompleted();
 
         var needsConfirm = runtime.RequiresOperatorConfirmation || session.RequiresOperatorConfirmation;
-        var nextState = needsConfirm
-            ? InstrumentGateStates.BlockedOperatorConfirmation
-            : InstrumentGateStates.Open;
-        var nextReason = needsConfirm
-            ? "Reconciliation complete; operator PreSecurityTechnicalConfirmation required."
-            : null;
+        var nextState = runtime.HasUnknownOperation
+            ? InstrumentGateStates.BlockedUnknownOperation
+            : needsConfirm
+                ? InstrumentGateStates.BlockedOperatorConfirmation
+                : InstrumentGateStates.Open;
+        var nextReason = runtime.HasUnknownOperation
+            ? "Reconciliation complete; unconfirmed Unknown operation requires PreSecurityTechnicalConfirmation."
+            : needsConfirm
+                ? "Reconciliation complete; operator PreSecurityTechnicalConfirmation required."
+                : null;
 
         var updated = await runtimeService.UpdateGateStateAsync(
             instrumentId,
             nextState,
             nextReason,
-            needsConfirm,
+            runtime.HasUnknownOperation || needsConfirm,
             session.HostGeneration > 0 ? session.HostGeneration : null,
             session.ConnectionGeneration > 0 ? session.ConnectionGeneration : null,
             cancellationToken).ConfigureAwait(false);

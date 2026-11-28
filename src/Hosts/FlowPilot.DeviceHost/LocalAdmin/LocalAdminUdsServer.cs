@@ -40,10 +40,10 @@ public sealed class LocalAdminUdsServer : IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(socketPath);
         ArgumentNullException.ThrowIfNull(session);
 
-        var integrity = heldLock.VerifyIntegrity();
-        if (!integrity.IsValid)
+        if (!SingleInstanceLockIdentity.IsDeviceHostLockName(heldLock.LockName))
         {
-            throw new InvalidOperationException($"Cannot start LocalAdminUdsServer without valid single-instance lock: {integrity.Reason}");
+            throw new InvalidOperationException(
+                $"Cannot start LocalAdminUdsServer without a valid DeviceHost single-instance lock (got '{heldLock.LockName}').");
         }
 
         var fullPath = Path.GetFullPath(socketPath);
@@ -339,18 +339,28 @@ public sealed class LocalAdminUdsServer : IAsyncDisposable
 
     private async Task<LocalAdminSessionInfo> BuildSessionInfoAsync(CancellationToken ct)
     {
-        var pendingChunks = await _session.Spool.CountTotalUnackedSpoolChunksAsync(ct).ConfigureAwait(false);
+        var (eligibility, pendingChunks) = await _session.EvaluateStatusAndSpoolAsync(1, ct).ConfigureAwait(false);
+        var reasons = eligibility.BlockingReasons
+            .Select(r => new LocalAdminBlockingReason(
+                HostExecutionEligibility.FormatBlockingReasonCode(r.Code),
+                r.Summary,
+                r.NextStep))
+            .ToArray();
+
         return new LocalAdminSessionInfo(
             HostSessionId: _session.Journal.HostSessionId,
             HostGeneration: _session.Journal.HostGeneration,
             ConnectionSessionId: _session.Journal.ConnectionSessionId,
             ConnectionGeneration: _session.Journal.ConnectionGeneration,
             InstrumentConnected: _session.IsConnected,
+            InstrumentLinkState: HostExecutionEligibility.FormatLinkStateCode(eligibility.InstrumentLinkState),
             InstrumentState: _session.IsConnected ? _session.LastObservedSystemState.ToString() : "Disconnected",
             CanAcceptNewOrdinaryWork: _session.CanAcceptNewOrdinaryWork,
+            CanExecuteNewScan: eligibility.CanExecuteNewScan,
             HasUnreconciledState: _session.Journal.HasUnreconciledState,
             ActiveOperationId: _session.ActiveOperationId,
-            PendingSpoolChunks: pendingChunks);
+            PendingSpoolChunks: pendingChunks,
+            BlockingReasons: reasons);
     }
 
     private static async Task WriteResponseAsync(StreamWriter writer, LocalAdminResponse response, CancellationToken ct)

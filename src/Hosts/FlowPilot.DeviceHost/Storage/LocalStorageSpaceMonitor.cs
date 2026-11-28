@@ -8,6 +8,11 @@ public sealed class LocalStorageCapacityOptions
     public double EstimatedScanMarginMultiplier { get; set; } = 3.0;
 
     /// <summary>
+    /// Estimated incremental write overhead factor applied to pending unacked Spool backlog (ADR-0002: 0.25x).
+    /// </summary>
+    public double PendingBacklogWriteOverheadFactor { get; set; } = 0.25;
+
+    /// <summary>
     /// Default fixed safety margin in bytes (ADR-0005: 32 MiB).
     /// </summary>
     public long MinimumSafetyMarginBytes { get; set; } = 32L * 1024 * 1024;
@@ -16,6 +21,11 @@ public sealed class LocalStorageCapacityOptions
     /// Estimated storage bytes per spectrum point (12-byte raw tuple + SQLite page/index/WAL overhead).
     /// </summary>
     public int BytesPerSpectrumPointEstimate { get; set; } = 64;
+
+    /// <summary>
+    /// Minimum elapsed interval between in-flight disk space checks during Passive Scan (ADR-0002 / ADR-0005: 1 s).
+    /// </summary>
+    public TimeSpan InFlightSpaceCheckInterval { get; set; } = TimeSpan.FromSeconds(1);
 }
 
 public sealed record StorageCapacityCheckResult(
@@ -25,7 +35,8 @@ public sealed record StorageCapacityCheckResult(
     long EstimatedScanBytes,
     long UnackedBacklogBytes,
     long WalOverheadBytes,
-    string? DiagnosticMessage);
+    string? DiagnosticMessage,
+    long EstimatedBacklogWriteBytes = 0);
 
 public interface ILocalStorageSpaceMonitor
 {
@@ -76,13 +87,20 @@ public static class LocalStorageCapacityEvaluator
 
         var clampedPoints = Math.Max(1, expectedPointCount);
         var estimatedScanBytes = (long)clampedPoints * Math.Max(12, options.BytesPerSpectrumPointEstimate);
-        var unackedBacklogBytes = await spoolStore.GetTotalUnackedSpoolBytesAsync(cancellationToken).ConfigureAwait(false);
-        var walOverheadBytes = spoolStore.GetDatabaseAndWalBytes();
-        var multiplier = Math.Max(1.0, options.EstimatedScanMarginMultiplier);
+        var unackedBacklogBytes = Math.Max(0L, await spoolStore.GetTotalUnackedSpoolBytesAsync(cancellationToken).ConfigureAwait(false));
+        var multiplier = double.IsFinite(options.EstimatedScanMarginMultiplier)
+            ? Math.Max(1.0, options.EstimatedScanMarginMultiplier)
+            : throw new ArgumentOutOfRangeException(nameof(options), "EstimatedScanMarginMultiplier must be finite.");
+        var backlogFactor = double.IsFinite(options.PendingBacklogWriteOverheadFactor)
+            ? Math.Max(0.0, options.PendingBacklogWriteOverheadFactor)
+            : throw new ArgumentOutOfRangeException(nameof(options), "PendingBacklogWriteOverheadFactor must be finite.");
         var minMargin = Math.Max(0L, options.MinimumSafetyMarginBytes);
 
-        // Required space = (multiplier * estimatedScanBytes) + unackedBacklogBytes + SQLite/WAL overhead + minimum safety margin.
-        var requiredBytes = checked((long)Math.Ceiling(estimatedScanBytes * multiplier) + unackedBacklogBytes + walOverheadBytes + minMargin);
+        // Required space = ceil(estimatedScanBytes * multiplier) + ceil(unackedBacklogBytes * backlogFactor) + minimum safety margin.
+        // Existing SQLite DB/WAL/SHM and already-persisted Spool bytes are already reflected in OS available free space.
+        var estimatedScanRequiredBytes = (long)Math.Ceiling(estimatedScanBytes * multiplier);
+        var estimatedBacklogWriteBytes = (long)Math.Ceiling(unackedBacklogBytes * backlogFactor);
+        var requiredBytes = checked(estimatedScanRequiredBytes + estimatedBacklogWriteBytes + minMargin);
         var availableBytes = monitor.GetAvailableFreeBytes(spoolStore.DatabasePath);
 
         if (availableBytes < requiredBytes)
@@ -93,10 +111,12 @@ public static class LocalStorageCapacityEvaluator
                 RequiredBytes: requiredBytes,
                 EstimatedScanBytes: estimatedScanBytes,
                 UnackedBacklogBytes: unackedBacklogBytes,
-                WalOverheadBytes: walOverheadBytes,
+                WalOverheadBytes: 0,
                 DiagnosticMessage:
                     $"Insufficient local storage space before scan: available={availableBytes} bytes, required={requiredBytes} bytes " +
-                    $"(estimatedScan={estimatedScanBytes}, multiplier={multiplier:F1}x, unackedBacklog={unackedBacklogBytes}, walOverhead={walOverheadBytes}, safetyMargin={minMargin}).");
+                    $"(estimatedScan={estimatedScanBytes}, multiplier={multiplier:F1}x, unackedBacklog={unackedBacklogBytes}, " +
+                    $"backlogOverheadFactor={backlogFactor:F2}, estimatedBacklogWrite={estimatedBacklogWriteBytes}, safetyMargin={minMargin}).",
+                EstimatedBacklogWriteBytes: estimatedBacklogWriteBytes);
         }
 
         return new StorageCapacityCheckResult(
@@ -105,8 +125,9 @@ public static class LocalStorageCapacityEvaluator
             RequiredBytes: requiredBytes,
             EstimatedScanBytes: estimatedScanBytes,
             UnackedBacklogBytes: unackedBacklogBytes,
-            WalOverheadBytes: walOverheadBytes,
-            DiagnosticMessage: null);
+            WalOverheadBytes: 0,
+            DiagnosticMessage: null,
+            EstimatedBacklogWriteBytes: estimatedBacklogWriteBytes);
     }
 
     public static StorageCapacityCheckResult EvaluateInFlight(

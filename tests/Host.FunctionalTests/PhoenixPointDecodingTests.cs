@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using FlowPilot.Modules.Instruments.Contracts;
+using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Server.Integration;
 
 namespace FlowPilot.Tests.Host;
@@ -59,6 +60,63 @@ public sealed class PhoenixPointDecodingTests
         Assert.Single(okBatch.Chunks);
     }
 
+    [Fact]
+    public async Task DispatchScanAsyncForwardsFrozenTripletAndMapsStalePermitToRejectedNotExecuted()
+    {
+        var opId = Guid.NewGuid();
+        var cmdId = Guid.NewGuid();
+        var gateway = new CapturingDispatchGateway(new DeviceCommandDispatchResult(
+            opId.ToString("D"),
+            cmdId.ToString("D"),
+            DeviceCommandStatus.StalePermit,
+            HostGeneration: 2,
+            ConnectionGeneration: 3,
+            DeviceOperationState.NotExecuted,
+            ObservedPoints: 0,
+            Detail: "Stale permit triplet"));
+
+        var adapter = new InstrumentAcquisitionPortAdapter(new StubRuntimeService(), gateway);
+        var outcome = await adapter.DispatchScanAsync(new DispatchInstrumentScanCommand(
+            opId,
+            cmdId,
+            "PassiveScan",
+            1,
+            "sha256:test",
+            400,
+            405,
+            1,
+            7,
+            ExpectedConnectionSessionId: "conn-frozen-1",
+            ExpectedAccessSessionId: "access-frozen-1",
+            AuthorityEpoch: 42));
+
+        Assert.Equal(PortDispatchStatus.RejectedNotExecuted, outcome.Status);
+        Assert.NotNull(gateway.LastRequest);
+        Assert.Equal("conn-frozen-1", gateway.LastRequest!.ExpectedConnectionSessionId);
+        Assert.Equal("access-frozen-1", gateway.LastRequest.ExpectedAccessSessionId);
+        Assert.Equal(42L, gateway.LastRequest.AuthorityEpoch);
+    }
+
+    private sealed class CapturingDispatchGateway(DeviceCommandDispatchResult resultToReturn) : IDeviceHostGateway
+    {
+        public PassiveScanCommandRequest? LastRequest { get; private set; }
+        public DeviceHostSessionSnapshot GetSessionSnapshot() => throw new NotSupportedException();
+        public Task<DeviceHostLiveSessionState> QueryHostSessionStateAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DeviceCommandDispatchResult> DispatchPassiveScanAsync(PassiveScanCommandRequest request, CancellationToken cancellationToken = default)
+        {
+            LastRequest = request;
+            return Task.FromResult(resultToReturn);
+        }
+        public Task<DeviceStopResult> DispatchStopAsync(DeviceStopRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DeviceOperationQueryResult> QueryOperationAsync(string operationId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DeviceSpoolBatchResult> FetchSpoolChunksAsync(string operationId, string streamId, uint fromChunkIndex, uint maxChunks = 64, uint maxBytes = 1048576, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DeviceSpoolAckResult> AckSpoolRangeAsync(string operationId, string streamId, uint fromChunkIndex, uint toChunkIndexInclusive, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public void MarkReconciliationRequired(string reason) => throw new NotSupportedException();
+        public void MarkReconciliationCompleted() => throw new NotSupportedException();
+        public bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason, long? authorityEpoch = null, IReadOnlyList<Guid>? confirmedOperationIds = null, Guid? confirmationId = null, DateTimeOffset? confirmedAtUtc = null) => throw new NotSupportedException();
+        public Task<RebuildInstrumentSessionResult> RebuildInstrumentSessionAsync(string? reason = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
     private sealed class SingleChunkGateway(DeviceSpoolBatchResult initialBatch) : IDeviceHostGateway
     {
         public DeviceSpoolBatchResult NextBatch { get; set; } = initialBatch;
@@ -72,7 +130,8 @@ public sealed class PhoenixPointDecodingTests
         public Task<DeviceSpoolAckResult> AckSpoolRangeAsync(string operationId, string streamId, uint fromChunkIndex, uint toChunkIndexInclusive, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public void MarkReconciliationRequired(string reason) => throw new NotSupportedException();
         public void MarkReconciliationCompleted() => throw new NotSupportedException();
-        public bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason) => throw new NotSupportedException();
+        public bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason, long? authorityEpoch = null, IReadOnlyList<Guid>? confirmedOperationIds = null, Guid? confirmationId = null, DateTimeOffset? confirmedAtUtc = null) => throw new NotSupportedException();
+        public Task<RebuildInstrumentSessionResult> RebuildInstrumentSessionAsync(string? reason = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     private sealed class StubRuntimeService : IInstrumentRuntimeService
@@ -80,11 +139,17 @@ public sealed class PhoenixPointDecodingTests
         public Task<InstrumentRuntimeSnapshot> EnsureDefaultInstrumentSeededAsync(bool openGateImmediately = false, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<InstrumentRuntimeSnapshot?> GetRuntimeAsync(string instrumentId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<InstrumentOperationRecord?> GetOperationAsync(Guid operationId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<IReadOnlyList<InstrumentOperationRecord>> GetPendingConfirmationOperationsAsync(string instrumentId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<TechnicalConfirmationSummary?> GetLatestConfirmationAsync(string instrumentId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<InstrumentRuntimeSnapshot> UpdateGateStateAsync(string instrumentId, string gateState, string? gateReason, bool requiresOperatorConfirmation, long? hostGeneration = null, long? connectionGeneration = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<ArmOperationResult> TryArmOperationAsync(ArmOperationRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<ArmOperationResult> TryArmOperationInTransactionAsync(System.Data.Common.DbConnection connection, System.Data.Common.DbTransaction transaction, ArmOperationRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<AdvanceOperationStateResult> TryAdvanceOperationAsync(AdvanceOperationStateRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<TechnicalConfirmationResult> TryApplyTechnicalConfirmationAsync(TechnicalConfirmationRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<bool> ReleaseActiveOperationSlotAsync(string instrumentId, Guid operationId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task MarkOperationRequiresRecoveryConfirmationAsync(Guid operationId, string? detail = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<ConfirmedOperationsBackfillResult> GetConfirmedOperationIntersectionAsync(IReadOnlyList<Guid> operationIds, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<IReadOnlyDictionary<Guid, TechnicalConfirmationSummary>> GetConfirmationsByOperationIdsAsync(IReadOnlyList<Guid> operationIds, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     [Fact]

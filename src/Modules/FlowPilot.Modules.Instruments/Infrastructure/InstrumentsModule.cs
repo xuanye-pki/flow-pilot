@@ -10,7 +10,6 @@ public static class InstrumentsModule
     public static IServiceCollection AddInstrumentsModule(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
-        services.TryAddSingleton<IExclusivityLossProvider>(DefaultExclusivityLossProvider.Instance);
         return services;
     }
 

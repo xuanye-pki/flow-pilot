@@ -11,6 +11,11 @@ public sealed record LocalCliInterventionRecord(
     string MachineName,
     DateTimeOffset RecordedUtc);
 
+public sealed record ConfirmedRecoveryOperationRecord(
+    string OperationId,
+    string ConfirmationId,
+    DateTimeOffset ConfirmedUtc);
+
 /// <summary>
 /// Seam B contract for DeviceHost pre-invoke Command Journal persistence and recovery metadata.
 /// Production uses <see cref="DeviceHostStore"/> directly (or wrapped in <see cref="NoOpCommandJournalDecorator"/>);
@@ -24,6 +29,7 @@ public interface ICommandJournal
     string HostSessionId { get; }
     string ConnectionSessionId { get; }
     bool HasUnreconciledState { get; }
+    bool RequiresRecoveryConfirmationFlag => HasUnreconciledState;
     IReadOnlyList<string> RecoveredUnknownOperationIds { get; }
     IReadOnlyList<string> PendingSpoolOperationIds { get; }
 
@@ -36,7 +42,7 @@ public interface ICommandJournal
         string actionType,
         string actionVersion,
         string semanticDigest,
-        long expectedHostGeneration,
+        long? expectedHostGeneration = null,
         CancellationToken cancellationToken = default);
 
     Task<PreInvokeJournalResult> TryJournalStopAsync(
@@ -52,7 +58,8 @@ public interface ICommandJournal
         uint? observedPoints = null,
         bool? evidenceGap = null,
         string? detail = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        bool? requiresRecoveryConfirmation = null);
 
     Task<CommandJournalRecord?> GetOperationAsync(
         string operationId,
@@ -61,6 +68,9 @@ public interface ICommandJournal
     Task<CommandJournalRecord?> GetCommandAsync(
         string deviceCommandId,
         CancellationToken cancellationToken = default);
+
+    Task<bool> HasPendingInFlightCommandsAsync(
+        CancellationToken cancellationToken = default) => Task.FromResult(false);
 
     Task<IReadOnlyList<SemanticConflictRecord>> GetSemanticConflictsAsync(
         string deviceCommandId,
@@ -79,6 +89,15 @@ public interface ICommandJournal
         CancellationToken cancellationToken = default);
 
     Task ClearRecoveryConfirmationAsync(
+        CancellationToken cancellationToken = default);
+
+    Task RecordConfirmedRecoveryOperationsAsync(
+        IReadOnlyList<string> operationIds,
+        string confirmationId,
+        DateTimeOffset confirmedUtc,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<ConfirmedRecoveryOperationRecord>> GetConfirmedRecoveryOperationsAsync(
         CancellationToken cancellationToken = default);
 
     Task<int> PurgeSettledHistoryAsync(
@@ -147,6 +166,7 @@ public sealed class NoOpCommandJournalDecorator(ICommandJournal inner) : IComman
     public string HostSessionId => _inner.HostSessionId;
     public string ConnectionSessionId => _inner.ConnectionSessionId;
     public bool HasUnreconciledState => _inner.HasUnreconciledState;
+    public bool RequiresRecoveryConfirmationFlag => _inner.RequiresRecoveryConfirmationFlag;
     public IReadOnlyList<string> RecoveredUnknownOperationIds => _inner.RecoveredUnknownOperationIds;
     public IReadOnlyList<string> PendingSpoolOperationIds => _inner.PendingSpoolOperationIds;
 
@@ -159,7 +179,7 @@ public sealed class NoOpCommandJournalDecorator(ICommandJournal inner) : IComman
         string actionType,
         string actionVersion,
         string semanticDigest,
-        long expectedHostGeneration,
+        long? expectedHostGeneration = null,
         CancellationToken cancellationToken = default)
         => _inner.TryJournalPreInvokeAsync(operationId, deviceCommandId, actionType, actionVersion, semanticDigest, expectedHostGeneration, cancellationToken);
 
@@ -177,14 +197,18 @@ public sealed class NoOpCommandJournalDecorator(ICommandJournal inner) : IComman
         uint? observedPoints = null,
         bool? evidenceGap = null,
         string? detail = null,
-        CancellationToken cancellationToken = default)
-        => _inner.TransitionOperationStateAsync(operationId, newState, observedPoints, evidenceGap, detail, cancellationToken);
+        CancellationToken cancellationToken = default,
+        bool? requiresRecoveryConfirmation = null)
+        => _inner.TransitionOperationStateAsync(operationId, newState, observedPoints, evidenceGap, detail, cancellationToken, requiresRecoveryConfirmation);
 
     public Task<CommandJournalRecord?> GetOperationAsync(string operationId, CancellationToken cancellationToken = default)
         => _inner.GetOperationAsync(operationId, cancellationToken);
 
     public Task<CommandJournalRecord?> GetCommandAsync(string deviceCommandId, CancellationToken cancellationToken = default)
         => _inner.GetCommandAsync(deviceCommandId, cancellationToken);
+
+    public Task<bool> HasPendingInFlightCommandsAsync(CancellationToken cancellationToken = default)
+        => _inner.HasPendingInFlightCommandsAsync(cancellationToken);
 
     public Task<IReadOnlyList<SemanticConflictRecord>> GetSemanticConflictsAsync(string deviceCommandId, CancellationToken cancellationToken = default)
         => _inner.GetSemanticConflictsAsync(deviceCommandId, cancellationToken);
@@ -200,6 +224,17 @@ public sealed class NoOpCommandJournalDecorator(ICommandJournal inner) : IComman
 
     public Task ClearRecoveryConfirmationAsync(CancellationToken cancellationToken = default)
         => _inner.ClearRecoveryConfirmationAsync(cancellationToken);
+
+    public Task RecordConfirmedRecoveryOperationsAsync(
+        IReadOnlyList<string> operationIds,
+        string confirmationId,
+        DateTimeOffset confirmedUtc,
+        CancellationToken cancellationToken = default)
+        => _inner.RecordConfirmedRecoveryOperationsAsync(operationIds, confirmationId, confirmedUtc, cancellationToken);
+
+    public Task<IReadOnlyList<ConfirmedRecoveryOperationRecord>> GetConfirmedRecoveryOperationsAsync(
+        CancellationToken cancellationToken = default)
+        => _inner.GetConfirmedRecoveryOperationsAsync(cancellationToken);
 
     public Task<int> PurgeSettledHistoryAsync(DateTimeOffset olderThanUtc, CancellationToken cancellationToken = default)
         => _inner.PurgeSettledHistoryAsync(olderThanUtc, cancellationToken);

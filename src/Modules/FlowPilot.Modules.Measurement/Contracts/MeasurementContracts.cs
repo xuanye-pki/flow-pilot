@@ -59,6 +59,12 @@ public sealed record StartAcquisitionRequest(
     uint ScanSpeedCode = 7,
     string? SampleLabel = null);
 
+public sealed record RecoveryConfirmationInfo(
+    Guid ConfirmationId,
+    string OperatorName,
+    string Reason,
+    DateTimeOffset ConfirmedAtUtc);
+
 public sealed record AcquisitionRecord(
     Guid AcquisitionId,
     Guid RequestId,
@@ -74,7 +80,8 @@ public sealed record AcquisitionRecord(
     string? FailureReason,
     long Version,
     DateTimeOffset CreatedAtUtc,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    RecoveryConfirmationInfo? RecoveryConfirmation = null);
 
 public enum StartAcquisitionStatus
 {
@@ -84,9 +91,8 @@ public enum StartAcquisitionStatus
     GateClosed = 3,
     InstrumentBusy = 4,
     UnknownOperationBlocking = 5,
-    ExclusivityLost = 6,
-    IdempotencyConflict = 7,
-    InstrumentNotFound = 8,
+    IdempotencyConflict = 6,
+    InstrumentNotFound = 7,
 }
 
 public sealed record StartAcquisitionResult(
@@ -181,6 +187,10 @@ public interface IMeasurementAcquisitionService
         int offset = 0,
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyDictionary<Guid, AcquisitionRecord>> GetAcquisitionsByOperationIdsAsync(
+        IReadOnlyList<Guid> operationIds,
+        CancellationToken cancellationToken = default);
+
     Task<AcquisitionSpectrumResult?> GetSpectrumAsync(
         Guid acquisitionId,
         CancellationToken cancellationToken = default);
@@ -202,8 +212,7 @@ public enum PortArmStatus
     GateClosed = 1,
     InstrumentBusy = 2,
     UnknownOperationBlocking = 3,
-    ExclusivityLost = 4,
-    InstrumentNotFound = 5,
+    InstrumentNotFound = 4,
 }
 
 public sealed record ArmInstrumentOperationCommand(
@@ -237,7 +246,10 @@ public sealed record DispatchInstrumentScanCommand(
     double StartWavelengthNm,
     double EndWavelengthNm,
     double IntervalNm,
-    uint ScanSpeedCode);
+    uint ScanSpeedCode,
+    string? ExpectedConnectionSessionId = null,
+    string? ExpectedAccessSessionId = null,
+    long AuthorityEpoch = 0);
 
 public sealed record DispatchInstrumentScanOutcome(
     PortDispatchStatus Status,
@@ -288,7 +300,8 @@ public sealed record QueryInstrumentOperationOutcome(
     uint ObservedPoints,
     uint UnackedChunkCount,
     bool EvidenceGap,
-    string? Detail = null);
+    string? Detail = null,
+    bool RequiresRecoveryConfirmation = false);
 
 public sealed record InstrumentOperationEvidence(
     Guid OperationId,
@@ -299,7 +312,9 @@ public sealed record InstrumentOperationEvidence(
     long ConnectionGeneration,
     PortOperationExecutionState State,
     long Version,
-    string? StatusDetail);
+    string? StatusDetail,
+    string? ConnectionSessionId = null,
+    string? AccessSessionId = null);
 
 public sealed record AdvanceInstrumentOperationCommand(
     Guid OperationId,
@@ -308,7 +323,8 @@ public sealed record AdvanceInstrumentOperationCommand(
     long ExpectedAuthorityEpoch,
     long? HostGeneration = null,
     long? ConnectionGeneration = null,
-    string? StatusDetail = null);
+    string? StatusDetail = null,
+    bool RequiresRecoveryConfirmation = false);
 
 public sealed record AdvanceInstrumentOperationOutcome(
     bool Updated,
@@ -384,6 +400,15 @@ public interface IAcquisitionInstrumentPort
 
     Task<AdvanceInstrumentOperationOutcome> AdvanceOperationStateAsync(
         AdvanceInstrumentOperationCommand command,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> ReleaseActiveOperationSlotAsync(
+        string instrumentId,
+        Guid operationId,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyDictionary<Guid, RecoveryConfirmationInfo>> GetRecoveryConfirmationsByOperationIdsAsync(
+        IReadOnlyList<Guid> operationIds,
         CancellationToken cancellationToken = default);
 }
 

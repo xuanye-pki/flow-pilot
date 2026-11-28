@@ -14,7 +14,73 @@ public interface IDeviceHostRegistry
 public interface IDeviceHostGateObserver
 {
     void OnCommunicationDisconnected(string reason);
+    void OnCommunicationDisconnected(string reason, bool runtimeAlreadySynced)
+        => OnCommunicationDisconnected(reason);
     void OnCommunicationReconnected(string deviceHostId, bool hasUnreconciledState);
+    void OnHostStatusChanged(DeviceHostSessionSnapshot snapshot) { }
+}
+
+public enum InstrumentLinkState
+{
+    Unspecified = 0,
+    Connected = 1,
+    ReconnectingFast = 2,
+    OfflineRetrying = 3,
+    PollingTimeoutHold = 4,
+    HardwareIdentityMismatch = 5,
+}
+
+public enum HostBlockingReasonCode
+{
+    Unspecified = 0,
+    InstrumentReconnecting = 1,
+    InstrumentOffline = 2,
+    InstrumentPollingTimeoutHold = 3,
+    InstrumentNotIdle = 4,
+    HardwareIdentityMismatch = 5,
+    ActiveOperationInProgress = 6,
+    PendingSpoolBacklog = 7,
+    UnconfirmedUnknownOperation = 8,
+    RecoveryConfirmationRequired = 9,
+    InsufficientStorageSpace = 10,
+    ConfirmationSyncPending = 11,
+    ShuttingDown = 12,
+}
+
+public sealed record HostBlockingReason(
+    HostBlockingReasonCode Code,
+    string Summary,
+    string NextStep);
+
+public static class HostStatusCodeFormatter
+{
+    public static string ToWireCode(InstrumentLinkState state) => ToScreamingSnakeCase(state);
+
+    public static string ToWireCode(HostBlockingReasonCode code) => ToScreamingSnakeCase(code);
+
+    private static string ToScreamingSnakeCase<TEnum>(TEnum value)
+        where TEnum : struct, Enum
+    {
+        var name = Enum.GetName(value);
+        if (string.IsNullOrEmpty(name))
+        {
+            return "UNSPECIFIED";
+        }
+
+        var sb = new System.Text.StringBuilder(name.Length + 6);
+        for (var i = 0; i < name.Length; i++)
+        {
+            var ch = name[i];
+            if (i > 0 && char.IsUpper(ch) && !char.IsUpper(name[i - 1]))
+            {
+                sb.Append('_');
+            }
+
+            sb.Append(char.ToUpperInvariant(ch));
+        }
+
+        return sb.ToString();
+    }
 }
 
 public sealed record DeviceHardwareIdentity(
@@ -39,7 +105,15 @@ public sealed record DeviceHostSessionSnapshot(
     bool RequiresReconciliation,
     bool RequiresOperatorConfirmation,
     DeviceHardwareIdentity? HardwareIdentity,
-    string? LastGateReason);
+    string? LastGateReason,
+    string? AccessSessionId = null,
+    InstrumentLinkState InstrumentLinkState = InstrumentLinkState.Unspecified,
+    string InstrumentState = "Unknown",
+    uint? InstrumentErrorCode = null,
+    bool CanExecuteNewScan = false,
+    IReadOnlyList<HostBlockingReason>? BlockingReasons = null,
+    uint PendingSpoolChunks = 0,
+    string? ActiveOperationId = null);
 
 public enum DeviceCommandStatus
 {
@@ -52,6 +126,7 @@ public enum DeviceCommandStatus
     InstrumentBusy = 6,
     InstrumentDisconnected = 7,
     Rejected = 8,
+    StalePermit = 9,
 }
 
 public enum DeviceOperationState
@@ -88,7 +163,9 @@ public sealed record PassiveScanCommandRequest(
     double EndWavelengthNm,
     double IntervalNm,
     uint ScanSpeedCode,
-    long? OverrideExpectedHostGeneration = null);
+    string? ExpectedConnectionSessionId = null,
+    string? ExpectedAccessSessionId = null,
+    long? AuthorityEpoch = null);
 
 public sealed record DeviceCommandDispatchResult(
     string OperationId,
@@ -125,7 +202,8 @@ public sealed record DeviceOperationQueryResult(
     uint ObservedPoints,
     uint UnackedChunkCount,
     bool EvidenceGap,
-    string? Detail);
+    string? Detail,
+    bool RequiresRecoveryConfirmation = false);
 
 public sealed record DeviceSpoolChunk(
     string OperationId,
@@ -156,7 +234,19 @@ public sealed record DeviceHostLiveSessionState(
     bool InstrumentConnected,
     uint PendingSpoolChunks,
     string? ActiveOperationId,
-    string? Detail = null);
+    string? Detail = null,
+    InstrumentLinkState InstrumentLinkState = InstrumentLinkState.Unspecified,
+    bool CanExecuteNewScan = false,
+    IReadOnlyList<HostBlockingReason>? BlockingReasons = null,
+    string InstrumentState = "Unknown");
+
+public sealed record RebuildInstrumentSessionResult(
+    bool Accepted,
+    bool Succeeded,
+    string? ConnectionSessionId,
+    long ConnectionGeneration,
+    InstrumentLinkState InstrumentLinkState,
+    string? Detail);
 
 /// <summary>
 /// Clean business port owned by FlowPilot.Modules.Instruments (zero gRPC/Protobuf/SDK types).
@@ -200,5 +290,15 @@ public interface IDeviceHostGateway
 
     void MarkReconciliationCompleted();
 
-    bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason);
+    bool ConfirmRecoveryAndReopenAcceptance(
+        string operatorName,
+        string reason,
+        long? authorityEpoch = null,
+        IReadOnlyList<Guid>? confirmedOperationIds = null,
+        Guid? confirmationId = null,
+        DateTimeOffset? confirmedAtUtc = null);
+
+    Task<RebuildInstrumentSessionResult> RebuildInstrumentSessionAsync(
+        string? reason = null,
+        CancellationToken cancellationToken = default);
 }

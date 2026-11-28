@@ -36,6 +36,35 @@ public sealed class PostgresMigrationTests : IDisposable
     }
 
     [Fact]
+    public void EmbeddedMigrationsInclude0003FrozenPermitSessions()
+    {
+        var names = typeof(DatabaseMigrationRunner).Assembly.GetManifestResourceNames();
+        var resource = Assert.Single(names, n => n.EndsWith(".Persistence.Migrations.0003_s1_frozen_permit_sessions.sql", StringComparison.Ordinal));
+        using var stream = typeof(DatabaseMigrationRunner).Assembly.GetManifestResourceStream(resource)!;
+        using var reader = new StreamReader(stream);
+        var sql = reader.ReadToEnd();
+
+        Assert.Contains("instruments.instrument_operations", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("connection_session_id", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("access_session_id", sql, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void EmbeddedMigrationsInclude0004UnknownRecoveryConfirmations()
+    {
+        var names = typeof(DatabaseMigrationRunner).Assembly.GetManifestResourceNames();
+        var resource = Assert.Single(names, n => n.EndsWith(".Persistence.Migrations.0004_s1_unknown_recovery_confirmations.sql", StringComparison.Ordinal));
+        using var stream = typeof(DatabaseMigrationRunner).Assembly.GetManifestResourceStream(resource)!;
+        using var reader = new StreamReader(stream);
+        var sql = reader.ReadToEnd();
+
+        Assert.Contains("instruments.instrument_operations", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("requires_recovery_confirmation", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("instruments.technical_confirmation_operations", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("PRIMARY KEY (confirmation_id, operation_id)", sql, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task MigrationsRejectNonServerLock()
     {
         var hostLockOptions = new SingleInstanceLockOptions
@@ -67,15 +96,21 @@ public sealed class PostgresMigrationTests : IDisposable
         };
         using var serverLock = SingleInstanceLockFactory.Acquire(serverLockOptions, NullLogger.Instance);
 
-        // First run applies 0001_s1_initial_schemas.sql.
+        // First run applies 0001..0004 migrations.
         var firstRun = await DatabaseMigrationRunner.MigrateAsync(serverLock, connectionString, NullLogger.Instance);
         Assert.Contains("0001_s1_initial_schemas.sql", firstRun.AppliedVersions);
+        Assert.Contains("0002_s1_windows_db_staging_fallback.sql", firstRun.AppliedVersions);
+        Assert.Contains("0003_s1_frozen_permit_sessions.sql", firstRun.AppliedVersions);
+        Assert.Contains("0004_s1_unknown_recovery_confirmations.sql", firstRun.AppliedVersions);
         Assert.Empty(firstRun.SkippedVersions);
 
         // Second run is a clean idempotent no-op.
         var secondRun = await DatabaseMigrationRunner.MigrateAsync(serverLock, connectionString, NullLogger.Instance);
         Assert.Empty(secondRun.AppliedVersions);
         Assert.Contains("0001_s1_initial_schemas.sql", secondRun.SkippedVersions);
+        Assert.Contains("0002_s1_windows_db_staging_fallback.sql", secondRun.SkippedVersions);
+        Assert.Contains("0003_s1_frozen_permit_sessions.sql", secondRun.SkippedVersions);
+        Assert.Contains("0004_s1_unknown_recovery_confirmations.sql", secondRun.SkippedVersions);
 
         await using var conn = new NpgsqlConnection(connectionString);
         await conn.OpenAsync();
@@ -105,6 +140,7 @@ public sealed class PostgresMigrationTests : IDisposable
             "instruments.instrument_operations",
             "instruments.instrument_runtime",
             "instruments.instruments",
+            "instruments.technical_confirmation_operations",
             "instruments.technical_confirmations",
             "measurement.acquisition_requests",
             "measurement.acquisitions",
@@ -145,12 +181,24 @@ public sealed class PostgresMigrationTests : IDisposable
             VALUES ('inst-1', 'host-1', 'GA', 'SN-001');
             """);
 
+        var opFrozenColumns = (await conn.QueryAsync<string>(
+            """
+            SELECT column_name
+            FROM information_schema.columns
+            WHERE table_schema = 'instruments'
+              AND table_name = 'instrument_operations'
+              AND column_name IN ('connection_session_id', 'access_session_id', 'requires_recovery_confirmation')
+            ORDER BY column_name;
+            """)).ToArray();
+        Assert.Equal(["access_session_id", "connection_session_id", "requires_recovery_confirmation"], opFrozenColumns);
+
         var cmdId = Guid.NewGuid();
         await conn.ExecuteAsync(
             """
             INSERT INTO instruments.instrument_operations
-                (operation_id, instrument_id, device_command_id, action_type, semantic_digest, authority_epoch, state)
-            VALUES (@OpId, 'inst-1', @CmdId, 'PassiveScan', 'sha256:abc', 1, 'Armed');
+                (operation_id, instrument_id, device_command_id, action_type, semantic_digest,
+                 authority_epoch, connection_session_id, access_session_id, state)
+            VALUES (@OpId, 'inst-1', @CmdId, 'PassiveScan', 'sha256:abc', 1, 'conn-1-abc', 'access-1-xyz', 'Armed');
             """,
             new { OpId = Guid.NewGuid(), CmdId = cmdId });
 
@@ -220,6 +268,34 @@ public sealed class PostgresMigrationTests : IDisposable
                 """,
                 new { ArtId = Guid.NewGuid(), CommitId = commitId }));
         Assert.Equal(PostgresErrorCodes.UniqueViolation, dupArtifactEx.SqlState);
+
+        // Verify 0004 technical_confirmation_operations composite PK & FK constraints.
+        var unkOpId = Guid.NewGuid();
+        var confId = Guid.NewGuid();
+        await conn.ExecuteAsync(
+            """
+            INSERT INTO instruments.instrument_operations
+                (operation_id, instrument_id, device_command_id, action_type, semantic_digest,
+                 authority_epoch, state, requires_recovery_confirmation)
+            VALUES (@OpId, 'inst-1', @CmdId, 'PassiveScan', 'sha256:unk', 1, 'Unknown', true);
+
+            INSERT INTO instruments.technical_confirmations
+                (confirmation_id, instrument_id, operator_name, reason, expected_runtime_version, resulting_runtime_version)
+            VALUES (@ConfId, 'inst-1', 'Op', 'Reason', 1, 2);
+
+            INSERT INTO instruments.technical_confirmation_operations (confirmation_id, operation_id)
+            VALUES (@ConfId, @OpId);
+            """,
+            new { OpId = unkOpId, CmdId = Guid.NewGuid(), ConfId = confId });
+
+        var dupConfirmLinkEx = await Assert.ThrowsAsync<PostgresException>(() =>
+            conn.ExecuteAsync(
+                """
+                INSERT INTO instruments.technical_confirmation_operations (confirmation_id, operation_id)
+                VALUES (@ConfId, @OpId);
+                """,
+                new { ConfId = confId, OpId = unkOpId }));
+        Assert.Equal(PostgresErrorCodes.UniqueViolation, dupConfirmLinkEx.SqlState);
     }
 
     private static async Task ResetSchemasAsync(string connectionString)

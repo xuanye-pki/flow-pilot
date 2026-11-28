@@ -103,21 +103,6 @@ internal sealed class WindowsSingleInstanceLock : ISingleInstanceLock
         }
     }
 
-    public LockIntegrityCheckResult VerifyIntegrity()
-    {
-        if (Volatile.Read(ref _disposed) != 0)
-        {
-            return LockIntegrityCheckResult.Invalid("Windows Global Mutex has been disposed.");
-        }
-
-        var handle = _mutex.SafeWaitHandle;
-        if (handle.IsClosed || handle.IsInvalid)
-        {
-            return LockIntegrityCheckResult.Invalid("Windows Global Mutex handle is closed or invalid.");
-        }
-
-        return LockIntegrityCheckResult.Valid;
-    }
 
     public void Dispose()
     {

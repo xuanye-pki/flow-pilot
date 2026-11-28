@@ -18,9 +18,7 @@ internal static class InstrumentGatePolicy
         }
 
         return !existing.HasUnknownOperation &&
-               !existing.IsExclusivityLost &&
-               !string.Equals(existing.GateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal) &&
-               !string.Equals(existing.GateState, InstrumentGateStates.BlockedExclusivityLost, StringComparison.Ordinal);
+               !string.Equals(existing.GateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal);
     }
 
     public static (string GateState, string? GateReason, bool RequiresConfirmation) EvaluateGateTransition(
@@ -28,18 +26,8 @@ internal static class InstrumentGatePolicy
         string requestedGateState,
         string? requestedGateReason,
         bool requestedRequiresConfirmation,
-        long? hostGeneration,
-        bool isExclusivityLost,
-        string? exclusivityLossReason)
+        long? hostGeneration)
     {
-        if (isExclusivityLost)
-        {
-            return (
-                InstrumentGateStates.BlockedExclusivityLost,
-                exclusivityLossReason ?? "Server exclusivity lock lost.",
-                requestedRequiresConfirmation);
-        }
-
         if (current.HasUnknownOperation &&
             string.Equals(requestedGateState, InstrumentGateStates.Open, StringComparison.Ordinal))
         {
@@ -64,19 +52,40 @@ internal static class InstrumentGatePolicy
         return (requestedGateState, requestedGateReason, requestedRequiresConfirmation);
     }
 
-    public static (ArmOperationStatus Status, string? DiagnosticMessage) EvaluateArmEligibility(
-        InstrumentRuntimeSnapshot runtime,
-        bool isExclusivityLost,
-        string? exclusivityLossReason)
+    public static bool ShouldIncrementAuthorityEpochOnGateTransition(
+        InstrumentRuntimeSnapshot current,
+        string effectiveGateState,
+        bool effectiveRequiresConfirmation)
     {
-        if (isExclusivityLost ||
-            string.Equals(runtime.GateState, InstrumentGateStates.BlockedExclusivityLost, StringComparison.Ordinal))
+        if (string.Equals(effectiveGateState, InstrumentGateStates.BlockedCommunication, StringComparison.Ordinal))
         {
-            return (
-                ArmOperationStatus.ExclusivityLost,
-                exclusivityLossReason ?? runtime.GateReason ?? "Server exclusivity lock lost.");
+            // Increment once when communication drop revokes ordinary acceptance.
+            return !string.Equals(current.GateState, InstrumentGateStates.BlockedCommunication, StringComparison.Ordinal);
         }
 
+        if (string.Equals(effectiveGateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal))
+        {
+            return !string.Equals(current.GateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal);
+        }
+
+        if (string.Equals(current.GateState, InstrumentGateStates.Open, StringComparison.Ordinal) &&
+            (!string.Equals(effectiveGateState, InstrumentGateStates.Open, StringComparison.Ordinal) || effectiveRequiresConfirmation))
+        {
+            return true;
+        }
+
+        if (string.Equals(effectiveGateState, InstrumentGateStates.BlockedReconciling, StringComparison.Ordinal) &&
+            string.Equals(current.GateState, InstrumentGateStates.BlockedOperatorConfirmation, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    public static (ArmOperationStatus Status, string? DiagnosticMessage) EvaluateArmEligibility(
+        InstrumentRuntimeSnapshot runtime)
+    {
         if (runtime.HasUnknownOperation ||
             string.Equals(runtime.GateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal))
         {
@@ -106,24 +115,9 @@ internal static class InstrumentGatePolicy
     public static (TechnicalConfirmationStatus Status, string? DiagnosticMessage) EvaluateTechnicalConfirmation(
         InstrumentRuntimeSnapshot runtime,
         long expectedRuntimeVersion,
-        bool isExclusivityLost)
+        IReadOnlyList<Guid> pendingOperationIds,
+        IReadOnlyList<Guid>? confirmedOperationIds)
     {
-        if (isExclusivityLost ||
-            string.Equals(runtime.GateState, InstrumentGateStates.BlockedExclusivityLost, StringComparison.Ordinal))
-        {
-            return (
-                TechnicalConfirmationStatus.BlockedByExclusivityLoss,
-                "Exclusivity loss is irreversible for this Server process; operator confirmation cannot reopen acceptance.");
-        }
-
-        if (runtime.HasUnknownOperation ||
-            string.Equals(runtime.GateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal))
-        {
-            return (
-                TechnicalConfirmationStatus.BlockedByUnknownOperation,
-                "An unresolved Unknown operation exists; operator confirmation cannot bypass Unknown.");
-        }
-
         if (string.Equals(runtime.GateState, InstrumentGateStates.BlockedCommunication, StringComparison.Ordinal))
         {
             return (
@@ -148,6 +142,61 @@ internal static class InstrumentGatePolicy
                 $"Stale runtime version: expected {expectedRuntimeVersion}, actual is {runtime.Version}.");
         }
 
+        var providedList = confirmedOperationIds ?? [];
+        var providedSet = new HashSet<Guid>();
+        foreach (var id in providedList)
+        {
+            if (id == Guid.Empty || !providedSet.Add(id))
+            {
+                return (
+                    TechnicalConfirmationStatus.RejectedOperationSetMismatch,
+                    "ConfirmedOperationIds contains an empty or duplicate operation ID.");
+            }
+        }
+
+        var expectedSet = pendingOperationIds.ToHashSet();
+        if (!expectedSet.SetEquals(providedSet))
+        {
+            return (
+                TechnicalConfirmationStatus.RejectedOperationSetMismatch,
+                $"ConfirmedOperationIds mismatch: expected [{string.Join(", ", expectedSet.Select(id => id.ToString("D")))}], received [{string.Join(", ", providedSet.Select(id => id.ToString("D")))}].");
+        }
+
         return (TechnicalConfirmationStatus.Confirmed, null);
+    }
+
+    public static bool CanSubmitConfirmation(
+        InstrumentRuntimeSnapshot runtime,
+        DeviceHostSessionSnapshot hostSession,
+        bool processRequiresOperatorConfirmation = false)
+    {
+        ArgumentNullException.ThrowIfNull(runtime);
+        ArgumentNullException.ThrowIfNull(hostSession);
+
+        var requiresConfirmation = runtime.RequiresOperatorConfirmation || processRequiresOperatorConfirmation;
+        var hasUnknownOp = runtime.HasUnknownOperation;
+        var dualStreamConnected = hostSession.ControlStreamConnected && hostSession.SpectrumStreamConnected;
+        var hostConnectedAndIdle =
+            hostSession.InstrumentLinkState == InstrumentLinkState.Connected &&
+            string.Equals(hostSession.InstrumentState, "Idle", StringComparison.OrdinalIgnoreCase);
+        var needsConfirmation =
+            !string.Equals(runtime.GateState, InstrumentGateStates.Open, StringComparison.Ordinal) ||
+            requiresConfirmation ||
+            hasUnknownOp;
+
+        return dualStreamConnected &&
+               hostConnectedAndIdle &&
+               !hostSession.RequiresReconciliation &&
+               hostSession.PendingSpoolChunks == 0 &&
+               string.IsNullOrWhiteSpace(hostSession.ActiveOperationId) &&
+               !string.Equals(runtime.GateState, InstrumentGateStates.BlockedCommunication, StringComparison.Ordinal) &&
+               !string.Equals(runtime.GateState, InstrumentGateStates.BlockedReconciling, StringComparison.Ordinal) &&
+               runtime.ActiveOperationId is null &&
+               needsConfirmation &&
+               (requiresConfirmation ||
+                hasUnknownOp ||
+                hostSession.RequiresOperatorConfirmation ||
+                string.Equals(runtime.GateState, InstrumentGateStates.BlockedOperatorConfirmation, StringComparison.Ordinal) ||
+                string.Equals(runtime.GateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal));
     }
 }

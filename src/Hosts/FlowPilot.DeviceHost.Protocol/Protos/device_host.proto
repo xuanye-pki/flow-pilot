@@ -36,6 +36,7 @@ enum CommandDispatchStatus {
   COMMAND_DISPATCH_STATUS_INSTRUMENT_BUSY = 6;
   COMMAND_DISPATCH_STATUS_INSTRUMENT_DISCONNECTED = 7;
   COMMAND_DISPATCH_STATUS_REJECTED = 8;
+  COMMAND_DISPATCH_STATUS_STALE_PERMIT = 9;
 }
 
 enum OperationExecutionState {
@@ -69,6 +70,52 @@ enum InstrumentStateCode {
   INSTRUMENT_STATE_CODE_DISCONNECTED = 5;
 }
 
+enum InstrumentLinkState {
+  INSTRUMENT_LINK_STATE_UNSPECIFIED = 0;
+  INSTRUMENT_LINK_STATE_CONNECTED = 1;
+  INSTRUMENT_LINK_STATE_RECONNECTING_FAST = 2;
+  INSTRUMENT_LINK_STATE_OFFLINE_RETRYING = 3;
+  INSTRUMENT_LINK_STATE_POLLING_TIMEOUT_HOLD = 4;
+  INSTRUMENT_LINK_STATE_HARDWARE_IDENTITY_MISMATCH = 5;
+}
+
+enum HostBlockingReasonCode {
+  HOST_BLOCKING_REASON_CODE_UNSPECIFIED = 0;
+  HOST_BLOCKING_REASON_CODE_INSTRUMENT_RECONNECTING = 1;
+  HOST_BLOCKING_REASON_CODE_INSTRUMENT_OFFLINE = 2;
+  HOST_BLOCKING_REASON_CODE_INSTRUMENT_POLLING_TIMEOUT_HOLD = 3;
+  HOST_BLOCKING_REASON_CODE_INSTRUMENT_NOT_IDLE = 4;
+  HOST_BLOCKING_REASON_CODE_HARDWARE_IDENTITY_MISMATCH = 5;
+  HOST_BLOCKING_REASON_CODE_ACTIVE_OPERATION_IN_PROGRESS = 6;
+  HOST_BLOCKING_REASON_CODE_PENDING_SPOOL_BACKLOG = 7;
+  HOST_BLOCKING_REASON_CODE_UNCONFIRMED_UNKNOWN_OPERATION = 8;
+  HOST_BLOCKING_REASON_CODE_RECOVERY_CONFIRMATION_REQUIRED = 9;
+  HOST_BLOCKING_REASON_CODE_INSUFFICIENT_STORAGE_SPACE = 10;
+  HOST_BLOCKING_REASON_CODE_CONFIRMATION_SYNC_PENDING = 11;
+  HOST_BLOCKING_REASON_CODE_SHUTTING_DOWN = 12;
+}
+
+message HostBlockingReason {
+  HostBlockingReasonCode code = 1;
+  string summary = 2;
+  string next_step = 3;
+}
+
+message HostStatusSnapshot {
+  string host_session_id = 1;
+  int64 host_generation = 2;
+  string connection_session_id = 3;
+  int64 connection_generation = 4;
+  HardwareIdentityInfo hardware_identity = 5;
+  InstrumentLinkState instrument_link_state = 6;
+  InstrumentStateCode instrument_state = 7;
+  optional uint32 instrument_error_code = 8;
+  bool can_execute_new_scan = 9;
+  repeated HostBlockingReason blocking_reasons = 10;
+  uint32 pending_spool_chunks = 11;
+  optional string active_operation_id = 12;
+}
+
 // ============================================================================
 // Control Stream Messages
 // ============================================================================
@@ -83,6 +130,7 @@ message ControlHostMessage {
     SessionStateReport session_report = 6;
     HostEventNotice event_notice = 7;
     HeartbeatPong heartbeat_pong = 8;
+    RebuildInstrumentSessionResponse rebuild_instrument_response = 9;
   }
 }
 
@@ -96,6 +144,7 @@ message ControlServerMessage {
     GetSessionStateRequest get_session_state = 6;
     GateUpdateNotice gate_update = 7;
     HeartbeatPing heartbeat_ping = 8;
+    RebuildInstrumentSessionRequest rebuild_instrument = 9;
   }
 }
 
@@ -118,6 +167,8 @@ message ControlHello {
   bool has_unreconciled_state = 9;
   repeated string pending_operation_ids = 10;
   bool instrument_connected = 11;
+  HostStatusSnapshot status_snapshot = 12;
+  repeated string local_unknown_operation_ids = 13;
 }
 
 message ControlWelcome {
@@ -130,6 +181,10 @@ message ControlWelcome {
   int64 authority_epoch = 7;
   string server_protocol_version = 8;
   bool can_accept_new_ordinary_work = 9;
+  string bound_access_session_id = 10;
+  repeated string confirmed_operation_ids = 11;
+  optional string last_confirmation_id = 12;
+  optional string last_confirmed_at_utc = 13;
 }
 
 message PassiveScanParameters {
@@ -146,12 +201,14 @@ message DispatchCommandRequest {
   string action_version = 4;
   string semantic_digest = 5;
   string expected_host_session_id = 6;
-  int64 expected_host_generation = 7;
+  reserved 7;
+  reserved "expected_host_generation";
   string expected_connection_session_id = 8;
   int64 expected_connection_generation = 9;
   int64 expected_access_generation = 10;
   int64 authority_epoch = 11;
   PassiveScanParameters passive_scan = 12;
+  string expected_access_session_id = 13;
 }
 
 message CommandDispatchResponse {
@@ -199,6 +256,7 @@ message OperationQueryResponse {
   uint32 unacked_chunk_count = 9;
   bool evidence_gap = 10;
   optional string detail = 11;
+  bool requires_recovery_confirmation = 12;
 }
 
 message GetSessionStateRequest {
@@ -216,6 +274,8 @@ message SessionStateReport {
   optional string active_operation_id = 9;
   bool can_accept_new_ordinary_work = 10;
   uint32 pending_spool_chunks = 11;
+  string access_session_id = 12;
+  HostStatusSnapshot status_snapshot = 13;
 }
 
 message HostEventNotice {
@@ -223,12 +283,16 @@ message HostEventNotice {
   optional string operation_id = 2;
   uint32 observed_points = 3;
   optional string detail = 4;
+  HostStatusSnapshot status_snapshot = 5;
 }
 
 message GateUpdateNotice {
   bool can_accept_new_ordinary_work = 1;
   int64 authority_epoch = 2;
   optional string reason = 3;
+  repeated string confirmed_operation_ids = 4;
+  optional string confirmation_id = 5;
+  optional string confirmed_at_utc = 6;
 }
 
 message HeartbeatPing {
@@ -239,6 +303,20 @@ message HeartbeatPing {
 message HeartbeatPong {
   string nonce = 1;
   int64 unix_ms = 2;
+}
+
+message RebuildInstrumentSessionRequest {
+  string reason = 1;
+}
+
+message RebuildInstrumentSessionResponse {
+  bool accepted = 1;
+  bool succeeded = 2;
+  string connection_session_id = 3;
+  int64 connection_generation = 4;
+  InstrumentLinkState instrument_link_state = 5;
+  optional string detail = 6;
+  HostStatusSnapshot status_snapshot = 7;
 }
 
 // ============================================================================
@@ -271,6 +349,7 @@ message SpectrumBindRequest {
   string host_session_id = 3;
   int64 host_generation = 4;
   int64 access_generation = 5;
+  string access_session_id = 6;
 }
 
 message SpectrumBindResponse {

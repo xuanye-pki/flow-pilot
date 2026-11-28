@@ -69,6 +69,30 @@ export function AcquisitionDetailPanel({
         </div>
       )}
 
+      {acquisition.state === 'Unknown' && (
+        <div
+          className="gate-notice gate-notice-critical unknown-evidence-banner"
+          role="note"
+          aria-label="Historical Unknown Evidence"
+        >
+          <strong>历史 Unknown 状态说明：</strong>{' '}
+          该采集因调用窗口或通信异常进入终态 <code>Unknown</code>，缺失数据点如实保留且未自动续扫或重扫；已保存部分谱与历史结果永久保持原样。
+          {acquisition.recoveryConfirmation ? (
+            <div className="unknown-confirmation-meta">
+              <strong>关联人工恢复确认：</strong>
+              {acquisition.recoveryConfirmation.operatorName} ·{' '}
+              {new Date(acquisition.recoveryConfirmation.confirmedAtUtc).toLocaleString()} (
+              {acquisition.recoveryConfirmation.confirmedAtUtc}) · 原因：
+              {acquisition.recoveryConfirmation.reason}
+            </div>
+          ) : (
+            <div className="unknown-confirmation-meta">
+              尚未关联人工恢复确认（PreSecurityTechnicalConfirmation）。
+            </div>
+          )}
+        </div>
+      )}
+
       {acquisition.failureReason && (
         <div className="gate-notice gate-notice-warn" role="status">
           <strong>Outcome Detail:</strong> {acquisition.failureReason}

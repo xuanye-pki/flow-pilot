@@ -21,12 +21,10 @@ var builder = WebApplication.CreateBuilder(args);
 
 var lockDirectory = builder.Configuration["FlowPilot:Runtime:LockDirectory"]
     ?? Environment.GetEnvironmentVariable("FLOWPILOT_LOCK_DIR");
-var watchdogIntervalMs = builder.Configuration.GetValue<int?>("FlowPilot:Runtime:WatchdogIntervalMs") ?? 1000;
 var lockOptions = new SingleInstanceLockOptions
 {
     LockName = SingleInstanceLockIdentity.ServerLockName,
     LockDirectory = lockDirectory,
-    WatchdogInterval = TimeSpan.FromMilliseconds(Math.Max(20, watchdogIntervalMs)),
 };
 
 ISingleInstanceLock singleInstanceLock;
@@ -136,12 +134,10 @@ using (singleInstanceLock)
     builder.Services.AddSingleton(lockOptions);
     builder.Services.AddSingleton(singleInstanceLock);
     builder.Services.AddSingleton(gateState);
-    builder.Services.AddSingleton<IExclusivityLossProvider>(new RuntimeGateExclusivityLossAdapter(gateState));
     builder.Services.AddSingleton<IDeviceHostGateObserver>(sp => new RuntimeGateDeviceHostObserver(
         gateState,
         defaultInstrumentId,
         sp));
-    builder.Services.AddHostedService<SingleInstanceLockWatchdog>();
 
     builder.Services.AddHealthChecks();
     builder.Services.AddSignalR();
@@ -228,33 +224,99 @@ using (singleInstanceLock)
 
 public partial class Program;
 
-internal sealed class RuntimeGateExclusivityLossAdapter(RuntimeGateState gateState) : IExclusivityLossProvider
-{
-    public bool IsExclusivityLost => gateState.IsExclusivityLost;
-
-    public string? ExclusivityLossReason => gateState.ExclusivityLossReason;
-}
-
 internal sealed class RuntimeGateDeviceHostObserver(
     RuntimeGateState gateState,
     string defaultInstrumentId,
     IServiceProvider serviceProvider) : IDeviceHostGateObserver
 {
-    public void OnCommunicationDisconnected(string reason)
+    private readonly Lock _queueSync = new();
+    private Task _notificationChain = Task.CompletedTask;
+
+    public void OnCommunicationDisconnected(string reason) =>
+        OnCommunicationDisconnected(reason, runtimeAlreadySynced: false);
+
+    public void OnCommunicationDisconnected(string reason, bool runtimeAlreadySynced)
     {
         gateState.TripCommunicationGate(reason);
-        _ = SyncDatabaseGateAsync(
-            InstrumentGateStates.BlockedCommunication,
-            reason,
-            requiresOperatorConfirmation: true,
-            hostGen: null,
-            connGen: null);
+        EnqueueNotification(() => runtimeAlreadySynced
+            ? PublishStatusBroadcastAsync(InstrumentGateStates.BlockedCommunication, reason)
+            : SyncDatabaseGateAsync(
+                InstrumentGateStates.BlockedCommunication,
+                reason,
+                requiresOperatorConfirmation: true,
+                hostGen: null,
+                connGen: null));
     }
 
     public void OnCommunicationReconnected(string deviceHostId, bool hasUnreconciledState)
     {
         gateState.NotifyCommunicationRecovered();
-        _ = HandleReconnectedAsync(hasUnreconciledState);
+        EnqueueNotification(() => HandleReconnectedAsync(hasUnreconciledState));
+    }
+
+    public void OnHostStatusChanged(DeviceHostSessionSnapshot snapshot)
+    {
+        EnqueueNotification(() => PublishHostStatusChangedAsync(snapshot));
+    }
+
+    private void EnqueueNotification(Func<Task> work)
+    {
+        lock (_queueSync)
+        {
+            _notificationChain = _notificationChain
+                .ContinueWith(
+                    static (_, state) => ExecuteSafelyAsync((Func<Task>)state!),
+                    work,
+                    CancellationToken.None,
+                    TaskContinuationOptions.None,
+                    TaskScheduler.Default)
+                .Unwrap();
+        }
+    }
+
+    private static async Task ExecuteSafelyAsync(Func<Task> work)
+    {
+        try
+        {
+            await work().ConfigureAwait(false);
+        }
+        catch
+        {
+            // Best-effort sequential notification delivery.
+        }
+    }
+
+    private async Task PublishHostStatusChangedAsync(DeviceHostSessionSnapshot snapshot)
+    {
+        var publisher = serviceProvider.GetService<IAcquisitionEventPublisher>();
+        if (publisher is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var gateStateName = HostStatusCodeFormatter.ToWireCode(snapshot.InstrumentLinkState);
+            var runtimeService = serviceProvider.GetService<IInstrumentRuntimeService>();
+            if (runtimeService is not null)
+            {
+                var runtime = await runtimeService.GetRuntimeAsync(defaultInstrumentId).ConfigureAwait(false);
+                if (runtime is not null)
+                {
+                    gateStateName = runtime.GateState;
+                }
+            }
+
+            var reason = snapshot.BlockingReasons is { Count: > 0 }
+                ? snapshot.BlockingReasons[0].Summary
+                : snapshot.LastGateReason;
+
+            await publisher.PublishSystemStatusChangedAsync(defaultInstrumentId, gateStateName, reason).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Best-effort non-authoritative SignalR broadcast.
+        }
     }
 
     private async Task HandleReconnectedAsync(bool hasUnreconciledState)
@@ -340,15 +402,29 @@ internal sealed class RuntimeGateDeviceHostObserver(
                 hostGen,
                 connGen).ConfigureAwait(false);
 
-            var publisher = serviceProvider.GetService<IAcquisitionEventPublisher>();
-            if (publisher is not null)
-            {
-                await publisher.PublishSystemStatusChangedAsync(defaultInstrumentId, gateStateName, reason).ConfigureAwait(false);
-            }
+            await PublishStatusBroadcastAsync(gateStateName, reason).ConfigureAwait(false);
         }
         catch
         {
             // Best-effort sync from background transport callback.
+        }
+    }
+
+    private async Task PublishStatusBroadcastAsync(string gateStateName, string? reason)
+    {
+        var publisher = serviceProvider.GetService<IAcquisitionEventPublisher>();
+        if (publisher is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await publisher.PublishSystemStatusChangedAsync(defaultInstrumentId, gateStateName, reason).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Best-effort non-authoritative SignalR broadcast.
         }
     }
 }

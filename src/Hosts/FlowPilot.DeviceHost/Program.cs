@@ -54,7 +54,6 @@ var journalPath = deviceHostSection["JournalPath"]
 
 var lockDirectory = builder.Configuration["FlowPilot:Runtime:LockDirectory"]
     ?? Environment.GetEnvironmentVariable("FLOWPILOT_LOCK_DIR");
-var watchdogIntervalMs = builder.Configuration.GetValue<int?>("FlowPilot:Runtime:WatchdogIntervalMs") ?? 1000;
 
 var lockOptions = new SingleInstanceLockOptions
 {
@@ -62,7 +61,6 @@ var lockOptions = new SingleInstanceLockOptions
     // independent of UDS/TCP transport configuration.
     LockName = SingleInstanceLockIdentity.ComputeDeviceHostLockName(journalPath),
     LockDirectory = lockDirectory,
-    WatchdogInterval = TimeSpan.FromMilliseconds(Math.Max(20, watchdogIntervalMs)),
 };
 
 ISingleInstanceLock singleInstanceLock;
@@ -86,7 +84,6 @@ using (singleInstanceLock)
     builder.Services.AddSingleton(lockOptions);
     builder.Services.AddSingleton(singleInstanceLock);
     builder.Services.AddSingleton(gateState);
-    builder.Services.AddHostedService<SingleInstanceLockWatchdog>();
 
     var shutdownBudgetMs = deviceHostSection.GetValue<int?>("GracefulShutdownBudgetMs") ?? 10_000;
     var shutdownBudget = TimeSpan.FromMilliseconds(Math.Max(500, shutdownBudgetMs));
@@ -110,8 +107,17 @@ using (singleInstanceLock)
             ExpectedModel = builder.Configuration["FlowPilot:Instrument:ExpectedModel"],
             IdleObservationInterval = TimeSpan.FromMilliseconds(
                 builder.Configuration.GetValue<int?>("FlowPilot:Instrument:IdleObservationIntervalMs") ?? 5000),
+            FastReconnectWindow = TimeSpan.FromMilliseconds(
+                builder.Configuration.GetValue<int?>("FlowPilot:Instrument:FastReconnectWindowMs") ?? 5000),
+            OfflineRetryInterval = TimeSpan.FromMilliseconds(
+                builder.Configuration.GetValue<int?>("FlowPilot:Instrument:OfflineRetryIntervalMs") ?? 10000),
             GracefulShutdownBudget = shutdownBudget,
         };
+        deviceHostSection.GetSection("Capacity").Bind(phoenixOptions.Capacity);
+        if (deviceHostSection.GetValue<int?>("Capacity:InFlightSpaceCheckIntervalMs") is { } inFlightCheckIntervalMs)
+        {
+            phoenixOptions.Capacity.InFlightSpaceCheckInterval = TimeSpan.FromMilliseconds(inFlightCheckIntervalMs);
+        }
 
         phoenixSession = await PhoenixResidentSession.StartStrictAsync(
             singleInstanceLock,

@@ -1,4 +1,5 @@
 using System.Data.Common;
+using FlowPilot.Modules.Instruments.Domain;
 
 namespace FlowPilot.Modules.Instruments.Contracts;
 
@@ -8,7 +9,6 @@ public static class InstrumentGateStates
     public const string BlockedReconciling = "BlockedReconciling";
     public const string BlockedCommunication = "BlockedCommunication";
     public const string BlockedOperatorConfirmation = "BlockedOperatorConfirmation";
-    public const string BlockedExclusivityLost = "BlockedExclusivityLost";
     public const string BlockedUnknownOperation = "BlockedUnknownOperation";
 }
 
@@ -38,13 +38,6 @@ public sealed record InstrumentsPersistenceOptions
     public string TransportMode { get; init; } = "uds";
 }
 
-public interface IExclusivityLossProvider
-{
-    bool IsExclusivityLost { get; }
-
-    string? ExclusivityLossReason { get; }
-}
-
 public sealed record InstrumentRuntimeSnapshot(
     string InstrumentId,
     string DeviceHostId,
@@ -56,7 +49,6 @@ public sealed record InstrumentRuntimeSnapshot(
     string? GateReason,
     bool RequiresOperatorConfirmation,
     bool HasUnknownOperation,
-    bool IsExclusivityLost,
     long Version,
     DateTimeOffset UpdatedAtUtc)
 {
@@ -64,8 +56,12 @@ public sealed record InstrumentRuntimeSnapshot(
         string.Equals(GateState, InstrumentGateStates.Open, StringComparison.Ordinal) &&
         !RequiresOperatorConfirmation &&
         !HasUnknownOperation &&
-        !IsExclusivityLost &&
         ActiveOperationId is null;
+
+    public bool CanSubmitConfirmation(
+        DeviceHostSessionSnapshot hostSession,
+        bool processRequiresOperatorConfirmation = false) =>
+        InstrumentGatePolicy.CanSubmitConfirmation(this, hostSession, processRequiresOperatorConfirmation);
 }
 
 public sealed record InstrumentOperationRecord(
@@ -82,7 +78,10 @@ public sealed record InstrumentOperationRecord(
     string? StatusDetail,
     long Version,
     DateTimeOffset CreatedAtUtc,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    string? ConnectionSessionId = null,
+    string? AccessSessionId = null,
+    bool RequiresRecoveryConfirmation = false);
 
 public enum ArmOperationStatus
 {
@@ -90,8 +89,7 @@ public enum ArmOperationStatus
     GateClosed = 1,
     InstrumentBusy = 2,
     UnknownOperationBlocking = 3,
-    ExclusivityLost = 4,
-    InstrumentNotFound = 5,
+    InstrumentNotFound = 4,
 }
 
 public sealed record ArmOperationRequest(
@@ -100,7 +98,9 @@ public sealed record ArmOperationRequest(
     Guid DeviceCommandId,
     string ActionType,
     int ActionVersion,
-    string SemanticDigest);
+    string SemanticDigest,
+    string? ConnectionSessionId = null,
+    string? AccessSessionId = null);
 
 public sealed record ArmOperationResult(
     ArmOperationStatus Status,
@@ -124,7 +124,8 @@ public sealed record AdvanceOperationStateRequest(
     long ExpectedAuthorityEpoch,
     long? HostGeneration = null,
     long? ConnectionGeneration = null,
-    string? StatusDetail = null);
+    string? StatusDetail = null,
+    bool RequiresRecoveryConfirmation = false);
 
 public sealed record AdvanceOperationStateResult(
     AdvanceOperationStatus Status,
@@ -136,23 +137,40 @@ public enum TechnicalConfirmationStatus
     Confirmed = 0,
     RejectedStaleVersion = 1,
     BlockedByUnknownOperation = 2,
-    BlockedByExclusivityLoss = 3,
-    BlockedByCommunicationDown = 4,
-    BlockedByReconciling = 5,
-    NotFound = 6,
+    BlockedByCommunicationDown = 3,
+    BlockedByReconciling = 4,
+    NotFound = 5,
+    RejectedOperationSetMismatch = 6,
 }
 
 public sealed record TechnicalConfirmationRequest(
     string InstrumentId,
     string OperatorName,
     string Reason,
-    long ExpectedRuntimeVersion);
+    long ExpectedRuntimeVersion,
+    IReadOnlyList<Guid>? ConfirmedOperationIds = null);
 
 public sealed record TechnicalConfirmationResult(
     TechnicalConfirmationStatus Status,
     Guid? ConfirmationId,
     InstrumentRuntimeSnapshot? Runtime,
-    string? DiagnosticMessage = null);
+    string? DiagnosticMessage = null,
+    IReadOnlyList<Guid>? ConfirmedOperationIds = null,
+    DateTimeOffset? ConfirmedAtUtc = null);
+
+public sealed record ConfirmedOperationsBackfillResult(
+    IReadOnlyList<Guid> ConfirmedOperationIds,
+    Guid? LastConfirmationId = null,
+    DateTimeOffset? LastConfirmedAtUtc = null);
+
+public sealed record TechnicalConfirmationSummary(
+    Guid ConfirmationId,
+    string InstrumentId,
+    string OperatorName,
+    string Reason,
+    long ExpectedRuntimeVersion,
+    long ResultingRuntimeVersion,
+    DateTimeOffset ConfirmedAtUtc);
 
 public interface IInstrumentRuntimeService
 {
@@ -166,6 +184,14 @@ public interface IInstrumentRuntimeService
 
     Task<InstrumentOperationRecord?> GetOperationAsync(
         Guid operationId,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<InstrumentOperationRecord>> GetPendingConfirmationOperationsAsync(
+        string instrumentId,
+        CancellationToken cancellationToken = default);
+
+    Task<TechnicalConfirmationSummary?> GetLatestConfirmationAsync(
+        string instrumentId,
         CancellationToken cancellationToken = default);
 
     Task<InstrumentRuntimeSnapshot> UpdateGateStateAsync(
@@ -198,5 +224,23 @@ public interface IInstrumentRuntimeService
 
     Task<TechnicalConfirmationResult> TryApplyTechnicalConfirmationAsync(
         TechnicalConfirmationRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> ReleaseActiveOperationSlotAsync(
+        string instrumentId,
+        Guid operationId,
+        CancellationToken cancellationToken = default);
+
+    Task MarkOperationRequiresRecoveryConfirmationAsync(
+        Guid operationId,
+        string? detail = null,
+        CancellationToken cancellationToken = default);
+
+    Task<ConfirmedOperationsBackfillResult> GetConfirmedOperationIntersectionAsync(
+        IReadOnlyList<Guid> operationIds,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyDictionary<Guid, TechnicalConfirmationSummary>> GetConfirmationsByOperationIdsAsync(
+        IReadOnlyList<Guid> operationIds,
         CancellationToken cancellationToken = default);
 }

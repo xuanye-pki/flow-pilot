@@ -674,11 +674,11 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ExclusivityLossLatchAndClosedAcceptanceGateRejectPhysicalDispatchBeforeJournaling()
+    public async Task ClosedAcceptanceGateRejectsPhysicalDispatchAndOperationIdReuseBeforeJournaling()
     {
         var sim = StartSimulator(out _);
-        var dbPath = Path.Combine(_tempDir, "exclusivity-latch-dispatch.db");
-        var lockDir = Path.Combine(_tempDir, "excl-locks");
+        var dbPath = Path.Combine(_tempDir, "closed-gate-dispatch.db");
+        var lockDir = Path.Combine(_tempDir, "gate-locks");
         Directory.CreateDirectory(lockDir);
 
         var lockObj = SingleInstanceLockFactory.Acquire(new SingleInstanceLockOptions
@@ -715,59 +715,12 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
         Assert.True(gateClosedOutcome.GateRejected);
         Assert.Null(await session.Journal.GetOperationAsync("op-gate-closed"));
 
-        // 2. Reopen gate, then trip irreversible exclusivity-loss latch -> blocks dispatch AND cannot be reopened.
+        // 2. Reopening acceptance gate allows normal execution.
         session.SetCanAcceptNewOrdinaryWork(true);
         Assert.True(session.CanAcceptNewOrdinaryWork);
 
-        gateState.TripExclusivityLoss("Simulated lock file deleted externally");
-        Assert.False(session.CanAcceptNewOrdinaryWork);
-
-        // Attempt to reopen via SetCanAcceptNewOrdinaryWork(true) MUST remain blocked.
-        session.SetCanAcceptNewOrdinaryWork(true);
-        Assert.False(session.CanAcceptNewOrdinaryWork);
-
-        var latchBlockedOutcome = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
-            "op-latch-blocked", "cmd-latch-blocked", "PassiveScan", "v1", digest,
-            session.Journal.HostGeneration, 400, 410, 1, PhoenixScanSpeed.Speed480));
-        Assert.True(latchBlockedOutcome.GateRejected);
-        Assert.Null(await session.Journal.GetOperationAsync("op-latch-blocked"));
-
-        // 3. Even if RuntimeGateState wasn't tripped yet, external lock file unlink is caught at dispatch boundary!
-        var sim2 = StartSimulator(out _);
-        var options2 = new PhoenixConnectionOptions
-        {
-            Host = "127.0.0.1",
-            Port = sim2.Port,
-            CommandTimeout = TimeSpan.FromSeconds(3),
-            StopTimeout = TimeSpan.FromSeconds(3),
-        };
-        var dbPath2 = Path.Combine(_tempDir, "exclusivity-unlink-dispatch.db");
-        var lockObj2 = SingleInstanceLockFactory.Acquire(new SingleInstanceLockOptions
-        {
-            LockName = SingleInstanceLockIdentity.ComputeDeviceHostLockName(dbPath2),
-            LockDirectory = lockDir,
-        });
-        _disposables.Add(lockObj2);
-        var gateState2 = new RuntimeGateState();
-        gateState2.MarkStartupReconciled(requiresOperatorConfirmation: false);
-
-        await using var session2 = await PhoenixResidentSession.StartStrictAsync(
-            lockObj2,
-            dbPath2,
-            options2,
-            runtimeGateState: gateState2);
-
-        File.Delete(lockObj2.LockFilePath!);
-        var unlinkBlocked = await session2.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
-            "op-unlink-blocked", "cmd-unlink-blocked", "PassiveScan", "v1", digest,
-            session2.Journal.HostGeneration, 400, 410, 1, PhoenixScanSpeed.Speed480));
-        Assert.True(unlinkBlocked.GateRejected);
-        Assert.True(gateState2.IsExclusivityLost);
-        Assert.Null(await session2.Journal.GetOperationAsync("op-unlink-blocked"));
-
-        // 4. Reusing an existing OperationId with a NEW DeviceCommandId MUST NEVER bypass lock/gate!
-        // Simulate an already-journaled operation before lock loss, then reuse its OperationId with a new CommandId.
-        var sim3 = StartSimulator(out var faults3);
+        // 3. Reusing an existing OperationId with a NEW DeviceCommandId MUST NEVER bypass a closed gate!
+        var sim3 = StartSimulator(out _);
         var options3 = new PhoenixConnectionOptions
         {
             Host = "127.0.0.1",
@@ -798,7 +751,7 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
         Assert.Equal(PreInvokeJournalOutcome.Journaled, initialScan.JournalOutcome);
         await initialScan.CompletionTask!;
 
-        gateState3.TripExclusivityLoss("Simulated lock loss after prior operation");
+        gateState3.TripCommunicationGate("Simulated gate closed after prior operation");
         var bypassAttempt = await session3.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
             "op-shared-1", "cmd-new-bypass-2", "PassiveScan", "v1", digest,
             session3.Journal.HostGeneration, 400, 410, 1, PhoenixScanSpeed.Speed480));
@@ -902,11 +855,6 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
                 session.Journal.HostGeneration, 400, 404, 1, PhoenixScanSpeed.Speed2880));
             Assert.Equal(PreInvokeJournalOutcome.Journaled, reopenedScan.JournalOutcome);
             await reopenedScan.CompletionTask!;
-
-            // Exclusivity loss stays strictly irreversible even after Server GateUpdate(true)!
-            gate.TripExclusivityLoss("Simulated lock loss after confirm");
-            await session.ApplyServerGateUpdateAsync(true, "Should not override exclusivity loss");
-            Assert.False(session.CanAcceptNewOrdinaryWork);
         }
 
         // Case C: Unknown operation in Command Journal + EMPTY Spool MUST NEVER be bypassed by ApplyServerGateUpdateAsync(true)!
@@ -1134,6 +1082,50 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
         Assert.True(actual > 0);
     }
 
+    [Fact]
+    public async Task StartupGuardsRejectNullOrMismatchedLockName()
+    {
+        var sim = StartSimulator(out _);
+        var dbPath = Path.Combine(_tempDir, "guard-check.db");
+        var wrongDbPath = Path.Combine(_tempDir, "other-guard.db");
+        var lockDir = Path.Combine(_tempDir, "guard-locks");
+        Directory.CreateDirectory(lockDir);
+
+        using var serverLock = SingleInstanceLockFactory.Acquire(new SingleInstanceLockOptions
+        {
+            LockName = SingleInstanceLockIdentity.ServerLockName + "-test-" + Guid.NewGuid().ToString("N")[..8],
+            LockDirectory = lockDir,
+        });
+
+        using var otherHostLock = SingleInstanceLockFactory.Acquire(new SingleInstanceLockOptions
+        {
+            LockName = SingleInstanceLockIdentity.ComputeDeviceHostLockName(wrongDbPath),
+            LockDirectory = lockDir,
+        });
+
+        var options = new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = sim.Port,
+            CommandTimeout = TimeSpan.FromSeconds(3),
+        };
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            PhoenixResidentSession.StartStrictAsync(null!, dbPath, options));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            PhoenixResidentSession.StartStrictAsync(otherHostLock, dbPath, options));
+
+        using var matchingLock = AcquireLock(dbPath);
+        await using var session = await PhoenixResidentSession.StartStrictAsync(matchingLock, dbPath, options);
+
+        var adminSock = Path.Combine(_tempDir, "guard-admin.sock");
+        Assert.Throws<ArgumentNullException>(() =>
+            LocalAdminUdsServer.Start(null!, adminSock, session));
+        Assert.Throws<InvalidOperationException>(() =>
+            LocalAdminUdsServer.Start(serverLock, adminSock, session));
+    }
+
     private sealed class ConfigurableSpaceMonitor(Func<long> getFreeBytes) : ILocalStorageSpaceMonitor
     {
         public long GetAvailableFreeBytes(string path) => getFreeBytes();
@@ -1156,7 +1148,7 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
         public Task<(long ConnectionGeneration, string ConnectionSessionId)> IncrementConnectionGenerationAsync(CancellationToken cancellationToken = default)
             => inner.IncrementConnectionGenerationAsync(cancellationToken);
 
-        public Task<PreInvokeJournalResult> TryJournalPreInvokeAsync(string operationId, string deviceCommandId, string actionType, string actionVersion, string semanticDigest, long expectedHostGeneration, CancellationToken cancellationToken = default)
+        public Task<PreInvokeJournalResult> TryJournalPreInvokeAsync(string operationId, string deviceCommandId, string actionType, string actionVersion, string semanticDigest, long? expectedHostGeneration = null, CancellationToken cancellationToken = default)
             => inner.TryJournalPreInvokeAsync(operationId, deviceCommandId, actionType, actionVersion, semanticDigest, expectedHostGeneration, cancellationToken);
 
         public async Task<PreInvokeJournalResult> TryJournalStopAsync(string stopOperationId, string targetOperationId, string reason, string? technicalOriginSummary = null, CancellationToken cancellationToken = default)
@@ -1176,8 +1168,8 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
             return result;
         }
 
-        public Task TransitionOperationStateAsync(string operationId, JournalExecutionState newState, uint? observedPoints = null, bool? evidenceGap = null, string? detail = null, CancellationToken cancellationToken = default)
-            => inner.TransitionOperationStateAsync(operationId, newState, observedPoints, evidenceGap, detail, cancellationToken);
+        public Task TransitionOperationStateAsync(string operationId, JournalExecutionState newState, uint? observedPoints = null, bool? evidenceGap = null, string? detail = null, CancellationToken cancellationToken = default, bool? requiresRecoveryConfirmation = null)
+            => inner.TransitionOperationStateAsync(operationId, newState, observedPoints, evidenceGap, detail, cancellationToken, requiresRecoveryConfirmation);
 
         public Task<CommandJournalRecord?> GetOperationAsync(string operationId, CancellationToken cancellationToken = default)
             => inner.GetOperationAsync(operationId, cancellationToken);
@@ -1199,6 +1191,17 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
 
         public Task ClearRecoveryConfirmationAsync(CancellationToken cancellationToken = default)
             => inner.ClearRecoveryConfirmationAsync(cancellationToken);
+
+        public Task RecordConfirmedRecoveryOperationsAsync(
+            IReadOnlyList<string> operationIds,
+            string confirmationId,
+            DateTimeOffset confirmedUtc,
+            CancellationToken cancellationToken = default)
+            => inner.RecordConfirmedRecoveryOperationsAsync(operationIds, confirmationId, confirmedUtc, cancellationToken);
+
+        public Task<IReadOnlyList<ConfirmedRecoveryOperationRecord>> GetConfirmedRecoveryOperationsAsync(
+            CancellationToken cancellationToken = default)
+            => inner.GetConfirmedRecoveryOperationsAsync(cancellationToken);
 
         public Task<int> PurgeSettledHistoryAsync(DateTimeOffset olderThanUtc, CancellationToken cancellationToken = default)
             => inner.PurgeSettledHistoryAsync(olderThanUtc, cancellationToken);

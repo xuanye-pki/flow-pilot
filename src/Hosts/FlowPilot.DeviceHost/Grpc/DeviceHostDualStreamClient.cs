@@ -20,7 +20,9 @@ public sealed record DualStreamConnectResult(
     bool SpectrumAccepted,
     RejectCode SpectrumRejectCode,
     string? SpectrumRejectReason,
-    long BoundAccessGeneration);
+    long BoundAccessGeneration,
+    string BoundAccessSessionId = "",
+    long BoundAuthorityEpoch = 0);
 
 public sealed record DeviceHostReconnectOptions
 {
@@ -51,8 +53,10 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
     private CancellationTokenSource? _controlCts;
     private Task? _controlReadTask;
     private Task? _controlWriteTask;
+    private Task? _controlStatusPushTask;
     private Channel<ControlHostMessage>? _controlUrgentOutbound;
     private Channel<ControlHostMessage>? _controlNormalOutbound;
+    private Channel<byte>? _statusPushSignal;
 
     private SocketsHttpHandler? _spectrumHandler;
     private GrpcChannel? _spectrumChannel;
@@ -71,7 +75,47 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         _transportOptions.ValidateOrThrow();
     }
 
+    private readonly Lock _bindingLock = new();
+    private ActivePermitBinding _permitBinding = new(string.Empty, 0);
+
     public long BoundAccessGeneration { get; private set; }
+    public string BoundAccessSessionId => Volatile.Read(ref _permitBinding).AccessSessionId;
+    public long BoundAuthorityEpoch => Volatile.Read(ref _permitBinding).AuthorityEpoch;
+
+    private void SetPermitBinding(string accessSessionId, long authorityEpoch)
+    {
+        var normalizedAccess = accessSessionId ?? string.Empty;
+        var normalizedEpoch = authorityEpoch > 0 ? authorityEpoch : 0;
+        lock (_bindingLock)
+        {
+            Volatile.Write(ref _permitBinding, new ActivePermitBinding(normalizedAccess, normalizedEpoch));
+        }
+
+        _session.UpdateActivePermitBinding(normalizedAccess, normalizedEpoch);
+    }
+
+    private void UpdateBoundAuthorityEpoch(long authorityEpoch)
+    {
+        var normalizedEpoch = authorityEpoch > 0 ? authorityEpoch : 0;
+        string currentAccess;
+        lock (_bindingLock)
+        {
+            currentAccess = _permitBinding.AccessSessionId;
+            Volatile.Write(ref _permitBinding, new ActivePermitBinding(currentAccess, normalizedEpoch));
+        }
+
+        _session.UpdateActivePermitBinding(currentAccess, normalizedEpoch);
+    }
+
+    private void ClearPermitBinding()
+    {
+        lock (_bindingLock)
+        {
+            Volatile.Write(ref _permitBinding, new ActivePermitBinding(string.Empty, 0));
+        }
+
+        _session.UpdateActivePermitBinding(string.Empty, 0);
+    }
     public bool IsControlConnected =>
         _controlCall is not null &&
         _controlCts is { IsCancellationRequested: false } &&
@@ -278,6 +322,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         _controlCall = controlClient.ControlStream(cancellationToken: _controlCts.Token);
 
         var hw = _session.HardwareIdentity;
+        var initialStatusSnapshot = await BuildProtoStatusSnapshotAsync(cancellationToken).ConfigureAwait(false);
         var hello = new ControlHello
         {
             ProtocolVersion = DeviceHostProtocolVersion.Current,
@@ -297,11 +342,13 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                 : null,
             HasUnreconciledState = _session.Journal.HasUnreconciledState || _session.RequiresLocalOperatorConfirmation,
             InstrumentConnected = _session.IsConnected,
+            StatusSnapshot = initialStatusSnapshot,
         };
         hello.Capabilities.Add("PassiveScan.v1");
         foreach (var opId in _session.Store.RecoveredUnknownOperationIds)
         {
             hello.PendingOperationIds.Add(opId);
+            hello.LocalUnknownOperationIds.Add(opId);
         }
 
         await _controlCall.RequestStream.WriteAsync(new ControlHostMessage
@@ -330,6 +377,23 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         }
 
         BoundAccessGeneration = welcomeMsg.Welcome.BoundAccessGeneration;
+        SetPermitBinding(welcomeMsg.Welcome.BoundAccessSessionId, welcomeMsg.Welcome.AuthorityEpoch);
+
+        var backfilled = false;
+        if (welcomeMsg.Welcome.ConfirmedOperationIds.Count > 0)
+        {
+            DateTimeOffset? welcomeConfirmedAt = welcomeMsg.Welcome.HasLastConfirmedAtUtc &&
+                DateTimeOffset.TryParse(welcomeMsg.Welcome.LastConfirmedAtUtc, out var parsedWelcomeTs)
+                ? parsedWelcomeTs
+                : null;
+            await _session.ApplyServerConfirmationBackfillAsync(
+                welcomeMsg.Welcome.ConfirmedOperationIds,
+                welcomeMsg.Welcome.HasLastConfirmationId ? welcomeMsg.Welcome.LastConfirmationId : null,
+                welcomeConfirmedAt,
+                cancellationToken).ConfigureAwait(false);
+            backfilled = true;
+        }
+
         _controlUrgentOutbound = Channel.CreateBounded<ControlHostMessage>(new BoundedChannelOptions(64)
         {
             FullMode = BoundedChannelFullMode.Wait,
@@ -340,13 +404,24 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             FullMode = BoundedChannelFullMode.Wait,
             SingleReader = true,
         });
+        _statusPushSignal = Channel.CreateBounded<byte>(new BoundedChannelOptions(1)
+        {
+            FullMode = BoundedChannelFullMode.DropWrite,
+            SingleReader = true,
+        });
 
         _controlWriteTask = RunControlWriterLoopAsync(_controlCall.RequestStream, _controlUrgentOutbound.Reader, _controlNormalOutbound.Reader, _controlCts.Token);
         _controlReadTask = RunControlReaderLoopAsync(_controlCall.ResponseStream, _controlCts.Token);
+        _controlStatusPushTask = RunControlStatusPushLoopAsync(_statusPushSignal.Reader, _controlCts.Token);
         _session.HostEventEmitted += OnSessionHostEventEmitted;
+        _session.StatusSnapshotChanged += RequestStatusSnapshotPush;
 
         // 2. Establish RawSpectrumStream on its own COMPLETELY INDEPENDENT handler + channel.
         var spectrumResult = await ConnectRawSpectrumStreamInternalAsync(cancellationToken).ConfigureAwait(false);
+        if (backfilled)
+        {
+            RequestStatusSnapshotPush();
+        }
         return new DualStreamConnectResult(
             ControlAccepted: true,
             ControlRejectCode: RejectCode.Unspecified,
@@ -354,7 +429,9 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             SpectrumAccepted: spectrumResult.Accepted,
             SpectrumRejectCode: spectrumResult.RejectCode,
             SpectrumRejectReason: spectrumResult.RejectReason,
-            BoundAccessGeneration: BoundAccessGeneration);
+            BoundAccessGeneration: BoundAccessGeneration,
+            BoundAccessSessionId: BoundAccessSessionId,
+            BoundAuthorityEpoch: BoundAuthorityEpoch);
     }
 
     public async Task<(bool Accepted, RejectCode RejectCode, string? RejectReason)> ReconnectRawSpectrumStreamOnlyAsync(
@@ -410,10 +487,14 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
     public async Task DisconnectControlStreamAsync()
     {
         _session.HostEventEmitted -= OnSessionHostEventEmitted;
+        _session.StatusSnapshotChanged -= RequestStatusSnapshotPush;
         if (_controlCall is not null)
         {
             _session.SetCanAcceptNewOrdinaryWork(false);
         }
+
+        ClearPermitBinding();
+        BoundAccessGeneration = 0;
 
         var cts = _controlCts;
         _controlCts = null;
@@ -422,6 +503,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             await cts.CancelAsync().ConfigureAwait(false);
         }
 
+        _statusPushSignal?.Writer.TryComplete();
         _controlUrgentOutbound?.Writer.TryComplete();
         _controlNormalOutbound?.Writer.TryComplete();
         try
@@ -434,6 +516,12 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         catch
         {
             // Ignore shutdown errors.
+        }
+
+        if (_controlStatusPushTask is not null)
+        {
+            try { await _controlStatusPushTask.ConfigureAwait(false); } catch { }
+            _controlStatusPushTask = null;
         }
 
         if (_controlWriteTask is not null)
@@ -486,6 +574,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                 HostSessionId = _session.Store.HostSessionId,
                 HostGeneration = _session.Store.HostGeneration,
                 AccessGeneration = BoundAccessGeneration,
+                AccessSessionId = BoundAccessSessionId,
             },
         }, cancellationToken).ConfigureAwait(false);
 
@@ -548,10 +637,22 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                         _ = Task.Run(() => HandleGetSessionStateAsync(msg.CorrelationId, ct), ct);
                         break;
 
+                    case ControlServerMessage.PayloadOneofCase.RebuildInstrument:
+                        _ = Task.Run(() => HandleRebuildInstrumentAsync(msg.CorrelationId, msg.RebuildInstrument, ct), ct);
+                        break;
+
                     case ControlServerMessage.PayloadOneofCase.GateUpdate:
+                        UpdateBoundAuthorityEpoch(msg.GateUpdate.AuthorityEpoch);
+                        DateTimeOffset? gateConfirmedAt = msg.GateUpdate.HasConfirmedAtUtc &&
+                            DateTimeOffset.TryParse(msg.GateUpdate.ConfirmedAtUtc, out var parsedGateTs)
+                            ? parsedGateTs
+                            : null;
                         await _session.ApplyServerGateUpdateAsync(
                             msg.GateUpdate.CanAcceptNewOrdinaryWork,
                             msg.GateUpdate.HasReason ? msg.GateUpdate.Reason : null,
+                            msg.GateUpdate.ConfirmedOperationIds,
+                            msg.GateUpdate.HasConfirmationId ? msg.GateUpdate.ConfirmationId : null,
+                            gateConfirmedAt,
                             ct).ConfigureAwait(false);
                         break;
 
@@ -583,13 +684,14 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         {
             // Server-Host gRPC disconnected: refuse any new ordinary scan while letting an already-authorized
             // active finite-wavelength scan finish locally into SQLite Spool.
+            ClearPermitBinding();
             _session.SetCanAcceptNewOrdinaryWork(false);
         }
     }
 
     private void OnSessionHostEventEmitted(string eventType, string operationId, uint observedPoints, string? detail)
     {
-        if (!string.Equals(eventType, "LocalCliStopExecuted", StringComparison.Ordinal))
+        if (eventType is not ("LocalCliStopExecuted" or "LocalControlledStop" or "InstrumentDisconnected"))
         {
             return;
         }
@@ -651,11 +753,17 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         uint observedPoints = 0;
         string? detail = null;
 
-        if (req.ExpectedAccessGeneration != BoundAccessGeneration ||
-            !string.Equals(req.ExpectedHostSessionId, _session.Store.HostSessionId, StringComparison.Ordinal))
+        var binding = Volatile.Read(ref _permitBinding);
+        if (!string.Equals(req.ExpectedHostSessionId, _session.Store.HostSessionId, StringComparison.Ordinal) ||
+            string.IsNullOrWhiteSpace(binding.AccessSessionId) ||
+            !string.Equals(req.ExpectedAccessSessionId, binding.AccessSessionId, StringComparison.Ordinal) ||
+            !string.Equals(req.ExpectedConnectionSessionId, _session.Store.ConnectionSessionId, StringComparison.Ordinal) ||
+            binding.AuthorityEpoch <= 0 ||
+            req.AuthorityEpoch != binding.AuthorityEpoch)
         {
-            status = CommandDispatchStatus.StaleGeneration;
-            detail = "Stale access generation or host session ID.";
+            status = CommandDispatchStatus.StalePermit;
+            execState = OperationExecutionState.NotExecuted;
+            detail = "Stale scan permit: HostSessionId, ConnectionSessionId, AccessSessionId, or AuthorityEpoch does not match active binding.";
         }
         else if (req.PassiveScan is null)
         {
@@ -664,6 +772,11 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         }
         else
         {
+            var frozenPermit = new FrozenScanPermit(
+                req.ExpectedHostSessionId,
+                req.ExpectedConnectionSessionId,
+                req.ExpectedAccessSessionId,
+                req.AuthorityEpoch);
             var outcome = await _session.DispatchPassiveScanAsync(
                 new PassiveScanDispatchCommand(
                     req.OperationId,
@@ -671,11 +784,13 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                     req.ActionType,
                     req.ActionVersion,
                     req.SemanticDigest,
-                    req.ExpectedHostGeneration,
+                    ExpectedHostGeneration: null,
                     req.PassiveScan.StartWavelengthNm,
                     req.PassiveScan.EndWavelengthNm,
                     req.PassiveScan.IntervalNm,
-                    (PhoenixScanSpeed)req.PassiveScan.ScanSpeedCode),
+                    (PhoenixScanSpeed)req.PassiveScan.ScanSpeedCode,
+                    ExpectedConnectionSessionId: req.ExpectedConnectionSessionId,
+                    FrozenPermit: frozenPermit),
                 ct).ConfigureAwait(false);
 
             detail = outcome.Detail;
@@ -684,7 +799,12 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                 ? (OperationExecutionState)outcome.Record.State
                 : OperationExecutionState.NotExecuted;
 
-            if (outcome.InstrumentDisconnected)
+            if (outcome.StalePermit)
+            {
+                status = CommandDispatchStatus.StalePermit;
+                execState = OperationExecutionState.NotExecuted;
+            }
+            else if (outcome.InstrumentDisconnected)
             {
                 status = CommandDispatchStatus.InstrumentDisconnected;
             }
@@ -751,6 +871,8 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             ObservedPoints = record?.ObservedPoints ?? 0,
             UnackedChunkCount = unacked,
             EvidenceGap = record?.EvidenceGap ?? false,
+            RequiresRecoveryConfirmation = record is not null &&
+                (record.State == JournalExecutionState.Unknown || record.RequiresRecoveryConfirmation),
         };
         if (record is not null)
         {
@@ -774,7 +896,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
 
     private async Task HandleGetSessionStateAsync(string correlationId, CancellationToken ct)
     {
-        var unacked = await _session.Store.CountTotalUnackedSpoolChunksAsync(ct).ConfigureAwait(false);
+        var snapshot = await BuildProtoStatusSnapshotAsync(ct).ConfigureAwait(false);
         var report = new SessionStateReport
         {
             HostSessionId = _session.Store.HostSessionId,
@@ -782,11 +904,13 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             ConnectionSessionId = _session.Store.ConnectionSessionId,
             ConnectionGeneration = _session.Store.ConnectionGeneration,
             AccessGeneration = BoundAccessGeneration,
+            AccessSessionId = BoundAccessSessionId,
             InstrumentConnected = _session.IsConnected,
-            InstrumentState = _session.IsConnected ? (InstrumentStateCode)((int)_session.LastObservedSystemState + 1) : InstrumentStateCode.Disconnected,
+            InstrumentState = snapshot.InstrumentState,
             InstrumentErrorCode = _session.LastObservedErrorCode,
             CanAcceptNewOrdinaryWork = _session.CanAcceptNewOrdinaryWork,
-            PendingSpoolChunks = unacked,
+            PendingSpoolChunks = snapshot.PendingSpoolChunks,
+            StatusSnapshot = snapshot,
         };
         if (_session.ActiveOperationId is not null)
         {
@@ -801,6 +925,124 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                 SessionReport = report,
             }, ct).ConfigureAwait(false);
         }
+    }
+
+    private async Task HandleRebuildInstrumentAsync(
+        string correlationId,
+        RebuildInstrumentSessionRequest req,
+        CancellationToken ct)
+    {
+        var outcome = await _session.RebuildInstrumentSessionAsync(req.Reason, ct).ConfigureAwait(false);
+        var snapshot = await BuildProtoStatusSnapshotAsync(ct).ConfigureAwait(false);
+
+        var resp = new RebuildInstrumentSessionResponse
+        {
+            Accepted = outcome.Accepted,
+            Succeeded = outcome.Succeeded,
+            ConnectionSessionId = outcome.ConnectionSessionId,
+            ConnectionGeneration = outcome.ConnectionGeneration,
+            InstrumentLinkState = outcome.InstrumentLinkState,
+            StatusSnapshot = snapshot,
+        };
+        if (outcome.Detail is not null)
+        {
+            resp.Detail = outcome.Detail;
+        }
+
+        if (_controlNormalOutbound is not null)
+        {
+            await _controlNormalOutbound.Writer.WriteAsync(new ControlHostMessage
+            {
+                CorrelationId = correlationId,
+                RebuildInstrumentResponse = resp,
+            }, ct).ConfigureAwait(false);
+        }
+    }
+
+    private void RequestStatusSnapshotPush()
+    {
+        _statusPushSignal?.Writer.TryWrite(1);
+    }
+
+    private async Task RunControlStatusPushLoopAsync(ChannelReader<byte> signalReader, CancellationToken ct)
+    {
+        try
+        {
+            await foreach (var _ in signalReader.ReadAllAsync(ct).ConfigureAwait(false))
+            {
+                if (_controlNormalOutbound is null)
+                {
+                    continue;
+                }
+
+                var snapshot = await BuildProtoStatusSnapshotAsync(ct).ConfigureAwait(false);
+                var notice = new HostEventNotice
+                {
+                    EventType = "HostStatusSnapshotChanged",
+                    ObservedPoints = 0,
+                    StatusSnapshot = snapshot,
+                };
+                if (snapshot.HasActiveOperationId)
+                {
+                    notice.OperationId = snapshot.ActiveOperationId;
+                }
+
+                await _controlNormalOutbound.Writer.WriteAsync(new ControlHostMessage
+                {
+                    CorrelationId = Guid.NewGuid().ToString("N"),
+                    EventNotice = notice,
+                }, ct).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (ChannelClosedException)
+        {
+        }
+        catch (RpcException)
+        {
+        }
+    }
+
+    private async Task<HostStatusSnapshot> BuildProtoStatusSnapshotAsync(CancellationToken ct)
+    {
+        var (eligibility, pendingSpool) = await _session.EvaluateStatusAndSpoolAsync(1, ct).ConfigureAwait(false);
+        var hw = _session.HardwareIdentity;
+        var snapshot = new HostStatusSnapshot
+        {
+            HostSessionId = _session.Store.HostSessionId,
+            HostGeneration = _session.Store.HostGeneration,
+            ConnectionSessionId = _session.Store.ConnectionSessionId,
+            ConnectionGeneration = _session.Store.ConnectionGeneration,
+            HardwareIdentity = hw is not null
+                ? new HardwareIdentityInfo
+                {
+                    SerialNumber = hw.SerialNumber,
+                    Model = hw.Model,
+                    FirmwareVersion = hw.FirmwareVersion,
+                    HardwareVersion = hw.HardwareVersion,
+                }
+                : null,
+            InstrumentLinkState = eligibility.InstrumentLinkState,
+            InstrumentState = _session.IsConnected
+                ? (InstrumentStateCode)((int)_session.LastObservedSystemState + 1)
+                : InstrumentStateCode.Disconnected,
+            CanExecuteNewScan = eligibility.CanExecuteNewScan,
+            PendingSpoolChunks = pendingSpool,
+        };
+        if (_session.IsConnected)
+        {
+            snapshot.InstrumentErrorCode = _session.LastObservedErrorCode;
+        }
+
+        if (_session.ActiveOperationId is { } activeOp)
+        {
+            snapshot.ActiveOperationId = activeOp;
+        }
+
+        snapshot.BlockingReasons.AddRange(eligibility.BlockingReasons);
+        return snapshot;
     }
 
     private async Task RunSpectrumReaderLoopAsync(
@@ -913,6 +1155,8 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                 },
             }, ct).ConfigureAwait(false);
         }
+
+        RequestStatusSnapshotPush();
     }
 
     private static async Task RunControlWriterLoopAsync(

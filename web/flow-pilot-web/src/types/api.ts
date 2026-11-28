@@ -86,6 +86,13 @@ export interface PassiveScanMethodSnapshot {
   semanticDigest: string;
 }
 
+export interface RecoveryConfirmationInfo {
+  confirmationId: string;
+  operatorName: string;
+  reason: string;
+  confirmedAtUtc: string;
+}
+
 export interface AcquisitionRecord {
   acquisitionId: string;
   requestId: string;
@@ -102,6 +109,7 @@ export interface AcquisitionRecord {
   version: number;
   createdAtUtc: string;
   updatedAtUtc: string;
+  recoveryConfirmation?: RecoveryConfirmationInfo | null;
 }
 
 export interface AcquisitionListResult {
@@ -136,18 +144,6 @@ export interface ArtifactInfo {
   createdAtUtc: string;
 }
 
-export interface RuntimeGateSnapshot {
-  canAcceptNewWork: boolean;
-  isStartupReconciled: boolean;
-  isCommunicationHealthy: boolean;
-  requiresOperatorConfirmation: boolean;
-  isExclusivityLost: boolean;
-  exclusivityLossReason: string | null;
-  communicationGateReason: string | null;
-  lastConfirmedBy: string | null;
-  lastConfirmedAtUtc: string | null;
-}
-
 export interface DeviceHardwareIdentity {
   serialNumber: string;
   model: string;
@@ -155,48 +151,105 @@ export interface DeviceHardwareIdentity {
   hardwareVersion: string;
 }
 
-export interface DeviceHostSessionSnapshot {
+export type InstrumentLinkState =
+  | 'UNSPECIFIED'
+  | 'CONNECTED'
+  | 'RECONNECTING_FAST'
+  | 'OFFLINE_RETRYING'
+  | 'POLLING_TIMEOUT_HOLD'
+  | 'HARDWARE_IDENTITY_MISMATCH';
+
+export type HostBlockingReasonCode =
+  | 'UNSPECIFIED'
+  | 'INSTRUMENT_RECONNECTING'
+  | 'INSTRUMENT_OFFLINE'
+  | 'INSTRUMENT_POLLING_TIMEOUT_HOLD'
+  | 'INSTRUMENT_NOT_IDLE'
+  | 'HARDWARE_IDENTITY_MISMATCH'
+  | 'ACTIVE_OPERATION_IN_PROGRESS'
+  | 'PENDING_SPOOL_BACKLOG'
+  | 'UNCONFIRMED_UNKNOWN_OPERATION'
+  | 'RECOVERY_CONFIRMATION_REQUIRED'
+  | 'INSUFFICIENT_STORAGE_SPACE'
+  | 'CONFIRMATION_SYNC_PENDING'
+  | 'SHUTTING_DOWN';
+
+export interface HostBlockingReason {
+  code: HostBlockingReasonCode | string;
+  summary: string;
+  nextStep: string;
+}
+
+export interface PendingConfirmationOperation {
+  operationId: string;
+  deviceCommandId: string;
+  actionType: string;
+  authorityEpoch: number;
+  hostGeneration: number;
+  connectionGeneration: number;
+  state: string;
+  statusDetail: string | null;
+  updatedAtUtc: string;
+  acquisitionId?: string | null;
+  sampleLabel?: string | null;
+  coverageState?: string | null;
+  receivedPointCount?: number | null;
+  expectedPointCount?: number | null;
+}
+
+export interface LatestConfirmationSummary {
+  confirmationId: string;
+  operatorName: string;
+  reason: string;
+  resultingRuntimeVersion: number;
+  confirmedAtUtc: string;
+}
+
+export interface ServerPermitStatus {
+  canAcceptNewWork: boolean;
+  persistenceConfigured: boolean;
+  gateState: string;
+  gateReason: string | null;
+  isStartupReconciled: boolean;
+  isCommunicationHealthy: boolean;
+  requiresOperatorConfirmation: boolean;
+  hasUnknownOperation: boolean;
+  authorityEpoch: number;
+  runtimeVersion: number | null;
+  activeOperationId: string | null;
+  canSubmitConfirmation: boolean;
+  pendingConfirmationOperations: PendingConfirmationOperation[];
+  latestConfirmation: LatestConfirmationSummary | null;
+}
+
+export interface DeviceHostReadinessStatus {
   deviceHostId: string | null;
   hostSessionId: string | null;
   hostGeneration: number;
   connectionSessionId: string | null;
   connectionGeneration: number;
   accessGeneration: number;
-  authorityEpoch: number;
+  accessSessionId?: string | null;
+  authorityEpoch?: number;
   controlStreamConnected: boolean;
   spectrumStreamConnected: boolean;
   controlConnectionId: string | null;
   spectrumConnectionId: string | null;
-  canAcceptNewOrdinaryWork: boolean;
-  requiresReconciliation: boolean;
-  requiresOperatorConfirmation: boolean;
+  instrumentLinkState: InstrumentLinkState | string;
+  instrumentState: string;
+  instrumentErrorCode: number | null;
   hardwareIdentity: DeviceHardwareIdentity | null;
-  lastGateReason: string | null;
-}
-
-export interface InstrumentRuntimeSnapshot {
-  instrumentId: string;
-  deviceHostId: string;
-  authorityEpoch: number;
-  hostGeneration: number;
-  connectionGeneration: number;
+  canExecuteNewScan: boolean;
+  pendingSpoolChunks: number;
   activeOperationId: string | null;
-  gateState: string;
-  gateReason: string | null;
-  requiresOperatorConfirmation: boolean;
-  hasUnknownOperation: boolean;
-  isExclusivityLost: boolean;
-  version: number;
-  updatedAtUtc: string;
-  canAcceptNewWork: boolean;
+  blockingReasons: HostBlockingReason[];
 }
 
 export interface SystemStatusResponse {
   instrumentId: string;
   canAcceptNewWork: boolean;
-  processGate: RuntimeGateSnapshot;
-  deviceHostSession: DeviceHostSessionSnapshot;
-  instrumentRuntime: InstrumentRuntimeSnapshot | null;
+  serverPermit: ServerPermitStatus;
+  deviceHostReadiness: DeviceHostReadinessStatus;
 }
 
 export interface StartAcquisitionPayload {
@@ -214,6 +267,21 @@ export interface ConfirmRecoveryPayload {
   operatorName: string;
   reason: string;
   expectedRuntimeVersion: number;
+  confirmedOperationIds: string[];
+}
+
+export interface RebuildInstrumentSessionPayload {
+  instrumentId?: string;
+  reason?: string;
+}
+
+export interface RebuildInstrumentSessionResult {
+  accepted: boolean;
+  succeeded: boolean;
+  connectionSessionId: string | null;
+  connectionGeneration: number;
+  instrumentLinkState: InstrumentLinkState | string;
+  detail: string | null;
 }
 
 export interface AcquisitionUpdatedHubEvent {

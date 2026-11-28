@@ -6,7 +6,7 @@ namespace FlowPilot.HostRuntime;
 public static class SingleInstanceLockIdentity
 {
     public const string ServerLockName = "flowpilot-server";
-    private const string DeviceHostPrefix = "flowpilot-devicehost-v1-";
+    public const string DeviceHostLockPrefix = "flowpilot-devicehost-v1-";
 
     public static string ComputeDeviceHostLockName(string journalPath)
     {
@@ -15,8 +15,13 @@ public static class SingleInstanceLockIdentity
         var canonicalPath = NormalizeCanonicalPath(journalPath);
         var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(canonicalPath));
         var hashHex16 = Convert.ToHexStringLower(hashBytes, 0, 8);
-        return DeviceHostPrefix + hashHex16;
+        return DeviceHostLockPrefix + hashHex16;
     }
+
+    public static bool IsDeviceHostLockName(string? lockName) =>
+        !string.IsNullOrWhiteSpace(lockName) &&
+        lockName.StartsWith(DeviceHostLockPrefix, StringComparison.Ordinal) &&
+        lockName.Length == DeviceHostLockPrefix.Length + 16;
 
     public static string NormalizeCanonicalPath(string path)
     {

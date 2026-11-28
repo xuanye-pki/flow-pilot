@@ -9,15 +9,13 @@ namespace FlowPilot.HostRuntime;
 internal sealed class LinuxSingleInstanceLock : ISingleInstanceLock
 {
     private readonly SafeFileHandle _handle;
-    private readonly LinuxFileIdentity _acquiredIdentity;
     private int _disposed;
 
-    private LinuxSingleInstanceLock(string lockName, string lockFilePath, SafeFileHandle handle, LinuxFileIdentity identity)
+    private LinuxSingleInstanceLock(string lockName, string lockFilePath, SafeFileHandle handle)
     {
         LockName = lockName;
         LockFilePath = lockFilePath;
         _handle = handle;
-        _acquiredIdentity = identity;
     }
 
     public string LockName { get; }
@@ -94,7 +92,7 @@ internal sealed class LinuxSingleInstanceLock : ISingleInstanceLock
                 fdIdentity.DevMinor,
                 fdIdentity.Inode);
 
-            var acquired = new LinuxSingleInstanceLock(options.LockName, lockFilePath, handle, fdIdentity);
+            var acquired = new LinuxSingleInstanceLock(options.LockName, lockFilePath, handle);
             handle = null;
             return acquired;
         }
@@ -112,38 +110,6 @@ internal sealed class LinuxSingleInstanceLock : ISingleInstanceLock
         }
     }
 
-    public LockIntegrityCheckResult VerifyIntegrity()
-    {
-        if (Volatile.Read(ref _disposed) != 0 || _handle.IsClosed || _handle.IsInvalid)
-        {
-            return LockIntegrityCheckResult.Invalid("Lock file handle is closed or invalid.");
-        }
-
-        if (!LinuxNativeInterop.TryStatxFd(_handle, out var fdIdentity, out int fdErrno))
-        {
-            return LockIntegrityCheckResult.Invalid($"Failed to statx held lock descriptor (errno={fdErrno}).");
-        }
-
-        if (!fdIdentity.SameDeviceAndInode(_acquiredIdentity))
-        {
-            return LockIntegrityCheckResult.Invalid(
-                $"Held lock descriptor identity changed from ({_acquiredIdentity.DevMajor}:{_acquiredIdentity.DevMinor}, {_acquiredIdentity.Inode}) to ({fdIdentity.DevMajor}:{fdIdentity.DevMinor}, {fdIdentity.Inode}).");
-        }
-
-        if (!LinuxNativeInterop.TryStatxPathNoFollow(LockFilePath, out var pathIdentity, out int pathErrno))
-        {
-            return LockIntegrityCheckResult.Invalid(
-                $"Lock file '{LockFilePath}' is missing or inaccessible (errno={pathErrno}).");
-        }
-
-        if (!pathIdentity.SameDeviceAndInode(_acquiredIdentity))
-        {
-            return LockIntegrityCheckResult.Invalid(
-                $"Lock file '{LockFilePath}' was replaced externally: expected ({_acquiredIdentity.DevMajor}:{_acquiredIdentity.DevMinor}, {_acquiredIdentity.Inode}), observed ({pathIdentity.DevMajor}:{pathIdentity.DevMinor}, {pathIdentity.Inode}).");
-        }
-
-        return LockIntegrityCheckResult.Valid;
-    }
 
     public void Dispose()
     {
