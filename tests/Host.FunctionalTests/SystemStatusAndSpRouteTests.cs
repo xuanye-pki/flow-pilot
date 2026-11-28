@@ -11,6 +11,7 @@ using FlowPilot.Integrations.PhoenixProtocol;
 using FlowPilot.InstrumentSimulator.Configuration;
 using FlowPilot.InstrumentSimulator.Faults;
 using FlowPilot.InstrumentSimulator.Phoenix;
+using FlowPilot.Modules.Instruments;
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.ScientificData.Contracts.SpFormat;
@@ -704,6 +705,27 @@ public sealed class SystemStatusAndSpRouteTests : IAsyncLifetime
         };
         Assert.False(openRuntime.CanSubmitConfirmation(connectedIdleHost with { RequiresOperatorConfirmation = false }));
         Assert.True(openRuntime.CanSubmitConfirmation(connectedIdleHost with { RequiresOperatorConfirmation = false }, processRequiresOperatorConfirmation: true));
+    }
+
+    [Fact]
+    public void InstrumentRuntimeAndDeviceHostGatewayResolveWithoutCircularDependency()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddInstrumentsPersistence(new InstrumentsPersistenceOptions
+        {
+            ConnectionString = "Host=127.0.0.1;Port=55432;Database=unused;Username=unused",
+            DefaultDeviceHostId = "host-1",
+            DefaultInstrumentId = "inst-phoenix-1",
+        });
+        services.AddServerDeviceHostAdapter(new DeviceHostRegistration("host-1"));
+
+        using var provider = services.BuildServiceProvider(validateScopes: true);
+        var runtimeService = provider.GetRequiredService<IInstrumentRuntimeService>();
+        var gateway = provider.GetRequiredService<IDeviceHostGateway>();
+
+        Assert.NotNull(runtimeService);
+        Assert.NotNull(gateway);
     }
 
     private sealed class StubInstrumentRuntimeService : IInstrumentRuntimeService

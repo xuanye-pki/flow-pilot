@@ -164,6 +164,7 @@ public sealed class SignalRHubIntegrationTests : IAsyncLifetime
             TransportMode = "uds",
         });
 
+        builder.Services.AddSingleton<IWindowsDurabilityProbe, TestVerifiedWindowsDurabilityProbe>();
         builder.Services.AddScientificDataManagedStorage(new ManagedStorageOptions
         {
             ConnectionString = connectionString,

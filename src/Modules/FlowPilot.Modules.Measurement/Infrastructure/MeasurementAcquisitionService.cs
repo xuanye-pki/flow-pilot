@@ -663,16 +663,22 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
 
             if (dispatch.Status == PortDispatchStatus.RejectedNotExecuted)
             {
-                await _instrumentPort.AdvanceOperationStateAsync(
-                    new AdvanceInstrumentOperationCommand(
-                        operationId,
-                        PortOperationExecutionState.Failed,
-                        evidence.Version,
-                        evidence.AuthorityEpoch,
-                        dispatch.HostGeneration,
-                        dispatch.ConnectionGeneration,
-                        dispatch.Detail ?? "DeviceHost rejected command before execution."),
+                var failureDetail = dispatch.Detail ?? "DeviceHost rejected command before execution.";
+                var advanced = await TryAdvanceOperationWithRefreshAsync(
+                    operationId,
+                    PortOperationExecutionState.Failed,
+                    evidence.Version,
+                    evidence.AuthorityEpoch,
+                    dispatch.HostGeneration,
+                    dispatch.ConnectionGeneration,
+                    failureDetail,
+                    requiresRecoveryConfirmation: false,
                     cancellationToken).ConfigureAwait(false);
+
+                if (!advanced)
+                {
+                    return;
+                }
 
                 await SettleAcquisitionAsync(
                     acq,
@@ -680,7 +686,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                     SpectrumCoverageState.None,
                     receivedPointCount: 0,
                     artifactId: null,
-                    failureReason: dispatch.Detail ?? "DeviceHost rejected command before execution.",
+                    failureReason: failureDetail,
                     cancellationToken).ConfigureAwait(false);
                 return;
             }
@@ -828,17 +834,21 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                 var requiresRecoveryConfirm = query.ExecutionState == PortOperationExecutionState.Unknown ||
                     query.RequiresRecoveryConfirmation;
 
-                await _instrumentPort.AdvanceOperationStateAsync(
-                    new AdvanceInstrumentOperationCommand(
-                        operationId,
-                        query.ExecutionState,
-                        evidence.Version,
-                        evidence.AuthorityEpoch,
-                        query.HostGeneration,
-                        query.ConnectionGeneration,
-                        query.Detail,
-                        requiresRecoveryConfirm),
+                var advanced = await TryAdvanceOperationWithRefreshAsync(
+                    operationId,
+                    query.ExecutionState,
+                    evidence.Version,
+                    evidence.AuthorityEpoch,
+                    query.HostGeneration,
+                    query.ConnectionGeneration,
+                    query.Detail,
+                    requiresRecoveryConfirm,
                     cancellationToken).ConfigureAwait(false);
+
+                if (!advanced)
+                {
+                    return;
+                }
             }
 
             await TransitionAcquisitionStateAsync(acq, AcquisitionState.Completing, cancellationToken).ConfigureAwait(false);
@@ -1175,6 +1185,71 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         var conn = new NpgsqlConnection(_persistenceOptions.ConnectionString);
         await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
         return conn;
+    }
+
+    private async Task<bool> TryAdvanceOperationWithRefreshAsync(
+        Guid operationId,
+        PortOperationExecutionState targetState,
+        long expectedVersion,
+        long expectedAuthorityEpoch,
+        long? hostGeneration,
+        long? connectionGeneration,
+        string? statusDetail,
+        bool requiresRecoveryConfirmation,
+        CancellationToken cancellationToken)
+    {
+        var outcome = await _instrumentPort.AdvanceOperationStateAsync(
+            new AdvanceInstrumentOperationCommand(
+                operationId,
+                targetState,
+                expectedVersion,
+                expectedAuthorityEpoch,
+                hostGeneration,
+                connectionGeneration,
+                statusDetail,
+                requiresRecoveryConfirmation),
+            cancellationToken).ConfigureAwait(false);
+
+        if (outcome.Updated)
+        {
+            return true;
+        }
+
+        // Refresh once in case an intervening gate/recovery flag update incremented operation version.
+        var refreshed = await _instrumentPort.GetOperationEvidenceAsync(operationId, cancellationToken).ConfigureAwait(false);
+        if (refreshed is null)
+        {
+            return false;
+        }
+
+        if (refreshed.State == targetState ||
+            (AcquisitionStateMachine.IsTerminalOperation(targetState) && AcquisitionStateMachine.IsTerminalOperation(refreshed.State)))
+        {
+            return true;
+        }
+
+        var retryOutcome = await _instrumentPort.AdvanceOperationStateAsync(
+            new AdvanceInstrumentOperationCommand(
+                operationId,
+                targetState,
+                refreshed.Version,
+                refreshed.AuthorityEpoch,
+                hostGeneration,
+                connectionGeneration,
+                statusDetail,
+                requiresRecoveryConfirmation),
+            cancellationToken).ConfigureAwait(false);
+
+        if (!retryOutcome.Updated)
+        {
+            _logger.LogWarning(
+                "Deferred settling acquisition because operation {OperationId} failed to advance to {TargetState}: {Diagnostic}",
+                operationId,
+                targetState,
+                retryOutcome.DiagnosticMessage);
+        }
+
+        return retryOutcome.Updated;
     }
 
     private static Task SetSynchronousCommitOnAsync(

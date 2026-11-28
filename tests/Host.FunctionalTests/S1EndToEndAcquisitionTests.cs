@@ -194,6 +194,7 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
             TransportMode = "uds",
         });
 
+        builder.Services.AddSingleton<IWindowsDurabilityProbe, TestVerifiedWindowsDurabilityProbe>();
         builder.Services.AddScientificDataManagedStorage(new ManagedStorageOptions
         {
             ConnectionString = connectionString,

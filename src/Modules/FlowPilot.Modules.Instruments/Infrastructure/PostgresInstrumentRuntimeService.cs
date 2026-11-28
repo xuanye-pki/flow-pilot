@@ -12,16 +12,13 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
 {
     private readonly InstrumentsPersistenceOptions _options;
     private readonly ILogger<PostgresInstrumentRuntimeService> _logger;
-    private readonly IDeviceHostGateway? _deviceHostGateway;
 
     public PostgresInstrumentRuntimeService(
         InstrumentsPersistenceOptions options,
-        ILogger<PostgresInstrumentRuntimeService>? logger = null,
-        IDeviceHostGateway? deviceHostGateway = null)
+        ILogger<PostgresInstrumentRuntimeService>? logger = null)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? NullLogger<PostgresInstrumentRuntimeService>.Instance;
-        _deviceHostGateway = deviceHostGateway;
     }
 
     public async Task<InstrumentRuntimeSnapshot> EnsureDefaultInstrumentSeededAsync(
@@ -411,10 +408,6 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
             return new ArmOperationResult(armStatus, null, runtime, armDiagnostic);
         }
 
-        var boundSession = _deviceHostGateway?.GetSessionSnapshot();
-        var frozenConnectionSessionId = request.ConnectionSessionId ?? boundSession?.ConnectionSessionId;
-        var frozenAccessSessionId = request.AccessSessionId ?? boundSession?.AccessSessionId;
-
         // Fixed row lock order step 3: insert into instruments.instrument_operations.
         var inserted = await connection.QuerySingleAsync<OperationRow>(
             new CommandDefinition(
@@ -456,8 +449,8 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                     runtime.AuthorityEpoch,
                     runtime.HostGeneration,
                     runtime.ConnectionGeneration,
-                    ConnectionSessionId = frozenConnectionSessionId,
-                    AccessSessionId = frozenAccessSessionId,
+                    request.ConnectionSessionId,
+                    request.AccessSessionId,
                 },
                 transaction,
                 cancellationToken: cancellationToken)).ConfigureAwait(false);
@@ -748,7 +741,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                     tx,
                     cancellationToken: cancellationToken)).ConfigureAwait(false);
 
-            var confirmedAtUtc = await conn.ExecuteScalarAsync<DateTimeOffset>(
+            var confirmedAtRaw = await conn.ExecuteScalarAsync<DateTime>(
                 new CommandDefinition(
                     """
                     INSERT INTO instruments.technical_confirmations
@@ -770,6 +763,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                     },
                     tx,
                     cancellationToken: cancellationToken)).ConfigureAwait(false);
+            var confirmedAtUtc = new DateTimeOffset(DateTime.SpecifyKind(confirmedAtRaw, DateTimeKind.Utc));
 
             foreach (var opId in pendingOpIds)
             {

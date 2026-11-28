@@ -20,6 +20,7 @@ internal sealed class InstrumentAcquisitionPortAdapter(
         ArmInstrumentOperationCommand command,
         CancellationToken cancellationToken = default)
     {
+        var boundSession = deviceHostGateway.GetSessionSnapshot();
         var result = await runtimeService.TryArmOperationInTransactionAsync(
             connection,
             transaction,
@@ -29,7 +30,9 @@ internal sealed class InstrumentAcquisitionPortAdapter(
                 command.DeviceCommandId,
                 command.ActionType,
                 command.ActionVersion,
-                command.SemanticDigest),
+                command.SemanticDigest,
+                ConnectionSessionId: boundSession.ConnectionSessionId,
+                AccessSessionId: boundSession.AccessSessionId),
             cancellationToken).ConfigureAwait(false);
 
         var status = result.Status switch
@@ -383,6 +386,15 @@ internal sealed class InstrumentAcquisitionPortAdapter(
 
         if (!string.Equals(runtime.GateState, InstrumentGateStates.BlockedReconciling, StringComparison.Ordinal))
         {
+            if (session.RequiresReconciliation &&
+                string.Equals(runtime.GateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal))
+            {
+                // All spool backlog is drained and active_operation_id is released, while Unknown transition
+                // already moved gate_state to BlockedUnknownOperation; clear host-side reconciliation hold.
+                deviceHostGateway.MarkReconciliationCompleted();
+                return new ReconciliationCompletionOutcome(true, runtime.GateState, runtime.GateReason);
+            }
+
             return new ReconciliationCompletionOutcome(false, runtime.GateState, runtime.GateReason);
         }
 

@@ -227,6 +227,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
             TransportMode = "uds",
         });
 
+        builder.Services.AddSingleton<IWindowsDurabilityProbe, TestVerifiedWindowsDurabilityProbe>();
         builder.Services.AddScientificDataManagedStorage(new ManagedStorageOptions
         {
             ConnectionString = connectionString,
@@ -996,6 +997,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
             DefaultInstrumentSerialNumber = "SIM-L35-S106-E2E",
             TransportMode = "uds",
         });
+        builder2.Services.AddSingleton<IWindowsDurabilityProbe, TestVerifiedWindowsDurabilityProbe>();
         builder2.Services.AddScientificDataManagedStorage(new ManagedStorageOptions
         {
             ConnectionString = connStr,
@@ -1172,6 +1174,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
             operatorName = "Dr. Reconciled",
             reason = "All spool backlog handed off and verified",
             expectedRuntimeVersion = readyForConfirm.Version,
+            confirmedOperationIds = new[] { Guid.Parse(opId) },
         });
         Assert.Equal(HttpStatusCode.OK, validConfirm.StatusCode);
 
@@ -1290,6 +1293,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
             DefaultInstrumentSerialNumber = "SIM-L35-S106-E2E",
             TransportMode = "uds",
         });
+        builder2.Services.AddSingleton<IWindowsDurabilityProbe, TestVerifiedWindowsDurabilityProbe>();
         builder2.Services.AddScientificDataManagedStorage(new ManagedStorageOptions
         {
             ConnectionString = connStr,
@@ -1389,6 +1393,10 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
 
         // Disconnect and reconnect gRPC -> new AccessSessionId & incremented AuthorityEpoch!
         await fx.DualStreamClient!.DisconnectAllAsync();
+        await WaitUntilAsync(
+            () => Task.FromResult(!fx.Coordinator.GetSessionSnapshot().ControlStreamConnected &&
+                                  !fx.Coordinator.GetSessionSnapshot().SpectrumStreamConnected),
+            TimeSpan.FromSeconds(5));
         var reconnected = await fx.DualStreamClient.ConnectAsync();
         Assert.True(reconnected.ControlAccepted);
         Assert.True(reconnected.SpectrumAccepted);
@@ -1438,6 +1446,8 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         psi.Environment["FlowPilot__Runtime__LockDirectory"] = lockDir;
         psi.Environment["FlowPilot__Instrument__Host"] = "127.0.0.1";
         psi.Environment["FlowPilot__Instrument__Port"] = instrumentPort.ToString();
+        psi.Environment["FlowPilot__Instrument__ExpectedModel"] = "GA";
+        psi.Environment["FlowPilot__Instrument__ExpectedSerialNumber"] = "SIM-L35-S106-E2E";
 
         var proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start FlowPilot.DeviceHost child process.");
         _childProcesses.Add(proc);
