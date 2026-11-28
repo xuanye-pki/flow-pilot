@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using FlowPilot.DeviceHost.Protocol;
+using FlowPilot.DeviceHost.Protocol.V1;
 using FlowPilot.DeviceHost.Storage;
 using FlowPilot.HostRuntime;
 using FlowPilot.Integrations.PhoenixProtocol;
@@ -111,6 +112,10 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     private volatile bool _stopRequested;
     private volatile bool _canAcceptNewOrdinaryWork;
     private volatile bool _shuttingDown;
+    private volatile bool _pollingTimeoutHold;
+    private volatile bool _idleTimeoutHold;
+    private volatile bool _hardwareIdentityMismatch;
+    private int _disconnectedLinkState = (int)InstrumentLinkState.OfflineRetrying;
     private PhoenixSystemState _lastObservedState = PhoenixSystemState.Idle;
     private uint _lastObservedErrorCode;
 
@@ -138,11 +143,39 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     public PhoenixHardwareIdentity? HardwareIdentity { get; private set; }
     public bool IsConnected => _transport.IsConnected;
     public bool RequiresLocalOperatorConfirmation => _runtimeGateState?.RequiresOperatorConfirmation ?? false;
+    public InstrumentLinkState CurrentInstrumentLinkState
+    {
+        get
+        {
+            if (_hardwareIdentityMismatch)
+            {
+                return InstrumentLinkState.HardwareIdentityMismatch;
+            }
+
+            if (!IsConnected)
+            {
+                return (InstrumentLinkState)Volatile.Read(ref _disconnectedLinkState);
+            }
+
+            if (_pollingTimeoutHold || _idleTimeoutHold)
+            {
+                return InstrumentLinkState.PollingTimeoutHold;
+            }
+
+            return InstrumentLinkState.Connected;
+        }
+    }
+
     public bool CanAcceptNewOrdinaryWork =>
         _canAcceptNewOrdinaryWork &&
         (_runtimeGateState?.CanAcceptNewWork ?? true) &&
         IsConnected &&
         !_shuttingDown &&
+        !_pollingTimeoutHold &&
+        !_idleTimeoutHold &&
+        !_hardwareIdentityMismatch &&
+        _lastObservedState == PhoenixSystemState.Idle &&
+        ActiveOperationId is null &&
         !Journal.HasUnreconciledState;
     public IReadOnlyList<StartupStage> CompletedStartupStages => _completedStages;
     public PhoenixSystemState LastObservedSystemState => _lastObservedState;
@@ -154,6 +187,54 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     }
 
     public event Action<string, string, uint, string?>? HostEventEmitted;
+    public event Action? StatusSnapshotChanged;
+
+    private void NotifyStatusSnapshotChanged() => StatusSnapshotChanged?.Invoke();
+
+    public Task<HostExecutionEligibilityResult> EvaluateExecutionEligibilityAsync(
+        CancellationToken cancellationToken = default)
+        => EvaluateExecutionEligibilityAsync(expectedPointCount: 1, cancellationToken);
+
+    public async Task<HostExecutionEligibilityResult> EvaluateExecutionEligibilityAsync(
+        int expectedPointCount,
+        CancellationToken cancellationToken = default)
+    {
+        var (eligibility, _) = await EvaluateStatusAndSpoolAsync(expectedPointCount, cancellationToken).ConfigureAwait(false);
+        return eligibility;
+    }
+
+    internal async Task<(HostExecutionEligibilityResult Eligibility, uint PendingSpoolChunks)> EvaluateStatusAndSpoolAsync(
+        int expectedPointCount = 1,
+        CancellationToken cancellationToken = default)
+    {
+        var pendingSpoolChunks = await Spool.CountTotalUnackedSpoolChunksAsync(cancellationToken).ConfigureAwait(false);
+        var capacityCheck = await LocalStorageCapacityEvaluator.EvaluatePreScanAsync(
+            Spool,
+            _spaceMonitor,
+            _options.Capacity,
+            Math.Max(1, expectedPointCount),
+            cancellationToken).ConfigureAwait(false);
+
+        var serverGateConfirmed = _canAcceptNewOrdinaryWork && (_runtimeGateState?.CanAcceptNewWork ?? true);
+        var hasBlockingSpoolBacklog = pendingSpoolChunks > 0 &&
+            (Journal.HasUnreconciledState || Journal.PendingSpoolOperationIds.Count > 0 || !serverGateConfirmed);
+        var requiresRecoveryConfirmation = Journal.RequiresRecoveryConfirmationFlag || RequiresLocalOperatorConfirmation;
+
+        var result = HostExecutionEligibility.Evaluate(new HostEligibilityInputs(
+            ShuttingDown: _shuttingDown,
+            InstrumentConnected: IsConnected,
+            LinkState: CurrentInstrumentLinkState,
+            InstrumentState: _lastObservedState,
+            ActiveOperationId: ActiveOperationId,
+            PendingSpoolChunks: pendingSpoolChunks,
+            HasBlockingSpoolBacklog: hasBlockingSpoolBacklog,
+            UnconfirmedUnknownOperationIds: Journal.RecoveredUnknownOperationIds,
+            RequiresRecoveryConfirmation: requiresRecoveryConfirmation,
+            ServerGateConfirmed: serverGateConfirmed,
+            StorageCapacity: capacityCheck));
+
+        return (result, pendingSpoolChunks);
+    }
 
     /// <summary>
     /// Executes the strict DeviceHost startup sequence (ADR-0002 / ADR-0003):
@@ -267,6 +348,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     public void SetCanAcceptNewOrdinaryWork(bool allowed)
     {
         _canAcceptNewOrdinaryWork = allowed;
+        NotifyStatusSnapshotChanged();
     }
 
     public async Task ApplyServerGateUpdateAsync(
@@ -277,6 +359,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         if (!allowed)
         {
             _canAcceptNewOrdinaryWork = false;
+            NotifyStatusSnapshotChanged();
             return;
         }
 
@@ -284,6 +367,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         if (Journal.HasUnreconciledState)
         {
             _canAcceptNewOrdinaryWork = false;
+            NotifyStatusSnapshotChanged();
             return;
         }
 
@@ -295,12 +379,14 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         }
 
         _canAcceptNewOrdinaryWork = true;
+        NotifyStatusSnapshotChanged();
     }
 
     public void NotifyLocalCliStopExecuted(string targetOperationId, uint observedPoints, string detail)
     {
         _canAcceptNewOrdinaryWork = false;
         HostEventEmitted?.Invoke("LocalCliStopExecuted", targetOperationId, observedPoints, detail);
+        NotifyStatusSnapshotChanged();
     }
 
     /// <summary>
@@ -331,6 +417,12 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             if (!exchange.Succeeded || exchange.FinalResponse is null || exchange.FinalResponse.Data.Length < 5)
             {
                 // Deliberately do NOT close or reconnect on an observation timeout/error!
+                if (exchange.TimedOut && IsConnected)
+                {
+                    _idleTimeoutHold = true;
+                }
+
+                NotifyStatusSnapshotChanged();
                 return new IdleStateObservation(
                     false,
                     _lastObservedState,
@@ -340,8 +432,15 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
             var state = (PhoenixSystemState)exchange.FinalResponse.Data[0];
             var errorCode = BinaryPrimitives.ReadUInt32LittleEndian(exchange.FinalResponse.Data.AsSpan(1, 4));
+            var changed = _idleTimeoutHold || _lastObservedState != state || _lastObservedErrorCode != errorCode;
+            _idleTimeoutHold = false;
             _lastObservedState = state;
             _lastObservedErrorCode = errorCode;
+            if (changed)
+            {
+                NotifyStatusSnapshotChanged();
+            }
+
             return new IdleStateObservation(true, state, errorCode, null);
         }
         finally
@@ -376,42 +475,79 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 Detail: "Instrument is disconnected.");
         }
 
-        // Gate/capacity checks apply to every new DeviceCommandId; ONLY an exact DeviceCommandId
+        // Gate/capacity/eligibility checks apply to every new DeviceCommandId; ONLY an exact DeviceCommandId
         // idempotent replay bypasses new-work acceptance gates (reusing an old OperationId must never bypass).
         var existingCmd = await Journal.GetCommandAsync(command.DeviceCommandId, cancellationToken).ConfigureAwait(false);
         if (existingCmd is null)
         {
-            if (!CanAcceptNewOrdinaryWork)
-            {
-                var gateReason = _runtimeGateState is { CanAcceptNewWork: false }
-                    ? "DeviceHost runtime gate is closed."
-                    : "DeviceHost acceptance gate is closed.";
-                return new PassiveScanDispatchOutcome(
-                    PreInvokeJournalOutcome.JournalWriteFailed,
-                    null,
-                    InstrumentBusy: false,
-                    InstrumentDisconnected: false,
-                    Detail: gateReason,
-                    GateRejected: true);
-            }
-
             var expectedPoints = EstimateExpectedPointCount(command.StartWavelengthNm, command.EndWavelengthNm, command.IntervalNm);
-            var capacityCheck = await LocalStorageCapacityEvaluator.EvaluatePreScanAsync(
-                Spool,
-                _spaceMonitor,
-                _options.Capacity,
-                expectedPoints,
-                cancellationToken).ConfigureAwait(false);
-
-            if (!capacityCheck.Sufficient)
+            var (eligibility, _) = await EvaluateStatusAndSpoolAsync(expectedPoints, cancellationToken).ConfigureAwait(false);
+            if (!eligibility.CanExecuteNewScan)
             {
+                var hasShutdown = eligibility.BlockingReasons.Any(r => r.Code == HostBlockingReasonCode.ShuttingDown);
+                if (hasShutdown)
+                {
+                    return new PassiveScanDispatchOutcome(
+                        PreInvokeJournalOutcome.JournalWriteFailed,
+                        null,
+                        InstrumentBusy: false,
+                        InstrumentDisconnected: false,
+                        Detail: eligibility.BlockingReasons[0].Summary);
+                }
+
+                var hasDisconnected = eligibility.BlockingReasons.Any(r => r.Code is
+                    HostBlockingReasonCode.InstrumentOffline or
+                    HostBlockingReasonCode.InstrumentReconnecting or
+                    HostBlockingReasonCode.HardwareIdentityMismatch);
+                if (hasDisconnected)
+                {
+                    return new PassiveScanDispatchOutcome(
+                        PreInvokeJournalOutcome.JournalWriteFailed,
+                        null,
+                        InstrumentBusy: false,
+                        InstrumentDisconnected: true,
+                        Detail: string.Join(" ", eligibility.BlockingReasons.Select(r => r.Summary)));
+                }
+
+                var hasActiveOp = eligibility.BlockingReasons.Any(r => r.Code == HostBlockingReasonCode.ActiveOperationInProgress);
+                if (hasActiveOp)
+                {
+                    return new PassiveScanDispatchOutcome(
+                        PreInvokeJournalOutcome.JournalWriteFailed,
+                        null,
+                        InstrumentBusy: true,
+                        InstrumentDisconnected: false,
+                        Detail: string.Join(" ", eligibility.BlockingReasons.Select(r => r.Summary)));
+                }
+
+                var hasGateBlock = eligibility.BlockingReasons.Any(r => r.Code is
+                    HostBlockingReasonCode.RecoveryConfirmationRequired or
+                    HostBlockingReasonCode.UnconfirmedUnknownOperation or
+                    HostBlockingReasonCode.ConfirmationSyncPending or
+                    HostBlockingReasonCode.InstrumentPollingTimeoutHold or
+                    HostBlockingReasonCode.InstrumentNotIdle or
+                    HostBlockingReasonCode.PendingSpoolBacklog);
+
+                var hasLowSpace = eligibility.BlockingReasons.Any(r => r.Code == HostBlockingReasonCode.InsufficientStorageSpace);
+                if (hasLowSpace && !hasGateBlock)
+                {
+                    var spaceReason = eligibility.BlockingReasons.First(r => r.Code == HostBlockingReasonCode.InsufficientStorageSpace);
+                    return new PassiveScanDispatchOutcome(
+                        PreInvokeJournalOutcome.JournalWriteFailed,
+                        null,
+                        InstrumentBusy: false,
+                        InstrumentDisconnected: false,
+                        Detail: spaceReason.Summary,
+                        InsufficientDiskSpace: true);
+                }
+
                 return new PassiveScanDispatchOutcome(
                     PreInvokeJournalOutcome.JournalWriteFailed,
                     null,
                     InstrumentBusy: false,
                     InstrumentDisconnected: false,
-                    Detail: capacityCheck.DiagnosticMessage,
-                    InsufficientDiskSpace: true);
+                    Detail: string.Join(" ", eligibility.BlockingReasons.Select(r => r.Summary)),
+                    GateRejected: true);
             }
         }
 
@@ -474,6 +610,8 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             _activeOperationId = command.OperationId;
             _stopRequested = false;
         }
+
+        NotifyStatusSnapshotChanged();
 
         // Launch scan execution asynchronously so the control stream stays responsive for Stop/Query!
         var completionTask = Task.Run(() => RunPassiveScanLoopAsync(command), CancellationToken.None);
@@ -785,6 +923,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                     detail: timeoutDetail,
                     cancellationToken: stopToken).ConfigureAwait(false);
                 await SettleIssuedStopAsync(JournalExecutionState.Unknown, timeoutDetail, evidenceGap: true).ConfigureAwait(false);
+                NotifyStatusSnapshotChanged();
 
                 return new StopExecutionResult(
                     stopOperationId,
@@ -948,6 +1087,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     {
         _shuttingDown = true;
         _canAcceptNewOrdinaryWork = false;
+        NotifyStatusSnapshotChanged();
 
         var budget = totalBudget ?? _options.GracefulShutdownBudget;
         if (budget <= TimeSpan.Zero)
@@ -1056,6 +1196,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                     _options.CommandTimeout,
                     cancellationToken).ConfigureAwait(false);
                 _transport.Close();
+                NotifyStatusSnapshotChanged();
             }
         }
         finally
@@ -1130,6 +1271,8 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         if (!string.IsNullOrWhiteSpace(_options.ExpectedSerialNumber) &&
             !string.Equals(sn, _options.ExpectedSerialNumber, StringComparison.Ordinal))
         {
+            _hardwareIdentityMismatch = true;
+            NotifyStatusSnapshotChanged();
             throw new InvalidOperationException(
                 $"Hardware serial number mismatch: expected '{_options.ExpectedSerialNumber}', actual '{sn}'.");
         }
@@ -1137,10 +1280,13 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         if (!string.IsNullOrWhiteSpace(_options.ExpectedModel) &&
             !string.Equals(model, _options.ExpectedModel, StringComparison.Ordinal))
         {
+            _hardwareIdentityMismatch = true;
+            NotifyStatusSnapshotChanged();
             throw new InvalidOperationException(
                 $"Hardware model mismatch: expected '{_options.ExpectedModel}', actual '{model}'.");
         }
 
+        _hardwareIdentityMismatch = false;
         HardwareIdentity = new PhoenixHardwareIdentity(sn, model, fw, hw);
     }
 
@@ -1174,6 +1320,11 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
                 if (!speedExchange.Succeeded || speedExchange.FinalResponse?.ResponseType != PhoenixResponseType.Success)
                 {
+                    if (speedExchange.TimedOut && IsConnected)
+                    {
+                        _pollingTimeoutHold = true;
+                    }
+
                     await Journal.TransitionOperationStateAsync(
                         command.OperationId,
                         speedExchange.TimedOut || speedExchange.Disconnected ? JournalExecutionState.Unknown : JournalExecutionState.Failed,
@@ -1193,6 +1344,11 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
                 if (!startExchange.Succeeded || startExchange.FinalResponse?.ResponseType != PhoenixResponseType.Success)
                 {
+                    if (startExchange.TimedOut && IsConnected)
+                    {
+                        _pollingTimeoutHold = true;
+                    }
+
                     await Journal.TransitionOperationStateAsync(
                         command.OperationId,
                         startExchange.TimedOut || startExchange.Disconnected ? JournalExecutionState.Unknown : JournalExecutionState.Failed,
@@ -1326,6 +1482,11 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
                 if (readExchange.TimedOut || readExchange.FinalResponse is null)
                 {
+                    if (IsConnected)
+                    {
+                        _pollingTimeoutHold = true;
+                    }
+
                     _canAcceptNewOrdinaryWork = false;
                     await Journal.TransitionOperationStateAsync(
                         command.OperationId,
@@ -1612,13 +1773,20 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
     private void ReleaseActiveOperation(string operationId)
     {
+        var released = false;
         lock (_activeOpSync)
         {
             if (string.Equals(_activeOperationId, operationId, StringComparison.Ordinal))
             {
                 _activeOperationId = null;
                 _activeScanTask = null;
+                released = true;
             }
+        }
+
+        if (released)
+        {
+            NotifyStatusSnapshotChanged();
         }
     }
 }

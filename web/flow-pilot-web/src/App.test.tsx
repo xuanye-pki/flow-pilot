@@ -95,52 +95,46 @@ function makeOpenStatus(version = 3): SystemStatusResponse {
   return {
     instrumentId: 'inst-phoenix-1',
     canAcceptNewWork: true,
-    processGate: {
+    serverPermit: {
       canAcceptNewWork: true,
+      persistenceConfigured: true,
+      gateState: 'Open',
+      gateReason: null,
       isStartupReconciled: true,
       isCommunicationHealthy: true,
       requiresOperatorConfirmation: false,
-      communicationGateReason: null,
-      lastConfirmedBy: null,
-      lastConfirmedAtUtc: null,
+      hasUnknownOperation: false,
+      authorityEpoch: 1,
+      runtimeVersion: version,
+      activeOperationId: null,
+      canSubmitConfirmation: false,
+      pendingConfirmationOperations: [],
+      latestConfirmation: null,
     },
-    deviceHostSession: {
+    deviceHostReadiness: {
       deviceHostId: 'host-1',
       hostSessionId: 'hs-1',
       hostGeneration: 2,
       connectionSessionId: 'cs-1',
       connectionGeneration: 1,
       accessGeneration: 1,
-      authorityEpoch: 1,
       controlStreamConnected: true,
       spectrumStreamConnected: true,
       controlConnectionId: 'ctrl-1',
       spectrumConnectionId: 'spec-1',
-      canAcceptNewOrdinaryWork: true,
-      requiresReconciliation: false,
-      requiresOperatorConfirmation: false,
+      instrumentLinkState: 'CONNECTED',
+      instrumentState: 'Idle',
+      instrumentErrorCode: 0,
       hardwareIdentity: {
         serialNumber: 'L35-9901',
         model: 'GA',
         firmwareVersion: '0.4.5.18',
         hardwareVersion: '1.0',
       },
-      lastGateReason: null,
-    },
-    instrumentRuntime: {
-      instrumentId: 'inst-phoenix-1',
-      deviceHostId: 'host-1',
-      authorityEpoch: 1,
-      hostGeneration: 2,
-      connectionGeneration: 1,
+      canExecuteNewScan: true,
+      pendingSpoolChunks: 0,
       activeOperationId: null,
-      gateState: 'Open',
-      gateReason: null,
-      requiresOperatorConfirmation: false,
-      hasUnknownOperation: false,
-      version,
-      updatedAtUtc: '2026-11-26T10:00:00Z',
-      canAcceptNewWork: true,
+      blockingReasons: [],
     },
   };
 }
@@ -177,7 +171,18 @@ function makeAcquisition(overrides?: Partial<AcquisitionRecord>): AcquisitionRec
 
 describe('App Operator Console', () => {
   it('keeps connected hardware visible when history fails because persistence is not configured', async () => {
-    const status = { ...makeOpenStatus(), canAcceptNewWork: false, instrumentRuntime: null };
+    const base = makeOpenStatus();
+    const status: SystemStatusResponse = {
+      ...base,
+      canAcceptNewWork: false,
+      serverPermit: {
+        ...base.serverPermit,
+        canAcceptNewWork: false,
+        persistenceConfigured: false,
+        gateState: 'PersistenceNotConfigured',
+        runtimeVersion: null,
+      },
+    };
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
       if (String(input).startsWith('/api/system/status')) {
         return Response.json(status);
@@ -518,13 +523,14 @@ describe('App Operator Console', () => {
           return {
             ...base,
             canAcceptNewWork: false,
-            instrumentRuntime: {
-              ...base.instrumentRuntime!,
+            serverPermit: {
+              ...base.serverPermit,
+              canAcceptNewWork: false,
               gateState: 'BlockedOperatorConfirmation',
               gateReason: 'Restart reconciliation complete; operator confirmation required.',
               requiresOperatorConfirmation: true,
-              canAcceptNewWork: false,
-              version: 7,
+              canSubmitConfirmation: true,
+              runtimeVersion: 7,
             },
           };
         }
@@ -641,6 +647,83 @@ describe('App Operator Console', () => {
       const chart = screen.getByTestId('spectrum-chart');
       expect(chart.querySelectorAll('circle[data-wavelength]')).toHaveLength(5);
       expect(screen.getAllByText(/^Completed$/i).length).toBeGreaterThanOrEqual(1);
+    });
+  });
+
+  it('refreshes two-zone gate bar when SystemStatusChanged fires for DeviceHost independent block', async () => {
+    const realtime = new FakeRealtimeClient();
+    let hostBlocked = false;
+
+    const apiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => {
+        const base = makeOpenStatus(4);
+        if (!hostBlocked) {
+          return base;
+        }
+        return {
+          ...base,
+          canAcceptNewWork: false,
+          serverPermit: {
+            ...base.serverPermit,
+            canAcceptNewWork: true,
+            canSubmitConfirmation: false,
+            latestConfirmation: {
+              confirmationId: 'conf-4',
+              operatorName: 'Dr. Lin',
+              reason: 'Confirmed earlier',
+              resultingRuntimeVersion: 4,
+              confirmedAtUtc: '2026-11-28T03:10:00Z',
+            },
+          },
+          deviceHostReadiness: {
+            ...base.deviceHostReadiness,
+            instrumentLinkState: 'OFFLINE_RETRYING',
+            canExecuteNewScan: false,
+            blockingReasons: [
+              {
+                code: 'INSTRUMENT_OFFLINE',
+                summary: 'Instrument is offline; DeviceHost is retrying connection.',
+                nextStep: 'Check Phoenix Mainboard power and Ethernet/TCP connectivity.',
+              },
+            ],
+          },
+        };
+      }),
+      confirmRecovery: vi.fn(async () => undefined),
+      listAcquisitions: vi.fn(async () => ({ items: [], totalCount: 0 })),
+      getAcquisition: vi.fn(async () => makeAcquisition()),
+      getSpectrum: vi.fn(async () => ({
+        acquisitionId: '11111111-1111-1111-1111-111111111111',
+        artifactId: null,
+        isPartial: true,
+        pointCount: 0,
+        xUnit: 'nm',
+        yUnit: 'A',
+        points: [],
+      })),
+      getArtifactInfo: vi.fn(async () => null),
+      startAcquisition: vi.fn(async () => makeAcquisition()),
+      stopAcquisition: vi.fn(async () => undefined),
+    };
+
+    render(<App apiClient={apiClient} realtimeClient={realtime} />);
+    await screen.findByText('Open (Ready)');
+    expect(screen.getByRole('button', { name: /Start Scan/i })).toBeEnabled();
+
+    hostBlocked = true;
+    await act(async () => {
+      realtime.emitSystemStatusChanged({
+        instrumentId: 'inst-phoenix-1',
+        gateState: 'Open',
+        reason: 'Instrument offline',
+        timestampUtc: '2026-11-28T03:11:00Z',
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Server 确认已记录，无需重复提交；请按 DeviceHost 下一步处理/)).toBeInTheDocument();
+      expect(screen.getByText('INSTRUMENT_OFFLINE')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Start Scan/i })).toBeDisabled();
     });
   });
 });

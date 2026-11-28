@@ -150,7 +150,6 @@ public static class AcquisitionEndpoints
             return Results.File(download.Content, "application/octet-stream", download.FileName);
         }
 
-        acquisitions.MapGet("/{id:guid}/artifact", DownloadArtifactAsync);
         acquisitions.MapGet("/{id:guid}/sp", DownloadArtifactAsync);
 
         acquisitions.MapGet("/{id:guid}/artifact-info", async (
@@ -202,22 +201,115 @@ public static class AcquisitionEndpoints
                 ? options?.DefaultInstrumentId ?? "inst-phoenix-1"
                 : instrumentId.Trim();
 
-            var runtime = runtimeService is not null
-                ? await runtimeService.GetRuntimeAsync(targetInstrumentId, ct).ConfigureAwait(false)
-                : null;
+            InstrumentRuntimeSnapshot? runtime = null;
+            IReadOnlyList<InstrumentOperationRecord> pendingOps = [];
+            TechnicalConfirmationSummary? latestConfirm = null;
+
+            if (runtimeService is not null)
+            {
+                runtime = await runtimeService.GetRuntimeAsync(targetInstrumentId, ct).ConfigureAwait(false);
+                if (runtime is not null)
+                {
+                    pendingOps = await runtimeService.GetPendingConfirmationOperationsAsync(targetInstrumentId, ct).ConfigureAwait(false);
+                    latestConfirm = await runtimeService.GetLatestConfirmationAsync(targetInstrumentId, ct).ConfigureAwait(false);
+                }
+            }
+
             var hostSession = deviceHostGateway.GetSessionSnapshot();
             var procGate = processGate.GetSnapshot();
 
-            var canAccept = procGate.CanAcceptNewWork &&
-                            hostSession.CanAcceptNewOrdinaryWork &&
-                            (runtime?.CanAcceptNewWork ?? false);
+            var serverPermitOpen = procGate.CanAcceptNewWork && (runtime?.CanAcceptNewWork ?? false);
+            var requiresConfirmation = (runtime?.RequiresOperatorConfirmation ?? false) || procGate.RequiresOperatorConfirmation;
+            var hasUnknownOp = runtime?.HasUnknownOperation ?? false;
+            var dualStreamConnected = hostSession.ControlStreamConnected && hostSession.SpectrumStreamConnected;
+            var canSubmitConfirmation =
+                runtime is not null &&
+                dualStreamConnected &&
+                !hostSession.RequiresReconciliation &&
+                hostSession.PendingSpoolChunks == 0 &&
+                string.IsNullOrWhiteSpace(hostSession.ActiveOperationId) &&
+                !hasUnknownOp &&
+                !string.Equals(runtime.GateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal) &&
+                !string.Equals(runtime.GateState, InstrumentGateStates.BlockedCommunication, StringComparison.Ordinal) &&
+                !string.Equals(runtime.GateState, InstrumentGateStates.BlockedReconciling, StringComparison.Ordinal) &&
+                runtime.ActiveOperationId is null &&
+                (requiresConfirmation ||
+                 hostSession.RequiresOperatorConfirmation ||
+                 string.Equals(runtime.GateState, InstrumentGateStates.BlockedOperatorConfirmation, StringComparison.Ordinal));
+
+            var latestConfirmDto = latestConfirm is not null
+                ? new LatestConfirmationHttpDto(
+                    latestConfirm.ConfirmationId,
+                    latestConfirm.OperatorName,
+                    latestConfirm.Reason,
+                    latestConfirm.ResultingRuntimeVersion,
+                    latestConfirm.ConfirmedAtUtc)
+                : null;
+
+            var pendingOpDtos = pendingOps
+                .Select(op => new PendingConfirmationOperationHttpDto(
+                    op.OperationId,
+                    op.DeviceCommandId,
+                    op.ActionType,
+                    op.AuthorityEpoch,
+                    op.HostGeneration,
+                    op.ConnectionGeneration,
+                    op.State.ToString(),
+                    op.StatusDetail,
+                    op.UpdatedAtUtc))
+                .ToArray();
+
+            var serverPermit = new ServerPermitHttpResponse(
+                CanAcceptNewWork: serverPermitOpen,
+                PersistenceConfigured: runtime is not null,
+                GateState: runtime?.GateState ?? (runtimeService is null ? "PersistenceNotConfigured" : "Unavailable"),
+                GateReason: runtime?.GateReason ?? procGate.CommunicationGateReason,
+                IsStartupReconciled: procGate.IsStartupReconciled,
+                IsCommunicationHealthy: procGate.IsCommunicationHealthy,
+                RequiresOperatorConfirmation: requiresConfirmation,
+                HasUnknownOperation: hasUnknownOp,
+                AuthorityEpoch: runtime?.AuthorityEpoch ?? 0,
+                RuntimeVersion: runtime?.Version,
+                ActiveOperationId: runtime?.ActiveOperationId?.ToString("D"),
+                CanSubmitConfirmation: canSubmitConfirmation,
+                PendingConfirmationOperations: pendingOpDtos,
+                LatestConfirmation: latestConfirmDto);
+
+            var hostCanExecute = dualStreamConnected && hostSession.CanExecuteNewScan;
+            var blockingReasonDtos = (hostSession.BlockingReasons ?? [])
+                .Select(r => new HostBlockingReasonHttpDto(
+                    HostStatusCodeFormatter.ToWireCode(r.Code),
+                    r.Summary,
+                    r.NextStep))
+                .ToArray();
+
+            var deviceHostReadiness = new DeviceHostReadinessHttpResponse(
+                DeviceHostId: hostSession.DeviceHostId,
+                HostSessionId: hostSession.HostSessionId,
+                HostGeneration: hostSession.HostGeneration,
+                ConnectionSessionId: hostSession.ConnectionSessionId,
+                ConnectionGeneration: hostSession.ConnectionGeneration,
+                AccessGeneration: hostSession.AccessGeneration,
+                ControlStreamConnected: hostSession.ControlStreamConnected,
+                SpectrumStreamConnected: hostSession.SpectrumStreamConnected,
+                ControlConnectionId: hostSession.ControlConnectionId,
+                SpectrumConnectionId: hostSession.SpectrumConnectionId,
+                InstrumentLinkState: HostStatusCodeFormatter.ToWireCode(hostSession.InstrumentLinkState),
+                InstrumentState: hostSession.InstrumentState,
+                InstrumentErrorCode: hostSession.InstrumentErrorCode,
+                HardwareIdentity: hostSession.HardwareIdentity,
+                CanExecuteNewScan: hostCanExecute,
+                PendingSpoolChunks: hostSession.PendingSpoolChunks,
+                ActiveOperationId: hostSession.ActiveOperationId,
+                BlockingReasons: blockingReasonDtos);
+
+            var canAccept = serverPermit.CanAcceptNewWork && deviceHostReadiness.CanExecuteNewScan;
 
             return Results.Ok(new SystemStatusHttpResponse(
                 InstrumentId: targetInstrumentId,
                 CanAcceptNewWork: canAccept,
-                ProcessGate: procGate,
-                DeviceHostSession: hostSession,
-                InstrumentRuntime: runtime));
+                ServerPermit: serverPermit,
+                DeviceHostReadiness: deviceHostReadiness));
         });
 
         api.MapPost("/system/confirm-recovery", async (
@@ -336,9 +428,67 @@ public static class AcquisitionEndpoints
     internal sealed record SystemStatusHttpResponse(
         string InstrumentId,
         bool CanAcceptNewWork,
-        RuntimeGateSnapshot ProcessGate,
-        DeviceHostSessionSnapshot DeviceHostSession,
-        InstrumentRuntimeSnapshot? InstrumentRuntime);
+        ServerPermitHttpResponse ServerPermit,
+        DeviceHostReadinessHttpResponse DeviceHostReadiness);
+
+    internal sealed record ServerPermitHttpResponse(
+        bool CanAcceptNewWork,
+        bool PersistenceConfigured,
+        string GateState,
+        string? GateReason,
+        bool IsStartupReconciled,
+        bool IsCommunicationHealthy,
+        bool RequiresOperatorConfirmation,
+        bool HasUnknownOperation,
+        long AuthorityEpoch,
+        long? RuntimeVersion,
+        string? ActiveOperationId,
+        bool CanSubmitConfirmation,
+        IReadOnlyList<PendingConfirmationOperationHttpDto> PendingConfirmationOperations,
+        LatestConfirmationHttpDto? LatestConfirmation);
+
+    internal sealed record PendingConfirmationOperationHttpDto(
+        Guid OperationId,
+        Guid DeviceCommandId,
+        string ActionType,
+        long AuthorityEpoch,
+        long HostGeneration,
+        long ConnectionGeneration,
+        string State,
+        string? StatusDetail,
+        DateTimeOffset UpdatedAtUtc);
+
+    internal sealed record LatestConfirmationHttpDto(
+        Guid ConfirmationId,
+        string OperatorName,
+        string Reason,
+        long ResultingRuntimeVersion,
+        DateTimeOffset ConfirmedAtUtc);
+
+    internal sealed record DeviceHostReadinessHttpResponse(
+        string? DeviceHostId,
+        string? HostSessionId,
+        long HostGeneration,
+        string? ConnectionSessionId,
+        long ConnectionGeneration,
+        long AccessGeneration,
+        bool ControlStreamConnected,
+        bool SpectrumStreamConnected,
+        string? ControlConnectionId,
+        string? SpectrumConnectionId,
+        string InstrumentLinkState,
+        string InstrumentState,
+        uint? InstrumentErrorCode,
+        DeviceHardwareIdentity? HardwareIdentity,
+        bool CanExecuteNewScan,
+        uint PendingSpoolChunks,
+        string? ActiveOperationId,
+        IReadOnlyList<HostBlockingReasonHttpDto> BlockingReasons);
+
+    internal sealed record HostBlockingReasonHttpDto(
+        string Code,
+        string Summary,
+        string NextStep);
 
     internal sealed record ArtifactInfoHttpResponse(
         Guid ArtifactId,

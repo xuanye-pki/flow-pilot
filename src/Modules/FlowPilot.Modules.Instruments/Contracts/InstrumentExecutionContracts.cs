@@ -142,6 +142,15 @@ public sealed record TechnicalConfirmationResult(
     InstrumentRuntimeSnapshot? Runtime,
     string? DiagnosticMessage = null);
 
+public sealed record TechnicalConfirmationSummary(
+    Guid ConfirmationId,
+    string InstrumentId,
+    string OperatorName,
+    string Reason,
+    long ExpectedRuntimeVersion,
+    long ResultingRuntimeVersion,
+    DateTimeOffset ConfirmedAtUtc);
+
 public interface IInstrumentRuntimeService
 {
     Task<InstrumentRuntimeSnapshot> EnsureDefaultInstrumentSeededAsync(
@@ -154,6 +163,14 @@ public interface IInstrumentRuntimeService
 
     Task<InstrumentOperationRecord?> GetOperationAsync(
         Guid operationId,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<InstrumentOperationRecord>> GetPendingConfirmationOperationsAsync(
+        string instrumentId,
+        CancellationToken cancellationToken = default);
+
+    Task<TechnicalConfirmationSummary?> GetLatestConfirmationAsync(
+        string instrumentId,
         CancellationToken cancellationToken = default);
 
     Task<InstrumentRuntimeSnapshot> UpdateGateStateAsync(

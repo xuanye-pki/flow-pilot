@@ -69,6 +69,52 @@ enum InstrumentStateCode {
   INSTRUMENT_STATE_CODE_DISCONNECTED = 5;
 }
 
+enum InstrumentLinkState {
+  INSTRUMENT_LINK_STATE_UNSPECIFIED = 0;
+  INSTRUMENT_LINK_STATE_CONNECTED = 1;
+  INSTRUMENT_LINK_STATE_RECONNECTING_FAST = 2;
+  INSTRUMENT_LINK_STATE_OFFLINE_RETRYING = 3;
+  INSTRUMENT_LINK_STATE_POLLING_TIMEOUT_HOLD = 4;
+  INSTRUMENT_LINK_STATE_HARDWARE_IDENTITY_MISMATCH = 5;
+}
+
+enum HostBlockingReasonCode {
+  HOST_BLOCKING_REASON_CODE_UNSPECIFIED = 0;
+  HOST_BLOCKING_REASON_CODE_INSTRUMENT_RECONNECTING = 1;
+  HOST_BLOCKING_REASON_CODE_INSTRUMENT_OFFLINE = 2;
+  HOST_BLOCKING_REASON_CODE_INSTRUMENT_POLLING_TIMEOUT_HOLD = 3;
+  HOST_BLOCKING_REASON_CODE_INSTRUMENT_NOT_IDLE = 4;
+  HOST_BLOCKING_REASON_CODE_HARDWARE_IDENTITY_MISMATCH = 5;
+  HOST_BLOCKING_REASON_CODE_ACTIVE_OPERATION_IN_PROGRESS = 6;
+  HOST_BLOCKING_REASON_CODE_PENDING_SPOOL_BACKLOG = 7;
+  HOST_BLOCKING_REASON_CODE_UNCONFIRMED_UNKNOWN_OPERATION = 8;
+  HOST_BLOCKING_REASON_CODE_RECOVERY_CONFIRMATION_REQUIRED = 9;
+  HOST_BLOCKING_REASON_CODE_INSUFFICIENT_STORAGE_SPACE = 10;
+  HOST_BLOCKING_REASON_CODE_CONFIRMATION_SYNC_PENDING = 11;
+  HOST_BLOCKING_REASON_CODE_SHUTTING_DOWN = 12;
+}
+
+message HostBlockingReason {
+  HostBlockingReasonCode code = 1;
+  string summary = 2;
+  string next_step = 3;
+}
+
+message HostStatusSnapshot {
+  string host_session_id = 1;
+  int64 host_generation = 2;
+  string connection_session_id = 3;
+  int64 connection_generation = 4;
+  HardwareIdentityInfo hardware_identity = 5;
+  InstrumentLinkState instrument_link_state = 6;
+  InstrumentStateCode instrument_state = 7;
+  optional uint32 instrument_error_code = 8;
+  bool can_execute_new_scan = 9;
+  repeated HostBlockingReason blocking_reasons = 10;
+  uint32 pending_spool_chunks = 11;
+  optional string active_operation_id = 12;
+}
+
 // ============================================================================
 // Control Stream Messages
 // ============================================================================
@@ -118,6 +164,7 @@ message ControlHello {
   bool has_unreconciled_state = 9;
   repeated string pending_operation_ids = 10;
   bool instrument_connected = 11;
+  HostStatusSnapshot status_snapshot = 12;
 }
 
 message ControlWelcome {
@@ -216,6 +263,7 @@ message SessionStateReport {
   optional string active_operation_id = 9;
   bool can_accept_new_ordinary_work = 10;
   uint32 pending_spool_chunks = 11;
+  HostStatusSnapshot status_snapshot = 13;
 }
 
 message HostEventNotice {
@@ -223,6 +271,7 @@ message HostEventNotice {
   optional string operation_id = 2;
   uint32 observed_points = 3;
   optional string detail = 4;
+  HostStatusSnapshot status_snapshot = 5;
 }
 
 message GateUpdateNotice {

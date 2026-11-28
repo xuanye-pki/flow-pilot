@@ -246,6 +246,44 @@ internal sealed class RuntimeGateDeviceHostObserver(
         _ = HandleReconnectedAsync(hasUnreconciledState);
     }
 
+    public void OnHostStatusChanged(DeviceHostSessionSnapshot snapshot)
+    {
+        _ = PublishHostStatusChangedAsync(snapshot);
+    }
+
+    private async Task PublishHostStatusChangedAsync(DeviceHostSessionSnapshot snapshot)
+    {
+        var publisher = serviceProvider.GetService<IAcquisitionEventPublisher>();
+        if (publisher is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var gateStateName = HostStatusCodeFormatter.ToWireCode(snapshot.InstrumentLinkState);
+            var runtimeService = serviceProvider.GetService<IInstrumentRuntimeService>();
+            if (runtimeService is not null)
+            {
+                var runtime = await runtimeService.GetRuntimeAsync(defaultInstrumentId).ConfigureAwait(false);
+                if (runtime is not null)
+                {
+                    gateStateName = runtime.GateState;
+                }
+            }
+
+            var reason = snapshot.BlockingReasons is { Count: > 0 }
+                ? snapshot.BlockingReasons[0].Summary
+                : snapshot.LastGateReason;
+
+            await publisher.PublishSystemStatusChangedAsync(defaultInstrumentId, gateStateName, reason).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Best-effort non-authoritative SignalR broadcast.
+        }
+    }
+
     private async Task HandleReconnectedAsync(bool hasUnreconciledState)
     {
         var runtimeService = serviceProvider.GetService<IInstrumentRuntimeService>();

@@ -642,7 +642,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Assert.NotNull(settled.ArtifactId);
 
         // Verify .sp artifact honestly marks IsPartial=true and has the exact preserved partial point count (never fabricated full spectrum!).
-        var downloadResp = await fx.HttpClient.GetAsync($"/api/acquisitions/{created!.AcquisitionId:D}/artifact");
+        var downloadResp = await fx.HttpClient.GetAsync($"/api/acquisitions/{created!.AcquisitionId:D}/sp");
         Assert.Equal(HttpStatusCode.OK, downloadResp.StatusCode);
         var spBytes = await downloadResp.Content.ReadAsByteArrayAsync();
         var decoded = fx.SpCodec.Decode(spBytes);
