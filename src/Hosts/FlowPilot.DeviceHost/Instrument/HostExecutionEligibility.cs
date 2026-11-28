@@ -117,15 +117,29 @@ public static class HostExecutionEligibility
             });
         }
 
+        var confirmationSyncPendingAdded = false;
         if (inputs.UnconfirmedUnknownOperationIds.Count > 0)
         {
             var ids = string.Join(", ", inputs.UnconfirmedUnknownOperationIds);
-            reasons.Add(new HostBlockingReason
+            if (inputs.ServerGateConfirmed)
             {
-                Code = HostBlockingReasonCode.UnconfirmedUnknownOperation,
-                Summary = $"{inputs.UnconfirmedUnknownOperationIds.Count} unconfirmed Unknown operation(s) require reconciliation and confirmation ({ids}).",
-                NextStep = "Verify physical chamber safety and Spool Durable ACK completion, then submit PreSecurityTechnicalConfirmation.",
-            });
+                reasons.Add(new HostBlockingReason
+                {
+                    Code = HostBlockingReasonCode.ConfirmationSyncPending,
+                    Summary = $"Server confirmed recovery, but DeviceHost still has {inputs.UnconfirmedUnknownOperationIds.Count} local Unknown operation(s) pending confirmation sync ({ids}).",
+                    NextStep = "Keep Server–DeviceHost ControlStream connected to complete confirmation synchronization.",
+                });
+                confirmationSyncPendingAdded = true;
+            }
+            else
+            {
+                reasons.Add(new HostBlockingReason
+                {
+                    Code = HostBlockingReasonCode.UnconfirmedUnknownOperation,
+                    Summary = $"{inputs.UnconfirmedUnknownOperationIds.Count} unconfirmed Unknown operation(s) require reconciliation and confirmation ({ids}).",
+                    NextStep = "Verify physical chamber safety and Spool Durable ACK completion, then submit PreSecurityTechnicalConfirmation.",
+                });
+            }
         }
 
         if (inputs.RequiresRecoveryConfirmation)
@@ -148,7 +162,7 @@ public static class HostExecutionEligibility
             });
         }
 
-        if (!inputs.ServerGateConfirmed && !inputs.RequiresRecoveryConfirmation)
+        if (!inputs.ServerGateConfirmed && !inputs.RequiresRecoveryConfirmation && !confirmationSyncPendingAdded)
         {
             reasons.Add(new HostBlockingReason
             {

@@ -799,7 +799,7 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         Assert.Equal(blocked.Version + 1, reopened.Version);
         Assert.Equal(blocked.AuthorityEpoch + 1, reopened.AuthorityEpoch);
 
-        // 4. Unknown operation MUST NEVER be bypassed by PreSecurityTechnicalConfirmation!
+        // 4. Unknown operation requires active slot release (after .sp settlement) and exact confirmedOperationIds!
         var unknownOpId = Guid.NewGuid();
         var armed = await harness.InstrumentRuntime.TryArmOperationAsync(new ArmOperationRequest(
             unknownOpId,
@@ -822,17 +822,34 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         Assert.True(runtimeWithUnknown!.HasUnknownOperation);
         Assert.False(runtimeWithUnknown.CanAcceptNewWork);
 
-        var bypassUnknownAttempt = await harness.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
+        // Before active slot is released (simulating pre-.sp settlement), confirmation MUST be rejected.
+        var prematureConfirm = await harness.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
         {
             operatorName = "Dr. Bob",
-            reason = "Attempting to bypass Unknown",
+            reason = "Premature confirm before slot release",
             expectedRuntimeVersion = runtimeWithUnknown.Version,
+            confirmedOperationIds = new[] { unknownOpId },
         });
-        Assert.Equal(HttpStatusCode.Conflict, bypassUnknownAttempt.StatusCode);
-        var unknownBody = await bypassUnknownAttempt.Content.ReadAsStringAsync();
-        Assert.Contains("BlockedByUnknownOperation", unknownBody);
+        Assert.Equal(HttpStatusCode.Conflict, prematureConfirm.StatusCode);
 
-        // New scan MUST still be blocked!
+        // Release active slot (as MeasurementAcquisitionService does once .sp / terminal Unknown settles).
+        Assert.True(await harness.InstrumentRuntime.ReleaseActiveOperationSlotAsync("inst-phoenix-1", unknownOpId));
+        var runtimeSlotReleased = await harness.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
+        Assert.Null(runtimeSlotReleased!.ActiveOperationId);
+
+        // Blind-sign attempt without confirmedOperationIds MUST return 409 Conflict!
+        var blindSignAttempt = await harness.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
+        {
+            operatorName = "Dr. Bob",
+            reason = "Blind sign without op IDs",
+            expectedRuntimeVersion = runtimeSlotReleased.Version,
+            confirmedOperationIds = Array.Empty<Guid>(),
+        });
+        Assert.Equal(HttpStatusCode.Conflict, blindSignAttempt.StatusCode);
+        var blindBody = await blindSignAttempt.Content.ReadAsStringAsync();
+        Assert.Contains("RejectedOperationSetMismatch", blindBody);
+
+        // New scan MUST still be blocked until confirmed!
         var scanWhileUnknown = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
         {
             idempotencyKey = "confirm-while-unknown",
@@ -841,6 +858,24 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
             intervalNm = 1.0,
         });
         Assert.Equal(HttpStatusCode.Conflict, scanWhileUnknown.StatusCode);
+
+        // Exact confirmedOperationIds match succeeds once, reopens acceptance, and preserves Unknown state permanently!
+        var confirmUnknownValid = await harness.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
+        {
+            operatorName = "Dr. Bob",
+            reason = "Verified physical safety and partial spectrum",
+            expectedRuntimeVersion = runtimeSlotReleased.Version,
+            confirmedOperationIds = new[] { unknownOpId },
+        });
+        Assert.Equal(HttpStatusCode.OK, confirmUnknownValid.StatusCode);
+
+        var opAfterConfirm = await harness.InstrumentRuntime.GetOperationAsync(unknownOpId);
+        Assert.NotNull(opAfterConfirm);
+        Assert.Equal(InstrumentOperationState.Unknown, opAfterConfirm!.State);
+
+        var runtimeAfterConfirm = await harness.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
+        Assert.True(runtimeAfterConfirm!.CanAcceptNewWork);
+        Assert.False(runtimeAfterConfirm.HasUnknownOperation);
     }
 
     [Fact]

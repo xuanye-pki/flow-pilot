@@ -164,6 +164,16 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                 updatedSnap = GetSessionSnapshot();
             }
 
+            var instrumentStateStr = updatedSnap?.InstrumentState ?? report.InstrumentState switch
+            {
+                InstrumentStateCode.Idle => "Idle",
+                InstrumentStateCode.Busy => "Busy",
+                InstrumentStateCode.Init => "Init",
+                InstrumentStateCode.Error => "Error",
+                InstrumentStateCode.Disconnected => "Disconnected",
+                _ => "Unknown",
+            };
+
             return new Contracts.DeviceHostLiveSessionState(
                 Reachable: true,
                 InstrumentConnected: report.InstrumentConnected,
@@ -173,7 +183,8 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                     : null,
                 InstrumentLinkState: updatedSnap?.InstrumentLinkState ?? Contracts.InstrumentLinkState.Unspecified,
                 CanExecuteNewScan: updatedSnap?.CanExecuteNewScan ?? false,
-                BlockingReasons: updatedSnap?.BlockingReasons);
+                BlockingReasons: updatedSnap?.BlockingReasons,
+                InstrumentState: instrumentStateStr);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -190,7 +201,13 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         }
     }
 
-    public bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason, long? authorityEpoch = null)
+    public bool ConfirmRecoveryAndReopenAcceptance(
+        string operatorName,
+        string reason,
+        long? authorityEpoch = null,
+        IReadOnlyList<Guid>? confirmedOperationIds = null,
+        Guid? confirmationId = null,
+        DateTimeOffset? confirmedAtUtc = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(operatorName);
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
@@ -221,15 +238,37 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
             controlToNotify = _activeControl;
         }
 
+        var gateUpdate = new GateUpdateNotice
+        {
+            CanAcceptNewOrdinaryWork = true,
+            AuthorityEpoch = epoch,
+            Reason = $"Confirmed by {operatorName}: {reason}",
+        };
+        if (confirmedOperationIds is { Count: > 0 })
+        {
+            foreach (var opId in confirmedOperationIds)
+            {
+                if (opId != Guid.Empty)
+                {
+                    gateUpdate.ConfirmedOperationIds.Add(opId.ToString("D"));
+                }
+            }
+        }
+
+        if (confirmationId.HasValue && confirmationId.Value != Guid.Empty)
+        {
+            gateUpdate.ConfirmationId = confirmationId.Value.ToString("D");
+        }
+
+        if (confirmedAtUtc.HasValue)
+        {
+            gateUpdate.ConfirmedAtUtc = confirmedAtUtc.Value.ToString("O");
+        }
+
         controlToNotify?.TryEnqueueNormal(new ControlServerMessage
         {
             CorrelationId = Guid.NewGuid().ToString("N"),
-            GateUpdate = new GateUpdateNotice
-            {
-                CanAcceptNewOrdinaryWork = true,
-                AuthorityEpoch = epoch,
-                Reason = $"Confirmed by {operatorName}: {reason}",
-            },
+            GateUpdate = gateUpdate,
         });
 
         return true;
@@ -321,9 +360,26 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
             }
         }
 
+        Contracts.ConfirmedOperationsBackfillResult? backfill = null;
         if (dupRejectCode is null)
         {
             currentEpoch = await ReadAuthoritativeEpochAsync(cancellationToken).ConfigureAwait(false);
+            if (_runtimeService is not null)
+            {
+                var candidateIds = hello.LocalUnknownOperationIds
+                    .Concat(hello.PendingOperationIds)
+                    .Select(id => Guid.TryParse(id, out var parsed) ? parsed : Guid.Empty)
+                    .Where(id => id != Guid.Empty)
+                    .Distinct()
+                    .ToArray();
+
+                if (candidateIds.Length > 0)
+                {
+                    backfill = await _runtimeService.GetConfirmedOperationIntersectionAsync(
+                        candidateIds,
+                        cancellationToken).ConfigureAwait(false);
+                }
+            }
         }
 
         lock (_stateLock)
@@ -392,21 +448,40 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
             return;
         }
 
+        var welcome = new ControlWelcome
+        {
+            Accepted = true,
+            RejectCode = RejectCode.Unspecified,
+            BoundDeviceHostId = hello.DeviceHostId,
+            BoundHostSessionId = hello.HostSessionId,
+            BoundAccessGeneration = assignedAccessGen,
+            BoundAccessSessionId = assignedAccessSessionId,
+            AuthorityEpoch = currentEpoch,
+            ServerProtocolVersion = DeviceHostProtocolVersion.Current,
+            CanAcceptNewOrdinaryWork = canAcceptNow,
+        };
+        if (backfill is { ConfirmedOperationIds.Count: > 0 })
+        {
+            foreach (var opId in backfill.ConfirmedOperationIds)
+            {
+                welcome.ConfirmedOperationIds.Add(opId.ToString("D"));
+            }
+
+            if (backfill.LastConfirmationId.HasValue)
+            {
+                welcome.LastConfirmationId = backfill.LastConfirmationId.Value.ToString("D");
+            }
+
+            if (backfill.LastConfirmedAtUtc.HasValue)
+            {
+                welcome.LastConfirmedAtUtc = backfill.LastConfirmedAtUtc.Value.ToString("O");
+            }
+        }
+
         await responseStream.WriteAsync(new ControlServerMessage
         {
             CorrelationId = firstMsg.CorrelationId,
-            Welcome = new ControlWelcome
-            {
-                Accepted = true,
-                RejectCode = RejectCode.Unspecified,
-                BoundDeviceHostId = hello.DeviceHostId,
-                BoundHostSessionId = hello.HostSessionId,
-                BoundAccessGeneration = assignedAccessGen,
-                BoundAccessSessionId = assignedAccessSessionId,
-                AuthorityEpoch = currentEpoch,
-                ServerProtocolVersion = DeviceHostProtocolVersion.Current,
-                CanAcceptNewOrdinaryWork = canAcceptNow,
-            },
+            Welcome = welcome,
         }, cancellationToken).ConfigureAwait(false);
 
         using var streamCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -420,9 +495,9 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                 if (msg.PayloadCase == ControlHostMessage.PayloadOneofCase.EventNotice)
                 {
                     var notice = msg.EventNotice;
-                    var isCliStop = string.Equals(notice.EventType, "LocalCliStopExecuted", StringComparison.Ordinal);
+                    var isRecoveryTriggerEvent = notice.EventType is "LocalCliStopExecuted" or "LocalControlledStop" or "InstrumentDisconnected";
                     var hasSnapshot = notice.StatusSnapshot is not null;
-                    string? cliReason = null;
+                    string? triggerReason = null;
 
                     lock (_stateLock)
                     {
@@ -431,22 +506,39 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                             ApplyHostStatusSnapshotLocked(statusSnap);
                         }
 
-                        if (isCliStop)
+                        if (isRecoveryTriggerEvent)
                         {
-                            cliReason = notice.HasDetail
+                            triggerReason = notice.HasDetail
                                 ? notice.Detail
-                                : "Local CLI stop executed on DeviceHost; operator recovery confirmation required.";
+                                : $"{notice.EventType} reported by DeviceHost; operator recovery confirmation required.";
                             _canAcceptNewOrdinaryWork = false;
                             _requiresOperatorConfirmation = true;
-                            _lastGateReason = cliReason;
+                            _lastGateReason = triggerReason;
                         }
                     }
 
-                    if (isCliStop)
+                    if (isRecoveryTriggerEvent)
                     {
+                        if (notice.HasOperationId &&
+                            Guid.TryParse(notice.OperationId, out var affectedOpId) &&
+                            _runtimeService is not null)
+                        {
+                            try
+                            {
+                                await _runtimeService.MarkOperationRequiresRecoveryConfirmationAsync(
+                                    affectedOpId,
+                                    triggerReason,
+                                    streamCts.Token).ConfigureAwait(false);
+                            }
+                            catch
+                            {
+                                // Best-effort from stream event handler.
+                            }
+                        }
+
                         var revokedEpoch = await RevokePermitInRuntimeAsync(
                             Contracts.InstrumentGateStates.BlockedReconciling,
-                            cliReason!,
+                            triggerReason!,
                             streamCts.Token).ConfigureAwait(false);
 
                         handle.TryEnqueueNormal(new ControlServerMessage
@@ -456,7 +548,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                             {
                                 CanAcceptNewOrdinaryWork = false,
                                 AuthorityEpoch = revokedEpoch,
-                                Reason = cliReason!,
+                                Reason = triggerReason!,
                             },
                         });
 

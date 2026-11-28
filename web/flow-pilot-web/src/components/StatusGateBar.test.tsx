@@ -116,10 +116,82 @@ describe('StatusGateBar', () => {
       operatorName: 'Dr. Lin',
       reason: 'Verified chamber empty and safe',
       expectedRuntimeVersion: 9,
+      confirmedOperationIds: [],
     });
   });
 
-  it('blocks and hides confirmation form when Unknown operation is active', () => {
+  it('opens anti-blind-sign confirmation form for Unknown when serverPermit.canSubmitConfirmation is true and submits confirmedOperationIds', async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn().mockResolvedValue(undefined);
+    const base = makeStatus();
+    const status: SystemStatusResponse = {
+      ...base,
+      canAcceptNewWork: false,
+      serverPermit: {
+        ...base.serverPermit,
+        canAcceptNewWork: false,
+        gateState: 'BlockedUnknownOperation',
+        gateReason: 'Operation outcome unknown after communication drop.',
+        hasUnknownOperation: true,
+        requiresOperatorConfirmation: true,
+        canSubmitConfirmation: true,
+        runtimeVersion: 11,
+        pendingConfirmationOperations: [
+          {
+            operationId: 'op-unk-101',
+            deviceCommandId: 'cmd-unk-101',
+            actionType: 'PassiveScan',
+            authorityEpoch: 4,
+            hostGeneration: 2,
+            connectionGeneration: 3,
+            state: 'Unknown',
+            statusDetail: 'Socket write interrupted during scan',
+            updatedAtUtc: '2026-11-28T03:00:00Z',
+            acquisitionId: 'acq-unk-101',
+            sampleLabel: 'Cabernet-Unknown',
+            coverageState: 'Partial',
+            receivedPointCount: 12,
+            expectedPointCount: 51,
+          },
+        ],
+      },
+    };
+
+    render(
+      <StatusGateBar
+        serverReachable={true}
+        realtimeState="connected"
+        systemStatus={status}
+        confirming={false}
+        confirmError={null}
+        onConfirmRecovery={onConfirm}
+        onManualResync={vi.fn()}
+      />,
+    );
+
+    const form = screen.getByRole('form', { name: /PreSecurityTechnicalConfirmation/i });
+    expect(form).toHaveTextContent('op-unk-101');
+    expect(form).toHaveTextContent('Unknown');
+    expect(form).toHaveTextContent('Partial (12/51 pts)');
+    expect(form).toHaveTextContent('Socket write interrupted during scan');
+    expect(form).toHaveTextContent(/历史 Unknown.*不.*改写|unchanged/i);
+    expect(form).toHaveTextContent(/不.*自动续扫|no auto-resume/i);
+
+    await user.type(screen.getByLabelText(/Operator Name/i), 'Dr. Chen');
+    await user.type(screen.getByLabelText(/Confirmation Reason/i), 'Verified partial .sp and empty cell holder');
+    await user.click(screen.getByRole('button', { name: /Submit Confirmation/i }));
+
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onConfirm).toHaveBeenCalledWith({
+      instrumentId: 'inst-phoenix-1',
+      operatorName: 'Dr. Chen',
+      reason: 'Verified partial .sp and empty cell holder',
+      expectedRuntimeVersion: 11,
+      confirmedOperationIds: ['op-unk-101'],
+    });
+  });
+
+  it('hides confirmation form when serverPermit.canSubmitConfirmation is false even if Unknown operation is present', () => {
     const base = makeStatus();
     const status: SystemStatusResponse = {
       ...base,
@@ -149,7 +221,6 @@ describe('StatusGateBar', () => {
 
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent(/Unknown/i);
-    expect(alert).toHaveTextContent(/cannot be bypassed/i);
     expect(screen.queryByRole('button', { name: /Submit Confirmation/i })).not.toBeInTheDocument();
   });
 

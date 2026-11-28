@@ -546,17 +546,13 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Assert.True(idleObs.Succeeded);
         Assert.Equal(PhoenixSystemState.Idle, idleObs.SystemState);
 
-        // Attempting to reopen gate or apply PreSecurityTechnicalConfirmation MUST be blocked by Unknown!
+        // Attempting to reopen gate via Idle/UpdateGateStateAsync MUST be blocked by Unknown!
         var attemptOpen = await fx.InstrumentRuntime.UpdateGateStateAsync(
             "inst-phoenix-1", InstrumentGateStates.Open, null, requiresOperatorConfirmation: false);
         Assert.Equal(InstrumentGateStates.BlockedUnknownOperation, attemptOpen.GateState);
         Assert.False(attemptOpen.CanAcceptNewWork);
 
-        var attemptConfirm = await fx.InstrumentRuntime.TryApplyTechnicalConfirmationAsync(new TechnicalConfirmationRequest(
-            "inst-phoenix-1", "Operator-FT16", "Instrument looks idle", attemptOpen.Version));
-        Assert.Equal(TechnicalConfirmationStatus.BlockedByUnknownOperation, attemptConfirm.Status);
-
-        // New scan MUST be rejected with 409 Conflict!
+        // New scan MUST be rejected with 409 Conflict before confirmation!
         var newScanResp = await fx.HttpClient.PostAsJsonAsync("/api/acquisitions", new
         {
             idempotencyKey = "ft16-blocked-scan",
@@ -565,6 +561,134 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
             intervalNm = 1.0,
         });
         Assert.Equal(HttpStatusCode.Conflict, newScanResp.StatusCode);
+
+        // Release slot and apply anti-blind-sign confirmation once -> opens new scans while preserving Unknown!
+        Assert.True(await fx.InstrumentRuntime.ReleaseActiveOperationSlotAsync("inst-phoenix-1", unknownOpId));
+        var releasedRt = await fx.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
+        var blindConfirm = await fx.InstrumentRuntime.TryApplyTechnicalConfirmationAsync(new TechnicalConfirmationRequest(
+            "inst-phoenix-1", "Operator-FT16", "Blind sign", releasedRt!.Version, ConfirmedOperationIds: []));
+        Assert.Equal(TechnicalConfirmationStatus.RejectedOperationSetMismatch, blindConfirm.Status);
+
+        var validUnknownConfirm = await fx.InstrumentRuntime.TryApplyTechnicalConfirmationAsync(new TechnicalConfirmationRequest(
+            "inst-phoenix-1", "Operator-FT16", "Verified Idle and reviewed Unknown op", releasedRt.Version, ConfirmedOperationIds: [unknownOpId]));
+        Assert.Equal(TechnicalConfirmationStatus.Confirmed, validUnknownConfirm.Status);
+        Assert.True(validUnknownConfirm.Runtime!.CanAcceptNewWork);
+
+        var preservedOp = await fx.InstrumentRuntime.GetOperationAsync(unknownOpId);
+        Assert.Equal(InstrumentOperationState.Unknown, preservedOp!.State);
+    }
+
+    [Fact]
+    public async Task S1R6_UnknownOperationSettlesPartialSpReleasesSlotConfirmsOnceAndHostRestartDoesNotReblock()
+    {
+        var connStr = GetPostgresConnectionString();
+        if (string.IsNullOrWhiteSpace(connStr)) return;
+
+        var fx = await StartFullStackAsync(connStr, startInProcessDeviceHost: false, enableBackgroundWorker: true);
+        var hostDbPath = Path.Combine(_tempDir, "s1r6-e2e.db");
+        var adminSock = Path.Combine(_tempDir, "s1r6-e2e-admin.sock");
+        var child1 = StartDeviceHostChildProcess(fx.UdsSocketPath, fx.Simulator.Port, hostDbPath, adminSock, fx.LockDir);
+
+        await WaitUntilAsync(async () =>
+        {
+            var rt = await fx.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
+            return rt is { CanAcceptNewWork: true };
+        }, TimeSpan.FromSeconds(15));
+
+        var barrier = fx.Faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
+        var postResp = await fx.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = "s1r6-unknown-e2e-001",
+            startWavelengthNm = 300.0,
+            endWavelengthNm = 320.0,
+            intervalNm = 1.0,
+            scanSpeedCode = 7,
+            sampleLabel = "S1R6-Unknown-E2E",
+        });
+        Assert.Equal(HttpStatusCode.Accepted, postResp.StatusCode);
+        var created = await postResp.Content.ReadFromJsonAsync<AcquisitionRecord>(JsonOptions);
+        var opId = created!.OperationId!.Value;
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await barrier.WaitUntilReachedAsync(cts.Token);
+
+        // Wait until partial points 0..4 are spooled locally on DeviceHost, then inject silent drop on ScanPassiveRead and SIGKILL!
+        await WaitUntilAsync(async () =>
+        {
+            var q = await LocalAdminUdsClient.QueryAsync(adminSock, opId.ToString("D"));
+            return q.Succeeded && q.Operation is { Found: true, ObservedPoints: > 0 };
+        }, TimeSpan.FromSeconds(10));
+
+        fx.Faults.InjectCommandFault(
+            PhoenixCommandIds.ScanPassiveRead,
+            new CommandFaultRule(DropSilently: true, RemainingCount: 1));
+        barrier.Release();
+
+        // Real OS SIGKILL while DeviceHost is inside the ScanPassiveRead window!
+        child1.Kill(entireProcessTree: true);
+        await child1.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Clear fault and restart child2 on the SAME SQLite DB -> reconciles partial spool, seals .sp, settles Unknown, frees slot!
+        fx.Faults.Reset();
+        var child2 = StartDeviceHostChildProcess(fx.UdsSocketPath, fx.Simulator.Port, hostDbPath, adminSock, fx.LockDir);
+
+        AcquisitionRecord? settled = null;
+        await WaitUntilAsync(async () =>
+        {
+            settled = await fx.HttpClient.GetFromJsonAsync<AcquisitionRecord>($"/api/acquisitions/{created.AcquisitionId:D}", JsonOptions);
+            var rt = await fx.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
+            using var statusDoc = JsonDocument.Parse(await fx.HttpClient.GetStringAsync("/api/system/status"));
+            var canConfirm = statusDoc.RootElement.GetProperty("serverPermit").GetProperty("canSubmitConfirmation").GetBoolean();
+            return settled is { State: AcquisitionState.Unknown } && rt is { ActiveOperationId: null } && canConfirm;
+        }, TimeSpan.FromSeconds(20));
+
+        Assert.NotNull(settled);
+        Assert.Equal(AcquisitionState.Unknown, settled!.State);
+        Assert.NotNull(settled.ArtifactId);
+
+        // Blind-sign without confirmedOperationIds MUST return 409 Conflict.
+        var rtBeforeConfirm = await fx.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
+        var blindResp = await fx.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
+        {
+            operatorName = "Dr. E2E",
+            reason = "Blind sign",
+            expectedRuntimeVersion = rtBeforeConfirm!.Version,
+            confirmedOperationIds = Array.Empty<Guid>(),
+        });
+        Assert.Equal(HttpStatusCode.Conflict, blindResp.StatusCode);
+
+        // Submit exact confirmedOperationIds once -> opens Server permit and syncs to child2 SQLite!
+        var confirmResp = await fx.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
+        {
+            operatorName = "Dr. E2E",
+            reason = "Reviewed partial Unknown scan and verified chamber",
+            expectedRuntimeVersion = rtBeforeConfirm.Version,
+            confirmedOperationIds = new[] { opId },
+        });
+        Assert.Equal(HttpStatusCode.OK, confirmResp.StatusCode);
+
+        // Original Acquisition remains Unknown with RecoveryConfirmation metadata populated!
+        var afterConfirmAcq = await fx.HttpClient.GetFromJsonAsync<AcquisitionRecord>($"/api/acquisitions/{created.AcquisitionId:D}", JsonOptions);
+        Assert.Equal(AcquisitionState.Unknown, afterConfirmAcq!.State);
+        Assert.NotNull(afterConfirmAcq.RecoveryConfirmation);
+        Assert.Equal("Dr. E2E", afterConfirmAcq.RecoveryConfirmation!.OperatorName);
+
+        // Kill child2 and restart child3 on the SAME SQLite DB -> confirmed Unknown MUST NOT reblock!
+        child2.Kill(entireProcessTree: true);
+        await child2.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        var child3 = StartDeviceHostChildProcess(fx.UdsSocketPath, fx.Simulator.Port, hostDbPath, adminSock, fx.LockDir);
+        await WaitUntilAsync(async () =>
+        {
+            var (exit, output, _) = await RunDeviceHostCliAsync(["cli", "query", "--socket", adminSock]);
+            if (exit != 0) return false;
+            using var doc = JsonDocument.Parse(output);
+            var codes = doc.RootElement.GetProperty("session").GetProperty("blockingReasons").EnumerateArray()
+                .Select(r => r.GetProperty("code").GetString()).ToArray();
+            return !codes.Contains("UNCONFIRMED_UNKNOWN_OPERATION") && !codes.Contains("RECOVERY_CONFIRMATION_REQUIRED");
+        }, TimeSpan.FromSeconds(15));
+        child3.Kill(entireProcessTree: true);
+        await child3.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
     }
 
     [Fact]

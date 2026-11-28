@@ -188,6 +188,24 @@ public sealed class HostExecutionEligibilityTests : IAsyncDisposable
         Assert.Equal(HostBlockingReasonCode.ConfirmationSyncPending, syncPending.BlockingReasons[0].Code);
         Assert.False(string.IsNullOrWhiteSpace(syncPending.BlockingReasons[0].Summary));
         Assert.False(string.IsNullOrWhiteSpace(syncPending.BlockingReasons[0].NextStep));
+
+        // When Server is already open/confirmed but local Unknowns have not synced yet -> CONFIRMATION_SYNC_PENDING (NOT UNCONFIRMED_UNKNOWN_OPERATION).
+        var serverConfirmedLocalPending = HostExecutionEligibility.Evaluate(new HostEligibilityInputs(
+            ShuttingDown: false,
+            InstrumentConnected: true,
+            LinkState: InstrumentLinkState.Connected,
+            InstrumentState: PhoenixSystemState.Idle,
+            ActiveOperationId: null,
+            PendingSpoolChunks: 0,
+            HasBlockingSpoolBacklog: false,
+            UnconfirmedUnknownOperationIds: ["op-unk-sync"],
+            RequiresRecoveryConfirmation: false,
+            ServerGateConfirmed: true,
+            StorageCapacity: null));
+        Assert.False(serverConfirmedLocalPending.CanExecuteNewScan);
+        Assert.Single(serverConfirmedLocalPending.BlockingReasons);
+        Assert.Equal(HostBlockingReasonCode.ConfirmationSyncPending, serverConfirmedLocalPending.BlockingReasons[0].Code);
+        Assert.DoesNotContain(serverConfirmedLocalPending.BlockingReasons, r => r.Code == HostBlockingReasonCode.UnconfirmedUnknownOperation);
     }
 
     [Fact]
@@ -336,6 +354,80 @@ public sealed class HostExecutionEligibilityTests : IAsyncDisposable
             Assert.Contains("INSTRUMENT_POLLING_TIMEOUT_HOLD", codes);
             Assert.Contains("UNCONFIRMED_UNKNOWN_OPERATION", codes);
         }
+    }
+
+    [Fact]
+    public async Task RestartedPhoenixSessionAllowsNewIndependentScanAfterConfirmedHistoricalUnknown()
+    {
+        var sim = StartSimulator(out var faults);
+        var dbPath = Path.Combine(_tempDir, "restart-confirmed-unknown.db");
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 300, 310, 1, (uint)PhoenixScanSpeed.Speed480);
+
+        using (var lock1 = AcquireLock(dbPath))
+        await using (var session1 = await PhoenixResidentSession.StartStrictAsync(
+            lock1, dbPath, new PhoenixConnectionOptions
+            {
+                Host = "127.0.0.1",
+                Port = sim.Port,
+                CommandTimeout = TimeSpan.FromMilliseconds(300),
+                StopTimeout = TimeSpan.FromSeconds(3),
+                PollInterval = TimeSpan.FromMilliseconds(15),
+            }))
+        {
+            var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 2);
+            var scan1 = await session1.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+                "op-hist-unk", "cmd-hist-unk", "PassiveScan", "v1", digest,
+                session1.Journal.HostGeneration, 300, 310, 1, PhoenixScanSpeed.Speed480));
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await barrier.WaitUntilReachedAsync(cts.Token);
+
+            faults.InjectCommandFault(PhoenixCommandIds.ScanPassiveRead, new CommandFaultRule(DropSilently: true, RemainingCount: 1));
+            barrier.Release();
+            await scan1.CompletionTask!;
+
+            var batch = await session1.Spool.FetchSpoolChunksAsync("op-hist-unk", "primary", 0, 64, 1024 * 1024);
+            if (batch.Chunks.Count > 0)
+            {
+                await session1.Spool.AckSpoolRangeAsync("op-hist-unk", "primary", 0, batch.Chunks[^1].ChunkIndex);
+            }
+
+            await session1.ApplyServerGateUpdateAsync(
+                allowed: true,
+                reason: "Confirmed historical Unknown",
+                confirmedOperationIds: ["op-hist-unk"],
+                confirmationId: "conf-restart-1",
+                confirmedAtUtc: DateTimeOffset.UtcNow);
+        }
+
+        faults.Reset();
+        using var lock2 = AcquireLock(dbPath);
+        await using var session2 = await PhoenixResidentSession.StartStrictAsync(
+            lock2, dbPath, new PhoenixConnectionOptions
+            {
+                Host = "127.0.0.1",
+                Port = sim.Port,
+                CommandTimeout = TimeSpan.FromSeconds(5),
+                PollInterval = TimeSpan.FromMilliseconds(15),
+            });
+
+        Assert.Empty(session2.Journal.RecoveredUnknownOperationIds);
+        Assert.False(session2.Journal.HasUnreconciledState);
+        Assert.True(session2.CanAcceptNewOrdinaryWork);
+
+        var elig2 = await session2.EvaluateExecutionEligibilityAsync();
+        Assert.True(elig2.CanExecuteNewScan);
+        Assert.Empty(elig2.BlockingReasons);
+
+        var opHist = await session2.Journal.GetOperationAsync("op-hist-unk");
+        Assert.Equal(JournalExecutionState.Unknown, opHist!.State);
+
+        var scan2 = await session2.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-new-indep", "cmd-new-indep", "PassiveScan", "v1", digest,
+            session2.Journal.HostGeneration, 300, 310, 1, PhoenixScanSpeed.Speed480));
+        Assert.Equal(PreInvokeJournalOutcome.Journaled, scan2.JournalOutcome);
+        await scan2.CompletionTask!;
+        var op2 = await session2.Journal.GetOperationAsync("op-new-indep");
+        Assert.Equal(JournalExecutionState.Completed, op2!.State);
     }
 
     private sealed class StubSpaceMonitor(Func<long> getFreeBytes) : ILocalStorageSpaceMonitor

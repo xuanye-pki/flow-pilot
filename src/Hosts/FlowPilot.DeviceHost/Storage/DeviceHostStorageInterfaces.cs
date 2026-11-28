@@ -11,6 +11,11 @@ public sealed record LocalCliInterventionRecord(
     string MachineName,
     DateTimeOffset RecordedUtc);
 
+public sealed record ConfirmedRecoveryOperationRecord(
+    string OperationId,
+    string ConfirmationId,
+    DateTimeOffset ConfirmedUtc);
+
 /// <summary>
 /// Seam B contract for DeviceHost pre-invoke Command Journal persistence and recovery metadata.
 /// Production uses <see cref="DeviceHostStore"/> directly (or wrapped in <see cref="NoOpCommandJournalDecorator"/>);
@@ -80,6 +85,15 @@ public interface ICommandJournal
         CancellationToken cancellationToken = default);
 
     Task ClearRecoveryConfirmationAsync(
+        CancellationToken cancellationToken = default);
+
+    Task RecordConfirmedRecoveryOperationsAsync(
+        IReadOnlyList<string> operationIds,
+        string confirmationId,
+        DateTimeOffset confirmedUtc,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<ConfirmedRecoveryOperationRecord>> GetConfirmedRecoveryOperationsAsync(
         CancellationToken cancellationToken = default);
 
     Task<int> PurgeSettledHistoryAsync(
@@ -202,6 +216,17 @@ public sealed class NoOpCommandJournalDecorator(ICommandJournal inner) : IComman
 
     public Task ClearRecoveryConfirmationAsync(CancellationToken cancellationToken = default)
         => _inner.ClearRecoveryConfirmationAsync(cancellationToken);
+
+    public Task RecordConfirmedRecoveryOperationsAsync(
+        IReadOnlyList<string> operationIds,
+        string confirmationId,
+        DateTimeOffset confirmedUtc,
+        CancellationToken cancellationToken = default)
+        => _inner.RecordConfirmedRecoveryOperationsAsync(operationIds, confirmationId, confirmedUtc, cancellationToken);
+
+    public Task<IReadOnlyList<ConfirmedRecoveryOperationRecord>> GetConfirmedRecoveryOperationsAsync(
+        CancellationToken cancellationToken = default)
+        => _inner.GetConfirmedRecoveryOperationsAsync(cancellationToken);
 
     public Task<int> PurgeSettledHistoryAsync(DateTimeOffset olderThanUtc, CancellationToken cancellationToken = default)
         => _inner.PurgeSettledHistoryAsync(olderThanUtc, cancellationToken);

@@ -310,6 +310,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         foreach (var opId in _session.Store.RecoveredUnknownOperationIds)
         {
             hello.PendingOperationIds.Add(opId);
+            hello.LocalUnknownOperationIds.Add(opId);
         }
 
         await _controlCall.RequestStream.WriteAsync(new ControlHostMessage
@@ -340,6 +341,22 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         BoundAccessGeneration = welcomeMsg.Welcome.BoundAccessGeneration;
         BoundAccessSessionId = welcomeMsg.Welcome.BoundAccessSessionId;
         BoundAuthorityEpoch = welcomeMsg.Welcome.AuthorityEpoch;
+
+        var backfilled = false;
+        if (welcomeMsg.Welcome.ConfirmedOperationIds.Count > 0)
+        {
+            DateTimeOffset? welcomeConfirmedAt = welcomeMsg.Welcome.HasLastConfirmedAtUtc &&
+                DateTimeOffset.TryParse(welcomeMsg.Welcome.LastConfirmedAtUtc, out var parsedWelcomeTs)
+                ? parsedWelcomeTs
+                : null;
+            await _session.ApplyServerConfirmationBackfillAsync(
+                welcomeMsg.Welcome.ConfirmedOperationIds,
+                welcomeMsg.Welcome.HasLastConfirmationId ? welcomeMsg.Welcome.LastConfirmationId : null,
+                welcomeConfirmedAt,
+                cancellationToken).ConfigureAwait(false);
+            backfilled = true;
+        }
+
         _controlUrgentOutbound = Channel.CreateBounded<ControlHostMessage>(new BoundedChannelOptions(64)
         {
             FullMode = BoundedChannelFullMode.Wait,
@@ -364,6 +381,10 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
 
         // 2. Establish RawSpectrumStream on its own COMPLETELY INDEPENDENT handler + channel.
         var spectrumResult = await ConnectRawSpectrumStreamInternalAsync(cancellationToken).ConfigureAwait(false);
+        if (backfilled)
+        {
+            RequestStatusSnapshotPush();
+        }
         return new DualStreamConnectResult(
             ControlAccepted: true,
             ControlRejectCode: RejectCode.Unspecified,
@@ -582,9 +603,16 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
 
                     case ControlServerMessage.PayloadOneofCase.GateUpdate:
                         BoundAuthorityEpoch = msg.GateUpdate.AuthorityEpoch;
+                        DateTimeOffset? gateConfirmedAt = msg.GateUpdate.HasConfirmedAtUtc &&
+                            DateTimeOffset.TryParse(msg.GateUpdate.ConfirmedAtUtc, out var parsedGateTs)
+                            ? parsedGateTs
+                            : null;
                         await _session.ApplyServerGateUpdateAsync(
                             msg.GateUpdate.CanAcceptNewOrdinaryWork,
                             msg.GateUpdate.HasReason ? msg.GateUpdate.Reason : null,
+                            msg.GateUpdate.ConfirmedOperationIds,
+                            msg.GateUpdate.HasConfirmationId ? msg.GateUpdate.ConfirmationId : null,
+                            gateConfirmedAt,
                             ct).ConfigureAwait(false);
                         break;
 
@@ -624,7 +652,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
 
     private void OnSessionHostEventEmitted(string eventType, string operationId, uint observedPoints, string? detail)
     {
-        if (!string.Equals(eventType, "LocalCliStopExecuted", StringComparison.Ordinal))
+        if (eventType is not ("LocalCliStopExecuted" or "LocalControlledStop" or "InstrumentDisconnected"))
         {
             return;
         }

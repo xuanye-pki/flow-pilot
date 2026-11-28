@@ -74,7 +74,8 @@ public sealed record InstrumentOperationRecord(
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset UpdatedAtUtc,
     string? ConnectionSessionId = null,
-    string? AccessSessionId = null);
+    string? AccessSessionId = null,
+    bool RequiresRecoveryConfirmation = false);
 
 public enum ArmOperationStatus
 {
@@ -117,7 +118,8 @@ public sealed record AdvanceOperationStateRequest(
     long ExpectedAuthorityEpoch,
     long? HostGeneration = null,
     long? ConnectionGeneration = null,
-    string? StatusDetail = null);
+    string? StatusDetail = null,
+    bool RequiresRecoveryConfirmation = false);
 
 public sealed record AdvanceOperationStateResult(
     AdvanceOperationStatus Status,
@@ -132,19 +134,28 @@ public enum TechnicalConfirmationStatus
     BlockedByCommunicationDown = 3,
     BlockedByReconciling = 4,
     NotFound = 5,
+    RejectedOperationSetMismatch = 6,
 }
 
 public sealed record TechnicalConfirmationRequest(
     string InstrumentId,
     string OperatorName,
     string Reason,
-    long ExpectedRuntimeVersion);
+    long ExpectedRuntimeVersion,
+    IReadOnlyList<Guid>? ConfirmedOperationIds = null);
 
 public sealed record TechnicalConfirmationResult(
     TechnicalConfirmationStatus Status,
     Guid? ConfirmationId,
     InstrumentRuntimeSnapshot? Runtime,
-    string? DiagnosticMessage = null);
+    string? DiagnosticMessage = null,
+    IReadOnlyList<Guid>? ConfirmedOperationIds = null,
+    DateTimeOffset? ConfirmedAtUtc = null);
+
+public sealed record ConfirmedOperationsBackfillResult(
+    IReadOnlyList<Guid> ConfirmedOperationIds,
+    Guid? LastConfirmationId = null,
+    DateTimeOffset? LastConfirmedAtUtc = null);
 
 public sealed record TechnicalConfirmationSummary(
     Guid ConfirmationId,
@@ -207,5 +218,23 @@ public interface IInstrumentRuntimeService
 
     Task<TechnicalConfirmationResult> TryApplyTechnicalConfirmationAsync(
         TechnicalConfirmationRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> ReleaseActiveOperationSlotAsync(
+        string instrumentId,
+        Guid operationId,
+        CancellationToken cancellationToken = default);
+
+    Task MarkOperationRequiresRecoveryConfirmationAsync(
+        Guid operationId,
+        string? detail = null,
+        CancellationToken cancellationToken = default);
+
+    Task<ConfirmedOperationsBackfillResult> GetConfirmedOperationIntersectionAsync(
+        IReadOnlyList<Guid> operationIds,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyDictionary<Guid, TechnicalConfirmationSummary>> GetConfirmationsByOperationIdsAsync(
+        IReadOnlyList<Guid> operationIds,
         CancellationToken cancellationToken = default);
 }

@@ -222,20 +222,29 @@ public static class AcquisitionEndpoints
             var requiresConfirmation = (runtime?.RequiresOperatorConfirmation ?? false) || procGate.RequiresOperatorConfirmation;
             var hasUnknownOp = runtime?.HasUnknownOperation ?? false;
             var dualStreamConnected = hostSession.ControlStreamConnected && hostSession.SpectrumStreamConnected;
+            var hostConnectedAndIdle =
+                hostSession.InstrumentLinkState == InstrumentLinkState.Connected &&
+                string.Equals(hostSession.InstrumentState, "Idle", StringComparison.OrdinalIgnoreCase);
+            var needsConfirmation = runtime is not null &&
+                (!string.Equals(runtime.GateState, InstrumentGateStates.Open, StringComparison.Ordinal) ||
+                 requiresConfirmation ||
+                 hasUnknownOp);
             var canSubmitConfirmation =
                 runtime is not null &&
                 dualStreamConnected &&
+                hostConnectedAndIdle &&
                 !hostSession.RequiresReconciliation &&
                 hostSession.PendingSpoolChunks == 0 &&
                 string.IsNullOrWhiteSpace(hostSession.ActiveOperationId) &&
-                !hasUnknownOp &&
-                !string.Equals(runtime.GateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal) &&
                 !string.Equals(runtime.GateState, InstrumentGateStates.BlockedCommunication, StringComparison.Ordinal) &&
                 !string.Equals(runtime.GateState, InstrumentGateStates.BlockedReconciling, StringComparison.Ordinal) &&
                 runtime.ActiveOperationId is null &&
+                needsConfirmation &&
                 (requiresConfirmation ||
+                 hasUnknownOp ||
                  hostSession.RequiresOperatorConfirmation ||
-                 string.Equals(runtime.GateState, InstrumentGateStates.BlockedOperatorConfirmation, StringComparison.Ordinal));
+                 string.Equals(runtime.GateState, InstrumentGateStates.BlockedOperatorConfirmation, StringComparison.Ordinal) ||
+                 string.Equals(runtime.GateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal));
 
             var latestConfirmDto = latestConfirm is not null
                 ? new LatestConfirmationHttpDto(
@@ -246,17 +255,35 @@ public static class AcquisitionEndpoints
                     latestConfirm.ConfirmedAtUtc)
                 : null;
 
+            IReadOnlyDictionary<Guid, AcquisitionRecord> acqsByOpId = new Dictionary<Guid, AcquisitionRecord>();
+            var acqService = sp.GetService<IMeasurementAcquisitionService>();
+            if (acqService is not null && pendingOps.Count > 0)
+            {
+                acqsByOpId = await acqService.GetAcquisitionsByOperationIdsAsync(
+                    pendingOps.Select(op => op.OperationId).ToArray(),
+                    ct).ConfigureAwait(false);
+            }
+
             var pendingOpDtos = pendingOps
-                .Select(op => new PendingConfirmationOperationHttpDto(
-                    op.OperationId,
-                    op.DeviceCommandId,
-                    op.ActionType,
-                    op.AuthorityEpoch,
-                    op.HostGeneration,
-                    op.ConnectionGeneration,
-                    op.State.ToString(),
-                    op.StatusDetail,
-                    op.UpdatedAtUtc))
+                .Select(op =>
+                {
+                    acqsByOpId.TryGetValue(op.OperationId, out var acq);
+                    return new PendingConfirmationOperationHttpDto(
+                        op.OperationId,
+                        op.DeviceCommandId,
+                        op.ActionType,
+                        op.AuthorityEpoch,
+                        op.HostGeneration,
+                        op.ConnectionGeneration,
+                        op.State.ToString(),
+                        op.StatusDetail,
+                        op.UpdatedAtUtc,
+                        acq?.AcquisitionId,
+                        acq?.SampleLabel,
+                        acq?.CoverageState.ToString(),
+                        acq?.ReceivedPointCount,
+                        acq?.ExpectedPointCount);
+                })
                 .ToArray();
 
             var serverPermit = new ServerPermitHttpResponse(
@@ -330,6 +357,13 @@ public static class AcquisitionEndpoints
                     "OperatorName, Reason, and ExpectedRuntimeVersion (>= 1) are required."));
             }
 
+            if (body.ConfirmedOperationIds is { Count: > 0 } && body.ConfirmedOperationIds.Any(id => id == Guid.Empty))
+            {
+                return Results.BadRequest(new ApiErrorResponse(
+                    "InvalidConfirmation",
+                    "ConfirmedOperationIds must not contain empty GUIDs."));
+            }
+
             var runtimeService = sp.GetService<IInstrumentRuntimeService>();
             var options = sp.GetService<InstrumentsPersistenceOptions>();
             if (runtimeService is null)
@@ -367,6 +401,14 @@ public static class AcquisitionEndpoints
                     $"DeviceHost still has {liveHostState.PendingSpoolChunks} un-ACKed spool chunk(s) or an active operation pending reconciliation."));
             }
 
+            if (liveHostState.InstrumentLinkState != InstrumentLinkState.Connected ||
+                !string.Equals(liveHostState.InstrumentState, "Idle", StringComparison.OrdinalIgnoreCase))
+            {
+                return Results.Conflict(new ApiErrorResponse(
+                    "InstrumentNotConnectedOrIdle",
+                    $"PreSecurityTechnicalConfirmation requires InstrumentLinkState=CONNECTED and InstrumentState=Idle (actual: {HostStatusCodeFormatter.ToWireCode(liveHostState.InstrumentLinkState)} / {liveHostState.InstrumentState})."));
+            }
+
             var targetInstrumentId = string.IsNullOrWhiteSpace(body.InstrumentId)
                 ? options?.DefaultInstrumentId ?? "inst-phoenix-1"
                 : body.InstrumentId.Trim();
@@ -376,7 +418,8 @@ public static class AcquisitionEndpoints
                     targetInstrumentId,
                     body.OperatorName.Trim(),
                     body.Reason.Trim(),
-                    body.ExpectedRuntimeVersion),
+                    body.ExpectedRuntimeVersion,
+                    body.ConfirmedOperationIds ?? []),
                 ct).ConfigureAwait(false);
 
             if (result.Status != TechnicalConfirmationStatus.Confirmed)
@@ -390,7 +433,10 @@ public static class AcquisitionEndpoints
             deviceHostGateway.ConfirmRecoveryAndReopenAcceptance(
                 body.OperatorName.Trim(),
                 body.Reason.Trim(),
-                result.Runtime?.AuthorityEpoch);
+                result.Runtime?.AuthorityEpoch,
+                result.ConfirmedOperationIds,
+                result.ConfirmationId,
+                result.ConfirmedAtUtc);
 
             var publisher = sp.GetService<IAcquisitionEventPublisher>();
             if (publisher is not null && result.Runtime is not null)
@@ -407,6 +453,8 @@ public static class AcquisitionEndpoints
                 confirmationId = result.ConfirmationId,
                 status = result.Status.ToString(),
                 runtime = result.Runtime,
+                confirmedOperationIds = result.ConfirmedOperationIds ?? [],
+                confirmedAtUtc = result.ConfirmedAtUtc,
             });
         });
     }
@@ -426,7 +474,8 @@ public static class AcquisitionEndpoints
         string? InstrumentId,
         string OperatorName,
         string Reason,
-        long ExpectedRuntimeVersion);
+        long ExpectedRuntimeVersion,
+        IReadOnlyList<Guid>? ConfirmedOperationIds = null);
 
     internal sealed record ApiErrorResponse(string Code, string Message);
 
@@ -461,7 +510,12 @@ public static class AcquisitionEndpoints
         long ConnectionGeneration,
         string State,
         string? StatusDetail,
-        DateTimeOffset UpdatedAtUtc);
+        DateTimeOffset UpdatedAtUtc,
+        Guid? AcquisitionId = null,
+        string? SampleLabel = null,
+        string? CoverageState = null,
+        int? ReceivedPointCount = null,
+        int? ExpectedPointCount = null);
 
     internal sealed record LatestConfirmationHttpDto(
         Guid ConfirmationId,

@@ -114,16 +114,10 @@ internal static class InstrumentGatePolicy
 
     public static (TechnicalConfirmationStatus Status, string? DiagnosticMessage) EvaluateTechnicalConfirmation(
         InstrumentRuntimeSnapshot runtime,
-        long expectedRuntimeVersion)
+        long expectedRuntimeVersion,
+        IReadOnlyList<Guid> pendingOperationIds,
+        IReadOnlyList<Guid>? confirmedOperationIds)
     {
-        if (runtime.HasUnknownOperation ||
-            string.Equals(runtime.GateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal))
-        {
-            return (
-                TechnicalConfirmationStatus.BlockedByUnknownOperation,
-                "An unresolved Unknown operation exists; operator confirmation cannot bypass Unknown.");
-        }
-
         if (string.Equals(runtime.GateState, InstrumentGateStates.BlockedCommunication, StringComparison.Ordinal))
         {
             return (
@@ -146,6 +140,26 @@ internal static class InstrumentGatePolicy
             return (
                 TechnicalConfirmationStatus.RejectedStaleVersion,
                 $"Stale runtime version: expected {expectedRuntimeVersion}, actual is {runtime.Version}.");
+        }
+
+        var providedList = confirmedOperationIds ?? [];
+        var providedSet = new HashSet<Guid>();
+        foreach (var id in providedList)
+        {
+            if (id == Guid.Empty || !providedSet.Add(id))
+            {
+                return (
+                    TechnicalConfirmationStatus.RejectedOperationSetMismatch,
+                    "ConfirmedOperationIds contains an empty or duplicate operation ID.");
+            }
+        }
+
+        var expectedSet = pendingOperationIds.ToHashSet();
+        if (!expectedSet.SetEquals(providedSet))
+        {
+            return (
+                TechnicalConfirmationStatus.RejectedOperationSetMismatch,
+                $"ConfirmedOperationIds mismatch: expected [{string.Join(", ", expectedSet.Select(id => id.ToString("D")))}], received [{string.Join(", ", providedSet.Select(id => id.ToString("D")))}].");
         }
 
         return (TechnicalConfirmationStatus.Confirmed, null);

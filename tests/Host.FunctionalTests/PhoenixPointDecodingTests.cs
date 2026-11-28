@@ -113,7 +113,7 @@ public sealed class PhoenixPointDecodingTests
         public Task<DeviceSpoolAckResult> AckSpoolRangeAsync(string operationId, string streamId, uint fromChunkIndex, uint toChunkIndexInclusive, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public void MarkReconciliationRequired(string reason) => throw new NotSupportedException();
         public void MarkReconciliationCompleted() => throw new NotSupportedException();
-        public bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason, long? authorityEpoch = null) => throw new NotSupportedException();
+        public bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason, long? authorityEpoch = null, IReadOnlyList<Guid>? confirmedOperationIds = null, Guid? confirmationId = null, DateTimeOffset? confirmedAtUtc = null) => throw new NotSupportedException();
     }
 
     private sealed class SingleChunkGateway(DeviceSpoolBatchResult initialBatch) : IDeviceHostGateway
@@ -129,7 +129,7 @@ public sealed class PhoenixPointDecodingTests
         public Task<DeviceSpoolAckResult> AckSpoolRangeAsync(string operationId, string streamId, uint fromChunkIndex, uint toChunkIndexInclusive, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public void MarkReconciliationRequired(string reason) => throw new NotSupportedException();
         public void MarkReconciliationCompleted() => throw new NotSupportedException();
-        public bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason, long? authorityEpoch = null) => throw new NotSupportedException();
+        public bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason, long? authorityEpoch = null, IReadOnlyList<Guid>? confirmedOperationIds = null, Guid? confirmationId = null, DateTimeOffset? confirmedAtUtc = null) => throw new NotSupportedException();
     }
 
     private sealed class StubRuntimeService : IInstrumentRuntimeService
@@ -144,6 +144,10 @@ public sealed class PhoenixPointDecodingTests
         public Task<ArmOperationResult> TryArmOperationInTransactionAsync(System.Data.Common.DbConnection connection, System.Data.Common.DbTransaction transaction, ArmOperationRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<AdvanceOperationStateResult> TryAdvanceOperationAsync(AdvanceOperationStateRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<TechnicalConfirmationResult> TryApplyTechnicalConfirmationAsync(TechnicalConfirmationRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<bool> ReleaseActiveOperationSlotAsync(string instrumentId, Guid operationId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task MarkOperationRequiresRecoveryConfirmationAsync(Guid operationId, string? detail = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<ConfirmedOperationsBackfillResult> GetConfirmedOperationIntersectionAsync(IReadOnlyList<Guid> operationIds, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<IReadOnlyDictionary<Guid, TechnicalConfirmationSummary>> GetConfirmationsByOperationIdsAsync(IReadOnlyList<Guid> operationIds, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     [Fact]

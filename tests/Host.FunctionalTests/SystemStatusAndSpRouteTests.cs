@@ -222,11 +222,209 @@ public sealed class SystemStatusAndSpRouteTests : IAsyncLifetime
         Assert.Equal($"/api/acquisitions/{acqId:D}/sp", infoDoc.RootElement.GetProperty("downloadUrl").GetString());
     }
 
+    [Fact]
+    public async Task SystemStatusAllowsConfirmationForUnknownOnlyWhenConnectedIdleAndConfirmRecoveryEnforcesPreGatesAndExactOpSet()
+    {
+        var acqId = Guid.NewGuid();
+        var pendingOpId = Guid.NewGuid();
+        var confirmationId = Guid.NewGuid();
+        var confirmedAt = DateTimeOffset.UtcNow;
+
+        var runtime = new InstrumentRuntimeSnapshot(
+            InstrumentId: "inst-phoenix-1",
+            DeviceHostId: "host-1",
+            AuthorityEpoch: 4,
+            HostGeneration: 2,
+            ConnectionGeneration: 4,
+            ActiveOperationId: null,
+            GateState: InstrumentGateStates.BlockedUnknownOperation,
+            GateReason: "Operation outcome unknown after communication drop.",
+            RequiresOperatorConfirmation: true,
+            HasUnknownOperation: true,
+            Version: 8,
+            UpdatedAtUtc: DateTimeOffset.UtcNow);
+
+        var pendingOp = new InstrumentOperationRecord(
+            pendingOpId,
+            "inst-phoenix-1",
+            Guid.NewGuid(),
+            "PassiveScan",
+            1,
+            "sha256-unknown",
+            4,
+            2,
+            4,
+            InstrumentOperationState.Unknown,
+            "Socket write interrupted",
+            3,
+            DateTimeOffset.UtcNow.AddMinutes(-3),
+            DateTimeOffset.UtcNow.AddMinutes(-2),
+            RequiresRecoveryConfirmation: true);
+
+        var runtimeService = new StubInstrumentRuntimeService
+        {
+            Runtime = runtime,
+            PendingOperations = [pendingOp],
+            ConfirmHandler = req =>
+            {
+                var ids = req.ConfirmedOperationIds ?? [];
+                if (ids.Count != 1 || ids[0] != pendingOpId)
+                {
+                    return new TechnicalConfirmationResult(
+                        TechnicalConfirmationStatus.RejectedOperationSetMismatch,
+                        null,
+                        runtime,
+                        "ConfirmedOperationIds mismatch.");
+                }
+
+                var updated = runtime with
+                {
+                    GateState = InstrumentGateStates.Open,
+                    GateReason = null,
+                    RequiresOperatorConfirmation = false,
+                    HasUnknownOperation = false,
+                    AuthorityEpoch = runtime.AuthorityEpoch + 1,
+                    Version = runtime.Version + 1,
+                };
+                return new TechnicalConfirmationResult(
+                    TechnicalConfirmationStatus.Confirmed,
+                    confirmationId,
+                    updated,
+                    ConfirmedOperationIds: [pendingOpId],
+                    ConfirmedAtUtc: confirmedAt);
+            },
+        };
+
+        var gateway = new StubDeviceHostGateway
+        {
+            Snapshot = new DeviceHostSessionSnapshot(
+                DeviceHostId: "host-1",
+                HostSessionId: "hs-2",
+                HostGeneration: 2,
+                ConnectionSessionId: "cs-4",
+                ConnectionGeneration: 4,
+                AccessGeneration: 5,
+                AuthorityEpoch: 4,
+                ControlStreamConnected: true,
+                SpectrumStreamConnected: true,
+                ControlConnectionId: "ctrl-1",
+                SpectrumConnectionId: "spec-1",
+                CanAcceptNewOrdinaryWork: false,
+                RequiresReconciliation: false,
+                RequiresOperatorConfirmation: true,
+                HardwareIdentity: new DeviceHardwareIdentity("SN-001", "GA", "0.4.5.18", "1.0"),
+                LastGateReason: "Unknown op settled",
+                InstrumentLinkState: InstrumentLinkState.Connected,
+                InstrumentState: "Idle",
+                InstrumentErrorCode: 0,
+                CanExecuteNewScan: false,
+                BlockingReasons: [],
+                PendingSpoolChunks: 0,
+                ActiveOperationId: null),
+            LiveState = new DeviceHostLiveSessionState(
+                Reachable: true,
+                InstrumentConnected: true,
+                PendingSpoolChunks: 0,
+                ActiveOperationId: null,
+                InstrumentLinkState: InstrumentLinkState.Connected,
+                CanExecuteNewScan: false,
+                BlockingReasons: [],
+                InstrumentState: "Idle"),
+        };
+
+        var gateState = new RuntimeGateState();
+        gateState.MarkStartupReconciled(requiresOperatorConfirmation: true);
+
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(gateState);
+        builder.Services.AddSingleton<IDeviceHostGateway>(gateway);
+        builder.Services.AddSingleton<IInstrumentRuntimeService>(runtimeService);
+        builder.Services.AddSingleton<IMeasurementAcquisitionService>(new StubMeasurementService(acqId, pendingOpId));
+        builder.Services.AddSingleton<IManagedSpectrumStorage>(new StubStorage(acqId));
+
+        var app = builder.Build();
+        app.MapAcquisitionApi();
+        await app.StartAsync();
+        _asyncDisposables.Add(app);
+
+        var client = app.GetTestClient();
+
+        // 1. Unknown settled + CONNECTED + Idle + PendingSpoolChunks=0 -> canSubmitConfirmation MUST be true & pending op includes coverage!
+        using (var doc = JsonDocument.Parse(await client.GetStringAsync("/api/system/status")))
+        {
+            var permit = doc.RootElement.GetProperty("serverPermit");
+            Assert.True(permit.GetProperty("canSubmitConfirmation").GetBoolean());
+            Assert.True(permit.GetProperty("hasUnknownOperation").GetBoolean());
+            var ops = permit.GetProperty("pendingConfirmationOperations");
+            Assert.Equal(1, ops.GetArrayLength());
+            Assert.Equal(pendingOpId.ToString("D"), ops[0].GetProperty("operationId").GetString());
+            Assert.Equal("Partial", ops[0].GetProperty("coverageState").GetString());
+            Assert.Equal(12, ops[0].GetProperty("receivedPointCount").GetInt32());
+        }
+
+        // 2. When InstrumentState is Busy (not Idle) -> canSubmitConfirmation=false AND POST /confirm-recovery returns 409 Conflict!
+        gateway.Snapshot = gateway.Snapshot with { InstrumentState = "Busy" };
+        gateway.LiveState = gateway.LiveState with { InstrumentState = "Busy" };
+        using (var doc = JsonDocument.Parse(await client.GetStringAsync("/api/system/status")))
+        {
+            Assert.False(doc.RootElement.GetProperty("serverPermit").GetProperty("canSubmitConfirmation").GetBoolean());
+        }
+
+        var notIdleConfirm = await client.PostAsync("/api/system/confirm-recovery", new StringContent(JsonSerializer.Serialize(new
+        {
+            operatorName = "Dr. Lin",
+            reason = "Try while busy",
+            expectedRuntimeVersion = 8,
+            confirmedOperationIds = new[] { pendingOpId },
+        }), System.Text.Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.Conflict, notIdleConfirm.StatusCode);
+
+        // 3. When InstrumentLinkState is not CONNECTED -> 409 Conflict!
+        gateway.Snapshot = gateway.Snapshot with { InstrumentState = "Idle", InstrumentLinkState = InstrumentLinkState.PollingTimeoutHold };
+        gateway.LiveState = gateway.LiveState with { InstrumentState = "Idle", InstrumentLinkState = InstrumentLinkState.PollingTimeoutHold };
+        var notConnectedConfirm = await client.PostAsync("/api/system/confirm-recovery", new StringContent(JsonSerializer.Serialize(new
+        {
+            operatorName = "Dr. Lin",
+            reason = "Try while polling timeout hold",
+            expectedRuntimeVersion = 8,
+            confirmedOperationIds = new[] { pendingOpId },
+        }), System.Text.Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.Conflict, notConnectedConfirm.StatusCode);
+
+        // 4. Restore CONNECTED & Idle -> blind-sign (empty confirmedOperationIds) MUST return 409 Conflict!
+        gateway.Snapshot = gateway.Snapshot with { InstrumentState = "Idle", InstrumentLinkState = InstrumentLinkState.Connected };
+        gateway.LiveState = gateway.LiveState with { InstrumentState = "Idle", InstrumentLinkState = InstrumentLinkState.Connected };
+        var blindSignConfirm = await client.PostAsync("/api/system/confirm-recovery", new StringContent(JsonSerializer.Serialize(new
+        {
+            operatorName = "Dr. Lin",
+            reason = "Blind sign without ops",
+            expectedRuntimeVersion = 8,
+            confirmedOperationIds = Array.Empty<Guid>(),
+        }), System.Text.Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.Conflict, blindSignConfirm.StatusCode);
+
+        // 5. Exact confirmedOperationIds match -> 200 OK and gateway receives confirmedOperationIds!
+        var validConfirm = await client.PostAsync("/api/system/confirm-recovery", new StringContent(JsonSerializer.Serialize(new
+        {
+            operatorName = "Dr. Lin",
+            reason = "Verified partial spectrum and empty chamber",
+            expectedRuntimeVersion = 8,
+            confirmedOperationIds = new[] { pendingOpId },
+        }), System.Text.Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.OK, validConfirm.StatusCode);
+        Assert.NotNull(gateway.LastConfirmedOperationIds);
+        Assert.Equal([pendingOpId], gateway.LastConfirmedOperationIds!);
+        Assert.Equal(confirmationId, gateway.LastConfirmationId);
+    }
+
     private sealed class StubInstrumentRuntimeService : IInstrumentRuntimeService
     {
         public InstrumentRuntimeSnapshot? Runtime { get; set; }
         public IReadOnlyList<InstrumentOperationRecord> PendingOperations { get; set; } = [];
         public TechnicalConfirmationSummary? LatestConfirmation { get; set; }
+        public Func<TechnicalConfirmationRequest, TechnicalConfirmationResult>? ConfirmHandler { get; set; }
 
         public Task<InstrumentRuntimeSnapshot> EnsureDefaultInstrumentSeededAsync(bool openGateImmediately = false, CancellationToken cancellationToken = default)
             => Task.FromResult(Runtime!);
@@ -247,14 +445,27 @@ public sealed class SystemStatusAndSpRouteTests : IAsyncLifetime
         public Task<AdvanceOperationStateResult> TryAdvanceOperationAsync(AdvanceOperationStateRequest request, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
         public Task<TechnicalConfirmationResult> TryApplyTechnicalConfirmationAsync(TechnicalConfirmationRequest request, CancellationToken cancellationToken = default)
+            => ConfirmHandler is not null ? Task.FromResult(ConfirmHandler(request)) : throw new NotSupportedException();
+        public Task<bool> ReleaseActiveOperationSlotAsync(string instrumentId, Guid operationId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task MarkOperationRequiresRecoveryConfirmationAsync(Guid operationId, string? detail = null, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<ConfirmedOperationsBackfillResult> GetConfirmedOperationIntersectionAsync(IReadOnlyList<Guid> operationIds, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<IReadOnlyDictionary<Guid, TechnicalConfirmationSummary>> GetConfirmationsByOperationIdsAsync(IReadOnlyList<Guid> operationIds, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
     }
 
     private sealed class StubDeviceHostGateway : IDeviceHostGateway
     {
         public required DeviceHostSessionSnapshot Snapshot { get; set; }
+        public DeviceHostLiveSessionState? LiveState { get; set; }
+        public IReadOnlyList<Guid>? LastConfirmedOperationIds { get; private set; }
+        public Guid? LastConfirmationId { get; private set; }
+
         public DeviceHostSessionSnapshot GetSessionSnapshot() => Snapshot;
-        public Task<DeviceHostLiveSessionState> QueryHostSessionStateAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DeviceHostLiveSessionState> QueryHostSessionStateAsync(CancellationToken cancellationToken = default)
+            => LiveState is not null ? Task.FromResult(LiveState) : throw new NotSupportedException();
         public Task<DeviceCommandDispatchResult> DispatchPassiveScanAsync(PassiveScanCommandRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<DeviceStopResult> DispatchStopAsync(DeviceStopRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<DeviceOperationQueryResult> QueryOperationAsync(string operationId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
@@ -262,10 +473,15 @@ public sealed class SystemStatusAndSpRouteTests : IAsyncLifetime
         public Task<DeviceSpoolAckResult> AckSpoolRangeAsync(string operationId, string streamId, uint fromChunkIndex, uint toChunkIndexInclusive, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public void MarkReconciliationRequired(string reason) => throw new NotSupportedException();
         public void MarkReconciliationCompleted() => throw new NotSupportedException();
-        public bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason, long? authorityEpoch = null) => throw new NotSupportedException();
+        public bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason, long? authorityEpoch = null, IReadOnlyList<Guid>? confirmedOperationIds = null, Guid? confirmationId = null, DateTimeOffset? confirmedAtUtc = null)
+        {
+            LastConfirmedOperationIds = confirmedOperationIds;
+            LastConfirmationId = confirmationId;
+            return true;
+        }
     }
 
-    private sealed class StubMeasurementService(Guid acqId) : IMeasurementAcquisitionService
+    private sealed class StubMeasurementService(Guid acqId, Guid? opId = null) : IMeasurementAcquisitionService
     {
         private readonly Guid _artifactId = Guid.NewGuid();
         private readonly byte[] _spBytes = [1, 2, 3, 4];
@@ -276,12 +492,26 @@ public sealed class SystemStatusAndSpRouteTests : IAsyncLifetime
             => throw new NotSupportedException();
         public Task<AcquisitionRecord?> GetAcquisitionAsync(Guid acquisitionId, CancellationToken cancellationToken = default)
             => Task.FromResult<AcquisitionRecord?>(new AcquisitionRecord(
-                acqId, Guid.NewGuid(), "inst-phoenix-1", Guid.NewGuid(), "Test",
+                acqId, Guid.NewGuid(), "inst-phoenix-1", opId ?? Guid.NewGuid(), "Test",
                 new PassiveScanMethodSnapshot(600, 500, 1, 7, 101, "PassiveScan", 1, "digest"),
                 SpectrumCoverageState.Full, 101, 101, _artifactId, AcquisitionState.Completed,
                 null, 1, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow));
         public Task<AcquisitionListResult> ListAcquisitionsAsync(int limit = 50, int offset = 0, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
+        public Task<IReadOnlyDictionary<Guid, AcquisitionRecord>> GetAcquisitionsByOperationIdsAsync(IReadOnlyList<Guid> operationIds, CancellationToken cancellationToken = default)
+        {
+            var dict = new Dictionary<Guid, AcquisitionRecord>();
+            if (opId.HasValue && operationIds.Contains(opId.Value))
+            {
+                dict[opId.Value] = new AcquisitionRecord(
+                    acqId, Guid.NewGuid(), "inst-phoenix-1", opId.Value, "Unknown-Sample",
+                    new PassiveScanMethodSnapshot(600, 500, 1, 7, 101, "PassiveScan", 1, "digest"),
+                    SpectrumCoverageState.Partial, 12, 101, _artifactId, AcquisitionState.Unknown,
+                    "Socket write interrupted", 3, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
+            }
+
+            return Task.FromResult<IReadOnlyDictionary<Guid, AcquisitionRecord>>(dict);
+        }
         public Task<AcquisitionSpectrumResult?> GetSpectrumAsync(Guid acquisitionId, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
         public Task<ArtifactDownloadResult?> GetArtifactDownloadAsync(Guid acquisitionId, CancellationToken cancellationToken = default)
