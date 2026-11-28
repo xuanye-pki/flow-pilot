@@ -20,7 +20,9 @@ public sealed record DualStreamConnectResult(
     bool SpectrumAccepted,
     RejectCode SpectrumRejectCode,
     string? SpectrumRejectReason,
-    long BoundAccessGeneration);
+    long BoundAccessGeneration,
+    string BoundAccessSessionId = "",
+    long BoundAuthorityEpoch = 0);
 
 public sealed record DeviceHostReconnectOptions
 {
@@ -72,6 +74,8 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
     }
 
     public long BoundAccessGeneration { get; private set; }
+    public string BoundAccessSessionId { get; private set; } = string.Empty;
+    public long BoundAuthorityEpoch { get; private set; }
     public bool IsControlConnected =>
         _controlCall is not null &&
         _controlCts is { IsCancellationRequested: false } &&
@@ -330,6 +334,8 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         }
 
         BoundAccessGeneration = welcomeMsg.Welcome.BoundAccessGeneration;
+        BoundAccessSessionId = welcomeMsg.Welcome.BoundAccessSessionId;
+        BoundAuthorityEpoch = welcomeMsg.Welcome.AuthorityEpoch;
         _controlUrgentOutbound = Channel.CreateBounded<ControlHostMessage>(new BoundedChannelOptions(64)
         {
             FullMode = BoundedChannelFullMode.Wait,
@@ -354,7 +360,9 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             SpectrumAccepted: spectrumResult.Accepted,
             SpectrumRejectCode: spectrumResult.RejectCode,
             SpectrumRejectReason: spectrumResult.RejectReason,
-            BoundAccessGeneration: BoundAccessGeneration);
+            BoundAccessGeneration: BoundAccessGeneration,
+            BoundAccessSessionId: BoundAccessSessionId,
+            BoundAuthorityEpoch: BoundAuthorityEpoch);
     }
 
     public async Task<(bool Accepted, RejectCode RejectCode, string? RejectReason)> ReconnectRawSpectrumStreamOnlyAsync(
@@ -414,6 +422,10 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         {
             _session.SetCanAcceptNewOrdinaryWork(false);
         }
+
+        BoundAccessSessionId = string.Empty;
+        BoundAuthorityEpoch = 0;
+        BoundAccessGeneration = 0;
 
         var cts = _controlCts;
         _controlCts = null;
@@ -486,6 +498,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                 HostSessionId = _session.Store.HostSessionId,
                 HostGeneration = _session.Store.HostGeneration,
                 AccessGeneration = BoundAccessGeneration,
+                AccessSessionId = BoundAccessSessionId,
             },
         }, cancellationToken).ConfigureAwait(false);
 
@@ -549,6 +562,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                         break;
 
                     case ControlServerMessage.PayloadOneofCase.GateUpdate:
+                        BoundAuthorityEpoch = msg.GateUpdate.AuthorityEpoch;
                         await _session.ApplyServerGateUpdateAsync(
                             msg.GateUpdate.CanAcceptNewOrdinaryWork,
                             msg.GateUpdate.HasReason ? msg.GateUpdate.Reason : null,
@@ -583,6 +597,8 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         {
             // Server-Host gRPC disconnected: refuse any new ordinary scan while letting an already-authorized
             // active finite-wavelength scan finish locally into SQLite Spool.
+            BoundAccessSessionId = string.Empty;
+            BoundAuthorityEpoch = 0;
             _session.SetCanAcceptNewOrdinaryWork(false);
         }
     }
@@ -651,11 +667,16 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         uint observedPoints = 0;
         string? detail = null;
 
-        if (req.ExpectedAccessGeneration != BoundAccessGeneration ||
-            !string.Equals(req.ExpectedHostSessionId, _session.Store.HostSessionId, StringComparison.Ordinal))
+        if (!string.Equals(req.ExpectedHostSessionId, _session.Store.HostSessionId, StringComparison.Ordinal) ||
+            string.IsNullOrWhiteSpace(BoundAccessSessionId) ||
+            !string.Equals(req.ExpectedAccessSessionId, BoundAccessSessionId, StringComparison.Ordinal) ||
+            !string.Equals(req.ExpectedConnectionSessionId, _session.Store.ConnectionSessionId, StringComparison.Ordinal) ||
+            BoundAuthorityEpoch <= 0 ||
+            req.AuthorityEpoch != BoundAuthorityEpoch)
         {
-            status = CommandDispatchStatus.StaleGeneration;
-            detail = "Stale access generation or host session ID.";
+            status = CommandDispatchStatus.StalePermit;
+            execState = OperationExecutionState.NotExecuted;
+            detail = "Stale scan permit: HostSessionId, ConnectionSessionId, AccessSessionId, or AuthorityEpoch does not match active binding.";
         }
         else if (req.PassiveScan is null)
         {
@@ -671,11 +692,12 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                     req.ActionType,
                     req.ActionVersion,
                     req.SemanticDigest,
-                    req.ExpectedHostGeneration,
+                    ExpectedHostGeneration: null,
                     req.PassiveScan.StartWavelengthNm,
                     req.PassiveScan.EndWavelengthNm,
                     req.PassiveScan.IntervalNm,
-                    (PhoenixScanSpeed)req.PassiveScan.ScanSpeedCode),
+                    (PhoenixScanSpeed)req.PassiveScan.ScanSpeedCode,
+                    ExpectedConnectionSessionId: req.ExpectedConnectionSessionId),
                 ct).ConfigureAwait(false);
 
             detail = outcome.Detail;
@@ -684,7 +706,12 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                 ? (OperationExecutionState)outcome.Record.State
                 : OperationExecutionState.NotExecuted;
 
-            if (outcome.InstrumentDisconnected)
+            if (outcome.StalePermit)
+            {
+                status = CommandDispatchStatus.StalePermit;
+                execState = OperationExecutionState.NotExecuted;
+            }
+            else if (outcome.InstrumentDisconnected)
             {
                 status = CommandDispatchStatus.InstrumentDisconnected;
             }
@@ -782,6 +809,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             ConnectionSessionId = _session.Store.ConnectionSessionId,
             ConnectionGeneration = _session.Store.ConnectionGeneration,
             AccessGeneration = BoundAccessGeneration,
+            AccessSessionId = BoundAccessSessionId,
             InstrumentConnected = _session.IsConnected,
             InstrumentState = _session.IsConnected ? (InstrumentStateCode)((int)_session.LastObservedSystemState + 1) : InstrumentStateCode.Disconnected,
             InstrumentErrorCode = _session.LastObservedErrorCode,

@@ -53,11 +53,12 @@ public sealed record PassiveScanDispatchCommand(
     string ActionType,
     string ActionVersion,
     string SemanticDigest,
-    long ExpectedHostGeneration,
+    long? ExpectedHostGeneration,
     double StartWavelengthNm,
     double EndWavelengthNm,
     double IntervalNm,
-    PhoenixScanSpeed ScanSpeed);
+    PhoenixScanSpeed ScanSpeed,
+    string? ExpectedConnectionSessionId = null);
 
 public sealed record PassiveScanDispatchOutcome(
     PreInvokeJournalOutcome JournalOutcome,
@@ -67,7 +68,8 @@ public sealed record PassiveScanDispatchOutcome(
     string? Detail,
     Task? CompletionTask = null,
     bool InsufficientDiskSpace = false,
-    bool GateRejected = false);
+    bool GateRejected = false,
+    bool StalePermit = false);
 
 public enum StopExecutionStatus
 {
@@ -381,6 +383,18 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         var existingCmd = await Journal.GetCommandAsync(command.DeviceCommandId, cancellationToken).ConfigureAwait(false);
         if (existingCmd is null)
         {
+            if (command.ExpectedConnectionSessionId is not null &&
+                !string.Equals(command.ExpectedConnectionSessionId, Store.ConnectionSessionId, StringComparison.Ordinal))
+            {
+                return new PassiveScanDispatchOutcome(
+                    PreInvokeJournalOutcome.JournalWriteFailed,
+                    null,
+                    InstrumentBusy: false,
+                    InstrumentDisconnected: false,
+                    Detail: $"Stale ConnectionSessionId '{command.ExpectedConnectionSessionId}'; active session is '{Store.ConnectionSessionId}'.",
+                    StalePermit: true);
+            }
+
             if (!CanAcceptNewOrdinaryWork)
             {
                 var gateReason = _runtimeGateState is { CanAcceptNewWork: false }
@@ -451,6 +465,24 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                     InstrumentBusy: false,
                     InstrumentDisconnected: false,
                     Detail: "DeviceHost is shutting down.");
+            }
+
+            if (command.ExpectedConnectionSessionId is not null &&
+                !string.Equals(command.ExpectedConnectionSessionId, Store.ConnectionSessionId, StringComparison.Ordinal))
+            {
+                _ = Journal.TransitionOperationStateAsync(
+                    command.OperationId,
+                    JournalExecutionState.NotExecuted,
+                    detail: $"Stale ConnectionSessionId '{command.ExpectedConnectionSessionId}' before instrument invoke.",
+                    cancellationToken: CancellationToken.None);
+
+                return new PassiveScanDispatchOutcome(
+                    PreInvokeJournalOutcome.Journaled,
+                    journalResult.Record,
+                    InstrumentBusy: false,
+                    InstrumentDisconnected: false,
+                    Detail: $"Stale ConnectionSessionId '{command.ExpectedConnectionSessionId}'; active session is '{Store.ConnectionSessionId}'.",
+                    StalePermit: true);
             }
 
             if (_activeOperationId is not null)

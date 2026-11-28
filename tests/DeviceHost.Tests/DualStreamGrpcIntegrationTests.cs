@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Sockets;
 using FlowPilot.DeviceHost.Grpc;
@@ -113,7 +114,8 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
 
     private async Task<(WebApplication App, DeviceHostBridgeCoordinator Coordinator)> StartGrpcServerAsync(
         DeviceHostServerTransportOptions serverOptions,
-        DeviceHostRegistration preRegisteredHost)
+        DeviceHostRegistration preRegisteredHost,
+        IInstrumentRuntimeService? runtimeService = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
@@ -121,6 +123,10 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         {
             DeviceHostServerTransportConfigurator.ConfigureKestrelListener(kestrel, serverOptions);
         });
+        if (runtimeService is not null)
+        {
+            builder.Services.AddSingleton(runtimeService);
+        }
         builder.Services.AddServerDeviceHostAdapter(preRegisteredHost);
 
         var app = builder.Build();
@@ -313,6 +319,8 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         var validResult = await validClient.ConnectAsync();
         Assert.True(validResult.ControlAccepted);
         Assert.True(validResult.SpectrumAccepted);
+        Assert.True(Guid.TryParse(validResult.BoundAccessSessionId, out _));
+        Assert.Equal(validResult.BoundAccessSessionId, coordinator.GetSessionSnapshot().AccessSessionId);
 
         // 3. Duplicate active ControlStream for the SAME host is rejected WITHOUT kicking active stream!
         var dupClient = new DeviceHostDualStreamClient(
@@ -367,11 +375,32 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
                     HostSessionId = "wrong-session-id",
                     HostGeneration = session.Store.HostGeneration,
                     AccessGeneration = validResult.BoundAccessGeneration,
+                    AccessSessionId = validResult.BoundAccessSessionId,
                 },
             });
             Assert.True(await badSessionCall.ResponseStream.MoveNext(CancellationToken.None));
             Assert.False(badSessionCall.ResponseStream.Current.BindResponse.Accepted);
             Assert.Equal(RejectCode.SessionMismatch, badSessionCall.ResponseStream.Current.BindResponse.RejectCode);
+        }
+
+        using (var badAccessSessionCall = rawGrpcClient.RawSpectrumStream())
+        {
+            await badAccessSessionCall.RequestStream.WriteAsync(new SpectrumHostMessage
+            {
+                CorrelationId = "bad-access-session",
+                Bind = new SpectrumBindRequest
+                {
+                    ProtocolVersion = DeviceHostProtocolVersion.Current,
+                    DeviceHostId = "host-registered",
+                    HostSessionId = session.Store.HostSessionId,
+                    HostGeneration = session.Store.HostGeneration,
+                    AccessGeneration = validResult.BoundAccessGeneration,
+                    AccessSessionId = "wrong-access-session-id",
+                },
+            });
+            Assert.True(await badAccessSessionCall.ResponseStream.MoveNext(CancellationToken.None));
+            Assert.False(badAccessSessionCall.ResponseStream.Current.BindResponse.Accepted);
+            Assert.Equal(RejectCode.SessionMismatch, badAccessSessionCall.ResponseStream.Current.BindResponse.RejectCode);
         }
 
         using (var badGenCall = rawGrpcClient.RawSpectrumStream())
@@ -386,6 +415,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
                     HostSessionId = session.Store.HostSessionId,
                     HostGeneration = session.Store.HostGeneration,
                     AccessGeneration = validResult.BoundAccessGeneration + 99,
+                    AccessSessionId = validResult.BoundAccessSessionId,
                 },
             });
             Assert.True(await badGenCall.ResponseStream.MoveNext(CancellationToken.None));
@@ -512,9 +542,11 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         Assert.True(coordinator.GetSessionSnapshot().CanAcceptNewOrdinaryWork);
 
         // Run a scan so there are unacked chunks in Spool.
+        var initialSnap = coordinator.GetSessionSnapshot();
         var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 200, 210, 1, (uint)PhoenixScanSpeed.Speed480);
         var dispatch = await coordinator.DispatchPassiveScanAsync(new PassiveScanCommandRequest(
-            "op-pre-drop", "cmd-pre-drop", "PassiveScan", "v1", digest, 200, 210, 1, (uint)PhoenixScanSpeed.Speed480));
+            "op-pre-drop", "cmd-pre-drop", "PassiveScan", "v1", digest, 200, 210, 1, (uint)PhoenixScanSpeed.Speed480,
+            initialSnap.ConnectionSessionId, initialSnap.AccessSessionId, initialSnap.AuthorityEpoch));
         Assert.Equal(DeviceCommandStatus.Accepted, dispatch.Status);
 
         // Wait until scan completes on DeviceHost.
@@ -591,9 +623,11 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
 
         // Pause scan mid-flight so Stop hits an active scan under congestion.
         var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 3);
+        var snap = coordinator.GetSessionSnapshot();
         var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 200, 260, 1, (uint)PhoenixScanSpeed.Speed480);
         var dispatch = await coordinator.DispatchPassiveScanAsync(new PassiveScanCommandRequest(
-            "op-congested", "cmd-congested", "PassiveScan", "v1", digest, 200, 260, 1, (uint)PhoenixScanSpeed.Speed480));
+            "op-congested", "cmd-congested", "PassiveScan", "v1", digest, 200, 260, 1, (uint)PhoenixScanSpeed.Speed480,
+            snap.ConnectionSessionId, snap.AccessSessionId, snap.AuthorityEpoch));
         Assert.Equal(DeviceCommandStatus.Accepted, dispatch.Status);
 
         await barrier.WaitUntilReachedAsync(CancellationToken.None);
@@ -615,16 +649,219 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2), $"Expected urgent Stop < 2s, took {sw.Elapsed}.");
     }
 
+    [Fact]
+    public async Task ControlWelcomeIssuesGloballyUniqueAccessSessionIdAcrossRestartsAndHostRejectsStalePermitTripletWithoutExecution()
+    {
+        var sim = StartSimulator(out _);
+        var session = await StartPhoenixSessionAsync(sim.Port, "triplet-uds.db");
+        var uds1 = Path.Combine(_tempDir, "triplet-1.sock");
+
+        var (_, coordinator1) = await StartGrpcServerAsync(
+            new DeviceHostServerTransportOptions { Transport = "uds", UdsSocketPath = uds1 },
+            new DeviceHostRegistration("host-1"));
+
+        var client1 = new DeviceHostDualStreamClient(
+            new DeviceHostClientTransportOptions { DeviceHostId = "host-1", Transport = "uds", UdsSocketPath = uds1 },
+            session);
+        _asyncDisposables.Add(client1);
+
+        var conn1 = await client1.ConnectAsync();
+        Assert.True(conn1.ControlAccepted);
+        Assert.True(conn1.SpectrumAccepted);
+        Assert.True(Guid.TryParse(conn1.BoundAccessSessionId, out _));
+
+        var snap1 = coordinator1.GetSessionSnapshot();
+        Assert.Equal(conn1.BoundAccessSessionId, snap1.AccessSessionId);
+        Assert.Equal(session.Store.ConnectionSessionId, snap1.ConnectionSessionId);
+
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest(
+            "PassiveScan", "v1", 200, 205, 1, (uint)PhoenixScanSpeed.Speed480);
+
+        // Stale ConnectionSessionId -> StalePermit + NotExecuted without journaling!
+        var staleConn = await coordinator1.DispatchPassiveScanAsync(new PassiveScanCommandRequest(
+            "op-stale-conn", "cmd-stale-conn", "PassiveScan", "v1", digest, 200, 205, 1, (uint)PhoenixScanSpeed.Speed480,
+            "conn-stale", snap1.AccessSessionId, snap1.AuthorityEpoch));
+        Assert.Equal(DeviceCommandStatus.StalePermit, staleConn.Status);
+        Assert.Equal(DeviceOperationState.NotExecuted, staleConn.ExecutionState);
+        Assert.Null(await session.Journal.GetOperationAsync("op-stale-conn"));
+
+        // Stale AccessSessionId -> StalePermit + NotExecuted without journaling!
+        var staleAccess = await coordinator1.DispatchPassiveScanAsync(new PassiveScanCommandRequest(
+            "op-stale-access", "cmd-stale-access", "PassiveScan", "v1", digest, 200, 205, 1, (uint)PhoenixScanSpeed.Speed480,
+            snap1.ConnectionSessionId, "access-stale", snap1.AuthorityEpoch));
+        Assert.Equal(DeviceCommandStatus.StalePermit, staleAccess.Status);
+        Assert.Equal(DeviceOperationState.NotExecuted, staleAccess.ExecutionState);
+        Assert.Null(await session.Journal.GetOperationAsync("op-stale-access"));
+
+        // Stale AuthorityEpoch -> StalePermit + NotExecuted without journaling!
+        var staleEpoch = await coordinator1.DispatchPassiveScanAsync(new PassiveScanCommandRequest(
+            "op-stale-epoch", "cmd-stale-epoch", "PassiveScan", "v1", digest, 200, 205, 1, (uint)PhoenixScanSpeed.Speed480,
+            snap1.ConnectionSessionId, snap1.AccessSessionId, snap1.AuthorityEpoch + 1));
+        Assert.Equal(DeviceCommandStatus.StalePermit, staleEpoch.Status);
+        Assert.Equal(DeviceOperationState.NotExecuted, staleEpoch.ExecutionState);
+        Assert.Null(await session.Journal.GetOperationAsync("op-stale-epoch"));
+
+        // Disconnect client1 and connect to a fresh Server coordinator2 (simulating Server restart):
+        // AccessSessionId MUST be globally unique across Server restarts!
+        await client1.DisconnectAllAsync();
+        var uds2 = Path.Combine(_tempDir, "triplet-2.sock");
+        var (_, coordinator2) = await StartGrpcServerAsync(
+            new DeviceHostServerTransportOptions { Transport = "uds", UdsSocketPath = uds2 },
+            new DeviceHostRegistration("host-1"));
+
+        var client2 = new DeviceHostDualStreamClient(
+            new DeviceHostClientTransportOptions { DeviceHostId = "host-1", Transport = "uds", UdsSocketPath = uds2 },
+            session);
+        _asyncDisposables.Add(client2);
+
+        var conn2 = await client2.ConnectAsync();
+        Assert.True(conn2.ControlAccepted);
+        Assert.True(conn2.SpectrumAccepted);
+        Assert.NotEqual(conn1.BoundAccessSessionId, conn2.BoundAccessSessionId);
+
+        var snap2 = coordinator2.GetSessionSnapshot();
+        Assert.Equal(conn2.BoundAccessSessionId, snap2.AccessSessionId);
+
+        // Frozen permit from Server 1 (snap1.AccessSessionId) MUST be rejected by DeviceHost after reconnect to Server 2!
+        var staleFromOldServer = await coordinator2.DispatchPassiveScanAsync(new PassiveScanCommandRequest(
+            "op-from-server1", "cmd-from-server1", "PassiveScan", "v1", digest, 200, 205, 1, (uint)PhoenixScanSpeed.Speed480,
+            snap1.ConnectionSessionId, snap1.AccessSessionId, snap1.AuthorityEpoch));
+        Assert.Equal(DeviceCommandStatus.StalePermit, staleFromOldServer.Status);
+        Assert.Equal(DeviceOperationState.NotExecuted, staleFromOldServer.ExecutionState);
+        Assert.Null(await session.Journal.GetOperationAsync("op-from-server1"));
+    }
+
+    [Fact]
+    public async Task CoordinatorUsesRuntimeServiceAsAuthorityEpochSourceOfTruthAndSyncsViaWelcomeAndGateUpdate()
+    {
+        var sim = StartSimulator(out _);
+        var session = await StartPhoenixSessionAsync(sim.Port, "epoch-truth.db");
+        var udsPath = Path.Combine(_tempDir, "epoch-truth.sock");
+        var fakeRuntime = new FakeInstrumentRuntimeService(initialAuthorityEpoch: 7);
+
+        var (_, coordinator) = await StartGrpcServerAsync(
+            new DeviceHostServerTransportOptions { Transport = "uds", UdsSocketPath = udsPath },
+            new DeviceHostRegistration("host-1"),
+            fakeRuntime);
+
+        var client = new DeviceHostDualStreamClient(
+            new DeviceHostClientTransportOptions { DeviceHostId = "host-1", Transport = "uds", UdsSocketPath = udsPath },
+            session);
+        _asyncDisposables.Add(client);
+
+        var conn = await client.ConnectAsync();
+        Assert.True(conn.ControlAccepted);
+        Assert.True(conn.SpectrumAccepted);
+        Assert.Equal(7L, conn.BoundAuthorityEpoch);
+        Assert.Equal(7L, client.BoundAuthorityEpoch);
+        Assert.Equal(7L, coordinator.GetSessionSnapshot().AuthorityEpoch);
+
+        // Local CLI stop notice must increment AuthorityEpoch in runtime service and push GateUpdateNotice to DeviceHost!
+        session.NotifyLocalCliStopExecuted("op-cli-stop", 3, "Local CLI emergency stop");
+        await WaitUntilAsync(() => client.BoundAuthorityEpoch == 8L && !session.CanAcceptNewOrdinaryWork);
+        Assert.Equal(8L, client.BoundAuthorityEpoch);
+        Assert.Equal(8L, fakeRuntime.CurrentEpoch);
+        Assert.Equal(8L, coordinator.GetSessionSnapshot().AuthorityEpoch);
+
+        // Confirm recovery reopens acceptance and pushes new AuthorityEpoch via GateUpdateNotice.
+        var confirmResult = await fakeRuntime.TryApplyTechnicalConfirmationAsync(
+            new TechnicalConfirmationRequest("inst-phoenix-1", "op-user", "verified", fakeRuntime.CurrentVersion));
+        Assert.True(coordinator.ConfirmRecoveryAndReopenAcceptance("op-user", "verified", confirmResult.Runtime!.AuthorityEpoch));
+        await WaitUntilAsync(() => client.BoundAuthorityEpoch == 9L && session.CanAcceptNewOrdinaryWork);
+        Assert.Equal(9L, client.BoundAuthorityEpoch);
+
+        // Disconnecting RawSpectrumStream revokes permit (incrementing AuthorityEpoch) and notifies DeviceHost on ControlStream!
+        await client.DisconnectSpectrumStreamAsync();
+        await WaitUntilAsync(() => client.BoundAuthorityEpoch == 10L && !coordinator.GetSessionSnapshot().SpectrumStreamConnected);
+        Assert.Equal(10L, fakeRuntime.CurrentEpoch);
+        Assert.Equal(10L, client.BoundAuthorityEpoch);
+
+        // Full reconnect receives authoritative epoch 10 in ControlWelcome!
+        await client.DisconnectAllAsync();
+        var connAfterReconnect = await client.ConnectAsync();
+        Assert.True(connAfterReconnect.ControlAccepted);
+        Assert.Equal(10L, connAfterReconnect.BoundAuthorityEpoch);
+        Assert.Equal(10L, client.BoundAuthorityEpoch);
+    }
+
+    private sealed class FakeInstrumentRuntimeService(long initialAuthorityEpoch) : IInstrumentRuntimeService
+    {
+        private readonly Lock _lock = new();
+        private long _epoch = initialAuthorityEpoch;
+        private long _version = 1;
+        private string _gateState = InstrumentGateStates.Open;
+        private bool _requiresConfirm;
+
+        public long CurrentEpoch { get { lock (_lock) return _epoch; } }
+        public long CurrentVersion { get { lock (_lock) return _version; } }
+
+        public Task<InstrumentRuntimeSnapshot?> GetRuntimeAsync(string instrumentId, CancellationToken cancellationToken = default)
+        {
+            lock (_lock)
+            {
+                return Task.FromResult<InstrumentRuntimeSnapshot?>(Snapshot(instrumentId));
+            }
+        }
+
+        public Task<InstrumentRuntimeSnapshot> UpdateGateStateAsync(
+            string instrumentId, string gateState, string? gateReason, bool requiresOperatorConfirmation,
+            long? hostGeneration = null, long? connectionGeneration = null, CancellationToken cancellationToken = default)
+        {
+            lock (_lock)
+            {
+                if (string.Equals(gateState, InstrumentGateStates.BlockedCommunication, StringComparison.Ordinal))
+                {
+                    if (!string.Equals(_gateState, InstrumentGateStates.BlockedCommunication, StringComparison.Ordinal))
+                    {
+                        _epoch++;
+                    }
+                }
+                else if (!string.Equals(gateState, InstrumentGateStates.Open, StringComparison.Ordinal))
+                {
+                    _epoch++;
+                }
+
+                _gateState = gateState;
+                _requiresConfirm = requiresOperatorConfirmation;
+                _version++;
+                return Task.FromResult(Snapshot(instrumentId));
+            }
+        }
+
+        public Task<TechnicalConfirmationResult> TryApplyTechnicalConfirmationAsync(TechnicalConfirmationRequest request, CancellationToken cancellationToken = default)
+        {
+            lock (_lock)
+            {
+                _epoch++;
+                _gateState = InstrumentGateStates.Open;
+                _requiresConfirm = false;
+                _version++;
+                return Task.FromResult(new TechnicalConfirmationResult(TechnicalConfirmationStatus.Confirmed, Guid.NewGuid(), Snapshot(request.InstrumentId)));
+            }
+        }
+
+        private InstrumentRuntimeSnapshot Snapshot(string instrumentId) => new(
+            instrumentId, "host-1", _epoch, 1, 1, null, _gateState, null, _requiresConfirm, false, _version, DateTimeOffset.UtcNow);
+
+        public Task<InstrumentRuntimeSnapshot> EnsureDefaultInstrumentSeededAsync(bool openGateImmediately = false, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<InstrumentOperationRecord?> GetOperationAsync(Guid operationId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<ArmOperationResult> TryArmOperationAsync(ArmOperationRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<ArmOperationResult> TryArmOperationInTransactionAsync(DbConnection connection, DbTransaction transaction, ArmOperationRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<AdvanceOperationStateResult> TryAdvanceOperationAsync(AdvanceOperationStateRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
     private static async Task VerifyEndToEndScanFetchAndAckAsync(
         DeviceHostBridgeCoordinator coordinator,
         string operationId,
         string deviceCommandId)
     {
+        var snap = coordinator.GetSessionSnapshot();
         var digest = SemanticDigestCalculator.ComputePassiveScanDigest(
             "PassiveScan", "v1", 200, 210, 1, (uint)PhoenixScanSpeed.Speed480);
 
         var dispatch = await coordinator.DispatchPassiveScanAsync(new PassiveScanCommandRequest(
-            operationId, deviceCommandId, "PassiveScan", "v1", digest, 200, 210, 1, (uint)PhoenixScanSpeed.Speed480));
+            operationId, deviceCommandId, "PassiveScan", "v1", digest, 200, 210, 1, (uint)PhoenixScanSpeed.Speed480,
+            snap.ConnectionSessionId, snap.AccessSessionId, snap.AuthorityEpoch));
         Assert.Equal(DeviceCommandStatus.Accepted, dispatch.Status);
 
         var query = await WaitUntilOperationSettledAsync(coordinator, operationId);

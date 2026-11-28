@@ -36,6 +36,20 @@ public sealed class PostgresMigrationTests : IDisposable
     }
 
     [Fact]
+    public void EmbeddedMigrationsInclude0003FrozenPermitSessions()
+    {
+        var names = typeof(DatabaseMigrationRunner).Assembly.GetManifestResourceNames();
+        var resource = Assert.Single(names, n => n.EndsWith(".Persistence.Migrations.0003_s1_frozen_permit_sessions.sql", StringComparison.Ordinal));
+        using var stream = typeof(DatabaseMigrationRunner).Assembly.GetManifestResourceStream(resource)!;
+        using var reader = new StreamReader(stream);
+        var sql = reader.ReadToEnd();
+
+        Assert.Contains("instruments.instrument_operations", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("connection_session_id", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("access_session_id", sql, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task MigrationsRejectNonServerLock()
     {
         var hostLockOptions = new SingleInstanceLockOptions
@@ -67,15 +81,19 @@ public sealed class PostgresMigrationTests : IDisposable
         };
         using var serverLock = SingleInstanceLockFactory.Acquire(serverLockOptions, NullLogger.Instance);
 
-        // First run applies 0001_s1_initial_schemas.sql.
+        // First run applies 0001..0003 migrations.
         var firstRun = await DatabaseMigrationRunner.MigrateAsync(serverLock, connectionString, NullLogger.Instance);
         Assert.Contains("0001_s1_initial_schemas.sql", firstRun.AppliedVersions);
+        Assert.Contains("0002_s1_windows_db_staging_fallback.sql", firstRun.AppliedVersions);
+        Assert.Contains("0003_s1_frozen_permit_sessions.sql", firstRun.AppliedVersions);
         Assert.Empty(firstRun.SkippedVersions);
 
         // Second run is a clean idempotent no-op.
         var secondRun = await DatabaseMigrationRunner.MigrateAsync(serverLock, connectionString, NullLogger.Instance);
         Assert.Empty(secondRun.AppliedVersions);
         Assert.Contains("0001_s1_initial_schemas.sql", secondRun.SkippedVersions);
+        Assert.Contains("0002_s1_windows_db_staging_fallback.sql", secondRun.SkippedVersions);
+        Assert.Contains("0003_s1_frozen_permit_sessions.sql", secondRun.SkippedVersions);
 
         await using var conn = new NpgsqlConnection(connectionString);
         await conn.OpenAsync();
@@ -145,12 +163,24 @@ public sealed class PostgresMigrationTests : IDisposable
             VALUES ('inst-1', 'host-1', 'GA', 'SN-001');
             """);
 
+        var opFrozenColumns = (await conn.QueryAsync<string>(
+            """
+            SELECT column_name
+            FROM information_schema.columns
+            WHERE table_schema = 'instruments'
+              AND table_name = 'instrument_operations'
+              AND column_name IN ('connection_session_id', 'access_session_id')
+            ORDER BY column_name;
+            """)).ToArray();
+        Assert.Equal(["access_session_id", "connection_session_id"], opFrozenColumns);
+
         var cmdId = Guid.NewGuid();
         await conn.ExecuteAsync(
             """
             INSERT INTO instruments.instrument_operations
-                (operation_id, instrument_id, device_command_id, action_type, semantic_digest, authority_epoch, state)
-            VALUES (@OpId, 'inst-1', @CmdId, 'PassiveScan', 'sha256:abc', 1, 'Armed');
+                (operation_id, instrument_id, device_command_id, action_type, semantic_digest,
+                 authority_epoch, connection_session_id, access_session_id, state)
+            VALUES (@OpId, 'inst-1', @CmdId, 'PassiveScan', 'sha256:abc', 1, 'conn-1-abc', 'access-1-xyz', 'Armed');
             """,
             new { OpId = Guid.NewGuid(), CmdId = cmdId });
 

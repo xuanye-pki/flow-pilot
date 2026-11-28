@@ -68,7 +68,9 @@ internal sealed class InstrumentAcquisitionPortAdapter(
             op.ConnectionGeneration,
             MapFromInstrumentState(op.State),
             op.Version,
-            op.StatusDetail);
+            op.StatusDetail,
+            op.ConnectionSessionId,
+            op.AccessSessionId);
     }
 
     public async Task<DispatchInstrumentScanOutcome> DispatchScanAsync(
@@ -87,13 +89,17 @@ internal sealed class InstrumentAcquisitionPortAdapter(
                     StartWavelengthNm: command.StartWavelengthNm,
                     EndWavelengthNm: command.EndWavelengthNm,
                     IntervalNm: command.IntervalNm,
-                    ScanSpeedCode: command.ScanSpeedCode),
+                    ScanSpeedCode: command.ScanSpeedCode,
+                    ExpectedConnectionSessionId: command.ExpectedConnectionSessionId ?? string.Empty,
+                    ExpectedAccessSessionId: command.ExpectedAccessSessionId ?? string.Empty,
+                    AuthorityEpoch: command.AuthorityEpoch),
                 cancellationToken).ConfigureAwait(false);
 
             var status = result.Status switch
             {
                 DeviceCommandStatus.Accepted => PortDispatchStatus.Accepted,
                 DeviceCommandStatus.IdempotentReplay => PortDispatchStatus.IdempotentReplay,
+                DeviceCommandStatus.StalePermit => PortDispatchStatus.RejectedNotExecuted,
                 DeviceCommandStatus.InstrumentDisconnected => PortDispatchStatus.TransientCommunicationError,
                 _ when result.ExecutionState == DeviceOperationState.NotExecuted => PortDispatchStatus.RejectedNotExecuted,
                 _ => PortDispatchStatus.TransientCommunicationError,

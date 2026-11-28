@@ -235,7 +235,10 @@ public sealed record DispatchInstrumentScanCommand(
     double StartWavelengthNm,
     double EndWavelengthNm,
     double IntervalNm,
-    uint ScanSpeedCode);
+    uint ScanSpeedCode,
+    string? ExpectedConnectionSessionId = null,
+    string? ExpectedAccessSessionId = null,
+    long AuthorityEpoch = 0);
 
 public sealed record DispatchInstrumentScanOutcome(
     PortDispatchStatus Status,
@@ -297,7 +300,9 @@ public sealed record InstrumentOperationEvidence(
     long ConnectionGeneration,
     PortOperationExecutionState State,
     long Version,
-    string? StatusDetail);
+    string? StatusDetail,
+    string? ConnectionSessionId = null,
+    string? AccessSessionId = null);
 
 public sealed record AdvanceInstrumentOperationCommand(
     Guid OperationId,

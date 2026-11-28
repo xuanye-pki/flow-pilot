@@ -495,20 +495,24 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Assert.NotNull(rtBefore);
         Assert.True(rtBefore!.CanAcceptNewWork);
         var originalHostGen = rtBefore.HostGeneration;
+        var currentSession = fx.Coordinator.GetSessionSnapshot();
 
-        // 1. FT-15: Stale expected HostGeneration rejected by DeviceHost.
+        // 1. Stale frozen permit triplet (ConnectionSessionId / AccessSessionId / AuthorityEpoch) rejected by DeviceHost with StalePermit + NotExecuted.
         var staleDispatch = await fx.Coordinator.DispatchPassiveScanAsync(new PassiveScanCommandRequest(
             OperationId: Guid.NewGuid().ToString("D"),
             DeviceCommandId: Guid.NewGuid().ToString("D"),
             ActionType: "PassiveScan",
             ActionVersion: "1",
-            SemanticDigest: "sha256:stale-gen",
+            SemanticDigest: "sha256:stale-permit",
             StartWavelengthNm: 400,
             EndWavelengthNm: 405,
             IntervalNm: 1,
             ScanSpeedCode: 7,
-            OverrideExpectedHostGeneration: originalHostGen + 99));
-        Assert.Equal(DeviceCommandStatus.StaleGeneration, staleDispatch.Status);
+            ExpectedConnectionSessionId: currentSession.ConnectionSessionId,
+            ExpectedAccessSessionId: "access-stale-mismatch",
+            AuthorityEpoch: currentSession.AuthorityEpoch));
+        Assert.Equal(DeviceCommandStatus.StalePermit, staleDispatch.Status);
+        Assert.Equal(DeviceOperationState.NotExecuted, staleDispatch.ExecutionState);
 
         // 2. FT-15: HostGeneration jump on Server MUST NOT automatically open ordinary acceptance!
         var afterJump = await fx.InstrumentRuntime.UpdateGateStateAsync(
@@ -1225,6 +1229,63 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
             rtFinal = await runtime2.GetRuntimeAsync("inst-phoenix-1");
             return rtFinal is { GateState: InstrumentGateStates.BlockedOperatorConfirmation, RequiresOperatorConfirmation: true };
         }, TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task QueuedArmedScanPermitTripletIsFrozenAtArmAndRejectedAsTerminalFailedAfterReconnectRestartOrRevocation()
+    {
+        var connStr = GetPostgresConnectionString();
+        if (string.IsNullOrWhiteSpace(connStr)) return;
+
+        // Disable background worker so Armed operations stay queued while permit is invalidated.
+        var fx = await StartFullStackAsync(connStr, enableBackgroundWorker: false);
+        var snapAtArm = fx.Coordinator.GetSessionSnapshot();
+        Assert.False(string.IsNullOrWhiteSpace(snapAtArm.ConnectionSessionId));
+        Assert.False(string.IsNullOrWhiteSpace(snapAtArm.AccessSessionId));
+
+        var startResp = await fx.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = "s1-r3-frozen-armed-001",
+            startWavelengthNm = 400.0,
+            endWavelengthNm = 405.0,
+            intervalNm = 1.0,
+            scanSpeedCode = 7,
+            sampleLabel = "Frozen-Triplet-Test",
+        });
+        Assert.Equal(HttpStatusCode.Accepted, startResp.StatusCode);
+        var created = await startResp.Content.ReadFromJsonAsync<AcquisitionRecord>(JsonOptions);
+        var opId = created!.OperationId!.Value;
+
+        var frozenOp = await fx.InstrumentRuntime.GetOperationAsync(opId);
+        Assert.NotNull(frozenOp);
+        Assert.Equal(InstrumentOperationState.Armed, frozenOp!.State);
+        Assert.Equal(snapAtArm.ConnectionSessionId, frozenOp.ConnectionSessionId);
+        Assert.Equal(snapAtArm.AccessSessionId, frozenOp.AccessSessionId);
+        Assert.Equal(snapAtArm.AuthorityEpoch, frozenOp.AuthorityEpoch);
+
+        // Disconnect and reconnect gRPC -> new AccessSessionId & incremented AuthorityEpoch!
+        await fx.DualStreamClient!.DisconnectAllAsync();
+        var reconnected = await fx.DualStreamClient.ConnectAsync();
+        Assert.True(reconnected.ControlAccepted);
+        Assert.True(reconnected.SpectrumAccepted);
+        Assert.NotEqual(snapAtArm.AccessSessionId, reconnected.BoundAccessSessionId);
+
+        // Advance pending Armed acquisition -> DeviceHost rejects stale permit (NotExecuted) and Server settles Failed!
+        await WaitUntilAsync(async () =>
+        {
+            await fx.AcquisitionService.AdvancePendingAcquisitionsOnceAsync();
+            var acq = await fx.AcquisitionService.GetAcquisitionAsync(created.AcquisitionId);
+            return acq is { State: AcquisitionState.Failed };
+        }, TimeSpan.FromSeconds(10));
+
+        var settled = await fx.AcquisitionService.GetAcquisitionAsync(created.AcquisitionId);
+        Assert.NotNull(settled);
+        Assert.Equal(AcquisitionState.Failed, settled!.State);
+        Assert.Equal(SpectrumCoverageState.None, settled.CoverageState);
+
+        var opAfter = await fx.InstrumentRuntime.GetOperationAsync(opId);
+        Assert.Equal(InstrumentOperationState.Failed, opAfter!.State);
+        Assert.Null(await fx.DeviceSession!.Journal.GetOperationAsync(opId.ToString("D")));
     }
 
     private Process StartDeviceHostChildProcess(

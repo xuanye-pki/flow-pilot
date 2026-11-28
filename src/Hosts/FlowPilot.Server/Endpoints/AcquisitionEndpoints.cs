@@ -293,7 +293,10 @@ public static class AcquisitionEndpoints
             }
 
             processGate.ApplyOperatorConfirmation(body.OperatorName.Trim(), body.Reason.Trim());
-            deviceHostGateway.ConfirmRecoveryAndReopenAcceptance(body.OperatorName.Trim(), body.Reason.Trim());
+            deviceHostGateway.ConfirmRecoveryAndReopenAcceptance(
+                body.OperatorName.Trim(),
+                body.Reason.Trim(),
+                result.Runtime?.AuthorityEpoch);
 
             var publisher = sp.GetService<IAcquisitionEventPublisher>();
             if (publisher is not null && result.Runtime is not null)

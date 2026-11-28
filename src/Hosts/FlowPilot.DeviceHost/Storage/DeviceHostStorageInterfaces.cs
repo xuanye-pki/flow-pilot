@@ -36,7 +36,7 @@ public interface ICommandJournal
         string actionType,
         string actionVersion,
         string semanticDigest,
-        long expectedHostGeneration,
+        long? expectedHostGeneration = null,
         CancellationToken cancellationToken = default);
 
     Task<PreInvokeJournalResult> TryJournalStopAsync(
@@ -159,7 +159,7 @@ public sealed class NoOpCommandJournalDecorator(ICommandJournal inner) : IComman
         string actionType,
         string actionVersion,
         string semanticDigest,
-        long expectedHostGeneration,
+        long? expectedHostGeneration = null,
         CancellationToken cancellationToken = default)
         => _inner.TryJournalPreInvokeAsync(operationId, deviceCommandId, actionType, actionVersion, semanticDigest, expectedHostGeneration, cancellationToken);
 
