@@ -24,6 +24,7 @@ public interface ICommandJournal
     string HostSessionId { get; }
     string ConnectionSessionId { get; }
     bool HasUnreconciledState { get; }
+    bool RequiresRecoveryConfirmationFlag => HasUnreconciledState;
     IReadOnlyList<string> RecoveredUnknownOperationIds { get; }
     IReadOnlyList<string> PendingSpoolOperationIds { get; }
 
@@ -147,6 +148,7 @@ public sealed class NoOpCommandJournalDecorator(ICommandJournal inner) : IComman
     public string HostSessionId => _inner.HostSessionId;
     public string ConnectionSessionId => _inner.ConnectionSessionId;
     public bool HasUnreconciledState => _inner.HasUnreconciledState;
+    public bool RequiresRecoveryConfirmationFlag => _inner.RequiresRecoveryConfirmationFlag;
     public IReadOnlyList<string> RecoveredUnknownOperationIds => _inner.RecoveredUnknownOperationIds;
     public IReadOnlyList<string> PendingSpoolOperationIds => _inner.PendingSpoolOperationIds;
 

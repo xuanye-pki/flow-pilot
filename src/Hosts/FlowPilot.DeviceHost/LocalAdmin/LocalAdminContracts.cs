@@ -24,17 +24,25 @@ public sealed record LocalAdminRequest(
     string? Reason = null,
     LocalAdminTechnicalOrigin? TechnicalOrigin = null);
 
+public sealed record LocalAdminBlockingReason(
+    string Code,
+    string Summary,
+    string NextStep);
+
 public sealed record LocalAdminSessionInfo(
     string HostSessionId,
     long HostGeneration,
     string ConnectionSessionId,
     long ConnectionGeneration,
     bool InstrumentConnected,
+    string InstrumentLinkState,
     string InstrumentState,
     bool CanAcceptNewOrdinaryWork,
+    bool CanExecuteNewScan,
     bool HasUnreconciledState,
     string? ActiveOperationId,
-    uint PendingSpoolChunks);
+    uint PendingSpoolChunks,
+    IReadOnlyList<LocalAdminBlockingReason> BlockingReasons);
 
 public sealed record LocalAdminOperationInfo(
     string OperationId,

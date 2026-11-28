@@ -53,8 +53,10 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
     private CancellationTokenSource? _controlCts;
     private Task? _controlReadTask;
     private Task? _controlWriteTask;
+    private Task? _controlStatusPushTask;
     private Channel<ControlHostMessage>? _controlUrgentOutbound;
     private Channel<ControlHostMessage>? _controlNormalOutbound;
+    private Channel<byte>? _statusPushSignal;
 
     private SocketsHttpHandler? _spectrumHandler;
     private GrpcChannel? _spectrumChannel;
@@ -282,6 +284,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         _controlCall = controlClient.ControlStream(cancellationToken: _controlCts.Token);
 
         var hw = _session.HardwareIdentity;
+        var initialStatusSnapshot = await BuildProtoStatusSnapshotAsync(cancellationToken).ConfigureAwait(false);
         var hello = new ControlHello
         {
             ProtocolVersion = DeviceHostProtocolVersion.Current,
@@ -301,6 +304,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                 : null,
             HasUnreconciledState = _session.Journal.HasUnreconciledState || _session.RequiresLocalOperatorConfirmation,
             InstrumentConnected = _session.IsConnected,
+            StatusSnapshot = initialStatusSnapshot,
         };
         hello.Capabilities.Add("PassiveScan.v1");
         foreach (var opId in _session.Store.RecoveredUnknownOperationIds)
@@ -346,10 +350,17 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             FullMode = BoundedChannelFullMode.Wait,
             SingleReader = true,
         });
+        _statusPushSignal = Channel.CreateBounded<byte>(new BoundedChannelOptions(1)
+        {
+            FullMode = BoundedChannelFullMode.DropWrite,
+            SingleReader = true,
+        });
 
         _controlWriteTask = RunControlWriterLoopAsync(_controlCall.RequestStream, _controlUrgentOutbound.Reader, _controlNormalOutbound.Reader, _controlCts.Token);
         _controlReadTask = RunControlReaderLoopAsync(_controlCall.ResponseStream, _controlCts.Token);
+        _controlStatusPushTask = RunControlStatusPushLoopAsync(_statusPushSignal.Reader, _controlCts.Token);
         _session.HostEventEmitted += OnSessionHostEventEmitted;
+        _session.StatusSnapshotChanged += RequestStatusSnapshotPush;
 
         // 2. Establish RawSpectrumStream on its own COMPLETELY INDEPENDENT handler + channel.
         var spectrumResult = await ConnectRawSpectrumStreamInternalAsync(cancellationToken).ConfigureAwait(false);
@@ -418,6 +429,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
     public async Task DisconnectControlStreamAsync()
     {
         _session.HostEventEmitted -= OnSessionHostEventEmitted;
+        _session.StatusSnapshotChanged -= RequestStatusSnapshotPush;
         if (_controlCall is not null)
         {
             _session.SetCanAcceptNewOrdinaryWork(false);
@@ -434,6 +446,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             await cts.CancelAsync().ConfigureAwait(false);
         }
 
+        _statusPushSignal?.Writer.TryComplete();
         _controlUrgentOutbound?.Writer.TryComplete();
         _controlNormalOutbound?.Writer.TryComplete();
         try
@@ -446,6 +459,12 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         catch
         {
             // Ignore shutdown errors.
+        }
+
+        if (_controlStatusPushTask is not null)
+        {
+            try { await _controlStatusPushTask.ConfigureAwait(false); } catch { }
+            _controlStatusPushTask = null;
         }
 
         if (_controlWriteTask is not null)
@@ -801,7 +820,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
 
     private async Task HandleGetSessionStateAsync(string correlationId, CancellationToken ct)
     {
-        var unacked = await _session.Store.CountTotalUnackedSpoolChunksAsync(ct).ConfigureAwait(false);
+        var snapshot = await BuildProtoStatusSnapshotAsync(ct).ConfigureAwait(false);
         var report = new SessionStateReport
         {
             HostSessionId = _session.Store.HostSessionId,
@@ -811,10 +830,11 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             AccessGeneration = BoundAccessGeneration,
             AccessSessionId = BoundAccessSessionId,
             InstrumentConnected = _session.IsConnected,
-            InstrumentState = _session.IsConnected ? (InstrumentStateCode)((int)_session.LastObservedSystemState + 1) : InstrumentStateCode.Disconnected,
+            InstrumentState = snapshot.InstrumentState,
             InstrumentErrorCode = _session.LastObservedErrorCode,
             CanAcceptNewOrdinaryWork = _session.CanAcceptNewOrdinaryWork,
-            PendingSpoolChunks = unacked,
+            PendingSpoolChunks = snapshot.PendingSpoolChunks,
+            StatusSnapshot = snapshot,
         };
         if (_session.ActiveOperationId is not null)
         {
@@ -829,6 +849,92 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                 SessionReport = report,
             }, ct).ConfigureAwait(false);
         }
+    }
+
+    private void RequestStatusSnapshotPush()
+    {
+        _statusPushSignal?.Writer.TryWrite(1);
+    }
+
+    private async Task RunControlStatusPushLoopAsync(ChannelReader<byte> signalReader, CancellationToken ct)
+    {
+        try
+        {
+            await foreach (var _ in signalReader.ReadAllAsync(ct).ConfigureAwait(false))
+            {
+                if (_controlNormalOutbound is null)
+                {
+                    continue;
+                }
+
+                var snapshot = await BuildProtoStatusSnapshotAsync(ct).ConfigureAwait(false);
+                var notice = new HostEventNotice
+                {
+                    EventType = "HostStatusSnapshotChanged",
+                    ObservedPoints = 0,
+                    StatusSnapshot = snapshot,
+                };
+                if (snapshot.HasActiveOperationId)
+                {
+                    notice.OperationId = snapshot.ActiveOperationId;
+                }
+
+                await _controlNormalOutbound.Writer.WriteAsync(new ControlHostMessage
+                {
+                    CorrelationId = Guid.NewGuid().ToString("N"),
+                    EventNotice = notice,
+                }, ct).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (ChannelClosedException)
+        {
+        }
+        catch (RpcException)
+        {
+        }
+    }
+
+    private async Task<HostStatusSnapshot> BuildProtoStatusSnapshotAsync(CancellationToken ct)
+    {
+        var (eligibility, pendingSpool) = await _session.EvaluateStatusAndSpoolAsync(1, ct).ConfigureAwait(false);
+        var hw = _session.HardwareIdentity;
+        var snapshot = new HostStatusSnapshot
+        {
+            HostSessionId = _session.Store.HostSessionId,
+            HostGeneration = _session.Store.HostGeneration,
+            ConnectionSessionId = _session.Store.ConnectionSessionId,
+            ConnectionGeneration = _session.Store.ConnectionGeneration,
+            HardwareIdentity = hw is not null
+                ? new HardwareIdentityInfo
+                {
+                    SerialNumber = hw.SerialNumber,
+                    Model = hw.Model,
+                    FirmwareVersion = hw.FirmwareVersion,
+                    HardwareVersion = hw.HardwareVersion,
+                }
+                : null,
+            InstrumentLinkState = eligibility.InstrumentLinkState,
+            InstrumentState = _session.IsConnected
+                ? (InstrumentStateCode)((int)_session.LastObservedSystemState + 1)
+                : InstrumentStateCode.Disconnected,
+            CanExecuteNewScan = eligibility.CanExecuteNewScan,
+            PendingSpoolChunks = pendingSpool,
+        };
+        if (_session.IsConnected)
+        {
+            snapshot.InstrumentErrorCode = _session.LastObservedErrorCode;
+        }
+
+        if (_session.ActiveOperationId is { } activeOp)
+        {
+            snapshot.ActiveOperationId = activeOp;
+        }
+
+        snapshot.BlockingReasons.AddRange(eligibility.BlockingReasons);
+        return snapshot;
     }
 
     private async Task RunSpectrumReaderLoopAsync(
@@ -941,6 +1047,8 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                 },
             }, ct).ConfigureAwait(false);
         }
+
+        RequestStatusSnapshotPush();
     }
 
     private static async Task RunControlWriterLoopAsync(

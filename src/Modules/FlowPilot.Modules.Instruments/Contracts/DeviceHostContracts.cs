@@ -15,6 +15,69 @@ public interface IDeviceHostGateObserver
 {
     void OnCommunicationDisconnected(string reason);
     void OnCommunicationReconnected(string deviceHostId, bool hasUnreconciledState);
+    void OnHostStatusChanged(DeviceHostSessionSnapshot snapshot) { }
+}
+
+public enum InstrumentLinkState
+{
+    Unspecified = 0,
+    Connected = 1,
+    ReconnectingFast = 2,
+    OfflineRetrying = 3,
+    PollingTimeoutHold = 4,
+    HardwareIdentityMismatch = 5,
+}
+
+public enum HostBlockingReasonCode
+{
+    Unspecified = 0,
+    InstrumentReconnecting = 1,
+    InstrumentOffline = 2,
+    InstrumentPollingTimeoutHold = 3,
+    InstrumentNotIdle = 4,
+    HardwareIdentityMismatch = 5,
+    ActiveOperationInProgress = 6,
+    PendingSpoolBacklog = 7,
+    UnconfirmedUnknownOperation = 8,
+    RecoveryConfirmationRequired = 9,
+    InsufficientStorageSpace = 10,
+    ConfirmationSyncPending = 11,
+    ShuttingDown = 12,
+}
+
+public sealed record HostBlockingReason(
+    HostBlockingReasonCode Code,
+    string Summary,
+    string NextStep);
+
+public static class HostStatusCodeFormatter
+{
+    public static string ToWireCode(InstrumentLinkState state) => state switch
+    {
+        InstrumentLinkState.Connected => "CONNECTED",
+        InstrumentLinkState.ReconnectingFast => "RECONNECTING_FAST",
+        InstrumentLinkState.OfflineRetrying => "OFFLINE_RETRYING",
+        InstrumentLinkState.PollingTimeoutHold => "POLLING_TIMEOUT_HOLD",
+        InstrumentLinkState.HardwareIdentityMismatch => "HARDWARE_IDENTITY_MISMATCH",
+        _ => "UNSPECIFIED",
+    };
+
+    public static string ToWireCode(HostBlockingReasonCode code) => code switch
+    {
+        HostBlockingReasonCode.InstrumentReconnecting => "INSTRUMENT_RECONNECTING",
+        HostBlockingReasonCode.InstrumentOffline => "INSTRUMENT_OFFLINE",
+        HostBlockingReasonCode.InstrumentPollingTimeoutHold => "INSTRUMENT_POLLING_TIMEOUT_HOLD",
+        HostBlockingReasonCode.InstrumentNotIdle => "INSTRUMENT_NOT_IDLE",
+        HostBlockingReasonCode.HardwareIdentityMismatch => "HARDWARE_IDENTITY_MISMATCH",
+        HostBlockingReasonCode.ActiveOperationInProgress => "ACTIVE_OPERATION_IN_PROGRESS",
+        HostBlockingReasonCode.PendingSpoolBacklog => "PENDING_SPOOL_BACKLOG",
+        HostBlockingReasonCode.UnconfirmedUnknownOperation => "UNCONFIRMED_UNKNOWN_OPERATION",
+        HostBlockingReasonCode.RecoveryConfirmationRequired => "RECOVERY_CONFIRMATION_REQUIRED",
+        HostBlockingReasonCode.InsufficientStorageSpace => "INSUFFICIENT_STORAGE_SPACE",
+        HostBlockingReasonCode.ConfirmationSyncPending => "CONFIRMATION_SYNC_PENDING",
+        HostBlockingReasonCode.ShuttingDown => "SHUTTING_DOWN",
+        _ => "UNSPECIFIED",
+    };
 }
 
 public sealed record DeviceHardwareIdentity(
@@ -40,7 +103,14 @@ public sealed record DeviceHostSessionSnapshot(
     bool RequiresOperatorConfirmation,
     DeviceHardwareIdentity? HardwareIdentity,
     string? LastGateReason,
-    string? AccessSessionId = null);
+    string? AccessSessionId = null,
+    InstrumentLinkState InstrumentLinkState = InstrumentLinkState.Unspecified,
+    string InstrumentState = "Unknown",
+    uint? InstrumentErrorCode = null,
+    bool CanExecuteNewScan = false,
+    IReadOnlyList<HostBlockingReason>? BlockingReasons = null,
+    uint PendingSpoolChunks = 0,
+    string? ActiveOperationId = null);
 
 public enum DeviceCommandStatus
 {
@@ -160,7 +230,10 @@ public sealed record DeviceHostLiveSessionState(
     bool InstrumentConnected,
     uint PendingSpoolChunks,
     string? ActiveOperationId,
-    string? Detail = null);
+    string? Detail = null,
+    InstrumentLinkState InstrumentLinkState = InstrumentLinkState.Unspecified,
+    bool CanExecuteNewScan = false,
+    IReadOnlyList<HostBlockingReason>? BlockingReasons = null);
 
 /// <summary>
 /// Clean business port owned by FlowPilot.Modules.Instruments (zero gRPC/Protobuf/SDK types).

@@ -30,57 +30,67 @@ export function StatusGateBar({
   const [reason, setReason] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
 
-  const runtime = systemStatus?.instrumentRuntime ?? null;
-  const processGate = systemStatus?.processGate ?? null;
-  const hostSession = systemStatus?.deviceHostSession ?? null;
+  const serverPermit = systemStatus?.serverPermit ?? null;
+  const hostReadiness = systemStatus?.deviceHostReadiness ?? null;
 
   const hasUnknownOperation = Boolean(
-    runtime?.hasUnknownOperation || runtime?.gateState === 'BlockedUnknownOperation',
+    serverPermit?.hasUnknownOperation || serverPermit?.gateState === 'BlockedUnknownOperation',
   );
 
   const isCommunicationDown = Boolean(
-    (processGate && !processGate.isCommunicationHealthy) ||
-      runtime?.gateState === 'BlockedCommunication',
+    serverPermit && (!serverPermit.isCommunicationHealthy || serverPermit.gateState === 'BlockedCommunication'),
   );
 
-  const requiresConfirmation = Boolean(
-    !hasUnknownOperation &&
+  const canSubmitConfirmation = Boolean(
+    serverPermit &&
+      !hasUnknownOperation &&
       !isCommunicationDown &&
-      runtime &&
-      (runtime.requiresOperatorConfirmation ||
-        processGate?.requiresOperatorConfirmation ||
-        hostSession?.requiresOperatorConfirmation ||
-        runtime.gateState === 'BlockedOperatorConfirmation'),
+      serverPermit.canSubmitConfirmation &&
+      serverPermit.runtimeVersion !== null,
   );
 
   const canAcceptNewWork = Boolean(systemStatus?.canAcceptNewWork && serverReachable);
 
   const deviceHostConnected = Boolean(
-    hostSession?.controlStreamConnected && hostSession?.spectrumStreamConnected,
+    hostReadiness?.controlStreamConnected && hostReadiness?.spectrumStreamConnected,
   );
 
-  const hardware = hostSession?.hardwareIdentity ?? null;
+  const hardware = hostReadiness?.hardwareIdentity ?? null;
 
-  const blockingReason =
+  const serverConfirmedHostBlocked = Boolean(
+    serverReachable &&
+      serverPermit &&
+      hostReadiness &&
+      serverPermit.canAcceptNewWork &&
+      !hostReadiness.canExecuteNewScan,
+  );
+
+  const overallGateSummary = canAcceptNewWork
+    ? 'Open (Ready)'
+    : !systemStatus
+      ? 'Blocked (Unavailable)'
+      : serverPermit && !serverPermit.persistenceConfigured
+        ? 'Blocked (Persistence not configured)'
+        : serverPermit && !serverPermit.canAcceptNewWork
+          ? `Blocked (${serverPermit.gateState})`
+          : `Blocked (${hostReadiness?.instrumentLinkState ?? 'DeviceHostNotReady'})`;
+
+  const serverBlockingReason =
     statusError ??
-    runtime?.gateReason ??
-    processGate?.communicationGateReason ??
-    hostSession?.lastGateReason ??
+    serverPermit?.gateReason ??
     (!serverReachable
       ? 'Server is unreachable.'
       : !systemStatus
         ? 'Authoritative system status is unavailable.'
-        : !runtime
+        : serverPermit && !serverPermit.persistenceConfigured
           ? 'Acquisition persistence is not configured; configure PostgreSQL on Server.'
-          : !deviceHostConnected
-            ? 'DeviceHost dual streams are not connected.'
-            : runtime.activeOperationId
-              ? `Instrument busy with operation ${runtime.activeOperationId}.`
-              : null);
+          : serverPermit?.activeOperationId
+            ? `Instrument busy with operation ${serverPermit.activeOperationId}.`
+            : null);
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!runtime) {
+    if (!serverPermit || serverPermit.runtimeVersion === null) {
       return;
     }
 
@@ -93,10 +103,10 @@ export function StatusGateBar({
 
     setValidationError(null);
     await onConfirmRecovery({
-      instrumentId: systemStatus?.instrumentId ?? runtime.instrumentId,
+      instrumentId: systemStatus?.instrumentId ?? 'inst-phoenix-1',
       operatorName: trimmedName,
       reason: trimmedReason,
-      expectedRuntimeVersion: runtime.version,
+      expectedRuntimeVersion: serverPermit.runtimeVersion,
     });
     setOperatorName('');
     setReason('');
@@ -137,8 +147,10 @@ export function StatusGateBar({
           <span className="pill-label">DeviceHost</span>
           <span className="pill-value">
             {deviceHostConnected
-              ? `${hostSession?.deviceHostId ?? 'Connected'} (Gen ${hostSession?.hostGeneration ?? 0}/${hostSession?.connectionGeneration ?? 0})`
-              : systemStatus ? 'Disconnected' : 'Unknown'}
+              ? `${hostReadiness?.deviceHostId ?? 'Connected'} (Gen ${hostReadiness?.hostGeneration ?? 0}/${hostReadiness?.connectionGeneration ?? 0})`
+              : systemStatus
+                ? 'Disconnected'
+                : 'Unknown'}
           </span>
         </div>
 
@@ -147,15 +159,15 @@ export function StatusGateBar({
           <span className="pill-value">
             {hardware
               ? `${hardware.model} · S/N ${hardware.serialNumber} · FW ${hardware.firmwareVersion}`
-              : systemStatus ? 'Not Attached' : 'Unknown'}
+              : systemStatus
+                ? 'Not Attached'
+                : 'Unknown'}
           </span>
         </div>
 
         <div className={`status-pill ${canAcceptNewWork ? 'pill-ok' : 'pill-error'}`}>
           <span className="pill-label">CanAcceptNewWork</span>
-          <span className="pill-value">
-            {canAcceptNewWork ? 'Open (Ready)' : `Blocked (${runtime?.gateState ?? (systemStatus ? 'Persistence not configured' : 'Unavailable')})`}
-          </span>
+          <span className="pill-value">{overallGateSummary}</span>
         </div>
       </div>
 
@@ -165,26 +177,121 @@ export function StatusGateBar({
         </div>
       )}
 
-      {!canAcceptNewWork && blockingReason && !hasUnknownOperation && (
+      {serverConfirmedHostBlocked && (
         <div className="gate-notice gate-notice-warn" role="status">
-          <strong>Acceptance Gate Closed:</strong> {blockingReason}
+          <strong>提示：</strong> Server 确认已记录，无需重复提交；请按 DeviceHost 下一步处理
         </div>
       )}
 
-      {hasUnknownOperation && (
-        <div className="gate-notice gate-notice-critical" role="alert">
-          <strong>Unknown Operation Blocking Gate:</strong>{' '}
-          {runtime?.gateReason ?? 'A prior physical operation outcome is Unknown.'}{' '}
-          This block cannot be bypassed by PreSecurityTechnicalConfirmation or an instrument Idle report.
+      {systemStatus && serverPermit && hostReadiness && (
+        <div className="gate-zones-grid">
+          <section className="gate-zone" aria-label="Server 业务许可">
+            <div className="gate-zone-header">
+              <h2>Server 业务许可</h2>
+              <span className={`zone-badge ${serverPermit.canAcceptNewWork ? 'zone-ok' : 'zone-blocked'}`}>
+                {serverPermit.canAcceptNewWork ? 'Open' : `Blocked (${serverPermit.gateState})`}
+              </span>
+            </div>
+
+            <dl className="gate-zone-kv">
+              <dt>Gate State</dt>
+              <dd>{serverPermit.gateState}</dd>
+              <dt>Runtime Version</dt>
+              <dd>{serverPermit.runtimeVersion ?? '—'}</dd>
+              <dt>Authority Epoch</dt>
+              <dd>{serverPermit.authorityEpoch}</dd>
+              <dt>Confirmation Needed</dt>
+              <dd>{serverPermit.requiresOperatorConfirmation ? 'Yes' : 'No'}</dd>
+            </dl>
+
+            {!serverPermit.canAcceptNewWork && serverBlockingReason && !hasUnknownOperation && (
+              <div className="gate-notice gate-notice-warn" role="status">
+                <strong>Acceptance Gate Closed:</strong> {serverBlockingReason}
+              </div>
+            )}
+
+            {hasUnknownOperation && (
+              <div className="gate-notice gate-notice-critical" role="alert">
+                <strong>Unknown Operation Blocking Gate:</strong>{' '}
+                {serverPermit.gateReason ?? 'A prior physical operation outcome is Unknown.'}{' '}
+                This block cannot be bypassed by PreSecurityTechnicalConfirmation or an instrument Idle report.
+              </div>
+            )}
+
+            {serverPermit.pendingConfirmationOperations.length > 0 && (
+              <div className="pending-ops-box">
+                <strong>待核对原操作 ({serverPermit.pendingConfirmationOperations.length})</strong>
+                <ul className="pending-ops-list">
+                  {serverPermit.pendingConfirmationOperations.map((op) => (
+                    <li key={op.operationId}>
+                      <code>{op.operationId}</code> · {op.state}
+                      {op.statusDetail ? ` — ${op.statusDetail}` : ''}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {serverPermit.latestConfirmation && (
+              <div className="confirmation-summary">
+                <strong>最近确认摘要：</strong>
+                <span>
+                  {serverPermit.latestConfirmation.operatorName} ({serverPermit.latestConfirmation.reason}) · v
+                  {serverPermit.latestConfirmation.resultingRuntimeVersion}
+                </span>
+              </div>
+            )}
+          </section>
+
+          <section className="gate-zone" aria-label="DeviceHost 执行就绪">
+            <div className="gate-zone-header">
+              <h2>DeviceHost 执行就绪</h2>
+              <span className={`zone-badge ${hostReadiness.canExecuteNewScan ? 'zone-ok' : 'zone-blocked'}`}>
+                {hostReadiness.canExecuteNewScan ? 'Ready' : 'Blocked'}
+              </span>
+            </div>
+
+            <dl className="gate-zone-kv">
+              <dt>Link State</dt>
+              <dd className="mono-id">{hostReadiness.instrumentLinkState}</dd>
+              <dt>Instrument State</dt>
+              <dd>{hostReadiness.instrumentState}</dd>
+              <dt>gRPC Streams</dt>
+              <dd>
+                Control: {hostReadiness.controlStreamConnected ? 'Connected' : 'Down'} / Spectrum:{' '}
+                {hostReadiness.spectrumStreamConnected ? 'Connected' : 'Down'}
+              </dd>
+              <dt>Pending Spool Chunks</dt>
+              <dd>{hostReadiness.pendingSpoolChunks}</dd>
+              <dt>Active Operation</dt>
+              <dd>{hostReadiness.activeOperationId ?? 'None'}</dd>
+            </dl>
+
+            {hostReadiness.blockingReasons.length > 0 ? (
+              <ul className="blocking-reasons-list" aria-label="DeviceHost Blocking Reasons">
+                {hostReadiness.blockingReasons.map((item) => (
+                  <li key={item.code} className="blocking-reason-item">
+                    <span className="blocking-reason-code">{item.code}</span>
+                    <p className="blocking-reason-summary">{item.summary}</p>
+                    <p className="blocking-reason-next">
+                      <strong>下一步：</strong> {item.nextStep}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="empty-hint">No active DeviceHost blocking reasons.</p>
+            )}
+          </section>
         </div>
       )}
 
-      {requiresConfirmation && runtime && (
+      {canSubmitConfirmation && serverPermit && (
         <form className="confirm-form" onSubmit={handleSubmit} aria-label="PreSecurityTechnicalConfirmation">
           <div className="confirm-header">
             <div>
               <strong>PreSecurityTechnicalConfirmation Required</strong>
-              <span className="confirm-version"> · Runtime Version: {runtime.version}</span>
+              <span className="confirm-version"> · Runtime Version: {serverPermit.runtimeVersion}</span>
             </div>
             <p className="confirm-subtitle">
               Verify physical chamber safety and completed reconciliation before reopening scan acceptance.

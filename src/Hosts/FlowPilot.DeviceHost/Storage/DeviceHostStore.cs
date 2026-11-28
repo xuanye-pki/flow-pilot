@@ -86,11 +86,13 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
 {
     private readonly SqliteConnection _connection;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly List<string> _unknownOperationIds = [];
     private long _hostGeneration;
     private long _connectionGeneration;
     private string _hostSessionId = string.Empty;
     private string _connectionSessionId = string.Empty;
     private volatile bool _hasUnreconciledState;
+    private volatile bool _hasRecoveryConfirmationFlag;
 
     private DeviceHostStore(
         string databasePath,
@@ -110,6 +112,8 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
         get => _hasUnreconciledState;
         private set => _hasUnreconciledState = value;
     }
+
+    public bool RequiresRecoveryConfirmationFlag => _hasRecoveryConfirmationFlag;
 
     public IReadOnlyList<string> RecoveredUnknownOperationIds { get; private set; } = [];
     public IReadOnlyList<string> PendingSpoolOperationIds { get; private set; } = [];
@@ -441,6 +445,12 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
 
             if (newState == JournalExecutionState.Unknown)
             {
+                if (!_unknownOperationIds.Contains(operationId, StringComparer.Ordinal))
+                {
+                    _unknownOperationIds.Add(operationId);
+                    RecoveredUnknownOperationIds = _unknownOperationIds.ToArray();
+                }
+
                 HasUnreconciledState = true;
             }
         }
@@ -934,6 +944,7 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
 
         HasUnreconciledState = true;
+        _hasRecoveryConfirmationFlag = true;
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -1001,7 +1012,13 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
 
             if (unsettledOrUnknownCount == 0)
             {
+                _unknownOperationIds.Clear();
                 RecoveredUnknownOperationIds = [];
+            }
+
+            if (pendingSpoolCount == 0 && unsettledOrUnknownCount == 0)
+            {
+                _hasRecoveryConfirmationFlag = false;
             }
 
             HasUnreconciledState = pendingSpoolCount > 0 || unsettledOrUnknownCount > 0;
@@ -1239,8 +1256,11 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
         Volatile.Write(ref _connectionGeneration, currentConnGen);
         _hostSessionId = nextHostSession;
         _connectionSessionId = nextConnSession;
+        _unknownOperationIds.Clear();
+        _unknownOperationIds.AddRange(recoveredUnknown);
         RecoveredUnknownOperationIds = recoveredUnknown;
         PendingSpoolOperationIds = pendingSpoolOps;
+        _hasRecoveryConfirmationFlag = recoveryFlagCount > 0;
         HasUnreconciledState = recoveredUnknown.Count > 0 || pendingSpoolOps.Count > 0 || recoveryFlagCount > 0;
     }
 

@@ -172,6 +172,67 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
         return row is null ? null : MapOperation(row);
     }
 
+    public async Task<IReadOnlyList<InstrumentOperationRecord>> GetPendingConfirmationOperationsAsync(
+        string instrumentId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(instrumentId);
+
+        await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var rows = await conn.QueryAsync<OperationRow>(
+            new CommandDefinition(
+                """
+                SELECT operation_id AS OperationId,
+                       instrument_id AS InstrumentId,
+                       device_command_id AS DeviceCommandId,
+                       action_type AS ActionType,
+                       action_version AS ActionVersion,
+                       semantic_digest AS SemanticDigest,
+                       authority_epoch AS AuthorityEpoch,
+                       host_generation AS HostGeneration,
+                       connection_generation AS ConnectionGeneration,
+                       state AS State,
+                       status_detail AS StatusDetail,
+                       version AS Version,
+                       created_at_utc AS CreatedAtUtc,
+                       updated_at_utc AS UpdatedAtUtc
+                FROM instruments.instrument_operations
+                WHERE instrument_id = @InstrumentId
+                  AND state = 'Unknown'
+                ORDER BY created_at_utc DESC;
+                """,
+                new { InstrumentId = instrumentId },
+                cancellationToken: cancellationToken)).ConfigureAwait(false);
+
+        return rows.Select(MapOperation).ToArray();
+    }
+
+    public async Task<TechnicalConfirmationSummary?> GetLatestConfirmationAsync(
+        string instrumentId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(instrumentId);
+
+        await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await conn.QuerySingleOrDefaultAsync<TechnicalConfirmationSummary>(
+            new CommandDefinition(
+                """
+                SELECT confirmation_id AS ConfirmationId,
+                       instrument_id AS InstrumentId,
+                       operator_name AS OperatorName,
+                       reason AS Reason,
+                       expected_runtime_version AS ExpectedRuntimeVersion,
+                       resulting_runtime_version AS ResultingRuntimeVersion,
+                       confirmed_at_utc AS ConfirmedAtUtc
+                FROM instruments.technical_confirmations
+                WHERE instrument_id = @InstrumentId
+                ORDER BY confirmed_at_utc DESC
+                LIMIT 1;
+                """,
+                new { InstrumentId = instrumentId },
+                cancellationToken: cancellationToken)).ConfigureAwait(false);
+    }
+
     public async Task<InstrumentRuntimeSnapshot> UpdateGateStateAsync(
         string instrumentId,
         string gateState,

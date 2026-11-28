@@ -3,8 +3,8 @@ using System.Security.Cryptography.X509Certificates;
 using System.Threading.Channels;
 using FlowPilot.DeviceHost.Protocol;
 using FlowPilot.DeviceHost.Protocol.V1;
-using FlowPilot.Modules.Instruments.Contracts;
 using Grpc.Core;
+using Contracts = FlowPilot.Modules.Instruments.Contracts;
 
 namespace FlowPilot.Server.DeviceHostAdapter;
 
@@ -14,11 +14,11 @@ namespace FlowPilot.Server.DeviceHostAdapter;
 /// control rejection, session/generation binding across streams, bounded queues with strict Stop priority,
 /// and immediate acceptance gate closure on either stream disconnect (ADR-0002 / ADR-0005).
 /// </summary>
-public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
+public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
 {
-    private readonly IDeviceHostRegistry _registry;
-    private readonly IDeviceHostGateObserver? _gateObserver;
-    private readonly IInstrumentRuntimeService? _runtimeService;
+    private readonly Contracts.IDeviceHostRegistry _registry;
+    private readonly Contracts.IDeviceHostGateObserver? _gateObserver;
+    private readonly Contracts.IInstrumentRuntimeService? _runtimeService;
     private readonly string _instrumentId;
     private readonly Lock _stateLock = new();
     private readonly SemaphoreSlim _epochSyncLock = new(1, 1);
@@ -34,12 +34,19 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
     private long _accessGeneration;
     private string? _boundAccessSessionId;
     private long _syncedAuthorityEpoch = 1;
-    private DeviceHardwareIdentity? _hardwareIdentity;
+    private Contracts.DeviceHardwareIdentity? _hardwareIdentity;
     private bool _hasConnectedBefore;
     private bool _requiresReconciliation;
     private bool _requiresOperatorConfirmation;
     private bool _canAcceptNewOrdinaryWork;
     private string? _lastGateReason;
+    private Contracts.InstrumentLinkState _instrumentLinkState = Contracts.InstrumentLinkState.Unspecified;
+    private string _instrumentState = "Unknown";
+    private uint? _instrumentErrorCode;
+    private bool _hostCanExecuteNewScan;
+    private IReadOnlyList<Contracts.HostBlockingReason> _hostBlockingReasons = [];
+    private uint _pendingSpoolChunks;
+    private string? _activeOperationId;
 
     private int _inFlightRequests;
 
@@ -47,10 +54,10 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
     private readonly ConcurrentDictionary<string, TaskCompletionSource<SpectrumHostMessage>> _pendingSpectrumRequests = new(StringComparer.Ordinal);
 
     public DeviceHostBridgeCoordinator(
-        IDeviceHostRegistry registry,
-        IDeviceHostGateObserver? gateObserver = null,
-        IInstrumentRuntimeService? runtimeService = null,
-        InstrumentsPersistenceOptions? persistenceOptions = null)
+        Contracts.IDeviceHostRegistry registry,
+        Contracts.IDeviceHostGateObserver? gateObserver = null,
+        Contracts.IInstrumentRuntimeService? runtimeService = null,
+        Contracts.InstrumentsPersistenceOptions? persistenceOptions = null)
     {
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
         _gateObserver = gateObserver;
@@ -63,11 +70,11 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
     public TimeSpan ControlRequestTimeout { get; set; } = DeviceHostProtocolLimits.ControlRequestTimeout;
     public TimeSpan ChunkFetchTimeout { get; set; } = DeviceHostProtocolLimits.ChunkFetchTimeout;
 
-    public DeviceHostSessionSnapshot GetSessionSnapshot()
+    public Contracts.DeviceHostSessionSnapshot GetSessionSnapshot()
     {
         lock (_stateLock)
         {
-            return new DeviceHostSessionSnapshot(
+            return new Contracts.DeviceHostSessionSnapshot(
                 DeviceHostId: _boundDeviceHostId,
                 HostSessionId: _boundHostSessionId,
                 HostGeneration: _boundHostGeneration,
@@ -84,7 +91,14 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
                 RequiresOperatorConfirmation: _requiresOperatorConfirmation,
                 HardwareIdentity: _hardwareIdentity,
                 LastGateReason: _lastGateReason,
-                AccessSessionId: _boundAccessSessionId);
+                AccessSessionId: _boundAccessSessionId,
+                InstrumentLinkState: _instrumentLinkState,
+                InstrumentState: _instrumentState,
+                InstrumentErrorCode: _instrumentErrorCode,
+                CanExecuteNewScan: _hostCanExecuteNewScan && _activeControl is not null && _activeSpectrum is not null,
+                BlockingReasons: _hostBlockingReasons,
+                PendingSpoolChunks: _pendingSpoolChunks,
+                ActiveOperationId: _activeOperationId);
         }
     }
 
@@ -109,7 +123,7 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
         }
     }
 
-    public async Task<DeviceHostLiveSessionState> QueryHostSessionStateAsync(
+    public async Task<Contracts.DeviceHostLiveSessionState> QueryHostSessionStateAsync(
         CancellationToken cancellationToken = default)
     {
         ControlStreamHandle? control;
@@ -120,7 +134,7 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
 
         if (control is null)
         {
-            return new DeviceHostLiveSessionState(
+            return new Contracts.DeviceHostLiveSessionState(
                 Reachable: false,
                 InstrumentConnected: false,
                 PendingSpoolChunks: 0,
@@ -139,13 +153,27 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
 
             var reply = await SendControlRequestAsync(control, correlationId, message, isUrgentStop: false, cancellationToken).ConfigureAwait(false);
             var report = reply.SessionReport;
-            return new DeviceHostLiveSessionState(
+            Contracts.DeviceHostSessionSnapshot? updatedSnap = null;
+            if (report.StatusSnapshot is not null)
+            {
+                lock (_stateLock)
+                {
+                    ApplyHostStatusSnapshotLocked(report.StatusSnapshot);
+                }
+
+                updatedSnap = GetSessionSnapshot();
+            }
+
+            return new Contracts.DeviceHostLiveSessionState(
                 Reachable: true,
                 InstrumentConnected: report.InstrumentConnected,
                 PendingSpoolChunks: report.PendingSpoolChunks,
                 ActiveOperationId: report.HasActiveOperationId && !string.IsNullOrWhiteSpace(report.ActiveOperationId)
                     ? report.ActiveOperationId
-                    : null);
+                    : null,
+                InstrumentLinkState: updatedSnap?.InstrumentLinkState ?? Contracts.InstrumentLinkState.Unspecified,
+                CanExecuteNewScan: updatedSnap?.CanExecuteNewScan ?? false,
+                BlockingReasons: updatedSnap?.BlockingReasons);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -153,7 +181,7 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
         }
         catch (Exception ex)
         {
-            return new DeviceHostLiveSessionState(
+            return new Contracts.DeviceHostLiveSessionState(
                 Reachable: false,
                 InstrumentConnected: false,
                 PendingSpoolChunks: 0,
@@ -324,12 +352,17 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
                 _boundConnectionSessionId = hello.ConnectionSessionId;
                 _boundConnectionGeneration = hello.ConnectionGeneration;
                 _hardwareIdentity = hello.HardwareIdentity is not null
-                    ? new DeviceHardwareIdentity(
+                    ? new Contracts.DeviceHardwareIdentity(
                         hello.HardwareIdentity.SerialNumber,
                         hello.HardwareIdentity.Model,
                         hello.HardwareIdentity.FirmwareVersion,
                         hello.HardwareIdentity.HardwareVersion)
                     : null;
+
+                if (hello.StatusSnapshot is not null)
+                {
+                    ApplyHostStatusSnapshotLocked(hello.StatusSnapshot);
+                }
 
                 // If this is a reconnect or Host has unreconciled state, require reconciliation + operator confirmation.
                 if (_hasConnectedBefore || hello.HasUnreconciledState)
@@ -384,36 +417,57 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
             while (await requestStream.MoveNext(streamCts.Token).ConfigureAwait(false))
             {
                 var msg = requestStream.Current;
-                if (msg.PayloadCase == ControlHostMessage.PayloadOneofCase.EventNotice &&
-                    string.Equals(msg.EventNotice.EventType, "LocalCliStopExecuted", StringComparison.Ordinal))
+                if (msg.PayloadCase == ControlHostMessage.PayloadOneofCase.EventNotice)
                 {
-                    var cliReason = msg.EventNotice.HasDetail
-                        ? msg.EventNotice.Detail
-                        : "Local CLI stop executed on DeviceHost; operator recovery confirmation required.";
+                    var notice = msg.EventNotice;
+                    var isCliStop = string.Equals(notice.EventType, "LocalCliStopExecuted", StringComparison.Ordinal);
+                    var hasSnapshot = notice.StatusSnapshot is not null;
+                    string? cliReason = null;
+
                     lock (_stateLock)
                     {
-                        _canAcceptNewOrdinaryWork = false;
-                        _requiresOperatorConfirmation = true;
-                        _lastGateReason = cliReason;
+                        if (notice.StatusSnapshot is { } statusSnap)
+                        {
+                            ApplyHostStatusSnapshotLocked(statusSnap);
+                        }
+
+                        if (isCliStop)
+                        {
+                            cliReason = notice.HasDetail
+                                ? notice.Detail
+                                : "Local CLI stop executed on DeviceHost; operator recovery confirmation required.";
+                            _canAcceptNewOrdinaryWork = false;
+                            _requiresOperatorConfirmation = true;
+                            _lastGateReason = cliReason;
+                        }
                     }
 
-                    var revokedEpoch = await RevokePermitInRuntimeAsync(
-                        InstrumentGateStates.BlockedReconciling,
-                        cliReason,
-                        streamCts.Token).ConfigureAwait(false);
-
-                    handle.TryEnqueueNormal(new ControlServerMessage
+                    if (isCliStop)
                     {
-                        CorrelationId = Guid.NewGuid().ToString("N"),
-                        GateUpdate = new GateUpdateNotice
-                        {
-                            CanAcceptNewOrdinaryWork = false,
-                            AuthorityEpoch = revokedEpoch,
-                            Reason = cliReason,
-                        },
-                    });
+                        var revokedEpoch = await RevokePermitInRuntimeAsync(
+                            Contracts.InstrumentGateStates.BlockedReconciling,
+                            cliReason!,
+                            streamCts.Token).ConfigureAwait(false);
 
-                    _gateObserver?.OnCommunicationReconnected(hello.DeviceHostId, hasUnreconciledState: true);
+                        handle.TryEnqueueNormal(new ControlServerMessage
+                        {
+                            CorrelationId = Guid.NewGuid().ToString("N"),
+                            GateUpdate = new GateUpdateNotice
+                            {
+                                CanAcceptNewOrdinaryWork = false,
+                                AuthorityEpoch = revokedEpoch,
+                                Reason = cliReason!,
+                            },
+                        });
+
+                        _gateObserver?.OnCommunicationReconnected(hello.DeviceHostId, hasUnreconciledState: true);
+                    }
+
+                    if (hasSnapshot || string.Equals(notice.EventType, "HostStatusSnapshotChanged", StringComparison.Ordinal))
+                    {
+                        _gateObserver?.OnHostStatusChanged(GetSessionSnapshot());
+                    }
+
                     continue;
                 }
 
@@ -453,6 +507,7 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
                     _activeControl = null;
                     _boundAccessSessionId = null;
                     _canAcceptNewOrdinaryWork = false;
+                    _hostCanExecuteNewScan = false;
                     _requiresReconciliation = true;
                     _requiresOperatorConfirmation = true;
                     _lastGateReason = "ControlStream disconnected.";
@@ -464,7 +519,7 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
             {
                 FailAllPending(_pendingControlRequests, "ControlStream disconnected.");
                 await RevokePermitInRuntimeAsync(
-                    InstrumentGateStates.BlockedCommunication,
+                    Contracts.InstrumentGateStates.BlockedCommunication,
                     "ControlStream disconnected.",
                     CancellationToken.None).ConfigureAwait(false);
                 _gateObserver?.OnCommunicationDisconnected("ControlStream disconnected.");
@@ -661,7 +716,7 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
             {
                 FailAllPending(_pendingSpectrumRequests, "RawSpectrumStream disconnected.");
                 var revokedEpoch = await RevokePermitInRuntimeAsync(
-                    InstrumentGateStates.BlockedCommunication,
+                    Contracts.InstrumentGateStates.BlockedCommunication,
                     "RawSpectrumStream disconnected.",
                     CancellationToken.None).ConfigureAwait(false);
 
@@ -681,8 +736,8 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
         }
     }
 
-    public async Task<DeviceCommandDispatchResult> DispatchPassiveScanAsync(
-        PassiveScanCommandRequest request,
+    public async Task<Contracts.DeviceCommandDispatchResult> DispatchPassiveScanAsync(
+        Contracts.PassiveScanCommandRequest request,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -696,13 +751,13 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
         {
             if (_activeControl is null || _activeSpectrum is null || !_canAcceptNewOrdinaryWork)
             {
-                return new DeviceCommandDispatchResult(
+                return new Contracts.DeviceCommandDispatchResult(
                     request.OperationId,
                     request.DeviceCommandId,
-                    DeviceCommandStatus.Rejected,
+                    Contracts.DeviceCommandStatus.Rejected,
                     _boundHostGeneration,
                     _boundConnectionGeneration,
-                    DeviceOperationState.NotExecuted,
+                    Contracts.DeviceOperationState.NotExecuted,
                     0,
                     _lastGateReason ?? "New ordinary acceptance is currently closed.");
             }
@@ -742,19 +797,19 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
 
         var reply = await SendControlRequestAsync(control, correlationId, message, isUrgentStop: false, cancellationToken).ConfigureAwait(false);
         var resp = reply.CommandResponse;
-        return new DeviceCommandDispatchResult(
+        return new Contracts.DeviceCommandDispatchResult(
             resp.OperationId,
             resp.DeviceCommandId,
-            (DeviceCommandStatus)resp.Status,
+            (Contracts.DeviceCommandStatus)resp.Status,
             resp.HostGeneration,
             resp.ConnectionGeneration,
-            (DeviceOperationState)resp.ExecutionState,
+            (Contracts.DeviceOperationState)resp.ExecutionState,
             resp.ObservedPoints,
             resp.HasDetail ? resp.Detail : null);
     }
 
-    public async Task<DeviceStopResult> DispatchStopAsync(
-        DeviceStopRequest request,
+    public async Task<Contracts.DeviceStopResult> DispatchStopAsync(
+        Contracts.DeviceStopRequest request,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -791,16 +846,16 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
 
         var reply = await SendControlRequestAsync(control, correlationId, message, isUrgentStop: true, cancellationToken).ConfigureAwait(false);
         var resp = reply.StopResponse;
-        return new DeviceStopResult(
+        return new Contracts.DeviceStopResult(
             resp.StopOperationId,
             resp.TargetOperationId,
-            (DeviceStopStatus)resp.Status,
+            (Contracts.DeviceStopStatus)resp.Status,
             resp.EvidenceGap,
             resp.ObservedPoints,
             resp.HasDetail ? resp.Detail : null);
     }
 
-    public async Task<DeviceOperationQueryResult> QueryOperationAsync(
+    public async Task<Contracts.DeviceOperationQueryResult> QueryOperationAsync(
         string operationId,
         CancellationToken cancellationToken = default)
     {
@@ -826,21 +881,21 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
 
         var reply = await SendControlRequestAsync(control, correlationId, message, isUrgentStop: false, cancellationToken).ConfigureAwait(false);
         var resp = reply.QueryResponse;
-        return new DeviceOperationQueryResult(
+        return new Contracts.DeviceOperationQueryResult(
             resp.OperationId,
             resp.Found,
             resp.HasDeviceCommandId ? resp.DeviceCommandId : null,
             resp.HasSemanticDigest ? resp.SemanticDigest : null,
             resp.HostGeneration,
             resp.ConnectionGeneration,
-            (DeviceOperationState)resp.ExecutionState,
+            (Contracts.DeviceOperationState)resp.ExecutionState,
             resp.ObservedPoints,
             resp.UnackedChunkCount,
             resp.EvidenceGap,
             resp.HasDetail ? resp.Detail : null);
     }
 
-    public async Task<DeviceSpoolBatchResult> FetchSpoolChunksAsync(
+    public async Task<Contracts.DeviceSpoolBatchResult> FetchSpoolChunksAsync(
         string operationId,
         string streamId,
         uint fromChunkIndex,
@@ -881,7 +936,7 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
 
         var reply = await SendSpectrumRequestAsync(spectrum, correlationId, message, cancellationToken).ConfigureAwait(false);
         var resp = reply.ChunksResponse;
-        var items = resp.Chunks.Select(c => new DeviceSpoolChunk(
+        var items = resp.Chunks.Select(c => new Contracts.DeviceSpoolChunk(
             c.OperationId,
             c.StreamId,
             c.ChunkIndex,
@@ -891,7 +946,7 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
             c.ChunkDigest,
             c.IsFinalChunk)).ToArray();
 
-        return new DeviceSpoolBatchResult(
+        return new Contracts.DeviceSpoolBatchResult(
             resp.OperationId,
             resp.StreamId,
             items,
@@ -899,7 +954,7 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
             resp.TotalUnackedRemaining);
     }
 
-    public async Task<DeviceSpoolAckResult> AckSpoolRangeAsync(
+    public async Task<Contracts.DeviceSpoolAckResult> AckSpoolRangeAsync(
         string operationId,
         string streamId,
         uint fromChunkIndex,
@@ -935,7 +990,7 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
 
         var reply = await SendSpectrumRequestAsync(spectrum, correlationId, message, cancellationToken).ConfigureAwait(false);
         var resp = reply.AckResponse;
-        return new DeviceSpoolAckResult(
+        return new Contracts.DeviceSpoolAckResult(
             resp.OperationId,
             resp.StreamId,
             resp.Accepted,
@@ -968,6 +1023,51 @@ public sealed class DeviceHostBridgeCoordinator : IDeviceHostGateway
                 UnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             },
         }, cancellationToken);
+    }
+
+    private void ApplyHostStatusSnapshotLocked(HostStatusSnapshot snap)
+    {
+        if (!string.IsNullOrWhiteSpace(snap.ConnectionSessionId))
+        {
+            _boundConnectionSessionId = snap.ConnectionSessionId;
+        }
+
+        if (snap.ConnectionGeneration > 0)
+        {
+            _boundConnectionGeneration = snap.ConnectionGeneration;
+        }
+
+        if (snap.HardwareIdentity is not null)
+        {
+            _hardwareIdentity = new Contracts.DeviceHardwareIdentity(
+                snap.HardwareIdentity.SerialNumber,
+                snap.HardwareIdentity.Model,
+                snap.HardwareIdentity.FirmwareVersion,
+                snap.HardwareIdentity.HardwareVersion);
+        }
+
+        _instrumentLinkState = (Contracts.InstrumentLinkState)snap.InstrumentLinkState;
+        _instrumentState = snap.InstrumentState switch
+        {
+            InstrumentStateCode.Idle => "Idle",
+            InstrumentStateCode.Busy => "Busy",
+            InstrumentStateCode.Init => "Init",
+            InstrumentStateCode.Error => "Error",
+            InstrumentStateCode.Disconnected => "Disconnected",
+            _ => "Unknown",
+        };
+        _instrumentErrorCode = snap.HasInstrumentErrorCode ? snap.InstrumentErrorCode : null;
+        _hostCanExecuteNewScan = snap.CanExecuteNewScan;
+        _hostBlockingReasons = snap.BlockingReasons
+            .Select(r => new Contracts.HostBlockingReason(
+                (Contracts.HostBlockingReasonCode)r.Code,
+                r.Summary,
+                r.NextStep))
+            .ToArray();
+        _pendingSpoolChunks = snap.PendingSpoolChunks;
+        _activeOperationId = snap.HasActiveOperationId && !string.IsNullOrWhiteSpace(snap.ActiveOperationId)
+            ? snap.ActiveOperationId
+            : null;
     }
 
     private string? AuthenticateHost(

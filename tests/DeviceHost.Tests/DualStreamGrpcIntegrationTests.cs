@@ -10,6 +10,7 @@ using FlowPilot.Integrations.PhoenixProtocol;
 using FlowPilot.InstrumentSimulator.Configuration;
 using FlowPilot.InstrumentSimulator.Faults;
 using FlowPilot.InstrumentSimulator.Phoenix;
+using Contracts = FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Server.DeviceHostAdapter;
 using Grpc.Core;
@@ -115,7 +116,8 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
     private async Task<(WebApplication App, DeviceHostBridgeCoordinator Coordinator)> StartGrpcServerAsync(
         DeviceHostServerTransportOptions serverOptions,
         DeviceHostRegistration preRegisteredHost,
-        IInstrumentRuntimeService? runtimeService = null)
+        Contracts.IDeviceHostGateObserver? gateObserver = null,
+        Contracts.IInstrumentRuntimeService? runtimeService = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
@@ -123,6 +125,11 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         {
             DeviceHostServerTransportConfigurator.ConfigureKestrelListener(kestrel, serverOptions);
         });
+        if (gateObserver is not null)
+        {
+            builder.Services.AddSingleton(gateObserver);
+        }
+
         if (runtimeService is not null)
         {
             builder.Services.AddSingleton(runtimeService);
@@ -650,6 +657,96 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task ControlStreamProactivelyPushesStatusSnapshotAndUpdatesCoordinatorWithoutReconnect()
+    {
+        var sim = StartSimulator(out var faults);
+        var session = await StartPhoenixSessionAsync(sim.Port, "push-snap.db");
+        var udsSocketPath = Path.Combine(_tempDir, "push-snap.sock");
+        var observer = new RecordingHostStatusObserver();
+
+        var (_, coordinator) = await StartGrpcServerAsync(
+            new DeviceHostServerTransportOptions
+            {
+                Transport = "uds",
+                UdsSocketPath = udsSocketPath,
+            },
+            new DeviceHostRegistration("host-1"),
+            observer);
+
+        var client = new DeviceHostDualStreamClient(
+            new DeviceHostClientTransportOptions
+            {
+                DeviceHostId = "host-1",
+                Transport = "uds",
+                UdsSocketPath = udsSocketPath,
+            },
+            session);
+        _asyncDisposables.Add(client);
+
+        await client.ConnectAsync();
+
+        var initialSnap = coordinator.GetSessionSnapshot();
+        Assert.Equal(Contracts.InstrumentLinkState.Connected, initialSnap.InstrumentLinkState);
+        Assert.True(initialSnap.CanExecuteNewScan);
+        Assert.Empty(initialSnap.BlockingReasons ?? []);
+
+        // Start scan paused at barrier -> DeviceHost proactively pushes active-operation snapshot.
+        var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 3);
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 200, 210, 1, (uint)PhoenixScanSpeed.Speed480);
+        var dispatch = await coordinator.DispatchPassiveScanAsync(new PassiveScanCommandRequest(
+            "op-push-1", "cmd-push-1", "PassiveScan", "v1", digest, 200, 210, 1, (uint)PhoenixScanSpeed.Speed480,
+            initialSnap.ConnectionSessionId, initialSnap.AccessSessionId, initialSnap.AuthorityEpoch));
+        Assert.Equal(DeviceCommandStatus.Accepted, dispatch.Status);
+
+        await barrier.WaitUntilReachedAsync(CancellationToken.None);
+
+        await WaitUntilAsync(() =>
+        {
+            var snap = coordinator.GetSessionSnapshot();
+            return snap.ActiveOperationId == "op-push-1" &&
+                   !snap.CanExecuteNewScan &&
+                   (snap.BlockingReasons?.Any(r => r.Code == Contracts.HostBlockingReasonCode.ActiveOperationInProgress) ?? false);
+        });
+
+        var activeSnap = coordinator.GetSessionSnapshot();
+        Assert.Equal("op-push-1", activeSnap.ActiveOperationId);
+        Assert.False(activeSnap.CanExecuteNewScan);
+        Assert.Contains(activeSnap.BlockingReasons!, r => r.Code == Contracts.HostBlockingReasonCode.ActiveOperationInProgress);
+        Assert.True(observer.HostStatusChanges.Count >= 1);
+
+        // Release and ACK spool -> DeviceHost proactively pushes clean Connected / CanExecuteNewScan = true snapshot!
+        barrier.Release();
+        await WaitUntilOperationSettledAsync(coordinator, "op-push-1");
+        var batch = await coordinator.FetchSpoolChunksAsync("op-push-1", "primary", 0);
+        await coordinator.AckSpoolRangeAsync("op-push-1", "primary", 0, batch.Chunks[^1].ChunkIndex);
+
+        await WaitUntilAsync(() =>
+        {
+            var snap = coordinator.GetSessionSnapshot();
+            return snap.ActiveOperationId is null && snap.PendingSpoolChunks == 0 && snap.CanExecuteNewScan;
+        });
+
+        var cleanAfterAck = coordinator.GetSessionSnapshot();
+        Assert.True(cleanAfterAck.CanExecuteNewScan);
+        Assert.Equal(Contracts.InstrumentLinkState.Connected, cleanAfterAck.InstrumentLinkState);
+        Assert.Empty(cleanAfterAck.BlockingReasons ?? []);
+    }
+
+    private sealed class RecordingHostStatusObserver : Contracts.IDeviceHostGateObserver
+    {
+        public List<Contracts.DeviceHostSessionSnapshot> HostStatusChanges { get; } = [];
+        public void OnCommunicationDisconnected(string reason) { }
+        public void OnCommunicationReconnected(string deviceHostId, bool hasUnreconciledState) { }
+        public void OnHostStatusChanged(Contracts.DeviceHostSessionSnapshot snapshot)
+        {
+            lock (HostStatusChanges)
+            {
+                HostStatusChanges.Add(snapshot);
+            }
+        }
+    }
+
+    [Fact]
     public async Task ControlWelcomeIssuesGloballyUniqueAccessSessionIdAcrossRestartsAndHostRejectsStalePermitTripletWithoutExecution()
     {
         var sim = StartSimulator(out _);
@@ -742,7 +839,8 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         var (_, coordinator) = await StartGrpcServerAsync(
             new DeviceHostServerTransportOptions { Transport = "uds", UdsSocketPath = udsPath },
             new DeviceHostRegistration("host-1"),
-            fakeRuntime);
+            gateObserver: null,
+            runtimeService: fakeRuntime);
 
         var client = new DeviceHostDualStreamClient(
             new DeviceHostClientTransportOptions { DeviceHostId = "host-1", Transport = "uds", UdsSocketPath = udsPath },
@@ -845,6 +943,8 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
 
         public Task<InstrumentRuntimeSnapshot> EnsureDefaultInstrumentSeededAsync(bool openGateImmediately = false, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<InstrumentOperationRecord?> GetOperationAsync(Guid operationId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<IReadOnlyList<InstrumentOperationRecord>> GetPendingConfirmationOperationsAsync(string instrumentId, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<InstrumentOperationRecord>>([]);
+        public Task<TechnicalConfirmationSummary?> GetLatestConfirmationAsync(string instrumentId, CancellationToken cancellationToken = default) => Task.FromResult<TechnicalConfirmationSummary?>(null);
         public Task<ArmOperationResult> TryArmOperationAsync(ArmOperationRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<ArmOperationResult> TryArmOperationInTransactionAsync(DbConnection connection, DbTransaction transaction, ArmOperationRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<AdvanceOperationStateResult> TryAdvanceOperationAsync(AdvanceOperationStateRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();

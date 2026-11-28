@@ -309,12 +309,14 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
 
         var harness = await StartFullStackAsync(connStr);
 
-        // 1. Check GET /api/system/status reports open gate.
+        // 1. Check GET /api/system/status reports open gate and split readiness.
         var statusResp = await harness.HttpClient.GetAsync("/api/system/status");
         Assert.Equal(HttpStatusCode.OK, statusResp.StatusCode);
         using (var statusDoc = JsonDocument.Parse(await statusResp.Content.ReadAsStringAsync()))
         {
             Assert.True(statusDoc.RootElement.GetProperty("canAcceptNewWork").GetBoolean());
+            Assert.True(statusDoc.RootElement.GetProperty("serverPermit").GetProperty("canAcceptNewWork").GetBoolean());
+            Assert.True(statusDoc.RootElement.GetProperty("deviceHostReadiness").GetProperty("canExecuteNewScan").GetBoolean());
         }
 
         // 2. Start independent wavelength Passive Scan via POST /api/acquisitions.
@@ -372,8 +374,8 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         Assert.Equal(settled.ExpectedPointCount, spectrum.PointCount);
         Assert.Equal(settled.ArtifactId, spectrum.ArtifactId);
 
-        // 7. Download immutable .sp via GET /api/acquisitions/{id}/artifact and decode with ISpSpectrumCodec.
-        var downloadResp = await harness.HttpClient.GetAsync($"/api/acquisitions/{created.AcquisitionId:D}/artifact");
+        // 7. Download immutable .sp via GET /api/acquisitions/{id}/sp and decode with ISpSpectrumCodec.
+        var downloadResp = await harness.HttpClient.GetAsync($"/api/acquisitions/{created.AcquisitionId:D}/sp");
         Assert.Equal(HttpStatusCode.OK, downloadResp.StatusCode);
         var shaHeader = downloadResp.Headers.GetValues("X-Content-Sha256").Single();
         var spBytes = await downloadResp.Content.ReadAsByteArrayAsync();
