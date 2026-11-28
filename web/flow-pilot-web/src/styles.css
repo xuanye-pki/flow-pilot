@@ -265,6 +265,36 @@ body {
   color: var(--text-muted);
 }
 
+.confirm-disclaimer {
+  margin: 0.35rem 0 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #92400e;
+}
+
+.confirm-ops-preview {
+  margin-bottom: 0.75rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 0.4rem;
+  border: 1px solid #fcd34d;
+  background: #fef3c7;
+  font-size: 0.82rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.unknown-evidence-banner {
+  margin-bottom: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.unknown-confirmation-meta {
+  font-size: 0.84rem;
+}
+
 .confirm-fields {
   display: flex;
   flex-wrap: wrap;

@@ -233,7 +233,8 @@ public sealed record DeviceHostLiveSessionState(
     string? Detail = null,
     InstrumentLinkState InstrumentLinkState = InstrumentLinkState.Unspecified,
     bool CanExecuteNewScan = false,
-    IReadOnlyList<HostBlockingReason>? BlockingReasons = null);
+    IReadOnlyList<HostBlockingReason>? BlockingReasons = null,
+    string InstrumentState = "Unknown");
 
 public sealed record RebuildInstrumentSessionResult(
     bool Accepted,
@@ -285,7 +286,13 @@ public interface IDeviceHostGateway
 
     void MarkReconciliationCompleted();
 
-    bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason, long? authorityEpoch = null);
+    bool ConfirmRecoveryAndReopenAcceptance(
+        string operatorName,
+        string reason,
+        long? authorityEpoch = null,
+        IReadOnlyList<Guid>? confirmedOperationIds = null,
+        Guid? confirmationId = null,
+        DateTimeOffset? confirmedAtUtc = null);
 
     Task<RebuildInstrumentSessionResult> RebuildInstrumentSessionAsync(
         string? reason = null,

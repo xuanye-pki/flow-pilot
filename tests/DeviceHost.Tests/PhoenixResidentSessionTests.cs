@@ -870,6 +870,17 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
         public Task ClearRecoveryConfirmationAsync(CancellationToken cancellationToken = default)
             => inner.ClearRecoveryConfirmationAsync(cancellationToken);
 
+        public Task RecordConfirmedRecoveryOperationsAsync(
+            IReadOnlyList<string> operationIds,
+            string confirmationId,
+            DateTimeOffset confirmedUtc,
+            CancellationToken cancellationToken = default)
+            => inner.RecordConfirmedRecoveryOperationsAsync(operationIds, confirmationId, confirmedUtc, cancellationToken);
+
+        public Task<IReadOnlyList<ConfirmedRecoveryOperationRecord>> GetConfirmedRecoveryOperationsAsync(
+            CancellationToken cancellationToken = default)
+            => inner.GetConfirmedRecoveryOperationsAsync(cancellationToken);
+
         public Task<int> PurgeSettledHistoryAsync(DateTimeOffset olderThanUtc, CancellationToken cancellationToken = default)
             => inner.PurgeSettledHistoryAsync(olderThanUtc, cancellationToken);
     }

@@ -86,6 +86,13 @@ export interface PassiveScanMethodSnapshot {
   semanticDigest: string;
 }
 
+export interface RecoveryConfirmationInfo {
+  confirmationId: string;
+  operatorName: string;
+  reason: string;
+  confirmedAtUtc: string;
+}
+
 export interface AcquisitionRecord {
   acquisitionId: string;
   requestId: string;
@@ -102,6 +109,7 @@ export interface AcquisitionRecord {
   version: number;
   createdAtUtc: string;
   updatedAtUtc: string;
+  recoveryConfirmation?: RecoveryConfirmationInfo | null;
 }
 
 export interface AcquisitionListResult {
@@ -182,6 +190,11 @@ export interface PendingConfirmationOperation {
   state: string;
   statusDetail: string | null;
   updatedAtUtc: string;
+  acquisitionId?: string | null;
+  sampleLabel?: string | null;
+  coverageState?: string | null;
+  receivedPointCount?: number | null;
+  expectedPointCount?: number | null;
 }
 
 export interface LatestConfirmationSummary {
@@ -254,6 +267,7 @@ export interface ConfirmRecoveryPayload {
   operatorName: string;
   reason: string;
   expectedRuntimeVersion: number;
+  confirmedOperationIds: string[];
 }
 
 export interface RebuildInstrumentSessionPayload {

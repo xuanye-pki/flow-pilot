@@ -396,9 +396,18 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         NotifyStatusSnapshotChanged();
     }
 
-    public async Task ApplyServerGateUpdateAsync(
+    public Task ApplyServerGateUpdateAsync(
         bool allowed,
         string? reason = null,
+        CancellationToken cancellationToken = default)
+        => ApplyServerGateUpdateAsync(allowed, reason, confirmedOperationIds: null, confirmationId: null, confirmedAtUtc: null, cancellationToken);
+
+    public async Task ApplyServerGateUpdateAsync(
+        bool allowed,
+        string? reason,
+        IReadOnlyList<string>? confirmedOperationIds,
+        string? confirmationId = null,
+        DateTimeOffset? confirmedAtUtc = null,
         CancellationToken cancellationToken = default)
     {
         if (!allowed)
@@ -406,6 +415,15 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             _canAcceptNewOrdinaryWork = false;
             NotifyStatusSnapshotChanged();
             return;
+        }
+
+        if (confirmedOperationIds is { Count: > 0 })
+        {
+            await Journal.RecordConfirmedRecoveryOperationsAsync(
+                confirmedOperationIds,
+                string.IsNullOrWhiteSpace(confirmationId) ? "server-confirmation" : confirmationId,
+                confirmedAtUtc ?? _timeProvider.GetUtcNow(),
+                cancellationToken).ConfigureAwait(false);
         }
 
         await Journal.ClearRecoveryConfirmationAsync(cancellationToken).ConfigureAwait(false);
@@ -424,6 +442,26 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         }
 
         _canAcceptNewOrdinaryWork = true;
+        NotifyStatusSnapshotChanged();
+    }
+
+    public async Task ApplyServerConfirmationBackfillAsync(
+        IReadOnlyList<string> confirmedOperationIds,
+        string? confirmationId = null,
+        DateTimeOffset? confirmedAtUtc = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(confirmedOperationIds);
+        if (confirmedOperationIds.Count == 0)
+        {
+            return;
+        }
+
+        await Journal.RecordConfirmedRecoveryOperationsAsync(
+            confirmedOperationIds,
+            string.IsNullOrWhiteSpace(confirmationId) ? "server-backfill" : confirmationId,
+            confirmedAtUtc ?? _timeProvider.GetUtcNow(),
+            cancellationToken).ConfigureAwait(false);
         NotifyStatusSnapshotChanged();
     }
 
@@ -1744,6 +1782,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                     if (!IsConnected)
                     {
                         _canAcceptNewOrdinaryWork = false;
+                        await BestEffortMarkRecoveryConfirmationAsync("Instrument disconnected during passive scan.", CancellationToken.None).ConfigureAwait(false);
                         await Journal.TransitionOperationStateAsync(
                             command.OperationId,
                             nextPointIndex > 0 ? JournalExecutionState.Interrupted : JournalExecutionState.Unknown,
@@ -1833,6 +1872,9 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                     // ADR-0004 Branch A: TCP disconnect aborts the passive scan on Lambda35Peak_0_4_5_18;
                     // preserve all reliably read partial chunks honestly without fabricating or rescanning.
                     _canAcceptNewOrdinaryWork = false;
+                    await BestEffortMarkRecoveryConfirmationAsync(
+                        $"Instrument TCP disconnected during passive scan '{command.OperationId}'.",
+                        CancellationToken.None).ConfigureAwait(false);
                     await Journal.TransitionOperationStateAsync(
                         command.OperationId,
                         nextPointIndex > 0 ? JournalExecutionState.Interrupted : JournalExecutionState.Unknown,
@@ -2247,8 +2289,23 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             evidenceGap: !stopConfirmed,
             detail: detail,
             CancellationToken.None).ConfigureAwait(false);
+        await BestEffortMarkRecoveryConfirmationAsync(detail, CancellationToken.None).ConfigureAwait(false);
 
         HostEventEmitted?.Invoke("LocalControlledStop", operationId, preservedPoints, detail);
+    }
+
+    private async Task BestEffortMarkRecoveryConfirmationAsync(
+        string reason,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Journal.MarkRequiresRecoveryConfirmationAsync(reason, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Best-effort under degraded storage.
+        }
     }
 
     private async Task BestEffortTransitionAsync(

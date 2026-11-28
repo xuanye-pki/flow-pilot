@@ -604,6 +604,7 @@ describe('App Operator Console', () => {
         operatorName: 'Alice',
         reason: 'Checked optics after restart',
         expectedRuntimeVersion: 7,
+        confirmedOperationIds: [],
       });
       expect(screen.getByText(/Open \(Ready\)/i)).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Start Scan/i })).toBeEnabled();
@@ -854,5 +855,61 @@ describe('App Operator Console', () => {
       expect(screen.getByText('Open (Ready)')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Start Scan/i })).toBeEnabled();
     });
+  });
+
+  it('shows prominent historical Unknown banner with confirmation operator and timestamp in AcquisitionDetailPanel', async () => {
+    const realtime = new FakeRealtimeClient();
+    const unknownAcq = makeAcquisition({
+      acquisitionId: 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee',
+      sampleLabel: 'Merlot-Unknown-History',
+      state: 'Unknown',
+      coverageState: 'Partial',
+      receivedPointCount: 12,
+      expectedPointCount: 51,
+      failureReason: 'DeviceHost crashed during scan read',
+      recoveryConfirmation: {
+        confirmationId: 'ffffffff-ffff-ffff-ffff-ffffffffffff',
+        operatorName: 'Dr. Lin',
+        reason: 'Verified chamber and preserved partial .sp',
+        confirmedAtUtc: '2026-11-28T04:15:00Z',
+      },
+    });
+
+    const apiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => makeOpenStatus(9)),
+      confirmRecovery: vi.fn(async () => undefined),
+      listAcquisitions: vi.fn(async () => ({ items: [unknownAcq], totalCount: 1 })),
+      getAcquisition: vi.fn(async () => unknownAcq),
+      getSpectrum: vi.fn(async () => ({
+        acquisitionId: unknownAcq.acquisitionId,
+        artifactId: unknownAcq.artifactId,
+        isPartial: true,
+        pointCount: 2,
+        xUnit: 'nm',
+        yUnit: 'A',
+        points: [
+          { wavelengthNm: 600, signalValue: 0.15 },
+          { wavelengthNm: 598, signalValue: 0.22 },
+        ],
+      })),
+      getArtifactInfo: vi.fn(async () => null),
+      startAcquisition: vi.fn(async () => unknownAcq),
+      stopAcquisition: vi.fn(async () => undefined),
+      rebuildInstrumentSession: vi.fn(async () => ({
+        accepted: true,
+        succeeded: true,
+        connectionSessionId: 'conn-2',
+        connectionGeneration: 2,
+        instrumentLinkState: 'CONNECTED',
+        detail: null,
+      })),
+    };
+
+    render(<App apiClient={apiClient} realtimeClient={realtime} />);
+
+    const banner = await screen.findByRole('note', { name: /Historical Unknown Evidence/i });
+    expect(banner).toHaveTextContent(/Unknown/i);
+    expect(banner).toHaveTextContent(/Dr\. Lin/);
+    expect(banner).toHaveTextContent(/Verified chamber and preserved partial \.sp/);
   });
 });

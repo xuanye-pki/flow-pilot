@@ -5,6 +5,7 @@ using FlowPilot.DeviceHost.Grpc;
 using FlowPilot.DeviceHost.Instrument;
 using FlowPilot.DeviceHost.Protocol;
 using FlowPilot.DeviceHost.Protocol.V1;
+using FlowPilot.DeviceHost.Storage;
 using FlowPilot.HostRuntime;
 using FlowPilot.Integrations.PhoenixProtocol;
 using FlowPilot.InstrumentSimulator.Configuration;
@@ -1046,6 +1047,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         var (_, coordinator) = await StartGrpcServerAsync(
             new DeviceHostServerTransportOptions { Transport = "uds", UdsSocketPath = udsPath },
             new DeviceHostRegistration("host-1"),
+            gateObserver: null,
             runtimeService: fakeRuntime);
 
         var client = new DeviceHostDualStreamClient(
@@ -1076,13 +1078,139 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         Assert.True(coordinator.GetSessionSnapshot().SpectrumStreamConnected);
     }
 
+    [Fact]
+    public async Task GateUpdateNoticeSyncsConfirmedOperationsToDeviceHostSqliteAndClearsUnknownBlocking()
+    {
+        var sim = StartSimulator(out _);
+        var dbPath = Path.Combine(_tempDir, "gate-sync-live.db");
+        var opGuid = Guid.NewGuid();
+        var opId = opGuid.ToString("D");
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 200, 210, 1, (uint)PhoenixScanSpeed.Speed480);
+
+        // Seed an unsettled operation and restart SQLite so it becomes Recovered Unknown.
+        await using (var preStore = await DeviceHostStore.OpenAndRecoverAsync(dbPath))
+        {
+            await preStore.TryJournalPreInvokeAsync(opId, Guid.NewGuid().ToString("D"), "PassiveScan", "v1", digest, preStore.HostGeneration);
+            await preStore.TransitionOperationStateAsync(opId, JournalExecutionState.InFlight, observedPoints: 3);
+        }
+
+        var session = await StartPhoenixSessionAsync(sim.Port, "gate-sync-live.db");
+        Assert.Contains(opId, session.Journal.RecoveredUnknownOperationIds);
+
+        var udsPath = Path.Combine(_tempDir, "gate-sync-live.sock");
+        var fakeRuntime = new FakeInstrumentRuntimeService(initialAuthorityEpoch: 5);
+        var (_, coordinator) = await StartGrpcServerAsync(
+            new DeviceHostServerTransportOptions { Transport = "uds", UdsSocketPath = udsPath },
+            new DeviceHostRegistration("host-1"),
+            gateObserver: null,
+            runtimeService: fakeRuntime);
+
+        var client = new DeviceHostDualStreamClient(
+            new DeviceHostClientTransportOptions { DeviceHostId = "host-1", Transport = "uds", UdsSocketPath = udsPath },
+            session);
+        _asyncDisposables.Add(client);
+
+        var conn = await client.ConnectAsync();
+        Assert.True(conn.ControlAccepted);
+        Assert.True(conn.SpectrumAccepted);
+
+        coordinator.MarkReconciliationCompleted();
+        var confId = Guid.NewGuid();
+        var confAt = DateTimeOffset.UtcNow;
+        Assert.True(coordinator.ConfirmRecoveryAndReopenAcceptance(
+            "op-user", "verified chamber", authorityEpoch: 6,
+            confirmedOperationIds: [opGuid], confirmationId: confId, confirmedAtUtc: confAt));
+
+        await WaitUntilAsync(() => session.CanAcceptNewOrdinaryWork && session.Journal.RecoveredUnknownOperationIds.Count == 0);
+        Assert.Empty(session.Journal.RecoveredUnknownOperationIds);
+        Assert.True(session.CanAcceptNewOrdinaryWork);
+
+        var confirmed = await session.Journal.GetConfirmedRecoveryOperationsAsync();
+        var rec = Assert.Single(confirmed);
+        Assert.Equal(opId, rec.OperationId);
+        Assert.Equal(confId.ToString("D"), rec.ConfirmationId);
+
+        var journalOp = await session.Journal.GetOperationAsync(opId);
+        Assert.NotNull(journalOp);
+        Assert.Equal(JournalExecutionState.Unknown, journalOp!.State);
+    }
+
+    [Fact]
+    public async Task ControlHelloLocalUnknownBackfillsConfirmedOperationsViaControlWelcomeOnReconnect()
+    {
+        var sim = StartSimulator(out _);
+        var dbPath = Path.Combine(_tempDir, "welcome-backfill.db");
+        var opGuid = Guid.NewGuid();
+        var opId = opGuid.ToString("D");
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 200, 210, 1, (uint)PhoenixScanSpeed.Speed480);
+
+        await using (var preStore = await DeviceHostStore.OpenAndRecoverAsync(dbPath))
+        {
+            await preStore.TryJournalPreInvokeAsync(opId, Guid.NewGuid().ToString("D"), "PassiveScan", "v1", digest, preStore.HostGeneration);
+            await preStore.TransitionOperationStateAsync(opId, JournalExecutionState.InFlight, observedPoints: 2);
+            await preStore.MarkRequiresRecoveryConfirmationAsync("Missed GateUpdateNotice before restart");
+        }
+
+        var session = await StartPhoenixSessionAsync(sim.Port, "welcome-backfill.db");
+        Assert.Contains(opId, session.Journal.RecoveredUnknownOperationIds);
+
+        var confId = Guid.NewGuid();
+        var confAt = DateTimeOffset.UtcNow;
+        var fakeRuntime = new FakeInstrumentRuntimeService(initialAuthorityEpoch: 12);
+        fakeRuntime.SeedConfirmedOperation(opGuid, confId, confAt);
+
+        var udsPath = Path.Combine(_tempDir, "welcome-backfill.sock");
+        var (_, coordinator) = await StartGrpcServerAsync(
+            new DeviceHostServerTransportOptions { Transport = "uds", UdsSocketPath = udsPath },
+            new DeviceHostRegistration("host-1"),
+            gateObserver: null,
+            runtimeService: fakeRuntime);
+
+        var client = new DeviceHostDualStreamClient(
+            new DeviceHostClientTransportOptions { DeviceHostId = "host-1", Transport = "uds", UdsSocketPath = udsPath },
+            session);
+        _asyncDisposables.Add(client);
+
+        var conn = await client.ConnectAsync();
+        Assert.True(conn.ControlAccepted);
+        Assert.True(conn.SpectrumAccepted);
+
+        await WaitUntilAsync(() =>
+        {
+            var currentSnap = coordinator.GetSessionSnapshot();
+            return session.Journal.RecoveredUnknownOperationIds.Count == 0 &&
+                   !session.Journal.HasUnreconciledState &&
+                   !(currentSnap.BlockingReasons?.Any(r => r.Code == Contracts.HostBlockingReasonCode.UnconfirmedUnknownOperation) ?? false);
+        });
+        Assert.Empty(session.Journal.RecoveredUnknownOperationIds);
+        Assert.False(session.Journal.HasUnreconciledState);
+
+        var confirmed = await session.Journal.GetConfirmedRecoveryOperationsAsync();
+        var rec = Assert.Single(confirmed);
+        Assert.Equal(opId, rec.OperationId);
+        Assert.Equal(confId.ToString("D"), rec.ConfirmationId);
+
+        var snap = coordinator.GetSessionSnapshot();
+        Assert.DoesNotContain(snap.BlockingReasons ?? [], r => r.Code == Contracts.HostBlockingReasonCode.UnconfirmedUnknownOperation);
+    }
+
     private sealed class FakeInstrumentRuntimeService(long initialAuthorityEpoch) : IInstrumentRuntimeService
     {
         private readonly Lock _lock = new();
+        private readonly Dictionary<Guid, TechnicalConfirmationSummary> _confirmedOps = [];
         private long _epoch = initialAuthorityEpoch;
         private long _version = 1;
         private string _gateState = InstrumentGateStates.Open;
         private bool _requiresConfirm;
+
+        public void SeedConfirmedOperation(Guid operationId, Guid confirmationId, DateTimeOffset confirmedAtUtc)
+        {
+            lock (_lock)
+            {
+                _confirmedOps[operationId] = new TechnicalConfirmationSummary(
+                    confirmationId, "inst-phoenix-1", "seed-op", "Seeded confirmation", 1, 2, confirmedAtUtc);
+            }
+        }
 
         public long CurrentEpoch { get { lock (_lock) return _epoch; } }
         public long CurrentVersion { get { lock (_lock) return _version; } }
@@ -1142,6 +1270,38 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         public Task<ArmOperationResult> TryArmOperationAsync(ArmOperationRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<ArmOperationResult> TryArmOperationInTransactionAsync(DbConnection connection, DbTransaction transaction, ArmOperationRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<AdvanceOperationStateResult> TryAdvanceOperationAsync(AdvanceOperationStateRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<bool> ReleaseActiveOperationSlotAsync(string instrumentId, Guid operationId, CancellationToken cancellationToken = default) => Task.FromResult(true);
+        public Task MarkOperationRequiresRecoveryConfirmationAsync(Guid operationId, string? detail = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<ConfirmedOperationsBackfillResult> GetConfirmedOperationIntersectionAsync(IReadOnlyList<Guid> operationIds, CancellationToken cancellationToken = default)
+        {
+            lock (_lock)
+            {
+                var matched = operationIds.Where(id => _confirmedOps.ContainsKey(id)).Distinct().ToArray();
+                if (matched.Length == 0)
+                {
+                    return Task.FromResult(new ConfirmedOperationsBackfillResult([]));
+                }
+
+                var latest = matched.Select(id => _confirmedOps[id]).OrderByDescending(s => s.ConfirmedAtUtc).First();
+                return Task.FromResult(new ConfirmedOperationsBackfillResult(matched, latest.ConfirmationId, latest.ConfirmedAtUtc));
+            }
+        }
+        public Task<IReadOnlyDictionary<Guid, TechnicalConfirmationSummary>> GetConfirmationsByOperationIdsAsync(IReadOnlyList<Guid> operationIds, CancellationToken cancellationToken = default)
+        {
+            lock (_lock)
+            {
+                var result = new Dictionary<Guid, TechnicalConfirmationSummary>();
+                foreach (var id in operationIds)
+                {
+                    if (_confirmedOps.TryGetValue(id, out var summary))
+                    {
+                        result[id] = summary;
+                    }
+                }
+
+                return Task.FromResult<IReadOnlyDictionary<Guid, TechnicalConfirmationSummary>>(result);
+            }
+        }
     }
 
     private static async Task VerifyEndToEndScanFetchAndAckAsync(

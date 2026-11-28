@@ -59,6 +59,12 @@ public sealed record StartAcquisitionRequest(
     uint ScanSpeedCode = 7,
     string? SampleLabel = null);
 
+public sealed record RecoveryConfirmationInfo(
+    Guid ConfirmationId,
+    string OperatorName,
+    string Reason,
+    DateTimeOffset ConfirmedAtUtc);
+
 public sealed record AcquisitionRecord(
     Guid AcquisitionId,
     Guid RequestId,
@@ -74,7 +80,8 @@ public sealed record AcquisitionRecord(
     string? FailureReason,
     long Version,
     DateTimeOffset CreatedAtUtc,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    RecoveryConfirmationInfo? RecoveryConfirmation = null);
 
 public enum StartAcquisitionStatus
 {
@@ -178,6 +185,10 @@ public interface IMeasurementAcquisitionService
     Task<AcquisitionListResult> ListAcquisitionsAsync(
         int limit = 50,
         int offset = 0,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyDictionary<Guid, AcquisitionRecord>> GetAcquisitionsByOperationIdsAsync(
+        IReadOnlyList<Guid> operationIds,
         CancellationToken cancellationToken = default);
 
     Task<AcquisitionSpectrumResult?> GetSpectrumAsync(
@@ -311,7 +322,8 @@ public sealed record AdvanceInstrumentOperationCommand(
     long ExpectedAuthorityEpoch,
     long? HostGeneration = null,
     long? ConnectionGeneration = null,
-    string? StatusDetail = null);
+    string? StatusDetail = null,
+    bool RequiresRecoveryConfirmation = false);
 
 public sealed record AdvanceInstrumentOperationOutcome(
     bool Updated,
@@ -387,6 +399,15 @@ public interface IAcquisitionInstrumentPort
 
     Task<AdvanceInstrumentOperationOutcome> AdvanceOperationStateAsync(
         AdvanceInstrumentOperationCommand command,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> ReleaseActiveOperationSlotAsync(
+        string instrumentId,
+        Guid operationId,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyDictionary<Guid, RecoveryConfirmationInfo>> GetRecoveryConfirmationsByOperationIdsAsync(
+        IReadOnlyList<Guid> operationIds,
         CancellationToken cancellationToken = default);
 }
 

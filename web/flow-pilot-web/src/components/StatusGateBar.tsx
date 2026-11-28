@@ -46,14 +46,8 @@ export function StatusGateBar({
     serverPermit?.hasUnknownOperation || serverPermit?.gateState === 'BlockedUnknownOperation',
   );
 
-  const isCommunicationDown = Boolean(
-    serverPermit && (!serverPermit.isCommunicationHealthy || serverPermit.gateState === 'BlockedCommunication'),
-  );
-
   const canSubmitConfirmation = Boolean(
     serverPermit &&
-      !hasUnknownOperation &&
-      !isCommunicationDown &&
       serverPermit.canSubmitConfirmation &&
       serverPermit.runtimeVersion !== null,
   );
@@ -133,6 +127,7 @@ export function StatusGateBar({
       operatorName: trimmedName,
       reason: trimmedReason,
       expectedRuntimeVersion: serverPermit.runtimeVersion,
+      confirmedOperationIds: serverPermit.pendingConfirmationOperations.map((op) => op.operationId),
     });
     setOperatorName('');
     setReason('');
@@ -240,7 +235,9 @@ export function StatusGateBar({
               <div className="gate-notice gate-notice-critical" role="alert">
                 <strong>Unknown Operation Blocking Gate:</strong>{' '}
                 {serverPermit.gateReason ?? 'A prior physical operation outcome is Unknown.'}{' '}
-                This block cannot be bypassed by PreSecurityTechnicalConfirmation or an instrument Idle report.
+                {canSubmitConfirmation
+                  ? 'Instrument Idle alone never clears Unknown; review the affected operations below and submit PreSecurityTechnicalConfirmation.'
+                  : 'Waiting for reconciliation, Durable ACK, and Connected & Idle verification before confirmation can be submitted.'}
               </div>
             )}
 
@@ -251,6 +248,13 @@ export function StatusGateBar({
                   {serverPermit.pendingConfirmationOperations.map((op) => (
                     <li key={op.operationId}>
                       <code>{op.operationId}</code> · {op.state}
+                      {op.coverageState
+                        ? ` · ${op.coverageState}${
+                            op.receivedPointCount != null && op.expectedPointCount != null
+                              ? ` (${op.receivedPointCount}/${op.expectedPointCount} pts)`
+                              : ''
+                          }`
+                        : ''}
                       {op.statusDetail ? ` — ${op.statusDetail}` : ''}
                     </li>
                   ))}
@@ -368,9 +372,33 @@ export function StatusGateBar({
               <span className="confirm-version"> · Runtime Version: {serverPermit.runtimeVersion}</span>
             </div>
             <p className="confirm-subtitle">
-              Verify physical chamber safety and completed reconciliation before reopening scan acceptance.
+              Verify physical chamber safety, completed reconciliation, and all affected operations below before reopening independent scan acceptance.
+            </p>
+            <p className="confirm-disclaimer">
+              提示：历史 Unknown 状态与已保存部分谱保持不变（不改写历史结果），确认后不会自动续扫或重扫（no auto-resume）。
             </p>
           </div>
+
+          {serverPermit.pendingConfirmationOperations.length > 0 && (
+            <div className="confirm-ops-preview">
+              <strong>本次确认将关联以下待核对原操作 ({serverPermit.pendingConfirmationOperations.length})：</strong>
+              <ul className="pending-ops-list">
+                {serverPermit.pendingConfirmationOperations.map((op) => (
+                  <li key={op.operationId}>
+                    <code>{op.operationId}</code> · <strong>{op.state}</strong>
+                    {op.coverageState
+                      ? ` · ${op.coverageState}${
+                          op.receivedPointCount != null && op.expectedPointCount != null
+                            ? ` (${op.receivedPointCount}/${op.expectedPointCount} pts)`
+                            : ''
+                        }`
+                      : ''}
+                    {op.statusDetail ? ` — ${op.statusDetail}` : ''}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <div className="confirm-fields">
             <label className="field">

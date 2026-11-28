@@ -216,4 +216,60 @@ public sealed class DeviceHostStoreTests : IDisposable
         Assert.NotNull(await store.GetOperationAsync("op-unknown"));
         Assert.NotNull(await store.GetOperationAsync("op-inflight"));
     }
+
+    [Fact]
+    public async Task ConfirmedRecoveryOperationsPersistAcrossRestartWithoutMutatingCommandJournalUnknown()
+    {
+        var dbPath = NewDbPath();
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 200, 300, 1, 7);
+
+        await using (var store = await DeviceHostStore.OpenAndRecoverAsync(dbPath))
+        {
+            await store.TryJournalPreInvokeAsync("op-unk-1", "cmd-unk-1", "PassiveScan", "v1", digest, store.HostGeneration);
+            await store.TransitionOperationStateAsync("op-unk-1", JournalExecutionState.InFlight, observedPoints: 4);
+        }
+
+        var confirmedAt = DateTimeOffset.UtcNow;
+        await using (var recovered = await DeviceHostStore.OpenAndRecoverAsync(dbPath))
+        {
+            Assert.Contains("op-unk-1", recovered.RecoveredUnknownOperationIds);
+            Assert.True(recovered.HasUnreconciledState);
+
+            await recovered.MarkRequiresRecoveryConfirmationAsync("Disconnected during scan");
+            await recovered.AppendSpoolChunkAsync(
+                "op-unk-1", "primary", 0, 0, 4, [1, 2, 3, 4], ChunkDigestCalculator.ComputeSha256Hex([1, 2, 3, 4]), true);
+
+            // Recording confirmation while spool chunk remains MUST persist confirmed_recovery_operations
+            // WITHOUT prematurely clearing recovery_flags!
+            await recovered.RecordConfirmedRecoveryOperationsAsync(["op-unk-1"], "conf-abc", confirmedAt);
+            Assert.Empty(recovered.RecoveredUnknownOperationIds);
+            Assert.True(recovered.RequiresRecoveryConfirmationFlag);
+            Assert.True(recovered.HasUnreconciledState);
+
+            var opAfterConfirm = await recovered.GetOperationAsync("op-unk-1");
+            Assert.NotNull(opAfterConfirm);
+            Assert.Equal(JournalExecutionState.Unknown, opAfterConfirm!.State);
+
+            // Once spool chunk is ACKed and ClearRecoveryConfirmationAsync runs, recovery_flags clears cleanly.
+            await recovered.AckSpoolRangeAsync("op-unk-1", "primary", 0, 0);
+            await recovered.ClearRecoveryConfirmationAsync();
+            Assert.False(recovered.RequiresRecoveryConfirmationFlag);
+            Assert.False(recovered.HasUnreconciledState);
+        }
+
+        // Restart again: confirmed Unknown MUST remain Unknown in command_journal, yet NOT block startup!
+        await using var restarted = await DeviceHostStore.OpenAndRecoverAsync(dbPath);
+        Assert.Empty(restarted.RecoveredUnknownOperationIds);
+        Assert.False(restarted.RequiresRecoveryConfirmationFlag);
+        Assert.False(restarted.HasUnreconciledState);
+
+        var opAfterRestart = await restarted.GetOperationAsync("op-unk-1");
+        Assert.NotNull(opAfterRestart);
+        Assert.Equal(JournalExecutionState.Unknown, opAfterRestart!.State);
+
+        var confirmedRows = await restarted.GetConfirmedRecoveryOperationsAsync();
+        var record = Assert.Single(confirmedRows);
+        Assert.Equal("op-unk-1", record.OperationId);
+        Assert.Equal("conf-abc", record.ConfirmationId);
+    }
 }
