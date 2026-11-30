@@ -253,26 +253,53 @@ internal sealed class RuntimeGateDeviceHostObserver(
 
     public void OnCommunicationDisconnected(string reason, bool runtimeAlreadySynced)
     {
-        gateState.TripCommunicationGate(reason, requiresOperatorConfirmation: false);
-        EnqueueNotification(() => runtimeAlreadySynced
-            ? PublishStatusBroadcastAsync(InstrumentGateStates.BlockedCommunication, reason)
-            : SyncDatabaseGateAsync(
-                InstrumentGateStates.BlockedCommunication,
-                reason,
-                requiresOperatorConfirmation: false,
-                hostGen: null,
-                connGen: null));
+        EnqueueNotification(async () =>
+        {
+            if (HasCurrentDualStreams())
+            {
+                gateState.NotifyCommunicationRecovered();
+                await WakeRecoveryAsync().ConfigureAwait(false);
+                return;
+            }
+
+            gateState.TripCommunicationGate(reason, requiresOperatorConfirmation: false);
+            if (!runtimeAlreadySynced)
+            {
+                var runtime = serviceProvider.GetService<IInstrumentRuntimeService>();
+                if (runtime is not null)
+                {
+                    await runtime.UpdateGateStateAsync(defaultInstrumentId, InstrumentGateStates.BlockedCommunication,
+                        reason, requiresOperatorConfirmation: false).ConfigureAwait(false);
+                }
+            }
+
+            await PublishStatusBroadcastAsync(InstrumentGateStates.BlockedCommunication, reason).ConfigureAwait(false);
+        });
     }
 
     public void OnCommunicationReconnected(string deviceHostId, bool hasUnreconciledState)
     {
-        gateState.NotifyCommunicationRecovered();
-        EnqueueNotification(() => HandleReconnectedAsync(hasUnreconciledState));
+        EnqueueNotification(async () =>
+        {
+            if (HasCurrentDualStreams())
+            {
+                gateState.NotifyCommunicationRecovered();
+                await WakeRecoveryAsync().ConfigureAwait(false);
+            }
+        });
     }
+
+    private bool HasCurrentDualStreams() =>
+        serviceProvider.GetService<IDeviceHostGateway>()?.GetSessionSnapshot() is
+            { ControlStreamConnected: true, SpectrumStreamConnected: true };
 
     public void OnHostStatusChanged(DeviceHostSessionSnapshot snapshot)
     {
-        EnqueueNotification(() => PublishHostStatusChangedAsync(snapshot));
+        EnqueueNotification(async () =>
+        {
+            await WakeRecoveryAsync().ConfigureAwait(false);
+            await PublishHostStatusChangedAsync(snapshot).ConfigureAwait(false);
+        });
     }
 
     private void EnqueueNotification(Func<Task> work)
@@ -335,94 +362,12 @@ internal sealed class RuntimeGateDeviceHostObserver(
         }
     }
 
-    private async Task HandleReconnectedAsync(bool hasUnreconciledState)
+    private async Task WakeRecoveryAsync()
     {
-        var runtimeService = serviceProvider.GetService<IInstrumentRuntimeService>();
-        var gateway = serviceProvider.GetService<IDeviceHostGateway>();
-        var session = gateway?.GetSessionSnapshot();
-
-        InstrumentRuntimeSnapshot? currentRuntime = null;
-        if (runtimeService is not null)
+        var signalDispatcher = serviceProvider.GetService<ISignalDispatcher>();
+        if (signalDispatcher is not null)
         {
-            try
-            {
-                currentRuntime = await runtimeService.GetRuntimeAsync(defaultInstrumentId).ConfigureAwait(false);
-            }
-            catch
-            {
-                // Best-effort read from background transport callback.
-            }
-        }
-
-        var needsReconciliation =
-            hasUnreconciledState ||
-            gateState.RequiresOperatorConfirmation ||
-            (session?.RequiresReconciliation ?? false) ||
-            (session?.RequiresOperatorConfirmation ?? false) ||
-            (currentRuntime?.RequiresOperatorConfirmation ?? false) ||
-            currentRuntime?.ActiveOperationId is not null;
-
-        if (needsReconciliation)
-        {
-            await SyncDatabaseGateAsync(
-                InstrumentGateStates.BlockedReconciling,
-                "DeviceHost connected; reconciling pending operations and spool backlog.",
-                requiresOperatorConfirmation: currentRuntime?.RequiresOperatorConfirmation ?? false,
-                hostGen: session?.HostGeneration,
-                connGen: session?.ConnectionGeneration).ConfigureAwait(false);
-
-            var signalDispatcher = serviceProvider.GetService<ISignalDispatcher>();
-            if (signalDispatcher is not null)
-            {
-                try
-                {
-                    await signalDispatcher.SignalWorkAvailableAsync("devicehost-reconnected").ConfigureAwait(false);
-                }
-                catch
-                {
-                    // Best-effort wakeup; PeriodicTimer also reconciles.
-                }
-            }
-        }
-        else
-        {
-            await SyncDatabaseGateAsync(
-                InstrumentGateStates.Open,
-                null,
-                requiresOperatorConfirmation: false,
-                hostGen: session?.HostGeneration,
-                connGen: session?.ConnectionGeneration).ConfigureAwait(false);
-        }
-    }
-
-    private async Task SyncDatabaseGateAsync(
-        string gateStateName,
-        string? reason,
-        bool requiresOperatorConfirmation,
-        long? hostGen,
-        long? connGen)
-    {
-        var runtimeService = serviceProvider.GetService<IInstrumentRuntimeService>();
-        if (runtimeService is null)
-        {
-            return;
-        }
-
-        try
-        {
-            await runtimeService.UpdateGateStateAsync(
-                defaultInstrumentId,
-                gateStateName,
-                reason,
-                requiresOperatorConfirmation,
-                hostGen,
-                connGen).ConfigureAwait(false);
-
-            await PublishStatusBroadcastAsync(gateStateName, reason).ConfigureAwait(false);
-        }
-        catch
-        {
-            // Best-effort sync from background transport callback.
+            await signalDispatcher.SignalWorkAvailableAsync("devicehost-recovery-evidence-changed").ConfigureAwait(false);
         }
     }
 

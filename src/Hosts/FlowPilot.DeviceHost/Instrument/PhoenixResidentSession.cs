@@ -146,6 +146,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     private ActivePermitBinding _activePermitBinding = new(string.Empty, 0);
     private volatile bool _stopRequested;
     private volatile bool _canAcceptNewOrdinaryWork;
+    private volatile bool _hasCurrentTransportPermit = true;
     private volatile bool _shuttingDown;
     private volatile bool _pollingTimeoutHold;
     private volatile bool _idleTimeoutHold;
@@ -202,7 +203,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     }
 
     public bool CanAcceptNewOrdinaryWork =>
-        _canAcceptNewOrdinaryWork &&
+        _canAcceptNewOrdinaryWork && _hasCurrentTransportPermit &&
         (_runtimeGateState?.CanAcceptNewWork ?? true) &&
         IsConnected &&
         !_shuttingDown &&
@@ -239,6 +240,16 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         {
             _canAcceptNewOrdinaryWork = allowed;
         }
+    }
+
+    internal void SetCurrentTransportPermit(bool allowed)
+    {
+        lock (_permitInvokeSync)
+        {
+            _hasCurrentTransportPermit = allowed;
+        }
+
+        NotifyStatusSnapshotChanged();
     }
 
     private bool TryValidateScanPermit(
@@ -320,7 +331,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 return false;
             }
 
-            if (requireOpenAcceptanceGate && !_canAcceptNewOrdinaryWork)
+            if (requireOpenAcceptanceGate && (!_canAcceptNewOrdinaryWork || !_hasCurrentTransportPermit))
             {
                 staleDetail = "Server acceptance gate closed before instrument invoke.";
                 return false;
@@ -370,7 +381,8 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             Math.Max(1, expectedPointCount),
             cancellationToken).ConfigureAwait(false);
 
-        var serverGateConfirmed = _canAcceptNewOrdinaryWork && (_runtimeGateState?.CanAcceptNewWork ?? true);
+        var serverGateConfirmed = _canAcceptNewOrdinaryWork && _hasCurrentTransportPermit &&
+            (_runtimeGateState?.CanAcceptNewWork ?? true);
         var hasBlockingSpoolBacklog = pendingSpoolChunks > 0 &&
             (Journal.HasUnreconciledState || Journal.PendingSpoolOperationIds.Count > 0 || !serverGateConfirmed);
         var requiresRecoveryConfirmation = Journal.RequiresRecoveryConfirmationFlag || RequiresLocalOperatorConfirmation;
@@ -582,7 +594,8 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 cancellationToken).ConfigureAwait(false);
         }
 
-        if (!allowed)
+        if (!allowed || (string.IsNullOrWhiteSpace(confirmationId) &&
+            (Journal.RequiresRecoveryConfirmationFlag || RequiresLocalOperatorConfirmation)))
         {
             SetAcceptanceGate(false);
             NotifyStatusSnapshotChanged();
@@ -1694,8 +1707,9 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         if (!completelyIdle)
         {
             _canAcceptNewOrdinaryWork = false;
-            await Journal.MarkRequiresRecoveryConfirmationAsync(
+            await Store.MarkRequiresRecoveryConfirmationAsync(
                 "Instrument TCP disconnected while an operation or pending spool was present.",
+                includePendingSpoolOperations: true,
                 cancellationToken).ConfigureAwait(false);
         }
 

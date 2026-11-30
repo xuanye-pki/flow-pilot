@@ -226,6 +226,7 @@ public static class AcquisitionEndpoints
 
             var serverPermitOpen = publicationReadiness.IsReady &&
                 procGate.CanAcceptNewWork &&
+                hostSession.CanAcceptNewOrdinaryWork &&
                 (runtime?.CanAcceptNewWork ?? false);
             var requiresConfirmation = (runtime?.RequiresOperatorConfirmation ?? false) || procGate.RequiresOperatorConfirmation;
             var hasUnknownOp = runtime?.HasUnknownOperation ?? false;
@@ -295,11 +296,17 @@ public static class AcquisitionEndpoints
                 LatestConfirmation: latestConfirmDto);
 
             var hostCanExecute = dualStreamConnected && hostSession.CanExecuteNewScan;
+            var confirmationSyncPending = runtime?.GateState == InstrumentGateStates.BlockedReconciling &&
+                !runtime.RequiresOperatorConfirmation && latestConfirm?.ResultingRuntimeVersion == runtime.Version;
             var blockingReasonDtos = (hostSession.BlockingReasons ?? [])
-                .Select(r => new HostBlockingReasonHttpDto(
-                    HostStatusCodeFormatter.ToWireCode(r.Code),
-                    r.Summary,
-                    r.NextStep))
+                .Select(r => confirmationSyncPending && r.Code is
+                    (HostBlockingReasonCode.UnconfirmedUnknownOperation or HostBlockingReasonCode.RecoveryConfirmationRequired)
+                        ? new HostBlockingReasonHttpDto(
+                            HostStatusCodeFormatter.ToWireCode(HostBlockingReasonCode.ConfirmationSyncPending),
+                            "The recovery confirmation is saved and is awaiting DeviceHost synchronization.",
+                            "Keep both DeviceHost streams connected while recovery verification completes.")
+                        : new HostBlockingReasonHttpDto(HostStatusCodeFormatter.ToWireCode(r.Code), r.Summary, r.NextStep))
+                .Distinct()
                 .ToArray();
 
             var deviceHostReadiness = new DeviceHostReadinessHttpResponse(
@@ -379,14 +386,17 @@ public static class AcquisitionEndpoints
             }
 
             var liveHostState = await deviceHostGateway.QueryHostSessionStateAsync(ct).ConfigureAwait(false);
-            if (!liveHostState.Reachable)
+            var verifiedSession = deviceHostGateway.GetSessionSnapshot();
+            if (!liveHostState.Reachable || !hostSession.IsSameRecoverySession(verifiedSession))
             {
                 return Results.Conflict(new ApiErrorResponse(
                     TechnicalConfirmationStatus.BlockedByCommunicationDown.ToString(),
                     liveHostState.Detail ?? "DeviceHost is unreachable; cannot verify reconciliation status."));
             }
 
-            if (liveHostState.PendingSpoolChunks > 0 || !string.IsNullOrWhiteSpace(liveHostState.ActiveOperationId))
+            if (verifiedSession.RequiresReconciliation || liveHostState.PendingSpoolChunks > 0 ||
+                !string.IsNullOrWhiteSpace(liveHostState.ActiveOperationId) ||
+                liveHostState.BlockingReasons?.Any(r => !r.AllowsRecoveryConfirmation) == true)
             {
                 return Results.Conflict(new ApiErrorResponse(
                     TechnicalConfirmationStatus.BlockedByReconciling.ToString(),
@@ -422,13 +432,11 @@ public static class AcquisitionEndpoints
             }
 
             processGate.ApplyOperatorConfirmation(body.OperatorName.Trim(), body.Reason.Trim());
-            deviceHostGateway.ConfirmRecoveryAndReopenAcceptance(
-                body.OperatorName.Trim(),
-                body.Reason.Trim(),
-                result.Runtime?.AuthorityEpoch,
-                result.ConfirmedOperationIds,
-                result.ConfirmationId,
-                result.ConfirmedAtUtc);
+            var dispatcher = sp.GetService<ISignalDispatcher>();
+            if (dispatcher is not null)
+            {
+                await dispatcher.SignalWorkAvailableAsync("recovery-confirmation-saved").ConfigureAwait(false);
+            }
 
             var publisher = sp.GetService<IAcquisitionEventPublisher>();
             if (publisher is not null && result.Runtime is not null)

@@ -396,6 +396,7 @@ public interface IAcquisitionInstrumentPort
 
     Task<ReconciliationCompletionOutcome> TryCompleteReconciliationAsync(
         string instrumentId,
+        bool hasPendingAcquisitions,
         CancellationToken cancellationToken = default);
 
     Task<AdvanceInstrumentOperationOutcome> AdvanceOperationStateAsync(

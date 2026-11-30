@@ -28,6 +28,12 @@ internal static class InstrumentGatePolicy
         bool requestedRequiresConfirmation,
         long? hostGeneration)
     {
+        if (requestedGateState == InstrumentGateStates.BlockedCommunication)
+        {
+            return (requestedGateState, requestedGateReason,
+                current.RequiresOperatorConfirmation || requestedRequiresConfirmation);
+        }
+
         if (current.HasUnknownOperation &&
             string.Equals(requestedGateState, InstrumentGateStates.Open, StringComparison.Ordinal))
         {
@@ -158,6 +164,13 @@ internal static class InstrumentGatePolicy
                 $"ConfirmedOperationIds mismatch: expected [{string.Join(", ", expectedSet.Select(id => id.ToString("D")))}], received [{string.Join(", ", providedSet.Select(id => id.ToString("D")))}].");
         }
 
+        if (expectedSet.Count == 0 && !runtime.RequiresOperatorConfirmation)
+        {
+            return (
+                TechnicalConfirmationStatus.RejectedNoPendingConfirmation,
+                "There is no pending recovery action to confirm.");
+        }
+
         return (TechnicalConfirmationStatus.Confirmed, null);
     }
 
@@ -182,6 +195,8 @@ internal static class InstrumentGatePolicy
 
         return dualStreamConnected &&
                hostConnectedAndIdle &&
+               !hostSession.RecoveryRevocationPending &&
+               hostSession.BlockingReasons?.Any(reason => !reason.AllowsRecoveryConfirmation) != true &&
                !hostSession.RequiresReconciliation &&
                hostSession.PendingSpoolChunks == 0 &&
                string.IsNullOrWhiteSpace(hostSession.ActiveOperationId) &&

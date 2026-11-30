@@ -112,8 +112,6 @@ public sealed class PhoenixPointDecodingTests
         public Task<DeviceSpoolBatchResult> FetchSpoolChunksAsync(string operationId, string streamId, uint fromChunkIndex, uint maxChunks = 64, uint maxBytes = 1048576, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<DeviceSpoolAckResult> AckSpoolRangeAsync(string operationId, string streamId, uint fromChunkIndex, uint toChunkIndexInclusive, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public void MarkReconciliationRequired(string reason) => throw new NotSupportedException();
-        public void MarkReconciliationCompleted() => throw new NotSupportedException();
-        public bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason, long? authorityEpoch = null, IReadOnlyList<Guid>? confirmedOperationIds = null, Guid? confirmationId = null, DateTimeOffset? confirmedAtUtc = null) => throw new NotSupportedException();
         public Task<RebuildInstrumentSessionResult> RebuildInstrumentSessionAsync(string? reason = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
@@ -129,8 +127,6 @@ public sealed class PhoenixPointDecodingTests
             => Task.FromResult(NextBatch);
         public Task<DeviceSpoolAckResult> AckSpoolRangeAsync(string operationId, string streamId, uint fromChunkIndex, uint toChunkIndexInclusive, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public void MarkReconciliationRequired(string reason) => throw new NotSupportedException();
-        public void MarkReconciliationCompleted() => throw new NotSupportedException();
-        public bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason, long? authorityEpoch = null, IReadOnlyList<Guid>? confirmedOperationIds = null, Guid? confirmationId = null, DateTimeOffset? confirmedAtUtc = null) => throw new NotSupportedException();
         public Task<RebuildInstrumentSessionResult> RebuildInstrumentSessionAsync(string? reason = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 

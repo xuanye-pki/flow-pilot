@@ -41,6 +41,8 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
     private bool _requiresReconciliation;
     private bool _requiresOperatorConfirmation;
     private bool _canAcceptNewOrdinaryWork;
+    private long _recoveryRevision;
+    private int _pendingRecoveryRevocations;
     private string? _lastGateReason;
     private Contracts.InstrumentLinkState _instrumentLinkState = Contracts.InstrumentLinkState.Unspecified;
     private string _instrumentState = "Unknown";
@@ -77,6 +79,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
     {
         lock (_stateLock)
         {
+            var hasBoundSpectrum = _activeSpectrum is not null && _activeSpectrum.AccessSessionId == _boundAccessSessionId;
             return new Contracts.DeviceHostSessionSnapshot(
                 DeviceHostId: _boundDeviceHostId,
                 HostSessionId: _boundHostSessionId,
@@ -86,10 +89,10 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                 AccessGeneration: _accessGeneration,
                 AuthorityEpoch: _syncedAuthorityEpoch,
                 ControlStreamConnected: _activeControl is not null,
-                SpectrumStreamConnected: _activeSpectrum is not null,
+                SpectrumStreamConnected: hasBoundSpectrum,
                 ControlConnectionId: _activeControl?.ConnectionId,
                 SpectrumConnectionId: _activeSpectrum?.ConnectionId,
-                CanAcceptNewOrdinaryWork: _canAcceptNewOrdinaryWork && _activeControl is not null && _activeSpectrum is not null,
+                CanAcceptNewOrdinaryWork: _canAcceptNewOrdinaryWork && _activeControl is not null && hasBoundSpectrum,
                 RequiresReconciliation: _requiresReconciliation,
                 RequiresOperatorConfirmation: _requiresOperatorConfirmation,
                 HardwareIdentity: _hardwareIdentity,
@@ -98,10 +101,12 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                 InstrumentLinkState: _instrumentLinkState,
                 InstrumentState: _instrumentState,
                 InstrumentErrorCode: _instrumentErrorCode,
-                CanExecuteNewScan: _hostCanExecuteNewScan && _activeControl is not null && _activeSpectrum is not null,
+                CanExecuteNewScan: _hostCanExecuteNewScan && _activeControl is not null && hasBoundSpectrum,
                 BlockingReasons: _hostBlockingReasons,
                 PendingSpoolChunks: _pendingSpoolChunks,
-                ActiveOperationId: _activeOperationId);
+                ActiveOperationId: _activeOperationId,
+                RecoveryRevision: _recoveryRevision,
+                RecoveryRevocationPending: _pendingRecoveryRevocations > 0);
         }
     }
 
@@ -113,15 +118,8 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         {
             _requiresReconciliation = true;
             _canAcceptNewOrdinaryWork = false;
+            _recoveryRevision++;
             _lastGateReason = reason;
-        }
-    }
-
-    public void MarkReconciliationCompleted()
-    {
-        lock (_stateLock)
-        {
-            _requiresReconciliation = false;
         }
     }
 
@@ -131,29 +129,8 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
     {
         lock (_stateLock)
         {
-            // The evidence must still belong to the connected sessions; only the Server gate mirror may be pending.
-            if (_activeControl is null || _activeSpectrum is null || _requiresOperatorConfirmation ||
-                _boundAccessSessionId != reconciledSession.AccessSessionId ||
-                _boundConnectionSessionId != reconciledSession.ConnectionSessionId ||
-                _boundHostSessionId != reconciledSession.HostSessionId ||
-                _syncedAuthorityEpoch != reconciledSession.AuthorityEpoch ||
-                _instrumentLinkState != Contracts.InstrumentLinkState.Connected ||
-                _instrumentState != "Idle" || _pendingSpoolChunks != 0 || _activeOperationId is not null ||
-                _hardwareIdentity is null ||
-                (_persistenceOptions is not null &&
-                    (_hardwareIdentity.SerialNumber != _persistenceOptions.DefaultInstrumentSerialNumber ||
-                     _hardwareIdentity.Model != _persistenceOptions.DefaultInstrumentModel)) ||
-                _hostBlockingReasons.Any(r => r.Code != Contracts.HostBlockingReasonCode.ConfirmationSyncPending))
-            {
-                return false;
-            }
-
-            if (!_activeControl.EnqueueGateUpdate(new GateUpdateNotice
-                {
-                    CanAcceptNewOrdinaryWork = true,
-                    AuthorityEpoch = authorityEpoch,
-                    Reason = "Automatic recovery verification completed; no operator action is pending.",
-                }))
+            if (!HasCurrentRecoveryEvidenceLocked(reconciledSession) ||
+                !_hostCanExecuteNewScan || _requiresOperatorConfirmation || authorityEpoch != _syncedAuthorityEpoch)
             {
                 return false;
             }
@@ -161,19 +138,92 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
             _requiresReconciliation = false;
             _canAcceptNewOrdinaryWork = true;
             _lastGateReason = null;
-            _syncedAuthorityEpoch = authorityEpoch;
-            _epochUpdateSequence++;
             return true;
         }
     }
+
+    public bool TryMarkRecoveryReadyForConfirmation(Contracts.DeviceHostSessionSnapshot reconciledSession)
+    {
+        lock (_stateLock)
+        {
+            if (!HasCurrentRecoveryEvidenceLocked(reconciledSession) ||
+                _hostBlockingReasons.Any(r => !r.AllowsRecoveryConfirmation))
+            {
+                return false;
+            }
+
+            _requiresReconciliation = false;
+            return true;
+        }
+    }
+
+    public bool SynchronizeRecoveryAcceptance(
+        Contracts.DeviceHostSessionSnapshot reconciledSession,
+        long authorityEpoch,
+        Contracts.TechnicalConfirmationSummary? confirmation)
+    {
+        lock (_stateLock)
+        {
+            if (_activeControl is null || _activeSpectrum is null || authorityEpoch < _syncedAuthorityEpoch ||
+                !HasCurrentRecoveryEvidenceLocked(reconciledSession) ||
+                (_requiresOperatorConfirmation && confirmation is null) ||
+                _hostBlockingReasons.Any(r => r.Code != Contracts.HostBlockingReasonCode.ConfirmationSyncPending &&
+                    (confirmation is null || !r.AllowsRecoveryConfirmation)))
+            {
+                return false;
+            }
+
+            if (_hostCanExecuteNewScan && _syncedAuthorityEpoch == authorityEpoch &&
+                !_requiresOperatorConfirmation && confirmation is null)
+            {
+                return true;
+            }
+
+            var notice = new GateUpdateNotice
+            {
+                CanAcceptNewOrdinaryWork = true,
+                AuthorityEpoch = authorityEpoch,
+                Reason = confirmation?.Reason ?? "Automatic recovery verification completed.",
+                SpectrumBindCorrelationId = _activeSpectrum.BindCorrelationId,
+            };
+            if (confirmation is not null)
+            {
+                notice.ConfirmationId = confirmation.ConfirmationId.ToString("D");
+                notice.ConfirmedAtUtc = confirmation.ConfirmedAtUtc.ToString("O");
+                notice.ConfirmedOperationIds.AddRange((confirmation.ConfirmedOperationIds ?? []).Select(id => id.ToString("D")));
+            }
+
+            if (_activeControl.EnqueueGateUpdate(notice))
+            {
+                _syncedAuthorityEpoch = authorityEpoch;
+                _epochUpdateSequence++;
+                _requiresOperatorConfirmation = false;
+                _hostCanExecuteNewScan = false;
+            }
+
+            // The next status observation must reflect DeviceHost's independent eligibility check.
+            return false;
+        }
+    }
+
+    private bool HasCurrentRecoveryEvidenceLocked(Contracts.DeviceHostSessionSnapshot reconciledSession) =>
+        GetSessionSnapshot().IsSameRecoverySession(reconciledSession) &&
+        _instrumentLinkState == Contracts.InstrumentLinkState.Connected &&
+        _instrumentState == "Idle" && _pendingSpoolChunks == 0 && _activeOperationId is null &&
+        _hardwareIdentity is not null &&
+        (_persistenceOptions is null ||
+            (_hardwareIdentity.SerialNumber == _persistenceOptions.DefaultInstrumentSerialNumber &&
+             _hardwareIdentity.Model == _persistenceOptions.DefaultInstrumentModel));
 
     public async Task<Contracts.DeviceHostLiveSessionState> QueryHostSessionStateAsync(
         CancellationToken cancellationToken = default)
     {
         ControlStreamHandle? control;
+        long recoveryRevision;
         lock (_stateLock)
         {
             control = _activeControl;
+            recoveryRevision = _recoveryRevision;
         }
 
         if (control is null)
@@ -201,6 +251,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
             lock (_stateLock)
             {
                 if (!ReferenceEquals(_activeControl, control) ||
+                    recoveryRevision != _recoveryRevision ||
                     report.HostSessionId != _boundHostSessionId ||
                     report.AccessSessionId != _boundAccessSessionId)
                 {
@@ -227,7 +278,12 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                 InstrumentLinkState: updatedSnap?.InstrumentLinkState ?? Contracts.InstrumentLinkState.Unspecified,
                 CanExecuteNewScan: updatedSnap?.CanExecuteNewScan ?? false,
                 BlockingReasons: updatedSnap?.BlockingReasons,
-                InstrumentState: instrumentStateStr);
+                InstrumentState: instrumentStateStr,
+                LocalRecoveryOperationIds: report.LocalRecoveryOperationIds
+                    .Select(id => Guid.TryParse(id, out var operationId) ? operationId : Guid.Empty)
+                    .Where(id => id != Guid.Empty)
+                    .Distinct()
+                    .ToArray());
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -242,75 +298,6 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                 ActiveOperationId: null,
                 Detail: ex.Message);
         }
-    }
-
-    public bool ConfirmRecoveryAndReopenAcceptance(
-        string operatorName,
-        string reason,
-        long? authorityEpoch = null,
-        IReadOnlyList<Guid>? confirmedOperationIds = null,
-        Guid? confirmationId = null,
-        DateTimeOffset? confirmedAtUtc = null)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(operatorName);
-        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
-
-        ControlStreamHandle? controlToNotify = null;
-        long epoch;
-
-        lock (_stateLock)
-        {
-            if (_activeControl is null || _activeSpectrum is null || _requiresReconciliation)
-            {
-                return false;
-            }
-
-            _requiresOperatorConfirmation = false;
-            _canAcceptNewOrdinaryWork = true;
-            _lastGateReason = null;
-            if (authorityEpoch.HasValue)
-            {
-                _syncedAuthorityEpoch = Math.Max(_syncedAuthorityEpoch, authorityEpoch.Value);
-                _epochUpdateSequence++;
-            }
-            else if (_runtimeService is null)
-            {
-                _syncedAuthorityEpoch++;
-                _epochUpdateSequence++;
-            }
-
-            epoch = _syncedAuthorityEpoch;
-            controlToNotify = _activeControl;
-        }
-
-        var gateUpdate = new GateUpdateNotice
-        {
-            CanAcceptNewOrdinaryWork = true,
-            AuthorityEpoch = epoch,
-            Reason = $"Confirmed by {operatorName}: {reason}",
-        };
-        if (confirmedOperationIds is { Count: > 0 })
-        {
-            foreach (var opId in confirmedOperationIds)
-            {
-                if (opId != Guid.Empty)
-                {
-                    gateUpdate.ConfirmedOperationIds.Add(opId.ToString("D"));
-                }
-            }
-        }
-
-        if (confirmationId.HasValue && confirmationId.Value != Guid.Empty)
-        {
-            gateUpdate.ConfirmationId = confirmationId.Value.ToString("D");
-        }
-
-        if (confirmedAtUtc.HasValue)
-        {
-            gateUpdate.ConfirmedAtUtc = confirmedAtUtc.Value.ToString("O");
-        }
-
-        return controlToNotify.EnqueueGateUpdate(gateUpdate);
     }
 
     public async Task<Contracts.RebuildInstrumentSessionResult> RebuildInstrumentSessionAsync(
@@ -506,9 +493,16 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
 
                 if (candidateIds.Length > 0)
                 {
-                    backfill = await _runtimeService.GetConfirmedOperationIntersectionAsync(
-                        candidateIds,
-                        cancellationToken).ConfigureAwait(false);
+                    var confirmed = await _runtimeService.GetConfirmationsByOperationIdsAsync(
+                        candidateIds, cancellationToken).ConfigureAwait(false);
+                    var latest = confirmed.Values.Where(value => value.InstrumentId == _instrumentId)
+                        .MaxBy(value => value.ConfirmedAtUtc);
+                    if (latest is not null)
+                    {
+                        var ids = confirmed.Where(entry => entry.Value.ConfirmationId == latest.ConfirmationId)
+                            .Select(entry => entry.Key).ToArray();
+                        backfill = new Contracts.ConfirmedOperationsBackfillResult(ids, latest.ConfirmationId, latest.ConfirmedAtUtc);
+                    }
                 }
             }
         }
@@ -655,6 +649,9 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                                     _ => $"{notice.EventType} reported by DeviceHost; operator recovery confirmation required.",
                                 };
                             _canAcceptNewOrdinaryWork = false;
+                            _requiresReconciliation = true;
+                            _recoveryRevision++;
+                            _pendingRecoveryRevocations++;
                             _requiresOperatorConfirmation = true;
                             _lastGateReason = triggerReason;
                         }
@@ -679,17 +676,11 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                             }
                         }
 
-                        var (revokedEpoch, _) = await RevokePermitInRuntimeAsync(
+                        await FinishRecoveryRevocationAsync(
                             Contracts.InstrumentGateStates.BlockedReconciling,
                             triggerReason!,
-                            streamCts.Token).ConfigureAwait(false);
-
-                        handle.EnqueueGateUpdate(new GateUpdateNotice
-                        {
-                            CanAcceptNewOrdinaryWork = false,
-                            AuthorityEpoch = revokedEpoch,
-                            Reason = triggerReason!,
-                        });
+                            streamCts.Token,
+                            handle).ConfigureAwait(false);
 
                         _gateObserver?.OnCommunicationReconnected(hello.DeviceHostId, hasUnreconciledState: true);
                     }
@@ -719,6 +710,23 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         }
         finally
         {
+            var wasActive = false;
+            lock (_stateLock)
+            {
+                if (ReferenceEquals(_activeControl, handle))
+                {
+                    _activeControl = null;
+                    _boundAccessSessionId = null;
+                    _canAcceptNewOrdinaryWork = false;
+                    _hostCanExecuteNewScan = false;
+                    _requiresReconciliation = true;
+                    _recoveryRevision++;
+                    _pendingRecoveryRevocations++;
+                    _lastGateReason = "ControlStream disconnected.";
+                    wasActive = true;
+                }
+            }
+
             await streamCts.CancelAsync().ConfigureAwait(false);
             handle.CompleteWriters();
             try
@@ -730,25 +738,10 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                 // Ignore writer shutdown errors.
             }
 
-            var wasActive = false;
-            lock (_stateLock)
-            {
-                if (ReferenceEquals(_activeControl, handle))
-                {
-                    _activeControl = null;
-                    _boundAccessSessionId = null;
-                    _canAcceptNewOrdinaryWork = false;
-                    _hostCanExecuteNewScan = false;
-                    _requiresReconciliation = true;
-                    _lastGateReason = "ControlStream disconnected.";
-                    wasActive = true;
-                }
-            }
-
             if (wasActive)
             {
                 FailAllPending(_pendingControlRequests, "ControlStream disconnected.");
-                var (_, runtimeSynced) = await RevokePermitInRuntimeAsync(
+                var (_, runtimeSynced) = await FinishRecoveryRevocationAsync(
                     Contracts.InstrumentGateStates.BlockedCommunication,
                     "ControlStream disconnected.",
                     CancellationToken.None).ConfigureAwait(false);
@@ -803,7 +796,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
             return;
         }
 
-        var handle = new SpectrumStreamHandle(connectionId, responseStream);
+        var handle = new SpectrumStreamHandle(connectionId, bind.AccessSessionId, firstMsg.CorrelationId, responseStream);
         RejectCode bindRejectCode = RejectCode.Unspecified;
         string? bindRejectReason = null;
         bool shouldNotifyReconnected = false;
@@ -879,6 +872,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
             CanAcceptNewOrdinaryWork = true,
             AuthorityEpoch = openEpoch,
             Reason = "Initial clean dual-stream binding accepted.",
+            SpectrumBindCorrelationId = handle.BindCorrelationId,
         });
 
         if (shouldNotifyReconnected)
@@ -911,6 +905,24 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         }
         finally
         {
+            var wasActive = false;
+            ControlStreamHandle? activeControlForNotice = null;
+            lock (_stateLock)
+            {
+                if (ReferenceEquals(_activeSpectrum, handle))
+                {
+                    _activeSpectrum = null;
+                    _canAcceptNewOrdinaryWork = false;
+                    _hostCanExecuteNewScan = false;
+                    _requiresReconciliation = true;
+                    _recoveryRevision++;
+                    _pendingRecoveryRevocations++;
+                    _lastGateReason = "RawSpectrumStream disconnected.";
+                    activeControlForNotice = _activeControl;
+                    wasActive = true;
+                }
+            }
+
             await streamCts.CancelAsync().ConfigureAwait(false);
             handle.CompleteWriter();
             try
@@ -922,35 +934,14 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                 // Ignore writer shutdown errors.
             }
 
-            var wasActive = false;
-            ControlStreamHandle? activeControlForNotice = null;
-            lock (_stateLock)
-            {
-                if (ReferenceEquals(_activeSpectrum, handle))
-                {
-                    _activeSpectrum = null;
-                    _canAcceptNewOrdinaryWork = false;
-                    _requiresReconciliation = true;
-                    _lastGateReason = "RawSpectrumStream disconnected.";
-                    activeControlForNotice = _activeControl;
-                    wasActive = true;
-                }
-            }
-
             if (wasActive)
             {
                 FailAllPending(_pendingSpectrumRequests, "RawSpectrumStream disconnected.");
-                var (revokedEpoch, runtimeSynced) = await RevokePermitInRuntimeAsync(
+                var (_, runtimeSynced) = await FinishRecoveryRevocationAsync(
                     Contracts.InstrumentGateStates.BlockedCommunication,
                     "RawSpectrumStream disconnected.",
-                    CancellationToken.None).ConfigureAwait(false);
-
-                activeControlForNotice?.EnqueueGateUpdate(new GateUpdateNotice
-                {
-                    CanAcceptNewOrdinaryWork = false,
-                    AuthorityEpoch = revokedEpoch,
-                    Reason = "RawSpectrumStream disconnected.",
-                });
+                    CancellationToken.None,
+                    activeControlForNotice).ConfigureAwait(false);
 
                 _gateObserver?.OnCommunicationDisconnected("RawSpectrumStream disconnected.", runtimeSynced);
             }
@@ -1127,7 +1118,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         SpectrumStreamHandle spectrum;
         lock (_stateLock)
         {
-            if (_activeSpectrum is null)
+            if (_activeSpectrum is null || _activeSpectrum.AccessSessionId != _boundAccessSessionId)
             {
                 throw new InvalidOperationException("RawSpectrumStream is not connected.");
             }
@@ -1185,7 +1176,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         SpectrumStreamHandle spectrum;
         lock (_stateLock)
         {
-            if (_activeSpectrum is null)
+            if (_activeSpectrum is null || _activeSpectrum.AccessSessionId != _boundAccessSessionId)
             {
                 throw new InvalidOperationException("RawSpectrumStream is not connected.");
             }
@@ -1245,6 +1236,19 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
 
     private void ApplyHostStatusSnapshotLocked(HostStatusSnapshot snap)
     {
+        if ((!string.IsNullOrWhiteSpace(snap.ConnectionSessionId) &&
+             _boundConnectionSessionId != snap.ConnectionSessionId) ||
+            (_instrumentLinkState == Contracts.InstrumentLinkState.Connected &&
+             snap.InstrumentLinkState != InstrumentLinkState.Connected) ||
+            (_canAcceptNewOrdinaryWork && snap.BlockingReasons.Any(reason => reason.Code is
+                HostBlockingReasonCode.UnconfirmedUnknownOperation or HostBlockingReasonCode.RecoveryConfirmationRequired)))
+        {
+            _recoveryRevision++;
+            _canAcceptNewOrdinaryWork = false;
+            _requiresReconciliation = true;
+            _lastGateReason = "Instrument session changed; automatic recovery verification required.";
+        }
+
         if (!string.IsNullOrWhiteSpace(snap.ConnectionSessionId))
         {
             _boundConnectionSessionId = snap.ConnectionSessionId;
@@ -1498,7 +1502,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                 _instrumentId,
                 gateState,
                 reason,
-                requiresOperatorConfirmation: GetSessionSnapshot().RequiresOperatorConfirmation,
+                requiresOperatorConfirmation: gateState == Contracts.InstrumentGateStates.BlockedReconciling,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
             lock (_stateLock)
@@ -1518,6 +1522,32 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         finally
         {
             _epochSyncLock.Release();
+        }
+    }
+
+    private async Task<(long AuthorityEpoch, bool RuntimeSynced)> FinishRecoveryRevocationAsync(
+        string gateState,
+        string reason,
+        CancellationToken cancellationToken,
+        ControlStreamHandle? controlToNotify = null)
+    {
+        try
+        {
+            var result = await RevokePermitInRuntimeAsync(gateState, reason, cancellationToken).ConfigureAwait(false);
+            controlToNotify?.EnqueueGateUpdate(new GateUpdateNotice
+            {
+                CanAcceptNewOrdinaryWork = false,
+                AuthorityEpoch = result.AuthorityEpoch,
+                Reason = reason,
+            });
+            return result;
+        }
+        finally
+        {
+            lock (_stateLock)
+            {
+                _pendingRecoveryRevocations--;
+            }
         }
     }
 
@@ -1609,17 +1639,20 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                     }
                 }
 
+                if (notice.HasConfirmationId && _pendingConfirmationId != notice.ConfirmationId)
+                {
+                    // Superseded confirmations can be reread from durable records on the next pass.
+                    _pendingConfirmedOpIds.Clear();
+                    _pendingConfirmationId = notice.ConfirmationId;
+                    _pendingConfirmedAtUtc = null;
+                }
+
                 foreach (var opId in notice.ConfirmedOperationIds)
                 {
                     if (!string.IsNullOrWhiteSpace(opId))
                     {
                         _pendingConfirmedOpIds.Add(opId);
                     }
-                }
-
-                if (notice.HasConfirmationId && !string.IsNullOrWhiteSpace(notice.ConfirmationId))
-                {
-                    _pendingConfirmationId = notice.ConfirmationId;
                 }
 
                 if (notice.HasConfirmedAtUtc && !string.IsNullOrWhiteSpace(notice.ConfirmedAtUtc))
@@ -1741,9 +1774,12 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         private readonly IServerStreamWriter<SpectrumServerMessage> _writer;
         private readonly Channel<SpectrumServerMessage> _queue;
 
-        public SpectrumStreamHandle(string connectionId, IServerStreamWriter<SpectrumServerMessage> writer)
+        public SpectrumStreamHandle(string connectionId, string accessSessionId, string bindCorrelationId,
+            IServerStreamWriter<SpectrumServerMessage> writer)
         {
             ConnectionId = connectionId;
+            AccessSessionId = accessSessionId;
+            BindCorrelationId = bindCorrelationId;
             _writer = writer;
             _queue = Channel.CreateBounded<SpectrumServerMessage>(new BoundedChannelOptions(DeviceHostProtocolLimits.PerStreamQueueCapacity)
             {
@@ -1754,6 +1790,8 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         }
 
         public string ConnectionId { get; }
+        public string AccessSessionId { get; }
+        public string BindCorrelationId { get; }
 
         public ValueTask WriteAsync(SpectrumServerMessage message, CancellationToken ct)
             => _queue.Writer.WriteAsync(message, ct);

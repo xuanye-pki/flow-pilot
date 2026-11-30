@@ -138,7 +138,8 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         string connectionString,
         TimeSpan? rescanInterval = null,
         ISignalDispatcher? customSignalDispatcher = null,
-        bool connectDeviceHost = true)
+        bool connectDeviceHost = true,
+        bool enableBackgroundWorker = true)
     {
         var lockDir = Path.Combine(_tempDir, "locks");
         var storageRoot = Path.Combine(_tempDir, "storage");
@@ -217,7 +218,7 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
                 RescanInterval = rescanInterval ?? TimeSpan.FromSeconds(2),
                 PageLimit = 50,
                 ActivePollDelay = TimeSpan.FromMilliseconds(30),
-                EnableBackgroundWorker = true,
+                EnableBackgroundWorker = enableBackgroundWorker,
             });
 
         builder.Services.AddServerDeviceHostAdapter(new DeviceHostRegistration("host-1"));
@@ -275,8 +276,14 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
             // Wait for DB runtime gate to sync to Open.
             await WaitUntilAsync(async () =>
             {
+                if (!enableBackgroundWorker)
+                {
+                    await app.Services.GetRequiredService<IMeasurementAcquisitionService>().AdvancePendingAcquisitionsOnceAsync();
+                }
+
                 var rt = await instrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
-                return rt is { CanAcceptNewWork: true };
+                return rt is { CanAcceptNewWork: true } &&
+                    app.Services.GetRequiredService<IDeviceHostGateway>().GetSessionSnapshot().CanAcceptNewOrdinaryWork;
             }, TimeSpan.FromSeconds(5));
         }
 
@@ -579,6 +586,71 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
     }
 
     [Fact]
+    public async Task SpectrumHandoffRecoversWithNoWakeupsOrOperatorConfirmation()
+    {
+        var connStr = GetPostgresConnectionString();
+        if (string.IsNullOrWhiteSpace(connStr)) return;
+
+        var droppingDispatcher = new DroppingSignalDispatcher();
+        var harness = await StartFullStackAsync(connStr, rescanInterval: TimeSpan.FromMilliseconds(400),
+            customSignalDispatcher: droppingDispatcher);
+        var barrier = harness.Faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
+        var response = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = "handoff-without-wakeups",
+            startWavelengthNm = 400.0,
+            endWavelengthNm = 410.0,
+            intervalNm = 1.0,
+        });
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        var original = (await response.Content.ReadFromJsonAsync<AcquisitionRecord>(JsonOptions))!;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await barrier.WaitUntilReachedAsync(deadline.Token);
+
+        await harness.DualStreamClient.DisconnectSpectrumStreamAsync();
+        await WaitUntilAsync(() => Task.FromResult(!harness.Coordinator.GetSessionSnapshot().SpectrumStreamConnected),
+            TimeSpan.FromSeconds(5));
+        barrier.Release();
+
+        var operationId = original.OperationId!.Value.ToString("D");
+        await WaitUntilAsync(async () =>
+        {
+            var report = await harness.Coordinator.QueryHostSessionStateAsync();
+            return report.InstrumentState == "Idle" && report.PendingSpoolChunks > 0 &&
+                string.IsNullOrEmpty(report.ActiveOperationId);
+        }, TimeSpan.FromSeconds(10));
+
+        var blocked = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = "blocked-before-final-durable-ack",
+            startWavelengthNm = 400.0,
+            endWavelengthNm = 410.0,
+            intervalNm = 1.0,
+        });
+        Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
+        Assert.True(await harness.DeviceSession.Spool.CountUnackedSpoolChunksForOperationAsync(operationId) > 0);
+
+        var beforeReconnect = droppingDispatcher.DroppedCount;
+        Assert.True((await harness.DualStreamClient.ReconnectRawSpectrumStreamOnlyAsync()).Accepted);
+        await WaitUntilAsync(async () =>
+        {
+            using var status = JsonDocument.Parse(await harness.HttpClient.GetStringAsync("/api/system/status"));
+            return status.RootElement.GetProperty("canAcceptNewWork").GetBoolean();
+        }, TimeSpan.FromSeconds(10));
+        Assert.True(droppingDispatcher.DroppedCount > beforeReconnect);
+        Assert.Equal(0u, await harness.DeviceSession.Spool.CountUnackedSpoolChunksForOperationAsync(operationId));
+        Assert.Null(await harness.InstrumentRuntime.GetLatestConfirmationAsync("inst-phoenix-1"));
+
+        var history = await harness.HttpClient.GetFromJsonAsync<AcquisitionListResult>("/api/acquisitions", JsonOptions);
+        var recovered = Assert.Single(history!.Items);
+        Assert.Equal(1, history.TotalCount);
+        Assert.Equal(original.AcquisitionId, recovered.AcquisitionId);
+        Assert.Equal(AcquisitionState.Completed, recovered.State);
+        Assert.NotNull(recovered.ArtifactId);
+        Assert.Equal(1, harness.Faults.ObservedPassiveScanCommands);
+    }
+
+    [Fact]
     public async Task FT04_StaleVersionAndStaleEpochControlCommitsAndLateReceiptsAreRejectedWhilePreservingEvidence()
     {
         var connStr = GetPostgresConnectionString();
@@ -672,12 +744,7 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         }
 
         // Disable background worker so Armed operations stay Armed while we inspect serialization invariants.
-        var harness = await StartFullStackAsync(connStr, rescanInterval: TimeSpan.FromMinutes(10), customSignalDispatcher: new DroppingSignalDispatcher(), connectDeviceHost: false);
-        await harness.InstrumentRuntime.UpdateGateStateAsync(
-            "inst-phoenix-1",
-            InstrumentGateStates.Open,
-            gateReason: null,
-            requiresOperatorConfirmation: false);
+        var harness = await StartFullStackAsync(connStr, enableBackgroundWorker: false);
 
         // Part A: 8 concurrent POST /api/acquisitions with distinct idempotency keys.
         var concurrentTasks = Enumerable.Range(0, 8).Select(i => harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
@@ -757,7 +824,7 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
             return;
         }
 
-        var harness = await StartFullStackAsync(connStr);
+        var harness = await StartFullStackAsync(connStr, enableBackgroundWorker: false);
 
         // Put gate into BlockedOperatorConfirmation (simulating post-reconciliation recovery state).
         var blocked = await harness.InstrumentRuntime.UpdateGateStateAsync(
@@ -785,7 +852,7 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         });
         Assert.Equal(HttpStatusCode.Conflict, staleConfirm.StatusCode);
 
-        // 3. Matching expectedRuntimeVersion clears recovery gate and increments version + authorityEpoch!
+        // 3. The confirmation is durable while the worker is paused and the gate remains closed.
         var validConfirm = await harness.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
         {
             operatorName = "Dr. Alice",
@@ -794,11 +861,26 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         });
         Assert.Equal(HttpStatusCode.OK, validConfirm.StatusCode);
 
-        var reopened = await harness.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
-        Assert.NotNull(reopened);
-        Assert.True(reopened!.CanAcceptNewWork);
-        Assert.Equal(blocked.Version + 1, reopened.Version);
-        Assert.Equal(blocked.AuthorityEpoch + 1, reopened.AuthorityEpoch);
+        var saved = await harness.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
+        Assert.NotNull(saved);
+        Assert.False(saved!.CanAcceptNewWork);
+        Assert.Equal(blocked.Version + 1, saved.Version);
+        Assert.Equal(blocked.AuthorityEpoch + 1, saved.AuthorityEpoch);
+
+        using (var status = JsonDocument.Parse(await harness.HttpClient.GetStringAsync("/api/system/status")))
+        {
+            Assert.False(status.RootElement.GetProperty("canAcceptNewWork").GetBoolean());
+            var permit = status.RootElement.GetProperty("serverPermit");
+            Assert.False(permit.GetProperty("canSubmitConfirmation").GetBoolean());
+            Assert.Contains("Confirmation saved", permit.GetProperty("gateReason").GetString());
+        }
+
+        await WaitUntilAsync(async () =>
+        {
+            await harness.AcquisitionService.AdvancePendingAcquisitionsOnceAsync();
+            using var status = JsonDocument.Parse(await harness.HttpClient.GetStringAsync("/api/system/status"));
+            return status.RootElement.GetProperty("canAcceptNewWork").GetBoolean();
+        }, TimeSpan.FromSeconds(5));
 
         // 4. Unknown operation requires active slot release (after .sp settlement) and exact confirmedOperationIds!
         var unknownOpId = Guid.NewGuid();
@@ -875,8 +957,14 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         Assert.Equal(InstrumentOperationState.Unknown, opAfterConfirm!.State);
 
         var runtimeAfterConfirm = await harness.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
-        Assert.True(runtimeAfterConfirm!.CanAcceptNewWork);
+        Assert.False(runtimeAfterConfirm!.CanAcceptNewWork);
         Assert.False(runtimeAfterConfirm.HasUnknownOperation);
+        await WaitUntilAsync(async () =>
+        {
+            await harness.AcquisitionService.AdvancePendingAcquisitionsOnceAsync();
+            using var status = JsonDocument.Parse(await harness.HttpClient.GetStringAsync("/api/system/status"));
+            return status.RootElement.GetProperty("canAcceptNewWork").GetBoolean();
+        }, TimeSpan.FromSeconds(5));
     }
 
     [Fact]

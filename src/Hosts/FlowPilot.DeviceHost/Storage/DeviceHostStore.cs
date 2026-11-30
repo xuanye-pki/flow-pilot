@@ -963,14 +963,18 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
         }
     }
 
-    public async Task MarkRequiresRecoveryConfirmationAsync(
+    public Task MarkRequiresRecoveryConfirmationAsync(
         string reason,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        MarkRequiresRecoveryConfirmationAsync(reason, includePendingSpoolOperations: false, cancellationToken);
+
+    internal async Task MarkRequiresRecoveryConfirmationAsync(
+        string reason,
+        bool includePendingSpoolOperations,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
 
-        HasUnreconciledState = true;
-        _hasRecoveryConfirmationFlag = true;
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -988,7 +992,20 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
             cmd.Parameters.AddWithValue("$reason", reason);
             cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
             await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            if (includePendingSpoolOperations)
+            {
+                cmd.CommandText = """
+                    UPDATE command_journal
+                    SET requires_recovery_confirmation = 1
+                    WHERE operation_id IN (SELECT DISTINCT operation_id FROM spool_chunks);
+                    """;
+                cmd.Parameters.Clear();
+                await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             tx.Commit();
+            _hasRecoveryConfirmationFlag = true;
+            HasUnreconciledState = true;
         }
         finally
         {
@@ -1058,6 +1075,7 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
         CancellationToken cancellationToken)
     {
         var unconfirmedUnknown = await QueryUnconfirmedUnknownOperationIdsInternalAsync(tx, cancellationToken).ConfigureAwait(false);
+        var pendingConfirmations = await QueryRecoveryOperationIdsAsync(tx, includeInterventions: true, cancellationToken).ConfigureAwait(false);
         var pendingSpoolOps = await QueryPendingSpoolOperationIdsInternalAsync(tx, cancellationToken).ConfigureAwait(false);
         var pendingSpoolCount = await ExecuteScalarInt64Async(
             _connection,
@@ -1071,7 +1089,8 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
             cancellationToken,
             tx).ConfigureAwait(false);
 
-        if (pendingSpoolCount == 0 && unsettledInFlightCount == 0 && unconfirmedUnknown.Count == 0)
+        var clearRecoveryHold = pendingSpoolCount == 0 && unsettledInFlightCount == 0 && pendingConfirmations.Count == 0;
+        if (clearRecoveryHold)
         {
             await using var cmd = _connection.CreateCommand();
             cmd.Transaction = tx;
@@ -1083,17 +1102,21 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
                 """;
             cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
             await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-            _hasRecoveryConfirmationFlag = false;
         }
 
         tx.Commit();
+        if (clearRecoveryHold)
+        {
+            _hasRecoveryConfirmationFlag = false;
+        }
 
         PendingSpoolOperationIds = pendingSpoolOps;
         _unknownOperationIds.Clear();
         _unknownOperationIds.AddRange(unconfirmedUnknown);
         RecoveredUnknownOperationIds = unconfirmedUnknown;
 
-        HasUnreconciledState = pendingSpoolCount > 0 || unsettledInFlightCount > 0 || unconfirmedUnknown.Count > 0 || _hasRecoveryConfirmationFlag;
+        HasUnreconciledState = pendingSpoolCount > 0 || unsettledInFlightCount > 0 ||
+            pendingConfirmations.Count > 0 || _hasRecoveryConfirmationFlag;
     }
 
     public async Task<IReadOnlyList<ConfirmedRecoveryOperationRecord>> GetConfirmedRecoveryOperationsAsync(
@@ -1368,8 +1391,27 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
         HasUnreconciledState = recoveredUnknown.Count > 0 || pendingSpoolOps.Count > 0 || recoveryFlagCount > 0;
     }
 
-    private async Task<List<string>> QueryUnconfirmedUnknownOperationIdsInternalAsync(
+    public async Task<IReadOnlyList<string>> GetPendingRecoveryOperationIdsAsync(CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await QueryRecoveryOperationIdsAsync(null, includeInterventions: true, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private Task<List<string>> QueryUnconfirmedUnknownOperationIdsInternalAsync(
         SqliteTransaction tx,
+        CancellationToken cancellationToken) =>
+        QueryRecoveryOperationIdsAsync(tx, includeInterventions: false, cancellationToken);
+
+    private async Task<List<string>> QueryRecoveryOperationIdsAsync(
+        SqliteTransaction? tx,
+        bool includeInterventions,
         CancellationToken cancellationToken)
     {
         var results = new List<string>();
@@ -1378,7 +1420,7 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
         cmd.CommandText = """
             SELECT cj.operation_id
             FROM command_journal cj
-            WHERE cj.state = 'Unknown'
+            WHERE (cj.state = 'Unknown' OR ($includeInterventions AND cj.requires_recovery_confirmation = 1))
               AND NOT EXISTS (
                   SELECT 1
                   FROM confirmed_recovery_operations cro
@@ -1386,6 +1428,7 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
               )
             ORDER BY cj.created_utc ASC;
             """;
+        cmd.Parameters.AddWithValue("$includeInterventions", includeInterventions);
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
