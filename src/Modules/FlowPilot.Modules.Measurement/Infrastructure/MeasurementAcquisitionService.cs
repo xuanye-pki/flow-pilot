@@ -556,25 +556,20 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
             }
         }
 
-        // Check whether any non-terminal acquisitions remain; if none remain, allow
-        // BlockedReconciling -> BlockedOperatorConfirmation (or Open on fresh startup)
-        // ONLY after DeviceHost reports 0 pending un-ACKed spool chunks and no active operation.
         var remainingCount = pending.Count == 0
             ? 0
             : await CountNonTerminalAcquisitionsAsync(cancellationToken).ConfigureAwait(false);
-        if (remainingCount == 0)
+        var recon = await _instrumentPort.TryCompleteReconciliationAsync(
+            _persistenceOptions.DefaultInstrumentId,
+            remainingCount > 0,
+            cancellationToken).ConfigureAwait(false);
+        if (recon.Transitioned && recon.GateState is not null)
         {
-            var recon = await _instrumentPort.TryCompleteReconciliationAsync(
+            await _eventPublisher.PublishSystemStatusChangedAsync(
                 _persistenceOptions.DefaultInstrumentId,
+                recon.GateState,
+                recon.GateReason,
                 cancellationToken).ConfigureAwait(false);
-            if (recon.Transitioned && recon.GateState is not null)
-            {
-                await _eventPublisher.PublishSystemStatusChangedAsync(
-                    _persistenceOptions.DefaultInstrumentId,
-                    recon.GateState,
-                    recon.GateReason,
-                    cancellationToken).ConfigureAwait(false);
-            }
         }
 
         return pending.Count;

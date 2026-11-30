@@ -244,7 +244,10 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
 
             await session.Journal.MarkRequiresRecoveryConfirmationAsync("Test recovery confirmation", cts.Token);
             Assert.False(session.CanAcceptNewOrdinaryWork);
-            await session.ApplyServerGateUpdateAsync(true, "Operator confirmed after handoff", cts.Token);
+            await session.ApplyServerGateUpdateAsync(true, "Automatic verification", cts.Token);
+            Assert.False(session.CanAcceptNewOrdinaryWork);
+            await session.ApplyServerGateUpdateAsync(true, "Operator confirmed after handoff", [],
+                confirmationId: Guid.NewGuid().ToString("D"), cancellationToken: cts.Token);
             Assert.True(session.CanAcceptNewOrdinaryWork);
         }
 
@@ -316,7 +319,8 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
         }
 
         await session.Journal.MarkRequiresRecoveryConfirmationAsync("Confirm after cancelled request", deadline.Token);
-        await session.ApplyServerGateUpdateAsync(true, "Operator confirmed after handoff", deadline.Token);
+        await session.ApplyServerGateUpdateAsync(true, "Operator confirmed after handoff", [],
+            confirmationId: Guid.NewGuid().ToString("D"), cancellationToken: deadline.Token);
         Assert.True(session.CanAcceptNewOrdinaryWork);
 
         var followUp = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
@@ -847,7 +851,8 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
                 session.Journal.HostGeneration, 400, 404, 1, PhoenixScanSpeed.Speed2880));
             Assert.True(blocked.GateRejected);
 
-            await session.ApplyServerGateUpdateAsync(true, "Server confirmed abandoned-lock recovery");
+            await session.ApplyServerGateUpdateAsync(true, "Server confirmed abandoned-lock recovery", [],
+                confirmationId: Guid.NewGuid().ToString("D"));
             Assert.False(session.RequiresLocalOperatorConfirmation);
             Assert.True(session.CanAcceptNewOrdinaryWork);
 

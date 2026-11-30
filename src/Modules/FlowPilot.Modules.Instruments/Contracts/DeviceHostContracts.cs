@@ -50,7 +50,13 @@ public enum HostBlockingReasonCode
 public sealed record HostBlockingReason(
     HostBlockingReasonCode Code,
     string Summary,
-    string NextStep);
+    string NextStep)
+{
+    public bool AllowsRecoveryConfirmation => Code is
+        HostBlockingReasonCode.ConfirmationSyncPending or
+        HostBlockingReasonCode.RecoveryConfirmationRequired or
+        HostBlockingReasonCode.UnconfirmedUnknownOperation;
+}
 
 public static class HostStatusCodeFormatter
 {
@@ -113,7 +119,20 @@ public sealed record DeviceHostSessionSnapshot(
     bool CanExecuteNewScan = false,
     IReadOnlyList<HostBlockingReason>? BlockingReasons = null,
     uint PendingSpoolChunks = 0,
-    string? ActiveOperationId = null);
+    string? ActiveOperationId = null,
+    long RecoveryRevision = 0,
+    bool RecoveryRevocationPending = false)
+{
+    public bool IsSameRecoverySession(DeviceHostSessionSnapshot other) =>
+        ControlStreamConnected && SpectrumStreamConnected &&
+        other.ControlStreamConnected && other.SpectrumStreamConnected &&
+        !RecoveryRevocationPending && !other.RecoveryRevocationPending &&
+        RecoveryRevision == other.RecoveryRevision &&
+        HostSessionId == other.HostSessionId &&
+        AccessSessionId == other.AccessSessionId &&
+        ConnectionSessionId == other.ConnectionSessionId &&
+        AuthorityEpoch == other.AuthorityEpoch;
+}
 
 public enum DeviceCommandStatus
 {
@@ -238,7 +257,8 @@ public sealed record DeviceHostLiveSessionState(
     InstrumentLinkState InstrumentLinkState = InstrumentLinkState.Unspecified,
     bool CanExecuteNewScan = false,
     IReadOnlyList<HostBlockingReason>? BlockingReasons = null,
-    string InstrumentState = "Unknown");
+    string InstrumentState = "Unknown",
+    IReadOnlyList<Guid>? LocalRecoveryOperationIds = null);
 
 public sealed record RebuildInstrumentSessionResult(
     bool Accepted,
@@ -288,17 +308,14 @@ public interface IDeviceHostGateway
 
     void MarkReconciliationRequired(string reason);
 
-    void MarkReconciliationCompleted();
-
     bool TryReopenAcceptanceAfterReconciliation(DeviceHostSessionSnapshot reconciledSession, long authorityEpoch) => false;
 
-    bool ConfirmRecoveryAndReopenAcceptance(
-        string operatorName,
-        string reason,
-        long? authorityEpoch = null,
-        IReadOnlyList<Guid>? confirmedOperationIds = null,
-        Guid? confirmationId = null,
-        DateTimeOffset? confirmedAtUtc = null);
+    bool TryMarkRecoveryReadyForConfirmation(DeviceHostSessionSnapshot reconciledSession) => false;
+
+    bool SynchronizeRecoveryAcceptance(
+        DeviceHostSessionSnapshot reconciledSession,
+        long authorityEpoch,
+        TechnicalConfirmationSummary? confirmation) => false;
 
     Task<RebuildInstrumentSessionResult> RebuildInstrumentSessionAsync(
         string? reason = null,

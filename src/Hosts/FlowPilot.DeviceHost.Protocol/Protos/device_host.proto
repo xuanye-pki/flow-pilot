@@ -276,6 +276,7 @@ message SessionStateReport {
   uint32 pending_spool_chunks = 11;
   string access_session_id = 12;
   HostStatusSnapshot status_snapshot = 13;
+  repeated string local_recovery_operation_ids = 14;
 }
 
 message HostEventNotice {
@@ -293,6 +294,7 @@ message GateUpdateNotice {
   repeated string confirmed_operation_ids = 4;
   optional string confirmation_id = 5;
   optional string confirmed_at_utc = 6;
+  string spectrum_bind_correlation_id = 7;
 }
 
 message HeartbeatPing {

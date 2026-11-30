@@ -175,8 +175,17 @@ public sealed class SimulatorFaultController
         return rule;
     }
 
+    private int _observedPassiveScanCommands;
+
+    public int ObservedPassiveScanCommands => Volatile.Read(ref _observedPassiveScanCommands);
+
     internal CommandFaultRule? ConsumeCommandFault(PhoenixCommandId commandId)
     {
+        if (commandId == PhoenixCommandIds.ScanPassive)
+        {
+            Interlocked.Increment(ref _observedPassiveScanCommands);
+        }
+
         if (!_commandRules.TryGetValue(commandId, out var rule))
         {
             return null;

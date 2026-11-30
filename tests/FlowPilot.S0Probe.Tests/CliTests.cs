@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using FlowPilot.Integrations.PhoenixProtocol;
 using FlowPilot.InstrumentSimulator.Configuration;
+using FlowPilot.InstrumentSimulator.Faults;
 using FlowPilot.InstrumentSimulator.Phoenix;
 using FlowPilot.S0Probe.Cli;
 using FlowPilot.S0Probe.Runner;
@@ -173,6 +174,9 @@ public sealed class CliTests : IDisposable
             IgnoreScanSpeed = false,
         });
         instrument.Start();
+        // Let the short W3b scan finish before its start reply while keeping the longer scans active.
+        instrument.Faults.InjectFrameInterference(PhoenixCommandIds.ScanPassive,
+            new FrameInterferenceRule(ResponseDelay: TimeSpan.FromMilliseconds(200), RemainingCount: int.MaxValue));
 
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
@@ -263,6 +267,8 @@ public sealed class CliTests : IDisposable
 
         await using var instrument = new PhoenixVirtualInstrument(options);
         instrument.Start();
+        instrument.Faults.InjectFrameInterference(PhoenixCommandIds.ScanPassive,
+            new FrameInterferenceRule(ResponseDelay: TimeSpan.FromMilliseconds(200), RemainingCount: int.MaxValue));
 
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();

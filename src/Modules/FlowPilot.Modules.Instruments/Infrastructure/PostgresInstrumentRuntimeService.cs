@@ -248,7 +248,30 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
         bool requiresOperatorConfirmation,
         long? hostGeneration = null,
         long? connectionGeneration = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        (await UpdateGateStateCoreAsync(instrumentId, gateState, gateReason, requiresOperatorConfirmation,
+            hostGeneration, connectionGeneration, expectedVersion: null, cancellationToken).ConfigureAwait(false))!;
+
+    public Task<InstrumentRuntimeSnapshot?> TryUpdateRecoveryGateAsync(
+        InstrumentRuntimeSnapshot expected,
+        string gateState,
+        string? gateReason,
+        bool requiresOperatorConfirmation,
+        long hostGeneration,
+        long connectionGeneration,
+        CancellationToken cancellationToken = default) =>
+        UpdateGateStateCoreAsync(expected.InstrumentId, gateState, gateReason, requiresOperatorConfirmation,
+            hostGeneration, connectionGeneration, expected.Version, cancellationToken);
+
+    private async Task<InstrumentRuntimeSnapshot?> UpdateGateStateCoreAsync(
+        string instrumentId,
+        string gateState,
+        string? gateReason,
+        bool requiresOperatorConfirmation,
+        long? hostGeneration,
+        long? connectionGeneration,
+        long? expectedVersion,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(instrumentId);
         ArgumentException.ThrowIfNullOrWhiteSpace(gateState);
@@ -261,6 +284,11 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
 
             var current = await LoadRuntimeSnapshotAsync(conn, tx, instrumentId, forUpdate: true, cancellationToken).ConfigureAwait(false)
                 ?? throw new InvalidOperationException($"Instrument '{instrumentId}' not found.");
+
+            if (expectedVersion.HasValue && current.Version != expectedVersion)
+            {
+                return null;
+            }
 
             var (effectiveGateState, effectiveGateReason, effectiveRequiresConfirmation) =
                 InstrumentGatePolicy.EvaluateGateTransition(
@@ -707,8 +735,8 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                 new CommandDefinition(
                     """
                     UPDATE instruments.instrument_runtime
-                    SET gate_state = @OpenState,
-                        gate_reason = NULL,
+                    SET gate_state = @ReconcilingState,
+                        gate_reason = 'Confirmation saved; waiting for DeviceHost synchronization and recovery verification.',
                         requires_operator_confirmation = false,
                         authority_epoch = authority_epoch + 1,
                         version = @ResultingVersion,
@@ -719,7 +747,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                     new
                     {
                         request.InstrumentId,
-                        OpenState = InstrumentGateStates.Open,
+                        ReconcilingState = InstrumentGateStates.BlockedReconciling,
                         ResultingVersion = resultingVersion,
                         ExpectedVersion = request.ExpectedRuntimeVersion,
                     },

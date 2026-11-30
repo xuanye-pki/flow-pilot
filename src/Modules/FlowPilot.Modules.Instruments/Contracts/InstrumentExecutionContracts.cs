@@ -141,6 +141,7 @@ public enum TechnicalConfirmationStatus
     BlockedByReconciling = 4,
     NotFound = 5,
     RejectedOperationSetMismatch = 6,
+    RejectedNoPendingConfirmation = 7,
 }
 
 public sealed record TechnicalConfirmationRequest(
@@ -170,7 +171,8 @@ public sealed record TechnicalConfirmationSummary(
     string Reason,
     long ExpectedRuntimeVersion,
     long ResultingRuntimeVersion,
-    DateTimeOffset ConfirmedAtUtc);
+    DateTimeOffset ConfirmedAtUtc,
+    IReadOnlyList<Guid>? ConfirmedOperationIds = null);
 
 public interface IInstrumentRuntimeService
 {
@@ -202,6 +204,15 @@ public interface IInstrumentRuntimeService
         long? hostGeneration = null,
         long? connectionGeneration = null,
         CancellationToken cancellationToken = default);
+
+    Task<InstrumentRuntimeSnapshot?> TryUpdateRecoveryGateAsync(
+        InstrumentRuntimeSnapshot expected,
+        string gateState,
+        string? gateReason,
+        bool requiresOperatorConfirmation,
+        long hostGeneration,
+        long connectionGeneration,
+        CancellationToken cancellationToken = default) => Task.FromResult<InstrumentRuntimeSnapshot?>(null);
 
     Task<ArmOperationResult> TryArmOperationAsync(
         ArmOperationRequest request,

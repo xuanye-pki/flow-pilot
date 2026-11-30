@@ -1,5 +1,6 @@
 using FlowPilot.Modules.ScientificData;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
+using FlowPilot.Tests.Host;
 using Microsoft.Extensions.DependencyInjection;
 
 if (args.Length < 5)
@@ -15,6 +16,7 @@ Guid commitId = Guid.Parse(args[3]);
 Guid operationId = Guid.Parse(args[4]);
 
 var services = new ServiceCollection();
+services.AddSingleton<IWindowsDurabilityProbe, TestVerifiedWindowsDurabilityProbe>();
 services.AddSingleton<IScientificDataCommitObserver>(new BlockingCrashWindowObserver(window));
 services.AddScientificDataManagedStorage(new ManagedStorageOptions
 {
@@ -23,6 +25,11 @@ services.AddScientificDataManagedStorage(new ManagedStorageOptions
 });
 
 using var sp = services.BuildServiceProvider();
+if (OperatingSystem.IsWindows())
+{
+    await sp.GetRequiredService<IDurableFilePublisher>().GetFormalPublicationReadinessAsync();
+}
+
 var storage = sp.GetRequiredService<IManagedSpectrumStorage>();
 
 SpectrumChunkPoint[] chunk0 =

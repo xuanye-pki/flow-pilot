@@ -21,6 +21,14 @@ internal sealed class InstrumentAcquisitionPortAdapter(
         CancellationToken cancellationToken = default)
     {
         var boundSession = deviceHostGateway.GetSessionSnapshot();
+        if (!boundSession.CanAcceptNewOrdinaryWork || !boundSession.CanExecuteNewScan)
+        {
+            return new ArmInstrumentOperationOutcome(
+                PortArmStatus.GateClosed, boundSession.AuthorityEpoch, 0,
+                boundSession.BlockingReasons?.FirstOrDefault()?.Summary ??
+                boundSession.LastGateReason ?? "Current DeviceHost recovery verification is incomplete.");
+        }
+
         var result = await runtimeService.TryArmOperationInTransactionAsync(
             connection,
             transaction,
@@ -338,6 +346,7 @@ internal sealed class InstrumentAcquisitionPortAdapter(
 
     public async Task<ReconciliationCompletionOutcome> TryCompleteReconciliationAsync(
         string instrumentId,
+        bool hasPendingAcquisitions,
         CancellationToken cancellationToken = default)
     {
         var runtime = await runtimeService.GetRuntimeAsync(instrumentId, cancellationToken).ConfigureAwait(false);
@@ -347,7 +356,23 @@ internal sealed class InstrumentAcquisitionPortAdapter(
         }
 
         var session = deviceHostGateway.GetSessionSnapshot();
-        if (!session.ControlStreamConnected || !session.SpectrumStreamConnected)
+        if (!session.ControlStreamConnected || !session.SpectrumStreamConnected ||
+            session.RecoveryRevocationPending ||
+            (runtime.GateState == InstrumentGateStates.Open && session.CanAcceptNewOrdinaryWork))
+        {
+            return new ReconciliationCompletionOutcome(false, runtime.GateState, runtime.GateReason);
+        }
+
+        if (runtime.GateState is InstrumentGateStates.Open or InstrumentGateStates.BlockedCommunication)
+        {
+            var waiting = await runtimeService.TryUpdateRecoveryGateAsync(runtime, InstrumentGateStates.BlockedReconciling,
+                "Verifying the current DeviceHost session and original operations.",
+                runtime.RequiresOperatorConfirmation, session.HostGeneration, session.ConnectionGeneration,
+                cancellationToken).ConfigureAwait(false);
+            return new ReconciliationCompletionOutcome(waiting is not null, waiting?.GateState, waiting?.GateReason);
+        }
+
+        if (hasPendingAcquisitions)
         {
             return new ReconciliationCompletionOutcome(false, runtime.GateState, runtime.GateReason);
         }
@@ -363,11 +388,8 @@ internal sealed class InstrumentAcquisitionPortAdapter(
             return new ReconciliationCompletionOutcome(false, runtime.GateState, runtime.GateReason);
         }
 
-        session = deviceHostGateway.GetSessionSnapshot();
-        if (liveState.BlockingReasons is null || liveState.BlockingReasons.Any(r => r.Code is not
-            (HostBlockingReasonCode.ConfirmationSyncPending or
-             HostBlockingReasonCode.RecoveryConfirmationRequired or
-             HostBlockingReasonCode.UnconfirmedUnknownOperation)))
+        if (!session.IsSameRecoverySession(deviceHostGateway.GetSessionSnapshot()) ||
+            liveState.BlockingReasons is null || liveState.BlockingReasons.Any(r => !r.AllowsRecoveryConfirmation))
         {
             return new ReconciliationCompletionOutcome(false, runtime.GateState, runtime.GateReason);
         }
@@ -396,59 +418,95 @@ internal sealed class InstrumentAcquisitionPortAdapter(
             }
         }
 
-        if (!string.Equals(runtime.GateState, InstrumentGateStates.BlockedReconciling, StringComparison.Ordinal))
+        var localRecoveryIds = liveState.LocalRecoveryOperationIds ?? [];
+        var saved = localRecoveryIds.Count == 0
+            ? null
+            : await runtimeService.GetConfirmationsByOperationIdsAsync(localRecoveryIds, cancellationToken).ConfigureAwait(false);
+        foreach (var operationId in localRecoveryIds.Where(id => saved?.ContainsKey(id) != true))
         {
-            if (session.RequiresReconciliation &&
-                string.Equals(runtime.GateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal))
+            var operation = await runtimeService.GetOperationAsync(operationId, cancellationToken).ConfigureAwait(false);
+            if (operation is { RequiresRecoveryConfirmation: false } && operation.InstrumentId == instrumentId)
             {
-                // All spool backlog is drained and active_operation_id is released, while Unknown transition
-                // already moved gate_state to BlockedUnknownOperation; clear host-side reconciliation hold.
-                deviceHostGateway.MarkReconciliationCompleted();
-                return new ReconciliationCompletionOutcome(true, runtime.GateState, runtime.GateReason);
+                await runtimeService.MarkOperationRequiresRecoveryConfirmationAsync(operationId,
+                    operation.StatusDetail, cancellationToken).ConfigureAwait(false);
             }
-
-            return new ReconciliationCompletionOutcome(false, runtime.GateState, runtime.GateReason);
         }
 
         var pendingConfirmations = await runtimeService.GetPendingConfirmationOperationsAsync(
             instrumentId, cancellationToken).ConfigureAwait(false);
-        var needsConfirm = pendingConfirmations.Count > 0 || session.RequiresOperatorConfirmation ||
+        var hostRequiresConfirmation = session.RequiresOperatorConfirmation ||
+            localRecoveryIds.Count > 0 ||
             liveState.BlockingReasons.Any(r => r.Code is
                 HostBlockingReasonCode.RecoveryConfirmationRequired or HostBlockingReasonCode.UnconfirmedUnknownOperation);
-        var nextState = runtime.HasUnknownOperation
-            ? InstrumentGateStates.BlockedUnknownOperation
-            : needsConfirm
-                ? InstrumentGateStates.BlockedOperatorConfirmation
-                : InstrumentGateStates.Open;
-        var nextReason = runtime.HasUnknownOperation
-            ? "Reconciliation complete; unconfirmed Unknown operation requires PreSecurityTechnicalConfirmation."
-            : needsConfirm
-                ? "Reconciliation complete; operator PreSecurityTechnicalConfirmation required."
-                : null;
-
-        var updated = await runtimeService.UpdateGateStateAsync(
-            instrumentId,
-            nextState,
-            nextReason,
-            runtime.HasUnknownOperation || needsConfirm,
-            session.HostGeneration > 0 ? session.HostGeneration : null,
-            session.ConnectionGeneration > 0 ? session.ConnectionGeneration : null,
-            cancellationToken).ConfigureAwait(false);
-
-        if (needsConfirm || runtime.HasUnknownOperation)
+        TechnicalConfirmationSummary? savedConfirmation = null;
+        if (!runtime.RequiresOperatorConfirmation && pendingConfirmations.Count == 0 && hostRequiresConfirmation)
         {
-            deviceHostGateway.MarkReconciliationCompleted();
-        }
-        else if (!deviceHostGateway.TryReopenAcceptanceAfterReconciliation(session, updated.AuthorityEpoch))
-        {
-            await runtimeService.UpdateGateStateAsync(
-                instrumentId, InstrumentGateStates.BlockedReconciling,
-                "Current DeviceHost recovery evidence is not ready; waiting for verification.",
-                requiresOperatorConfirmation: false, cancellationToken: cancellationToken).ConfigureAwait(false);
-            return new ReconciliationCompletionOutcome(false, InstrumentGateStates.BlockedReconciling);
+            if (saved is not null)
+            {
+                var group = saved.Where(entry => entry.Value.InstrumentId == instrumentId)
+                    .GroupBy(entry => entry.Value.ConfirmationId).FirstOrDefault();
+                if (group is not null)
+                {
+                    savedConfirmation = group.First().Value with { ConfirmedOperationIds = group.Select(entry => entry.Key).ToArray() };
+                }
+            }
+            else
+            {
+                var latest = await runtimeService.GetLatestConfirmationAsync(instrumentId, cancellationToken).ConfigureAwait(false);
+                if (latest?.ResultingRuntimeVersion == runtime.Version)
+                {
+                    savedConfirmation = latest;
+                }
+            }
         }
 
-        return new ReconciliationCompletionOutcome(true, updated.GateState, updated.GateReason);
+        if (runtime.HasUnknownOperation || pendingConfirmations.Count > 0 || runtime.RequiresOperatorConfirmation ||
+            (hostRequiresConfirmation && savedConfirmation is null))
+        {
+            var state = runtime.HasUnknownOperation
+                ? InstrumentGateStates.BlockedUnknownOperation
+                : InstrumentGateStates.BlockedOperatorConfirmation;
+            var updatedForConfirmation = runtime.GateState == state && runtime.RequiresOperatorConfirmation
+                ? runtime
+                : await runtimeService.TryUpdateRecoveryGateAsync(
+                    runtime, state, "Reconciliation complete; operator PreSecurityTechnicalConfirmation required.",
+                    true, session.HostGeneration, session.ConnectionGeneration, cancellationToken).ConfigureAwait(false);
+            var ready = updatedForConfirmation is not null && deviceHostGateway.TryMarkRecoveryReadyForConfirmation(session);
+            return new ReconciliationCompletionOutcome(ready && updatedForConfirmation != runtime,
+                updatedForConfirmation?.GateState, updatedForConfirmation?.GateReason);
+        }
+
+        if (!hostRequiresConfirmation && (runtime.HostGeneration != session.HostGeneration ||
+            runtime.ConnectionGeneration != session.ConnectionGeneration))
+        {
+            await runtimeService.TryUpdateRecoveryGateAsync(runtime, InstrumentGateStates.BlockedReconciling,
+                runtime.GateReason, false, session.HostGeneration, session.ConnectionGeneration, cancellationToken)
+                .ConfigureAwait(false);
+            return new ReconciliationCompletionOutcome(false, runtime.GateState, runtime.GateReason);
+        }
+
+        if (!deviceHostGateway.SynchronizeRecoveryAcceptance(session, runtime.AuthorityEpoch, savedConfirmation) ||
+            !liveState.CanExecuteNewScan)
+        {
+            return new ReconciliationCompletionOutcome(false, runtime.GateState, runtime.GateReason);
+        }
+
+        var opened = await runtimeService.TryUpdateRecoveryGateAsync(runtime, InstrumentGateStates.Open, null,
+            false, session.HostGeneration, session.ConnectionGeneration, cancellationToken).ConfigureAwait(false);
+        if (opened?.CanAcceptNewWork == true &&
+            deviceHostGateway.TryReopenAcceptanceAfterReconciliation(session, opened.AuthorityEpoch))
+        {
+            return new ReconciliationCompletionOutcome(true, opened.GateState, opened.GateReason);
+        }
+
+        if (opened?.CanAcceptNewWork == true)
+        {
+            await runtimeService.TryUpdateRecoveryGateAsync(opened, InstrumentGateStates.BlockedReconciling,
+                "DeviceHost recovery evidence changed; verifying the current session.",
+                false, session.HostGeneration, session.ConnectionGeneration, cancellationToken).ConfigureAwait(false);
+        }
+
+        return new ReconciliationCompletionOutcome(false, runtime.GateState, runtime.GateReason);
     }
 
     internal static void VerifyChunkDigest(

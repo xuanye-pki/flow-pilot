@@ -73,10 +73,14 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         _transportOptions = transportOptions ?? throw new ArgumentNullException(nameof(transportOptions));
         _session = session ?? throw new ArgumentNullException(nameof(session));
         _transportOptions.ValidateOrThrow();
+        _session.SetCurrentTransportPermit(false);
     }
 
     private readonly Lock _bindingLock = new();
     private ActivePermitBinding _permitBinding = new(string.Empty, 0);
+    private string? _spectrumBindCorrelationId;
+    private bool _spectrumBound;
+    private bool _spectrumGateConfirmed;
 
     public long BoundAccessGeneration { get; private set; }
     public string BoundAccessSessionId => Volatile.Read(ref _permitBinding).AccessSessionId;
@@ -443,6 +447,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
 
     public async Task DisconnectSpectrumStreamAsync()
     {
+        CloseSpectrumPermit();
         var cts = _spectrumCts;
         _spectrumCts = null;
         if (cts is not null)
@@ -486,6 +491,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
 
     public async Task DisconnectControlStreamAsync()
     {
+        CloseSpectrumPermit();
         _session.HostEventEmitted -= OnSessionHostEventEmitted;
         _session.StatusSnapshotChanged -= RequestStatusSnapshotPush;
         if (_controlCall is not null)
@@ -563,10 +569,15 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         var spectrumClient = new DeviceHostBridge.DeviceHostBridgeClient(_spectrumChannel);
         _spectrumCts = new CancellationTokenSource();
         _spectrumCall = spectrumClient.RawSpectrumStream(cancellationToken: _spectrumCts.Token);
+        var bindCorrelationId = Guid.NewGuid().ToString("N");
+        lock (_bindingLock)
+        {
+            _spectrumBindCorrelationId = bindCorrelationId;
+        }
 
         await _spectrumCall.RequestStream.WriteAsync(new SpectrumHostMessage
         {
-            CorrelationId = Guid.NewGuid().ToString("N"),
+            CorrelationId = bindCorrelationId,
             Bind = new SpectrumBindRequest
             {
                 ProtocolVersion = DeviceHostProtocolVersion.Current,
@@ -596,6 +607,15 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                 : "SpectrumBindResponse rejected.";
             await DisconnectSpectrumStreamAsync().ConfigureAwait(false);
             return (false, code, reason);
+        }
+
+        lock (_bindingLock)
+        {
+            if (_spectrumBindCorrelationId == bindCorrelationId)
+            {
+                _spectrumBound = true;
+                _session.SetCurrentTransportPermit(_spectrumGateConfirmed);
+            }
         }
 
         _spectrumOutbound = Channel.CreateBounded<SpectrumHostMessage>(new BoundedChannelOptions(DeviceHostProtocolLimits.PerStreamQueueCapacity)
@@ -642,18 +662,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                         break;
 
                     case ControlServerMessage.PayloadOneofCase.GateUpdate:
-                        UpdateBoundAuthorityEpoch(msg.GateUpdate.AuthorityEpoch);
-                        DateTimeOffset? gateConfirmedAt = msg.GateUpdate.HasConfirmedAtUtc &&
-                            DateTimeOffset.TryParse(msg.GateUpdate.ConfirmedAtUtc, out var parsedGateTs)
-                            ? parsedGateTs
-                            : null;
-                        await _session.ApplyServerGateUpdateAsync(
-                            msg.GateUpdate.CanAcceptNewOrdinaryWork,
-                            msg.GateUpdate.HasReason ? msg.GateUpdate.Reason : null,
-                            msg.GateUpdate.ConfirmedOperationIds,
-                            msg.GateUpdate.HasConfirmationId ? msg.GateUpdate.ConfirmationId : null,
-                            gateConfirmedAt,
-                            ct).ConfigureAwait(false);
+                        await ApplyGateUpdateAsync(msg.GateUpdate, ct).ConfigureAwait(false);
                         break;
 
                     case ControlServerMessage.PayloadOneofCase.HeartbeatPing:
@@ -684,8 +693,57 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         {
             // Server-Host gRPC disconnected: refuse any new ordinary scan while letting an already-authorized
             // active finite-wavelength scan finish locally into SQLite Spool.
+            CloseSpectrumPermit();
             ClearPermitBinding();
             _session.SetCanAcceptNewOrdinaryWork(false);
+        }
+    }
+
+    private async Task ApplyGateUpdateAsync(GateUpdateNotice update, CancellationToken cancellationToken)
+    {
+        lock (_bindingLock)
+        {
+            if (update.CanAcceptNewOrdinaryWork && _spectrumBindCorrelationId != update.SpectrumBindCorrelationId)
+            {
+                return;
+            }
+
+            if (!update.CanAcceptNewOrdinaryWork)
+            {
+                _spectrumGateConfirmed = false;
+                _session.SetCurrentTransportPermit(false);
+            }
+        }
+
+        UpdateBoundAuthorityEpoch(update.AuthorityEpoch);
+        DateTimeOffset? confirmedAt = update.HasConfirmedAtUtc && DateTimeOffset.TryParse(update.ConfirmedAtUtc, out var parsed)
+            ? parsed
+            : null;
+        await _session.ApplyServerGateUpdateAsync(update.CanAcceptNewOrdinaryWork,
+            update.HasReason ? update.Reason : null,
+            update.ConfirmedOperationIds,
+            update.HasConfirmationId ? update.ConfirmationId : null,
+            confirmedAt,
+            cancellationToken).ConfigureAwait(false);
+
+        lock (_bindingLock)
+        {
+            if (update.CanAcceptNewOrdinaryWork && _spectrumBindCorrelationId == update.SpectrumBindCorrelationId)
+            {
+                _spectrumGateConfirmed = true;
+                _session.SetCurrentTransportPermit(_spectrumBound);
+            }
+        }
+    }
+
+    private void CloseSpectrumPermit()
+    {
+        lock (_bindingLock)
+        {
+            _spectrumBindCorrelationId = null;
+            _spectrumBound = false;
+            _spectrumGateConfirmed = false;
+            _session.SetCurrentTransportPermit(false);
         }
     }
 
@@ -917,6 +975,8 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             PendingSpoolChunks = snapshot.PendingSpoolChunks,
             StatusSnapshot = snapshot,
         };
+        report.LocalRecoveryOperationIds.AddRange(
+            await _session.Store.GetPendingRecoveryOperationIdsAsync(ct).ConfigureAwait(false));
         if (_session.ActiveOperationId is not null)
         {
             report.ActiveOperationId = _session.ActiveOperationId;
@@ -1093,6 +1153,10 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         catch (RpcException)
         {
         }
+        finally
+        {
+            CloseSpectrumPermit();
+        }
     }
 
     private async Task HandleFetchChunksAsync(string correlationId, FetchSpoolChunksRequest req, CancellationToken ct)
@@ -1207,7 +1271,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         }
     }
 
-    private static async Task RunSpectrumWriterLoopAsync(
+    private async Task RunSpectrumWriterLoopAsync(
         IClientStreamWriter<SpectrumHostMessage> writer,
         ChannelReader<SpectrumHostMessage> reader,
         CancellationToken ct)
@@ -1224,6 +1288,10 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         }
         catch (RpcException)
         {
+        }
+        finally
+        {
+            CloseSpectrumPermit();
         }
     }
 }

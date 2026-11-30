@@ -207,12 +207,33 @@ public sealed class W5IdempotencyAndErrorsTests : IDisposable
         using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         await scan1Barrier.WaitUntilReachedAsync(waitCts.Token);
 
-        // Arm a ceiling barrier for Scan 2 before releasing Scan 1 so Scan 2 can buffer at most 5 points [0..4]
-        // and cannot finish all 21 points before W5 probes skip-ahead mid-scan.
-        // Do not await scan2Barrier.WaitUntilReachedAsync because W5 may legitimately read 1..4 points
-        // and cancel Scan 2 before the filler reaches index 5 under parallel test load.
-        _ = instrument.Faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
-        scan1Barrier.Release();
+        try
+        {
+            // Keep Scan 1 active until the probe has observed the conflicting start's rejection.
+            var tracePath = Path.Combine(Assert.Single(Directory.GetDirectories(_tempDir)), "frames.jsonl");
+            using var trace = new StreamReader(File.Open(tracePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+            while (true)
+            {
+                var line = await trace.ReadLineAsync(waitCts.Token);
+                if (line?.Contains("\"commandName\":\"ScanPassive\"", StringComparison.Ordinal) == true &&
+                    line.Contains("\"responseType\":\"SystemBusy\"", StringComparison.Ordinal))
+                {
+                    break;
+                }
+
+                if (line is null)
+                {
+                    await Task.Delay(10, waitCts.Token);
+                }
+            }
+
+            // Scan 2 must retain only its initial points until the skip-ahead check.
+            _ = instrument.Faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
+        }
+        finally
+        {
+            scan1Barrier.Release();
+        }
 
         // W5 reads 1..5 initial points, probes ScanPassiveRead(buffered + 10) mid-scan (MoreData, 0 pts),
         // then cancels Scan 2 cleanly (cancelling any barrier wait without deadlock).

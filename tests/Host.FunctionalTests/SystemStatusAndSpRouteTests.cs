@@ -527,8 +527,8 @@ public sealed class SystemStatusAndSpRouteTests : IAsyncLifetime
 
                 var updated = runtime with
                 {
-                    GateState = InstrumentGateStates.Open,
-                    GateReason = null,
+                    GateState = InstrumentGateStates.BlockedReconciling,
+                    GateReason = "Confirmation saved; waiting for DeviceHost synchronization.",
                     RequiresOperatorConfirmation = false,
                     HasUnknownOperation = false,
                     AuthorityEpoch = runtime.AuthorityEpoch + 1,
@@ -653,7 +653,7 @@ public sealed class SystemStatusAndSpRouteTests : IAsyncLifetime
         }), System.Text.Encoding.UTF8, "application/json"));
         Assert.Equal(HttpStatusCode.Conflict, blindSignConfirm.StatusCode);
 
-        // 5. Exact confirmedOperationIds match -> 200 OK and gateway receives confirmedOperationIds!
+        // 5. Exact operation identities are acknowledged by HTTP while reconciliation remains pending.
         var validConfirm = await client.PostAsync("/api/system/confirm-recovery", new StringContent(JsonSerializer.Serialize(new
         {
             operatorName = "Dr. Lin",
@@ -662,9 +662,10 @@ public sealed class SystemStatusAndSpRouteTests : IAsyncLifetime
             confirmedOperationIds = new[] { pendingOpId },
         }), System.Text.Encoding.UTF8, "application/json"));
         Assert.Equal(HttpStatusCode.OK, validConfirm.StatusCode);
-        Assert.NotNull(gateway.LastConfirmedOperationIds);
-        Assert.Equal([pendingOpId], gateway.LastConfirmedOperationIds!);
-        Assert.Equal(confirmationId, gateway.LastConfirmationId);
+        using var confirmation = JsonDocument.Parse(await validConfirm.Content.ReadAsStringAsync());
+        Assert.Equal(confirmationId, confirmation.RootElement.GetProperty("confirmationId").GetGuid());
+        Assert.Equal(pendingOpId, confirmation.RootElement.GetProperty("confirmedOperationIds")[0].GetGuid());
+        Assert.False(confirmation.RootElement.GetProperty("runtime").GetProperty("canAcceptNewWork").GetBoolean());
     }
 
     [Fact]
@@ -770,9 +771,6 @@ public sealed class SystemStatusAndSpRouteTests : IAsyncLifetime
         public required DeviceHostSessionSnapshot Snapshot { get; set; }
         public DeviceHostLiveSessionState? LiveState { get; set; } = new(true, true, 0, null);
         public RebuildInstrumentSessionResult RebuildResult { get; set; } = new(true, true, "cs-2", 2, InstrumentLinkState.Connected, "Rebuilt");
-        public IReadOnlyList<Guid>? LastConfirmedOperationIds { get; private set; }
-        public Guid? LastConfirmationId { get; private set; }
-
         public DeviceHostSessionSnapshot GetSessionSnapshot() => Snapshot;
         public Task<DeviceHostLiveSessionState> QueryHostSessionStateAsync(CancellationToken cancellationToken = default)
             => LiveState is not null ? Task.FromResult(LiveState) : throw new NotSupportedException();
@@ -782,13 +780,6 @@ public sealed class SystemStatusAndSpRouteTests : IAsyncLifetime
         public Task<DeviceSpoolBatchResult> FetchSpoolChunksAsync(string operationId, string streamId, uint fromChunkIndex, uint maxChunks = 64, uint maxBytes = 1048576, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<DeviceSpoolAckResult> AckSpoolRangeAsync(string operationId, string streamId, uint fromChunkIndex, uint toChunkIndexInclusive, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public void MarkReconciliationRequired(string reason) => throw new NotSupportedException();
-        public void MarkReconciliationCompleted() => throw new NotSupportedException();
-        public bool ConfirmRecoveryAndReopenAcceptance(string operatorName, string reason, long? authorityEpoch = null, IReadOnlyList<Guid>? confirmedOperationIds = null, Guid? confirmationId = null, DateTimeOffset? confirmedAtUtc = null)
-        {
-            LastConfirmedOperationIds = confirmedOperationIds;
-            LastConfirmationId = confirmationId;
-            return true;
-        }
         public Task<RebuildInstrumentSessionResult> RebuildInstrumentSessionAsync(string? reason = null, CancellationToken cancellationToken = default) => Task.FromResult(RebuildResult);
     }
 
