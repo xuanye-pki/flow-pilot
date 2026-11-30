@@ -2,12 +2,15 @@
 
 从首发实施基线开始，再按当前任务查阅专题。架构文档记录设计与验收要求。[项目 README](../README.md)介绍项目与当前能力，[开发指南](development.md)提供本地启动与验证命令。
 
+工作流优先的实施顺序、红酒 POC 和后续切片安排见 [MVP 实现路线图](mvp-roadmap.md)。
+
 ## 目录用途
 
 ```text
 docs/
 ├── README.md                       # 文档入口
 ├── development.md                  # 开发环境、启动与验证
+├── mvp-roadmap.md                  # MVP 实施顺序与阶段退出条件
 ├── agents/                         # 工程技能配置
 ├── architecture/                   # 首发基线与架构专题
 │   ├── figures/                    # 正文引用的 SVG 插图
