@@ -103,9 +103,11 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
     private static string? GetPostgresConnectionString() =>
         Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
 
-    private static string ResolveDeviceHostDllPath()
+    private static string ResolveDeviceHostDllPath() => ResolveHostDllPath(
+        "FlowPilot.DeviceHost", Environment.GetEnvironmentVariable("FLOWPILOT_TEST_DEVICEHOST_DLL"));
+
+    private static string ResolveHostDllPath(string name, string? configuredPath = null)
     {
-        var configuredPath = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_DEVICEHOST_DLL");
         if (!string.IsNullOrWhiteSpace(configuredPath))
         {
             return Path.GetFullPath(configuredPath);
@@ -117,11 +119,11 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         var testProjectDir = binDir.Parent ?? throw new InvalidOperationException("Cannot determine test project directory.");
         var testsDir = testProjectDir.Parent ?? throw new InvalidOperationException("Cannot determine tests directory.");
         var repoRoot = testsDir.Parent ?? throw new InvalidOperationException("Cannot determine repository root.");
-        var candidate = Path.Combine(repoRoot.FullName, "src", "Hosts", "FlowPilot.DeviceHost", "bin",
-            configDir.Name, tfmDir.Name, "FlowPilot.DeviceHost.dll");
+        var candidate = Path.Combine(repoRoot.FullName, "src", "Hosts", name, "bin",
+            configDir.Name, tfmDir.Name, $"{name}.dll");
         return File.Exists(candidate)
             ? candidate
-            : throw new FileNotFoundException($"FlowPilot.DeviceHost.dll not found at '{candidate}'.");
+            : throw new FileNotFoundException($"{name}.dll not found at '{candidate}'.");
     }
 
     private static async Task ResetAndMigrateDatabaseAsync(string connectionString, string lockDir)
@@ -167,31 +169,17 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
     private async Task<FullStackFixture> StartFullStackAsync(
         string connectionString,
         bool startInProcessDeviceHost = true,
-        bool enableBackgroundWorker = true,
-        FullStackFixture? restarting = null)
+        bool enableBackgroundWorker = true)
     {
         var lockDir = Path.Combine(_tempDir, "locks");
         var storageRoot = Path.Combine(_tempDir, "storage");
-        var udsPath = Path.Combine(_tempDir, restarting is null ? "devicehost-grpc.sock" : "restarted-grpc.sock");
+        var udsPath = Path.Combine(_tempDir, "devicehost-grpc.sock");
         Directory.CreateDirectory(lockDir);
         Directory.CreateDirectory(storageRoot);
 
-        var faults = restarting?.Faults ?? new SimulatorFaultController();
-        var simulator = restarting?.Simulator;
-        if (simulator is null)
-        {
-            await ResetAndMigrateDatabaseAsync(connectionString, Path.Combine(_tempDir, "mig-lock"));
-            var simOptions = new PhoenixInstrumentOptions
-            {
-                Port = 0,
-                SerialNumber = "SIM-L35-S106-E2E",
-                Model = "GA",
-            };
-            simOptions.ApplyHardwareProfile(SimulatorHardwareProfile.Lambda35Peak_0_4_5_18);
-            simulator = new PhoenixVirtualInstrument(simOptions, faults: faults);
-            simulator.Start();
-            _asyncDisposables.Add(simulator);
-        }
+        await ResetAndMigrateDatabaseAsync(connectionString, Path.Combine(_tempDir, "mig-lock"));
+        var simulator = StartSimulator();
+        var faults = simulator.Faults;
 
         var httpPort = GetFreeTcpPort();
         var serverTransport = new DeviceHostServerTransportOptions
@@ -606,20 +594,30 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         var connStr = GetPostgresConnectionString();
         if (string.IsNullOrWhiteSpace(connStr)) return;
 
-        var fx = await StartFullStackAsync(connStr, startInProcessDeviceHost: false, enableBackgroundWorker: false);
+        var lockDir = Path.Combine(_tempDir, "locks");
+        await ResetAndMigrateDatabaseAsync(connStr, lockDir);
+        var simulator = StartSimulator();
+        var udsPath = Path.Combine(_tempDir, "server.sock");
+        var storageRoot = Path.Combine(_tempDir, "storage");
         var hostDbPath = Path.Combine(_tempDir, "s1r6-e2e.db");
         var adminSock = Path.Combine(_tempDir, "s1r6-e2e-admin.sock");
-        var child1 = StartDeviceHostChildProcess(fx.UdsSocketPath, fx.Simulator.Port, hostDbPath, adminSock, fx.LockDir);
+        using var http = new HttpClient
+        {
+            BaseAddress = new Uri($"http://127.0.0.1:{GetFreeTcpPort()}"),
+            Timeout = TimeSpan.FromSeconds(10),
+        };
+        var firstServer = StartServerChildProcess(connStr, http.BaseAddress, udsPath, storageRoot, lockDir);
+        await WaitForServerChildAsync(firstServer, http);
+        var child1 = StartDeviceHostChildProcess(udsPath, simulator.Port, hostDbPath, adminSock, lockDir);
 
         await WaitUntilAsync(async () =>
         {
-            await fx.AcquisitionService.AdvancePendingAcquisitionsOnceAsync();
-            var rt = await fx.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
-            return rt is { CanAcceptNewWork: true };
+            using var status = JsonDocument.Parse(await http.GetStringAsync("/api/system/status"));
+            return status.RootElement.GetProperty("canAcceptNewWork").GetBoolean();
         }, TimeSpan.FromSeconds(15));
 
-        var barrier = fx.Faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
-        var postResp = await fx.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        var barrier = simulator.Faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
+        using var postResp = await http.PostAsJsonAsync("/api/acquisitions", new
         {
             idempotencyKey = "s1r6-unknown-e2e-001",
             startWavelengthNm = 300.0,
@@ -631,7 +629,6 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Accepted, postResp.StatusCode);
         var created = await postResp.Content.ReadFromJsonAsync<AcquisitionRecord>(JsonOptions);
         var opId = created!.OperationId!.Value;
-        await fx.AcquisitionService.AdvancePendingAcquisitionsOnceAsync();
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await barrier.WaitUntilReachedAsync(cts.Token);
@@ -643,7 +640,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
             return q.Succeeded && q.Operation is { Found: true, ObservedPoints: > 0 };
         }, TimeSpan.FromSeconds(10));
 
-        fx.Faults.InjectCommandFault(
+        simulator.Faults.InjectCommandFault(
             PhoenixCommandIds.ScanPassiveRead,
             new CommandFaultRule(DropSilently: true, RemainingCount: 1));
         barrier.Release();
@@ -653,79 +650,94 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         await child1.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
 
         // Clear fault and restart child2 on the SAME SQLite DB -> reconciles partial spool, seals .sp, settles Unknown, frees slot!
-        fx.Faults.Reset();
-        var child2 = StartDeviceHostChildProcess(fx.UdsSocketPath, fx.Simulator.Port, hostDbPath, adminSock, fx.LockDir);
+        simulator.Faults.Reset();
+        var child2 = StartDeviceHostChildProcess(udsPath, simulator.Port, hostDbPath, adminSock, lockDir);
 
         AcquisitionRecord? settled = null;
+        long expectedRuntimeVersion = 0;
         await WaitUntilAsync(async () =>
         {
-            await fx.AcquisitionService.AdvancePendingAcquisitionsOnceAsync();
-            settled = await fx.HttpClient.GetFromJsonAsync<AcquisitionRecord>($"/api/acquisitions/{created.AcquisitionId:D}", JsonOptions);
-            var rt = await fx.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
-            using var statusDoc = JsonDocument.Parse(await fx.HttpClient.GetStringAsync("/api/system/status"));
-            var canConfirm = statusDoc.RootElement.GetProperty("serverPermit").GetProperty("canSubmitConfirmation").GetBoolean();
-            return settled is { State: AcquisitionState.Unknown } && rt is { ActiveOperationId: null } && canConfirm;
+            settled = await http.GetFromJsonAsync<AcquisitionRecord>($"/api/acquisitions/{created.AcquisitionId:D}", JsonOptions);
+            using var status = JsonDocument.Parse(await http.GetStringAsync("/api/system/status"));
+            var permit = status.RootElement.GetProperty("serverPermit");
+            if (settled is not { State: AcquisitionState.Unknown } || !permit.GetProperty("canSubmitConfirmation").GetBoolean())
+            {
+                return false;
+            }
+
+            expectedRuntimeVersion = permit.GetProperty("runtimeVersion").GetInt64();
+            return true;
         }, TimeSpan.FromSeconds(20));
 
         Assert.NotNull(settled);
         Assert.Equal(AcquisitionState.Unknown, settled!.State);
         Assert.NotNull(settled.ArtifactId);
+        Assert.InRange(settled.ReceivedPointCount, 1, settled.ExpectedPointCount - 1);
+        var originalSpectrumUrl = $"/api/acquisitions/{created.AcquisitionId:D}/sp";
+        var originalSpectrum = await http.GetByteArrayAsync(originalSpectrumUrl);
 
-        // Blind-sign without confirmedOperationIds MUST return 409 Conflict.
-        var rtBeforeConfirm = await fx.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
-        var blindResp = await fx.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
+        Guid confirmationId;
+        await using (var barrierConnection = new NpgsqlConnection(connStr))
         {
-            operatorName = "Dr. E2E",
-            reason = "Blind sign",
-            expectedRuntimeVersion = rtBeforeConfirm!.Version,
-            confirmedOperationIds = Array.Empty<Guid>(),
-        });
-        Assert.Equal(HttpStatusCode.Conflict, blindResp.StatusCode);
+            await barrierConnection.OpenAsync();
+            await using var barrierTransaction = await barrierConnection.BeginTransactionAsync();
+            // The worker starts each reconciliation pass with this read. The confirmation endpoint writes only Instruments.
+            await barrierConnection.ExecuteAsync("LOCK TABLE measurement.acquisitions IN ACCESS EXCLUSIVE MODE;",
+                transaction: barrierTransaction);
+            await WaitUntilAsync(() => barrierConnection.ExecuteScalarAsync<bool>(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM pg_locks
+                    WHERE relation = 'measurement.acquisitions'::regclass
+                      AND mode = 'AccessShareLock' AND NOT granted
+                );
+                """, transaction: barrierTransaction), TimeSpan.FromSeconds(10));
 
-        // Save the confirmation while the worker is paused at the pre-synchronization boundary.
-        var confirmResp = await fx.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
-        {
-            operatorName = "Dr. E2E",
-            reason = "Reviewed partial Unknown scan and verified chamber",
-            expectedRuntimeVersion = rtBeforeConfirm.Version,
-            confirmedOperationIds = new[] { opId },
-        });
-        Assert.Equal(HttpStatusCode.OK, confirmResp.StatusCode);
-
-        // Original Acquisition remains Unknown with RecoveryConfirmation metadata populated!
-        var afterConfirmAcq = await fx.HttpClient.GetFromJsonAsync<AcquisitionRecord>($"/api/acquisitions/{created.AcquisitionId:D}", JsonOptions);
-        Assert.Equal(AcquisitionState.Unknown, afterConfirmAcq!.State);
-        Assert.NotNull(afterConfirmAcq.RecoveryConfirmation);
-        Assert.Equal("Dr. E2E", afterConfirmAcq.RecoveryConfirmation!.OperatorName);
-        var confirmationId = afterConfirmAcq.RecoveryConfirmation.ConfirmationId;
-        using (var held = JsonDocument.Parse(await fx.HttpClient.GetStringAsync("/api/system/status")))
-        {
+            using var confirmResp = await http.PostAsJsonAsync("/api/system/confirm-recovery", new
+            {
+                operatorName = "Dr. E2E",
+                reason = "Reviewed partial Unknown scan and verified chamber",
+                expectedRuntimeVersion,
+                confirmedOperationIds = new[] { opId },
+            });
+            Assert.Equal(HttpStatusCode.OK, confirmResp.StatusCode);
+            using var confirmed = JsonDocument.Parse(await confirmResp.Content.ReadAsStringAsync());
+            confirmationId = confirmed.RootElement.GetProperty("confirmationId").GetGuid();
+            Assert.Equal(confirmationId, await barrierConnection.QuerySingleAsync<Guid>(
+                "SELECT confirmation_id FROM instruments.technical_confirmation_operations WHERE operation_id = @OperationId;",
+                new { OperationId = opId }, transaction: barrierTransaction));
+            using var held = JsonDocument.Parse(await http.GetStringAsync("/api/system/status"));
             Assert.False(held.RootElement.GetProperty("canAcceptNewWork").GetBoolean());
+            Assert.Contains("Confirmation saved", held.RootElement.GetProperty("serverPermit").GetProperty("gateReason").GetString());
+            var local = await LocalAdminUdsClient.QueryAsync(adminSock, opId.ToString("D"));
+            Assert.True(local.Succeeded);
+            Assert.Contains(local.Session!.BlockingReasons, reason => reason.Code == "UNCONFIRMED_UNKNOWN_OPERATION");
+
+            firstServer.Kill(entireProcessTree: true);
+            await firstServer.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await barrierTransaction.RollbackAsync();
         }
 
-        await fx.App.StopAsync();
-        child2.Kill(entireProcessTree: true);
-        await child2.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
-
-        var restarted = await StartFullStackAsync(connStr, startInProcessDeviceHost: false, restarting: fx);
-        var child3 = StartDeviceHostChildProcess(restarted.UdsSocketPath, fx.Simulator.Port, hostDbPath, adminSock, fx.LockDir);
+        var restartedServer = StartServerChildProcess(connStr, http.BaseAddress, udsPath, storageRoot, lockDir);
+        await WaitForServerChildAsync(restartedServer, http);
         await WaitUntilAsync(async () =>
         {
-            using var status = JsonDocument.Parse(await restarted.HttpClient.GetStringAsync("/api/system/status"));
+            using var status = JsonDocument.Parse(await http.GetStringAsync("/api/system/status"));
             return status.RootElement.GetProperty("canAcceptNewWork").GetBoolean();
         }, TimeSpan.FromSeconds(15));
 
-        var history = await restarted.HttpClient.GetFromJsonAsync<AcquisitionListResult>("/api/acquisitions", JsonOptions);
+        Assert.False(child2.HasExited);
+        var history = await http.GetFromJsonAsync<AcquisitionListResult>("/api/acquisitions", JsonOptions);
         var original = Assert.Single(history!.Items);
         Assert.Equal(1, history.TotalCount);
         Assert.Equal(AcquisitionState.Unknown, original.State);
         Assert.Equal(settled.ArtifactId, original.ArtifactId);
         Assert.Equal(settled.ReceivedPointCount, original.ReceivedPointCount);
         Assert.Equal(confirmationId, original.RecoveryConfirmation!.ConfirmationId);
-        Assert.Equal(confirmationId, (await restarted.InstrumentRuntime.GetLatestConfirmationAsync("inst-phoenix-1"))!.ConfirmationId);
-        Assert.Equal(1, restarted.Faults.ObservedPassiveScanCommands);
+        Assert.Equal(originalSpectrum, await http.GetByteArrayAsync(originalSpectrumUrl));
+        Assert.Equal(1, simulator.Faults.ObservedPassiveScanCommands);
 
-        var independent = await restarted.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        using var independent = await http.PostAsJsonAsync("/api/acquisitions", new
         {
             idempotencyKey = "after-confirmation-restart",
             startWavelengthNm = 400.0,
@@ -737,14 +749,68 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Assert.NotEqual(opId, next!.OperationId);
         await WaitUntilAsync(async () =>
         {
-            var acquisition = await restarted.HttpClient.GetFromJsonAsync<AcquisitionRecord>(
+            var acquisition = await http.GetFromJsonAsync<AcquisitionRecord>(
                 $"/api/acquisitions/{next.AcquisitionId:D}", JsonOptions);
-            return acquisition?.State == AcquisitionState.Completed;
+            using var status = JsonDocument.Parse(await http.GetStringAsync("/api/system/status"));
+            return acquisition?.State == AcquisitionState.Completed &&
+                status.RootElement.GetProperty("canAcceptNewWork").GetBoolean();
         }, TimeSpan.FromSeconds(10));
-        Assert.Equal(2, restarted.Faults.ObservedPassiveScanCommands);
+        Assert.Equal(2, simulator.Faults.ObservedPassiveScanCommands);
 
-        child3.Kill(entireProcessTree: true);
-        await child3.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        var laterBarrier = simulator.Faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
+        using var laterScan = await http.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = "fault-after-confirmation-replay",
+            startWavelengthNm = 300.0,
+            endWavelengthNm = 320.0,
+            intervalNm = 1.0,
+        });
+        Assert.Equal(HttpStatusCode.Accepted, laterScan.StatusCode);
+        var later = (await laterScan.Content.ReadFromJsonAsync<AcquisitionRecord>(JsonOptions))!;
+        using var laterDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await laterBarrier.WaitUntilReachedAsync(laterDeadline.Token);
+        long laterRuntimeVersion = 0;
+        await WaitUntilAsync(async () =>
+        {
+            var query = await LocalAdminUdsClient.QueryAsync(adminSock, later.OperationId!.Value.ToString("D"));
+            return query.Succeeded && query.Operation is { ObservedPoints: > 0 };
+        }, TimeSpan.FromSeconds(10));
+        simulator.Faults.InjectDisconnectBeforePassiveRead(readOrdinal: 1);
+        laterBarrier.Release();
+
+        await WaitUntilAsync(async () =>
+        {
+            using var status = JsonDocument.Parse(await http.GetStringAsync("/api/system/status"));
+            var root = status.RootElement;
+            var permit = root.GetProperty("serverPermit");
+            if (!permit.GetProperty("canSubmitConfirmation").GetBoolean())
+            {
+                return false;
+            }
+
+            Assert.False(root.GetProperty("canAcceptNewWork").GetBoolean());
+            var pending = Assert.Single(permit.GetProperty("pendingConfirmationOperations").EnumerateArray());
+            Assert.Equal(later.OperationId, pending.GetProperty("operationId").GetGuid());
+            Assert.Equal(confirmationId, permit.GetProperty("latestConfirmation").GetProperty("confirmationId").GetGuid());
+            laterRuntimeVersion = permit.GetProperty("runtimeVersion").GetInt64();
+            return true;
+        }, TimeSpan.FromSeconds(20));
+
+        using var reusedScope = await http.PostAsJsonAsync("/api/system/confirm-recovery", new
+        {
+            operatorName = "Dr. E2E",
+            reason = "Attempt to use the previously confirmed operation",
+            expectedRuntimeVersion = laterRuntimeVersion,
+            confirmedOperationIds = new[] { opId },
+        });
+        Assert.Equal(HttpStatusCode.Conflict, reusedScope.StatusCode);
+        Assert.Contains("RejectedOperationSetMismatch", await reusedScope.Content.ReadAsStringAsync());
+        var laterHistory = await http.GetFromJsonAsync<AcquisitionRecord>($"/api/acquisitions/{later.AcquisitionId:D}", JsonOptions);
+        Assert.NotNull(laterHistory?.ArtifactId);
+        Assert.Null(laterHistory!.RecoveryConfirmation);
+        await using var persisted = new NpgsqlConnection(connStr);
+        Assert.Equal(1, await persisted.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM instruments.technical_confirmations;"));
+        Assert.Equal(3, simulator.Faults.ObservedPassiveScanCommands);
     }
 
     [Fact]
@@ -1440,6 +1506,75 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Assert.Equal(InstrumentOperationState.Failed, opAfter!.State);
         Assert.Null(await fx.DeviceSession!.Journal.GetOperationAsync(opId.ToString("D")));
     }
+
+    private PhoenixVirtualInstrument StartSimulator()
+    {
+        var options = new PhoenixInstrumentOptions
+        {
+            Port = 0,
+            SerialNumber = "SIM-L35-S106-E2E",
+            Model = "GA",
+        };
+        options.ApplyHardwareProfile(SimulatorHardwareProfile.Lambda35Peak_0_4_5_18);
+        var simulator = new PhoenixVirtualInstrument(options);
+        simulator.Start();
+        _asyncDisposables.Add(simulator);
+        return simulator;
+    }
+
+    private Process StartServerChildProcess(
+        string connectionString, Uri httpAddress, string udsPath, string storageRoot, string lockDir)
+    {
+        var psi = new ProcessStartInfo("dotnet")
+        {
+            WorkingDirectory = _tempDir,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+        };
+        psi.ArgumentList.Add(ResolveHostDllPath("FlowPilot.Server"));
+        psi.Environment["DOTNET_ENVIRONMENT"] = "Development";
+        psi.Environment["ASPNETCORE_ENVIRONMENT"] = "Development";
+        psi.Environment["ASPNETCORE_URLS"] = httpAddress.ToString();
+        psi.Environment["ConnectionStrings__FlowPilot"] = connectionString;
+        psi.Environment["FlowPilot__Runtime__LockDirectory"] = lockDir;
+        psi.Environment["FlowPilot__Storage__RootPath"] = storageRoot;
+        psi.Environment["FlowPilot__Storage__AllowDevelopmentUnverifiedWindowsPublication"] = "true";
+        psi.Environment["FlowPilot__DeviceHost__Enabled"] = "true";
+        psi.Environment["FlowPilot__DeviceHost__Transport"] = "uds";
+        psi.Environment["FlowPilot__DeviceHost__UdsSocketPath"] = udsPath;
+        psi.Environment["FlowPilot__DeviceHost__RegisteredDeviceHostId"] = "host-1";
+        psi.Environment["FlowPilot__Instruments__DefaultModel"] = "GA";
+        psi.Environment["FlowPilot__Instruments__DefaultSerialNumber"] = "SIM-L35-S106-E2E";
+        psi.Environment["FlowPilot__Measurement__RescanIntervalMs"] = "100";
+        psi.Environment["Logging__LogLevel__Default"] = "Warning";
+
+        var process = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start FlowPilot.Server child process.");
+        _childProcesses.Add(process);
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        return process;
+    }
+
+    private static Task WaitForServerChildAsync(Process server, HttpClient http) =>
+        WaitUntilAsync(async () =>
+        {
+            if (server.HasExited)
+            {
+                throw new InvalidOperationException($"FlowPilot.Server child process exited with code {server.ExitCode}.");
+            }
+
+            try
+            {
+                using var response = await http.GetAsync("/health/live");
+                return response.IsSuccessStatusCode;
+            }
+            catch (HttpRequestException)
+            {
+                return false;
+            }
+        }, TimeSpan.FromSeconds(15));
 
     private Process StartDeviceHostChildProcess(
         string serverUdsPath,
