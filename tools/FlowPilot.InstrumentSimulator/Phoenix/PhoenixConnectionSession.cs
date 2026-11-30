@@ -160,6 +160,8 @@ internal sealed class PhoenixConnectionSession : IAsyncDisposable
         }
         finally
         {
+            // The peer can no longer acknowledge queued responses once the receive loop ends.
+            await _sessionCts.CancelAsync().ConfigureAwait(false);
             _outboundChannel.Writer.TryComplete();
             CancelAllPendingAcks();
             try

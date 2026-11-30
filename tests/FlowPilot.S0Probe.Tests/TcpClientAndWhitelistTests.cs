@@ -133,8 +133,8 @@ public sealed class TcpClientAndWhitelistTests : IDisposable
             Assert.Equal("Lambda35Peak-Sim", decoded.Model);
 
             // Verify trace is already flushed to disk before DisposeAsync
-            var liveLines = await File.ReadAllLinesAsync(tracePath);
-            Assert.NotEmpty(liveLines);
+            using var liveTrace = new StreamReader(File.Open(tracePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+            Assert.False(string.IsNullOrEmpty(await liveTrace.ReadLineAsync()));
 
             await client.DisconnectGracefullyAsync();
         }

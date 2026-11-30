@@ -1,6 +1,7 @@
 using Dapper;
 using FlowPilot.Modules.ScientificData;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
+using FlowPilot.Tests.Host;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -64,6 +65,7 @@ internal sealed class ManagedStorageTestHost : IDisposable
         IDurableFilePublisher? publisher = null)
     {
         var services = new ServiceCollection();
+        services.AddSingleton<IWindowsDurabilityProbe, TestVerifiedWindowsDurabilityProbe>();
         services.AddSingleton<TimeProvider>(Clock);
         if (observer is not null)
         {
@@ -81,7 +83,14 @@ internal sealed class ManagedStorageTestHost : IDisposable
             ConnectionString = ConnectionString,
         });
 
-        return services.BuildServiceProvider();
+        var provider = services.BuildServiceProvider();
+        if (OperatingSystem.IsWindows() && publisher is null)
+        {
+            provider.GetRequiredService<IDurableFilePublisher>()
+                .GetFormalPublicationReadinessAsync().GetAwaiter().GetResult();
+        }
+
+        return provider;
     }
 
     public static async Task EnsureSchemaAppliedAsync(string connectionString)
