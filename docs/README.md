@@ -1,12 +1,13 @@
 # Flow Pilot 文档
 
-从首发实施基线开始，再按当前任务查阅专题。架构文档记录设计与验收要求；已实现能力和运行命令以[项目 README](../README.md)及实际代码为准。设计已选择不等于已通过实测。
+从首发实施基线开始，再按当前任务查阅专题。架构文档记录设计与验收要求。[项目 README](../README.md)介绍项目与当前能力，[开发指南](development.md)提供本地启动与验证命令。
 
 ## 目录用途
 
 ```text
 docs/
 ├── README.md                       # 文档入口
+├── development.md                  # 开发环境、启动与验证
 ├── agents/                         # 工程技能配置
 ├── architecture/                   # 首发基线与架构专题
 │   ├── figures/                    # 正文引用的 SVG 插图

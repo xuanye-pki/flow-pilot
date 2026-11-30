@@ -2,7 +2,7 @@
 
 本文用于 [#17 S1 独立采集](https://github.com/xuanye-pki/flow-pilot/issues/17) 自动化验证完成后的手动验收，对应 [#25 目标环境与实体硬件门禁](https://github.com/xuanye-pki/flow-pilot/issues/25)。这是执行指引，不是已通过的验收报告；各项结果须按实际证据填写。
 
-启动配置见[项目 README](../../README.md#run-s1-locally-linux-uds)。验收依据为[首发实施基线](../architecture/00-first-release-baseline.md)、[验证与发布架构](../architecture/04-verification-and-release.md)、[S0 真机结论](../adr/0004-s0-real-hardware-verification-lambda35-peak.md)和 [S1 持久化决策](../adr/0005-s1-module-boundaries-persistence-and-sp-storage.md)。设计已接受或模拟器测试通过，不代表真机或目标平台已通过。
+启动配置见[开发指南](../development.md#run-s1-locally-windows-uds)。验收依据为[首发实施基线](../architecture/00-first-release-baseline.md)、[验证与发布架构](../architecture/04-verification-and-release.md)、[S0 真机结论](../adr/0004-s0-real-hardware-verification-lambda35-peak.md)和 [S1 持久化决策](../adr/0005-s1-module-boundaries-persistence-and-sp-storage.md)。设计已接受或模拟器测试通过，不代表真机或目标平台已通过。
 
 ## 1. 准备与执行顺序
 
