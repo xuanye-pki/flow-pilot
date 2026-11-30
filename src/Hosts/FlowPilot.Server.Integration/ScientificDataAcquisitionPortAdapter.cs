@@ -9,9 +9,20 @@ namespace FlowPilot.Server.Integration;
 /// Implements Measurement's IAcquisitionScientificDataPort using ScientificData's public Contracts ONLY.
 /// </summary>
 internal sealed class ScientificDataAcquisitionPortAdapter(
-    IManagedSpectrumStorage storage) : IAcquisitionScientificDataPort
+    IManagedSpectrumStorage storage,
+    IDurableFilePublisher durableFilePublisher) : IAcquisitionScientificDataPort
 {
     private static readonly JsonSerializerOptions SnapshotJsonOptions = new(JsonSerializerDefaults.Web);
+
+    public async Task<ArtifactPublicationReadiness> GetArtifactPublicationReadinessAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var readiness = await durableFilePublisher
+            .GetFormalPublicationReadinessAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return new ArtifactPublicationReadiness(readiness.IsReady, readiness.Reason);
+    }
+
     public async Task EnsureCommitOperationAsync(
         Guid commitOperationId,
         Guid operationId,
@@ -104,7 +115,8 @@ internal sealed class ScientificDataAcquisitionPortAdapter(
             PointCount: result.Receipt?.Artifact.PointCount ?? 0,
             IsPartial: result.Receipt?.Artifact.IsPartial ?? command.IsPartial,
             ContentSha256: result.Receipt?.Artifact.ContentSha256,
-            DiagnosticMessage: result.DiagnosticMessage);
+            DiagnosticMessage: result.DiagnosticMessage,
+            PublicationDeferred: result.Status == SealAndPublishStatus.DeferredDurabilityUnavailable);
     }
 
     public async Task CloseFailedAsync(

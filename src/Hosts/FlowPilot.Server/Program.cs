@@ -160,6 +160,15 @@ using (singleInstanceLock)
             StorageRoot = builder.Configuration["FlowPilot:Storage:RootPath"]
                 ?? Path.Combine(AppContext.BaseDirectory, "flowpilot-storage"),
         };
+    var developmentStorageOverrideConfigured = builder.Configuration.GetValue<bool>(
+        "FlowPilot:Storage:AllowDevelopmentUnverifiedWindowsPublication");
+    if (developmentStorageOverrideConfigured && !builder.Environment.IsDevelopment())
+    {
+        Console.Error.WriteLine(
+            "[FlowPilot.Server] Fatal: FlowPilot:Storage:AllowDevelopmentUnverifiedWindowsPublication is restricted to the Development environment.");
+        return 1;
+    }
+
     if (storageOptions is not null)
     {
         builder.Services.AddServerIntegration();
@@ -178,7 +187,9 @@ using (singleInstanceLock)
             TransportMode = string.IsNullOrWhiteSpace(rawTransport) ? "uds" : rawTransport,
         });
 
-        builder.Services.AddScientificDataManagedStorage(storageOptions);
+        builder.Services.AddScientificDataManagedStorage(
+            storageOptions,
+            allowDevelopmentUnverifiedWindowsPublication: developmentStorageOverrideConfigured);
 
         builder.Services.AddMeasurementRuntime(
             new MeasurementPersistenceOptions
@@ -199,6 +210,12 @@ using (singleInstanceLock)
 
     if (storageOptions is not null)
     {
+        if (developmentStorageOverrideConfigured && OperatingSystem.IsWindows())
+        {
+            app.Logger.LogWarning(
+                "Development-only Windows storage publication override is active. Database staging remains durable, but strong filesystem directory-metadata durability is not verified.");
+        }
+
         var durablePublisher = app.Services.GetRequiredService<IDurableFilePublisher>();
         await durablePublisher.EnsureDirectoryDurableAsync(storageOptions.StorageRoot);
 

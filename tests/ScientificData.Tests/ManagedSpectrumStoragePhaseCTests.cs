@@ -1,4 +1,5 @@
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
+using FlowPilot.Modules.ScientificData.Infrastructure.Storage;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace FlowPilot.Tests.ScientificData;
@@ -6,6 +7,45 @@ namespace FlowPilot.Tests.ScientificData;
 [Collection("ScientificDataPostgres")]
 public sealed class ManagedSpectrumStoragePhaseCTests
 {
+    [Fact]
+    public async Task DevelopmentWindowsOverrideAllowsBestEffortPublicationWhileRetainingDatabaseStagingFallback()
+    {
+        var storageRoot = Path.Combine(Path.GetTempPath(), $"fp-win-dev-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(storageRoot);
+
+        try
+        {
+            var options = new ManagedStorageOptions
+            {
+                StorageRoot = storageRoot,
+                ConnectionString = "Host=localhost",
+            };
+            var publisher = new WindowsDurableFilePublisher(
+                options,
+                new UnverifiedWindowsDurabilityProbe(),
+                allowDevelopmentUnverifiedPublication: true);
+
+            var readiness = await publisher.GetFormalPublicationReadinessAsync();
+            Assert.True(readiness.IsReady);
+            Assert.True(publisher.Capabilities.RequiresDatabaseStagingFallback);
+            Assert.False(publisher.Capabilities.SupportsDirectoryMetadataFsync);
+            Assert.Contains("not verified", readiness.Reason, StringComparison.OrdinalIgnoreCase);
+
+            var tempPath = Path.Combine(storageRoot, "artifact.sp.tmp");
+            var finalPath = Path.Combine(storageRoot, "artifact.sp");
+            await publisher.WriteAtOffsetDurableAsync(tempPath, 0, "development"u8.ToArray());
+            var outcome = await publisher.PublishNoReplaceAsync(tempPath, finalPath);
+
+            Assert.Equal(DurablePublishOutcome.Published, outcome);
+            Assert.True(File.Exists(finalPath));
+            Assert.False(File.Exists(tempPath));
+        }
+        finally
+        {
+            Directory.Delete(storageRoot, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task CleanupRefusesBeforeGateClosedOrWhileRawDataRetentionObligationRemains()
     {
@@ -183,7 +223,7 @@ public sealed class ManagedSpectrumStoragePhaseCTests
         Assert.Equal(400.0, staged[0].WavelengthNm);
         Assert.Equal(0.33, staged[2].SignalValue);
 
-        // 3. Formal .sp publish MUST remain explicitly blocked until Windows durability probe passes!
+        // 3. Formal .sp publish is explicitly deferred until the Windows durability probe passes.
         var sealRequest = new SealAndPublishRequest(
             commitId,
             "primary",
@@ -192,7 +232,11 @@ public sealed class ManagedSpectrumStoragePhaseCTests
             ExpectedChunkCount: 2,
             ExpectedPointCount: 3);
 
-        await Assert.ThrowsAsync<NotSupportedException>(() => storage.SealAndPublishAsync(sealRequest));
+        var deferred = await storage.SealAndPublishAsync(sealRequest);
+        Assert.Equal(SealAndPublishStatus.DeferredDurabilityUnavailable, deferred.Status);
+        Assert.Null(deferred.Receipt);
+        Assert.False(string.IsNullOrWhiteSpace(deferred.DiagnosticMessage));
+        Assert.Equal(CommitOperationState.Staging, (await storage.GetCommitOperationAsync(commitId))!.State);
 
         // 4. Once Windows durability probe passes, SealAndPublish succeeds using the DB-staged chunks!
         simulatedWinPublisher.ProbeVerified = true;

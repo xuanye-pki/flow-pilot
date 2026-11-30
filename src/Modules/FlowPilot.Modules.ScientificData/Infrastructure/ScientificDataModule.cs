@@ -16,7 +16,8 @@ public static class ScientificDataModule
 
     public static IServiceCollection AddScientificDataManagedStorage(
         this IServiceCollection services,
-        ManagedStorageOptions options)
+        ManagedStorageOptions options,
+        bool allowDevelopmentUnverifiedWindowsPublication = false)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(options);
@@ -38,7 +39,8 @@ public static class ScientificDataModule
 
             return new WindowsDurableFilePublisher(
                 storageOptions,
-                sp.GetRequiredService<IWindowsDurabilityProbe>());
+                sp.GetRequiredService<IWindowsDurabilityProbe>(),
+                allowDevelopmentUnverifiedWindowsPublication);
         });
         services.TryAddSingleton<IManagedSpectrumStorage, ManagedSpectrumStorage>();
         return services;

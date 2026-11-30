@@ -40,6 +40,7 @@ public enum SealAndPublishStatus
     RejectedChunkIntegrityMismatch = 4,
     RejectedNotFound = 5,
     RejectedConcurrencyConflict = 6,
+    DeferredDurabilityUnavailable = 7,
 }
 
 public enum CloseFailedStatus

@@ -112,6 +112,19 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                 return new StartAcquisitionResult(StartAcquisitionStatus.IdempotentReplay, existingAcq);
             }
 
+            var publicationReadiness = await _scientificDataPort
+                .GetArtifactPublicationReadinessAsync(cancellationToken)
+                .ConfigureAwait(false);
+            if (!publicationReadiness.IsReady)
+            {
+                await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                return new StartAcquisitionResult(
+                    StartAcquisitionStatus.GateClosed,
+                    null,
+                    publicationReadiness.Reason ??
+                        "Durable formal artifact publication is unavailable on this host.");
+            }
+
             var requestId = Guid.NewGuid();
             var acquisitionId = Guid.NewGuid();
             var operationId = Guid.NewGuid();
@@ -882,6 +895,11 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
 
             if (!publish.Committed || publish.ArtifactId is null)
             {
+                if (publish.PublicationDeferred)
+                {
+                    return;
+                }
+
                 _logger.LogWarning(
                     "SealAndPublish did not commit for acquisition {AcquisitionId}: {Detail}",
                     acq.AcquisitionId,

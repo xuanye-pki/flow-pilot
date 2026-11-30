@@ -374,6 +374,19 @@ internal sealed class ManagedSpectrumStorage : IManagedSpectrumStorage
                         DiagnosticMessage: $"CommitOperation '{request.CommitOperationId:D}' is already ClosedFailed.");
                 }
 
+                var publicationReadiness = await _publisher
+                    .GetFormalPublicationReadinessAsync(cancellationToken)
+                    .ConfigureAwait(false);
+                if (!publicationReadiness.IsReady)
+                {
+                    await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+                    return new SealAndPublishResult(
+                        SealAndPublishStatus.DeferredDurabilityUnavailable,
+                        Receipt: null,
+                        DiagnosticMessage: publicationReadiness.Reason ??
+                            "Durable formal artifact publication is unavailable on this host.");
+                }
+
                 chunks = (await conn.QueryAsync<StagingChunkRow>(new CommandDefinition(
                     """
                     SELECT commit_operation_id AS CommitOperationId,
