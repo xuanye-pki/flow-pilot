@@ -843,21 +843,33 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         });
         Assert.Equal(HttpStatusCode.Conflict, blockedScan.StatusCode);
 
-        // 2. Stale expectedRuntimeVersion MUST be rejected with 409 Conflict.
+        using var pageBeforeVersionChange = JsonDocument.Parse(await harness.HttpClient.GetStringAsync("/api/system/status"));
+        var displayedVersion = pageBeforeVersionChange.RootElement.GetProperty("serverPermit").GetProperty("runtimeVersion").GetInt64();
+        Assert.Equal(blocked.Version, displayedVersion);
+        blocked = await harness.InstrumentRuntime.UpdateGateStateAsync(
+            "inst-phoenix-1", InstrumentGateStates.BlockedOperatorConfirmation,
+            "Recovery evidence updated while the operator reviewed the page.", requiresOperatorConfirmation: true);
+        Assert.True(blocked.Version > displayedVersion);
+
         var staleConfirm = await harness.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
         {
             operatorName = "Dr. Alice",
             reason = "Verified instrument cavity empty",
-            expectedRuntimeVersion = blocked.Version - 1,
+            expectedRuntimeVersion = displayedVersion,
         });
         Assert.Equal(HttpStatusCode.Conflict, staleConfirm.StatusCode);
+        Assert.Contains("RejectedStaleVersion", await staleConfirm.Content.ReadAsStringAsync());
+
+        using var refreshedVersionPage = JsonDocument.Parse(await harness.HttpClient.GetStringAsync("/api/system/status"));
+        var refreshedVersion = refreshedVersionPage.RootElement.GetProperty("serverPermit").GetProperty("runtimeVersion").GetInt64();
+        Assert.Equal(blocked.Version, refreshedVersion);
 
         // 3. The confirmation is durable while the worker is paused and the gate remains closed.
         var validConfirm = await harness.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
         {
             operatorName = "Dr. Alice",
             reason = "Verified instrument cavity empty",
-            expectedRuntimeVersion = blocked.Version,
+            expectedRuntimeVersion = refreshedVersion,
         });
         Assert.Equal(HttpStatusCode.OK, validConfirm.StatusCode);
 
@@ -881,6 +893,15 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
             using var status = JsonDocument.Parse(await harness.HttpClient.GetStringAsync("/api/system/status"));
             return status.RootElement.GetProperty("canAcceptNewWork").GetBoolean();
         }, TimeSpan.FromSeconds(5));
+
+        var additionalOpId = Guid.NewGuid();
+        var additionalArm = await harness.InstrumentRuntime.TryArmOperationAsync(new ArmOperationRequest(
+            additionalOpId, "inst-phoenix-1", Guid.NewGuid(), "PassiveScan", 1, "sha256:additional-confirmation"));
+        Assert.Equal(ArmOperationStatus.Armed, additionalArm.Status);
+        var completed = await harness.InstrumentRuntime.TryAdvanceOperationAsync(new AdvanceOperationStateRequest(
+            additionalOpId, InstrumentOperationState.Completed,
+            additionalArm.Operation!.Version, additionalArm.Operation.AuthorityEpoch));
+        Assert.Equal(AdvanceOperationStatus.Updated, completed.Status);
 
         // 4. Unknown operation requires active slot release (after .sp settlement) and exact confirmedOperationIds!
         var unknownOpId = Guid.NewGuid();
@@ -920,17 +941,34 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         var runtimeSlotReleased = await harness.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
         Assert.Null(runtimeSlotReleased!.ActiveOperationId);
 
-        // Blind-sign attempt without confirmedOperationIds MUST return 409 Conflict!
-        var blindSignAttempt = await harness.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
+        using var pageBeforeSetChange = JsonDocument.Parse(await harness.HttpClient.GetStringAsync("/api/system/status"));
+        var originalPermit = pageBeforeSetChange.RootElement.GetProperty("serverPermit");
+        Assert.True(originalPermit.GetProperty("canSubmitConfirmation").GetBoolean());
+        var originalVersion = originalPermit.GetProperty("runtimeVersion").GetInt64();
+        var originalOperationIds = originalPermit.GetProperty("pendingConfirmationOperations").EnumerateArray()
+            .Select(item => item.GetProperty("operationId").GetGuid()).ToArray();
+        Assert.Equal(unknownOpId, Assert.Single(originalOperationIds));
+
+        await harness.InstrumentRuntime.MarkOperationRequiresRecoveryConfirmationAsync(
+            additionalOpId, "An additional recovery item was discovered while the operator reviewed the page.");
+        Assert.Equal(originalVersion, (await harness.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1"))!.Version);
+
+        var staleSet = await harness.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
         {
             operatorName = "Dr. Bob",
-            reason = "Blind sign without op IDs",
-            expectedRuntimeVersion = runtimeSlotReleased.Version,
-            confirmedOperationIds = Array.Empty<Guid>(),
+            reason = "Review the items shown on the original page",
+            expectedRuntimeVersion = originalVersion,
+            confirmedOperationIds = originalOperationIds,
         });
-        Assert.Equal(HttpStatusCode.Conflict, blindSignAttempt.StatusCode);
-        var blindBody = await blindSignAttempt.Content.ReadAsStringAsync();
-        Assert.Contains("RejectedOperationSetMismatch", blindBody);
+        Assert.Equal(HttpStatusCode.Conflict, staleSet.StatusCode);
+        Assert.Contains("RejectedOperationSetMismatch", await staleSet.Content.ReadAsStringAsync());
+
+        using var refreshedSetPage = JsonDocument.Parse(await harness.HttpClient.GetStringAsync("/api/system/status"));
+        var refreshedPermit = refreshedSetPage.RootElement.GetProperty("serverPermit");
+        Assert.True(refreshedPermit.GetProperty("canSubmitConfirmation").GetBoolean());
+        var refreshedOperationIds = refreshedPermit.GetProperty("pendingConfirmationOperations").EnumerateArray()
+            .Select(item => item.GetProperty("operationId").GetGuid()).ToArray();
+        Assert.Equal(new[] { unknownOpId, additionalOpId }.Order(), refreshedOperationIds.Order());
 
         // New scan MUST still be blocked until confirmed!
         var scanWhileUnknown = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
@@ -947,10 +985,13 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         {
             operatorName = "Dr. Bob",
             reason = "Verified physical safety and partial spectrum",
-            expectedRuntimeVersion = runtimeSlotReleased.Version,
-            confirmedOperationIds = new[] { unknownOpId },
+            expectedRuntimeVersion = refreshedPermit.GetProperty("runtimeVersion").GetInt64(),
+            confirmedOperationIds = refreshedOperationIds,
         });
         Assert.Equal(HttpStatusCode.OK, confirmUnknownValid.StatusCode);
+        using var confirmed = JsonDocument.Parse(await confirmUnknownValid.Content.ReadAsStringAsync());
+        Assert.Equal(refreshedOperationIds.Order(), confirmed.RootElement.GetProperty("confirmedOperationIds")
+            .EnumerateArray().Select(item => item.GetGuid()).Order());
 
         var opAfterConfirm = await harness.InstrumentRuntime.GetOperationAsync(unknownOpId);
         Assert.NotNull(opAfterConfirm);
