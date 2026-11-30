@@ -20,6 +20,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
     private readonly Contracts.IDeviceHostGateObserver? _gateObserver;
     private readonly Contracts.IInstrumentRuntimeService? _runtimeService;
     private readonly string _instrumentId;
+    private readonly Contracts.InstrumentsPersistenceOptions? _persistenceOptions;
     private readonly Lock _stateLock = new();
     private readonly SemaphoreSlim _epochSyncLock = new(1, 1);
 
@@ -63,6 +64,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
         _gateObserver = gateObserver;
         _runtimeService = runtimeService;
+        _persistenceOptions = persistenceOptions;
         _instrumentId = string.IsNullOrWhiteSpace(persistenceOptions?.DefaultInstrumentId)
             ? "inst-phoenix-1"
             : persistenceOptions.DefaultInstrumentId.Trim();
@@ -110,7 +112,6 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         lock (_stateLock)
         {
             _requiresReconciliation = true;
-            _requiresOperatorConfirmation = true;
             _canAcceptNewOrdinaryWork = false;
             _lastGateReason = reason;
         }
@@ -121,6 +122,48 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         lock (_stateLock)
         {
             _requiresReconciliation = false;
+        }
+    }
+
+    public bool TryReopenAcceptanceAfterReconciliation(
+        Contracts.DeviceHostSessionSnapshot reconciledSession,
+        long authorityEpoch)
+    {
+        lock (_stateLock)
+        {
+            // The evidence must still belong to the connected sessions; only the Server gate mirror may be pending.
+            if (_activeControl is null || _activeSpectrum is null || _requiresOperatorConfirmation ||
+                _boundAccessSessionId != reconciledSession.AccessSessionId ||
+                _boundConnectionSessionId != reconciledSession.ConnectionSessionId ||
+                _boundHostSessionId != reconciledSession.HostSessionId ||
+                _syncedAuthorityEpoch != reconciledSession.AuthorityEpoch ||
+                _instrumentLinkState != Contracts.InstrumentLinkState.Connected ||
+                _instrumentState != "Idle" || _pendingSpoolChunks != 0 || _activeOperationId is not null ||
+                _hardwareIdentity is null ||
+                (_persistenceOptions is not null &&
+                    (_hardwareIdentity.SerialNumber != _persistenceOptions.DefaultInstrumentSerialNumber ||
+                     _hardwareIdentity.Model != _persistenceOptions.DefaultInstrumentModel)) ||
+                _hostBlockingReasons.Any(r => r.Code != Contracts.HostBlockingReasonCode.ConfirmationSyncPending))
+            {
+                return false;
+            }
+
+            if (!_activeControl.EnqueueGateUpdate(new GateUpdateNotice
+                {
+                    CanAcceptNewOrdinaryWork = true,
+                    AuthorityEpoch = authorityEpoch,
+                    Reason = "Automatic recovery verification completed; no operator action is pending.",
+                }))
+            {
+                return false;
+            }
+
+            _requiresReconciliation = false;
+            _canAcceptNewOrdinaryWork = true;
+            _lastGateReason = null;
+            _syncedAuthorityEpoch = authorityEpoch;
+            _epochUpdateSequence++;
+            return true;
         }
     }
 
@@ -155,14 +198,21 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
             var reply = await SendControlRequestAsync(control, correlationId, message, isUrgentStop: false, cancellationToken).ConfigureAwait(false);
             var report = reply.SessionReport;
             Contracts.DeviceHostSessionSnapshot? updatedSnap = null;
-            if (report.StatusSnapshot is not null)
+            lock (_stateLock)
             {
-                lock (_stateLock)
+                if (!ReferenceEquals(_activeControl, control) ||
+                    report.HostSessionId != _boundHostSessionId ||
+                    report.AccessSessionId != _boundAccessSessionId)
                 {
-                    ApplyHostStatusSnapshotLocked(report.StatusSnapshot);
+                    return new Contracts.DeviceHostLiveSessionState(false, false, 0, null,
+                        "DeviceHost session changed during recovery verification.");
                 }
 
-                updatedSnap = GetSessionSnapshot();
+                if (report.StatusSnapshot is not null)
+                {
+                    ApplyHostStatusSnapshotLocked(report.StatusSnapshot);
+                    updatedSnap = GetSessionSnapshot();
+                }
             }
 
             var instrumentStateStr = updatedSnap?.InstrumentState ?? FormatInstrumentState(report.InstrumentState);
@@ -509,15 +559,14 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                     ApplyHostStatusSnapshotLocked(hello.StatusSnapshot);
                 }
 
-                // If this is a reconnect or Host has unreconciled state, require reconciliation + operator confirmation.
-                if (_hasConnectedBefore || hello.HasUnreconciledState)
+                // Production connections always reconcile; transport recovery alone is not an operator action.
+                if (_runtimeService is not null || _hasConnectedBefore || hello.HasUnreconciledState)
                 {
                     _requiresReconciliation = true;
-                    _requiresOperatorConfirmation = true;
                     _canAcceptNewOrdinaryWork = false;
                     _lastGateReason = hello.HasUnreconciledState
                         ? "DeviceHost reported unreconciled state."
-                        : "Reconnected after disconnect; reconciliation and operator confirmation required.";
+                        : "DeviceHost connected; automatic recovery verification required.";
                 }
 
                 _hasConnectedBefore = true;
@@ -691,7 +740,6 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                     _canAcceptNewOrdinaryWork = false;
                     _hostCanExecuteNewScan = false;
                     _requiresReconciliation = true;
-                    _requiresOperatorConfirmation = true;
                     _lastGateReason = "ControlStream disconnected.";
                     wasActive = true;
                 }
@@ -883,7 +931,6 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                     _activeSpectrum = null;
                     _canAcceptNewOrdinaryWork = false;
                     _requiresReconciliation = true;
-                    _requiresOperatorConfirmation = true;
                     _lastGateReason = "RawSpectrumStream disconnected.";
                     activeControlForNotice = _activeControl;
                     wasActive = true;
@@ -1451,7 +1498,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                 _instrumentId,
                 gateState,
                 reason,
-                requiresOperatorConfirmation: true,
+                requiresOperatorConfirmation: GetSessionSnapshot().RequiresOperatorConfirmation,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
             lock (_stateLock)

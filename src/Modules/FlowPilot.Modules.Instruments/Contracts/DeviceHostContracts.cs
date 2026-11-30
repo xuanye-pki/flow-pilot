@@ -290,6 +290,8 @@ public interface IDeviceHostGateway
 
     void MarkReconciliationCompleted();
 
+    bool TryReopenAcceptanceAfterReconciliation(DeviceHostSessionSnapshot reconciledSession, long authorityEpoch) => false;
+
     bool ConfirmRecoveryAndReopenAcceptance(
         string operatorName,
         string reason,

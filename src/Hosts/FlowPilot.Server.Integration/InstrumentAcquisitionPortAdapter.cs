@@ -354,8 +354,20 @@ internal sealed class InstrumentAcquisitionPortAdapter(
 
         var liveState = await deviceHostGateway.QueryHostSessionStateAsync(cancellationToken).ConfigureAwait(false);
         if (!liveState.Reachable ||
+            !liveState.InstrumentConnected ||
+            liveState.InstrumentLinkState != InstrumentLinkState.Connected ||
+            liveState.InstrumentState != "Idle" ||
             liveState.PendingSpoolChunks > 0 ||
             !string.IsNullOrWhiteSpace(liveState.ActiveOperationId))
+        {
+            return new ReconciliationCompletionOutcome(false, runtime.GateState, runtime.GateReason);
+        }
+
+        session = deviceHostGateway.GetSessionSnapshot();
+        if (liveState.BlockingReasons is null || liveState.BlockingReasons.Any(r => r.Code is not
+            (HostBlockingReasonCode.ConfirmationSyncPending or
+             HostBlockingReasonCode.RecoveryConfirmationRequired or
+             HostBlockingReasonCode.UnconfirmedUnknownOperation)))
         {
             return new ReconciliationCompletionOutcome(false, runtime.GateState, runtime.GateReason);
         }
@@ -398,9 +410,11 @@ internal sealed class InstrumentAcquisitionPortAdapter(
             return new ReconciliationCompletionOutcome(false, runtime.GateState, runtime.GateReason);
         }
 
-        deviceHostGateway.MarkReconciliationCompleted();
-
-        var needsConfirm = runtime.RequiresOperatorConfirmation || session.RequiresOperatorConfirmation;
+        var pendingConfirmations = await runtimeService.GetPendingConfirmationOperationsAsync(
+            instrumentId, cancellationToken).ConfigureAwait(false);
+        var needsConfirm = pendingConfirmations.Count > 0 || session.RequiresOperatorConfirmation ||
+            liveState.BlockingReasons.Any(r => r.Code is
+                HostBlockingReasonCode.RecoveryConfirmationRequired or HostBlockingReasonCode.UnconfirmedUnknownOperation);
         var nextState = runtime.HasUnknownOperation
             ? InstrumentGateStates.BlockedUnknownOperation
             : needsConfirm
@@ -420,6 +434,19 @@ internal sealed class InstrumentAcquisitionPortAdapter(
             session.HostGeneration > 0 ? session.HostGeneration : null,
             session.ConnectionGeneration > 0 ? session.ConnectionGeneration : null,
             cancellationToken).ConfigureAwait(false);
+
+        if (needsConfirm || runtime.HasUnknownOperation)
+        {
+            deviceHostGateway.MarkReconciliationCompleted();
+        }
+        else if (!deviceHostGateway.TryReopenAcceptanceAfterReconciliation(session, updated.AuthorityEpoch))
+        {
+            await runtimeService.UpdateGateStateAsync(
+                instrumentId, InstrumentGateStates.BlockedReconciling,
+                "Current DeviceHost recovery evidence is not ready; waiting for verification.",
+                requiresOperatorConfirmation: false, cancellationToken: cancellationToken).ConfigureAwait(false);
+            return new ReconciliationCompletionOutcome(false, InstrumentGateStates.BlockedReconciling);
+        }
 
         return new ReconciliationCompletionOutcome(true, updated.GateState, updated.GateReason);
     }

@@ -374,6 +374,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         var hasBlockingSpoolBacklog = pendingSpoolChunks > 0 &&
             (Journal.HasUnreconciledState || Journal.PendingSpoolOperationIds.Count > 0 || !serverGateConfirmed);
         var requiresRecoveryConfirmation = Journal.RequiresRecoveryConfirmationFlag || RequiresLocalOperatorConfirmation;
+        var hasPendingCommands = await Journal.HasPendingInFlightCommandsAsync(cancellationToken).ConfigureAwait(false);
 
         var result = HostExecutionEligibility.Evaluate(new HostEligibilityInputs(
             ShuttingDown: _shuttingDown,
@@ -387,6 +388,20 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             RequiresRecoveryConfirmation: requiresRecoveryConfirmation,
             ServerGateConfirmed: serverGateConfirmed,
             StorageCapacity: capacityCheck));
+
+        if (hasPendingCommands && ActiveOperationId is null)
+        {
+            result = result with
+            {
+                CanExecuteNewScan = false,
+                BlockingReasons = [.. result.BlockingReasons, new()
+                {
+                    Code = HostBlockingReasonCode.ActiveOperationInProgress,
+                    Summary = "An unsettled physical command remains in the command journal.",
+                    NextStep = "Reconcile the original command before accepting another scan.",
+                }],
+            };
+        }
 
         return (result, pendingSpoolChunks);
     }

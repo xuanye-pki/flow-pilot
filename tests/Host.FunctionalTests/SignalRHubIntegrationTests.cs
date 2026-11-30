@@ -152,7 +152,7 @@ public sealed class SignalRHubIntegrationTests : IAsyncLifetime
         builder.Services.AddSignalR();
         builder.Services.AddSingleton<IAcquisitionEventPublisher, SignalRAcquisitionEventPublisher>();
         builder.Services.AddSingleton(gateState);
-        builder.Services.AddSingleton<IDeviceHostGateObserver>(sp => new TestGateObserver(gateState, "inst-phoenix-1", sp));
+        builder.Services.AddSingleton<IDeviceHostGateObserver>(sp => new RuntimeGateDeviceHostObserver(gateState, "inst-phoenix-1", sp));
 
         builder.Services.AddInstrumentsPersistence(new InstrumentsPersistenceOptions
         {
@@ -425,51 +425,7 @@ public sealed class SignalRHubIntegrationTests : IAsyncLifetime
             Task.FromException(new InvalidOperationException("Simulated SignalR transport failure"));
     }
 
-    private sealed class TestGateObserver(
-        RuntimeGateState gateState,
-        string defaultInstrumentId,
-        IServiceProvider serviceProvider) : IDeviceHostGateObserver
-    {
-        public void OnCommunicationDisconnected(string reason)
-        {
-            gateState.TripCommunicationGate(reason);
-            _ = SyncAsync(InstrumentGateStates.BlockedCommunication, reason, true, null, null);
-        }
 
-        public void OnCommunicationReconnected(string deviceHostId, bool hasUnreconciledState)
-        {
-            gateState.NotifyCommunicationRecovered();
-            var gateway = serviceProvider.GetService<IDeviceHostGateway>();
-            var session = gateway?.GetSessionSnapshot();
-            var needsConfirm = hasUnreconciledState || gateState.RequiresOperatorConfirmation;
-            var nextState = needsConfirm ? InstrumentGateStates.BlockedOperatorConfirmation : InstrumentGateStates.Open;
-            var nextReason = needsConfirm ? "DeviceHost reconnected; confirmation required." : null;
-            _ = SyncAsync(nextState, nextReason, needsConfirm, session?.HostGeneration, session?.ConnectionGeneration);
-        }
-
-        private async Task SyncAsync(string state, string? reason, bool requiresConfirm, long? hostGen, long? connGen)
-        {
-            var runtime = serviceProvider.GetService<IInstrumentRuntimeService>();
-            if (runtime is null)
-            {
-                return;
-            }
-
-            try
-            {
-                await runtime.UpdateGateStateAsync(defaultInstrumentId, state, reason, requiresConfirm, hostGen, connGen);
-                var publisher = serviceProvider.GetService<IAcquisitionEventPublisher>();
-                if (publisher is not null)
-                {
-                    await publisher.PublishSystemStatusChangedAsync(defaultInstrumentId, state, reason);
-                }
-            }
-            catch
-            {
-                // Best-effort sync.
-            }
-        }
-    }
 
     private static async Task ResetAndMigrateDatabaseAsync(string connectionString, string lockDir)
     {

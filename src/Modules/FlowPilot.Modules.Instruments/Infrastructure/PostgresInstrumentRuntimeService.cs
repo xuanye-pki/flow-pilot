@@ -87,14 +87,13 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
             else if (InstrumentGatePolicy.ShouldResetToReconcilingOnRestart(existing, openGateImmediately))
             {
                 // Server restart over an existing DB row MUST NEVER leave a prior Open gate open.
-                // Force BlockedReconciling + requires_operator_confirmation = true, increment authority_epoch, and bump version.
+                // Revoke old permits and reconcile; restarting alone does not require operator confirmation.
                 await conn.ExecuteAsync(
                     new CommandDefinition(
                         """
                         UPDATE instruments.instrument_runtime
                         SET gate_state = @GateState,
                             gate_reason = @GateReason,
-                            requires_operator_confirmation = true,
                             authority_epoch = authority_epoch + 1,
                             version = version + 1,
                             updated_at_utc = now()
@@ -104,26 +103,10 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                         {
                             InstrumentId = _options.DefaultInstrumentId,
                             GateState = InstrumentGateStates.BlockedReconciling,
-                            GateReason = "Server restarted; awaiting DeviceHost reconciliation and operator confirmation.",
+                            GateReason = "Server restarted; awaiting DeviceHost reconciliation.",
                         },
                         tx,
                         cancellationToken: cancellationToken)).ConfigureAwait(false);
-
-                if (existing.ActiveOperationId is { } restartActiveOpId)
-                {
-                    await conn.ExecuteAsync(
-                        new CommandDefinition(
-                            """
-                            UPDATE instruments.instrument_operations
-                            SET requires_recovery_confirmation = true,
-                                version = version + 1,
-                                updated_at_utc = now()
-                            WHERE operation_id = @OperationId;
-                            """,
-                            new { OperationId = restartActiveOpId },
-                            tx,
-                            cancellationToken: cancellationToken)).ConfigureAwait(false);
-                }
             }
 
             var snapshot = await LoadRuntimeSnapshotAsync(conn, tx, _options.DefaultInstrumentId, forUpdate: false, cancellationToken).ConfigureAwait(false);
@@ -319,9 +302,8 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                     tx,
                     cancellationToken: cancellationToken)).ConfigureAwait(false);
 
-            if (current.ActiveOperationId is { } affectedOpId &&
-                (string.Equals(effectiveGateState, InstrumentGateStates.BlockedCommunication, StringComparison.Ordinal) ||
-                 (string.Equals(effectiveGateState, InstrumentGateStates.BlockedReconciling, StringComparison.Ordinal) && effectiveRequiresConfirmation)))
+            if (effectiveRequiresConfirmation && current.ActiveOperationId is { } affectedOpId &&
+                effectiveGateState is InstrumentGateStates.BlockedCommunication or InstrumentGateStates.BlockedReconciling)
             {
                 await conn.ExecuteAsync(
                     new CommandDefinition(

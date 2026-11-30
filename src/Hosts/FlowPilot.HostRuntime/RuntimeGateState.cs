@@ -59,14 +59,14 @@ public sealed class RuntimeGateState
         }
     }
 
-    public void TripCommunicationGate(string reason)
+    public void TripCommunicationGate(string reason, bool requiresOperatorConfirmation = true)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
 
         lock (_sync)
         {
             _isCommunicationHealthy = false;
-            _requiresOperatorConfirmation = true;
+            _requiresOperatorConfirmation |= requiresOperatorConfirmation;
             _communicationGateReason = reason;
         }
     }

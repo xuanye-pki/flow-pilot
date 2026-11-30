@@ -896,6 +896,11 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
 
     private async Task HandleGetSessionStateAsync(string correlationId, CancellationToken ct)
     {
+        if (_session.ActiveOperationId is null && _session.IsConnected)
+        {
+            await _session.ObserveIdleSystemStateAsync(ct).ConfigureAwait(false);
+        }
+
         var snapshot = await BuildProtoStatusSnapshotAsync(ct).ConfigureAwait(false);
         var report = new SessionStateReport
         {

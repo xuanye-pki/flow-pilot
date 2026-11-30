@@ -182,7 +182,7 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
 
         builder.Services.AddHealthChecks();
         builder.Services.AddSingleton(gateState);
-        builder.Services.AddSingleton<IDeviceHostGateObserver>(sp => new TestDeviceHostGateObserver(gateState, "inst-phoenix-1", sp));
+        builder.Services.AddSingleton<IDeviceHostGateObserver>(sp => new RuntimeGateDeviceHostObserver(gateState, "inst-phoenix-1", sp));
 
         builder.Services.AddInstrumentsPersistence(new InstrumentsPersistenceOptions
         {
@@ -1003,38 +1003,5 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         }
     }
 
-    private sealed class TestDeviceHostGateObserver(
-        RuntimeGateState gateState,
-        string instrumentId,
-        IServiceProvider serviceProvider) : IDeviceHostGateObserver
-    {
-        public void OnCommunicationDisconnected(string reason)
-        {
-            gateState.TripCommunicationGate(reason);
-            var runtime = serviceProvider.GetService<IInstrumentRuntimeService>();
-            if (runtime is not null)
-            {
-                _ = runtime.UpdateGateStateAsync(instrumentId, InstrumentGateStates.BlockedCommunication, reason, true);
-            }
-        }
 
-        public void OnCommunicationReconnected(string deviceHostId, bool hasUnreconciledState)
-        {
-            gateState.NotifyCommunicationRecovered();
-            var runtime = serviceProvider.GetService<IInstrumentRuntimeService>();
-            var gateway = serviceProvider.GetService<IDeviceHostGateway>();
-            if (runtime is not null)
-            {
-                var session = gateway?.GetSessionSnapshot();
-                var needsConfirm = hasUnreconciledState || gateState.RequiresOperatorConfirmation;
-                _ = runtime.UpdateGateStateAsync(
-                    instrumentId,
-                    needsConfirm ? InstrumentGateStates.BlockedOperatorConfirmation : InstrumentGateStates.Open,
-                    needsConfirm ? "Reconnected; operator confirmation required." : null,
-                    needsConfirm,
-                    session?.HostGeneration,
-                    session?.ConnectionGeneration);
-            }
-        }
-    }
 }

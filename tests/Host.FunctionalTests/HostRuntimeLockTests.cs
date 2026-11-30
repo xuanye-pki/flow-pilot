@@ -133,6 +133,25 @@ public sealed class HostRuntimeLockTests : IDisposable
     }
 
     [Fact]
+    public void TransportRecoveryDoesNotCreateOrClearAnOperatorConfirmationRequirement()
+    {
+        var gate = new RuntimeGateState();
+        gate.MarkStartupReconciled(requiresOperatorConfirmation: false);
+        gate.TripCommunicationGate("Transport disconnected", requiresOperatorConfirmation: false);
+        Assert.False(gate.CanAcceptNewWork);
+        Assert.False(gate.RequiresOperatorConfirmation);
+        gate.NotifyCommunicationRecovered();
+        Assert.True(gate.CanAcceptNewWork);
+        Assert.Null(gate.GetSnapshot().LastConfirmedBy);
+
+        gate.MarkStartupReconciled(requiresOperatorConfirmation: true);
+        gate.TripCommunicationGate("Transport disconnected again", requiresOperatorConfirmation: false);
+        gate.NotifyCommunicationRecovered();
+        Assert.True(gate.RequiresOperatorConfirmation);
+        Assert.False(gate.CanAcceptNewWork);
+    }
+
+    [Fact]
     public void CommunicationGateCanBeClearedAfterRecoveryAndOperatorConfirmation()
     {
         var gate = new RuntimeGateState();

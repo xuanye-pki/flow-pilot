@@ -105,29 +105,23 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
 
     private static string ResolveDeviceHostDllPath()
     {
+        var configuredPath = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_DEVICEHOST_DLL");
+        if (!string.IsNullOrWhiteSpace(configuredPath))
+        {
+            return Path.GetFullPath(configuredPath);
+        }
+
         var tfmDir = new DirectoryInfo(AppContext.BaseDirectory);
         var configDir = tfmDir.Parent ?? throw new InvalidOperationException("Cannot determine build configuration directory.");
         var binDir = configDir.Parent ?? throw new InvalidOperationException("Cannot determine bin directory.");
         var testProjectDir = binDir.Parent ?? throw new InvalidOperationException("Cannot determine test project directory.");
         var testsDir = testProjectDir.Parent ?? throw new InvalidOperationException("Cannot determine tests directory.");
         var repoRoot = testsDir.Parent ?? throw new InvalidOperationException("Cannot determine repository root.");
-
-        var candidate = Path.Combine(
-            repoRoot.FullName,
-            "src",
-            "Hosts",
-            "FlowPilot.DeviceHost",
-            "bin",
-            configDir.Name,
-            tfmDir.Name,
-            "FlowPilot.DeviceHost.dll");
-
-        if (File.Exists(candidate))
-        {
-            return candidate;
-        }
-
-        throw new FileNotFoundException($"FlowPilot.DeviceHost.dll not found at '{candidate}'.");
+        var candidate = Path.Combine(repoRoot.FullName, "src", "Hosts", "FlowPilot.DeviceHost", "bin",
+            configDir.Name, tfmDir.Name, "FlowPilot.DeviceHost.dll");
+        return File.Exists(candidate)
+            ? candidate
+            : throw new FileNotFoundException($"FlowPilot.DeviceHost.dll not found at '{candidate}'.");
     }
 
     private static async Task ResetAndMigrateDatabaseAsync(string connectionString, string lockDir)
@@ -215,7 +209,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
 
         builder.Services.AddHealthChecks();
         builder.Services.AddSingleton(gateState);
-        builder.Services.AddSingleton<IDeviceHostGateObserver>(sp => new FixtureGateObserver(gateState, "inst-phoenix-1", sp));
+        builder.Services.AddSingleton<IDeviceHostGateObserver>(sp => new RuntimeGateDeviceHostObserver(gateState, "inst-phoenix-1", sp));
 
         builder.Services.AddInstrumentsPersistence(new InstrumentsPersistenceOptions
         {
@@ -303,6 +297,10 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
 
             await WaitUntilAsync(async () =>
             {
+                if (!enableBackgroundWorker)
+                {
+                    await app.Services.GetRequiredService<IMeasurementAcquisitionService>().AdvancePendingAcquisitionsOnceAsync();
+                }
                 var rt = await instrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
                 return rt is { CanAcceptNewWork: true };
             }, TimeSpan.FromSeconds(5));
@@ -486,7 +484,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task FT15_And_FT16_HostGenerationJumpBlockedAndInstrumentIdleNeverClearsUnknownConflictGate()
+    public async Task FT15_And_FT16_HostGenerationJumpRequiresVerificationAndIdleNeverClearsUnknownConflictGate()
     {
         var connStr = GetPostgresConnectionString();
         if (string.IsNullOrWhiteSpace(connStr)) return;
@@ -516,21 +514,21 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Assert.Equal(DeviceCommandStatus.StalePermit, staleDispatch.Status);
         Assert.Equal(DeviceOperationState.NotExecuted, staleDispatch.ExecutionState);
 
-        // 2. FT-15: HostGeneration jump on Server MUST NOT automatically open ordinary acceptance!
+        // 2. A generation change requires verification, but does not itself create an operator confirmation.
         var afterJump = await fx.InstrumentRuntime.UpdateGateStateAsync(
             "inst-phoenix-1",
             InstrumentGateStates.Open,
             gateReason: null,
             requiresOperatorConfirmation: false,
             hostGeneration: originalHostGen + 1);
-        Assert.Equal(InstrumentGateStates.BlockedOperatorConfirmation, afterJump.GateState);
-        Assert.True(afterJump.RequiresOperatorConfirmation);
+        Assert.Equal(InstrumentGateStates.BlockedReconciling, afterJump.GateState);
+        Assert.False(afterJump.RequiresOperatorConfirmation);
         Assert.False(afterJump.CanAcceptNewWork);
 
-        // Confirm recovery to restore Open before testing FT-16 Unknown gate.
-        var confirmResp = await fx.InstrumentRuntime.TryApplyTechnicalConfirmationAsync(new TechnicalConfirmationRequest(
-            "inst-phoenix-1", "Operator-FT15", "Verified after generation jump", afterJump.Version));
-        Assert.Equal(TechnicalConfirmationStatus.Confirmed, confirmResp.Status);
+        await fx.AcquisitionService.AdvancePendingAcquisitionsOnceAsync();
+        await fx.AcquisitionService.AdvancePendingAcquisitionsOnceAsync();
+        Assert.True((await fx.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1"))!.CanAcceptNewWork);
+        Assert.Null(await fx.InstrumentRuntime.GetLatestConfirmationAsync("inst-phoenix-1"));
 
         // 3. FT-16: Operation enters Unknown -> instrument returning Idle MUST NEVER clear Unknown conflict gate!
         var unknownOpId = Guid.NewGuid();
@@ -846,8 +844,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         });
         Assert.Equal(HttpStatusCode.Conflict, nextWhileOffline.StatusCode);
 
-        // Reconnect Server-Host gRPC -> Server MUST drain remaining Spool chunks, ACK them, and settle Completed,
-        // while KEEPING new scans blocked until operator confirmation!
+        // Reconnect, drain and ACK Spool, settle the original Completed scan, then verify automatic recovery.
         var reconnect = await fx.DualStreamClient.ConnectAsync();
         Assert.True(reconnect.ControlAccepted);
         Assert.True(reconnect.SpectrumAccepted);
@@ -864,20 +861,19 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Assert.Equal(SpectrumCoverageState.Full, settled.CoverageState);
         Assert.Equal(0u, await fx.DeviceSession.Spool.CountUnackedSpoolChunksForOperationAsync(opId));
 
-        // Gate MUST still require operator confirmation before opening new scans!
-        var rtAfterReconnect = await fx.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
-        Assert.NotNull(rtAfterReconnect);
-        Assert.False(rtAfterReconnect!.CanAcceptNewWork);
-        Assert.True(rtAfterReconnect.RequiresOperatorConfirmation);
+        await WaitUntilAsync(async () =>
+            (await fx.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1"))!.CanAcceptNewWork &&
+            fx.DeviceSession.CanAcceptNewOrdinaryWork, TimeSpan.FromSeconds(5));
+        Assert.Null(await fx.InstrumentRuntime.GetLatestConfirmationAsync("inst-phoenix-1"));
 
-        var nextBeforeConfirm = await fx.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        var nextAfterVerification = await fx.HttpClient.PostAsJsonAsync("/api/acquisitions", new
         {
             idempotencyKey = "offline-blocked-before-confirm",
             startWavelengthNm = 400.0,
             endWavelengthNm = 405.0,
             intervalNm = 1.0,
         });
-        Assert.Equal(HttpStatusCode.Conflict, nextBeforeConfirm.StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, nextAfterVerification.StatusCode);
     }
 
     [Fact]
@@ -953,7 +949,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ServerRestartOverExistingOpenRowEnforcesBlockedReconcilingThenOperatorConfirmationBeforeNewScans()
+    public async Task ServerRestartOverExistingOpenRowReopensAfterAutomaticVerificationWithoutOperatorConfirmation()
     {
         var connStr = GetPostgresConnectionString();
         if (string.IsNullOrWhiteSpace(connStr)) return;
@@ -1004,7 +1000,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
 
         builder2.Services.AddHealthChecks();
         builder2.Services.AddSingleton(gateState2);
-        builder2.Services.AddSingleton<IDeviceHostGateObserver>(sp => new FixtureGateObserver(gateState2, "inst-phoenix-1", sp));
+        builder2.Services.AddSingleton<IDeviceHostGateObserver>(sp => new RuntimeGateDeviceHostObserver(gateState2, "inst-phoenix-1", sp));
         builder2.Services.AddInstrumentsPersistence(new InstrumentsPersistenceOptions
         {
             ConnectionString = connStr,
@@ -1040,18 +1036,14 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         var runtime2 = app2.Services.GetRequiredService<IInstrumentRuntimeService>();
         var seededAfterRestart = await runtime2.EnsureDefaultInstrumentSeededAsync(openGateImmediately: false);
 
-        // MUST have reset Open -> BlockedReconciling with RequiresOperatorConfirmation = true and bumped Version!
+        // Restart revokes old permits and requires verification, without inventing an operator action.
         Assert.Equal(InstrumentGateStates.BlockedReconciling, seededAfterRestart.GateState);
-        Assert.True(seededAfterRestart.RequiresOperatorConfirmation);
+        Assert.False(seededAfterRestart.RequiresOperatorConfirmation);
         Assert.False(seededAfterRestart.CanAcceptNewWork);
         Assert.True(seededAfterRestart.Version > versionBeforeRestart);
 
-        if (seededAfterRestart.RequiresOperatorConfirmation)
-        {
-            gateState2.MarkStartupReconciled(requiresOperatorConfirmation: true);
-            app2.Services.GetRequiredService<IDeviceHostGateway>().MarkReconciliationRequired(
-                "Server restarted over existing state; reconciliation and operator confirmation required.");
-        }
+        app2.Services.GetRequiredService<IDeviceHostGateway>().MarkReconciliationRequired(
+            "Server startup requires DeviceHost reconciliation before new scans.");
 
         app2.MapHealthChecks("/health/live");
         app2.MapDeviceHostGrpcBridge();
@@ -1061,7 +1053,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
 
         using var http2 = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{httpPort2}") };
 
-        // Connect DeviceHost to restarted Server -> reconciles -> transitions to BlockedOperatorConfirmation (NOT Open!).
+        // A clean DeviceHost is verified and receives the reopened gate without an operator confirmation.
         await using var client2 = new DeviceHostDualStreamClient(
             new DeviceHostClientTransportOptions
             {
@@ -1078,27 +1070,12 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         await WaitUntilAsync(async () =>
         {
             afterReconcile = await runtime2.GetRuntimeAsync("inst-phoenix-1");
-            return afterReconcile is { GateState: InstrumentGateStates.BlockedOperatorConfirmation, RequiresOperatorConfirmation: true };
+            return afterReconcile is { CanAcceptNewWork: true } && fx1.DeviceSession!.CanAcceptNewOrdinaryWork;
         }, TimeSpan.FromSeconds(10));
 
-        // New scan MUST be rejected until operator confirms!
-        var rejectedBeforeConfirm = await http2.PostAsJsonAsync("/api/acquisitions", new
-        {
-            idempotencyKey = "restart-blocked-scan-001",
-            startWavelengthNm = 400.0,
-            endWavelengthNm = 405.0,
-            intervalNm = 1.0,
-        });
-        Assert.Equal(HttpStatusCode.Conflict, rejectedBeforeConfirm.StatusCode);
-
-        // Apply PreSecurityTechnicalConfirmation -> opens acceptance!
-        var confirmResp = await http2.PostAsJsonAsync("/api/system/confirm-recovery", new
-        {
-            operatorName = "Restart Operator",
-            reason = "Verified instrument state after Server restart",
-            expectedRuntimeVersion = afterReconcile!.Version,
-        });
-        Assert.Equal(HttpStatusCode.OK, confirmResp.StatusCode);
+        Assert.False(afterReconcile!.RequiresOperatorConfirmation);
+        Assert.Null(await runtime2.GetLatestConfirmationAsync("inst-phoenix-1"));
+        Assert.Null(gateState2.GetSnapshot().LastConfirmedBy);
 
         var acceptedAfterConfirm = await http2.PostAsJsonAsync("/api/acquisitions", new
         {
@@ -1111,7 +1088,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task OperatorConfirmationRejectedWhileReconcilingOrBacklogPendingAndSucceedsAfterReconciliationCompletes()
+    public async Task BacklogBlocksAcceptanceUntilReliableHandoffThenRecoversWithoutOperatorConfirmation()
     {
         var connStr = GetPostgresConnectionString();
         if (string.IsNullOrWhiteSpace(connStr)) return;
@@ -1153,7 +1130,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         await WaitUntilAsync(async () =>
         {
             reconcilingRt = await fx.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
-            return reconcilingRt is { GateState: InstrumentGateStates.BlockedReconciling, RequiresOperatorConfirmation: true };
+            return reconcilingRt is { GateState: InstrumentGateStates.BlockedReconciling, RequiresOperatorConfirmation: false };
         }, TimeSpan.FromSeconds(5));
 
         // Attempt operator confirmation while BlockedReconciling + un-ACKed backlog exists -> MUST be rejected (409 Conflict)!
@@ -1167,12 +1144,12 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         var earlyBody = await earlyConfirm.Content.ReadAsStringAsync();
         Assert.Contains("BlockedByReconciling", earlyBody);
 
-        // Now run reconciliation passes until the acquisition settles, spool is drained/ACKed, and gate transitions to BlockedOperatorConfirmation.
+        // Settle the original acquisition and reliably hand off Spool before automatic gate reopening.
         for (var i = 0; i < 15; i++)
         {
             await fx.AcquisitionService.AdvancePendingAcquisitionsOnceAsync();
             var rtCheck = await fx.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
-            if (rtCheck is { GateState: InstrumentGateStates.BlockedOperatorConfirmation })
+            if (rtCheck is { CanAcceptNewWork: true })
             {
                 break;
             }
@@ -1181,19 +1158,10 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Assert.Equal(0u, await fx.DeviceSession.Spool.CountUnackedSpoolChunksForOperationAsync(opId));
         var readyForConfirm = await fx.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
         Assert.NotNull(readyForConfirm);
-        Assert.Equal(InstrumentGateStates.BlockedOperatorConfirmation, readyForConfirm!.GateState);
-        Assert.True(readyForConfirm.RequiresOperatorConfirmation);
-        Assert.False(readyForConfirm.CanAcceptNewWork);
-
-        // Now operator confirmation MUST succeed and reopen acceptance!
-        var validConfirm = await fx.HttpClient.PostAsJsonAsync("/api/system/confirm-recovery", new
-        {
-            operatorName = "Dr. Reconciled",
-            reason = "All spool backlog handed off and verified",
-            expectedRuntimeVersion = readyForConfirm.Version,
-            confirmedOperationIds = new[] { Guid.Parse(opId) },
-        });
-        Assert.Equal(HttpStatusCode.OK, validConfirm.StatusCode);
+        Assert.Equal(InstrumentGateStates.Open, readyForConfirm!.GateState);
+        Assert.False(readyForConfirm.RequiresOperatorConfirmation);
+        Assert.True(readyForConfirm.CanAcceptNewWork);
+        Assert.Null(await fx.InstrumentRuntime.GetLatestConfirmationAsync("inst-phoenix-1"));
 
         var openRt = await fx.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
         Assert.NotNull(openRt);
@@ -1300,7 +1268,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
 
         builder2.Services.AddHealthChecks();
         builder2.Services.AddSingleton(gateState2);
-        builder2.Services.AddSingleton<IDeviceHostGateObserver>(sp => new FixtureGateObserver(gateState2, "inst-phoenix-1", sp));
+        builder2.Services.AddSingleton<IDeviceHostGateObserver>(sp => new RuntimeGateDeviceHostObserver(gateState2, "inst-phoenix-1", sp));
         builder2.Services.AddInstrumentsPersistence(new InstrumentsPersistenceOptions
         {
             ConnectionString = connStr,
@@ -1335,12 +1303,8 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         var app2 = builder2.Build();
         var runtime2 = app2.Services.GetRequiredService<IInstrumentRuntimeService>();
         var seeded2 = await runtime2.EnsureDefaultInstrumentSeededAsync(openGateImmediately: false);
-        if (seeded2.RequiresOperatorConfirmation)
-        {
-            gateState2.MarkStartupReconciled(requiresOperatorConfirmation: true);
-            app2.Services.GetRequiredService<IDeviceHostGateway>().MarkReconciliationRequired(
-                "Server restarted over existing state; reconciliation and operator confirmation required.");
-        }
+        app2.Services.GetRequiredService<IDeviceHostGateway>().MarkReconciliationRequired(
+            "Server startup requires DeviceHost reconciliation before new scans.");
 
         app2.MapHealthChecks("/health/live");
         app2.MapDeviceHostGrpcBridge();
@@ -1363,7 +1327,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Assert.Equal(SpectrumCoverageState.Full, settled.CoverageState);
         Assert.NotNull(settled.ArtifactId);
 
-        // Verify DeviceHost spool backlog is completely drained/ACKed and gate is at BlockedOperatorConfirmation!
+        // Reliable backlog handoff and automatic verification reopen acceptance without a new confirmation.
         var hostQueryAfter = await LocalAdminUdsClient.QueryAsync(adminSock, opId);
         Assert.True(hostQueryAfter.Succeeded);
         Assert.Equal(0u, hostQueryAfter.Operation!.UnackedChunkCount);
@@ -1372,7 +1336,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         await WaitUntilAsync(async () =>
         {
             rtFinal = await runtime2.GetRuntimeAsync("inst-phoenix-1");
-            return rtFinal is { GateState: InstrumentGateStates.BlockedOperatorConfirmation, RequiresOperatorConfirmation: true };
+            return rtFinal is { CanAcceptNewWork: true, RequiresOperatorConfirmation: false };
         }, TimeSpan.FromSeconds(10));
     }
 
@@ -1518,78 +1482,5 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
-    private sealed class FixtureGateObserver(
-        RuntimeGateState gateState,
-        string instrumentId,
-        IServiceProvider serviceProvider) : IDeviceHostGateObserver
-    {
-        public void OnCommunicationDisconnected(string reason)
-        {
-            gateState.TripCommunicationGate(reason);
-            _ = SyncAsync(InstrumentGateStates.BlockedCommunication, reason, requiresConfirmation: true, null, null);
-        }
 
-        public void OnCommunicationReconnected(string deviceHostId, bool hasUnreconciledState)
-        {
-            gateState.NotifyCommunicationRecovered();
-            _ = HandleReconnectedAsync(hasUnreconciledState);
-        }
-
-        private async Task HandleReconnectedAsync(bool hasUnreconciledState)
-        {
-            var rtService = serviceProvider.GetService<IInstrumentRuntimeService>();
-            var gateway = serviceProvider.GetService<IDeviceHostGateway>();
-            var session = gateway?.GetSessionSnapshot();
-
-            InstrumentRuntimeSnapshot? current = null;
-            if (rtService is not null)
-            {
-                try { current = await rtService.GetRuntimeAsync(instrumentId); } catch { }
-            }
-
-            var needsReconciliation =
-                hasUnreconciledState ||
-                gateState.RequiresOperatorConfirmation ||
-                (session?.RequiresReconciliation ?? false) ||
-                (session?.RequiresOperatorConfirmation ?? false) ||
-                (current?.RequiresOperatorConfirmation ?? false) ||
-                current?.ActiveOperationId is not null;
-
-            if (needsReconciliation)
-            {
-                await SyncAsync(
-                    InstrumentGateStates.BlockedReconciling,
-                    "DeviceHost connected; reconciling pending operations and spool backlog.",
-                    requiresConfirmation: true,
-                    session?.HostGeneration,
-                    session?.ConnectionGeneration);
-
-                var signal = serviceProvider.GetService<ISignalDispatcher>();
-                if (signal is not null)
-                {
-                    try { await signal.SignalWorkAvailableAsync("devicehost-reconnected"); } catch { }
-                }
-            }
-            else
-            {
-                await SyncAsync(
-                    InstrumentGateStates.Open,
-                    null,
-                    requiresConfirmation: false,
-                    session?.HostGeneration,
-                    session?.ConnectionGeneration);
-            }
-        }
-
-        private async Task SyncAsync(string gateStateName, string? reason, bool requiresConfirmation, long? hostGen, long? connGen)
-        {
-            var rt = serviceProvider.GetService<IInstrumentRuntimeService>();
-            if (rt is null) return;
-            try
-            {
-                await rt.UpdateGateStateAsync(instrumentId, gateStateName, reason, requiresConfirmation, hostGen, connGen);
-            }
-            catch { }
-        }
-    }
 }

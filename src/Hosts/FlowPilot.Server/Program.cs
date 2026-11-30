@@ -119,7 +119,7 @@ using (singleInstanceLock)
     }
 
     var gateState = new RuntimeGateState();
-    gateState.MarkStartupReconciled(requiresOperatorConfirmation: singleInstanceLock.RecoveredFromAbandonedLock);
+    gateState.MarkStartupReconciled(requiresOperatorConfirmation: false);
 
     var registeredHostId = deviceHostSection["RegisteredDeviceHostId"] ?? "host-1";
     var defaultInstrumentId = builder.Configuration["FlowPilot:Instruments:DefaultInstrumentId"] ?? "inst-phoenix-1";
@@ -221,11 +221,10 @@ using (singleInstanceLock)
 
         var runtimeService = app.Services.GetRequiredService<IInstrumentRuntimeService>();
         var seededRuntime = await runtimeService.EnsureDefaultInstrumentSeededAsync(openGateImmediately: false);
-        if (seededRuntime.RequiresOperatorConfirmation)
+        if (!seededRuntime.CanAcceptNewWork)
         {
-            gateState.MarkStartupReconciled(requiresOperatorConfirmation: true);
             app.Services.GetRequiredService<IDeviceHostGateway>().MarkReconciliationRequired(
-                "Server restarted over existing state; reconciliation and operator confirmation required.");
+                "Server startup requires DeviceHost reconciliation before new scans.");
         }
     }
 
@@ -254,13 +253,13 @@ internal sealed class RuntimeGateDeviceHostObserver(
 
     public void OnCommunicationDisconnected(string reason, bool runtimeAlreadySynced)
     {
-        gateState.TripCommunicationGate(reason);
+        gateState.TripCommunicationGate(reason, requiresOperatorConfirmation: false);
         EnqueueNotification(() => runtimeAlreadySynced
             ? PublishStatusBroadcastAsync(InstrumentGateStates.BlockedCommunication, reason)
             : SyncDatabaseGateAsync(
                 InstrumentGateStates.BlockedCommunication,
                 reason,
-                requiresOperatorConfirmation: true,
+                requiresOperatorConfirmation: false,
                 hostGen: null,
                 connGen: null));
     }
@@ -368,7 +367,7 @@ internal sealed class RuntimeGateDeviceHostObserver(
             await SyncDatabaseGateAsync(
                 InstrumentGateStates.BlockedReconciling,
                 "DeviceHost connected; reconciling pending operations and spool backlog.",
-                requiresOperatorConfirmation: true,
+                requiresOperatorConfirmation: currentRuntime?.RequiresOperatorConfirmation ?? false,
                 hostGen: session?.HostGeneration,
                 connGen: session?.ConnectionGeneration).ConfigureAwait(false);
 

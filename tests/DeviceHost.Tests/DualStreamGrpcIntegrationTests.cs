@@ -91,6 +91,15 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         return sim;
     }
 
+    private static async Task VerifyCleanSessionAsync(DeviceHostBridgeCoordinator coordinator)
+    {
+        var live = await coordinator.QueryHostSessionStateAsync();
+        Assert.True(live.Reachable);
+        var snapshot = coordinator.GetSessionSnapshot();
+        Assert.True(coordinator.TryReopenAcceptanceAfterReconciliation(snapshot, snapshot.AuthorityEpoch));
+        await WaitUntilAsync(() => coordinator.GetSessionSnapshot().CanExecuteNewScan);
+    }
+
     private async Task<PhoenixResidentSession> StartPhoenixSessionAsync(int simPort, string dbName)
     {
         var dbPath = Path.Combine(_tempDir, dbName);
@@ -119,7 +128,8 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         DeviceHostServerTransportOptions serverOptions,
         DeviceHostRegistration preRegisteredHost,
         Contracts.IDeviceHostGateObserver? gateObserver = null,
-        Contracts.IInstrumentRuntimeService? runtimeService = null)
+        Contracts.IInstrumentRuntimeService? runtimeService = null,
+        InstrumentsPersistenceOptions? persistenceOptions = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
@@ -135,6 +145,10 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         if (runtimeService is not null)
         {
             builder.Services.AddSingleton(runtimeService);
+        }
+        if (persistenceOptions is not null)
+        {
+            builder.Services.AddSingleton(persistenceOptions);
         }
         builder.Services.AddServerDeviceHostAdapter(preRegisteredHost);
 
@@ -523,7 +537,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task StreamDisconnectClosesAcceptanceImmediatelyAndReconnectRequiresReconciliationAndConfirmation()
+    public async Task StreamDisconnectRequiresReconciliationAndReopensAutomaticallyAfterVerifiedHandoff()
     {
         var sim = StartSimulator(out _);
         var session = await StartPhoenixSessionAsync(sim.Port, "gate.db");
@@ -571,7 +585,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         var snapAfterDrop = coordinator.GetSessionSnapshot();
         Assert.False(snapAfterDrop.CanAcceptNewOrdinaryWork);
         Assert.True(snapAfterDrop.RequiresReconciliation);
-        Assert.True(snapAfterDrop.RequiresOperatorConfirmation);
+        Assert.False(snapAfterDrop.RequiresOperatorConfirmation);
 
         var rejectedWhileClosed = await coordinator.DispatchPassiveScanAsync(new PassiveScanCommandRequest(
             "op-blocked", "cmd-blocked", "PassiveScan", "v1", digest, 200, 210, 1, (uint)PhoenixScanSpeed.Speed480));
@@ -580,12 +594,16 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         // Reconnect RawSpectrumStream:
         // - Does NOT increment HostGeneration or ConnectionGeneration
         // - Evidence handoff (FetchSpoolChunks + AckSpoolRange) resumes immediately
-        // - New ordinary acceptance STILL stays closed until reconciliation + operator confirmation!
+        // - New ordinary acceptance stays closed until automatic verification and reliable handoff complete.
         var reconnect = await client.ReconnectRawSpectrumStreamOnlyAsync();
         Assert.True(reconnect.Accepted);
         Assert.Equal(hostGenBefore, session.Store.HostGeneration);
         Assert.Equal(connGenBefore, session.Store.ConnectionGeneration);
         Assert.False(coordinator.GetSessionSnapshot().CanAcceptNewOrdinaryWork);
+
+        await coordinator.QueryHostSessionStateAsync();
+        var beforeHandoff = coordinator.GetSessionSnapshot();
+        Assert.False(coordinator.TryReopenAcceptanceAfterReconciliation(beforeHandoff, beforeHandoff.AuthorityEpoch));
 
         var batch = await coordinator.FetchSpoolChunksAsync("op-pre-drop", "primary", 0);
         Assert.NotEmpty(batch.Chunks);
@@ -597,10 +615,49 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         Assert.False(coordinator.ConfirmRecoveryAndReopenAcceptance("operator-1", "premature"));
         Assert.False(coordinator.GetSessionSnapshot().CanAcceptNewOrdinaryWork);
 
-        // After reconciliation + operator confirmation -> new ordinary acceptance reopens without restart!
-        coordinator.MarkReconciliationCompleted();
-        Assert.True(coordinator.ConfirmRecoveryAndReopenAcceptance("operator-1", "verified spool handoff"));
+        await coordinator.QueryHostSessionStateAsync();
+        var verifiedSession = coordinator.GetSessionSnapshot();
+        Assert.False(coordinator.TryReopenAcceptanceAfterReconciliation(
+            verifiedSession with { AccessSessionId = "stale-access" }, verifiedSession.AuthorityEpoch));
+        Assert.True(coordinator.TryReopenAcceptanceAfterReconciliation(verifiedSession, verifiedSession.AuthorityEpoch));
         Assert.True(coordinator.GetSessionSnapshot().CanAcceptNewOrdinaryWork);
+        await WaitUntilAsync(() => session.CanAcceptNewOrdinaryWork);
+
+        // A persisted field intervention is not a transport-only recovery and must not be auto-confirmed.
+        await session.Journal.MarkRequiresRecoveryConfirmationAsync("Operator must inspect the chamber.");
+        session.SetCanAcceptNewOrdinaryWork(false);
+        await coordinator.QueryHostSessionStateAsync();
+        var interventionSession = coordinator.GetSessionSnapshot();
+        Assert.False(coordinator.TryReopenAcceptanceAfterReconciliation(interventionSession, interventionSession.AuthorityEpoch));
+    }
+
+    [Theory]
+    [InlineData("GA", "DIFFERENT-SERIAL")]
+    [InlineData("OtherModel", "SIM-L35-GRPC")]
+    public async Task AutomaticRecoveryRejectsHardwareThatDoesNotMatchServerRegistration(string expectedModel, string expectedSerial)
+    {
+        var simulator = StartSimulator(out _);
+        var session = await StartPhoenixSessionAsync(simulator.Port, "identity.db");
+        var socket = Path.Combine(_tempDir, "identity.sock");
+        var (_, coordinator) = await StartGrpcServerAsync(
+            new DeviceHostServerTransportOptions { Transport = "uds", UdsSocketPath = socket },
+            new DeviceHostRegistration("host-1"),
+            runtimeService: new FakeInstrumentRuntimeService(1),
+            persistenceOptions: new InstrumentsPersistenceOptions
+            {
+                DefaultInstrumentModel = expectedModel,
+                DefaultInstrumentSerialNumber = expectedSerial,
+            });
+        var client = new DeviceHostDualStreamClient(
+            new DeviceHostClientTransportOptions { DeviceHostId = "host-1", Transport = "uds", UdsSocketPath = socket }, session);
+        _asyncDisposables.Add(client);
+        var connection = await client.ConnectAsync();
+        Assert.True(connection.ControlAccepted && connection.SpectrumAccepted);
+        var live = await coordinator.QueryHostSessionStateAsync();
+        Assert.True(live.Reachable);
+        var snapshot = coordinator.GetSessionSnapshot();
+        Assert.False(coordinator.TryReopenAcceptanceAfterReconciliation(snapshot, snapshot.AuthorityEpoch));
+        Assert.False(coordinator.GetSessionSnapshot().CanAcceptNewOrdinaryWork);
     }
 
     [Fact]
@@ -852,6 +909,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         var conn = await client.ConnectAsync();
         Assert.True(conn.ControlAccepted);
         Assert.True(conn.SpectrumAccepted);
+        await VerifyCleanSessionAsync(coordinator);
         Assert.Equal(7L, conn.BoundAuthorityEpoch);
         Assert.Equal(7L, client.BoundAuthorityEpoch);
         Assert.Equal(7L, coordinator.GetSessionSnapshot().AuthorityEpoch);
@@ -932,6 +990,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
 
         var conn = await client.ConnectAsync();
         Assert.True(conn.ControlAccepted && conn.SpectrumAccepted);
+        await VerifyCleanSessionAsync(coordinator);
         await WaitUntilAsync(() => coordinator.GetSessionSnapshot().CanExecuteNewScan);
         var oldSnap = coordinator.GetSessionSnapshot();
 
@@ -985,6 +1044,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
 
         var conn = await client.ConnectAsync();
         Assert.True(conn.ControlAccepted && conn.SpectrumAccepted);
+        await VerifyCleanSessionAsync(coordinator);
         await WaitUntilAsync(() => coordinator.GetSessionSnapshot().CanExecuteNewScan);
         var oldConnSessionId = coordinator.GetSessionSnapshot().ConnectionSessionId;
 
@@ -1006,8 +1066,9 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         var snapAfter = coordinator.GetSessionSnapshot();
         Assert.Equal(Contracts.InstrumentLinkState.Connected, snapAfter.InstrumentLinkState);
         Assert.Equal(rebuildResult.ConnectionSessionId, snapAfter.ConnectionSessionId);
-        // Confirmation gate MUST remain required!
-        Assert.True(snapAfter.RequiresOperatorConfirmation);
+        // Rebuilding a connection cannot clear a persisted field problem or manufacture a confirmation.
+        Assert.Contains(snapAfter.BlockingReasons!, r => r.Code == Contracts.HostBlockingReasonCode.RecoveryConfirmationRequired);
+        Assert.False(coordinator.TryReopenAcceptanceAfterReconciliation(snapAfter, snapAfter.AuthorityEpoch));
         Assert.False(snapAfter.CanExecuteNewScan);
     }
 
@@ -1057,6 +1118,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
 
         var conn = await client.ConnectAsync();
         Assert.True(conn.ControlAccepted && conn.SpectrumAccepted);
+        await VerifyCleanSessionAsync(coordinator);
         await WaitUntilAsync(() => coordinator.GetSessionSnapshot().CanExecuteNewScan);
 
         var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 3);
@@ -1393,6 +1455,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         var conn = await client.ConnectAsync();
         Assert.True(conn.ControlAccepted);
         Assert.True(conn.SpectrumAccepted);
+        await VerifyCleanSessionAsync(coordinator);
         await WaitUntilAsync(() => session.CanAcceptNewOrdinaryWork && client.BoundAuthorityEpoch == 3);
 
         var snap = coordinator.GetSessionSnapshot();

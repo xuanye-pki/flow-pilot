@@ -79,7 +79,7 @@ catch (Exception ex) when (ex is SingleInstanceLockException or PlatformNotSuppo
 using (singleInstanceLock)
 {
     var gateState = new RuntimeGateState();
-    gateState.MarkStartupReconciled(requiresOperatorConfirmation: singleInstanceLock.RecoveredFromAbandonedLock);
+    gateState.MarkStartupReconciled(requiresOperatorConfirmation: false);
 
     builder.Services.AddSingleton(lockOptions);
     builder.Services.AddSingleton(singleInstanceLock);

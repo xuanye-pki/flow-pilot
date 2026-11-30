@@ -37,16 +37,12 @@ internal static class InstrumentGatePolicy
                 requestedRequiresConfirmation);
         }
 
-        if (hostGeneration.HasValue &&
-            current.HostGeneration > 0 &&
-            hostGeneration.Value != current.HostGeneration &&
-            string.Equals(requestedGateState, InstrumentGateStates.Open, StringComparison.Ordinal))
+        if (hostGeneration.HasValue && current.HostGeneration > 0 &&
+            hostGeneration.Value != current.HostGeneration && requestedGateState == InstrumentGateStates.Open)
         {
-            // FT-15: A HostGeneration jump MUST NOT automatically reopen ordinary execution rights.
-            return (
-                InstrumentGateStates.BlockedOperatorConfirmation,
-                $"HostGeneration changed ({current.HostGeneration} -> {hostGeneration.Value}); operator confirmation required.",
-                true);
+            return (InstrumentGateStates.BlockedReconciling,
+                "DeviceHost generation changed; current session and original responsibilities require verification.",
+                requestedRequiresConfirmation);
         }
 
         return (requestedGateState, requestedGateReason, requestedRequiresConfirmation);
