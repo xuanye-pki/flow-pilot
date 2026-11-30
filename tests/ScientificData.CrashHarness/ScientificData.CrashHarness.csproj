@@ -4,6 +4,7 @@
     <IsTestProject>false</IsTestProject>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Host.FunctionalTests/TestVerifiedWindowsDurabilityProbe.cs" Link="TestVerifiedWindowsDurabilityProbe.cs" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
   </ItemGroup>
   <ItemGroup>
