@@ -12,7 +12,8 @@ S1 automated verification is complete; target-platform durability, physical-devi
 - Node.js 24 and pnpm 11.5.0.
 - Python 3.10+ for the existing wine-analysis fixture check.
 - PostgreSQL for S1 persistence; Docker with Compose can provide a local development instance.
-- Linux or Windows for Server/DeviceHost single-instance locking. The startup example below uses Linux and local UDS.
+- Linux or Windows for Server/DeviceHost single-instance locking. Checked-in host configuration uses Windows paths and local UDS.
+- Windows PowerShell 5.1+ or PowerShell 7 for the development launcher, or VS Code with the C# extension for the debug launch configurations.
 
 ## Structure
 
@@ -56,7 +57,7 @@ dotnet restore FlowPilot.sln
 pnpm --dir web/flow-pilot-web install --frozen-lockfile
 ```
 
-## Run S1 locally (Linux, UDS)
+## Run S1 locally (Windows, UDS)
 
 Run commands from the repository root. These examples use one local OS account and a persistent development data directory. They are not a cross-user service deployment recipe. Keep the same Journal, storage and lock paths across restarts; do not remove locks or unacknowledged data to bypass recovery gates.
 
@@ -72,7 +73,51 @@ The default endpoint is `127.0.0.1:55432`, database/user `flowpilot`. Data persi
 
 Server applies embedded, versioned SQL migrations after acquiring its single-instance lock. Without a database connection string, Server can expose liveness but acquisition APIs return `503 Persistence not configured`.
 
-### 2. Choose simulator or physical hardware
+### 2. Configure local development
+
+The two host `appsettings.json` files use `C:\ProgramData\FlowPilot` as the data root. UDS remains supported on Windows; TCP/mTLS is not required for local development.
+
+Machine-specific overrides belong beside each host's base file in `appsettings.Development.json`. These files are ignored by Git; the copies created for this workstation are not distributed by cloning the repository. Configuration loads base JSON, development JSON, environment variables, then command-line overrides. JSON does not expand environment variables. DeviceHost copies development JSON to its build output, but not its publish output; after editing it, run with a build (do not use `--no-build`).
+
+The local Server file can override `ConnectionStrings:FlowPilot`, `FlowPilot:Storage:RootPath`, `FlowPilot:DeviceHost:UdsSocketPath` and instrument registration. The local DeviceHost file can override `JournalPath`, `LocalAdminUdsPath`, the matching Server UDS path and `FlowPilot:Instrument` address/identity. Keep both UDS paths identical and use absolute Windows paths. Do not store passwords in either JSON file.
+
+The DeviceHost development file created on this workstation sets instrument `Port` to `0`: without an explicit simulator override or verified hardware configuration it does not connect to an instrument. On a fresh clone, create that local override before using the launcher without `--simulator`; the base file retains the previous simulator connection defaults.
+
+Prepare the data root with controlled NTFS permissions for the current development account. Do not grant broad write access to the UDS/Journal directories or use a network share. Applications create their child directories; permission failures must be resolved explicitly. This is a single-account development setup, not a Windows Service installation.
+
+### 3. Launch the development processes
+
+Start PostgreSQL separately as above and supply `PGPASSWORD` through the environment. Server exits at startup if it cannot reach the database.
+
+**PowerShell launcher.** From the repository root:
+
+```powershell
+# Server, DeviceHost and frontend; use local JSON hardware settings.
+.\scripts\start-develop-host.ps1
+
+# Also start the calibrated simulator and point both hosts at it.
+.\scripts\start-develop-host.ps1 -Simulator
+
+# Optional simulator port; DeviceHost receives the same port.
+.\scripts\start-develop-host.ps1 -Simulator -SimulatorPort 17000
+```
+
+The script builds `FlowPilot.sln` once, then runs every process with `--no-build` in the current console, sets both hosts to `Development`, and binds Server to `127.0.0.1:5100` and Vite to `127.0.0.1:5173`. Simulator overrides are passed as `FlowPilot__...` environment variables of the child processes only; your session's variables are restored on exit. It does not start Docker, install dependencies, rewrite JSON, clear Journal/Spool, or open a browser. If execution policy blocks the script, run it with `powershell -ExecutionPolicy Bypass -File scripts\start-develop-host.ps1`.
+
+Press **Ctrl+C once** to stop: every process in the console receives it and shuts down gracefully, and the script force-stops only process trees still running after 15 s. If one process exits on its own, the others keep running and a warning is printed. Do not force-terminate during acquisition; process exit does not prove the physical operation stopped.
+
+**VS Code.** `.vscode/launch.json` provides two compounds in *Run and Debug*:
+
+- `Flow Pilot: Dev` — Server, DeviceHost and Vite.
+- `Flow Pilot: Dev + Simulator` — the simulator on port 7000 plus Server/DeviceHost with simulator overrides, and Vite.
+
+Each compound first runs the `build: solution` task and stops all members together. The individual entries (for example `DeviceHost`) do not build, to avoid concurrent builds; run the build task first when launching them alone. VS Code inherits `PGPASSWORD` only if it was set before VS Code started.
+
+Simulator mode overrides both processes' instrument model/serial to `GA` / `SIM-PHOENIX-0001`, and DeviceHost's instrument address to `127.0.0.1` with the selected port. It does not change Server–DeviceHost UDS transport, database, storage, Journal or registered Host identity. Use separate persistent data directories and databases for simulator and physical validation; do not repurpose existing instrument registrations or discard recovery evidence when switching.
+
+For physical hardware, leave the simulator disabled and set DeviceHost's `Host`, `Port`, `ExpectedModel` and `ExpectedSerialNumber` in its local JSON, with Server's `DefaultModel` and `DefaultSerialNumber` matching the actual registered instrument. No hardware address or serial number is guessed by the launcher.
+
+### 4. Manual startup and simulator spectrum selection
 
 For development, start the calibrated Lambda 35 Peak behavior profile in a separate terminal:
 
@@ -93,46 +138,37 @@ This repository fixture is synthetic absorbance data covering 380–780 nm, suit
 
 For physical validation, omit the simulator and use the actual instrument address and identity in step 4. The S0 verified hardware is Lambda 35 Peak, protocol model `GA`, firmware `0.4.5.18`, instrument TCP port `7000`. Close other instrument clients, including UV-Touch and S0Probe, before DeviceHost takes control. Confirm calibration and safe instrument conditions before scanning. Simulator results do not establish real-device guarantees.
 
-### 3. Start Server
+For manual startup from PowerShell, set the development environment in each host terminal and supply the Server database credentials through the environment:
 
-Server and DeviceHost `appsettings.json` now contain the local UDS endpoints and simulator identity. The configured data root is `/home/xuanye/.local/share/flowpilot-s1`; on another machine, update both files to matching absolute paths (JSON does not expand `$HOME`). Keep the existing Journal/Spool and storage paths when recovering an earlier run.
-
-On first setup, create controlled runtime directories:
-
-```sh
-mkdir -p /home/xuanye/.local/share/flowpilot-s1/run /home/xuanye/.local/share/flowpilot-s1/host
-chmod 700 /home/xuanye/.local/share/flowpilot-s1 /home/xuanye/.local/share/flowpilot-s1/run /home/xuanye/.local/share/flowpilot-s1/host
+```powershell
+$env:DOTNET_ENVIRONMENT = "Development"
+$env:ASPNETCORE_ENVIRONMENT = "Development"
+dotnet run --project src\Hosts\FlowPilot.Server --launch-profile http
 ```
 
-Start Server in a terminal with its database credentials supplied through the environment:
+In another PowerShell terminal, use the same environment settings and start DeviceHost. For the simulator, explicitly override the disabled local instrument port:
 
-```sh
-dotnet run --project src/Hosts/FlowPilot.Server --launch-profile http
+```powershell
+$env:DOTNET_ENVIRONMENT = "Development"
+$env:ASPNETCORE_ENVIRONMENT = "Development"
+dotnet run --project src\Hosts\FlowPilot.DeviceHost -- --FlowPilot:Instrument:Port=7000
 ```
-
-For real hardware, update Server's `FlowPilot:Instruments:DefaultModel` and `DefaultSerialNumber` to its actual identity before starting Server. Defaults are `GA` and `SIM-PHOENIX-0001` for the simulator. Use a dedicated database for each validation setup rather than repurposing existing instrument registrations.
-
-### 4. Start DeviceHost
-
-In another terminal, start DeviceHost; its `appsettings.json` already specifies the same UDS endpoint, local Journal/admin paths and simulator connection:
-
-```sh
-dotnet run --project src/Hosts/FlowPilot.DeviceHost
-```
-
-For real hardware, update DeviceHost's `FlowPilot:Instrument:Host`, `Port`, `ExpectedModel` and `ExpectedSerialNumber` with verified values matching Server's registration. DeviceHost alone opens the instrument connection. Without an instrument port it does not establish an instrument session.
 
 ### 5. Open the console
 
 Start Vite in another terminal:
 
-```sh
-pnpm --dir web/flow-pilot-web dev
+```powershell
+pnpm --dir web\flow-pilot-web dev
 ```
 
 Open <http://127.0.0.1:5173>. Vite proxies `/api`, `/health` and `/hubs` (including WebSockets) to Server on port 5100. Both HTTP development servers bind to loopback. Check Server, SignalR, DeviceHost and hardware identity, then wait for `CanAcceptNewWork: Open (Ready)`.
 
 Recovery may require `PreSecurityTechnicalConfirmation`: reconcile the prior operation and verify physical safety before entering operator name and reason. This is a technical confirmation, not an electronic signature. In the current implementation, an unresolved `Unknown` keeps new scans blocked. The [revised S1 design](docs/adr/0005-s1-module-boundaries-persistence-and-sp-storage.md#2026-11-28-决策修订仪器重连及独立扫描恢复) specifies when to reopen independent scans after recovery while preserving the historical `Unknown`. That change is pending implementation and verification. Automatic continuation and rescanning remain prohibited.
+
+### Linux development
+
+The Windows launcher is not a Linux/WSL launcher. On Linux, set matching absolute Linux paths in both local development JSON files (Server UDS/storage and DeviceHost UDS/Journal/admin), set `FlowPilot:Runtime:LockDirectory` to a controlled local directory for each process, and set the development environment explicitly. Create the UDS/Journal directories with owner-only permissions before startup. Use the manual `dotnet run` / `pnpm dev` commands with Linux path separators. Keep existing Journal/Spool and storage paths when recovering an earlier run; changing configuration is not a data migration.
 
 ### Transport and platform boundaries
 
@@ -146,16 +182,16 @@ Windows uses a machine-wide `Global\` mutex and controlled NTFS directories. The
 
 The CLI talks only to the already running DeviceHost through its local UDS endpoint, including when Server is unavailable:
 
-```sh
-dotnet run --project src/Hosts/FlowPilot.DeviceHost -- cli query \
-  --socket "$HOME/.local/share/flowpilot-s1/run/admin.sock"
+```powershell
+dotnet run --project src\Hosts\FlowPilot.DeviceHost -- cli query `
+  --socket "C:\ProgramData\FlowPilot\run\admin.sock"
 ```
 
 To stop a known current operation, replace `<operation-id>` with the original identity returned by query:
 
-```sh
-dotnet run --project src/Hosts/FlowPilot.DeviceHost -- cli stop \
-  --socket "$HOME/.local/share/flowpilot-s1/run/admin.sock" \
+```powershell
+dotnet run --project src\Hosts\FlowPilot.DeviceHost -- cli stop `
+  --socket "C:\ProgramData\FlowPilot\run\admin.sock" `
   --target-operation-id '<operation-id>' --reason 'Operator requested stop'
 ```
 

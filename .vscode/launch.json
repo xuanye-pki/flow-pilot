@@ -1,0 +1,99 @@
+{
+  // Compounds build once via preLaunchTask; individual entries reuse existing build output
+  // so parallel launches do not contend for shared obj/bin files. Supply PGPASSWORD via the environment.
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Server",
+      "type": "coreclr",
+      "request": "launch",
+      "program": "${workspaceFolder}/src/Hosts/FlowPilot.Server/bin/Debug/net10.0/FlowPilot.Server.dll",
+      "cwd": "${workspaceFolder}/src/Hosts/FlowPilot.Server",
+      "env": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "DOTNET_ENVIRONMENT": "Development",
+        "ASPNETCORE_URLS": "http://127.0.0.1:5100"
+      },
+      "console": "integratedTerminal",
+      "presentation": { "group": "hosts", "order": 1 }
+    },
+    {
+      "name": "DeviceHost",
+      "type": "coreclr",
+      "request": "launch",
+      "program": "${workspaceFolder}/src/Hosts/FlowPilot.DeviceHost/bin/Debug/net10.0/FlowPilot.DeviceHost.dll",
+      "cwd": "${workspaceFolder}/src/Hosts/FlowPilot.DeviceHost",
+      "env": {
+        "DOTNET_ENVIRONMENT": "Development"
+      },
+      "console": "integratedTerminal",
+      "presentation": { "group": "hosts", "order": 2 }
+    },
+    {
+      "name": "Server (Simulator)",
+      "type": "coreclr",
+      "request": "launch",
+      "program": "${workspaceFolder}/src/Hosts/FlowPilot.Server/bin/Debug/net10.0/FlowPilot.Server.dll",
+      "cwd": "${workspaceFolder}/src/Hosts/FlowPilot.Server",
+      "env": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "DOTNET_ENVIRONMENT": "Development",
+        "ASPNETCORE_URLS": "http://127.0.0.1:5100",
+        "FlowPilot__Instruments__DefaultModel": "GA",
+        "FlowPilot__Instruments__DefaultSerialNumber": "SIM-PHOENIX-0001"
+      },
+      "console": "integratedTerminal",
+      "presentation": { "group": "simulator", "order": 1 }
+    },
+    {
+      "name": "DeviceHost (Simulator)",
+      "type": "coreclr",
+      "request": "launch",
+      "program": "${workspaceFolder}/src/Hosts/FlowPilot.DeviceHost/bin/Debug/net10.0/FlowPilot.DeviceHost.dll",
+      "cwd": "${workspaceFolder}/src/Hosts/FlowPilot.DeviceHost",
+      "env": {
+        "DOTNET_ENVIRONMENT": "Development",
+        "FlowPilot__Instrument__Host": "127.0.0.1",
+        "FlowPilot__Instrument__Port": "7000",
+        "FlowPilot__Instrument__ExpectedModel": "GA",
+        "FlowPilot__Instrument__ExpectedSerialNumber": "SIM-PHOENIX-0001"
+      },
+      "console": "integratedTerminal",
+      "presentation": { "group": "simulator", "order": 2 }
+    },
+    {
+      "name": "Instrument Simulator",
+      "type": "coreclr",
+      "request": "launch",
+      "program": "${workspaceFolder}/tools/FlowPilot.InstrumentSimulator.Cli/bin/Debug/net10.0/FlowPilot.InstrumentSimulator.Cli.dll",
+      "args": ["--bind", "127.0.0.1", "--port", "7000", "--profile", "lambda35-0.4.5.18", "--pre-calibrated"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "presentation": { "group": "simulator", "order": 3 }
+    },
+    {
+      "name": "Frontend (Vite)",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "pnpm --dir web/flow-pilot-web dev --host 127.0.0.1 --port 5173 --strictPort",
+      "cwd": "${workspaceFolder}",
+      "presentation": { "group": "frontend", "order": 1 }
+    }
+  ],
+  "compounds": [
+    {
+      "name": "Flow Pilot: Dev",
+      "configurations": ["Server", "DeviceHost", "Frontend (Vite)"],
+      "preLaunchTask": "build: solution",
+      "stopAll": true,
+      "presentation": { "group": "0-compound", "order": 1 }
+    },
+    {
+      "name": "Flow Pilot: Dev + Simulator",
+      "configurations": ["Instrument Simulator", "Server (Simulator)", "DeviceHost (Simulator)", "Frontend (Vite)"],
+      "preLaunchTask": "build: solution",
+      "stopAll": true,
+      "presentation": { "group": "0-compound", "order": 2 }
+    }
+  ]
+}

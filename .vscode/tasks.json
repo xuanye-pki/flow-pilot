@@ -1,0 +1,40 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "build: solution",
+      "type": "process",
+      "command": "dotnet",
+      "args": ["build", "${workspaceFolder}/FlowPilot.sln", "--nologo", "/property:GenerateFullPaths=true", "/consoleloggerparameters:NoSummary"],
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": "$msCompile",
+      "inAgents": true
+    },
+    {
+      "label": "Install dependencies",
+      "type": "shell",
+      "command": "dotnet restore FlowPilot.sln; pnpm --dir web/flow-pilot-web install --frozen-lockfile",
+      "problemMatcher": [],
+      "inAgents": true,
+      "runOptions": { "runOn": "worktreeCreated" }
+    },
+    {
+      "label": "Dev: start all",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/scripts/start-develop-host.ps1"],
+      "isBackground": true,
+      "problemMatcher": [],
+      "inAgents": true
+    },
+    {
+      "label": "Dev: start all + simulator",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/scripts/start-develop-host.ps1", "-Simulator"],
+      "isBackground": true,
+      "problemMatcher": [],
+      "inAgents": true
+    }
+  ]
+}
