@@ -49,9 +49,10 @@ public sealed class LocalAdminUdsServer : IAsyncDisposable
         var fullPath = Path.GetFullPath(socketPath);
         LocalDirectoryPermissionGuard.EnsureSecureDirectory(fullPath);
 
-        // Safely clean up DeviceHost's OWN stale admin UDS socket (never touching Server's UDS socket)
-        // ONLY after verifying held single-instance lock and ensuring target is not a regular file/dir/symlink.
-        CleanupOwnStaleAdminSocket(fullPath);
+        if (UdsSocketCleaner.VerifySocketForCleanup(fullPath))
+        {
+            File.Delete(fullPath);
+        }
 
         var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         try
@@ -368,35 +369,5 @@ public sealed class LocalAdminUdsServer : IAsyncDisposable
         var json = JsonSerializer.Serialize(response, JsonOptions);
         await writer.WriteLineAsync(json.AsMemory(), ct).ConfigureAwait(false);
         await writer.FlushAsync(ct).ConfigureAwait(false);
-    }
-
-    private static void CleanupOwnStaleAdminSocket(string fullPath)
-    {
-        if (Directory.Exists(fullPath))
-        {
-            throw new InvalidOperationException($"Local admin UDS path '{fullPath}' is a directory.");
-        }
-
-        if (!File.Exists(fullPath))
-        {
-            return;
-        }
-
-        var info = new FileInfo(fullPath);
-        if (info.LinkTarget is not null)
-        {
-            throw new InvalidOperationException($"Refusing to unlink symlink at local admin UDS path '{fullPath}'.");
-        }
-
-        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
-        {
-            // Only remove if zero-length stale socket node (regular non-empty files are never deleted).
-            if (info.Length > 0)
-            {
-                throw new InvalidOperationException($"Refusing to unlink non-socket regular file at '{fullPath}'.");
-            }
-        }
-
-        File.Delete(fullPath);
     }
 }

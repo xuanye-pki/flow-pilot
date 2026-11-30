@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net.Sockets;
 using FlowPilot.DeviceHost.Instrument;
 using FlowPilot.DeviceHost.LocalAdmin;
 using FlowPilot.DeviceHost.Protocol;
@@ -1082,6 +1083,48 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
         Assert.True(actual > 0);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("keep this file")]
+    public async Task LocalAdminUdsStartupPreservesRegularFile(string contents)
+    {
+        var sim = StartSimulator(out _);
+        var dbPath = Path.Combine(_tempDir, "journal.db");
+        var heldLock = AcquireLock(dbPath);
+        await using var session = await PhoenixResidentSession.StartStrictAsync(
+            heldLock, dbPath, new PhoenixConnectionOptions { Host = "127.0.0.1", Port = sim.Port });
+
+        var socketPath = Path.Combine(_tempDir, "admin.sock");
+        File.WriteAllText(socketPath, contents);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        {
+            await using var server = LocalAdminUdsServer.Start(heldLock, socketPath, session);
+        });
+        Assert.Equal(contents, File.ReadAllText(socketPath));
+    }
+
+    [Fact]
+    public async Task LocalAdminUdsStartupRebindsLeftBehindSocket()
+    {
+        var sim = StartSimulator(out _);
+        var dbPath = Path.Combine(_tempDir, "journal.db");
+        var heldLock = AcquireLock(dbPath);
+        await using var session = await PhoenixResidentSession.StartStrictAsync(
+            heldLock, dbPath, new PhoenixConnectionOptions { Host = "127.0.0.1", Port = sim.Port });
+
+        var socketPath = Path.Combine(_tempDir, "admin.sock");
+        // Keep the bound, non-listening socket open so .NET does not unlink its address on disposal.
+        using var leftoverSocket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        leftoverSocket.Bind(new UnixDomainSocketEndPoint(socketPath));
+        Assert.True(Path.Exists(socketPath));
+
+        await using var server = LocalAdminUdsServer.Start(heldLock, socketPath, session);
+        var response = await LocalAdminUdsClient.QueryAsync(socketPath);
+        Assert.True(response.Succeeded);
+        Assert.Equal(session.Journal.HostSessionId, response.Session!.HostSessionId);
+    }
+
     [Fact]
     public async Task StartupGuardsRejectNullOrMismatchedLockName()
     {
@@ -1120,10 +1163,15 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
         await using var session = await PhoenixResidentSession.StartStrictAsync(matchingLock, dbPath, options);
 
         var adminSock = Path.Combine(_tempDir, "guard-admin.sock");
+        using var leftoverSocket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        leftoverSocket.Bind(new UnixDomainSocketEndPoint(adminSock));
         Assert.Throws<ArgumentNullException>(() =>
             LocalAdminUdsServer.Start(null!, adminSock, session));
         Assert.Throws<InvalidOperationException>(() =>
             LocalAdminUdsServer.Start(serverLock, adminSock, session));
+        Assert.Throws<InvalidOperationException>(() =>
+            UdsSocketCleaner.CleanupStaleSocket(matchingLock, adminSock));
+        Assert.True(Path.Exists(adminSock));
     }
 
     private sealed class ConfigurableSpaceMonitor(Func<long> getFreeBytes) : ILocalStorageSpaceMonitor
