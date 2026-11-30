@@ -494,6 +494,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         var fx = await StartFullStackAsync(connStr, enableBackgroundWorker: false);
         var rtBefore = await fx.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
         Assert.NotNull(rtBefore);
+        Assert.Null(await fx.InstrumentRuntime.GetLatestConfirmationAsync("inst-phoenix-1"));
         Assert.True(rtBefore!.CanAcceptNewWork);
         var originalHostGen = rtBefore.HostGeneration;
         var currentSession = fx.Coordinator.GetSessionSnapshot();
@@ -574,6 +575,22 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
             "inst-phoenix-1", "Operator-FT16", "Verified Idle and reviewed Unknown op", releasedRt.Version, ConfirmedOperationIds: [unknownOpId]));
         Assert.Equal(TechnicalConfirmationStatus.Confirmed, validUnknownConfirm.Status);
         Assert.True(validUnknownConfirm.Runtime!.CanAcceptNewWork);
+
+        var latest = Assert.IsType<TechnicalConfirmationSummary>(
+            await fx.InstrumentRuntime.GetLatestConfirmationAsync("inst-phoenix-1"));
+        Assert.Equal(validUnknownConfirm.ConfirmationId, latest.ConfirmationId);
+        Assert.Equal(validUnknownConfirm.ConfirmedAtUtc, latest.ConfirmedAtUtc);
+        Assert.Equal(TimeSpan.Zero, latest.ConfirmedAtUtc.Offset);
+
+        var byOperation = await fx.InstrumentRuntime.GetConfirmationsByOperationIdsAsync([unknownOpId]);
+        Assert.Equal(latest, byOperation[unknownOpId]);
+        Assert.Equal(TimeSpan.Zero, byOperation[unknownOpId].ConfirmedAtUtc.Offset);
+        var intersection = await fx.InstrumentRuntime.GetConfirmedOperationIntersectionAsync([unknownOpId]);
+        Assert.Equal(latest.ConfirmedAtUtc, intersection.LastConfirmedAtUtc);
+        Assert.Equal(TimeSpan.Zero, intersection.LastConfirmedAtUtc!.Value.Offset);
+
+        using var status = await fx.HttpClient.GetAsync("/api/system/status");
+        Assert.Equal(HttpStatusCode.OK, status.StatusCode);
 
         var preservedOp = await fx.InstrumentRuntime.GetOperationAsync(unknownOpId);
         Assert.Equal(InstrumentOperationState.Unknown, preservedOp!.State);

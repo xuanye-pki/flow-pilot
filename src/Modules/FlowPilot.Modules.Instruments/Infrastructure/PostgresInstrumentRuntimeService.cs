@@ -236,7 +236,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
         ArgumentException.ThrowIfNullOrWhiteSpace(instrumentId);
 
         await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await conn.QuerySingleOrDefaultAsync<TechnicalConfirmationSummary>(
+        var row = await conn.QuerySingleOrDefaultAsync<TechnicalConfirmationRow>(
             new CommandDefinition(
                 """
                 SELECT confirmation_id AS ConfirmationId,
@@ -253,6 +253,9 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                 """,
                 new { InstrumentId = instrumentId },
                 cancellationToken: cancellationToken)).ConfigureAwait(false);
+        return row is null ? null : new TechnicalConfirmationSummary(
+            row.ConfirmationId, row.InstrumentId, row.OperatorName, row.Reason,
+            row.ExpectedRuntimeVersion, row.ResultingRuntimeVersion, new DateTimeOffset(row.ConfirmedAtUtc, TimeSpan.Zero));
     }
 
     public async Task<InstrumentRuntimeSnapshot> UpdateGateStateAsync(
@@ -894,7 +897,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
         }
 
         await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var rows = (await conn.QueryAsync<(Guid OperationId, Guid ConfirmationId, DateTimeOffset ConfirmedAtUtc)>(
+        var rows = (await conn.QueryAsync<(Guid OperationId, Guid ConfirmationId, DateTime ConfirmedAtUtc)>(
             new CommandDefinition(
                 """
                 SELECT DISTINCT ON (tco.operation_id)
@@ -918,7 +921,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
         return new ConfirmedOperationsBackfillResult(
             rows.Select(r => r.OperationId).ToArray(),
             latest.ConfirmationId,
-            latest.ConfirmedAtUtc);
+            new DateTimeOffset(latest.ConfirmedAtUtc, TimeSpan.Zero));
     }
 
     public async Task<IReadOnlyDictionary<Guid, TechnicalConfirmationSummary>> GetConfirmationsByOperationIdsAsync(
@@ -941,7 +944,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
             string Reason,
             long ExpectedRuntimeVersion,
             long ResultingRuntimeVersion,
-            DateTimeOffset ConfirmedAtUtc)>(
+            DateTime ConfirmedAtUtc)>(
             new CommandDefinition(
                 """
                 SELECT DISTINCT ON (tco.operation_id)
@@ -971,7 +974,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                 row.Reason,
                 row.ExpectedRuntimeVersion,
                 row.ResultingRuntimeVersion,
-                row.ConfirmedAtUtc);
+                new DateTimeOffset(row.ConfirmedAtUtc, TimeSpan.Zero));
         }
 
         return dict;
@@ -1094,6 +1097,15 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
             row.ConnectionSessionId,
             row.AccessSessionId,
             row.RequiresRecoveryConfirmation);
+
+    private sealed record TechnicalConfirmationRow(
+        Guid ConfirmationId,
+        string InstrumentId,
+        string OperatorName,
+        string Reason,
+        long ExpectedRuntimeVersion,
+        long ResultingRuntimeVersion,
+        DateTime ConfirmedAtUtc);
 
     private sealed class RuntimeRow
     {
