@@ -72,6 +72,10 @@ _Avoid_: FileUpload（普通文件上传）、SaveJob（通用保存任务）
 经 `CommitOperation` 校验并原子发布后在 Server 登记的不可变正式科学内容实体（如原始光谱文件），在首发中仅追加、禁止普通删除或覆盖。
 _Avoid_: TempFile（临时文件）、StagingFile（暂存文件）、Preview（非权威预览）
 
+**Scan Recovery Reconciliation（扫描恢复对账）**:
+故障后核对原扫描责任、可靠原谱交接、当前仪器安全及旧执行隔离证据，以判定能否受理新的独立扫描及是否仍需操作员处置。
+_Avoid_: Scan Resumption（原扫描续扫）、Technical Confirmation（人工处置事实）
+
 **PreSecurityTechnicalConfirmation（安全集成前技术确认）**:
 在既有产品安全系统（EXT-01）尚未接入的早期切片中，操作员在对账后对恢复测量受理作出的持久化技术确认。它记录对应恢复事项的处置，不判定原扫描的历史结果。
 _Avoid_: ElectronicSignature（电子签名）、AuditApproval（正式合规审批）

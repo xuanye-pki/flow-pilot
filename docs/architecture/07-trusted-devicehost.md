@@ -83,7 +83,7 @@ StopOperation 复用 InstrumentOperation，独立 OperationId + 目标原操作�
 
 ReplayPolicy：NeverAutomaticallyReplay / ReplayWhenNonExecutionProven / ReplayWithVerifiedDeviceIdempotency；原命令重放资格需真实未执行且排除迟到执行，或实际设备原生幂等契约。设备重启、命令键保留期限及参数冲突均需验证。软件请求唯一、消息幂等、结算唯一不等于物理 Exactly-once：Armed 无回执状态无法区分零次与已执行，对无查询/幂等设备安全优先，保留阻塞。不得强行重放。
 
-R0～R4（非递进等级，按设备/动作）：R0 无可靠自动核对；R1 查询当前真实状态（不能推断历史未发生）；R2 原命令回执关联；R3 原数据回取；R4 已验证设备幂等及查询。Observe/Reconcile 不隐式执行新扫描；永久未知结果仍保持恢复阻塞，未经专项决策不批准 ForceRelease/ForcedSettlement。人工核对只在实际证据范围合法，不能补造 SDK 回执。
+R0～R4（非递进等级，按设备/动作）：R0 无可靠自动核对；R1 查询当前真实状态（不能推断历史未发生）；R2 原命令回执关联；R3 原数据回取；R4 已验证设备幂等及查询。Observe/Reconcile 不隐式执行新扫描。原操作的 `Unknown` 按历史证据保留，新独立扫描的受理按 [ADR-0005](../adr/0005-s1-module-boundaries-persistence-and-sp-storage.md) 恢复。通用 ForceRelease/ForcedSettlement 不在首发范围。人工核对只在实际证据范围合法，不能补造 SDK 回执。
 
 OperationSettlement: Completed/Failed/Interrupted/NotExecuted（不是用户取消语义），实际结果、证据、保护及必要安全责任处置成立后提交。原操作结算、Runtime 原责任注销、需要保留的数据回取或安全停止责任须原子交接/等价机制。整个仪器业务占用另行释放，不随单次操作结算自动销毁。设备准备动作复用同一协议，PreparationBasis 有明确配置/附件/适用证据；基线若形成真实科学数据由 Measurement 确认 Acquisition，Data 保存 Artifact；不为内部调零虚构光谱。
 
@@ -93,7 +93,7 @@ OperationSettlement: Completed/Failed/Interrupted/NotExecuted（不是用户取�
 
 首发仅接入一个管理员预登记的受管 Host；`DeviceHostId`、进程会话和真实仪器身份分别核验。TCP 使用 mTLS 并将证书身份映射到 Host 登记，UDS 使用受控服务账号及 socket ACL；维护换证后关闭旧连接并重新鉴别。控制与原谱流使用独立 Channel、连接池和底层连接，显式绑定同一 Host、HostSession 与接入代次；重复有效控制连接不得自动替换旧连接。各流收发及内存队列有界。
 
-Server–Host 失联而仪器连接及耐久存储正常时，Host 继续读回并保存当前有限波长扫描，禁止下一次扫描和自动换样。扫描前按预计新增写入预留容量，运行中按时间间隔检查；空间不足或写入失败时尝试受控停止并保全可靠部分谱。仅原谱连接失效也关闭新扫描；积压获得 Durable ACK、原责任和安全对账完成并经操作员确认后可免重启恢复。仪器 TCP 断开、仅采点超时及历史 `Unknown` 后恢复独立扫描的规则见 [ADR-0005](../adr/0005-s1-module-boundaries-persistence-and-sp-storage.md)。
+Server–Host 失联而仪器连接及耐久存储正常时，Host 继续读回并保存当前有限波长扫描，禁止下一次扫描和自动换样。扫描前按预计新增写入预留容量，运行中按时间间隔检查；空间不足或写入失败时尝试受控停止并保全可靠部分谱。仅原谱连接失效也关闭新扫描。积压获得 Durable ACK 且原责任和安全对账完成后，无待人工处置事项即可免重启恢复。仍待人工处置的事项须取得操作员确认。Server 对账入口和门禁仲裁见 [ADR-0003](../adr/0003-single-instance-exclusivity-and-runtime-platform.md)。仪器 TCP 断开、仅采点超时及历史 `Unknown` 后恢复独立扫描的规则见 [ADR-0005](../adr/0005-s1-module-boundaries-persistence-and-sp-storage.md)。
 
 最小本机查询/停止 CLI 不增加产品登录、角色鉴权或专用运维账号/组白名单，沿用本机 IPC 端点访问边界，请求已经运行的 Host；沿用同一 SDK 连接及停止仲裁，绑定当前原操作，不自行控制仪器或打开 Host SQLite，不授予新采集、解除 Unknown 或业务结算能力。本机 Stop 不依赖 Server 在线授权普通采集，Host 关联原目标与来源并进入测量恢复门禁；可取得的 OS 来源信息作为技术证据，不冒充产品用户审计或签名，Server 恢复后按原责任核对。
 
