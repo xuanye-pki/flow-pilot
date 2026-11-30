@@ -443,7 +443,8 @@ public sealed record PublishArtifactOutcome(
     int PointCount,
     bool IsPartial,
     string? ContentSha256,
-    string? DiagnosticMessage = null);
+    string? DiagnosticMessage = null,
+    bool PublicationDeferred = false);
 
 public sealed record ReadSpectrumOutcome(
     Guid? ArtifactId,
@@ -452,8 +453,16 @@ public sealed record ReadSpectrumOutcome(
     string YUnit,
     IReadOnlyList<SpectrumPointDto> Points);
 
+public sealed record ArtifactPublicationReadiness(
+    bool IsReady,
+    string? Reason = null);
+
 public interface IAcquisitionScientificDataPort
 {
+    Task<ArtifactPublicationReadiness> GetArtifactPublicationReadinessAsync(
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new ArtifactPublicationReadiness(IsReady: true));
+
     Task EnsureCommitOperationAsync(
         Guid commitOperationId,
         Guid operationId,

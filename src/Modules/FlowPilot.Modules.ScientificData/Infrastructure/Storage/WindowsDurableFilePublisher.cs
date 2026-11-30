@@ -12,12 +12,17 @@ internal sealed class WindowsDurableFilePublisher : IDurableFilePublisher
 {
     private readonly ManagedStorageOptions _options;
     private readonly IWindowsDurabilityProbe _probe;
+    private readonly bool _allowDevelopmentUnverifiedPublication;
     private int _probeState; // 0 = unknown, 1 = verified, -1 = unverified
 
-    public WindowsDurableFilePublisher(ManagedStorageOptions options, IWindowsDurabilityProbe probe)
+    public WindowsDurableFilePublisher(
+        ManagedStorageOptions options,
+        IWindowsDurabilityProbe probe,
+        bool allowDevelopmentUnverifiedPublication = false)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _probe = probe ?? throw new ArgumentNullException(nameof(probe));
+        _allowDevelopmentUnverifiedPublication = allowDevelopmentUnverifiedPublication;
     }
 
     public DurablePublishCapabilities Capabilities =>
@@ -27,7 +32,22 @@ internal sealed class WindowsDurableFilePublisher : IDurableFilePublisher
             RequiresDatabaseStagingFallback: Volatile.Read(ref _probeState) != 1,
             PlatformDescription: Volatile.Read(ref _probeState) == 1
                 ? "Windows NTFS (probe-verified durability)"
+                : _allowDevelopmentUnverifiedPublication
+                    ? "Windows development override (database staging; strong filesystem durability is not verified)"
                 : "Windows NTFS (unverified directory-metadata durability; database-persisted staging fallback active until probed)");
+
+    public async ValueTask<DurablePublishReadiness> GetFormalPublicationReadinessAsync(
+        CancellationToken cancellationToken = default)
+    {
+        bool verified = await EnsureProbeSatisfiedAsync(cancellationToken).ConfigureAwait(false);
+        return new DurablePublishReadiness(
+            verified || _allowDevelopmentUnverifiedPublication,
+            verified
+                ? null
+                : _allowDevelopmentUnverifiedPublication
+                    ? "Development-only publication override is active; strong filesystem durability is not verified."
+                    : "Windows NTFS directory-metadata durability has not been verified on this host.");
+    }
 
     public ValueTask EnsureDirectoryDurableAsync(string directoryPath, CancellationToken cancellationToken = default)
     {
@@ -83,7 +103,8 @@ internal sealed class WindowsDurableFilePublisher : IDurableFilePublisher
         ArgumentException.ThrowIfNullOrWhiteSpace(finalFilePath);
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (!await EnsureProbeSatisfiedAsync(cancellationToken).ConfigureAwait(false))
+        if (!await EnsureProbeSatisfiedAsync(cancellationToken).ConfigureAwait(false) &&
+            !_allowDevelopmentUnverifiedPublication)
         {
             throw new NotSupportedException(
                 "Windows NTFS directory-metadata durability has not been verified on this host. " +

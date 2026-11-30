@@ -12,12 +12,30 @@ public sealed record DurablePublishCapabilities(
     bool RequiresDatabaseStagingFallback,
     string PlatformDescription);
 
+public sealed record DurablePublishReadiness(
+    bool IsReady,
+    string? Reason = null);
+
 /// <summary>
 /// Platform-specific durable filesystem publication seam (Seam A).
 /// </summary>
 public interface IDurableFilePublisher
 {
     DurablePublishCapabilities Capabilities { get; }
+
+    ValueTask<DurablePublishReadiness> GetFormalPublicationReadinessAsync(
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var capabilities = Capabilities;
+        return ValueTask.FromResult(new DurablePublishReadiness(
+            capabilities.SupportsNativeNoReplaceRename &&
+            capabilities.SupportsDirectoryMetadataFsync &&
+            !capabilities.RequiresDatabaseStagingFallback,
+            capabilities.RequiresDatabaseStagingFallback
+                ? capabilities.PlatformDescription
+                : null));
+    }
 
     ValueTask EnsureDirectoryDurableAsync(string directoryPath, CancellationToken cancellationToken = default);
 

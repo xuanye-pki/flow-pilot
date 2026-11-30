@@ -219,7 +219,14 @@ public static class AcquisitionEndpoints
             var hostSession = deviceHostGateway.GetSessionSnapshot();
             var procGate = processGate.GetSnapshot();
 
-            var serverPermitOpen = procGate.CanAcceptNewWork && (runtime?.CanAcceptNewWork ?? false);
+            var scientificDataPort = sp.GetService<IAcquisitionScientificDataPort>();
+            var publicationReadiness = scientificDataPort is null
+                ? new ArtifactPublicationReadiness(IsReady: true)
+                : await scientificDataPort.GetArtifactPublicationReadinessAsync(ct).ConfigureAwait(false);
+
+            var serverPermitOpen = publicationReadiness.IsReady &&
+                procGate.CanAcceptNewWork &&
+                (runtime?.CanAcceptNewWork ?? false);
             var requiresConfirmation = (runtime?.RequiresOperatorConfirmation ?? false) || procGate.RequiresOperatorConfirmation;
             var hasUnknownOp = runtime?.HasUnknownOperation ?? false;
             var dualStreamConnected = hostSession.ControlStreamConnected && hostSession.SpectrumStreamConnected;
@@ -270,8 +277,12 @@ public static class AcquisitionEndpoints
             var serverPermit = new ServerPermitHttpResponse(
                 CanAcceptNewWork: serverPermitOpen,
                 PersistenceConfigured: runtime is not null,
-                GateState: runtime?.GateState ?? (runtimeService is null ? "PersistenceNotConfigured" : "Unavailable"),
-                GateReason: runtime?.GateReason ?? procGate.CommunicationGateReason,
+                GateState: !publicationReadiness.IsReady
+                    ? "BlockedStoragePublication"
+                    : runtime?.GateState ?? (runtimeService is null ? "PersistenceNotConfigured" : "Unavailable"),
+                GateReason: publicationReadiness.IsReady
+                    ? runtime?.GateReason ?? procGate.CommunicationGateReason
+                    : publicationReadiness.Reason,
                 IsStartupReconciled: procGate.IsStartupReconciled,
                 IsCommunicationHealthy: procGate.IsCommunicationHealthy,
                 RequiresOperatorConfirmation: requiresConfirmation,
