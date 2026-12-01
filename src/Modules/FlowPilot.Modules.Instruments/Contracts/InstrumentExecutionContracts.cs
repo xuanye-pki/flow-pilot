@@ -36,6 +36,8 @@ public sealed record InstrumentsPersistenceOptions
     public string DefaultInstrumentSerialNumber { get; init; } = "SIM-PHOENIX-0001";
 
     public string TransportMode { get; init; } = "uds";
+
+    public bool UseManagedInstrumentSelection { get; init; }
 }
 
 public sealed record InstrumentRuntimeSnapshot(

@@ -3,6 +3,7 @@ import type { AcquisitionRecord, StartAcquisitionPayload } from '../types/api';
 
 export interface PassiveScanPanelProps {
   instrumentId: string;
+  instrumentLabel?: string;
   canAcceptNewWork: boolean;
   activeAcquisition: AcquisitionRecord | null;
   starting: boolean;
@@ -24,6 +25,7 @@ const SCAN_SPEED_OPTIONS = [
 
 export function PassiveScanPanel({
   instrumentId,
+  instrumentLabel,
   canAcceptNewWork,
   activeAcquisition,
   starting,
@@ -81,7 +83,7 @@ export function PassiveScanPanel({
     <section className="panel" aria-labelledby="passive-scan-heading">
       <div className="panel-header">
         <h2 id="passive-scan-heading">Independent Wavelength Passive Scan</h2>
-        <span className="panel-subtitle">Instrument: {instrumentId}</span>
+        <span className="panel-subtitle">{instrumentLabel ?? `Instrument: ${instrumentId}`}</span>
       </div>
 
       <form className="scan-form" onSubmit={handleStart}>

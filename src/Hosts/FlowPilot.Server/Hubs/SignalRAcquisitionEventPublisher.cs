@@ -101,10 +101,8 @@ public sealed class SignalRAcquisitionEventPublisher(
             Reason: reason,
             TimestampUtc: DateTimeOffset.UtcNow);
 
-        var group = AcquisitionHubGroups.ForInstrument(instrumentId);
-
         await SendBestEffortAsync(
-            ct => _hubContext.Clients.Group(group).SendAsync(AcquisitionHubEvents.SystemStatusChanged, payload, ct),
+            ct => _hubContext.Clients.All.SendAsync(AcquisitionHubEvents.SystemStatusChanged, payload, ct),
             AcquisitionHubEvents.SystemStatusChanged,
             instrumentId,
             cancellationToken).ConfigureAwait(false);

@@ -125,6 +125,8 @@ using (singleInstanceLock)
     var defaultInstrumentId = builder.Configuration["FlowPilot:Instruments:DefaultInstrumentId"] ?? "inst-phoenix-1";
     var defaultInstrumentSerial = builder.Configuration["FlowPilot:Instruments:DefaultSerialNumber"] ?? "SIM-PHOENIX-0001";
     var chiantiReplayEnabled = builder.Configuration.GetValue<bool>("FlowPilot:ChiantiReplay:Enabled");
+    var useFixedInstrument = chiantiReplayEnabled || (builder.Environment.IsDevelopment() &&
+        builder.Configuration.GetValue<bool>("FlowPilot:Instruments:UseFixedTarget"));
     DeviceHostRegistration? preRegisteredHost = !string.IsNullOrWhiteSpace(deviceHostSection["RegisteredDeviceHostId"])
         ? new DeviceHostRegistration(
             DeviceHostId: registeredHostId,
@@ -193,6 +195,7 @@ using (singleInstanceLock)
             DefaultInstrumentId = defaultInstrumentId,
             DefaultInstrumentModel = builder.Configuration["FlowPilot:Instruments:DefaultModel"] ?? "GA",
             DefaultInstrumentSerialNumber = defaultInstrumentSerial,
+            UseManagedInstrumentSelection = !useFixedInstrument,
             TransportMode = string.IsNullOrWhiteSpace(rawTransport) ? "uds" : rawTransport,
         });
 
@@ -233,12 +236,19 @@ using (singleInstanceLock)
         var durablePublisher = app.Services.GetRequiredService<IDurableFilePublisher>();
         await durablePublisher.EnsureDirectoryDurableAsync(storageOptions.StorageRoot);
 
-        var runtimeService = app.Services.GetRequiredService<IInstrumentRuntimeService>();
-        var seededRuntime = await runtimeService.EnsureDefaultInstrumentSeededAsync(openGateImmediately: false);
-        if (!seededRuntime.CanAcceptNewWork)
+        if (app.Services.GetService<IWorkstationInstrumentService>() is { } workstation)
         {
-            app.Services.GetRequiredService<IDeviceHostGateway>().MarkReconciliationRequired(
-                "Server startup requires DeviceHost reconciliation before new scans.");
+            await workstation.InitializeAsync(CancellationToken.None);
+        }
+        else
+        {
+            var runtimeService = app.Services.GetRequiredService<IInstrumentRuntimeService>();
+            var seededRuntime = await runtimeService.EnsureDefaultInstrumentSeededAsync(openGateImmediately: false);
+            if (!seededRuntime.CanAcceptNewWork)
+            {
+                app.Services.GetRequiredService<IDeviceHostGateway>().MarkReconciliationRequired(
+                    "Server startup requires DeviceHost reconciliation before new scans.");
+            }
         }
     }
 
@@ -246,6 +256,10 @@ using (singleInstanceLock)
     app.MapGet("/health/gate", (RuntimeGateState state) => Results.Ok(state.GetSnapshot()));
     app.MapDeviceHostGrpcBridge();
     app.MapAcquisitionApi();
+    if (storageOptions is not null)
+    {
+        app.MapInstrumentApi();
+    }
     if (chiantiReplayEnabled)
     {
         app.MapChiantiReplay();
@@ -284,9 +298,10 @@ internal sealed class RuntimeGateDeviceHostObserver(
             if (!runtimeAlreadySynced)
             {
                 var runtime = serviceProvider.GetService<IInstrumentRuntimeService>();
-                if (runtime is not null)
+                var instrumentId = GetCurrentInstrumentId();
+                if (runtime is not null && instrumentId is not null)
                 {
-                    await runtime.UpdateGateStateAsync(defaultInstrumentId, InstrumentGateStates.BlockedCommunication,
+                    await runtime.UpdateGateStateAsync(instrumentId, InstrumentGateStates.BlockedCommunication,
                         reason, requiresOperatorConfirmation: false).ConfigureAwait(false);
                 }
             }
@@ -302,6 +317,7 @@ internal sealed class RuntimeGateDeviceHostObserver(
             if (HasCurrentDualStreams())
             {
                 gateState.NotifyCommunicationRecovered();
+                await SynchronizeWorkstationAsync().ConfigureAwait(false);
                 await WakeRecoveryAsync().ConfigureAwait(false);
             }
         });
@@ -315,6 +331,7 @@ internal sealed class RuntimeGateDeviceHostObserver(
     {
         EnqueueNotification(async () =>
         {
+            await SynchronizeWorkstationAsync().ConfigureAwait(false);
             await WakeRecoveryAsync().ConfigureAwait(false);
             await PublishHostStatusChangedAsync(snapshot).ConfigureAwait(false);
         });
@@ -359,9 +376,10 @@ internal sealed class RuntimeGateDeviceHostObserver(
         {
             var gateStateName = HostStatusCodeFormatter.ToWireCode(snapshot.InstrumentLinkState);
             var runtimeService = serviceProvider.GetService<IInstrumentRuntimeService>();
-            if (runtimeService is not null)
+            var instrumentId = GetCurrentInstrumentId();
+            if (runtimeService is not null && instrumentId is not null)
             {
-                var runtime = await runtimeService.GetRuntimeAsync(defaultInstrumentId).ConfigureAwait(false);
+                var runtime = await runtimeService.GetRuntimeAsync(instrumentId).ConfigureAwait(false);
                 if (runtime is not null)
                 {
                     gateStateName = runtime.GateState;
@@ -372,7 +390,7 @@ internal sealed class RuntimeGateDeviceHostObserver(
                 ? snapshot.BlockingReasons[0].Summary
                 : snapshot.LastGateReason;
 
-            await publisher.PublishSystemStatusChangedAsync(defaultInstrumentId, gateStateName, reason).ConfigureAwait(false);
+            await publisher.PublishSystemStatusChangedAsync(instrumentId ?? defaultInstrumentId, gateStateName, reason).ConfigureAwait(false);
         }
         catch
         {
@@ -386,6 +404,18 @@ internal sealed class RuntimeGateDeviceHostObserver(
         if (signalDispatcher is not null)
         {
             await signalDispatcher.SignalWorkAvailableAsync("devicehost-recovery-evidence-changed").ConfigureAwait(false);
+        }
+    }
+
+    private string? GetCurrentInstrumentId() =>
+        serviceProvider.GetService<IWorkstationInstrumentService>() is { } workstation
+            ? workstation.Selection.ActiveInstrumentId : defaultInstrumentId;
+
+    private async Task SynchronizeWorkstationAsync()
+    {
+        if (serviceProvider.GetService<IWorkstationInstrumentService>() is { } workstation)
+        {
+            await workstation.SynchronizeHostAsync(CancellationToken.None).ConfigureAwait(false);
         }
     }
 

@@ -12,8 +12,12 @@ namespace FlowPilot.Server.Integration;
 /// </summary>
 internal sealed class InstrumentAcquisitionPortAdapter(
     IInstrumentRuntimeService runtimeService,
-    IDeviceHostGateway deviceHostGateway) : IAcquisitionInstrumentPort
+    IDeviceHostGateway deviceHostGateway,
+    IWorkstationInstrumentService? workstation = null) : IAcquisitionInstrumentPort
 {
+    public string? GetReconciliationInstrumentId(string defaultInstrumentId) =>
+        workstation is null ? defaultInstrumentId : workstation.Selection.ActiveInstrumentId;
+
     public async Task<ArmInstrumentOperationOutcome> TryArmOperationInTransactionAsync(
         DbConnection connection,
         DbTransaction transaction,
@@ -21,7 +25,9 @@ internal sealed class InstrumentAcquisitionPortAdapter(
         CancellationToken cancellationToken = default)
     {
         var boundSession = deviceHostGateway.GetSessionSnapshot();
-        if (!boundSession.CanAcceptNewOrdinaryWork || !boundSession.CanExecuteNewScan)
+        if (!boundSession.CanAcceptNewOrdinaryWork || !boundSession.CanExecuteNewScan ||
+            (workstation is not null && (command.InstrumentId != workstation.Selection.ActiveInstrumentId ||
+                                        command.InstrumentId != boundSession.SelectedInstrumentId)))
         {
             return new ArmInstrumentOperationOutcome(
                 PortArmStatus.GateClosed, boundSession.AuthorityEpoch, 0,
@@ -357,6 +363,8 @@ internal sealed class InstrumentAcquisitionPortAdapter(
 
         var session = deviceHostGateway.GetSessionSnapshot();
         if (!session.ControlStreamConnected || !session.SpectrumStreamConnected ||
+            (workstation is not null && (instrumentId != workstation.Selection.ActiveInstrumentId ||
+                                        instrumentId != session.SelectedInstrumentId)) ||
             session.RecoveryRevocationPending ||
             (runtime.GateState == InstrumentGateStates.Open && session.CanAcceptNewOrdinaryWork))
         {

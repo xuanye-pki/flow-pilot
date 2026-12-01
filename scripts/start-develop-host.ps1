@@ -44,17 +44,16 @@ $devEnvironment = [ordered]@{
     DOTNET_ENVIRONMENT     = 'Development'
     ASPNETCORE_ENVIRONMENT = 'Development'
 }
-if ($Simulator -or $ChiantiReplay) {
-    $simulatorSerial = if ($ChiantiReplay) { 'SIM-CHIANTI-0001' } else { 'SIM-PHOENIX-0001' }
+if ($ChiantiReplay) {
+    $simulatorSerial = 'SIM-CHIANTI-0001'
     $devEnvironment['FlowPilot__Instrument__Host'] = '127.0.0.1'
     $devEnvironment['FlowPilot__Instrument__Port'] = "$SimulatorPort"
     $devEnvironment['FlowPilot__Instrument__ExpectedModel'] = 'GA'
     $devEnvironment['FlowPilot__Instrument__ExpectedSerialNumber'] = $simulatorSerial
     $devEnvironment['FlowPilot__Instruments__DefaultModel'] = 'GA'
     $devEnvironment['FlowPilot__Instruments__DefaultSerialNumber'] = $simulatorSerial
-}
-if ($ChiantiReplay) {
     $devEnvironment['FlowPilot__ChiantiReplay__Enabled'] = 'true'
+    $devEnvironment['FlowPilot__Instrument__UseFixedTarget'] = 'true'
 }
 
 $processes = @()

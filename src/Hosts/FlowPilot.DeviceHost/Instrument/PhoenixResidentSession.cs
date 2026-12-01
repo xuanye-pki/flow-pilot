@@ -26,6 +26,7 @@ public sealed record PhoenixHardwareIdentity(
 
 public sealed class PhoenixConnectionOptions
 {
+    public bool AwaitSelectedInstrument { get; set; }
     public string Host { get; set; } = "127.0.0.1";
     public int Port { get; set; }
     public int AuthKey { get; set; } = 1;
@@ -151,6 +152,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     private volatile bool _pollingTimeoutHold;
     private volatile bool _idleTimeoutHold;
     private volatile bool _hardwareIdentityMismatch;
+    private InstrumentConnectionTarget? _selectedTarget;
     private int _disconnectedLinkState = (int)InstrumentLinkState.ReconnectingFast;
     private PhoenixSystemState _lastObservedState = PhoenixSystemState.Idle;
     private uint _lastObservedErrorCode;
@@ -177,12 +179,18 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     public ICommandJournal Journal { get; }
     public ISpoolStore Spool { get; }
     public PhoenixHardwareIdentity? HardwareIdentity { get; private set; }
+    internal string? SelectedInstrumentId => Volatile.Read(ref _selectedTarget)?.InstrumentId;
     public bool IsConnected => _transport.IsConnected;
     public bool RequiresLocalOperatorConfirmation => _runtimeGateState?.RequiresOperatorConfirmation ?? false;
     public InstrumentLinkState CurrentInstrumentLinkState
     {
         get
         {
+            if (_options.AwaitSelectedInstrument && SelectedInstrumentId is null)
+            {
+                return InstrumentLinkState.NotSelected;
+            }
+
             if (_hardwareIdentityMismatch)
             {
                 return InstrumentLinkState.HardwareIdentityMismatch;
@@ -476,6 +484,13 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         {
             // Open Server-gate acceptance mirror ONLY if no unreconciled state remains.
             session._canAcceptNewOrdinaryWork = !store.HasUnreconciledState;
+
+            if (options.AwaitSelectedInstrument)
+            {
+                session.SetAcceptanceGate(false);
+                session._idleObservationTask = session.RunIdleObservationLoopAsync(session._idleObservationCts.Token);
+                return session;
+            }
 
             // Stage 4-6: Attempt initial TCP connect, Exclusive Controller login, GetSysInfo identity & Idle check.
             // Hold _serialChannel during initial handshake and start idle observation only after initial attempt settles
@@ -1562,7 +1577,9 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
     private async Task ConnectAndLoginExclusiveAsync(CancellationToken cancellationToken)
     {
-        await _transport.ConnectAsync(_options.Host, _options.Port, _options.ConnectTimeout, cancellationToken).ConfigureAwait(false);
+        var target = Volatile.Read(ref _selectedTarget);
+        await _transport.ConnectAsync(target?.Host ?? _options.Host, target?.Port ?? _options.Port,
+            _options.ConnectTimeout, cancellationToken).ConfigureAwait(false);
 
         var loginArgs = PhoenixPayloadCodec.EncodeLoginRequest(
             PhoenixLoginType.Login,
@@ -1604,26 +1621,29 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             throw new InvalidOperationException("GetSysInfo returned empty hardware identity.");
         }
 
-        if (!string.IsNullOrWhiteSpace(_options.ExpectedSerialNumber) &&
-            !string.Equals(sn, _options.ExpectedSerialNumber, StringComparison.Ordinal))
+        var target = Volatile.Read(ref _selectedTarget);
+        var expectedSerial = target?.SerialNumber ?? _options.ExpectedSerialNumber;
+        var expectedModel = target?.Model ?? _options.ExpectedModel;
+        if (!string.IsNullOrWhiteSpace(expectedSerial) &&
+            !string.Equals(sn, expectedSerial, StringComparison.Ordinal))
         {
             _hardwareIdentityMismatch = true;
             _canAcceptNewOrdinaryWork = false;
             _transport.Close();
             NotifyStatusSnapshotChanged();
             throw new HardwareIdentityMismatchException(
-                $"Hardware serial number mismatch: expected '{_options.ExpectedSerialNumber}', actual '{sn}'.");
+                $"Hardware serial number mismatch: expected '{expectedSerial}', actual '{sn}'.");
         }
 
-        if (!string.IsNullOrWhiteSpace(_options.ExpectedModel) &&
-            !string.Equals(model, _options.ExpectedModel, StringComparison.Ordinal))
+        if (!string.IsNullOrWhiteSpace(expectedModel) &&
+            !string.Equals(model, expectedModel, StringComparison.Ordinal))
         {
             _hardwareIdentityMismatch = true;
             _canAcceptNewOrdinaryWork = false;
             _transport.Close();
             NotifyStatusSnapshotChanged();
             throw new HardwareIdentityMismatchException(
-                $"Hardware model mismatch: expected '{_options.ExpectedModel}', actual '{model}'.");
+                $"Hardware model mismatch: expected '{expectedModel}', actual '{model}'.");
         }
 
         _hardwareIdentityMismatch = false;
@@ -1701,14 +1721,16 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
     private void StartInProcessReconnectLoop()
     {
-        if (_shuttingDown || _hardwareIdentityMismatch || IsConnected)
+        if (_shuttingDown || _hardwareIdentityMismatch || IsConnected ||
+            (_options.AwaitSelectedInstrument && SelectedInstrumentId is null))
         {
             return;
         }
 
         lock (_reconnectSync)
         {
-            if (_shuttingDown || _hardwareIdentityMismatch || IsConnected)
+            if (_shuttingDown || _hardwareIdentityMismatch || IsConnected ||
+                (_options.AwaitSelectedInstrument && SelectedInstrumentId is null))
             {
                 return;
             }
@@ -2234,6 +2256,11 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     {
         lock (_activeOpSync)
         {
+            if (_options.AwaitSelectedInstrument && SelectedInstrumentId is null)
+            {
+                return TargetOutcome(false, false, "Select an instrument before rebuilding its connection.");
+            }
+
             if (_shuttingDown)
             {
                 return new RebuildInstrumentSessionOutcome(
@@ -2393,6 +2420,134 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             }
         }
     }
+
+    internal async Task<RebuildInstrumentSessionOutcome> ChangeInstrumentTargetAsync(
+        InstrumentConnectionTarget? target, bool recoverTarget, CancellationToken ct)
+    {
+        lock (_activeOpSync)
+        {
+            if (!_options.AwaitSelectedInstrument || _shuttingDown || _rebuildingSession)
+            {
+                return TargetOutcome(false, false, "DeviceHost cannot change its instrument target at this time.");
+            }
+
+            if (ActiveOperationId is { } activeOperation)
+            {
+                return TargetOutcome(false, false, $"Operation '{activeOperation}' is still active.");
+            }
+
+            _rebuildingSession = true;
+        }
+
+        try
+        {
+            var current = Volatile.Read(ref _selectedTarget);
+            if (target is not null && current is not null)
+            {
+                return current.Equals(target)
+                    ? TargetOutcome(true, IsConnected, IsConnected ? null : "The current instrument is reconnecting.")
+                    : TargetOutcome(false, false, "Release the current instrument before connecting a different target.");
+            }
+
+            if ((!recoverTarget || target is null) && Store.HasUnreconciledState)
+            {
+                return TargetOutcome(false, false, "DeviceHost has unresolved operations or pending spectrum handoff.");
+            }
+
+            if (target is null)
+            {
+                if (current is null)
+                {
+                    return TargetOutcome(true, true, null);
+                }
+
+                var observed = await ObserveIdleSystemStateAsync(ct).ConfigureAwait(false);
+                if (!observed.Succeeded || observed.SystemState != PhoenixSystemState.Idle ||
+                    observed.ErrorCode != 0 || !IsConnected || Store.HasUnreconciledState)
+                {
+                    return TargetOutcome(false, false, "Release requires a reachable instrument verified idle and no pending handoff.");
+                }
+            }
+
+            await _serialChannel.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                SetAcceptanceGate(false);
+                if (target is null)
+                {
+                    var logoutArgs = PhoenixPayloadCodec.EncodeLoginRequest(
+                        PhoenixLoginType.Logout, _options.AuthKey, _options.ControllerUserName);
+                    var logout = await _transport.SendSingleResponseAsync(
+                        PhoenixCommandIds.UserLogin, logoutArgs, _options.CommandTimeout, ct).ConfigureAwait(false);
+                    if (!logout.Succeeded || logout.FinalResponse?.ResponseType != PhoenixResponseType.Success)
+                    {
+                        return TargetOutcome(false, false, "Exclusive Controller release could not be verified.");
+                    }
+
+                    _transport.Close();
+                    await Journal.IncrementConnectionGenerationAsync(ct).ConfigureAwait(false);
+                    Volatile.Write(ref _selectedTarget, null);
+                    HardwareIdentity = null;
+                    _hardwareIdentityMismatch = false;
+                    return TargetOutcome(true, true, null);
+                }
+
+                Volatile.Write(ref _selectedTarget, target);
+                HardwareIdentity = null;
+                _hardwareIdentityMismatch = false;
+                try
+                {
+                    await ConnectLoginAndVerifyAsync(ct).ConfigureAwait(false);
+                    RecordConnectedStartupStages();
+                    return TargetOutcome(true, true, null);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    _transport.Close();
+                    HardwareIdentity = null;
+                    if (recoverTarget)
+                    {
+                        StartInProcessReconnectLoop();
+                    }
+                    else
+                    {
+                        Volatile.Write(ref _selectedTarget, null);
+                    }
+
+                    return TargetOutcome(true, false, $"Could not connect to {target.Host}:{target.Port}. {ex.Message}");
+                }
+                catch (OperationCanceledException)
+                {
+                    _transport.Close();
+                    HardwareIdentity = null;
+                    if (recoverTarget)
+                    {
+                        StartInProcessReconnectLoop();
+                    }
+                    else
+                    {
+                        Volatile.Write(ref _selectedTarget, null);
+                    }
+
+                    throw;
+                }
+            }
+            finally
+            {
+                _serialChannel.Release();
+            }
+        }
+        finally
+        {
+            lock (_activeOpSync)
+            {
+                _rebuildingSession = false;
+            }
+        }
+    }
+
+    private RebuildInstrumentSessionOutcome TargetOutcome(bool accepted, bool succeeded, string? detail) =>
+        new(accepted, succeeded, Store.ConnectionSessionId, Store.ConnectionGeneration, CurrentInstrumentLinkState, detail);
 
     private bool TryEvaluateInFlightSpaceIfDue(
         ref DateTimeOffset? lastSpaceCheckUtc,

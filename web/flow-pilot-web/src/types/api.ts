@@ -157,7 +157,8 @@ export type InstrumentLinkState =
   | 'RECONNECTING_FAST'
   | 'OFFLINE_RETRYING'
   | 'POLLING_TIMEOUT_HOLD'
-  | 'HARDWARE_IDENTITY_MISMATCH';
+  | 'HARDWARE_IDENTITY_MISMATCH'
+  | 'NOT_SELECTED';
 
 export type HostBlockingReasonCode =
   | 'UNSPECIFIED'
@@ -172,7 +173,8 @@ export type HostBlockingReasonCode =
   | 'RECOVERY_CONFIRMATION_REQUIRED'
   | 'INSUFFICIENT_STORAGE_SPACE'
   | 'CONFIRMATION_SYNC_PENDING'
-  | 'SHUTTING_DOWN';
+  | 'SHUTTING_DOWN'
+  | 'INSTRUMENT_NOT_SELECTED';
 
 export interface HostBlockingReason {
   code: HostBlockingReasonCode | string;
@@ -250,6 +252,13 @@ export interface SystemStatusResponse {
   canAcceptNewWork: boolean;
   serverPermit: ServerPermitStatus;
   deviceHostReadiness: DeviceHostReadinessStatus;
+  instrumentSelection?: WorkstationInstrumentSelection | null;
+  currentInstrument?: { displayName: string | null; serialNumber: string } | null;
+}
+
+export interface WorkstationInstrumentSelection {
+  activeInstrumentId: string | null;
+  lastInstrumentId: string | null;
 }
 
 export interface StartAcquisitionPayload {

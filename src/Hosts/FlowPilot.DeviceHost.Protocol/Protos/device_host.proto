@@ -77,6 +77,7 @@ enum InstrumentLinkState {
   INSTRUMENT_LINK_STATE_OFFLINE_RETRYING = 3;
   INSTRUMENT_LINK_STATE_POLLING_TIMEOUT_HOLD = 4;
   INSTRUMENT_LINK_STATE_HARDWARE_IDENTITY_MISMATCH = 5;
+  INSTRUMENT_LINK_STATE_NOT_SELECTED = 6;
 }
 
 enum HostBlockingReasonCode {
@@ -93,6 +94,7 @@ enum HostBlockingReasonCode {
   HOST_BLOCKING_REASON_CODE_INSUFFICIENT_STORAGE_SPACE = 10;
   HOST_BLOCKING_REASON_CODE_CONFIRMATION_SYNC_PENDING = 11;
   HOST_BLOCKING_REASON_CODE_SHUTTING_DOWN = 12;
+  HOST_BLOCKING_REASON_CODE_INSTRUMENT_NOT_SELECTED = 13;
 }
 
 message HostBlockingReason {
@@ -114,6 +116,7 @@ message HostStatusSnapshot {
   repeated HostBlockingReason blocking_reasons = 10;
   uint32 pending_spool_chunks = 11;
   optional string active_operation_id = 12;
+  optional string selected_instrument_id = 13;
 }
 
 // ============================================================================
@@ -296,6 +299,7 @@ message GateUpdateNotice {
   optional string confirmation_id = 5;
   optional string confirmed_at_utc = 6;
   string spectrum_bind_correlation_id = 7;
+  string connection_session_id = 8;
 }
 
 message HeartbeatPing {
@@ -310,6 +314,17 @@ message HeartbeatPong {
 
 message RebuildInstrumentSessionRequest {
   string reason = 1;
+  InstrumentConnectionTarget target = 2;
+  bool release_target = 3;
+  bool recover_target = 4;
+}
+
+message InstrumentConnectionTarget {
+  string instrument_id = 1;
+  string host = 2;
+  int32 port = 3;
+  string model = 4;
+  string serial_number = 5;
 }
 
 message RebuildInstrumentSessionResponse {

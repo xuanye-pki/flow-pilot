@@ -816,6 +816,173 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Assert.Equal(3, simulator.Faults.ObservedPassiveScanCommands);
     }
 
+    private sealed class PostgresRequiredFactAttribute : FactAttribute
+    {
+        public PostgresRequiredFactAttribute()
+        {
+            Skip = string.IsNullOrWhiteSpace(GetPostgresConnectionString()) ? "FLOWPILOT_TEST_POSTGRES is required." : null;
+        }
+    }
+
+    [PostgresRequiredFact]
+    public async Task ManagedSelectionRecoversOnlyTheOriginalInstrumentAndPreselectsAfterIdleRestart()
+    {
+        var connectionString = GetPostgresConnectionString()!;
+        var lockDir = Path.Combine(_tempDir, "locks");
+        await ResetAndMigrateDatabaseAsync(connectionString, lockDir);
+        var a = StartSimulator("SIM-RECOVERY-A");
+        var b = StartSimulator("SIM-RECOVERY-B");
+        var udsPath = Path.Combine(_tempDir, "server.sock");
+        var storageRoot = Path.Combine(_tempDir, "storage");
+        var journal = Path.Combine(_tempDir, "managed.db");
+        var adminPath = Path.Combine(_tempDir, "admin.sock");
+        using var client = new HttpClient
+        {
+            BaseAddress = new Uri($"http://127.0.0.1:{GetFreeTcpPort()}"), Timeout = TimeSpan.FromSeconds(20),
+        };
+
+        Process StartServer() => StartServerChildProcess(connectionString, client.BaseAddress!, udsPath,
+            storageRoot, lockDir, useFixedTarget: false);
+        Process StartHost() => StartDeviceHostChildProcess(udsPath, 0, journal, adminPath, lockDir, useFixedTarget: false);
+        async Task<JsonDocument> GetStatusAsync() =>
+            JsonDocument.Parse(await client.GetStringAsync("/api/system/status"));
+        async Task WaitForReadyAsync() => await WaitUntilAsync(async () =>
+        {
+            using var status = await GetStatusAsync();
+            return status.RootElement.GetProperty("canAcceptNewWork").GetBoolean();
+        }, TimeSpan.FromSeconds(15), () => client.GetStringAsync("/api/system/status").GetAwaiter().GetResult());
+        async Task<string> RegisterAsync(string name, string serial, int port)
+        {
+            using var response = await client.PostAsJsonAsync("/api/instruments",
+                new { displayName = name, model = "GA", serialNumber = serial, host = "127.0.0.1", port });
+            response.EnsureSuccessStatusCode();
+            using var registered = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            return registered.RootElement.GetProperty("instrumentId").GetString()!;
+        }
+
+        var server = StartServer();
+        await WaitForServerChildAsync(server, client);
+        var host = StartHost();
+        var idA = await RegisterAsync("Recovery A", "SIM-RECOVERY-A", a.Port);
+        var idB = await RegisterAsync("Recovery B", "SIM-RECOVERY-B", b.Port);
+        await WaitUntilAsync(async () =>
+        {
+            using var status = await GetStatusAsync();
+            return status.RootElement.GetProperty("deviceHostReadiness").GetProperty("spectrumStreamConnected").GetBoolean();
+        }, TimeSpan.FromSeconds(12));
+        using (var select = await client.PutAsJsonAsync("/api/instruments/selection", new { instrumentId = idB }))
+        {
+            Assert.True(select.IsSuccessStatusCode, await select.Content.ReadAsStringAsync());
+        }
+        await WaitForReadyAsync();
+        string connectionSession;
+        using (var status = await GetStatusAsync())
+        {
+            connectionSession = status.RootElement.GetProperty("deviceHostReadiness").GetProperty("connectionSessionId").GetString()!;
+        }
+
+        b.Faults.InjectCommandFault(PhoenixCommandIds.GetSysState,
+            new CommandFaultRule(DisconnectAfterAck: true, RemainingCount: 1));
+        await WaitUntilAsync(async () =>
+        {
+            using var status = await GetStatusAsync();
+            var root = status.RootElement;
+            return root.GetProperty("canAcceptNewWork").GetBoolean() &&
+                root.GetProperty("instrumentId").GetString() == idB &&
+                root.GetProperty("deviceHostReadiness").GetProperty("connectionSessionId").GetString() != connectionSession;
+        }, TimeSpan.FromSeconds(15));
+        Assert.Null(a.State.GetActiveController());
+
+        var barrier = b.Faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
+        using var start = await client.PostAsJsonAsync("/api/acquisitions", new
+        {
+            instrumentId = idB, startWavelengthNm = 400, endWavelengthNm = 420, intervalNm = 1,
+        });
+        Assert.True(start.StatusCode == HttpStatusCode.Accepted, await start.Content.ReadAsStringAsync());
+        var original = (await start.Content.ReadFromJsonAsync<AcquisitionRecord>(JsonOptions))!;
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await barrier.WaitUntilReachedAsync(deadline.Token);
+            await WaitUntilAsync(async () =>
+            {
+                var query = await LocalAdminUdsClient.QueryAsync(adminPath, original.OperationId!.Value.ToString("D"));
+                return query.Operation is { Found: true, ObservedPoints: > 0 };
+            }, TimeSpan.FromSeconds(10));
+
+            server.Kill(entireProcessTree: true);
+            await server.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            host.Kill(entireProcessTree: true);
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            barrier.Release();
+        }
+
+        server = StartServer();
+        await WaitForServerChildAsync(server, client);
+        host = StartHost();
+        long runtimeVersion = 0;
+        await WaitUntilAsync(async () =>
+        {
+            using var status = await GetStatusAsync();
+            var root = status.RootElement;
+            var permit = root.GetProperty("serverPermit");
+            if (!permit.GetProperty("canSubmitConfirmation").GetBoolean())
+            {
+                return false;
+            }
+            Assert.Equal(idB, root.GetProperty("instrumentId").GetString());
+            Assert.False(root.GetProperty("canAcceptNewWork").GetBoolean());
+            runtimeVersion = permit.GetProperty("runtimeVersion").GetInt64();
+            return true;
+        }, TimeSpan.FromSeconds(22), () => client.GetStringAsync("/api/system/status").GetAwaiter().GetResult());
+
+        var url = $"/api/acquisitions/{original.AcquisitionId:D}";
+        var recovered = (await client.GetFromJsonAsync<AcquisitionRecord>(url, JsonOptions))!;
+        Assert.Equal(idB, recovered.InstrumentId);
+        Assert.Equal(original.OperationId, recovered.OperationId);
+        Assert.Equal(AcquisitionState.Unknown, recovered.State);
+        Assert.InRange(recovered.ReceivedPointCount, 1, recovered.ExpectedPointCount - 1);
+        var savedSpectrum = await client.GetByteArrayAsync(url + "/sp");
+        Assert.NotEmpty(savedSpectrum);
+        using (var rejected = await client.PutAsJsonAsync("/api/instruments/selection", new { instrumentId = idA }))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+        }
+        Assert.Equal(0, a.Faults.ObservedPassiveScanCommands);
+        Assert.Equal(1, b.Faults.ObservedPassiveScanCommands);
+
+        using (var confirm = await client.PostAsJsonAsync("/api/system/confirm-recovery", new
+        {
+            instrumentId = idB, operatorName = "Recovery operator", reason = "Checked the original instrument and partial spectrum",
+            expectedRuntimeVersion = runtimeVersion, confirmedOperationIds = new[] { original.OperationId },
+        }))
+        {
+            Assert.True(confirm.IsSuccessStatusCode, await confirm.Content.ReadAsStringAsync());
+        }
+        await WaitForReadyAsync();
+
+        // Restart Server with no pending responsibility while the original DeviceHost is still running.
+        server.Kill(entireProcessTree: true);
+        await server.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        server = StartServer();
+        await WaitForServerChildAsync(server, client);
+        await WaitUntilAsync(async () =>
+        {
+            using var status = await GetStatusAsync();
+            var root = status.RootElement;
+            return root.GetProperty("deviceHostReadiness").GetProperty("spectrumStreamConnected").GetBoolean() &&
+                root.GetProperty("instrumentSelection").GetProperty("activeInstrumentId").ValueKind == JsonValueKind.Null &&
+                root.GetProperty("instrumentSelection").GetProperty("lastInstrumentId").GetString() == idB;
+        }, TimeSpan.FromSeconds(15), () => client.GetStringAsync("/api/system/status").GetAwaiter().GetResult());
+        Assert.False(host.HasExited);
+        Assert.Null(b.State.GetActiveController());
+        Assert.Equal(savedSpectrum, await client.GetByteArrayAsync(url + "/sp"));
+        Assert.Equal(1, b.Faults.ObservedPassiveScanCommands);
+    }
+
     [Fact]
     public async Task FT17_ChunkDuplicateOutOfOrderConflictQuarantineAndInstrumentDisconnectBranchAPartialSpectrum()
     {
@@ -1510,12 +1677,12 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Assert.Null(await fx.DeviceSession!.Journal.GetOperationAsync(opId.ToString("D")));
     }
 
-    private PhoenixVirtualInstrument StartSimulator()
+    private PhoenixVirtualInstrument StartSimulator(string serialNumber = "SIM-L35-S106-E2E")
     {
         var options = new PhoenixInstrumentOptions
         {
             Port = 0,
-            SerialNumber = "SIM-L35-S106-E2E",
+            SerialNumber = serialNumber,
             Model = "GA",
         };
         options.ApplyHardwareProfile(SimulatorHardwareProfile.Lambda35Peak_0_4_5_18);
@@ -1526,7 +1693,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
     }
 
     private Process StartServerChildProcess(
-        string connectionString, Uri httpAddress, string udsPath, string storageRoot, string lockDir)
+        string connectionString, Uri httpAddress, string udsPath, string storageRoot, string lockDir, bool useFixedTarget = true)
     {
         var psi = new ProcessStartInfo("dotnet")
         {
@@ -1549,6 +1716,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         psi.Environment["FlowPilot__DeviceHost__UdsSocketPath"] = udsPath;
         psi.Environment["FlowPilot__DeviceHost__RegisteredDeviceHostId"] = "host-1";
         psi.Environment["FlowPilot__Instruments__DefaultModel"] = "GA";
+        psi.Environment["FlowPilot__Instruments__UseFixedTarget"] = useFixedTarget.ToString();
         psi.Environment["FlowPilot__Instruments__DefaultSerialNumber"] = "SIM-L35-S106-E2E";
         psi.Environment["FlowPilot__Measurement__RescanIntervalMs"] = "100";
         psi.Environment["Logging__LogLevel__Default"] = "Warning";
@@ -1584,7 +1752,8 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         int instrumentPort,
         string journalDbPath,
         string adminSocketPath,
-        string lockDir)
+        string lockDir,
+        bool useFixedTarget = true)
     {
         var dllPath = ResolveDeviceHostDllPath();
         var psi = new ProcessStartInfo("dotnet", $"\"{dllPath}\"")
@@ -1604,6 +1773,12 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         psi.Environment["FlowPilot__DeviceHost__ReconnectMaxBackoffMs"] = "200";
         psi.Environment["FlowPilot__Runtime__LockDirectory"] = lockDir;
         psi.Environment["FlowPilot__Instrument__Host"] = "127.0.0.1";
+        psi.Environment["DOTNET_ENVIRONMENT"] = "Development";
+        psi.Environment["FlowPilot__Instrument__UseFixedTarget"] = useFixedTarget.ToString();
+        if (!useFixedTarget)
+        {
+            psi.Environment["FlowPilot__Instrument__IdleObservationIntervalMs"] = "100";
+        }
         psi.Environment["FlowPilot__Instrument__Port"] = instrumentPort.ToString();
         psi.Environment["FlowPilot__Instrument__ExpectedModel"] = "GA";
         psi.Environment["FlowPilot__Instrument__ExpectedSerialNumber"] = "SIM-L35-S106-E2E";

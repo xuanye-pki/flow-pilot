@@ -27,6 +27,7 @@ public static class DeviceHostAdapterRegistration
         services.TryAddSingleton<IDeviceHostRegistry>(_ => new SingleRegisteredDeviceHostRegistry(preRegisteredHost));
         services.TryAddSingleton<DeviceHostBridgeCoordinator>();
         services.TryAddSingleton<IDeviceHostGateway>(sp => sp.GetRequiredService<DeviceHostBridgeCoordinator>());
+        services.TryAddSingleton<IDeviceHostInstrumentTarget>(sp => sp.GetRequiredService<DeviceHostBridgeCoordinator>());
         return services;
     }
 

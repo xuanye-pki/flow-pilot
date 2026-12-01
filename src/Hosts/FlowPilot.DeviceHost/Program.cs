@@ -97,12 +97,15 @@ using (singleInstanceLock)
     LocalAdminUdsServer? localAdminServer = null;
 
     var instrumentPort = builder.Configuration.GetValue<int?>("FlowPilot:Instrument:Port");
-    if (instrumentPort is > 0)
+    var fixedTarget = builder.Environment.IsDevelopment() &&
+        builder.Configuration.GetValue<bool>("FlowPilot:Instrument:UseFixedTarget");
+    if (clientTransportOptions is not null || (fixedTarget && instrumentPort is > 0))
     {
         var phoenixOptions = new PhoenixConnectionOptions
         {
             Host = builder.Configuration["FlowPilot:Instrument:Host"] ?? "127.0.0.1",
-            Port = instrumentPort.Value,
+            Port = instrumentPort.GetValueOrDefault(),
+            AwaitSelectedInstrument = !fixedTarget || instrumentPort is not > 0,
             ExpectedSerialNumber = builder.Configuration["FlowPilot:Instrument:ExpectedSerialNumber"],
             ExpectedModel = builder.Configuration["FlowPilot:Instrument:ExpectedModel"],
             IdleObservationInterval = TimeSpan.FromMilliseconds(

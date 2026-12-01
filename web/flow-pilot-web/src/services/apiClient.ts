@@ -10,6 +10,7 @@ import {
   type RebuildInstrumentSessionResult,
   type StartAcquisitionPayload,
   type SystemStatusResponse,
+  type WorkstationInstrumentSelection,
 } from '../types/api';
 import type {
   ChiantiDefinition,
@@ -32,6 +33,7 @@ export class ApiError extends Error {
 }
 
 export interface FlowPilotApiClient {
+  instruments?: ReturnType<typeof createInstrumentApiClient>;
   getSystemStatus(instrumentId?: string): Promise<SystemStatusResponse>;
   confirmRecovery(payload: ConfirmRecoveryPayload): Promise<void>;
   listAcquisitions(limit?: number, offset?: number): Promise<AcquisitionListResult>;
@@ -101,6 +103,7 @@ function createJsonRequester(fetchImpl: typeof fetch) {
 export function createHttpApiClient(fetchImpl: typeof fetch = fetch): FlowPilotApiClient {
   const requestJson = createJsonRequester(fetchImpl);
   return {
+    instruments: createInstrumentApiClient(fetchImpl),
     async getSystemStatus(instrumentId?: string): Promise<SystemStatusResponse> {
       const qs = instrumentId ? `?instrumentId=${encodeURIComponent(instrumentId)}` : '';
       return requestJson<SystemStatusResponse>(`/api/system/status${qs}`);
@@ -168,6 +171,43 @@ export function createHttpApiClient(fetchImpl: typeof fetch = fetch): FlowPilotA
         body: JSON.stringify(payload ?? {}),
       });
     },
+  };
+}
+
+export interface RegisteredInstrument {
+  instrumentId: string;
+  displayName: string | null;
+  model: string;
+  serialNumber: string;
+  host: string | null;
+  port: number | null;
+  isEnabled: boolean;
+  hasConnectionDetails: boolean;
+  canConnect: boolean;
+}
+
+interface InstrumentDetails {
+  displayName: string;
+  host?: string;
+  port?: number;
+  isEnabled?: boolean;
+}
+
+function createInstrumentApiClient(fetchImpl: typeof fetch) {
+  const request = createJsonRequester(fetchImpl);
+  const base = '/api/instruments';
+  return {
+    list: () => request<RegisteredInstrument[]>(base),
+    select: (instrumentId: string | null) =>
+      request<WorkstationInstrumentSelection>(base + '/selection', instrumentId === null
+        ? { method: 'DELETE' }
+        : { method: 'PUT', body: JSON.stringify({ instrumentId }) }),
+    register: (details: InstrumentDetails & { model: string; serialNumber: string }) =>
+      request<RegisteredInstrument>(base, { method: 'POST', body: JSON.stringify(details) }),
+    update: (id: string, details: Partial<InstrumentDetails>) =>
+      request<RegisteredInstrument>(base + '/' + encodeURIComponent(id), {
+        method: 'PUT', body: JSON.stringify(details),
+      }),
   };
 }
 

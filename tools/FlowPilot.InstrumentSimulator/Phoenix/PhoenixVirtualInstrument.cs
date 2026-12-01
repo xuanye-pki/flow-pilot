@@ -36,6 +36,7 @@ public sealed class PhoenixVirtualInstrument : IAsyncDisposable
     public ISpectrumSource SpectrumSource { get; }
     public IPEndPoint? Endpoint => _listener.LocalEndpoint as IPEndPoint;
     public int Port => Endpoint?.Port ?? 0;
+    public event Action<PhoenixCommandId>? CommandReceived;
 
     public PhoenixVirtualInstrument(
         PhoenixInstrumentOptions? options = null,
@@ -150,7 +151,11 @@ public sealed class PhoenixVirtualInstrument : IAsyncDisposable
             {
                 try
                 {
-                    await session.RunAsync(_dispatcher.DispatchAsync).ConfigureAwait(false);
+                    await session.RunAsync((connection, frame, interference, ct) =>
+                    {
+                        CommandReceived?.Invoke(frame.Command!.Id);
+                        return _dispatcher.DispatchAsync(connection, frame, interference, ct);
+                    }).ConfigureAwait(false);
                 }
                 finally
                 {
