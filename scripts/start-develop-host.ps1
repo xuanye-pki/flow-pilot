@@ -11,7 +11,10 @@ force-stopped after 15 s. Supply PGPASSWORD through the environment and start Po
 Also start the calibrated Lambda 35 simulator and point both hosts at it.
 
 .PARAMETER SimulatorPort
-TCP port shared by the simulator and DeviceHost. Requires -Simulator.
+TCP port shared by the simulator and DeviceHost. Requires -Simulator or -ChiantiReplay.
+
+.PARAMETER ChiantiReplay
+Start the dedicated simulator with the Chianti 1 fixture and enable the replay workflow.
 
 .EXAMPLE
 .\scripts\start-develop-host.ps1 -Simulator
@@ -19,14 +22,15 @@ TCP port shared by the simulator and DeviceHost. Requires -Simulator.
 [CmdletBinding()]
 param(
     [switch]$Simulator,
+    [switch]$ChiantiReplay,
     [ValidateRange(1, 65535)]
     [int]$SimulatorPort = 7000
 )
 
 $ErrorActionPreference = 'Stop'
 
-if ($PSBoundParameters.ContainsKey('SimulatorPort') -and -not $Simulator) {
-    throw '-SimulatorPort requires -Simulator.'
+if ($PSBoundParameters.ContainsKey('SimulatorPort') -and -not ($Simulator -or $ChiantiReplay)) {
+    throw '-SimulatorPort requires -Simulator or -ChiantiReplay.'
 }
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -40,13 +44,17 @@ $devEnvironment = [ordered]@{
     DOTNET_ENVIRONMENT     = 'Development'
     ASPNETCORE_ENVIRONMENT = 'Development'
 }
-if ($Simulator) {
+if ($Simulator -or $ChiantiReplay) {
+    $simulatorSerial = if ($ChiantiReplay) { 'SIM-CHIANTI-0001' } else { 'SIM-PHOENIX-0001' }
     $devEnvironment['FlowPilot__Instrument__Host'] = '127.0.0.1'
     $devEnvironment['FlowPilot__Instrument__Port'] = "$SimulatorPort"
     $devEnvironment['FlowPilot__Instrument__ExpectedModel'] = 'GA'
-    $devEnvironment['FlowPilot__Instrument__ExpectedSerialNumber'] = 'SIM-PHOENIX-0001'
+    $devEnvironment['FlowPilot__Instrument__ExpectedSerialNumber'] = $simulatorSerial
     $devEnvironment['FlowPilot__Instruments__DefaultModel'] = 'GA'
-    $devEnvironment['FlowPilot__Instruments__DefaultSerialNumber'] = 'SIM-PHOENIX-0001'
+    $devEnvironment['FlowPilot__Instruments__DefaultSerialNumber'] = $simulatorSerial
+}
+if ($ChiantiReplay) {
+    $devEnvironment['FlowPilot__ChiantiReplay__Enabled'] = 'true'
 }
 
 $processes = @()
@@ -61,10 +69,15 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "dotnet build failed (exit $LASTEXITCODE)." }
 
     $launches = @()
-    if ($Simulator) {
+    if ($Simulator -or $ChiantiReplay) {
+        $simulatorMode = if ($ChiantiReplay) {
+            @('--chianti-replay')
+        } else {
+            @('--profile', 'lambda35-0.4.5.18', '--pre-calibrated')
+        }
         $launches += @{ Name = 'Simulator'; File = 'dotnet'; Args = @(
             'run', '--no-build', '--no-launch-profile', '--project', 'tools\FlowPilot.InstrumentSimulator.Cli', '--',
-            '--bind', '127.0.0.1', '--port', "$SimulatorPort", '--profile', 'lambda35-0.4.5.18', '--pre-calibrated') }
+            '--bind', '127.0.0.1', '--port', "$SimulatorPort") + $simulatorMode }
     }
     $launches += @{ Name = 'Server'; File = 'dotnet'; Args = @(
         'run', '--no-build', '--no-launch-profile', '--project', 'src\Hosts\FlowPilot.Server', '--',

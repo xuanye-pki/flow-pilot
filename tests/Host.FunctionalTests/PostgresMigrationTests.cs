@@ -96,12 +96,13 @@ public sealed class PostgresMigrationTests : IDisposable
         };
         using var serverLock = SingleInstanceLockFactory.Acquire(serverLockOptions, NullLogger.Instance);
 
-        // First run applies 0001..0004 migrations.
+        // First run applies 0001..0005 migrations.
         var firstRun = await DatabaseMigrationRunner.MigrateAsync(serverLock, connectionString, NullLogger.Instance);
         Assert.Contains("0001_s1_initial_schemas.sql", firstRun.AppliedVersions);
         Assert.Contains("0002_s1_windows_db_staging_fallback.sql", firstRun.AppliedVersions);
         Assert.Contains("0003_s1_frozen_permit_sessions.sql", firstRun.AppliedVersions);
         Assert.Contains("0004_s1_unknown_recovery_confirmations.sql", firstRun.AppliedVersions);
+        Assert.Contains("0005_chianti_replay.sql", firstRun.AppliedVersions);
         Assert.Empty(firstRun.SkippedVersions);
 
         // Second run is a clean idempotent no-op.
@@ -111,6 +112,7 @@ public sealed class PostgresMigrationTests : IDisposable
         Assert.Contains("0002_s1_windows_db_staging_fallback.sql", secondRun.SkippedVersions);
         Assert.Contains("0003_s1_frozen_permit_sessions.sql", secondRun.SkippedVersions);
         Assert.Contains("0004_s1_unknown_recovery_confirmations.sql", secondRun.SkippedVersions);
+        Assert.Contains("0005_chianti_replay.sql", secondRun.SkippedVersions);
 
         await using var conn = new NpgsqlConnection(connectionString);
         await conn.OpenAsync();
@@ -307,6 +309,9 @@ public sealed class PostgresMigrationTests : IDisposable
             DROP SCHEMA IF EXISTS measurement CASCADE;
             DROP SCHEMA IF EXISTS instruments CASCADE;
             DROP SCHEMA IF EXISTS scientific_data CASCADE;
+            DROP SCHEMA IF EXISTS workflow CASCADE;
+            DROP SCHEMA IF EXISTS samples CASCADE;
+            DROP SCHEMA IF EXISTS scientific_processing CASCADE;
             DROP TABLE IF EXISTS public.schema_migrations;
             """);
     }

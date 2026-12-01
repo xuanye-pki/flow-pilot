@@ -86,6 +86,7 @@ public sealed class CliArguments
     public bool PreCalibrated { get; private set; }
     public SimulatorHardwareProfile HardwareProfile { get; private set; } = SimulatorHardwareProfile.DeterministicDefault;
     public bool ClearPassiveBufferOnDisconnect { get; private set; } = true;
+    public bool ChiantiReplay { get; private set; }
     public SignalJitterMode JitterMode { get; private set; } = SignalJitterMode.None;
     public int RandomSeed { get; private set; } = 42;
     public string? FixturesDirectory { get; private set; }
@@ -94,6 +95,11 @@ public sealed class CliArguments
 
     public InMemorySpectrumSource CreateSpectrumSource()
     {
+        if (ChiantiReplay)
+        {
+            return new(InMemorySpectrumSource.LoadFromCsv(Path.Combine(AppContext.BaseDirectory, "chianti-1.csv")));
+        }
+
         var spectrumSource = new InMemorySpectrumSource();
         if (SpectrumFilePath is not null)
         {
@@ -125,6 +131,10 @@ public sealed class CliArguments
         }.ApplyHardwareProfile(HardwareProfile);
 
         mainboard.ClearPassiveBufferOnDisconnect = ClearPassiveBufferOnDisconnect;
+        if (ChiantiReplay)
+        {
+            mainboard.SerialNumber = "SIM-CHIANTI-0001";
+        }
 
         return new SimulatedWorkstationOptions
         {
@@ -176,6 +186,9 @@ public sealed class CliArguments
                     break;
                 case "--ignore-scan-speed":
                     result.IgnoreScanSpeed = true;
+                    break;
+                case "--chianti-replay":
+                    result.ChiantiReplay = true;
                     break;
                 case "--pre-calibrated":
                     result.PreCalibrated = true;
@@ -237,6 +250,20 @@ public sealed class CliArguments
             }
         }
 
+        if (result.ChiantiReplay)
+        {
+            if (!IPAddress.IsLoopback(result.BindAddress) || result.SpectrumFilePath is not null ||
+                result.FixturesDirectory is not null || result.StateFilePath is not null ||
+                result.AccessoryMode != AttachedAccessoryMode.None)
+            {
+                throw new ArgumentException("--chianti-replay requires loopback and its bundled fixture without state or accessory overrides.");
+            }
+            result.HardwareProfile = SimulatorHardwareProfile.Lambda35Peak_0_4_5_18;
+            result.PreCalibrated = true;
+            result.IgnoreScanSpeed = true;
+            result.JitterMode = SignalJitterMode.None;
+        }
+
         return result;
     }
 
@@ -252,6 +279,7 @@ public sealed class CliArguments
               --accessory <mode>                          Mutually exclusive accessory: none | cell-changer | autosampler (default: none)
               --autosampler-port <port>                   Legacy AutoSampler TCP port when --accessory autosampler (default: 7001)
               --ignore-scan-speed                         Disable physical scan speed pacing
+              --chianti-replay                            Use the fixed Chianti 1 fixture and replay simulator identity
               --pre-calibrated                            Start with power-on calibration marked complete
               --profile <name>                            Hardware behavior profile: default | lambda35-0.4.5.18 (default: default)
               --clear-passive-buffer-on-disconnect [bool] Clear passive scan buffer on TCP disconnect (default: true)

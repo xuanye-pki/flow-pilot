@@ -123,6 +123,8 @@ using (singleInstanceLock)
 
     var registeredHostId = deviceHostSection["RegisteredDeviceHostId"] ?? "host-1";
     var defaultInstrumentId = builder.Configuration["FlowPilot:Instruments:DefaultInstrumentId"] ?? "inst-phoenix-1";
+    var defaultInstrumentSerial = builder.Configuration["FlowPilot:Instruments:DefaultSerialNumber"] ?? "SIM-PHOENIX-0001";
+    var chiantiReplayEnabled = builder.Configuration.GetValue<bool>("FlowPilot:ChiantiReplay:Enabled");
     DeviceHostRegistration? preRegisteredHost = !string.IsNullOrWhiteSpace(deviceHostSection["RegisteredDeviceHostId"])
         ? new DeviceHostRegistration(
             DeviceHostId: registeredHostId,
@@ -169,6 +171,13 @@ using (singleInstanceLock)
         return 1;
     }
 
+    if (chiantiReplayEnabled && (!builder.Environment.IsDevelopment() || storageOptions is null ||
+        defaultInstrumentSerial != ChiantiReplayEndpoints.SimulatorSerialNumber))
+    {
+        Console.Error.WriteLine("[FlowPilot.Server] Fatal: Chianti replay requires Development, PostgreSQL and the registered Chianti simulator.");
+        return 1;
+    }
+
     if (storageOptions is not null)
     {
         builder.Services.AddServerIntegration();
@@ -183,7 +192,7 @@ using (singleInstanceLock)
             DefaultDeviceHostId = registeredHostId,
             DefaultInstrumentId = defaultInstrumentId,
             DefaultInstrumentModel = builder.Configuration["FlowPilot:Instruments:DefaultModel"] ?? "GA",
-            DefaultInstrumentSerialNumber = builder.Configuration["FlowPilot:Instruments:DefaultSerialNumber"] ?? "SIM-PHOENIX-0001",
+            DefaultInstrumentSerialNumber = defaultInstrumentSerial,
             TransportMode = string.IsNullOrWhiteSpace(rawTransport) ? "uds" : rawTransport,
         });
 
@@ -204,6 +213,11 @@ using (singleInstanceLock)
                 ActivePollDelay = TimeSpan.FromMilliseconds(Math.Max(10, activePollMs)),
                 EnableBackgroundWorker = builder.Configuration.GetValue<bool?>("FlowPilot:Measurement:EnableBackgroundWorker") ?? true,
             });
+
+        if (chiantiReplayEnabled)
+        {
+            builder.Services.AddChiantiReplay(storageOptions.ConnectionString, defaultInstrumentId);
+        }
     }
 
     var app = builder.Build();
@@ -232,6 +246,10 @@ using (singleInstanceLock)
     app.MapGet("/health/gate", (RuntimeGateState state) => Results.Ok(state.GetSnapshot()));
     app.MapDeviceHostGrpcBridge();
     app.MapAcquisitionApi();
+    if (chiantiReplayEnabled)
+    {
+        app.MapChiantiReplay();
+    }
     app.MapHub<AcquisitionHub>("/hubs/acquisitions");
 
     await app.RunAsync();

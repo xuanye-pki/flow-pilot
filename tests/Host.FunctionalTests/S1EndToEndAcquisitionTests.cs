@@ -11,6 +11,7 @@ using FlowPilot.HostRuntime;
 using FlowPilot.InstrumentSimulator.Configuration;
 using FlowPilot.InstrumentSimulator.Faults;
 using FlowPilot.InstrumentSimulator.Phoenix;
+using FlowPilot.InstrumentSimulator.Spectra;
 using FlowPilot.Modules.Instruments;
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement;
@@ -107,6 +108,9 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
                 DROP SCHEMA IF EXISTS measurement CASCADE;
                 DROP SCHEMA IF EXISTS instruments CASCADE;
                 DROP SCHEMA IF EXISTS scientific_data CASCADE;
+                DROP SCHEMA IF EXISTS workflow CASCADE;
+                DROP SCHEMA IF EXISTS samples CASCADE;
+                DROP SCHEMA IF EXISTS scientific_processing CASCADE;
                 DROP TABLE IF EXISTS public.schema_migrations;
                 """);
         }
@@ -139,7 +143,8 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         TimeSpan? rescanInterval = null,
         ISignalDispatcher? customSignalDispatcher = null,
         bool connectDeviceHost = true,
-        bool enableBackgroundWorker = true)
+        bool enableBackgroundWorker = true,
+        ISpectrumSource? spectrumSource = null)
     {
         var lockDir = Path.Combine(_tempDir, "locks");
         var storageRoot = Path.Combine(_tempDir, "storage");
@@ -153,12 +158,17 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         var simOptions = new PhoenixInstrumentOptions
         {
             Port = 0,
-            SerialNumber = "SIM-L35-E2E-001",
+            SerialNumber = spectrumSource is null ? "SIM-L35-E2E-001" : ChiantiReplayEndpoints.SimulatorSerialNumber,
             Model = "GA",
         };
         simOptions.ApplyHardwareProfile(SimulatorHardwareProfile.Lambda35Peak_0_4_5_18);
+        if (spectrumSource is not null)
+        {
+            simOptions.IgnoreScanSpeed = true;
+            simOptions.JitterMode = SignalJitterMode.None;
+        }
         var faults = new SimulatorFaultController();
-        var simulator = new PhoenixVirtualInstrument(simOptions, faults: faults);
+        var simulator = new PhoenixVirtualInstrument(simOptions, spectrumSource, faults);
         simulator.Start();
         _asyncDisposables.Add(simulator);
 
@@ -191,7 +201,7 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
             DefaultDeviceHostId = "host-1",
             DefaultInstrumentId = "inst-phoenix-1",
             DefaultInstrumentModel = "GA",
-            DefaultInstrumentSerialNumber = "SIM-L35-E2E-001",
+            DefaultInstrumentSerialNumber = simOptions.SerialNumber,
             TransportMode = "uds",
         });
 
@@ -223,6 +233,10 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
 
         builder.Services.AddServerDeviceHostAdapter(new DeviceHostRegistration("host-1"));
         builder.Services.AddServerIntegration();
+        if (spectrumSource is not null)
+        {
+            builder.Services.AddChiantiReplay(connectionString, "inst-phoenix-1");
+        }
 
         var app = builder.Build();
         var instrumentRuntime = app.Services.GetRequiredService<IInstrumentRuntimeService>();
@@ -231,6 +245,10 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         app.MapHealthChecks("/health/live");
         app.MapDeviceHostGrpcBridge();
         app.MapAcquisitionApi();
+        if (spectrumSource is not null)
+        {
+            app.MapChiantiReplay();
+        }
 
         await app.StartAsync();
         _asyncDisposables.Add(app);
@@ -304,6 +322,111 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
             AcquisitionService = app.Services.GetRequiredService<IMeasurementAcquisitionService>(),
             SpCodec = app.Services.GetRequiredService<ISpSpectrumCodec>(),
         };
+    }
+
+    private sealed class PostgresRequiredFactAttribute : FactAttribute
+    {
+        public PostgresRequiredFactAttribute()
+        {
+            Skip = string.IsNullOrWhiteSpace(GetPostgresConnectionString()) ? "FLOWPILOT_TEST_POSTGRES is required." : null;
+        }
+    }
+
+    [PostgresRequiredFact]
+    public async Task ChiantiReplayPublishesRunsAndRegistersOneResultFromTheDownloadedSpectrum()
+    {
+        var connectionString = GetPostgresConnectionString();
+        Assert.False(string.IsNullOrWhiteSpace(connectionString));
+
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(root.FullName, "FlowPilot.sln")))
+        {
+            root = root.Parent ?? throw new DirectoryNotFoundException("FlowPilot.sln");
+        }
+        var fixture = Path.Combine(root.FullName, "tests", "fixtures", "wine-analysis", "samples", "chianti-1.csv");
+        var source = new InMemorySpectrumSource(InMemorySpectrumSource.LoadFromCsv(fixture));
+        var harness = await StartFullStackAsync(connectionString!, spectrumSource: source);
+        var client = harness.HttpClient;
+        const string api = "/api/chianti-replay";
+
+        async Task<JsonElement> PostAsync(string path, object body)
+        {
+            using var response = await client.PostAsJsonAsync(api + path, body);
+            response.EnsureSuccessStatusCode();
+            return await response.Content.ReadFromJsonAsync<JsonElement>();
+        }
+
+        var draft = await client.GetFromJsonAsync<JsonElement>(api + "/definition");
+        Assert.Equal(JsonValueKind.Null, draft.GetProperty("published").ValueKind);
+        Assert.Equal(new[] { "preparation", "visible-scan", "colour-intensity", "register-result" },
+            draft.GetProperty("draft").GetProperty("steps").EnumerateArray().Select(step => step.GetProperty("id").GetString()));
+        var published = await PostAsync("/publish", new { });
+        var versionId = published.GetProperty("versionId").GetGuid();
+        Assert.Equal("visible-scan", published.GetProperty("plan").GetProperty("binding").GetProperty("spectrumStepId").GetString());
+
+        var sample = await PostAsync("/samples", new { number = "W-001", name = "Chianti 1" });
+        var sampleId = sample.GetProperty("sampleId").GetGuid();
+        var samples = await client.GetFromJsonAsync<JsonElement>(api + "/samples");
+        Assert.Contains(samples.EnumerateArray(), row => row.GetProperty("sampleId").GetGuid() == sampleId);
+        var run = await PostAsync("/runs", new { sampleId, versionId });
+        var runId = run.GetProperty("runId").GetGuid();
+        var wait = run.GetProperty("preparation");
+        Assert.Equal("AwaitingPreparation", run.GetProperty("state").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(wait.GetProperty("reason").GetString()));
+        Assert.Equal(JsonValueKind.Null, wait.GetProperty("confirmedAtUtc").ValueKind);
+        var acquisitionsBeforeConfirmation = await client.GetFromJsonAsync<JsonElement>("/api/acquisitions");
+        Assert.Equal(0, acquisitionsBeforeConfirmation.GetProperty("totalCount").GetInt32());
+        var confirmation = await PostAsync($"/runs/{runId:D}/confirm-preparation", new { operatorName = "Replay operator" });
+        Assert.Equal("Scanning", confirmation.GetProperty("state").GetString());
+        Assert.Equal("Replay operator", confirmation.GetProperty("preparation").GetProperty("operatorName").GetString());
+
+        JsonElement settled = default;
+        await WaitUntilAsync(async () =>
+        {
+            settled = await client.GetFromJsonAsync<JsonElement>(api + $"/runs/{runId:D}");
+            return settled.GetProperty("state").GetString() is "Completed" or "Failed";
+        }, TimeSpan.FromSeconds(30));
+        Assert.True(settled.GetProperty("state").GetString() == "Completed", settled.ToString());
+
+        var history = await client.GetFromJsonAsync<JsonElement>(api + "/results");
+        var resultId = Assert.Single(history.EnumerateArray()).GetProperty("resultId").GetGuid();
+        var result = await client.GetFromJsonAsync<JsonElement>(api + $"/results/{resultId:D}");
+        Assert.Equal(runId, result.GetProperty("runId").GetGuid());
+        Assert.Equal(sampleId, result.GetProperty("sample").GetProperty("sampleId").GetGuid());
+        Assert.Equal("W-001", result.GetProperty("sample").GetProperty("number").GetString());
+        Assert.Equal("Chianti 1", result.GetProperty("sample").GetProperty("name").GetString());
+        Assert.Equal(versionId, result.GetProperty("workflow").GetProperty("versionId").GetGuid());
+        Assert.All(result.GetProperty("steps").EnumerateArray(),
+            step => Assert.Equal("Completed", step.GetProperty("state").GetString()));
+        Assert.Equal(wait.GetProperty("waitId").GetGuid(), result.GetProperty("preparation").GetProperty("waitId").GetGuid());
+        Assert.Equal("Replay operator", result.GetProperty("preparation").GetProperty("operatorName").GetString());
+
+        var calculation = result.GetProperty("result");
+        Assert.NotEqual(Guid.Empty, calculation.GetProperty("calculationId").GetGuid());
+        Assert.Equal("chianti-1:absorbance_reconstructed", calculation.GetProperty("simulatorSource").GetString());
+        Assert.Equal("wine-colour-intensity/v1", calculation.GetProperty("algorithmVersion").GetString());
+        var acquisitionId = calculation.GetProperty("acquisitionId").GetGuid();
+        var acquisition = await client.GetFromJsonAsync<AcquisitionRecord>($"/api/acquisitions/{acquisitionId:D}", JsonOptions);
+        Assert.NotNull(acquisition);
+        Assert.Equal(AcquisitionState.Completed, acquisition.State);
+        Assert.Equal(calculation.GetProperty("artifactId").GetGuid(), acquisition.ArtifactId);
+        Assert.NotNull(acquisition.OperationId);
+
+        using var download = await client.GetAsync($"/api/acquisitions/{acquisitionId:D}/sp");
+        download.EnsureSuccessStatusCode();
+        var bytes = await download.Content.ReadAsByteArrayAsync();
+        Assert.Equal(calculation.GetProperty("contentSha256").GetString(), harness.SpCodec.ComputeSha256Hex(bytes));
+        var spectrum = harness.SpCodec.Decode(bytes).DSets["Spectrum"];
+        Assert.Equal(401, spectrum.PointCount);
+        Assert.Equal(Enumerable.Range(380, 401).Reverse().Select(wavelength => (double)wavelength), spectrum.X.Values);
+        var pathLengthMm = calculation.GetProperty("pathLengthMm").GetDouble();
+        Assert.Equal(2, pathLengthMm);
+        var recomputed = (spectrum.Y.Values[360] + spectrum.Y.Values[260] + spectrum.Y.Values[160]) * 10 / pathLengthMm;
+        var registered = calculation.GetProperty("colourIntensity").GetDouble();
+        Assert.InRange(Math.Abs(registered - 7.7), 0, 1e-5);
+        Assert.InRange(Math.Abs(recomputed - 7.7), 0, 1e-5);
+        Assert.InRange(Math.Abs(registered - recomputed), 0, 1e-5);
+        output.WriteLine($"PostgreSQL Chianti replay executed. Registered={registered:R}, recomputed={recomputed:R}, points={spectrum.PointCount}.");
     }
 
     [Fact]
