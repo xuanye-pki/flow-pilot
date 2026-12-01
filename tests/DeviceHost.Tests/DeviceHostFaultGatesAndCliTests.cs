@@ -929,6 +929,51 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task StopWaitsThroughTransientBusyAndPublishesConfirmedIdle()
+    {
+        var sim = StartSimulator(out var faults);
+        var dbPath = Path.Combine(_tempDir, "stop-transient-busy.db");
+        var heldLock = AcquireLock(dbPath);
+        await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = sim.Port,
+            IdleObservationInterval = TimeSpan.FromMinutes(1),
+        });
+        var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 4);
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 300, 340, 1, (uint)PhoenixScanSpeed.Speed480);
+        const string operationId = "op-stop-transient-busy";
+        var scan = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            operationId, "cmd-stop-transient-busy", "PassiveScan", "v1", digest,
+            session.Journal.HostGeneration, 300, 340, 1, PhoenixScanSpeed.Speed480));
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await barrier.WaitUntilReachedAsync(deadline.Token);
+        var observation = await session.ObserveIdleSystemStateAsync(deadline.Token);
+        Assert.True(observation.Succeeded);
+        Assert.Equal(PhoenixSystemState.Busy, observation.SystemState);
+
+        var publishedIdle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.StatusSnapshotChanged += () =>
+        {
+            if (session.LastObservedSystemState == PhoenixSystemState.Idle)
+            {
+                publishedIdle.TrySetResult();
+            }
+        };
+        faults.InjectCommandFault(PhoenixCommandIds.GetSysState,
+            new CommandFaultRule(OverrideResponse: PhoenixResponseType.SystemBusy));
+
+        var stop = await session.DispatchStopAsync("stop-transient-busy", operationId, "operator stop")
+            .WaitAsync(deadline.Token);
+        Assert.Equal(StopExecutionStatus.Stopped, stop.Status);
+        await scan.CompletionTask!.WaitAsync(deadline.Token);
+        await publishedIdle.Task.WaitAsync(deadline.Token);
+        Assert.Equal(PhoenixSystemState.Idle, session.LastObservedSystemState);
+        Assert.Equal(JournalExecutionState.Interrupted, (await session.Journal.GetOperationAsync(operationId, deadline.Token))?.State);
+    }
+
+    [Fact]
     public async Task StopRejectedByInstrumentOrUnconfirmedIdleMarksUnknownWithEvidenceGapAndFails()
     {
         // Case A: CancelStop returns Failure from instrument -> MUST NOT settle Interrupted / Stopped!
@@ -1003,7 +1048,7 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
 
             faults.InjectCommandFault(
                 PhoenixCommandIds.GetSysState,
-                new CommandFaultRule(OverrideResponse: PhoenixResponseType.SystemBusy, RemainingCount: 1));
+                new CommandFaultRule(OverrideResponse: PhoenixResponseType.SystemBusy, RemainingCount: int.MaxValue));
 
             var stopResult = await session.DispatchStopAsync("stop-busy-1", "op-stop-busy", "operator-stop");
             Assert.Equal(StopExecutionStatus.Failed, stopResult.Status);
@@ -1047,7 +1092,7 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
 
             faults.InjectCommandFault(
                 PhoenixCommandIds.GetSysState,
-                new CommandFaultRule(OverrideResponse: PhoenixResponseType.SystemBusy, RemainingCount: 1));
+                new CommandFaultRule(OverrideResponse: PhoenixResponseType.SystemBusy, RemainingCount: int.MaxValue));
 
             var scan = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
                 "op-local-stop-busy", "cmd-local-stop-busy", "PassiveScan", "v1", digest,

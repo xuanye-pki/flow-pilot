@@ -80,6 +80,14 @@
 2. 恢复链路；如需重启 Host，沿用原 Journal/Spool 并记录重启边界。
 3. 核查原操作结果与可靠部分谱，确认没有重发采集或补造缺失点。
 
+可从仓库根目录运行 [真机自动重连测试脚本](../../scripts/test-instrument-reconnect.ps1)。启动 Server 和 DeviceHost 并连接真机后，先在控制台启动一条用于验收的扫描，再在终端执行以下命令。将序列号替换为仪器铭牌上的值。空闲断线测试可省略 `-RequireActiveScan`。
+
+```powershell
+pwsh -NoProfile -File .\scripts\test-instrument-reconnect.ps1 -ExpectedSerialNumber '<仪器序列号>' -RequireActiveScan
+```
+
+按提示拔出仪器网线，等脚本观察到断线后插回。验证低频重试时，等到输出 `OFFLINE_RETRYING` 再插回。测试期间让 DeviceHost 自行重连，避免手动重建会话。脚本默认等待断线 60 秒，观察到断线后再等待重连 180 秒。`PASS` 表示同一 DeviceHost 进程为同一仪器建立了代次更高的新连接会话，并观察到 `CONNECTED / Idle`。输出耗时从脚本首次观察到断线开始计算，包含人工插线等待。脚本仅读取 `/api/system/status`。仍需按本窗口步骤单独核查原扫描、部分谱和恢复确认。
+
 **预期：** 在已验证固件范围内，断连清空未读仪器缓冲，不能跨断连续读。保全已可靠写入的部分谱。进入调用窗口但结果证据不足时，原操作保持 `Unknown`。重连及 `Idle` 不证明原操作未发生，也不触发重扫。
 
 **门禁修订待实现后验收：** 分别测试 5 秒窗口内重连、超过窗口低频自动重试、纯采点超时保留原连接，以及空闲断连自动恢复。扫描受影响时，检查界面在安全核对、`Durable ACK`、一次人工确认和 Host 就绪之前保持关闭。再重启 Host 并完成启动核对，验证同一已确认的 `Unknown` 不再阻塞新独立扫描，且历史结果和部分谱保持原样。运行修订前的实现时，记录这些待实现项目的实际结果。

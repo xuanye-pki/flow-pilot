@@ -1265,8 +1265,6 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                     detail: timeoutDetail,
                     cancellationToken: stopToken).ConfigureAwait(false);
                 await SettleIssuedStopAsync(JournalExecutionState.Unknown, timeoutDetail, evidenceGap: true).ConfigureAwait(false);
-                NotifyStatusSnapshotChanged();
-
                 return new StopExecutionResult(
                     stopOperationId,
                     targetOperationId,
@@ -1413,6 +1411,12 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             if (serialAcquired)
             {
                 _serialChannel.Release();
+            }
+
+            if (stopIssued)
+            {
+                // The scan can release its active slot before Stop finishes observing the instrument.
+                NotifyStatusSnapshotChanged();
             }
 
             if (!IsConnected && !_shuttingDown && !_hardwareIdentityMismatch)
@@ -2452,31 +2456,55 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         TimeSpan timeout,
         CancellationToken cancellationToken)
     {
-        var stateExchange = await _transport.SendSingleResponseAsync(
-            PhoenixCommandIds.GetSysState,
-            arguments: null,
-            timeout: timeout,
-            cancellationToken).ConfigureAwait(false);
-
-        var stateQuerySucceeded = stateExchange.Succeeded &&
-            stateExchange.FinalResponse is { ResponseType: PhoenixResponseType.Success, Data.Length: >= 5 };
-        var observedState = stateQuerySucceeded
-            ? (PhoenixSystemState)stateExchange.FinalResponse!.Data[0]
-            : PhoenixSystemState.Error;
-        if (stateQuerySucceeded)
+        var pollInterval = TimeSpan.FromMilliseconds(25);
+        var started = _timeProvider.GetTimestamp();
+        var remaining = timeout;
+        string failureDetail;
+        do
         {
-            _lastObservedState = observedState;
-            _lastObservedErrorCode = BinaryPrimitives.ReadUInt32LittleEndian(stateExchange.FinalResponse!.Data.AsSpan(1, 4));
-        }
+            var stateExchange = await _transport.SendSingleResponseAsync(
+                PhoenixCommandIds.GetSysState,
+                arguments: null,
+                timeout: remaining,
+                cancellationToken).ConfigureAwait(false);
 
-        if (stateQuerySucceeded && observedState == PhoenixSystemState.Idle)
-        {
-            return (true, null);
-        }
+            var response = stateExchange.FinalResponse;
+            if (stateExchange.Succeeded && response is { ResponseType: PhoenixResponseType.Success, Data.Length: >= 5 })
+            {
+                var observedState = (PhoenixSystemState)response.Data[0];
+                _lastObservedState = observedState;
+                _lastObservedErrorCode = BinaryPrimitives.ReadUInt32LittleEndian(response.Data.AsSpan(1, 4));
+                if (observedState == PhoenixSystemState.Idle)
+                {
+                    return (true, null);
+                }
 
-        var failureDetail = stateQuerySucceeded
-            ? $"did not stop instrument; GetSysState reported '{observedState}'"
-            : $"failed to confirm Idle state: {stateExchange.ErrorDetail ?? stateExchange.FinalResponse?.ResponseType.ToString() ?? "query failed"}";
+                failureDetail = $"did not stop instrument; GetSysState reported '{observedState}'";
+                if (observedState != PhoenixSystemState.Busy)
+                {
+                    break;
+                }
+            }
+            else
+            {
+                failureDetail = $"failed to confirm Idle state: {stateExchange.ErrorDetail ?? response?.ResponseType.ToString() ?? "query failed"}";
+                if (!stateExchange.Succeeded || response?.ResponseType != PhoenixResponseType.SystemBusy)
+                {
+                    break;
+                }
+            }
+
+            remaining = timeout - _timeProvider.GetElapsedTime(started);
+            if (remaining <= pollInterval)
+            {
+                break;
+            }
+
+            await Task.Delay(pollInterval, _timeProvider, cancellationToken).ConfigureAwait(false);
+            remaining = timeout - _timeProvider.GetElapsedTime(started);
+        }
+        while (remaining > TimeSpan.Zero);
+
         return (false, failureDetail);
     }
 
