@@ -35,4 +35,15 @@ dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-restore 
 
 测试执行了真实 PostgreSQL、DeviceHost 和模拟器路径，结果为 1 通过、0 跳过。TRX 包含输出 `PostgreSQL Chianti replay executed. Registered=7.6999999798964485, recomputed=7.6999999798964485, points=401.`。
 
+## 子 Issue 复核
+
+在独立 PostgreSQL 库中以 `W-045 / Chianti 1` 重走正常路径。下列证据补充了首轮回放。
+
+- 浏览器显式发布预置草稿，重开页面仍显示已发布版本 1。HTTP 测试在发布后重新查询到同一个版本 ID。 [#45](https://github.com/xuanye-pki/flow-pilot/issues/45)
+- 浏览器录入样品后重开页面，显式选择已有样品并启动。在运行详情查到同次制样等待和确认。HTTP 测试在确认前后重新读取了原等待 ID 和确认时间。 [#46](https://github.com/xuanye-pki/flow-pilot/issues/46)
+- 运行详情独立显示采集、模拟来源和受管原谱。扫描结算时持久化 `visible-scan` 的 `stored-absorbance-spectrum` 输出。HTTP 测试核对该输出与计算保存的是同一个采集和原谱 ID。新增断言在 `ecba88f` 上因缺少 `scanOutput` 失败，修复后通过。 [#47](https://github.com/xuanye-pki/flow-pilot/issues/47)
+- 桌面 Edge 从结果历史实际点击并保存了附件 `db07e9f9-ee64-492b-bc65-d098b7bd58db.sp`。文件关联运行 `95bbcb22-f447-4384-9617-f36c9158d22c`，SHA-256 为 `02c59f199bde118c2865047c4fffc6f81e2995ac5d7fafaa04767151057eedb4`，与 Server 响应头一致。独立解析确认原谱为 401 点，登记值和复算值均为 `7.6999999798964485`。同一 HTTP 回归确认使用实际 PostgreSQL、DeviceHost 和模拟器，1 通过、0 跳过。 [#48](https://github.com/xuanye-pki/flow-pilot/issues/48)
+
+逐项验证的快照、原谱、复算输出和 TRX 位于 `artifacts/issue-44/` 下的 `child-*` 文件和目录。
+
 本次验收覆盖模拟器正常路径。真机、Windows 目标存储持久性及故障恢复属于独立验收范围。

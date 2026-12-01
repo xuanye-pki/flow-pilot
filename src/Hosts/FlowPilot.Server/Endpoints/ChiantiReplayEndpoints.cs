@@ -134,22 +134,21 @@ internal static class ChiantiReplayEndpoints
             var acquisition = await acquisitionService.GetAcquisitionAsync(acquisitionId, ct);
             return acquisition?.State switch
             {
-                AcquisitionState.Completed when acquisition is { ArtifactId: not null, CoverageState: SpectrumCoverageState.Full }
-                    => new(true, null),
-                AcquisitionState.Completed => new(false, "The acquisition did not save a complete spectrum."),
+                AcquisitionState.Completed when acquisition is { ArtifactId: Guid artifactId, OperationId: Guid operationId,
+                    CoverageState: SpectrumCoverageState.Full }
+                    => new(new(acquisitionId, artifactId, operationId, acquisition.ReceivedPointCount), null),
+                AcquisitionState.Completed => new(null, "The acquisition did not save a complete spectrum."),
                 AcquisitionState.Interrupted or AcquisitionState.Failed or AcquisitionState.Unknown or AcquisitionState.Rejected
-                    => new(false, acquisition.FailureReason ?? $"Acquisition {acquisition.State}."),
-                null => new(false, "The linked acquisition could not be found."),
-                _ => new(false, null),
+                    => new(null, acquisition.FailureReason ?? $"Acquisition {acquisition.State}."),
+                null => new(null, "The linked acquisition could not be found."),
+                _ => new(null, null),
             };
         }
 
-        public async Task CalculateAsync(Guid calculationId, Guid acquisitionId, ChiantiPlan plan, CancellationToken ct)
+        public async Task CalculateAsync(Guid calculationId, ChiantiSavedSpectrum input, ChiantiPlan plan, CancellationToken ct)
         {
-            var acquisition = await acquisitionService.GetAcquisitionAsync(acquisitionId, ct);
-            var artifact = await acquisitionService.GetArtifactDownloadAsync(acquisitionId, ct);
-            if (acquisition?.OperationId is not Guid operationId || artifact is null ||
-                artifact.ArtifactId != acquisition.ArtifactId ||
+            var artifact = await acquisitionService.GetArtifactDownloadAsync(input.AcquisitionId, ct);
+            if (artifact is null || artifact.ArtifactId != input.ArtifactId ||
                 !string.Equals(codec.ComputeSha256Hex(artifact.Content), artifact.ContentSha256, StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidDataException("The linked acquisition has no verified saved spectrum.");
@@ -158,7 +157,8 @@ internal static class ChiantiReplayEndpoints
             var document = codec.Decode(artifact.Content);
             var scan = plan.Scan;
             var expectedCount = 1 + (scan.StartWavelengthNm - scan.EndWavelengthNm) / scan.IntervalNm;
-            if (!document.DSets.TryGetValue(SpDSetNames.Spectrum, out var spectrum) || spectrum.PointCount != expectedCount ||
+            if (!document.DSets.TryGetValue(SpDSetNames.Spectrum, out var spectrum) ||
+                spectrum.PointCount != expectedCount || spectrum.PointCount != input.PointCount ||
                 spectrum.X.UnitType != SpUnitType.Nanometer || spectrum.Y.UnitType != SpUnitType.Absorbance)
             {
                 throw new InvalidDataException("The saved spectrum does not match the published scan.");
@@ -176,8 +176,8 @@ internal static class ChiantiReplayEndpoints
             }
 
             var binding = plan.Binding;
-            await calculations.ExecuteAsync(new ColourIntensityInput(calculationId, acquisitionId, artifact.ArtifactId,
-                operationId, artifact.ContentSha256, spectrum.PointCount, binding.PathLengthMm,
+            await calculations.ExecuteAsync(new ColourIntensityInput(calculationId, input.AcquisitionId, input.ArtifactId,
+                input.OperationId, artifact.ContentSha256, spectrum.PointCount, binding.PathLengthMm,
                 binding.WavelengthsNm, binding.AlgorithmVersion), absorbance, ct);
         }
 

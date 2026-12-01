@@ -208,16 +208,9 @@ export function ChiantiReplayPage() {
                 <dt>Path length</dt><dd>{openedResult.result.pathLengthMm} mm</dd>
                 <dt>Algorithm version</dt><dd>{openedResult.result.algorithmVersion}</dd>
                 <dt>Input wavelengths</dt><dd>{openedResult.workflow.plan.binding.wavelengthsNm.join(', ')} nm</dd>
-                <dt>Acquisition ID</dt>
-                <dd><a href={`/api/acquisitions/${openedResult.result.acquisitionId}`}>{openedResult.result.acquisitionId}</a></dd>
                 <dt>Calculation ID</dt><dd>{openedResult.result.calculationId}</dd>
-                <dt>Operation ID</dt><dd>{openedResult.result.operationId}</dd>
-                <dt>Artifact ID</dt><dd>{openedResult.result.artifactId}</dd>
-                <dt>Spectrum points</dt><dd>{openedResult.result.pointCount}</dd>
-                <dt>Simulator source</dt><dd>{openedResult.result.simulatorSource}</dd>
                 <dt>Registered at</dt><dd>{new Date(openedResult.result.registeredAtUtc).toLocaleString()}</dd>
               </dl>
-              <a href={`/api/acquisitions/${openedResult.result.acquisitionId}/sp`}>Download original spectrum (.sp)</a>
             </article>
           )}
         </section>
@@ -227,6 +220,8 @@ export function ChiantiReplayPage() {
 }
 
 function RunTrace({ run }: { run: ChiantiRun }) {
+  const acquisitionId = run.acquisitionId;
+  const scanOutput = run.scanOutput;
   return (
     <>
       <p>{run.sample.number} · {run.sample.name} · workflow v{run.workflow.revision}</p>
@@ -245,7 +240,29 @@ function RunTrace({ run }: { run: ChiantiRun }) {
             <dd>{run.preparation.operatorName} · {new Date(run.preparation.confirmedAtUtc).toLocaleString()}</dd>
           </>
         )}
+        {acquisitionId && (
+          <>
+            <dt>Acquisition ID</dt>
+            <dd><a href={`/api/acquisitions/${acquisitionId}`}>{acquisitionId}</a></dd>
+          </>
+        )}
+        {scanOutput && (
+          <>
+            <dt>Operation ID</dt><dd>{scanOutput.spectrum.operationId}</dd>
+            <dt>Artifact ID</dt><dd>{scanOutput.spectrum.artifactId}</dd>
+            <dt>Spectrum points</dt><dd>{scanOutput.spectrum.pointCount}</dd>
+            <dt>Simulator source</dt><dd>{scanOutput.simulatorSource}</dd>
+          </>
+        )}
       </dl>
+      {scanOutput && (
+        <a
+          href={`/api/acquisitions/${scanOutput.spectrum.acquisitionId}/sp`}
+          download={`${scanOutput.spectrum.artifactId}.sp`}
+        >
+          Download original spectrum (.sp)
+        </a>
+      )}
     </>
   );
 }

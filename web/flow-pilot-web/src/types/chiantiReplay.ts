@@ -46,6 +46,15 @@ export interface ChiantiRun {
   state: 'AwaitingPreparation' | 'Scanning' | 'Calculating' | 'Completed' | 'Failed';
   failureReason: string | null;
   acquisitionId: string | null;
+  scanOutput: {
+    simulatorSource: string;
+    spectrum: {
+      acquisitionId: string;
+      artifactId: string;
+      operationId: string;
+      pointCount: number;
+    };
+  } | null;
   steps: { step: ChiantiStep; state: string }[];
   preparation: {
     waitId: string;

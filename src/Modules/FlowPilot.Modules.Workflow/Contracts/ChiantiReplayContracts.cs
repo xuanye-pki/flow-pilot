@@ -20,10 +20,13 @@ public sealed record ChiantiResult(
 
 public sealed record ChiantiStepExecution(ChiantiStep Step, string State);
 public sealed record ChiantiRegistration(Guid ResultId, DateTimeOffset RegisteredAtUtc);
+public sealed record ChiantiSavedSpectrum(Guid AcquisitionId, Guid ArtifactId, Guid OperationId, int PointCount);
+public sealed record ChiantiScanOutput(string StepId, string Port, string SimulatorSource, ChiantiSavedSpectrum Spectrum);
 
 public sealed record ChiantiRun(
     Guid RunId, ChiantiSampleSnapshot Sample, ChiantiVersion Workflow, ChiantiPreparation Preparation, Guid CalculationId,
-    string State, Guid? AcquisitionId = null, ChiantiRegistration? Registration = null, string? FailureReason = null)
+    string State, Guid? AcquisitionId = null, ChiantiRegistration? Registration = null, string? FailureReason = null,
+    ChiantiScanOutput? ScanOutput = null)
 {
     public ChiantiResult? Result { get; init; }
     public IReadOnlyList<ChiantiStepExecution> Steps => Workflow.Plan.Steps.Select(step => new ChiantiStepExecution(
@@ -32,6 +35,7 @@ public sealed record ChiantiRun(
             "preparation" => Preparation.ConfirmedAtUtc is null ? "Waiting" : "Completed",
             "visible-scan" when State == "Scanning" && AcquisitionId is null => "Starting",
             "visible-scan" when State == "Scanning" => "Running",
+            "visible-scan" when ScanOutput is not null => "Completed",
             "visible-scan" when State is "Calculating" or "Completed" => "Completed",
             "colour-intensity" when State == "Calculating" => "Running",
             "colour-intensity" or "register-result" when State == "Completed" => "Completed",
@@ -55,7 +59,7 @@ public interface IChiantiReplay
 }
 
 public sealed record ChiantiScanStart(Guid? AcquisitionId, string? Failure);
-public sealed record ChiantiScanStatus(bool IsComplete, string? Failure);
+public sealed record ChiantiScanStatus(ChiantiSavedSpectrum? Spectrum, string? Failure);
 public sealed record ChiantiCalculation(
     Guid AcquisitionId, Guid ArtifactId, Guid OperationId, string ContentSha256,
     int PointCount, double PathLengthMm, string AlgorithmVersion, double ColourIntensity);
@@ -64,6 +68,6 @@ public interface IChiantiReplayActivities
 {
     Task<ChiantiScanStart> StartScanAsync(Guid runId, ChiantiScanPlan plan, string sampleNumber, CancellationToken ct);
     Task<ChiantiScanStatus> ObserveScanAsync(Guid acquisitionId, CancellationToken ct);
-    Task CalculateAsync(Guid calculationId, Guid acquisitionId, ChiantiPlan plan, CancellationToken ct);
+    Task CalculateAsync(Guid calculationId, ChiantiSavedSpectrum spectrum, ChiantiPlan plan, CancellationToken ct);
     Task<ChiantiCalculation?> ReadCalculationAsync(Guid calculationId, CancellationToken ct);
 }

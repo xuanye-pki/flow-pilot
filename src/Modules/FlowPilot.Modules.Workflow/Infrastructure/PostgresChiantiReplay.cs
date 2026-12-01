@@ -15,18 +15,20 @@ internal sealed class PostgresChiantiReplay(
     private const string Calculating = "Calculating";
     private const string Completed = "Completed";
     private const string Failed = "Failed";
+    private const string VisibleScanStep = "visible-scan";
+    private const string StoredSpectrumPort = "stored-absorbance-spectrum";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private static ChiantiPlan CreateDraft() => new(
         "Chianti single-sample analysis",
         [
             new("preparation", "Confirm sample preparation"),
-            new("visible-scan", "Visible-light scan"),
+            new(VisibleScanStep, "Visible-light scan"),
             new("colour-intensity", "Calculate colour intensity"),
             new("register-result", "Register result"),
         ],
         new(780, 380, 1, 7),
-        new("visible-scan", "stored-absorbance-spectrum", 2, [420, 520, 620], "wine-colour-intensity/v1"),
+        new(VisibleScanStep, StoredSpectrumPort, 2, [420, 520, 620], "wine-colour-intensity/v1"),
         "chianti-1:absorbance_reconstructed");
 
     public async Task<ChiantiDefinition> GetDefinitionAsync(CancellationToken ct)
@@ -61,9 +63,9 @@ internal sealed class PostgresChiantiReplay(
     {
         var scan = plan.Scan;
         if (!plan.Steps.Select(step => step.Id).SequenceEqual(
-                new[] { "preparation", "visible-scan", "colour-intensity", "register-result" }) ||
+                new[] { "preparation", VisibleScanStep, "colour-intensity", "register-result" }) ||
             plan.Binding.SpectrumStepId != plan.Steps[1].Id ||
-            plan.Binding.SpectrumOutput != "stored-absorbance-spectrum" ||
+            plan.Binding.SpectrumOutput != StoredSpectrumPort ||
             plan.Binding.AlgorithmVersion != "wine-colour-intensity/v1" ||
             !double.IsFinite(plan.Binding.PathLengthMm) || plan.Binding.PathLengthMm <= 0 ||
             scan.IntervalNm <= 0 || scan.StartWavelengthNm <= scan.EndWavelengthNm ||
@@ -194,23 +196,29 @@ internal sealed class PostgresChiantiReplay(
             return;
         }
 
-        if (run.State == Scanning)
+        if (run.ScanOutput is null)
         {
             var scan = await activities.ObserveScanAsync(acquisitionId, ct);
             if (scan.Failure is not null)
             {
-                await UpdateAsync(run with { State = Failed, FailureReason = scan.Failure }, Scanning, ct);
+                await UpdateAsync(run with { State = Failed, FailureReason = scan.Failure }, run.State, ct);
             }
-            else if (scan.IsComplete)
+            else if (scan.Spectrum is { } spectrum)
             {
-                await UpdateAsync(run with { State = Calculating }, Scanning, ct);
+                await UpdateAsync(run with { State = Calculating, ScanOutput = CaptureScanOutput(run, spectrum) }, run.State, ct);
             }
             return;
         }
 
         try
         {
-            await activities.CalculateAsync(run.CalculationId, acquisitionId, run.Workflow.Plan, ct);
+            var plan = run.Workflow.Plan;
+            if (run.ScanOutput.StepId != plan.Binding.SpectrumStepId || run.ScanOutput.Port != plan.Binding.SpectrumOutput)
+            {
+                throw new InvalidDataException("The publish-time colour intensity binding does not match the saved scan output.");
+            }
+
+            await activities.CalculateAsync(run.CalculationId, run.ScanOutput.Spectrum, plan, ct);
             var registration = new ChiantiRegistration(Guid.NewGuid(), timeProvider.GetUtcNow());
             // Register the result and settle the workflow in the same durable write.
             await UpdateAsync(run with { State = Completed, Registration = registration }, Calculating, ct);
@@ -243,15 +251,26 @@ internal sealed class PostgresChiantiReplay(
         }
 
         var acquisitionId = calculation.AcquisitionId;
+        var spectrum = new ChiantiSavedSpectrum(acquisitionId, calculation.ArtifactId, calculation.OperationId, calculation.PointCount);
+        // Replay records created before scan outputs were stored can use their immutable calculation input.
+        var scanOutput = run.ScanOutput ?? CaptureScanOutput(run, spectrum);
+        if (scanOutput.Spectrum != spectrum)
+        {
+            throw new InvalidDataException("The registered calculation references a different spectrum from the saved scan output.");
+        }
         return run with
         {
+            ScanOutput = scanOutput,
             Result = new ChiantiResult(registration.ResultId, run.CalculationId, acquisitionId,
                 calculation.ArtifactId, calculation.OperationId, calculation.ContentSha256,
-                run.Workflow.Plan.SimulatorSource,
+                scanOutput.SimulatorSource,
                 calculation.PointCount, calculation.PathLengthMm, calculation.AlgorithmVersion,
                 calculation.ColourIntensity, registration.RegisteredAtUtc),
         };
     }
+
+    private static ChiantiScanOutput CaptureScanOutput(ChiantiRun run, ChiantiSavedSpectrum spectrum) =>
+        new(VisibleScanStep, StoredSpectrumPort, run.Workflow.Plan.SimulatorSource, spectrum);
 
     private async Task<bool> UpdateAsync(ChiantiRun run, string previousState, CancellationToken ct)
     {

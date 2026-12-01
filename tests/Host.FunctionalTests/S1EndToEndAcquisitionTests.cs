@@ -363,6 +363,8 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         var published = await PostAsync("/publish", new { });
         var versionId = published.GetProperty("versionId").GetGuid();
         Assert.Equal("visible-scan", published.GetProperty("plan").GetProperty("binding").GetProperty("spectrumStepId").GetString());
+        var publishedDefinition = await client.GetFromJsonAsync<JsonElement>(api + "/definition");
+        Assert.Equal(versionId, publishedDefinition.GetProperty("published").GetProperty("versionId").GetGuid());
 
         var sample = await PostAsync("/samples", new { number = "W-001", name = "Chianti 1" });
         var sampleId = sample.GetProperty("sampleId").GetGuid();
@@ -374,11 +376,16 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         Assert.Equal("AwaitingPreparation", run.GetProperty("state").GetString());
         Assert.False(string.IsNullOrWhiteSpace(wait.GetProperty("reason").GetString()));
         Assert.Equal(JsonValueKind.Null, wait.GetProperty("confirmedAtUtc").ValueKind);
+        var storedWait = await client.GetFromJsonAsync<JsonElement>(api + $"/runs/{runId:D}");
+        Assert.Equal(wait.GetProperty("waitId").GetGuid(), storedWait.GetProperty("preparation").GetProperty("waitId").GetGuid());
         var acquisitionsBeforeConfirmation = await client.GetFromJsonAsync<JsonElement>("/api/acquisitions");
         Assert.Equal(0, acquisitionsBeforeConfirmation.GetProperty("totalCount").GetInt32());
         var confirmation = await PostAsync($"/runs/{runId:D}/confirm-preparation", new { operatorName = "Replay operator" });
         Assert.Equal("Scanning", confirmation.GetProperty("state").GetString());
         Assert.Equal("Replay operator", confirmation.GetProperty("preparation").GetProperty("operatorName").GetString());
+        var storedConfirmation = await client.GetFromJsonAsync<JsonElement>(api + $"/runs/{runId:D}");
+        Assert.Equal(confirmation.GetProperty("preparation").GetProperty("confirmedAtUtc").GetDateTimeOffset(),
+            storedConfirmation.GetProperty("preparation").GetProperty("confirmedAtUtc").GetDateTimeOffset());
 
         JsonElement settled = default;
         await WaitUntilAsync(async () =>
@@ -387,6 +394,14 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
             return settled.GetProperty("state").GetString() is "Completed" or "Failed";
         }, TimeSpan.FromSeconds(30));
         Assert.True(settled.GetProperty("state").GetString() == "Completed", settled.ToString());
+        var scanOutput = settled.GetProperty("scanOutput");
+        Assert.Equal("visible-scan", scanOutput.GetProperty("stepId").GetString());
+        Assert.Equal("stored-absorbance-spectrum", scanOutput.GetProperty("port").GetString());
+        Assert.Equal("chianti-1:absorbance_reconstructed", scanOutput.GetProperty("simulatorSource").GetString());
+        var savedSpectrum = scanOutput.GetProperty("spectrum");
+        Assert.Equal(401, savedSpectrum.GetProperty("pointCount").GetInt32());
+        var scanAcquisitionId = savedSpectrum.GetProperty("acquisitionId").GetGuid();
+        var scanArtifactId = savedSpectrum.GetProperty("artifactId").GetGuid();
 
         var history = await client.GetFromJsonAsync<JsonElement>(api + "/results");
         var resultId = Assert.Single(history.EnumerateArray()).GetProperty("resultId").GetGuid();
@@ -406,6 +421,8 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         Assert.Equal("chianti-1:absorbance_reconstructed", calculation.GetProperty("simulatorSource").GetString());
         Assert.Equal("wine-colour-intensity/v1", calculation.GetProperty("algorithmVersion").GetString());
         var acquisitionId = calculation.GetProperty("acquisitionId").GetGuid();
+        Assert.Equal(scanAcquisitionId, acquisitionId);
+        Assert.Equal(scanArtifactId, calculation.GetProperty("artifactId").GetGuid());
         var acquisition = await client.GetFromJsonAsync<AcquisitionRecord>($"/api/acquisitions/{acquisitionId:D}", JsonOptions);
         Assert.NotNull(acquisition);
         Assert.Equal(AcquisitionState.Completed, acquisition.State);
@@ -414,6 +431,8 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
 
         using var download = await client.GetAsync($"/api/acquisitions/{acquisitionId:D}/sp");
         download.EnsureSuccessStatusCode();
+        Assert.Equal("attachment", download.Content.Headers.ContentDisposition?.DispositionType);
+        Assert.Equal($"{scanArtifactId:D}.sp", download.Content.Headers.ContentDisposition?.FileNameStar);
         var bytes = await download.Content.ReadAsByteArrayAsync();
         Assert.Equal(calculation.GetProperty("contentSha256").GetString(), harness.SpCodec.ComputeSha256Hex(bytes));
         var spectrum = harness.SpCodec.Decode(bytes).DSets["Spectrum"];
