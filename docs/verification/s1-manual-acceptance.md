@@ -111,7 +111,7 @@ pwsh -NoProfile -File .\scripts\test-instrument-reconnect.ps1 -ExpectedSerialNum
 | 编号 | 环境与执行内容 | 预期与证据要求 |
 | --- | --- | --- |
 | P01 | 目标 Linux 文件系统：实测 `IDurableFilePublisher` 的 `renameat2(RENAME_NOREPLACE)`、目录 `fsync`，核查 PostgreSQL `synchronous_commit=on`、`fsync=on` 及实际提交行为 | 目标已存在时不覆盖；文件、目录及数据库持久化顺序有可追溯证据。普通进程重启不能独立证明断电耐久 |
-| P02 | 目标 Windows 10 (1803+) / Server 2019+ NTFS：目录元数据耐久能力及数据库暂存回退 | 默认未验证探针保持数据库持久化暂存回退。证明不足时不宣称文件强 Durable Commit；核查回退内容与重启可恢复性 |
+| P02 | 目标 Windows 10 (1803+) / Server 2019+ NTFS：目录元数据耐久能力及数据库暂存回退 | 按 ADR-0005 2026-12-01 修订，存储根可写即启用文件发布，不回退数据库暂存。实测并记录断电后 `chunks.bin` 与 `.sp` 目录项是否保留；不可写存储根应保持闸门关闭。未实测时不宣称文件强 Durable Commit |
 | P03 | DeviceHost 专用受限卷：扫描前容量不足、扫描中磁盘满或 Spool 写入失败 | 核验新增写入估算与安全余量、定时检查及写入失败兜底。预检不足拒绝新扫描，扫描中不足或写入失败时尝试受控停止并保全可靠部分谱，不伪发成功 ACK。容量口径与检查频率按 ADR-0002 修订后验收 |
 | P04 | Windows Session 0 服务与 Session 1+ 桌面/RDP，含跨用户和不同安装入口的重复启动 | 第二 Server 被机器范围锁拒绝；同一 Journal 的第二 Host 被拒绝，包括 UDS/TCP 配置切换。记录启动身份、锁路径、退出码和原实例未受干扰证据 |
 | P05 | Windows `TerminateProcess` 后的 `AbandonedMutex` 接管及受控 NTFS ACL UDS | 接管后先对账并进入必要人工确认；旧责任不丢、不自动重扫。合法账户可通信，不具访问权限的账户被拒绝 |

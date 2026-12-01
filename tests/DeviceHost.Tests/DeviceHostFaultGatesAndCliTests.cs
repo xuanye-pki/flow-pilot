@@ -119,7 +119,7 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
         var degradedStop = await session.DispatchStopAsync("stop-narrow-1", "op-active-1", "emergency-stop-under-journal-fault");
         Assert.Equal(StopExecutionStatus.StopLogDegradedStopped, degradedStop.Status);
         Assert.True(degradedStop.EvidenceGap);
-        Assert.False(session.CanAcceptNewOrdinaryWork);
+        Assert.False((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
 
         barrier.Release();
         if (dispatch.CompletionTask is not null)
@@ -243,12 +243,12 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
             Assert.Equal(0u, await session.Spool.CountTotalUnackedSpoolChunksAsync(cts.Token));
 
             await session.Journal.MarkRequiresRecoveryConfirmationAsync("Test recovery confirmation", cts.Token);
-            Assert.False(session.CanAcceptNewOrdinaryWork);
+            Assert.False((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
             await session.ApplyServerGateUpdateAsync(true, "Automatic verification", cts.Token);
-            Assert.False(session.CanAcceptNewOrdinaryWork);
+            Assert.False((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
             await session.ApplyServerGateUpdateAsync(true, "Operator confirmed after handoff", [],
                 confirmationId: Guid.NewGuid().ToString("D"), cancellationToken: cts.Token);
-            Assert.True(session.CanAcceptNewOrdinaryWork);
+            Assert.True((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
         }
 
         using var restartedLock = AcquireLock(dbPath);
@@ -321,7 +321,7 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
         await session.Journal.MarkRequiresRecoveryConfirmationAsync("Confirm after cancelled request", deadline.Token);
         await session.ApplyServerGateUpdateAsync(true, "Operator confirmed after handoff", [],
             confirmationId: Guid.NewGuid().ToString("D"), cancellationToken: deadline.Token);
-        Assert.True(session.CanAcceptNewOrdinaryWork);
+        Assert.True((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
 
         var followUp = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
             "op-after-cancelled-stop", "cmd-after-cancelled-stop", "PassiveScan", "v1", digest,
@@ -378,12 +378,12 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
 
             Assert.True(timer.Elapsed < TimeSpan.FromSeconds(2), $"Stop exceeded execution budget: {timer.Elapsed}");
             Assert.False(session.IsConnected);
-            Assert.False(session.CanAcceptNewOrdinaryWork);
+            Assert.False((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
             var original = await session.Journal.GetOperationAsync(operationId);
             Assert.Equal(JournalExecutionState.Unknown, original?.State);
             Assert.True(original!.EvidenceGap);
             await session.ApplyServerGateUpdateAsync(true, "Must not clear unknown operation", deadline.Token);
-            Assert.False(session.CanAcceptNewOrdinaryWork);
+            Assert.False((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
         }
         finally
         {
@@ -513,7 +513,7 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
         Assert.NotNull(op);
         Assert.Equal(JournalExecutionState.Interrupted, op!.State);
         Assert.True(op.ObservedPoints > 0, "Already-spooled partial points must be preserved.");
-        Assert.False(session.CanAcceptNewOrdinaryWork);
+        Assert.False((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
 
         var spooled = await session.Spool.FetchSpoolChunksAsync("op-inflight-fail", "primary", 0, 64, 1024 * 1024);
         Assert.Single(spooled.Chunks); // Chunk 0 preserved!
@@ -565,7 +565,7 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
 
         Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), $"Graceful shutdown exceeded 10s budget: {sw.Elapsed}");
         Assert.False(session.IsConnected);
-        Assert.False(session.CanAcceptNewOrdinaryWork);
+        Assert.False((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
 
         // Verify unacked spool chunks & settled Interrupted state remain intact in SQLite!
         var op = await session.Journal.GetOperationAsync("op-shutdown");
@@ -675,7 +675,7 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
         Assert.Equal("cli-stop-stable-001", interventions[0].StopOperationId);
         Assert.False(string.IsNullOrWhiteSpace(interventions[0].LocalUser));
         Assert.True(session.Journal.HasUnreconciledState);
-        Assert.False(session.CanAcceptNewOrdinaryWork);
+        Assert.False((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
     }
 
     [Fact]
@@ -722,7 +722,7 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
 
         // 2. Reopening acceptance gate allows normal execution.
         session.SetCanAcceptNewOrdinaryWork(true);
-        Assert.True(session.CanAcceptNewOrdinaryWork);
+        Assert.True((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
 
         // 3. Reusing an existing OperationId with a NEW DeviceCommandId MUST NEVER bypass a closed gate!
         var sim3 = StartSimulator(out _);
@@ -799,12 +799,12 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
             _disposables.Add(lock2);
             await using var s2 = await PhoenixResidentSession.StartStrictAsync(lock2, dbPath, options, runtimeGateState: gate2);
             Assert.True(s2.Journal.HasUnreconciledState);
-            Assert.False(s2.CanAcceptNewOrdinaryWork);
+            Assert.False((await s2.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
 
             // Premature GateUpdate BEFORE spool is ACKed MUST keep HasUnreconciledState=true and gate closed!
             await s2.ApplyServerGateUpdateAsync(true, "Premature gate open test");
             Assert.True(s2.Journal.HasUnreconciledState);
-            Assert.False(s2.CanAcceptNewOrdinaryWork);
+            Assert.False((await s2.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
 
             // Drain/ACK all pending spool chunks, then apply Server GateUpdate -> clears unreconciled state and opens scan acceptance.
             var batch = await s2.Spool.FetchSpoolChunksAsync("op-pre-restart", "primary", 0, 64, 1024 * 1024);
@@ -814,7 +814,7 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
 
             await s2.ApplyServerGateUpdateAsync(true, "Operator confirmed after handoff");
             Assert.False(s2.Journal.HasUnreconciledState);
-            Assert.True(s2.CanAcceptNewOrdinaryWork);
+            Assert.True((await s2.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
 
             var followUp = await s2.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
                 "op-post-reconcile", "cmd-post-reconcile", "PassiveScan", "v1", digest,
@@ -843,7 +843,7 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
 
             await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options, runtimeGateState: gate);
             Assert.True(session.RequiresLocalOperatorConfirmation);
-            Assert.False(session.CanAcceptNewOrdinaryWork);
+            Assert.False((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
 
             var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 400, 404, 1, (uint)PhoenixScanSpeed.Speed2880);
             var blocked = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
@@ -854,7 +854,7 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
             await session.ApplyServerGateUpdateAsync(true, "Server confirmed abandoned-lock recovery", [],
                 confirmationId: Guid.NewGuid().ToString("D"));
             Assert.False(session.RequiresLocalOperatorConfirmation);
-            Assert.True(session.CanAcceptNewOrdinaryWork);
+            Assert.True((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
 
             var reopenedScan = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
                 "op-win-reopened", "cmd-win-reopened", "PassiveScan", "v1", digest,
@@ -911,14 +911,14 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
             Assert.True(s2.Journal.HasUnreconciledState);
             Assert.Contains("op-unknown-empty", s2.Journal.RecoveredUnknownOperationIds);
             Assert.True(s2.RequiresLocalOperatorConfirmation);
-            Assert.False(s2.CanAcceptNewOrdinaryWork);
+            Assert.False((await s2.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
 
             // Empty spool MUST NOT allow Server GateUpdate(true) to clear Unknown gate or local confirmation!
             await s2.ApplyServerGateUpdateAsync(true, "Attempt to bypass Unknown with empty spool");
             Assert.True(s2.Journal.HasUnreconciledState);
             Assert.Contains("op-unknown-empty", s2.Journal.RecoveredUnknownOperationIds);
             Assert.True(s2.RequiresLocalOperatorConfirmation);
-            Assert.False(s2.CanAcceptNewOrdinaryWork);
+            Assert.False((await s2.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
 
             var blockedFollowUp = await s2.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
                 "op-after-unknown-bypass-attempt", "cmd-after-unknown-bypass-attempt", "PassiveScan", "v1", digest,
@@ -1009,7 +1009,7 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
             var stopResult = await session.DispatchStopAsync("stop-err-1", "op-stop-reject", "operator-stop");
             Assert.Equal(StopExecutionStatus.Failed, stopResult.Status);
             Assert.True(stopResult.EvidenceGap);
-            Assert.False(session.CanAcceptNewOrdinaryWork);
+            Assert.False((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
 
             var op = await session.Journal.GetOperationAsync("op-stop-reject");
             Assert.NotNull(op);
@@ -1053,7 +1053,7 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
             var stopResult = await session.DispatchStopAsync("stop-busy-1", "op-stop-busy", "operator-stop");
             Assert.Equal(StopExecutionStatus.Failed, stopResult.Status);
             Assert.True(stopResult.EvidenceGap);
-            Assert.False(session.CanAcceptNewOrdinaryWork);
+            Assert.False((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
 
             var op = await session.Journal.GetOperationAsync("op-stop-busy");
             Assert.NotNull(op);

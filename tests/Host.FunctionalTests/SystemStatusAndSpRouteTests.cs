@@ -405,7 +405,7 @@ public sealed class SystemStatusAndSpRouteTests : IAsyncLifetime
             var readiness = doc.RootElement.GetProperty("deviceHostReadiness");
             return readiness.GetProperty("canExecuteNewScan").GetBoolean() &&
                    readiness.GetProperty("instrumentLinkState").GetString() == "CONNECTED";
-        }, TimeSpan.FromSeconds(5), () => $"Last status: {lastStatusJson}, session.IsConnected={session.IsConnected}, link={session.CurrentInstrumentLinkState}, canAccept={session.CanAcceptNewOrdinaryWork}");
+        }, TimeSpan.FromSeconds(5), () => $"Last status: {lastStatusJson}, session.IsConnected={session.IsConnected}, link={session.CurrentInstrumentLinkState}");
 
         string? initialConnSessionId;
         using (var doc = JsonDocument.Parse(await http.GetStringAsync("/api/system/status")))

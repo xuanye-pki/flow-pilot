@@ -11,6 +11,7 @@ public sealed record HostEligibilityInputs(
     InstrumentLinkState LinkState,
     PhoenixSystemState InstrumentState,
     string? ActiveOperationId,
+    bool HasUnsettledJournalCommands,
     uint PendingSpoolChunks,
     bool HasBlockingSpoolBacklog,
     IReadOnlyList<string> UnconfirmedUnknownOperationIds,
@@ -105,6 +106,15 @@ public static class HostExecutionEligibility
                 Code = HostBlockingReasonCode.ActiveOperationInProgress,
                 Summary = $"Active operation '{inputs.ActiveOperationId}' is currently in progress.",
                 NextStep = "Wait for the active operation to settle or issue a controlled Stop.",
+            });
+        }
+        else if (inputs.HasUnsettledJournalCommands)
+        {
+            reasons.Add(new HostBlockingReason
+            {
+                Code = HostBlockingReasonCode.ActiveOperationInProgress,
+                Summary = "An unsettled physical command remains in the command journal.",
+                NextStep = "Reconcile the original command before accepting another scan.",
             });
         }
 

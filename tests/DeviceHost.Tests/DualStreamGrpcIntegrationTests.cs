@@ -635,7 +635,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         verifiedSession = coordinator.GetSessionSnapshot();
         Assert.True(coordinator.TryReopenAcceptanceAfterReconciliation(verifiedSession, verifiedSession.AuthorityEpoch));
         Assert.True(coordinator.GetSessionSnapshot().CanAcceptNewOrdinaryWork);
-        await WaitUntilAsync(() => session.CanAcceptNewOrdinaryWork);
+        await WaitUntilAsync(async () => (await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
 
         // A persisted field intervention is not a transport-only recovery and must not be auto-confirmed.
         await session.Journal.MarkRequiresRecoveryConfirmationAsync("Operator must inspect the chamber.");
@@ -931,7 +931,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
 
         // Local CLI stop notice must increment AuthorityEpoch in runtime service and push GateUpdateNotice to DeviceHost!
         session.NotifyLocalCliStopExecuted("op-cli-stop", 3, "Local CLI emergency stop");
-        await WaitUntilAsync(() => client.BoundAuthorityEpoch == 8L && !session.CanAcceptNewOrdinaryWork);
+        await WaitUntilAsync(async () => client.BoundAuthorityEpoch == 8L && !(await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
         Assert.Equal(8L, client.BoundAuthorityEpoch);
         Assert.Equal(8L, fakeRuntime.CurrentEpoch);
         Assert.Equal(8L, coordinator.GetSessionSnapshot().AuthorityEpoch);
@@ -945,7 +945,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         Assert.False(coordinator.SynchronizeRecoveryAcceptance(verified, confirmResult.Runtime!.AuthorityEpoch,
             new TechnicalConfirmationSummary(Guid.NewGuid(), "inst-phoenix-1", "op-user", "verified",
                 fakeRuntime.CurrentVersion - 1, fakeRuntime.CurrentVersion, DateTimeOffset.UtcNow)));
-        await WaitUntilAsync(() => client.BoundAuthorityEpoch == 9L && session.CanAcceptNewOrdinaryWork);
+        await WaitUntilAsync(async () => client.BoundAuthorityEpoch == 9L && (await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
         await VerifyCleanSessionAsync(coordinator);
         Assert.Equal(9L, client.BoundAuthorityEpoch);
 
@@ -1205,9 +1205,9 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         Assert.False(coordinator.SynchronizeRecoveryAcceptance(coordinator.GetSessionSnapshot(), 6,
             new TechnicalConfirmationSummary(confId, "inst-phoenix-1", "op-user", "verified chamber", 1, 2, confAt, [opGuid])));
 
-        await WaitUntilAsync(() => session.CanAcceptNewOrdinaryWork && session.Journal.RecoveredUnknownOperationIds.Count == 0);
+        await WaitUntilAsync(async () => (await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan && session.Journal.RecoveredUnknownOperationIds.Count == 0);
         Assert.Empty(session.Journal.RecoveredUnknownOperationIds);
-        Assert.True(session.CanAcceptNewOrdinaryWork);
+        Assert.True((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
 
         var confirmed = await session.Journal.GetConfirmedRecoveryOperationsAsync();
         var rec = Assert.Single(confirmed);
@@ -1488,7 +1488,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         Assert.True(conn.ControlAccepted);
         Assert.True(conn.SpectrumAccepted);
         await VerifyCleanSessionAsync(coordinator);
-        await WaitUntilAsync(() => session.CanAcceptNewOrdinaryWork && client.BoundAuthorityEpoch == 3);
+        await WaitUntilAsync(async () => (await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan && client.BoundAuthorityEpoch == 3);
 
         var snap = coordinator.GetSessionSnapshot();
 
@@ -1519,7 +1519,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         try
         {
             await client.DisconnectSpectrumStreamAsync();
-            Assert.False(session.CanAcceptNewOrdinaryWork);
+            Assert.False((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
             Assert.Equal(3, client.BoundAuthorityEpoch);
             Assert.True((await idleObsTask).Succeeded);
             await WaitUntilAsync(async () =>

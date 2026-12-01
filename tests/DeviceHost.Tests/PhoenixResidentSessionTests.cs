@@ -89,7 +89,7 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
 
         await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options);
         Assert.True(session.IsConnected);
-        Assert.True(session.CanAcceptNewOrdinaryWork);
+        Assert.True((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
         Assert.Equal("SIM-L35-001", session.HardwareIdentity!.SerialNumber);
         Assert.Equal("0.4.5.18", session.HardwareIdentity.FirmwareVersion);
         Assert.Equal(1, session.Store.HostGeneration);
@@ -128,7 +128,7 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
 
         await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options);
         Assert.False(session.IsConnected);
-        Assert.False(session.CanAcceptNewOrdinaryWork);
+        Assert.False((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
         Assert.Equal(InstrumentLinkState.HardwareIdentityMismatch, session.CurrentInstrumentLinkState);
         var elig = await session.EvaluateExecutionEligibilityAsync();
         Assert.False(elig.CanExecuteNewScan);
@@ -165,7 +165,7 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
         };
 
         await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options);
-        Assert.True(session.CanAcceptNewOrdinaryWork);
+        Assert.True((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
         var initialConnGen = session.Store.ConnectionGeneration;
 
         // Disconnect expected instrument and swap in an instrument with a mismatched model/serial on the same port.
@@ -187,7 +187,7 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
             () => session.CurrentInstrumentLinkState == InstrumentLinkState.HardwareIdentityMismatch);
 
         Assert.False(session.IsConnected);
-        Assert.False(session.CanAcceptNewOrdinaryWork);
+        Assert.False((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
         Assert.Equal(initialConnGen, session.Store.ConnectionGeneration);
 
         // Even if the expected instrument is restored later, auto-retry MUST remain stopped in hard-block state.
@@ -256,7 +256,7 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
         await AdvanceUntilAsync(fakeTime, TimeSpan.FromMilliseconds(200), () => session.IsConnected);
         Assert.Equal(InstrumentLinkState.Connected, session.CurrentInstrumentLinkState);
         Assert.NotEqual(oldConnSessionId, session.Store.ConnectionSessionId);
-        Assert.False(session.CanAcceptNewOrdinaryWork);
+        Assert.False((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
 
         // Even after spool drains, RequiresRecoveryConfirmationFlag keeps CanExecuteNewScan closed until Server confirms.
         await session.Spool.AckSpoolRangeAsync("op-midscan-disc", "primary", 0, 100);
@@ -369,7 +369,7 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
         Assert.True(okRebuild.Succeeded, okRebuild.Detail);
         Assert.Equal(InstrumentLinkState.Connected, okRebuild.InstrumentLinkState);
         Assert.Equal(beforeConnGen + 1, okRebuild.ConnectionGeneration);
-        Assert.True(session.CanAcceptNewOrdinaryWork);
+        Assert.True((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
         var elig = await session.EvaluateExecutionEligibilityAsync();
         Assert.True(elig.CanExecuteNewScan);
     }
@@ -396,7 +396,7 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
         var observation = await session.ObserveIdleSystemStateAsync();
         Assert.True(observation.Succeeded, observation.ErrorDetail);
         Assert.Equal(originalGeneration, session.Store.ConnectionGeneration);
-        Assert.True(session.CanAcceptNewOrdinaryWork);
+        Assert.True((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
 
         var digest = SemanticDigestCalculator.ComputePassiveScanDigest(
             "PassiveScan", "v1", 200, 210, 1, (uint)PhoenixScanSpeed.Speed480);
@@ -564,7 +564,7 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
         // 1. Instrument unreachable at startup -> StartStrictAsync MUST succeed and enter RECONNECTING_FAST!
         await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options);
         Assert.False(session.IsConnected);
-        Assert.False(session.CanAcceptNewOrdinaryWork);
+        Assert.False((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
         Assert.Equal(InstrumentLinkState.ReconnectingFast, session.CurrentInstrumentLinkState);
         Assert.Equal(
             [
@@ -589,7 +589,7 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
         var sim = StartSimulator(out _, o => o.Port = freePort);
         Assert.Equal(freePort, sim.Port);
 
-        await AdvanceUntilAsync(fakeTime, TimeSpan.FromSeconds(10), () => session.IsConnected && session.CanAcceptNewOrdinaryWork);
+        await AdvanceUntilAsync(fakeTime, TimeSpan.FromSeconds(10), async () => session.IsConnected && (await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
         Assert.Equal(InstrumentLinkState.Connected, session.CurrentInstrumentLinkState);
         Assert.Equal("SIM-L35-001", session.HardwareIdentity!.SerialNumber);
         Assert.True(session.Store.ConnectionGeneration >= 1);
@@ -627,21 +627,21 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
         await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options);
         var oldConnSessionId = session.Store.ConnectionSessionId;
         var oldConnGen = session.Store.ConnectionGeneration;
-        Assert.True(session.CanAcceptNewOrdinaryWork);
+        Assert.True((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
 
         // Drop simulator TCP while completely idle, then detect via idle observation.
         await sim.DisposeAsync();
         var obs = await session.ObserveIdleSystemStateAsync();
         Assert.False(obs.Succeeded);
         Assert.False(session.IsConnected);
-        Assert.False(session.CanAcceptNewOrdinaryWork);
+        Assert.False((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
         Assert.Equal(InstrumentLinkState.ReconnectingFast, session.CurrentInstrumentLinkState);
         Assert.False(session.Journal.RequiresRecoveryConfirmationFlag);
         Assert.False(session.Journal.HasUnreconciledState);
 
         // Bring simulator back on same port within the 5s fast window.
         StartSimulator(out _, o => o.Port = freePort);
-        await AdvanceUntilAsync(fakeTime, TimeSpan.FromMilliseconds(500), () => session.IsConnected && session.CanAcceptNewOrdinaryWork);
+        await AdvanceUntilAsync(fakeTime, TimeSpan.FromMilliseconds(500), async () => session.IsConnected && (await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
 
         Assert.Equal(InstrumentLinkState.Connected, session.CurrentInstrumentLinkState);
         Assert.False(session.Journal.RequiresRecoveryConfirmationFlag);
@@ -661,15 +661,22 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
         return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
-    private static async Task AdvanceUntilAsync(
+    private static Task AdvanceUntilAsync(
         TestFakeTimeProvider timeProvider,
         TimeSpan step,
         Func<bool> condition,
         int maxSteps = 40)
+        => AdvanceUntilAsync(timeProvider, step, () => Task.FromResult(condition()), maxSteps);
+
+    private static async Task AdvanceUntilAsync(
+        TestFakeTimeProvider timeProvider,
+        TimeSpan step,
+        Func<Task<bool>> condition,
+        int maxSteps = 40)
     {
         for (var i = 0; i < maxSteps; i++)
         {
-            if (condition())
+            if (await condition())
             {
                 return;
             }
@@ -678,7 +685,7 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
             // Allow background reconnect tasks to run through TCP/gRPC awaits.
             for (var j = 0; j < 20; j++)
             {
-                if (condition())
+                if (await condition())
                 {
                     return;
                 }
@@ -687,7 +694,7 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
             }
         }
 
-        Assert.True(condition(), "Condition was not satisfied within expected TimeProvider advances.");
+        Assert.True(await condition(), "Condition was not satisfied within expected TimeProvider advances.");
     }
 
     private sealed class TestFakeTimeProvider(DateTimeOffset initialUtcNow) : TimeProvider
@@ -1091,7 +1098,7 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
             confirmationId: "conf-coalesced-1",
             confirmedAtUtc: confirmedAt);
 
-        Assert.False(session.CanAcceptNewOrdinaryWork);
+        Assert.False((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
         Assert.Empty(session.Journal.RecoveredUnknownOperationIds);
 
         var confirmed = await session.Journal.GetConfirmedRecoveryOperationsAsync();

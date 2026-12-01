@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
 
 namespace FlowPilot.Modules.ScientificData.Infrastructure.Storage;
@@ -8,8 +10,53 @@ internal sealed class UnverifiedWindowsDurabilityProbe : IWindowsDurabilityProbe
         ValueTask.FromResult(false);
 }
 
-internal sealed class WindowsDurableFilePublisher : IDurableFilePublisher
+/// <summary>
+/// Production Windows probe: a writable storage root is treated as sufficient. Power-loss durability of
+/// NTFS directory metadata is deliberately not verified (ADR-0005, 2026-12-01 revision).
+/// </summary>
+internal sealed class WritableStorageRootProbe : IWindowsDurabilityProbe
 {
+    public async ValueTask<bool> ProbeDirectoryDurabilityAsync(string storageRoot, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(storageRoot);
+        var probePath = Path.Combine(Path.GetFullPath(storageRoot), $".write-probe-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            Directory.CreateDirectory(storageRoot);
+            await using (var stream = new FileStream(probePath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                await stream.WriteAsync("probe"u8.ToArray(), cancellationToken).ConfigureAwait(false);
+                stream.Flush(flushToDisk: true);
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(probePath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A leftover probe file is harmless; it is never a formal artifact.
+            }
+        }
+    }
+}
+
+internal sealed partial class WindowsDurableFilePublisher : IDurableFilePublisher
+{
+    private const uint MoveFileWriteThrough = 0x8;
+
+    [LibraryImport("kernel32.dll", EntryPoint = "MoveFileExW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool MoveFileEx(string existingFileName, string newFileName, uint flags);
+
     private readonly ManagedStorageOptions _options;
     private readonly IWindowsDurabilityProbe _probe;
     private readonly bool _allowDevelopmentUnverifiedPublication;
@@ -31,7 +78,7 @@ internal sealed class WindowsDurableFilePublisher : IDurableFilePublisher
             SupportsDirectoryMetadataFsync: Volatile.Read(ref _probeState) == 1,
             RequiresDatabaseStagingFallback: Volatile.Read(ref _probeState) != 1,
             PlatformDescription: Volatile.Read(ref _probeState) == 1
-                ? "Windows NTFS (probe-verified durability)"
+                ? "Windows NTFS (writable storage root; write-through no-replace rename; directory-metadata power-loss durability not verified)"
                 : _allowDevelopmentUnverifiedPublication
                     ? "Windows development override (database staging; strong filesystem durability is not verified)"
                 : "Windows NTFS (unverified directory-metadata durability; database-persisted staging fallback active until probed)");
@@ -46,7 +93,7 @@ internal sealed class WindowsDurableFilePublisher : IDurableFilePublisher
                 ? null
                 : _allowDevelopmentUnverifiedPublication
                     ? "Development-only publication override is active; strong filesystem durability is not verified."
-                    : "Windows NTFS directory-metadata durability has not been verified on this host.");
+                    : "Windows storage root is not writable on this host; formal publication is unavailable.");
     }
 
     public ValueTask EnsureDirectoryDurableAsync(string directoryPath, CancellationToken cancellationToken = default)
@@ -107,8 +154,8 @@ internal sealed class WindowsDurableFilePublisher : IDurableFilePublisher
             !_allowDevelopmentUnverifiedPublication)
         {
             throw new NotSupportedException(
-                "Windows NTFS directory-metadata durability has not been verified on this host. " +
-                "Verify via IWindowsDurabilityProbe or fall back to database-persisted staging (ADR-0005).");
+                "Windows storage root is not writable on this host; formal publication is unavailable. " +
+                "Fix storage root permissions or fall back to database-persisted staging (ADR-0005).");
         }
 
         var fullTemp = Path.GetFullPath(tempFilePath);
@@ -122,15 +169,21 @@ internal sealed class WindowsDurableFilePublisher : IDurableFilePublisher
                 $"Atomic publication requires temp file '{fullTemp}' and final file '{fullFinal}' to reside in the same directory.");
         }
 
-        try
+        // Without MOVEFILE_REPLACE_EXISTING the rename never overwrites an existing formal file.
+        if (MoveFileEx(fullTemp, fullFinal, MoveFileWriteThrough))
         {
-            File.Move(fullTemp, fullFinal, overwrite: false);
             return DurablePublishOutcome.Published;
         }
-        catch (IOException) when (File.Exists(fullFinal))
+
+        var error = Marshal.GetLastPInvokeError();
+        if (File.Exists(fullFinal))
         {
             return DurablePublishOutcome.AlreadyExists;
         }
+
+        throw new IOException(
+            $"MoveFileEx(MOVEFILE_WRITE_THROUGH) from '{fullTemp}' to '{fullFinal}' failed (Win32 error {error}).",
+            new Win32Exception(error));
     }
 
     public ValueTask SyncDirectoryAsync(string directoryPath, CancellationToken cancellationToken = default)

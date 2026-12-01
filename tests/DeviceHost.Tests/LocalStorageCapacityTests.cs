@@ -355,11 +355,11 @@ public sealed class LocalStorageCapacityTests : IAsyncLifetime
         Assert.NotNull(op);
         Assert.Equal(JournalExecutionState.Interrupted, op!.State);
         Assert.True(op.ObservedPoints > 0, "Already-spooled partial points must be preserved.");
-        Assert.False(session.CanAcceptNewOrdinaryWork);
-
         var unackedChunks = await session.Spool.CountUnackedSpoolChunksForOperationAsync("op-exhaust");
         Assert.Equal(2u, unackedChunks); // Chunks 0 and 1 preserved; chunk 2 halted by interval check.
         Assert.Equal(3, monitor.CallCount); // 1 pre-scan + 1 before chunk 0 + 1 before chunk 2.
+        // Eligibility evaluation queries the space monitor itself, so assert it after the in-flight call count.
+        Assert.False((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
     }
 
     [Fact]
@@ -404,8 +404,9 @@ public sealed class LocalStorageCapacityTests : IAsyncLifetime
         Assert.Equal(JournalExecutionState.Interrupted, op!.State);
         Assert.Equal(0u, op.ObservedPoints);
         Assert.Equal(0u, await session.Spool.CountUnackedSpoolChunksForOperationAsync("op-final-check"));
-        Assert.False(session.CanAcceptNewOrdinaryWork);
         Assert.Equal(2, monitor.CallCount);
+        // Eligibility evaluation queries the space monitor itself, so assert it after the in-flight call count.
+        Assert.False((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
     }
 
     [Fact]

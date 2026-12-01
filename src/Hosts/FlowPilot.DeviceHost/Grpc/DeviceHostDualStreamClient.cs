@@ -971,7 +971,6 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             InstrumentConnected = _session.IsConnected,
             InstrumentState = snapshot.InstrumentState,
             InstrumentErrorCode = _session.LastObservedErrorCode,
-            CanAcceptNewOrdinaryWork = _session.CanAcceptNewOrdinaryWork,
             PendingSpoolChunks = snapshot.PendingSpoolChunks,
             StatusSnapshot = snapshot,
         };

@@ -82,6 +82,7 @@ public sealed class HostExecutionEligibilityTests : IAsyncDisposable
             LinkState: InstrumentLinkState.Connected,
             InstrumentState: PhoenixSystemState.Idle,
             ActiveOperationId: null,
+            HasUnsettledJournalCommands: false,
             PendingSpoolChunks: 0,
             HasBlockingSpoolBacklog: false,
             UnconfirmedUnknownOperationIds: [],
@@ -99,6 +100,7 @@ public sealed class HostExecutionEligibilityTests : IAsyncDisposable
             LinkState: InstrumentLinkState.ReconnectingFast,
             InstrumentState: PhoenixSystemState.Busy,
             ActiveOperationId: "op-busy-1",
+            HasUnsettledJournalCommands: false,
             PendingSpoolChunks: 4,
             HasBlockingSpoolBacklog: true,
             UnconfirmedUnknownOperationIds: ["op-unk-1"],
@@ -122,6 +124,7 @@ public sealed class HostExecutionEligibilityTests : IAsyncDisposable
             LinkState: InstrumentLinkState.OfflineRetrying,
             InstrumentState: PhoenixSystemState.Error,
             ActiveOperationId: null,
+            HasUnsettledJournalCommands: false,
             PendingSpoolChunks: 0,
             HasBlockingSpoolBacklog: false,
             UnconfirmedUnknownOperationIds: [],
@@ -136,6 +139,7 @@ public sealed class HostExecutionEligibilityTests : IAsyncDisposable
             LinkState: InstrumentLinkState.PollingTimeoutHold,
             InstrumentState: PhoenixSystemState.Idle,
             ActiveOperationId: null,
+            HasUnsettledJournalCommands: false,
             PendingSpoolChunks: 0,
             HasBlockingSpoolBacklog: false,
             UnconfirmedUnknownOperationIds: [],
@@ -150,6 +154,7 @@ public sealed class HostExecutionEligibilityTests : IAsyncDisposable
             LinkState: InstrumentLinkState.Connected,
             InstrumentState: PhoenixSystemState.Error,
             ActiveOperationId: null,
+            HasUnsettledJournalCommands: false,
             PendingSpoolChunks: 0,
             HasBlockingSpoolBacklog: false,
             UnconfirmedUnknownOperationIds: [],
@@ -164,6 +169,7 @@ public sealed class HostExecutionEligibilityTests : IAsyncDisposable
             LinkState: InstrumentLinkState.HardwareIdentityMismatch,
             InstrumentState: PhoenixSystemState.Idle,
             ActiveOperationId: null,
+            HasUnsettledJournalCommands: false,
             PendingSpoolChunks: 0,
             HasBlockingSpoolBacklog: false,
             UnconfirmedUnknownOperationIds: [],
@@ -178,6 +184,7 @@ public sealed class HostExecutionEligibilityTests : IAsyncDisposable
             LinkState: InstrumentLinkState.Connected,
             InstrumentState: PhoenixSystemState.Idle,
             ActiveOperationId: null,
+            HasUnsettledJournalCommands: false,
             PendingSpoolChunks: 0,
             HasBlockingSpoolBacklog: false,
             UnconfirmedUnknownOperationIds: [],
@@ -196,6 +203,7 @@ public sealed class HostExecutionEligibilityTests : IAsyncDisposable
             LinkState: InstrumentLinkState.Connected,
             InstrumentState: PhoenixSystemState.Idle,
             ActiveOperationId: null,
+            HasUnsettledJournalCommands: false,
             PendingSpoolChunks: 0,
             HasBlockingSpoolBacklog: false,
             UnconfirmedUnknownOperationIds: ["op-unk-sync"],
@@ -206,6 +214,52 @@ public sealed class HostExecutionEligibilityTests : IAsyncDisposable
         Assert.Single(serverConfirmedLocalPending.BlockingReasons);
         Assert.Equal(HostBlockingReasonCode.ConfirmationSyncPending, serverConfirmedLocalPending.BlockingReasons[0].Code);
         Assert.DoesNotContain(serverConfirmedLocalPending.BlockingReasons, r => r.Code == HostBlockingReasonCode.UnconfirmedUnknownOperation);
+    }
+
+    [Fact]
+    public void UnsettledJournalCommandWithoutActiveOperationBlocksNewScan()
+    {
+        var result = HostExecutionEligibility.Evaluate(new HostEligibilityInputs(
+            ShuttingDown: false,
+            InstrumentConnected: true,
+            LinkState: InstrumentLinkState.Connected,
+            InstrumentState: PhoenixSystemState.Idle,
+            ActiveOperationId: null,
+            HasUnsettledJournalCommands: true,
+            PendingSpoolChunks: 0,
+            HasBlockingSpoolBacklog: false,
+            UnconfirmedUnknownOperationIds: [],
+            RequiresRecoveryConfirmation: false,
+            ServerGateConfirmed: true,
+            StorageCapacity: null));
+
+        Assert.False(result.CanExecuteNewScan);
+        var reason = Assert.Single(result.BlockingReasons);
+        Assert.Equal(HostBlockingReasonCode.ActiveOperationInProgress, reason.Code);
+        Assert.Equal("An unsettled physical command remains in the command journal.", reason.Summary);
+    }
+
+    [Fact]
+    public void ActiveOperationReportsSingleReasonEvenWhenItsJournalCommandIsUnsettled()
+    {
+        var result = HostExecutionEligibility.Evaluate(new HostEligibilityInputs(
+            ShuttingDown: false,
+            InstrumentConnected: true,
+            LinkState: InstrumentLinkState.Connected,
+            InstrumentState: PhoenixSystemState.Idle,
+            ActiveOperationId: "op-active-1",
+            HasUnsettledJournalCommands: true,
+            PendingSpoolChunks: 0,
+            HasBlockingSpoolBacklog: false,
+            UnconfirmedUnknownOperationIds: [],
+            RequiresRecoveryConfirmation: false,
+            ServerGateConfirmed: true,
+            StorageCapacity: null));
+
+        Assert.False(result.CanExecuteNewScan);
+        var reason = Assert.Single(result.BlockingReasons);
+        Assert.Equal(HostBlockingReasonCode.ActiveOperationInProgress, reason.Code);
+        Assert.Contains("op-active-1", reason.Summary);
     }
 
     [Fact]
@@ -412,7 +466,7 @@ public sealed class HostExecutionEligibilityTests : IAsyncDisposable
 
         Assert.Empty(session2.Journal.RecoveredUnknownOperationIds);
         Assert.False(session2.Journal.HasUnreconciledState);
-        Assert.True(session2.CanAcceptNewOrdinaryWork);
+        Assert.True((await session2.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
 
         var elig2 = await session2.EvaluateExecutionEligibilityAsync();
         Assert.True(elig2.CanExecuteNewScan);

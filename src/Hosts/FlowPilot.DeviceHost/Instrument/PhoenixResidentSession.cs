@@ -202,17 +202,10 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         }
     }
 
-    public bool CanAcceptNewOrdinaryWork =>
+    // Server acceptance gate input only; whether a new scan may run is decided solely by HostExecutionEligibility.
+    private bool ServerGateOpen =>
         _canAcceptNewOrdinaryWork && _hasCurrentTransportPermit &&
-        (_runtimeGateState?.CanAcceptNewWork ?? true) &&
-        IsConnected &&
-        !_shuttingDown &&
-        !_pollingTimeoutHold &&
-        !_idleTimeoutHold &&
-        !_hardwareIdentityMismatch &&
-        _lastObservedState == PhoenixSystemState.Idle &&
-        ActiveOperationId is null &&
-        !Journal.HasUnreconciledState;
+        (_runtimeGateState?.CanAcceptNewWork ?? true);
     public IReadOnlyList<StartupStage> CompletedStartupStages => _completedStages;
     public PhoenixSystemState LastObservedSystemState => _lastObservedState;
     public uint LastObservedErrorCode => _lastObservedErrorCode;
@@ -381,8 +374,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             Math.Max(1, expectedPointCount),
             cancellationToken).ConfigureAwait(false);
 
-        var serverGateConfirmed = _canAcceptNewOrdinaryWork && _hasCurrentTransportPermit &&
-            (_runtimeGateState?.CanAcceptNewWork ?? true);
+        var serverGateConfirmed = ServerGateOpen;
         var hasBlockingSpoolBacklog = pendingSpoolChunks > 0 &&
             (Journal.HasUnreconciledState || Journal.PendingSpoolOperationIds.Count > 0 || !serverGateConfirmed);
         var requiresRecoveryConfirmation = Journal.RequiresRecoveryConfirmationFlag || RequiresLocalOperatorConfirmation;
@@ -394,26 +386,13 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             LinkState: CurrentInstrumentLinkState,
             InstrumentState: _lastObservedState,
             ActiveOperationId: ActiveOperationId,
+            HasUnsettledJournalCommands: hasPendingCommands,
             PendingSpoolChunks: pendingSpoolChunks,
             HasBlockingSpoolBacklog: hasBlockingSpoolBacklog,
             UnconfirmedUnknownOperationIds: Journal.RecoveredUnknownOperationIds,
             RequiresRecoveryConfirmation: requiresRecoveryConfirmation,
             ServerGateConfirmed: serverGateConfirmed,
             StorageCapacity: capacityCheck));
-
-        if (hasPendingCommands && ActiveOperationId is null)
-        {
-            result = result with
-            {
-                CanExecuteNewScan = false,
-                BlockingReasons = [.. result.BlockingReasons, new()
-                {
-                    Code = HostBlockingReasonCode.ActiveOperationInProgress,
-                    Summary = "An unsettled physical command remains in the command journal.",
-                    NextStep = "Reconcile the original command before accepting another scan.",
-                }],
-            };
-        }
 
         return (result, pendingSpoolChunks);
     }

@@ -37,7 +37,6 @@ public sealed record LocalAdminSessionInfo(
     bool InstrumentConnected,
     string InstrumentLinkState,
     string InstrumentState,
-    bool CanAcceptNewOrdinaryWork,
     bool CanExecuteNewScan,
     bool HasUnreconciledState,
     string? ActiveOperationId,

@@ -356,7 +356,6 @@ public sealed class LocalAdminUdsServer : IAsyncDisposable
             InstrumentConnected: _session.IsConnected,
             InstrumentLinkState: HostExecutionEligibility.FormatLinkStateCode(eligibility.InstrumentLinkState),
             InstrumentState: _session.IsConnected ? _session.LastObservedSystemState.ToString() : "Disconnected",
-            CanAcceptNewOrdinaryWork: _session.CanAcceptNewOrdinaryWork,
             CanExecuteNewScan: eligibility.CanExecuteNewScan,
             HasUnreconciledState: _session.Journal.HasUnreconciledState,
             ActiveOperationId: _session.ActiveOperationId,

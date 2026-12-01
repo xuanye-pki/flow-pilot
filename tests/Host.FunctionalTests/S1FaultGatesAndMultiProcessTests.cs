@@ -465,13 +465,13 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Assert.Equal(JournalExecutionState.Unknown, recovered!.State);
         Assert.Contains(opId, restartedSession.Journal.RecoveredUnknownOperationIds);
         Assert.True(restartedSession.Journal.HasUnreconciledState);
-        Assert.False(restartedSession.CanAcceptNewOrdinaryWork);
+        Assert.False((await restartedSession.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
 
         // FT-16 check on restarted Host: instrument returning Idle MUST NEVER clear the Unknown gate!
         var idleObs = await restartedSession.ObserveIdleSystemStateAsync();
         Assert.True(idleObs.Succeeded);
         Assert.Equal(PhoenixSystemState.Idle, idleObs.SystemState);
-        Assert.False(restartedSession.CanAcceptNewOrdinaryWork);
+        Assert.False((await restartedSession.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
         Assert.True(restartedSession.Journal.HasUnreconciledState);
     }
 
@@ -937,7 +937,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         }, TimeSpan.FromSeconds(10));
 
         // Verify DeviceHost refused any new ordinary work while disconnected.
-        Assert.False(fx.DeviceSession!.CanAcceptNewOrdinaryWork);
+        Assert.False((await fx.DeviceSession!.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
         Assert.True(await fx.DeviceSession.Spool.CountUnackedSpoolChunksForOperationAsync(opId) > 0);
 
         // Server MUST refuse any next scan while disconnected.
@@ -969,7 +969,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
 
         await WaitUntilAsync(async () =>
             (await fx.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1"))!.CanAcceptNewWork &&
-            fx.DeviceSession.CanAcceptNewOrdinaryWork, TimeSpan.FromSeconds(5));
+            (await fx.DeviceSession.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan, TimeSpan.FromSeconds(5));
         Assert.Null(await fx.InstrumentRuntime.GetLatestConfirmationAsync("inst-phoenix-1"));
 
         var nextAfterVerification = await fx.HttpClient.PostAsJsonAsync("/api/acquisitions", new
@@ -1176,7 +1176,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         await WaitUntilAsync(async () =>
         {
             afterReconcile = await runtime2.GetRuntimeAsync("inst-phoenix-1");
-            return afterReconcile is { CanAcceptNewWork: true } && fx1.DeviceSession!.CanAcceptNewOrdinaryWork;
+            return afterReconcile is { CanAcceptNewWork: true } && (await fx1.DeviceSession!.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan;
         }, TimeSpan.FromSeconds(10));
 
         Assert.False(afterReconcile!.RequiresOperatorConfirmation);
@@ -1276,7 +1276,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
 
         // DeviceHost must ALSO have cleared HasUnreconciledState and reopened local acceptance for subsequent scans!
         await WaitUntilAsync(
-            () => Task.FromResult(fx.DeviceSession.CanAcceptNewOrdinaryWork && !fx.DeviceSession.Journal.HasUnreconciledState),
+            async () => (await fx.DeviceSession.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan && !fx.DeviceSession.Journal.HasUnreconciledState,
             TimeSpan.FromSeconds(5));
 
         var followUpResp = await fx.HttpClient.PostAsJsonAsync("/api/acquisitions", new

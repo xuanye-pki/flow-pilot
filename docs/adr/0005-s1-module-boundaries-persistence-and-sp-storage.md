@@ -65,7 +65,7 @@ status: accepted
      Linux 上 Server 启动时先通过发布器建立 `StorageRoot` 的耐久屏障；创建或恢复目录时，从 `/` 到目标目录逐级 `fsync`，包括 `StorageRoot` 的父目录。目录已存在不代表其父目录项已落盘。路径须使用不经符号链接的受管目录；不能完成必要同步时不得启动该存储路径或确认本次交接。
   2. **Chunk 幂等与受控写入**：以 `(CommitOperationId, StreamId, ChunkIndex)` 为唯一逻辑块键，记录 `byte_offset`、`byte_length` 与 `chunk_sha256`。同键同内容幂等返回原 ACK；同键异内容隔离并报冲突。单一 `chunks.bin` 须串行追加或按受保护的确定性偏移写入，禁止并发乱序覆盖。
   3. **两级 ACK 语义**：`AckSpoolRange` 仅证明指定块已由 `ScientificData` 可靠接管（由受保护的 staging 承担保管责任），不意味着可无条件销毁唯一原始数据；在最终 `Artifact` 提交及原始数据保留责任结算前，暂存清理不得破坏该保管责任。
-  4. **可恢复的文件发布抽象（`IDurableFilePublisher`）**：底层发布须满足同文件系统原子 no-replace（Linux 评估 `renameat2(RENAME_NOREPLACE)` 及目标文件系统支持 + 父目录 `fsync`；Windows NTFS 不得仅凭普通文件句柄 `FlushFileBuffers` 推定目录元数据耐久，须经目标机实测探针验证，未验证前不启用该路径的强 Durable Commit 语义，可回退数据库持久化暂存）。
+  4. **可恢复的文件发布抽象（`IDurableFilePublisher`）**：底层发布须满足同文件系统原子 no-replace（Linux 评估 `renameat2(RENAME_NOREPLACE)` 及目标文件系统支持 + 父目录 `fsync`；Windows NTFS 不得仅凭普通文件句柄 `FlushFileBuffers` 推定目录元数据耐久，须经目标机实测探针验证，未验证前不启用该路径的强 Durable Commit 语义，可回退数据库持久化暂存；Windows 部分已由 2026-12-01 决策修订放宽）。
   5. **清理与发布互斥**：`ClosedFailed` 必须通过同一 `CommitOperation` 权威门禁（CAS/Fence）与 `Committed` 竞争线性化，确保迟到发布者无法再获提交资格；清理前须核验原始数据保留责任，**已发布但数据库提交未知的正式文件进入恢复核对，严禁按孤儿文件删除**。
 - **落盘三阶段序列**：
   - **Phase A（分块可靠接收）**：校验 Chunk → 受控偏移写入 → `Flush(true)` → 必要目录同步 → PostgreSQL 提交 `staging_chunks` → 提交成功后发送精确范围 `AckSpoolRange`。
@@ -107,6 +107,12 @@ status: accepted
 
 自动开放只同步当前许可，不创建人工确认事实，不清除需要人工处置的原操作记录。已经确认的原操作继续按原身份保留处置记录；对账完成与条件消失本身不授权续扫、重扫或继续原任务。目标 Windows、真实仪器和故障恢复的验收仍须独立记录，不因修改本决策而视为通过。
 
+### 2026-12-01 决策修订：Windows 存储根可写即启用文件发布
+
+首发阶段接受较低的 Windows 断电耐久保证，以免默认部署因 `BlockedStoragePublication` 无法采集。生产默认探针改为 `WritableStorageRootProbe`：存储根可创建、可写入并刷盘一个临时探针文件即视为通过。通过后 Windows 与 Linux 一致，数据块写入本地 `chunks.bin`、不再回退数据库暂存，正式 `.sp` 以 `MoveFileExW(MOVEFILE_WRITE_THROUGH)` 原子 no-replace 发布。存储根不可写时仍保持未验证，闸门关闭。
+
+剩余风险：Windows 路径未对目录元数据执行等同 Linux 目录 `fsync` 的屏障，也未经目标机断电实测。断电时新建的 `chunks.bin` 或刚发布的 `.sp` 目录项可能丢失，而对应 `Durable ACK` 已使 `DeviceHost` 清理本地副本。该风险由本修订明确接受；本修订不构成 P02 通过证据。后续增强可补充目录刷盘并在目标机实测后恢复更强保证。
+
 ## Considered Options
 
 - **允许 `Measurement` 直接 `ProjectReference` `Instruments` 和 `ScientificData`**：需打破既有 BC 零引用边界，后续易演变为模块紧耦合，已否决。
@@ -119,5 +125,5 @@ status: accepted
 以下项目在实测证据登记通过前保持“待验证”状态，不因本 ADR 为 `accepted` 而视为已通过：
 
 1. **Linux CI 自动化门禁**：真实 `Server` + `DeviceHost` + PostgreSQL（`FLOWPILOT_TEST_POSTGRES`）+ 本地文件系统 + `InstrumentSimulator`（`Lambda35Peak_0_4_5_18`），覆盖 UDS & 本机 TCP(mTLS)、`ModuleBoundaryTests` + `IntegrationBoundaryTests`、`FT-01/02/04/07(S1)/13～18`、上述 6 个崩溃窗口（含真实子进程强杀与重启恢复）、真实多进程锁竞争、明确负载下的重新发现时延测量以及本机 CLI 查询/停止。测试接缝采用生产默认 `NoOp` 的窄 DI 钩子，业务代码不判断测试模式。
-2. **目标平台存储与耐久探针**：Linux `renameat2(RENAME_NOREPLACE)` / 父目录 `fsync` 实测；Windows NTFS 目录元数据持久化实测（未验证前不启用 Windows 文件路径强 Durable Commit 语义）；实测 Spool 新增写入估算、在途检查间隔和磁盘满受控停止。
+2. **目标平台存储与耐久探针**：Linux `renameat2(RENAME_NOREPLACE)` / 父目录 `fsync` 实测；Windows NTFS 目录元数据持久化实测（按 2026-12-01 修订，Windows 已默认启用文件路径发布，此项实测转为后续增强的依据）；实测 Spool 新增写入估算、在途检查间隔和磁盘满受控停止。
 3. **实体硬件与目标 OS 门禁**：Lambda 35 Peak（`FW 0.4.5.18`）端到端采谱、主动中止、`W3c` 迟到 Stop 和短时/长时断连实测。覆盖空闲自动恢复、扫描受影响后等待 ACK 和确认、历史 `Unknown` 保留以及重启后无需重复确认。Windows 实测 Session 0 服务与 Session 1+ 交互会话跨用户双开及 NTFS ACL UDS。

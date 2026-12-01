@@ -272,7 +272,8 @@ message SessionStateReport {
   InstrumentStateCode instrument_state = 7;
   optional uint32 instrument_error_code = 8;
   optional string active_operation_id = 9;
-  bool can_accept_new_ordinary_work = 10;
+  // Deprecated: DeviceHost no longer populates this field; use status_snapshot.can_execute_new_scan.
+  bool can_accept_new_ordinary_work = 10 [deprecated = true];
   uint32 pending_spool_chunks = 11;
   string access_session_id = 12;
   HostStatusSnapshot status_snapshot = 13;

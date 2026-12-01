@@ -27,7 +27,7 @@ public static class ScientificDataModule
         services.AddScientificDataModule();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton(options);
-        services.TryAddSingleton<IWindowsDurabilityProbe, UnverifiedWindowsDurabilityProbe>();
+        services.TryAddSingleton<IWindowsDurabilityProbe, WritableStorageRootProbe>();
         services.TryAddSingleton<IScientificDataCommitObserver>(NoOpScientificDataCommitObserver.Instance);
         services.TryAddSingleton<IDurableFilePublisher>(sp =>
         {
