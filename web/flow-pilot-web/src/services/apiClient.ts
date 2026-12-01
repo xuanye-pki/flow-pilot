@@ -11,6 +11,13 @@ import {
   type StartAcquisitionPayload,
   type SystemStatusResponse,
 } from '../types/api';
+import type {
+  ChiantiDefinition,
+  ChiantiHistoryItem,
+  ChiantiRun,
+  ChiantiSample,
+  ChiantiVersion,
+} from '../types/chiantiReplay';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -72,8 +79,8 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
   }
 }
 
-export function createHttpApiClient(fetchImpl: typeof fetch = fetch): FlowPilotApiClient {
-  async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+function createJsonRequester(fetchImpl: typeof fetch) {
+  return async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     const response = await fetchImpl(url, {
       cache: 'no-store',
       ...init,
@@ -88,8 +95,11 @@ export function createHttpApiClient(fetchImpl: typeof fetch = fetch): FlowPilotA
     }
 
     return (await response.json()) as T;
-  }
+  };
+}
 
+export function createHttpApiClient(fetchImpl: typeof fetch = fetch): FlowPilotApiClient {
+  const requestJson = createJsonRequester(fetchImpl);
   return {
     async getSystemStatus(instrumentId?: string): Promise<SystemStatusResponse> {
       const qs = instrumentId ? `?instrumentId=${encodeURIComponent(instrumentId)}` : '';
@@ -158,5 +168,27 @@ export function createHttpApiClient(fetchImpl: typeof fetch = fetch): FlowPilotA
         body: JSON.stringify(payload ?? {}),
       });
     },
+  };
+}
+
+export function createChiantiReplayApiClient(fetchImpl: typeof fetch = fetch) {
+  const requestJson = createJsonRequester(fetchImpl);
+  const base = '/api/chianti-replay';
+
+  function post<T>(path: string, body: object) {
+    return requestJson<T>(base + path, { method: 'POST', body: JSON.stringify(body) });
+  }
+
+  return {
+    definition: () => requestJson<ChiantiDefinition>(base + '/definition'),
+    publish: () => post<ChiantiVersion>('/publish', {}),
+    samples: () => requestJson<ChiantiSample[]>(base + '/samples'),
+    createSample: (number: string, name: string) => post<ChiantiSample>('/samples', { number, name }),
+    start: (sampleId: string, versionId: string) => post<ChiantiRun>('/runs', { sampleId, versionId }),
+    run: (id: string) => requestJson<ChiantiRun>(base + '/runs/' + encodeURIComponent(id)),
+    confirm: (id: string, operatorName: string) =>
+      post<ChiantiRun>('/runs/' + encodeURIComponent(id) + '/confirm-preparation', { operatorName }),
+    results: () => requestJson<ChiantiHistoryItem[]>(base + '/results'),
+    result: (id: string) => requestJson<ChiantiRun>(base + '/results/' + encodeURIComponent(id)),
   };
 }

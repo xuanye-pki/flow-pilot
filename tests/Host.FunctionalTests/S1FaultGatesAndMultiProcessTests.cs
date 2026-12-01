@@ -136,6 +136,9 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
                 DROP SCHEMA IF EXISTS measurement CASCADE;
                 DROP SCHEMA IF EXISTS instruments CASCADE;
                 DROP SCHEMA IF EXISTS scientific_data CASCADE;
+                DROP SCHEMA IF EXISTS workflow CASCADE;
+                DROP SCHEMA IF EXISTS samples CASCADE;
+                DROP SCHEMA IF EXISTS scientific_processing CASCADE;
                 DROP TABLE IF EXISTS public.schema_migrations;
                 """);
         }

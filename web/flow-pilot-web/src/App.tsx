@@ -428,6 +428,7 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
       />
 
       <main className="console-main">
+        {import.meta.env.DEV && <a href="/chianti-replay">Chianti single-sample analysis</a>}
         <PassiveScanPanel
           instrumentId={systemStatus?.instrumentId ?? 'inst-phoenix-1'}
           canAcceptNewWork={Boolean(systemStatus?.canAcceptNewWork && serverReachable)}
