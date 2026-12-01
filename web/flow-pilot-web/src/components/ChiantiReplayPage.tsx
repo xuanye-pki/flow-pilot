@@ -7,13 +7,16 @@ import type {
   ChiantiSample,
 } from '../types/chiantiReplay';
 
+import './chianti-guide.css';
+
+const stages = ['方法发布', '选择样品', '准备确认', '扫描与计算', '结果登记'];
 const api = createChiantiReplayApiClient();
 
 function formatError(error: unknown) {
   if (error instanceof ApiError && error.status === 404) {
-    return 'Replay record unavailable. Start the development hosts with Chianti replay enabled.';
+    return '无法读取回放记录，请检查运行链接及 Chianti 回放服务。';
   }
-  return error instanceof Error ? error.message : 'The request failed.';
+  return error instanceof Error ? error.message : '请求失败。';
 }
 
 function isAdvancing(state: ChiantiRun['state']) {
@@ -104,119 +107,140 @@ export function ChiantiReplayPage() {
     });
   }
 
-  function confirmPreparation(event: FormEvent<HTMLFormElement>, runId: string) {
-    event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    void perform(async () => setRun(await api.confirm(runId, String(fields.get('operatorName')))));
+  const version = run?.workflow ?? definition?.published;
+  const plan = version?.plan ?? definition?.draft;
+  const sample = run?.sample ?? samples.find(item => item.sampleId === sampleId);
+  const step = !version ? 0 : !run ? 1 : run.state === 'AwaitingPreparation' ? 2 : run.state === 'Completed' ? 4 : 3;
+  const failed = run?.state === 'Failed';
+
+  function nextSample() {
+    setRun(null);
+    history.replaceState(null, '', location.pathname);
   }
 
-  const version = definition?.published;
-  const plan = version?.plan ?? definition?.draft;
-  const hasUnfinishedRun = run && run.state !== 'Completed' && run.state !== 'Failed';
-
   return (
-    <main className="console-main chianti-replay">
-      <a href="/">Independent acquisition console</a>
-      <h1>Chianti single-sample analysis</h1>
-      {error && <p role="alert">{error}</p>}
-      {plan && definition && (
-        <section className="panel" aria-labelledby="workflow-heading">
-          <h2 id="workflow-heading">Workflow definition</h2>
-          <p>{version ? `Published version ${version.revision}` : 'Draft'}</p>
-          <ol>{plan.steps.map((step) => <li key={step.id}>{step.name}</li>)}</ol>
-          <p>
-            Scan {plan.scan.startWavelengthNm}–{plan.scan.endWavelengthNm} nm
-            in {plan.scan.intervalNm} nm steps using {plan.simulatorSource}.
-          </p>
-          <p>
-            Colour intensity uses the scan’s saved absorbance spectrum at {plan.binding.wavelengthsNm.join(', ')} nm,
-            with a {plan.binding.pathLengthMm} mm path length and {plan.binding.algorithmVersion}.
-          </p>
-          {!version && (
-            <button type="button" disabled={pending} onClick={() => void perform(async () => {
-              const published = await api.publish();
-              setDefinition({ ...definition, published });
-            })}>Publish workflow</button>
-          )}
-        </section>
-      )}
-      {definition && (
-        <section className="panel" aria-labelledby="sample-heading">
-          <h2 id="sample-heading">Sample</h2>
-          <form className="chianti-form" onSubmit={createSample}>
-            <label>Sample number <input name="number" required maxLength={80} /></label>
-            <label>Sample name <input name="name" required maxLength={160} /></label>
-            <button type="submit" disabled={pending}>Add sample</button>
-          </form>
-          <div className="chianti-form">
-            <label>
-              Select sample
-              <select value={sampleId} onChange={(event) => setSampleId(event.target.value)}>
-                <option value="">Choose a sample</option>
-                {samples.map((sample) => (
-                  <option key={sample.sampleId} value={sample.sampleId}>{sample.number} · {sample.name}</option>
-                ))}
-              </select>
-            </label>
-            <button type="button" disabled={pending || !version || !sampleId || Boolean(hasUnfinishedRun)}
-              onClick={() => {
-                if (!version || !sampleId) return;
-                void perform(async () => {
+    <div className="chianti-guide" lang="zh-CN">
+      <header><strong>∿　Flow Pilot</strong><span>实验室分析软件</span><small>Chianti 单样品回放</small></header>
+      <div className="shell">
+        <aside>
+          <nav aria-label="分析进度"><ol>{stages.map((name, i) => (
+            <li key={name} className={definition && i < step ? 'done' : definition && i === step ? 'current' : ''}
+              aria-current={definition && i === step ? 'step' : undefined}>
+              <i aria-hidden="true">{definition && i < step ? '✓' : definition && i === step ? '●' : ''}</i>{name}
+            </li>
+          ))}</ol></nav>
+          <a href="/">返回采集控制台</a>
+        </aside>
+        <main>
+          <h1>{!definition ? 'Chianti 单样品分析' : failed ? '运行失败' : stages[step]}</h1>
+          {error && <p role="alert">{error}</p>}
+          {!definition && !error && <p role="status">正在加载工作流…</p>}
+          {definition && plan && <>
+            <p className="lead">{[
+              '核对并发布本次分析使用的方法版本。', '选择已有样品，或登记一份新样品。',
+              '按以下指引完成样品准备，确认后进入扫描与计算。',
+              failed ? '请查看运行记录及失败原因。' : '正在执行本次分析，请等待运行结果。',
+              '本次分析已完成，结果已登记。',
+            ][step]}</p>
+            <dl className="facts">
+              <div><dt>样品编号</dt><dd>{sample?.number ?? '待选择'}</dd></div>
+              <div><dt>样品名称</dt><dd>{sample?.name ?? '—'}</dd></div>
+              <div><dt>方法版本</dt><dd>{version ? `v${version.revision} · 已发布` : '草稿'}</dd></div>
+              <div><dt>模拟设备</dt><dd>SIM-CHIANTI-0001</dd></div>
+            </dl>
+            <section className="card">
+              {step === 0 && <h2>Chianti 单样品分析</h2>}
+              {step === 1 && <>
+                <h2>待分析样品</h2>
+                <label className="field">选择样品
+                  <select value={sampleId} onChange={e => setSampleId(e.target.value)}>
+                    <option value="">请选择样品</option>
+                    {samples.map(s => <option key={s.sampleId} value={s.sampleId}>{s.number} · {s.name}</option>)}
+                  </select>
+                </label>
+                <details open={samples.length === 0 || undefined}><summary>登记新样品</summary>
+                  <form onSubmit={createSample}>
+                    <label className="field">样品编号<input name="number" required maxLength={80} /></label>
+                    <label className="field">样品名称<input name="name" required maxLength={160} /></label>
+                    <button className="secondary" disabled={pending}>登记并选中</button>
+                  </form>
+                </details>
+                <button className="primary" disabled={pending || !sampleId} onClick={() => void perform(async () => {
+                  if (!version) return;
                   const started = await api.start(sampleId, version.versionId);
                   setRun(started);
                   history.replaceState(null, '', '?run=' + encodeURIComponent(started.runId));
-                });
-              }}>Start analysis</button>
-          </div>
-        </section>
-      )}
-      {run && (
-        <section className="panel" aria-labelledby="run-heading">
-          <h2 id="run-heading">Current run</h2>
-          <RunTrace run={run} />
-          {run.failureReason && <p role="alert">{run.failureReason}</p>}
-          {run.state === 'AwaitingPreparation' && (
-            <form className="chianti-form" onSubmit={(event) => confirmPreparation(event, run.runId)}>
-              <label>Operator name <input name="operatorName" required maxLength={100} /></label>
-              <button type="submit" disabled={pending}>Confirm preparation</button>
-            </form>
-          )}
-        </section>
-      )}
-      {definition && (
-        <section className="panel" aria-labelledby="history-heading">
-          <h2 id="history-heading">Result history</h2>
-          {results.length === 0 ? <p>No results registered.</p> : (
-            <ul>
-              {results.map((item) => (
-                <li key={item.resultId}>
-                  <button type="button" disabled={pending} onClick={() => void perform(async () => {
-                    setOpenedResult(await api.result(item.resultId));
-                  })}>
-                    {item.sample.number} · {item.sample.name} · v{item.revision} · {new Date(item.registeredAtUtc).toLocaleString()}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {openedResult?.result && (
-            <article>
-              <h3>Registered result</h3>
-              <RunTrace run={openedResult} />
-              <dl className="chianti-details">
-                <dt>Colour intensity</dt><dd>{openedResult.result.colourIntensity}</dd>
-                <dt>Path length</dt><dd>{openedResult.result.pathLengthMm} mm</dd>
-                <dt>Algorithm version</dt><dd>{openedResult.result.algorithmVersion}</dd>
-                <dt>Input wavelengths</dt><dd>{openedResult.workflow.plan.binding.wavelengthsNm.join(', ')} nm</dd>
-                <dt>Calculation ID</dt><dd>{openedResult.result.calculationId}</dd>
-                <dt>Registered at</dt><dd>{new Date(openedResult.result.registeredAtUtc).toLocaleString()}</dd>
-              </dl>
-            </article>
-          )}
-        </section>
-      )}
-    </main>
+                })}>开始分析</button>
+              </>}
+              {run?.state === 'AwaitingPreparation' && <Preparation key={run.runId} run={run} pending={pending}
+                confirm={name => void perform(async () => setRun(await api.confirm(run.runId, name)))} />}
+              {run && step === 3 && (failed ? <p role="alert">{run.failureReason ?? '运行未完成'}</p> :
+                <div role="status"><h2>{run.state === 'Scanning' ? '正在扫描光谱' : '正在计算色度强度'}</h2>
+                  <progress aria-label="分析进行中" /></div>)}
+              {run?.result && <><h2>色度强度</h2><strong className="number">{run.result.colourIntensity}</strong></>}
+              {run && <details><summary>运行详情与原始光谱</summary><RunTrace run={run} /></details>}
+              {(step === 4 || failed) && <button className="primary" onClick={nextSample}>分析下一份样品</button>}
+              <details open={step === 0 || undefined}><summary>方法参数与步骤</summary>
+                <ol className="method-steps">{plan.steps.map(s => <li key={s.id}>{s.name}</li>)}</ol>
+                <p>扫描范围 {plan.scan.startWavelengthNm} → {plan.scan.endWavelengthNm} nm · 间隔 {plan.scan.intervalNm} nm</p>
+                <p>光程 {plan.binding.pathLengthMm} mm · 输入波长 {plan.binding.wavelengthsNm.join(' / ')} nm</p>
+                <p>算法 {plan.binding.algorithmVersion} · 模拟数据源 {plan.simulatorSource}</p>
+              </details>
+              {!version && <button className="primary" disabled={pending} onClick={() => void perform(async () => {
+                const published = await api.publish();
+                setDefinition({ ...definition, published });
+              })}>发布方法</button>}
+            </section>
+            <details className="card history"><summary>结果历史（{results.length}）</summary>
+              {results.length === 0 && <p>暂无已登记结果。</p>}
+              {results.map(item => <button key={item.resultId} className="record" disabled={pending}
+                onClick={() => void perform(async () => setOpenedResult(await api.result(item.resultId)))}>
+                {item.sample.number} · {item.sample.name} · v{item.revision} · {new Date(item.registeredAtUtc).toLocaleString()}
+              </button>)}
+              {openedResult?.result && <article><h2>已登记结果</h2><RunTrace run={openedResult} />
+                <dl className="chianti-details">
+                  <dt>色度强度</dt><dd>{openedResult.result.colourIntensity}</dd>
+                  <dt>光程</dt><dd>{openedResult.result.pathLengthMm} mm</dd>
+                  <dt>算法版本</dt><dd>{openedResult.result.algorithmVersion}</dd>
+                  <dt>输入波长</dt><dd>{openedResult.workflow.plan.binding.wavelengthsNm.join(', ')} nm</dd>
+                  <dt>计算 ID</dt><dd>{openedResult.result.calculationId}</dd>
+                  <dt>登记时间</dt><dd>{new Date(openedResult.result.registeredAtUtc).toLocaleString()}</dd>
+                </dl>
+              </article>}
+            </details>
+          </>}
+        </main>
+      </div>
+    </div>
   );
+}
+
+function Preparation({ run, pending, confirm }: { run: ChiantiRun; pending: boolean; confirm: (name: string) => void }) {
+  const [checked, setChecked] = useState<string[]>([]);
+  const [operator, setOperator] = useState('');
+  const length = run.workflow.plan.binding.pathLengthMm;
+  const instructions = [
+    `核对样品标识为 ${run.sample.number}（${run.sample.name}）。`,
+    `按已发布的方法 v${run.workflow.revision} 完成样品准备。`,
+    `使用光程为 ${length} mm 的比色皿。`,
+    '确认样品已就位，可以开始扫描。',
+  ];
+  const ready = checked.length === instructions.length && Boolean(operator.trim()) && !pending;
+  return <div className="prep">
+    <form onSubmit={e => { e.preventDefault(); if (ready) confirm(operator.trim()); }}>
+      <h2>样品准备指引</h2>
+      {instructions.map(text => <label className="check" key={text}>
+        <input type="checkbox" checked={checked.includes(text)} disabled={pending} onChange={e => {
+          setChecked(e.target.checked ? [...checked, text] : checked.filter(item => item !== text));
+        }} />{text}
+      </label>)}
+      <div className="sign"><label className="field">准备确认人
+        <input value={operator} onChange={e => setOperator(e.target.value)} maxLength={100} placeholder="输入人员姓名" disabled={pending} />
+      </label><small aria-live="polite">已核对 {checked.length} / {instructions.length}</small></div>
+      <button className="primary" disabled={!ready}>确认准备并扫描</button>
+    </form>
+    <div className="guide-art"><svg viewBox="0 0 180 245" role="img" aria-label="比色皿示意"><g stroke="#1c54ae" strokeWidth="2" fill="#e8f3ff"><path d="M44 39 76 18 135 23 105 45Z"/><path fill="#f6fbff" d="m53 36 24-14 46 3-22 15Z"/><path fill="#f4f9ff" d="M44 39 105 45 105 196 44 190Z"/><path d="m105 45 30-22v151l-30 22Z"/></g><path fill="#d6e9fc" d="m48 163 53 5v23l-53-5z"/><path stroke="#284a7b" fill="none" d="M45 201v13m60-10v13m-60-10 60 5m-55-8-5 3 5 3m50-1 5 3-5 3"/><text x="75" y="238" textAnchor="middle" fontFamily="sans-serif" fill="#184391">{length} mm</text></svg></div>
+  </div>;
 }
 
 function RunTrace({ run }: { run: ChiantiRun }) {
@@ -224,34 +248,34 @@ function RunTrace({ run }: { run: ChiantiRun }) {
   const scanOutput = run.scanOutput;
   return (
     <>
-      <p>{run.sample.number} · {run.sample.name} · workflow v{run.workflow.revision}</p>
+      <p>{run.sample.number} · {run.sample.name} · 工作流 v{run.workflow.revision}</p>
       <ol aria-live="polite">
         {run.steps.map(({ step, state }) => <li key={step.id}>{step.name} · {state}</li>)}
       </ol>
       <p>{run.preparation.reason}</p>
       <dl className="chianti-details">
-        <dt>Run ID</dt><dd>{run.runId}</dd>
-        <dt>Sample ID</dt><dd>{run.sample.sampleId}</dd>
-        <dt>Workflow version ID</dt><dd>{run.workflow.versionId}</dd>
-        <dt>Preparation wait</dt><dd>{new Date(run.preparation.waitingSinceUtc).toLocaleString()}</dd>
+        <dt>运行 ID</dt><dd>{run.runId}</dd>
+        <dt>样品 ID</dt><dd>{run.sample.sampleId}</dd>
+        <dt>工作流版本 ID</dt><dd>{run.workflow.versionId}</dd>
+        <dt>开始等待制样</dt><dd>{new Date(run.preparation.waitingSinceUtc).toLocaleString()}</dd>
         {run.preparation.confirmedAtUtc && (
           <>
-            <dt>Confirmed by</dt>
+            <dt>准备确认人</dt>
             <dd>{run.preparation.operatorName} · {new Date(run.preparation.confirmedAtUtc).toLocaleString()}</dd>
           </>
         )}
         {acquisitionId && (
           <>
-            <dt>Acquisition ID</dt>
+            <dt>采集 ID</dt>
             <dd><a href={`/api/acquisitions/${acquisitionId}`}>{acquisitionId}</a></dd>
           </>
         )}
         {scanOutput && (
           <>
-            <dt>Operation ID</dt><dd>{scanOutput.spectrum.operationId}</dd>
-            <dt>Artifact ID</dt><dd>{scanOutput.spectrum.artifactId}</dd>
-            <dt>Spectrum points</dt><dd>{scanOutput.spectrum.pointCount}</dd>
-            <dt>Simulator source</dt><dd>{scanOutput.simulatorSource}</dd>
+            <dt>操作 ID</dt><dd>{scanOutput.spectrum.operationId}</dd>
+            <dt>原谱 ID</dt><dd>{scanOutput.spectrum.artifactId}</dd>
+            <dt>光谱点数</dt><dd>{scanOutput.spectrum.pointCount}</dd>
+            <dt>模拟数据源</dt><dd>{scanOutput.simulatorSource}</dd>
           </>
         )}
       </dl>
@@ -260,7 +284,7 @@ function RunTrace({ run }: { run: ChiantiRun }) {
           href={`/api/acquisitions/${scanOutput.spectrum.acquisitionId}/sp`}
           download={`${scanOutput.spectrum.artifactId}.sp`}
         >
-          Download original spectrum (.sp)
+          下载原始光谱 (.sp)
         </a>
       )}
     </>
