@@ -10,11 +10,14 @@
 dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-restore -m:1 --filter 'FullyQualifiedName~ManagedSelection|FullyQualifiedName~InstrumentRegistrationPersists'
 ```
 
+全量 `dotnet test FlowPilot.sln --no-restore -m:1` 通过 304 项。前端生产构建和 21 项 Vitest 通过。
+
 | 用例 | 核对内容 |
 | --- | --- |
 | `InstrumentRegistrationPersistsAndLegacyRegistrationCanBeCompletedInPlace` | V5 结构升级、原登记 ID、同一采集历史与原谱字节保留、两台仪器登记 |
 | `ManagedSelectionScansBBAAndRejectsBusySwitchAndStaleBrowserWithoutDeviceCommands` | 无选择时的受管接入、B/B/A 物理命令和 .sp、忙碌切换、旧页面、并发切换、维护、离线及身份和排他失败 |
-| `ManagedSelectionRecoversOnlyTheOriginalInstrumentAndPreselectsAfterIdleRestart` | B 断网后的新连接会话、Server 与 DeviceHost 异常退出、B 的部分原谱与原操作恢复、空闲重启后的预选 |
+| `ManagedSelectionFencesTheOldSessionWhenTheLogoutReplyIsLost` | 退出登录回执超时后保留原选择，旧连接失效，重新核验原仪器的排他控制 |
+| `ManagedSelectionRecoversOnlyTheOriginalInstrumentAndPreselectsAfterIdleRestart` | B 断网后的新连接会话、Server 与 DeviceHost 异常退出、升级后补齐 B 登记触发恢复、B 的部分原谱和原操作、空闲重启后的预选 |
 
 ## 浏览器验收
 

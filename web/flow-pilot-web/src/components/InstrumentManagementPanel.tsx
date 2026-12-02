@@ -86,7 +86,12 @@ export function InstrumentManagementPanel({
 
   return (
     <section className="panel" aria-labelledby="instrument-management-title">
-      <h2 id="instrument-management-title">Instruments</h2>
+      <div className="panel-header">
+        <h2 id="instrument-management-title">Instruments</h2>
+        <button className="btn btn-secondary" type="button" disabled={saving} onClick={() => { setEditing(null); setShowForm(true); }}>
+          Register instrument
+        </button>
+      </div>
       {error && <p role="alert">{error}</p>}
       {selection && (
         <form className="scan-form" onSubmit={(event) => {
@@ -108,19 +113,17 @@ export function InstrumentManagementPanel({
             </select>
           </label>
           <div className="scan-actions">
-            <button type="submit" disabled={saving || selectionId === activeId ||
+            <button className="btn btn-primary" type="submit" disabled={saving || selectionId === activeId ||
               !connectable.some((instrument) => instrument.instrumentId === selectionId)}>
               {activeId && selectionId !== activeId ? 'Switch instrument' : 'Connect instrument'}
             </button>
             {activeId && (
-              <button type="button" disabled={saving} onClick={() => void changeSelection(null)}>Disconnect instrument</button>
+              <button className="btn btn-secondary" type="button" disabled={saving}
+                onClick={() => void changeSelection(null)}>Disconnect instrument</button>
             )}
           </div>
         </form>
       )}
-      <button type="button" disabled={saving} onClick={() => { setEditing(null); setShowForm(true); }}>
-        Register instrument
-      </button>
       <ul>
         {instruments.map((instrument) => (
           <li key={instrument.instrumentId}>
@@ -128,7 +131,8 @@ export function InstrumentManagementPanel({
             {!instrument.hasConnectionDetails && ' — Connection details required'}
             {!instrument.isEnabled && ' — Disabled'}
             {' '}
-            <button type="button" disabled={saving} onClick={() => { setEditing(instrument); setShowForm(true); }}>
+            <button className="btn btn-secondary" type="button" disabled={saving}
+              onClick={() => { setEditing(instrument); setShowForm(true); }}>
               {instrument.hasConnectionDetails ? 'Edit registration' : 'Complete registration'}
             </button>
           </li>
@@ -147,8 +151,10 @@ export function InstrumentManagementPanel({
             </div>
             {editing && <label><input type="checkbox" name="isEnabled" disabled={editingCurrent} defaultChecked={editing.isEnabled} /> Enabled</label>}
             {editingCurrent && <p>Disconnect the current instrument to change its endpoint or disable it.</p>}
-            <button type="submit">Save instrument</button>
-            <button type="button" onClick={() => setShowForm(false)}>Cancel</button>
+            <div className="scan-actions">
+              <button className="btn btn-primary" type="submit">Save instrument</button>
+              <button className="btn btn-secondary" type="button" onClick={() => setShowForm(false)}>Cancel</button>
+            </div>
           </fieldset>
         </form>
       )}

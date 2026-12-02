@@ -920,9 +920,31 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
             barrier.Release();
         }
 
+        await PostgresMigrationTests.RemoveInstrumentManagementSchemaAsync(connectionString);
         server = StartServer();
         await WaitForServerChildAsync(server, client);
         host = StartHost();
+        await WaitUntilAsync(async () =>
+        {
+            using var status = await GetStatusAsync();
+            return status.RootElement.GetProperty("deviceHostReadiness").GetProperty("spectrumStreamConnected").GetBoolean();
+        }, TimeSpan.FromSeconds(12));
+        using (var incomplete = await GetStatusAsync())
+        {
+            Assert.Equal(idB, incomplete.RootElement.GetProperty("instrumentId").GetString());
+            Assert.False(incomplete.RootElement.GetProperty("canAcceptNewWork").GetBoolean());
+            Assert.Null(b.State.GetActiveController());
+        }
+        // Complete the registration after both streams have been idle on the missing endpoint.
+        await Task.Delay(300);
+        using (var completeA = await client.PutAsJsonAsync($"/api/instruments/{idA}",
+            new { displayName = "Recovery A", host = "127.0.0.1", port = a.Port }))
+        using (var completeB = await client.PutAsJsonAsync($"/api/instruments/{idB}",
+            new { displayName = "Recovery B", host = "127.0.0.1", port = b.Port }))
+        {
+            completeA.EnsureSuccessStatusCode();
+            completeB.EnsureSuccessStatusCode();
+        }
         long runtimeVersion = 0;
         await WaitUntilAsync(async () =>
         {

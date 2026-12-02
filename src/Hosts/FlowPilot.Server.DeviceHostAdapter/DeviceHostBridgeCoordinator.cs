@@ -262,9 +262,14 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
         }
 
         var correlationId = Guid.NewGuid().ToString("N");
-        var request = new RebuildInstrumentSessionRequest { ReleaseTarget = target is null, RecoverTarget = recoverTarget };
-        if (target is not null)
+        var request = new RebuildInstrumentSessionRequest();
+        if (target is null)
         {
+            request.ReleaseTarget = true;
+        }
+        else
+        {
+            request.RecoverTarget = recoverTarget;
             request.Target = new InstrumentConnectionTarget
             {
                 InstrumentId = target.InstrumentId, Host = target.Host!, Port = target.Port!.Value,

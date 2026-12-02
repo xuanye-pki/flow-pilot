@@ -101,15 +101,13 @@ internal sealed class ManagedStorageTestHost : IDisposable
         }
 
         var migrationsDir = ResolveMigrationsDirectory();
-        var migrationFiles = Directory.GetFiles(migrationsDir, "*.sql")
-            .OrderBy(Path.GetFileName, StringComparer.Ordinal)
-            .ToArray();
+        string[] storageMigrations = ["0001_s1_initial_schemas.sql", "0002_s1_windows_db_staging_fallback.sql"];
 
         await using var conn = new NpgsqlConnection(connectionString);
         await conn.OpenAsync().ConfigureAwait(false);
-        foreach (var sqlPath in migrationFiles)
+        foreach (var migration in storageMigrations)
         {
-            var sql = await File.ReadAllTextAsync(sqlPath).ConfigureAwait(false);
+            var sql = await File.ReadAllTextAsync(Path.Combine(migrationsDir, migration)).ConfigureAwait(false);
             await conn.ExecuteAsync(sql).ConfigureAwait(false);
         }
 

@@ -314,8 +314,10 @@ message HeartbeatPong {
 
 message RebuildInstrumentSessionRequest {
   string reason = 1;
-  InstrumentConnectionTarget target = 2;
-  bool release_target = 3;
+  oneof target_change {
+    InstrumentConnectionTarget target = 2;
+    bool release_target = 3;
+  }
   bool recover_target = 4;
 }
 

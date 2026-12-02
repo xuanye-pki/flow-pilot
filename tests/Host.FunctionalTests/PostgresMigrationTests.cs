@@ -318,4 +318,14 @@ public sealed class PostgresMigrationTests : IDisposable
             DROP TABLE IF EXISTS public.schema_migrations;
             """);
     }
+
+    internal static async Task RemoveInstrumentManagementSchemaAsync(string connectionString)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.ExecuteAsync("""
+            DROP TABLE instruments.workstation_selection;
+            ALTER TABLE instruments.instruments DROP COLUMN display_name, DROP COLUMN host, DROP COLUMN port;
+            DELETE FROM public.schema_migrations WHERE version = '0006_instrument_registration.sql';
+            """);
+    }
 }

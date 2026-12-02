@@ -357,14 +357,7 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         await WaitForDownloadedSpectrumAsync(harness.HttpClient, original);
         var spectrumUrl = $"/api/acquisitions/{original.AcquisitionId:D}/sp";
         var originalSpectrum = await harness.HttpClient.GetByteArrayAsync(spectrumUrl);
-        await using (var connection = new NpgsqlConnection(connectionString))
-        {
-            await connection.ExecuteAsync("""
-                DROP TABLE instruments.workstation_selection;
-                ALTER TABLE instruments.instruments DROP COLUMN display_name, DROP COLUMN host, DROP COLUMN port;
-                DELETE FROM public.schema_migrations WHERE version = '0006_instrument_registration.sql';
-                """);
-        }
+        await PostgresMigrationTests.RemoveInstrumentManagementSchemaAsync(connectionString);
 
         using (var migrationLock = SingleInstanceLockFactory.Acquire(new SingleInstanceLockOptions
         {
@@ -405,6 +398,47 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
 
     private static async Task<JsonDocument> GetInstrumentListAsync(HttpClient client) =>
         JsonDocument.Parse(await client.GetStringAsync("/api/instruments"));
+
+    [PostgresRequiredFact]
+    public async Task ManagedSelectionFencesTheOldSessionWhenTheLogoutReplyIsLost()
+    {
+        var harness = await StartFullStackAsync(GetPostgresConnectionString()!, managedSelection: true);
+        var client = harness.HttpClient;
+        var instrumentId = await RegisterInstrumentAsync(client, "A", "SIM-L35-E2E-001", harness.Simulator.Port);
+        using (var select = await SelectInstrumentAsync(client, instrumentId))
+        {
+            Assert.True(select.IsSuccessStatusCode, await select.Content.ReadAsStringAsync());
+        }
+        await WaitForInstrumentAsync(client, instrumentId);
+        var originalController = harness.Simulator.State.GetActiveController();
+        using var before = await ReadStatusAsync(client);
+        var oldSession = before.RootElement.GetProperty("deviceHostReadiness").GetProperty("connectionSessionId").GetString();
+
+        var other = await RegisterInstrumentAsync(client, "B", "SIM-OTHER", GetFreeTcpPort());
+        harness.Faults.InjectFrameInterference(PhoenixCommandIds.UserLogin,
+            new FrameInterferenceRule(ResponseDelay: TimeSpan.FromSeconds(6)));
+        using (var release = await SelectInstrumentAsync(client, other))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, release.StatusCode);
+            Assert.Contains("release could not be verified", await release.Content.ReadAsStringAsync());
+        }
+
+        using (var failed = await ReadStatusAsync(client))
+        {
+            Assert.Equal(instrumentId, failed.RootElement.GetProperty("instrumentId").GetString());
+            if (failed.RootElement.GetProperty("canAcceptNewWork").GetBoolean())
+            {
+                Assert.NotEqual(oldSession,
+                    failed.RootElement.GetProperty("deviceHostReadiness").GetProperty("connectionSessionId").GetString());
+            }
+        }
+        await WaitForInstrumentAsync(client, instrumentId);
+        using var after = await ReadStatusAsync(client);
+        Assert.NotEqual(oldSession, after.RootElement.GetProperty("deviceHostReadiness").GetProperty("connectionSessionId").GetString());
+        var newController = harness.Simulator.State.GetActiveController();
+        Assert.NotNull(newController);
+        Assert.NotEqual(originalController!.ConnectionId, newController.ConnectionId);
+    }
 
     [PostgresRequiredFact]
     public async Task ManagedSelectionScansBBAAndRejectsBusySwitchAndStaleBrowserWithoutDeviceCommands()

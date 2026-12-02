@@ -2475,21 +2475,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 SetAcceptanceGate(false);
                 if (target is null)
                 {
-                    var logoutArgs = PhoenixPayloadCodec.EncodeLoginRequest(
-                        PhoenixLoginType.Logout, _options.AuthKey, _options.ControllerUserName);
-                    var logout = await _transport.SendSingleResponseAsync(
-                        PhoenixCommandIds.UserLogin, logoutArgs, _options.CommandTimeout, ct).ConfigureAwait(false);
-                    if (!logout.Succeeded || logout.FinalResponse?.ResponseType != PhoenixResponseType.Success)
-                    {
-                        return TargetOutcome(false, false, "Exclusive Controller release could not be verified.");
-                    }
-
-                    _transport.Close();
-                    await Journal.IncrementConnectionGenerationAsync(ct).ConfigureAwait(false);
-                    Volatile.Write(ref _selectedTarget, null);
-                    HardwareIdentity = null;
-                    _hardwareIdentityMismatch = false;
-                    return TargetOutcome(true, true, null);
+                    return await ReleaseSelectedInstrumentAsync(ct).ConfigureAwait(false);
                 }
 
                 Volatile.Write(ref _selectedTarget, target);
@@ -2544,6 +2530,58 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 _rebuildingSession = false;
             }
         }
+    }
+
+    private async Task<RebuildInstrumentSessionOutcome> ReleaseSelectedInstrumentAsync(CancellationToken ct)
+    {
+        var logoutArgs = PhoenixPayloadCodec.EncodeLoginRequest(
+            PhoenixLoginType.Logout, _options.AuthKey, _options.ControllerUserName);
+        PhoenixWireExchange logout;
+        try
+        {
+            logout = await _transport.SendSingleResponseAsync(
+                PhoenixCommandIds.UserLogin, logoutArgs, _options.CommandTimeout, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            FenceUnverifiedRelease();
+            throw;
+        }
+
+        if (!logout.Succeeded)
+        {
+            // Idle can be read without exclusive control after an unacknowledged logout.
+            FenceUnverifiedRelease();
+            return TargetOutcome(false, false, "Exclusive Controller release could not be verified. Reconnecting to the original instrument.");
+        }
+
+        if (logout.FinalResponse?.ResponseType != PhoenixResponseType.Success)
+        {
+            return TargetOutcome(false, false, $"Exclusive Controller release was rejected: {logout.FinalResponse?.ResponseType}.");
+        }
+
+        _transport.Close();
+        try
+        {
+            await Journal.IncrementConnectionGenerationAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch
+        {
+            FenceUnverifiedRelease();
+            throw;
+        }
+        Volatile.Write(ref _selectedTarget, null);
+        HardwareIdentity = null;
+        _hardwareIdentityMismatch = false;
+        NotifyStatusSnapshotChanged();
+        return TargetOutcome(true, true, null);
+    }
+
+    private void FenceUnverifiedRelease()
+    {
+        _transport.Close();
+        HardwareIdentity = null;
+        StartInProcessReconnectLoop();
     }
 
     private RebuildInstrumentSessionOutcome TargetOutcome(bool accepted, bool succeeded, string? detail) =>

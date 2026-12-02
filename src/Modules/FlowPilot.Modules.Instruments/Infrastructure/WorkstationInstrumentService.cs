@@ -75,14 +75,17 @@ internal sealed class WorkstationInstrumentService(
                     return blocked;
                 }
 
-                var released = await targetControl.ChangeTargetAsync(null, 0, recoverTarget: false, ct);
+                ct.ThrowIfCancellationRequested();
+                var released = await targetControl.ChangeTargetAsync(null, 0, recoverTarget: false, CancellationToken.None);
                 if (!released.Succeeded)
                 {
                     return new InstrumentSelectionResult("InstrumentReleaseBlocked", released.Detail);
                 }
 
+                _requiresStartupResolution = true;
                 current = current with { ActiveInstrumentId = null };
-                await SaveAsync(current, ct);
+                await SaveAsync(current, CancellationToken.None);
+                _requiresStartupResolution = false;
             }
 
             if (target is null)
@@ -93,15 +96,16 @@ internal sealed class WorkstationInstrumentService(
             var targetRuntime = await runtime.UpdateGateStateAsync(target.InstrumentId,
                 InstrumentGateStates.BlockedReconciling, "Verifying the selected instrument connection.",
                 requiresOperatorConfirmation: false, cancellationToken: ct);
-            await SaveAsync(current with { ActiveInstrumentId = target.InstrumentId }, ct);
+            ct.ThrowIfCancellationRequested();
             _requiresStartupResolution = true;
+            await SaveAsync(current with { ActiveInstrumentId = target.InstrumentId }, CancellationToken.None);
             var connected = await targetControl.ChangeTargetAsync(
-                target, targetRuntime.AuthorityEpoch, recoverTarget: false, ct);
+                target, targetRuntime.AuthorityEpoch, recoverTarget: false, CancellationToken.None);
             if (!connected.Succeeded)
             {
                 if (connected.Accepted && host.GetSessionSnapshot().SelectedInstrumentId is null)
                 {
-                    await SaveAsync(current, ct);
+                    await SaveAsync(current, CancellationToken.None);
                     _requiresStartupResolution = false;
                 }
                 else
@@ -112,7 +116,7 @@ internal sealed class WorkstationInstrumentService(
                 return new InstrumentSelectionResult("InstrumentConnectionFailed", connected.Detail);
             }
 
-            await SaveAsync(Selection with { LastInstrumentId = target.InstrumentId }, ct);
+            await SaveAsync(Selection with { LastInstrumentId = target.InstrumentId }, CancellationToken.None);
             _requiresStartupResolution = false;
             return new InstrumentSelectionResult();
         }, ct);
@@ -133,7 +137,14 @@ internal sealed class WorkstationInstrumentService(
                     "Disconnect the current instrument before changing its endpoint or disabling it.");
             }
 
-            return await registrations.UpdateAsync(instrumentId, input, ct);
+            var updated = await registrations.UpdateAsync(instrumentId, input, ct);
+            if (_requiresStartupResolution && current.ActiveInstrumentId == instrumentId &&
+                updated.Instrument is { CanConnect: true })
+            {
+                await ResolveHostSessionAsync(CancellationToken.None);
+            }
+
+            return updated;
         }, ct);
 
     public async Task<TResult> WithSelectionAsync<TResult>(
@@ -199,7 +210,7 @@ internal sealed class WorkstationInstrumentService(
                     return false;
                 }
 
-                await SaveAsync(current with { ActiveInstrumentId = null }, ct);
+                await SaveAsync(current with { ActiveInstrumentId = null }, CancellationToken.None);
             }
         }
         else if (session.SelectedInstrumentId is not null)
