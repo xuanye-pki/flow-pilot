@@ -136,40 +136,9 @@ For physical validation, omit the simulator and use the hardware configuration d
 
 ### Chianti single-sample replay
 
-Use a separate PostgreSQL database and dedicated storage, Journal and socket paths.
-The replay uses the fixed Chianti 1 `absorbance_reconstructed` fixture and registers
-the instrument as `SIM-CHIANTI-0001`. On Windows development setups without a
-verified durability probe, enable the development storage override described
-under [transport and platform boundaries](#transport-and-platform-boundaries).
-
-```powershell
-.\scripts\start-develop-host.ps1 -ChiantiReplay
-```
-
-Once the independent acquisition console reports an open gate, open **Chianti
-single-sample analysis**. Review and publish the four-step definition, add or
-select a sample, then start the analysis. Confirm sample preparation with an
-operator name. After the scan and calculation settle, open the entry in **Result
-history** and download its original `.sp`. With the recorded 2 mm path length,
-sum the saved absorbance at 420, 520 and 620 nm and multiply by 5. The registered
-value, recomputation and their difference must meet the absolute tolerance of
-`1e-5` against the expected value of `7.7` and each other.
-
-The Server enables these API routes only in Development with PostgreSQL and the
-dedicated replay simulator configured. For a manual simulator launch, pass
-`--chianti-replay` to the simulator CLI. Give DeviceHost and Server the same
-`SIM-CHIANTI-0001` expected serial number and set
-`FlowPilot__ChiantiReplay__Enabled=true` on Server. Set
-`FlowPilot__Instrument__UseFixedTarget=true` and the simulator endpoint on DeviceHost.
-
-Set `FLOWPILOT_TEST_POSTGRES` to a disposable database before running the focused
-HTTP regression with the real DeviceHost and simulator:
-
-```powershell
-dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-restore --filter FullyQualifiedName~ChiantiReplayPublishesRunsAndRegistersOneResultFromTheDownloadedSpectrum --logger 'console;verbosity=detailed'
-```
-
-See the [Chianti replay acceptance record](verification/chianti-replay-acceptance.md).
+Use the [Chianti Spike](../spike/chianti/README.md) for isolated startup,
+database settings and regression commands. The shared simulator accepts the
+`--chianti-replay` profile for the dedicated fixture.
 
 For manual startup from PowerShell, set the development environment in each host terminal and supply the Server database credentials through the environment:
 

@@ -1,0 +1,17 @@
+<Project>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'FlowPilot.Server' Or '$(MSBuildProjectName)' == 'Host.FunctionalTests'">
+    <DefineConstants>$(DefineConstants);FLOWPILOT_CHIANTI_SPIKE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlowPilot.Server'">
+    <Compile Include="$(MSBuildThisFileDirectory)server/ChiantiReplayEndpoints.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlowPilot.Modules.Samples'">
+    <Compile Include="$(MSBuildThisFileDirectory)server/Samples/*.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlowPilot.Modules.Workflow'">
+    <Compile Include="$(MSBuildThisFileDirectory)server/Workflow/*.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'Host.FunctionalTests'">
+    <Compile Include="$(MSBuildThisFileDirectory)tests/ChiantiReplayTests.cs" />
+  </ItemGroup>
+</Project>

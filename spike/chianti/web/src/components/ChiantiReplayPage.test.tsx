@@ -7,8 +7,7 @@ import type { ChiantiRun } from '../types/chiantiReplay';
 const api = vi.hoisted(() => ({
   definition: vi.fn(), samples: vi.fn(), results: vi.fn(), run: vi.fn(), confirm: vi.fn(), result: vi.fn(),
 }));
-vi.mock('../services/apiClient', async importOriginal => ({
-  ...await importOriginal<typeof import('../services/apiClient')>(),
+vi.mock('../apiClient', () => ({
   createChiantiReplayApiClient: () => api,
 }));
 

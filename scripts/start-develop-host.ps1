@@ -44,16 +44,15 @@ $devEnvironment = [ordered]@{
     DOTNET_ENVIRONMENT     = 'Development'
     ASPNETCORE_ENVIRONMENT = 'Development'
 }
+$spikeBuild = @()
+$spikeFrontend = @()
 if ($ChiantiReplay) {
-    $simulatorSerial = 'SIM-CHIANTI-0001'
-    $devEnvironment['FlowPilot__Instrument__Host'] = '127.0.0.1'
-    $devEnvironment['FlowPilot__Instrument__Port'] = "$SimulatorPort"
-    $devEnvironment['FlowPilot__Instrument__ExpectedModel'] = 'GA'
-    $devEnvironment['FlowPilot__Instrument__ExpectedSerialNumber'] = $simulatorSerial
-    $devEnvironment['FlowPilot__Instruments__DefaultModel'] = 'GA'
-    $devEnvironment['FlowPilot__Instruments__DefaultSerialNumber'] = $simulatorSerial
-    $devEnvironment['FlowPilot__ChiantiReplay__Enabled'] = 'true'
-    $devEnvironment['FlowPilot__Instrument__UseFixedTarget'] = 'true'
+    $replayEnvironment = & (Join-Path $root 'spike\chianti\environment.ps1') -SimulatorPort $SimulatorPort
+    foreach ($name in $replayEnvironment.Keys) {
+        $devEnvironment[$name] = $replayEnvironment[$name]
+    }
+    $spikeBuild = @('-p:FlowPilotChiantiSpike=true', '--artifacts-path', 'spike\chianti\artifacts')
+    $spikeFrontend = @('--mode', 'chianti')
 }
 
 $processes = @()
@@ -64,7 +63,13 @@ try {
         [Environment]::SetEnvironmentVariable($name, $devEnvironment[$name])
     }
 
-    dotnet build (Join-Path $root 'FlowPilot.sln') --nologo -v q
+    Push-Location $root
+    try {
+        dotnet build FlowPilot.sln --nologo -v q @spikeBuild
+    }
+    finally {
+        Pop-Location
+    }
     if ($LASTEXITCODE -ne 0) { throw "dotnet build failed (exit $LASTEXITCODE)." }
 
     $launches = @()
@@ -75,16 +80,16 @@ try {
             @('--profile', 'lambda35-0.4.5.18', '--pre-calibrated')
         }
         $launches += @{ Name = 'Simulator'; File = 'dotnet'; Args = @(
-            'run', '--no-build', '--no-launch-profile', '--project', 'tools\FlowPilot.InstrumentSimulator.Cli', '--',
-            '--bind', '127.0.0.1', '--port', "$SimulatorPort") + $simulatorMode }
+            'run', '--no-build', '--no-launch-profile', '--project', 'tools\FlowPilot.InstrumentSimulator.Cli') +
+            $spikeBuild + @('--', '--bind', '127.0.0.1', '--port', "$SimulatorPort") + $simulatorMode }
     }
     $launches += @{ Name = 'Server'; File = 'dotnet'; Args = @(
-        'run', '--no-build', '--no-launch-profile', '--project', 'src\Hosts\FlowPilot.Server', '--',
-        '--urls=http://127.0.0.1:5100') }
+        'run', '--no-build', '--no-launch-profile', '--project', 'src\Hosts\FlowPilot.Server') +
+        $spikeBuild + @('--', '--urls=http://127.0.0.1:5100') }
     $launches += @{ Name = 'DeviceHost'; File = 'dotnet'; Args = @(
-        'run', '--no-build', '--no-launch-profile', '--project', 'src\Hosts\FlowPilot.DeviceHost') }
+        'run', '--no-build', '--no-launch-profile', '--project', 'src\Hosts\FlowPilot.DeviceHost') + $spikeBuild }
     $launches += @{ Name = 'Frontend'; File = 'pnpm.cmd'; Args = @(
-        '--dir', 'web\flow-pilot-web', 'dev', '--host', '127.0.0.1', '--port', '5173', '--strictPort') }
+        '--dir', 'web\flow-pilot-web', 'dev', '--host', '127.0.0.1', '--port', '5173', '--strictPort') + $spikeFrontend }
 
     foreach ($launch in $launches) {
         $process = Start-Process -FilePath $launch.File -ArgumentList $launch.Args -WorkingDirectory $root `
@@ -93,7 +98,8 @@ try {
         Write-Host "[$($launch.Name)] started (PID $($process.Id))" -ForegroundColor Cyan
     }
 
-    Write-Host 'Open http://127.0.0.1:5173 once all processes are ready. Press Ctrl+C to stop.' -ForegroundColor Green
+    $url = if ($ChiantiReplay) { 'http://127.0.0.1:5173/chianti-replay' } else { 'http://127.0.0.1:5173' }
+    Write-Host "Open $url once all processes are ready. Press Ctrl+C to stop." -ForegroundColor Green
     $reported = @{}
     while ($processes | Where-Object { -not $_.Process.HasExited }) {
         foreach ($entry in $processes | Where-Object { $_.Process.HasExited -and -not $reported[$_.Name] }) {

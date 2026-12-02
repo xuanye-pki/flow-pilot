@@ -8,6 +8,13 @@
     ],
     "module": "ESNext",
     "moduleResolution": "bundler",
+    "paths": {
+      "react": ["./node_modules/@types/react/index.d.ts"],
+      "react/*": ["./node_modules/@types/react/*"],
+      "react-dom/*": ["./node_modules/@types/react-dom/*"],
+      "@testing-library/*": ["./node_modules/@testing-library/*"],
+      "vitest": ["./node_modules/vitest"]
+    },
     "jsx": "react-jsx",
     "types": [
       "vite/client"
@@ -20,6 +27,7 @@
     "erasableSyntaxOnly": true
   },
   "include": [
-    "src"
+    "src",
+    "../../spike/chianti/web/src"
   ]
 }

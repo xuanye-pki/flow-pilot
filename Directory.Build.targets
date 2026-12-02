@@ -1,0 +1,3 @@
+<Project>
+  <Import Project="spike/chianti/Replay.targets" Condition="'$(FlowPilotChiantiSpike)' == 'true'" />
+</Project>
