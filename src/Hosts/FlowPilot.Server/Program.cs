@@ -4,13 +4,9 @@ using FlowPilot.Modules.Instruments;
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement;
 using FlowPilot.Modules.Measurement.Contracts;
-using FlowPilot.Modules.Methods;
-using FlowPilot.Modules.Reporting;
-using FlowPilot.Modules.Samples;
 using FlowPilot.Modules.ScientificData;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
-using FlowPilot.Modules.ScientificProcessing;
-using FlowPilot.Modules.Workflow;
+using FlowPilot.Server;
 using FlowPilot.Server.DeviceHostAdapter;
 using FlowPilot.Server.Endpoints;
 using FlowPilot.Server.Hubs;
@@ -43,71 +39,9 @@ using (singleInstanceLock)
 {
     var deviceHostSection = builder.Configuration.GetSection("FlowPilot:DeviceHost");
     var rawTransport = deviceHostSection["Transport"];
-    if (!string.IsNullOrWhiteSpace(rawTransport) &&
-        !string.Equals(rawTransport, "uds", StringComparison.OrdinalIgnoreCase) &&
-        !string.Equals(rawTransport, "tcp", StringComparison.OrdinalIgnoreCase))
+    if (!DeviceHostStartup.TryConfigureListener(builder, deviceHostSection, rawTransport, singleInstanceLock))
     {
-        Console.Error.WriteLine($"[FlowPilot.Server] Fatal: unsupported DeviceHost transport '{rawTransport}'. Expected 'uds' or 'tcp'.");
         return 1;
-    }
-
-    var deviceHostEnabled = deviceHostSection.GetValue<bool?>("Enabled") == true;
-    var hasUdsEndpoint = !string.IsNullOrWhiteSpace(deviceHostSection["UdsSocketPath"]) &&
-        !string.Equals(rawTransport, "tcp", StringComparison.OrdinalIgnoreCase);
-    var hasTcpEndpoint = deviceHostSection.GetValue<int?>("TcpPort") is > 0;
-
-    if (deviceHostEnabled || hasUdsEndpoint || hasTcpEndpoint)
-    {
-        var serverTransportOptions = new DeviceHostServerTransportOptions();
-        deviceHostSection.Bind(serverTransportOptions);
-
-        DeviceHostTransportMode mode;
-        try
-        {
-            mode = serverTransportOptions.ValidateOrThrow();
-        }
-        catch (DeviceHostConfigurationException ex)
-        {
-            Console.Error.WriteLine($"[FlowPilot.Server] Fatal: invalid DeviceHost transport configuration: {ex.Message}");
-            return 1;
-        }
-
-        if (mode == DeviceHostTransportMode.Uds)
-        {
-            var fullUdsPath = Path.GetFullPath(serverTransportOptions.UdsSocketPath!);
-            var udsDir = Path.GetDirectoryName(fullUdsPath);
-            if (!string.IsNullOrWhiteSpace(udsDir))
-            {
-                Directory.CreateDirectory(udsDir);
-            }
-
-            // ADR-0003: Safe stale UDS cleanup ONLY after acquiring Server lock and verifying S_IFSOCK.
-            UdsSocketCleaner.CleanupStaleSocket(singleInstanceLock, fullUdsPath);
-        }
-
-        builder.WebHost.ConfigureKestrel(kestrel =>
-        {
-            DeviceHostServerTransportConfigurator.ConfigureKestrelListener(kestrel, serverTransportOptions);
-
-            var configuredUrls = builder.Configuration["urls"]
-                ?? Environment.GetEnvironmentVariable("ASPNETCORE_URLS");
-            if (!string.IsNullOrWhiteSpace(configuredUrls))
-            {
-                foreach (var rawUrl in configuredUrls.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                {
-                    if (Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri) &&
-                        System.Net.IPAddress.TryParse(uri.Host, out var ip))
-                    {
-                        kestrel.Listen(ip, uri.Port);
-                    }
-                    else if (Uri.TryCreate(rawUrl, UriKind.Absolute, out var localUri) &&
-                             string.Equals(localUri.Host, "localhost", StringComparison.OrdinalIgnoreCase))
-                    {
-                        kestrel.ListenLocalhost(localUri.Port);
-                    }
-                }
-            }
-        });
     }
 
     var connectionString = builder.Configuration.GetConnectionString("FlowPilot")
@@ -135,8 +69,6 @@ using (singleInstanceLock)
             Enabled: true)
         : null;
 
-    builder.Services.AddSingleton(lockOptions);
-    builder.Services.AddSingleton(singleInstanceLock);
     builder.Services.AddSingleton(gateState);
     builder.Services.AddSingleton<IDeviceHostGateObserver>(sp => new RuntimeGateDeviceHostObserver(
         gateState,
@@ -146,14 +78,8 @@ using (singleInstanceLock)
     builder.Services.AddHealthChecks();
     builder.Services.AddSignalR();
     builder.Services.AddSingleton<IAcquisitionEventPublisher, SignalRAcquisitionEventPublisher>();
-    builder.Services.AddWorkflowModule();
-    builder.Services.AddSamplesModule();
-    builder.Services.AddMethodsModule();
     builder.Services.AddMeasurementModule();
-    builder.Services.AddInstrumentsModule();
-    builder.Services.AddScientificProcessingModule();
     builder.Services.AddScientificDataModule();
-    builder.Services.AddReportingModule();
     builder.Services.AddServerDeviceHostAdapter(preRegisteredHost);
 
     var storageOptions = string.IsNullOrWhiteSpace(connectionString)
@@ -271,169 +197,3 @@ using (singleInstanceLock)
 }
 
 public partial class Program;
-
-internal sealed class RuntimeGateDeviceHostObserver(
-    RuntimeGateState gateState,
-    string defaultInstrumentId,
-    IServiceProvider serviceProvider) : IDeviceHostGateObserver
-{
-    private readonly Lock _queueSync = new();
-    private Task _notificationChain = Task.CompletedTask;
-
-    public void OnCommunicationDisconnected(string reason) =>
-        OnCommunicationDisconnected(reason, runtimeAlreadySynced: false);
-
-    public void OnCommunicationDisconnected(string reason, bool runtimeAlreadySynced)
-    {
-        EnqueueNotification(async () =>
-        {
-            if (HasCurrentDualStreams())
-            {
-                gateState.NotifyCommunicationRecovered();
-                await WakeRecoveryAsync().ConfigureAwait(false);
-                return;
-            }
-
-            gateState.TripCommunicationGate(reason, requiresOperatorConfirmation: false);
-            if (!runtimeAlreadySynced)
-            {
-                var runtime = serviceProvider.GetService<IInstrumentRuntimeService>();
-                var instrumentId = GetCurrentInstrumentId();
-                if (runtime is not null && instrumentId is not null)
-                {
-                    await runtime.UpdateGateStateAsync(instrumentId, InstrumentGateStates.BlockedCommunication,
-                        reason, requiresOperatorConfirmation: false).ConfigureAwait(false);
-                }
-            }
-
-            await PublishStatusBroadcastAsync(InstrumentGateStates.BlockedCommunication, reason).ConfigureAwait(false);
-        });
-    }
-
-    public void OnCommunicationReconnected(string deviceHostId, bool hasUnreconciledState)
-    {
-        EnqueueNotification(async () =>
-        {
-            if (HasCurrentDualStreams())
-            {
-                gateState.NotifyCommunicationRecovered();
-                await SynchronizeWorkstationAsync().ConfigureAwait(false);
-                await WakeRecoveryAsync().ConfigureAwait(false);
-            }
-        });
-    }
-
-    private bool HasCurrentDualStreams() =>
-        serviceProvider.GetService<IDeviceHostGateway>()?.GetSessionSnapshot() is
-            { ControlStreamConnected: true, SpectrumStreamConnected: true };
-
-    public void OnHostStatusChanged(DeviceHostSessionSnapshot snapshot)
-    {
-        EnqueueNotification(async () =>
-        {
-            await SynchronizeWorkstationAsync().ConfigureAwait(false);
-            await WakeRecoveryAsync().ConfigureAwait(false);
-            await PublishHostStatusChangedAsync(snapshot).ConfigureAwait(false);
-        });
-    }
-
-    private void EnqueueNotification(Func<Task> work)
-    {
-        lock (_queueSync)
-        {
-            _notificationChain = _notificationChain
-                .ContinueWith(
-                    static (_, state) => ExecuteSafelyAsync((Func<Task>)state!),
-                    work,
-                    CancellationToken.None,
-                    TaskContinuationOptions.None,
-                    TaskScheduler.Default)
-                .Unwrap();
-        }
-    }
-
-    private static async Task ExecuteSafelyAsync(Func<Task> work)
-    {
-        try
-        {
-            await work().ConfigureAwait(false);
-        }
-        catch
-        {
-            // Best-effort sequential notification delivery.
-        }
-    }
-
-    private async Task PublishHostStatusChangedAsync(DeviceHostSessionSnapshot snapshot)
-    {
-        var publisher = serviceProvider.GetService<IAcquisitionEventPublisher>();
-        if (publisher is null)
-        {
-            return;
-        }
-
-        try
-        {
-            var gateStateName = HostStatusCodeFormatter.ToWireCode(snapshot.InstrumentLinkState);
-            var runtimeService = serviceProvider.GetService<IInstrumentRuntimeService>();
-            var instrumentId = GetCurrentInstrumentId();
-            if (runtimeService is not null && instrumentId is not null)
-            {
-                var runtime = await runtimeService.GetRuntimeAsync(instrumentId).ConfigureAwait(false);
-                if (runtime is not null)
-                {
-                    gateStateName = runtime.GateState;
-                }
-            }
-
-            var reason = snapshot.BlockingReasons is { Count: > 0 }
-                ? snapshot.BlockingReasons[0].Summary
-                : snapshot.LastGateReason;
-
-            await publisher.PublishSystemStatusChangedAsync(instrumentId ?? defaultInstrumentId, gateStateName, reason).ConfigureAwait(false);
-        }
-        catch
-        {
-            // Best-effort non-authoritative SignalR broadcast.
-        }
-    }
-
-    private async Task WakeRecoveryAsync()
-    {
-        var signalDispatcher = serviceProvider.GetService<ISignalDispatcher>();
-        if (signalDispatcher is not null)
-        {
-            await signalDispatcher.SignalWorkAvailableAsync("devicehost-recovery-evidence-changed").ConfigureAwait(false);
-        }
-    }
-
-    private string? GetCurrentInstrumentId() =>
-        serviceProvider.GetService<IWorkstationInstrumentService>() is { } workstation
-            ? workstation.Selection.ActiveInstrumentId : defaultInstrumentId;
-
-    private async Task SynchronizeWorkstationAsync()
-    {
-        if (serviceProvider.GetService<IWorkstationInstrumentService>() is { } workstation)
-        {
-            await workstation.SynchronizeHostAsync(CancellationToken.None).ConfigureAwait(false);
-        }
-    }
-
-    private async Task PublishStatusBroadcastAsync(string gateStateName, string? reason)
-    {
-        var publisher = serviceProvider.GetService<IAcquisitionEventPublisher>();
-        if (publisher is null)
-        {
-            return;
-        }
-
-        try
-        {
-            await publisher.PublishSystemStatusChangedAsync(defaultInstrumentId, gateStateName, reason).ConfigureAwait(false);
-        }
-        catch
-        {
-            // Best-effort non-authoritative SignalR broadcast.
-        }
-    }
-}
