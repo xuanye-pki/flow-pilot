@@ -357,6 +357,8 @@ public sealed record ReconciliationCompletionOutcome(
 
 public interface IAcquisitionInstrumentPort
 {
+    string? GetReconciliationInstrumentId(string defaultInstrumentId) => defaultInstrumentId;
+
     Task<ArmInstrumentOperationOutcome> TryArmOperationInTransactionAsync(
         DbConnection connection,
         DbTransaction transaction,

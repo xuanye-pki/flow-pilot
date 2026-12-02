@@ -556,17 +556,23 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
             }
         }
 
+        var reconciliationInstrumentId = _instrumentPort.GetReconciliationInstrumentId(_persistenceOptions.DefaultInstrumentId);
+        if (reconciliationInstrumentId is null)
+        {
+            return pending.Count;
+        }
+
         var remainingCount = pending.Count == 0
             ? 0
             : await CountNonTerminalAcquisitionsAsync(cancellationToken).ConfigureAwait(false);
         var recon = await _instrumentPort.TryCompleteReconciliationAsync(
-            _persistenceOptions.DefaultInstrumentId,
+            reconciliationInstrumentId,
             remainingCount > 0,
             cancellationToken).ConfigureAwait(false);
         if (recon.Transitioned && recon.GateState is not null)
         {
             await _eventPublisher.PublishSystemStatusChangedAsync(
-                _persistenceOptions.DefaultInstrumentId,
+                reconciliationInstrumentId,
                 recon.GateState,
                 recon.GateReason,
                 cancellationToken).ConfigureAwait(false);

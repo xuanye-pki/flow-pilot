@@ -14,13 +14,15 @@ namespace FlowPilot.Server.DeviceHostAdapter;
 /// control rejection, session/generation binding across streams, bounded queues with strict Stop priority,
 /// and immediate acceptance gate closure on either stream disconnect (ADR-0002 / ADR-0005).
 /// </summary>
-public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
+public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, Contracts.IDeviceHostInstrumentTarget
 {
     private readonly Contracts.IDeviceHostRegistry _registry;
     private readonly Contracts.IDeviceHostGateObserver? _gateObserver;
     private readonly Contracts.IInstrumentRuntimeService? _runtimeService;
-    private readonly string _instrumentId;
+    private readonly string _defaultInstrumentId;
     private readonly Contracts.InstrumentsPersistenceOptions? _persistenceOptions;
+    private Contracts.RegisteredInstrument? _expectedTarget;
+    private string? _reportedInstrumentId;
     private readonly Lock _stateLock = new();
     private readonly SemaphoreSlim _epochSyncLock = new(1, 1);
 
@@ -67,13 +69,18 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         _gateObserver = gateObserver;
         _runtimeService = runtimeService;
         _persistenceOptions = persistenceOptions;
-        _instrumentId = string.IsNullOrWhiteSpace(persistenceOptions?.DefaultInstrumentId)
+        _defaultInstrumentId = string.IsNullOrWhiteSpace(persistenceOptions?.DefaultInstrumentId)
             ? "inst-phoenix-1"
             : persistenceOptions.DefaultInstrumentId.Trim();
     }
 
     public TimeSpan ControlRequestTimeout { get; set; } = DeviceHostProtocolLimits.ControlRequestTimeout;
     public TimeSpan ChunkFetchTimeout { get; set; } = DeviceHostProtocolLimits.ChunkFetchTimeout;
+
+    private bool ManagedSelection => _persistenceOptions?.UseManagedInstrumentSelection == true;
+
+    private string? CurrentInstrumentId => ManagedSelection
+        ? Volatile.Read(ref _expectedTarget)?.InstrumentId : _defaultInstrumentId;
 
     public Contracts.DeviceHostSessionSnapshot GetSessionSnapshot()
     {
@@ -92,7 +99,8 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                 SpectrumStreamConnected: hasBoundSpectrum,
                 ControlConnectionId: _activeControl?.ConnectionId,
                 SpectrumConnectionId: _activeSpectrum?.ConnectionId,
-                CanAcceptNewOrdinaryWork: _canAcceptNewOrdinaryWork && _activeControl is not null && hasBoundSpectrum,
+                CanAcceptNewOrdinaryWork: _canAcceptNewOrdinaryWork && _activeControl is not null && hasBoundSpectrum &&
+                    (!ManagedSelection || MatchesManagedTargetLocked()),
                 RequiresReconciliation: _requiresReconciliation,
                 RequiresOperatorConfirmation: _requiresOperatorConfirmation,
                 HardwareIdentity: _hardwareIdentity,
@@ -101,12 +109,14 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                 InstrumentLinkState: _instrumentLinkState,
                 InstrumentState: _instrumentState,
                 InstrumentErrorCode: _instrumentErrorCode,
-                CanExecuteNewScan: _hostCanExecuteNewScan && _activeControl is not null && hasBoundSpectrum,
+                CanExecuteNewScan: _hostCanExecuteNewScan && _activeControl is not null && hasBoundSpectrum &&
+                    (!ManagedSelection || MatchesManagedTargetLocked()),
                 BlockingReasons: _hostBlockingReasons,
                 PendingSpoolChunks: _pendingSpoolChunks,
                 ActiveOperationId: _activeOperationId,
                 RecoveryRevision: _recoveryRevision,
-                RecoveryRevocationPending: _pendingRecoveryRevocations > 0);
+                RecoveryRevocationPending: _pendingRecoveryRevocations > 0,
+                SelectedInstrumentId: _reportedInstrumentId);
         }
     }
 
@@ -185,6 +195,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                 AuthorityEpoch = authorityEpoch,
                 Reason = confirmation?.Reason ?? "Automatic recovery verification completed.",
                 SpectrumBindCorrelationId = _activeSpectrum.BindCorrelationId,
+                ConnectionSessionId = ManagedSelection ? _boundConnectionSessionId ?? string.Empty : string.Empty,
             };
             if (confirmation is not null)
             {
@@ -211,9 +222,99 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         _instrumentLinkState == Contracts.InstrumentLinkState.Connected &&
         _instrumentState == "Idle" && _pendingSpoolChunks == 0 && _activeOperationId is null &&
         _hardwareIdentity is not null &&
-        (_persistenceOptions is null ||
+        (ManagedSelection ? MatchesManagedTargetLocked() : _persistenceOptions is null ||
             (_hardwareIdentity.SerialNumber == _persistenceOptions.DefaultInstrumentSerialNumber &&
              _hardwareIdentity.Model == _persistenceOptions.DefaultInstrumentModel));
+
+    private bool MatchesManagedTargetLocked() =>
+        _expectedTarget is { } target && _reportedInstrumentId == target.InstrumentId &&
+        _hardwareIdentity?.SerialNumber == target.SerialNumber && _hardwareIdentity.Model == target.Model;
+
+    public async Task<Contracts.RebuildInstrumentSessionResult> ChangeTargetAsync(
+        Contracts.RegisteredInstrument? target, long authorityEpoch, bool recoverTarget, CancellationToken ct)
+    {
+        ControlStreamHandle control;
+        await _epochSyncLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            lock (_stateLock)
+            {
+                if (!ManagedSelection || _activeControl is null || _activeSpectrum is null)
+                {
+                    return TargetChangeUnavailable("DeviceHost control and spectrum streams must both be connected.");
+                }
+
+                control = _activeControl;
+                _canAcceptNewOrdinaryWork = false;
+                _requiresReconciliation = true;
+                _recoveryRevision++;
+                if (target is not null)
+                {
+                    Volatile.Write(ref _expectedTarget, target);
+                    _syncedAuthorityEpoch = authorityEpoch;
+                    _epochUpdateSequence++;
+                }
+            }
+        }
+        finally
+        {
+            _epochSyncLock.Release();
+        }
+
+        var correlationId = Guid.NewGuid().ToString("N");
+        var request = new RebuildInstrumentSessionRequest();
+        if (target is null)
+        {
+            request.ReleaseTarget = true;
+        }
+        else
+        {
+            request.RecoverTarget = recoverTarget;
+            request.Target = new InstrumentConnectionTarget
+            {
+                InstrumentId = target.InstrumentId, Host = target.Host!, Port = target.Port!.Value,
+                Model = target.Model, SerialNumber = target.SerialNumber,
+            };
+        }
+
+        try
+        {
+            var reply = await SendControlRequestAsync(control, correlationId, new ControlServerMessage
+            {
+                CorrelationId = correlationId,
+                RebuildInstrument = request,
+            }, isUrgentStop: false, ct, requestTimeout: TimeSpan.FromSeconds(25)).ConfigureAwait(false);
+            var result = reply.RebuildInstrumentResponse;
+            lock (_stateLock)
+            {
+                if (!ReferenceEquals(_activeControl, control) || result?.StatusSnapshot is null)
+                {
+                    return TargetChangeUnavailable("DeviceHost session changed during instrument selection.");
+                }
+
+                ApplyHostStatusSnapshotLocked(result.StatusSnapshot);
+                if (_reportedInstrumentId is null && (target is null || !recoverTarget))
+                {
+                    Volatile.Write(ref _expectedTarget, null);
+                }
+            }
+
+            if (result.Succeeded || result.Accepted && recoverTarget)
+            {
+                _gateObserver?.OnHostStatusChanged(GetSessionSnapshot());
+            }
+            return new(result.Accepted, result.Succeeded, result.ConnectionSessionId, result.ConnectionGeneration,
+                (Contracts.InstrumentLinkState)result.InstrumentLinkState, result.HasDetail ? result.Detail : null);
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException or RpcException ||
+            ex is OperationCanceledException && !ct.IsCancellationRequested)
+        {
+            return TargetChangeUnavailable("Instrument selection could not be confirmed over the DeviceHost control stream.");
+        }
+    }
+
+    private static Contracts.RebuildInstrumentSessionResult TargetChangeUnavailable(string detail) =>
+        new(false, false, null, 0, Contracts.InstrumentLinkState.Unspecified, detail);
 
     public async Task<Contracts.DeviceHostLiveSessionState> QueryHostSessionStateAsync(
         CancellationToken cancellationToken = default)
@@ -495,7 +596,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                 {
                     var confirmed = await _runtimeService.GetConfirmationsByOperationIdsAsync(
                         candidateIds, cancellationToken).ConfigureAwait(false);
-                    var latest = confirmed.Values.Where(value => value.InstrumentId == _instrumentId)
+                    var latest = confirmed.Values.Where(value => value.InstrumentId == CurrentInstrumentId)
                         .MaxBy(value => value.ConfirmedAtUtc);
                     if (latest is not null)
                     {
@@ -1236,6 +1337,10 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
 
     private void ApplyHostStatusSnapshotLocked(HostStatusSnapshot snap)
     {
+        if (ManagedSelection && snap.ConnectionGeneration < _boundConnectionGeneration)
+        {
+            return;
+        }
         if ((!string.IsNullOrWhiteSpace(snap.ConnectionSessionId) &&
              _boundConnectionSessionId != snap.ConnectionSessionId) ||
             (_instrumentLinkState == Contracts.InstrumentLinkState.Connected &&
@@ -1267,6 +1372,11 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                 snap.HardwareIdentity.FirmwareVersion,
                 snap.HardwareIdentity.HardwareVersion);
         }
+        else if (ManagedSelection)
+        {
+            _hardwareIdentity = null;
+        }
+        _reportedInstrumentId = snap.HasSelectedInstrumentId ? snap.SelectedInstrumentId : null;
 
         _instrumentLinkState = (Contracts.InstrumentLinkState)snap.InstrumentLinkState;
         _instrumentState = FormatInstrumentState(snap.InstrumentState);
@@ -1348,7 +1458,8 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         string correlationId,
         ControlServerMessage message,
         bool isUrgentStop,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeSpan? requestTimeout = null)
     {
         if (!isUrgentStop)
         {
@@ -1380,7 +1491,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
             }
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeoutCts.CancelAfter(ControlRequestTimeout);
+            timeoutCts.CancelAfter(requestTimeout ?? ControlRequestTimeout);
             return await tcs.Task.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
         }
         finally
@@ -1459,7 +1570,9 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                 seqBefore = _epochUpdateSequence;
             }
 
-            var runtime = await _runtimeService.GetRuntimeAsync(_instrumentId, cancellationToken).ConfigureAwait(false);
+            var runtime = CurrentInstrumentId is { } instrumentId
+                ? await _runtimeService.GetRuntimeAsync(instrumentId, cancellationToken).ConfigureAwait(false)
+                : null;
             var epoch = runtime?.AuthorityEpoch ?? 1;
             lock (_stateLock)
             {
@@ -1498,8 +1611,16 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
         await _epochSyncLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (CurrentInstrumentId is not { } instrumentId)
+            {
+                lock (_stateLock)
+                {
+                    return (_syncedAuthorityEpoch, false);
+                }
+            }
+
             var updated = await _runtimeService.UpdateGateStateAsync(
-                _instrumentId,
+                instrumentId,
                 gateState,
                 reason,
                 requiresOperatorConfirmation: gateState == Contracts.InstrumentGateStates.BlockedReconciling,
@@ -1624,7 +1745,10 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway
                     return false;
                 }
 
-                if (_pendingGateUpdate is null || notice.AuthorityEpoch >= _pendingGateUpdate.AuthorityEpoch)
+                if (_pendingGateUpdate is null ||
+                    !string.IsNullOrEmpty(notice.ConnectionSessionId) &&
+                    notice.ConnectionSessionId != _pendingGateUpdate.ConnectionSessionId ||
+                    notice.AuthorityEpoch >= _pendingGateUpdate.AuthorityEpoch)
                 {
                     _pendingGateUpdate = notice.Clone();
                     _pendingGateUpdate.ConfirmedOperationIds.Clear();

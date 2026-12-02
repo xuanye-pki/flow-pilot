@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AcquisitionDetailPanel } from './components/AcquisitionDetailPanel';
 import { AcquisitionHistoryList } from './components/AcquisitionHistoryList';
 import { PassiveScanPanel } from './components/PassiveScanPanel';
+import { InstrumentManagementPanel } from './components/InstrumentManagementPanel';
 import { StatusGateBar } from './components/StatusGateBar';
-import { ApiError, createHttpApiClient, type FlowPilotApiClient } from './services/apiClient';
+import { ApiError, createHttpApiClient, type FlowPilotApiClient, type RegisteredInstrument } from './services/apiClient';
 import {
   createSignalRRealtimeClient,
   type AcquisitionRealtimeClient,
@@ -47,6 +48,7 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
   const [serverReachable, setServerReachable] = useState(true);
   const [realtimeState, setRealtimeState] = useState<SignalRConnectionState>('connecting');
   const [systemStatus, setSystemStatus] = useState<SystemStatusResponse | null>(null);
+  const [registeredInstruments, setRegisteredInstruments] = useState<RegisteredInstrument[]>([]);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [acquisitions, setAcquisitions] = useState<AcquisitionRecord[]>([]);
@@ -68,6 +70,7 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
 
   const selectedIdRef = useRef<string | null>(null);
   const instrumentIdRef = useRef<string>('inst-phoenix-1');
+  const resyncGenerationRef = useRef(0);
   const subscribedAcquisitionRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -109,10 +112,12 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
   // Called on initial mount, browser refresh, SignalR reconnect, confirmation, and manual resync.
   const resyncAll = useCallback(
     async (preferredSelectedId?: string | null) => {
+      const generation = ++resyncGenerationRef.current;
       const [statusResult, listResult] = await Promise.allSettled([
         api.getSystemStatus(),
         api.listAcquisitions(50, 0),
       ]);
+      if (generation !== resyncGenerationRef.current) return;
 
       if (statusResult.status === 'fulfilled') {
         setServerReachable(true);
@@ -256,7 +261,7 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
         return;
       }
       setRealtimeState('connected');
-      void realtime.subscribeInstrument(instrumentIdRef.current);
+      if (instrumentIdRef.current) void realtime.subscribeInstrument(instrumentIdRef.current);
       if (selectedIdRef.current) {
         void realtime.subscribeAcquisition(selectedIdRef.current);
       }
@@ -281,7 +286,7 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
           return;
         }
         setRealtimeState('connected');
-        await realtime.subscribeInstrument(instrumentIdRef.current);
+        if (instrumentIdRef.current) await realtime.subscribeInstrument(instrumentIdRef.current);
         if (selectedIdRef.current) {
           subscribedAcquisitionRef.current = selectedIdRef.current;
           await realtime.subscribeAcquisition(selectedIdRef.current);
@@ -386,6 +391,9 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
       setActionNotice(`Scan accepted (${created.acquisitionId.slice(0, 8)}).`);
     } catch (err) {
       setActionError(formatError(err));
+      if (err instanceof ApiError && err.code === 'CurrentInstrumentChanged') {
+        await resyncAll(selectedIdRef.current);
+      }
     } finally {
       setStarting(false);
     }
@@ -410,6 +418,9 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
     void loadAuthoritativeDetail(acquisitionId);
   }
 
+  const historicalInstrument = registeredInstruments.find(
+    (instrument) => instrument.instrumentId === selectedDetail?.instrumentId);
+
   return (
     <div className="console-shell">
       <StatusGateBar
@@ -429,8 +440,16 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
 
       <main className="console-main">
         {import.meta.env.DEV && <a href="/chianti-replay">Chianti single-sample analysis</a>}
+        {api.instruments && systemStatus?.instrumentSelection && (
+          <InstrumentManagementPanel api={api.instruments} selection={systemStatus.instrumentSelection}
+            instruments={registeredInstruments} onInstrumentsChanged={setRegisteredInstruments}
+            onSelectionChanged={() => resyncAll(selectedIdRef.current)} />
+        )}
         <PassiveScanPanel
           instrumentId={systemStatus?.instrumentId ?? 'inst-phoenix-1'}
+          instrumentLabel={systemStatus?.currentInstrument
+            ? `${systemStatus.currentInstrument.displayName ?? 'Current instrument'} · ${systemStatus.currentInstrument.serialNumber}`
+            : systemStatus?.instrumentSelection ? 'No instrument selected' : undefined}
           canAcceptNewWork={Boolean(systemStatus?.canAcceptNewWork && serverReachable)}
           activeAcquisition={activeAcquisition}
           starting={starting}
@@ -455,6 +474,9 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
             spectrum={spectrum}
             artifactInfo={artifactInfo}
             isLivePreview={isLivePreview}
+            instrumentLabel={historicalInstrument
+              ? `${historicalInstrument.displayName ?? historicalInstrument.model} · ${historicalInstrument.serialNumber}`
+              : undefined}
           />
         </div>
       </main>

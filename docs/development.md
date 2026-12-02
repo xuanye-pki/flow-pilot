@@ -75,9 +75,9 @@ The two host `appsettings.json` files use `C:\ProgramData\FlowPilot` as the data
 
 Machine-specific overrides belong beside each host's base file in `appsettings.Development.json`. These files are ignored by Git; the copies created for this workstation are not distributed by cloning the repository. Configuration loads base JSON, development JSON, environment variables, then command-line overrides. JSON does not expand environment variables. DeviceHost copies development JSON to its build output, but not its publish output; after editing it, run with a build (do not use `--no-build`).
 
-The local Server file can override `ConnectionStrings:FlowPilot`, `FlowPilot:Storage:RootPath`, `FlowPilot:DeviceHost:UdsSocketPath` and instrument registration. The local DeviceHost file can override `JournalPath`, `LocalAdminUdsPath`, the matching Server UDS path and `FlowPilot:Instrument` address/identity. Keep both UDS paths identical and use absolute Windows paths. Do not store passwords in either JSON file.
+The local Server file can override `ConnectionStrings:FlowPilot`, `FlowPilot:Storage:RootPath` and `FlowPilot:DeviceHost:UdsSocketPath`. The local DeviceHost file can override `JournalPath`, `LocalAdminUdsPath` and the matching Server UDS path. Keep both UDS paths identical and use absolute Windows paths. Supply passwords through environment variables.
 
-The DeviceHost development file created on this workstation sets instrument `Port` to `0`: without an explicit simulator override or verified hardware configuration it does not connect to an instrument. On a fresh clone, create that local override before using the launcher without `--simulator`; the base file retains the previous simulator connection defaults.
+Enter instrument addresses and expected hardware identities in the Web console. On upgrade, use **Complete registration** for an existing instrument to retain its ID and historical acquisitions. Use the same Server and DeviceHost release for the v1.2 control protocol.
 
 Prepare the data root with controlled NTFS permissions for the current development account. Do not grant broad write access to the UDS/Journal directories or use a network share. Applications create their child directories; permission failures must be resolved explicitly. This is a single-account development setup, not a Windows Service installation.
 
@@ -88,17 +88,17 @@ Start PostgreSQL separately as above and supply `PGPASSWORD` through the environ
 **PowerShell launcher.** From the repository root:
 
 ```powershell
-# Server, DeviceHost and frontend; use local JSON hardware settings.
+# Start Server, DeviceHost and the frontend.
 .\scripts\start-develop-host.ps1
 
-# Also start the calibrated simulator and point both hosts at it.
+# Also start the calibrated simulator.
 .\scripts\start-develop-host.ps1 -Simulator
 
-# Optional simulator port; DeviceHost receives the same port.
+# Set a custom port to enter in the simulator's instrument registration.
 .\scripts\start-develop-host.ps1 -Simulator -SimulatorPort 17000
 ```
 
-The script builds `FlowPilot.sln` once, then runs every process with `--no-build` in the current console, sets both hosts to `Development`, and binds Server to `127.0.0.1:5100` and Vite to `127.0.0.1:5173`. Simulator overrides are passed as `FlowPilot__...` environment variables of the child processes only; your session's variables are restored on exit. It does not start Docker, install dependencies, rewrite JSON, clear Journal/Spool, or open a browser. If execution policy blocks the script, run it with `powershell -ExecutionPolicy Bypass -File scripts\start-develop-host.ps1`.
+The script builds `FlowPilot.sln` once, then runs every process with `--no-build` in the current console, sets both hosts to `Development`, and binds Server to `127.0.0.1:5100` and Vite to `127.0.0.1:5173`. Use a running PostgreSQL instance and installed frontend dependencies. If execution policy blocks the script, run it with `powershell -ExecutionPolicy Bypass -File scripts\start-develop-host.ps1`.
 
 Press **Ctrl+C once** to stop: every process in the console receives it and shuts down gracefully, and the script force-stops only process trees still running after 15 s. If one process exits on its own, the others keep running and a warning is printed. Do not force-terminate during acquisition; process exit does not prove the physical operation stopped.
 
@@ -109,9 +109,9 @@ Press **Ctrl+C once** to stop: every process in the console receives it and shut
 
 Each compound first runs the `build: solution` task and stops all members together. The individual entries (for example `DeviceHost`) do not build, to avoid concurrent builds; run the build task first when launching them alone. VS Code inherits `PGPASSWORD` only if it was set before VS Code started.
 
-Simulator mode overrides both processes' instrument model/serial to `GA` / `SIM-PHOENIX-0001`, and DeviceHost's instrument address to `127.0.0.1` with the selected port. It does not change Server–DeviceHost UDS transport, database, storage, Journal or registered Host identity. Use separate persistent data directories and databases for simulator and physical validation; do not repurpose existing instrument registrations or discard recovery evidence when switching.
+For **Dev + Simulator**, register model `GA`, serial `SIM-PHOENIX-0001`, host `127.0.0.1`, and the simulator's TCP port (default `7000`). Select that registration and click **Connect instrument**. On an idle restart, the last successful selection is preselected for you to connect. Use separate persistent data directories and databases for simulator and physical validation.
 
-For physical hardware, leave the simulator disabled and set DeviceHost's `Host`, `Port`, `ExpectedModel` and `ExpectedSerialNumber` in its local JSON, with Server's `DefaultModel` and `DefaultSerialNumber` matching the actual registered instrument. No hardware address or serial number is guessed by the launcher.
+For physical hardware, leave the simulator disabled and register the verified model, serial number, address and port in **Instruments**. Use **Disconnect instrument** before editing the current endpoint or disabling the registration. A switch waits for the original physical operation and spectrum handoff to settle.
 
 ### 4. Manual startup and simulator spectrum selection
 
@@ -159,7 +159,8 @@ The Server enables these API routes only in Development with PostgreSQL and the
 dedicated replay simulator configured. For a manual simulator launch, pass
 `--chianti-replay` to the simulator CLI. Give DeviceHost and Server the same
 `SIM-CHIANTI-0001` expected serial number and set
-`FlowPilot__ChiantiReplay__Enabled=true` on Server.
+`FlowPilot__ChiantiReplay__Enabled=true` on Server. Set
+`FlowPilot__Instrument__UseFixedTarget=true` and the simulator endpoint on DeviceHost.
 
 Set `FLOWPILOT_TEST_POSTGRES` to a disposable database before running the focused
 HTTP regression with the real DeviceHost and simulator:
@@ -178,12 +179,12 @@ $env:ASPNETCORE_ENVIRONMENT = "Development"
 dotnet run --project src\Hosts\FlowPilot.Server --launch-profile http
 ```
 
-In another PowerShell terminal, use the same environment settings and start DeviceHost. For the simulator, explicitly override the disabled local instrument port:
+In another PowerShell terminal, use the same environment settings and start DeviceHost:
 
 ```powershell
 $env:DOTNET_ENVIRONMENT = "Development"
 $env:ASPNETCORE_ENVIRONMENT = "Development"
-dotnet run --project src\Hosts\FlowPilot.DeviceHost -- --FlowPilot:Instrument:Port=7000
+dotnet run --project src\Hosts\FlowPilot.DeviceHost
 ```
 
 ### 5. Open the console
@@ -194,7 +195,7 @@ Start Vite in another terminal:
 pnpm --dir web\flow-pilot-web dev
 ```
 
-Open <http://127.0.0.1:5173>. Vite proxies `/api`, `/health` and `/hubs` (including WebSockets) to Server on port 5100. Both HTTP development servers bind to loopback. `/health/live` reports Server liveness. In the console, check Server, SignalR, DeviceHost and hardware identity, then wait for `CanAcceptNewWork: Open (Ready)`.
+Open <http://127.0.0.1:5173>. Vite proxies `/api`, `/health` and `/hubs` (including WebSockets) to Server on port 5100. Both HTTP development servers bind to loopback. `/health/live` reports Server liveness. In the console, connect an instrument, verify the displayed name and serial, and wait for `CanAcceptNewWork: Open (Ready)`. See the [instrument management acceptance record](verification/instrument-management-acceptance.md).
 
 Recovery first verifies the registered instrument identity, exclusive control, Idle state, invalidated old permits, absence of unsettled physical commands, and reliable handoff of recovery data. A Server/DeviceHost restart, Host generation change, gRPC reconnect or Spool backlog alone does not require an operator confirmation. After automatic verification, new independent scans can be accepted without creating a technical confirmation record. `PreSecurityTechnicalConfirmation` remains required for original operations or field problems that need operator action, including unconfirmed `Unknown` operations, local CLI interventions and storage faults. Historical `Unknown` results remain unchanged; automatic continuation and rescanning remain prohibited. Target-machine recovery acceptance is still separate from automated verification.
 

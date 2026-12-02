@@ -633,6 +633,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         IAsyncStreamReader<ControlServerMessage> reader,
         CancellationToken ct)
     {
+        var lastTargetChange = Task.CompletedTask;
         try
         {
             while (await reader.MoveNext(ct).ConfigureAwait(false))
@@ -658,7 +659,14 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                         break;
 
                     case ControlServerMessage.PayloadOneofCase.RebuildInstrument:
-                        _ = Task.Run(() => HandleRebuildInstrumentAsync(msg.CorrelationId, msg.RebuildInstrument, ct), ct);
+                        if (msg.RebuildInstrument.Target is not null || msg.RebuildInstrument.ReleaseTarget)
+                        {
+                            lastTargetChange = HandleTargetChangeInOrderAsync(lastTargetChange, msg, ct);
+                        }
+                        else
+                        {
+                            _ = Task.Run(() => HandleRebuildInstrumentAsync(msg.CorrelationId, msg.RebuildInstrument, ct), ct);
+                        }
                         break;
 
                     case ControlServerMessage.PayloadOneofCase.GateUpdate:
@@ -701,6 +709,12 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
 
     private async Task ApplyGateUpdateAsync(GateUpdateNotice update, CancellationToken cancellationToken)
     {
+        if (update.ConnectionSessionId.Length > 0 &&
+            update.ConnectionSessionId != _session.Store.ConnectionSessionId)
+        {
+            return;
+        }
+
         lock (_bindingLock)
         {
             if (update.CanAcceptNewOrdinaryWork && _spectrumBindCorrelationId != update.SpectrumBindCorrelationId)
@@ -991,12 +1005,21 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         }
     }
 
+    private async Task HandleTargetChangeInOrderAsync(Task previous, ControlServerMessage message, CancellationToken ct)
+    {
+        await previous.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        ct.ThrowIfCancellationRequested();
+        await HandleRebuildInstrumentAsync(message.CorrelationId, message.RebuildInstrument, ct).ConfigureAwait(false);
+    }
+
     private async Task HandleRebuildInstrumentAsync(
         string correlationId,
         RebuildInstrumentSessionRequest req,
         CancellationToken ct)
     {
-        var outcome = await _session.RebuildInstrumentSessionAsync(req.Reason, ct).ConfigureAwait(false);
+        var outcome = req.Target is not null || req.ReleaseTarget
+            ? await _session.ChangeInstrumentTargetAsync(req.Target, req.RecoverTarget, ct).ConfigureAwait(false)
+            : await _session.RebuildInstrumentSessionAsync(req.Reason, ct).ConfigureAwait(false);
         var snapshot = await BuildProtoStatusSnapshotAsync(ct).ConfigureAwait(false);
 
         var resp = new RebuildInstrumentSessionResponse
@@ -1103,6 +1126,10 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         if (_session.ActiveOperationId is { } activeOp)
         {
             snapshot.ActiveOperationId = activeOp;
+        }
+        if (_session.SelectedInstrumentId is { } instrumentId)
+        {
+            snapshot.SelectedInstrumentId = instrumentId;
         }
 
         snapshot.BlockingReasons.AddRange(eligibility.BlockingReasons);

@@ -24,6 +24,13 @@ public static class InstrumentsModule
         services.AddInstrumentsModule();
         services.TryAddSingleton(options);
         services.TryAddSingleton<IInstrumentRuntimeService, PostgresInstrumentRuntimeService>();
+        services.TryAddSingleton<PostgresInstrumentRegistrationService>();
+        services.TryAddSingleton<IInstrumentRegistrationService>(sp =>
+            sp.GetRequiredService<PostgresInstrumentRegistrationService>());
+        if (options.UseManagedInstrumentSelection)
+        {
+            services.TryAddSingleton<IWorkstationInstrumentService, WorkstationInstrumentService>();
+        }
         return services;
     }
 }

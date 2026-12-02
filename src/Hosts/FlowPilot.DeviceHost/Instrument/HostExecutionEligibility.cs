@@ -50,6 +50,15 @@ public static class HostExecutionEligibility
 
         switch (linkState)
         {
+            case InstrumentLinkState.NotSelected:
+                reasons.Add(new HostBlockingReason
+                {
+                    Code = HostBlockingReasonCode.InstrumentNotSelected,
+                    Summary = "No instrument is selected.",
+                    NextStep = "Choose and connect a registered instrument in the Web Console.",
+                });
+                break;
+
             case InstrumentLinkState.HardwareIdentityMismatch:
                 reasons.Add(new HostBlockingReason
                 {
@@ -197,9 +206,9 @@ public static class HostExecutionEligibility
 
     private static InstrumentLinkState ResolveEffectiveLinkState(HostEligibilityInputs inputs)
     {
-        if (inputs.LinkState == InstrumentLinkState.HardwareIdentityMismatch)
+        if (inputs.LinkState is InstrumentLinkState.HardwareIdentityMismatch or InstrumentLinkState.NotSelected)
         {
-            return InstrumentLinkState.HardwareIdentityMismatch;
+            return inputs.LinkState;
         }
 
         if (!inputs.InstrumentConnected)

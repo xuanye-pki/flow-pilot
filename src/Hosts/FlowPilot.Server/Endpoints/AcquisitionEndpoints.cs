@@ -40,6 +40,20 @@ public static class AcquisitionEndpoints
             IServiceProvider sp,
             CancellationToken ct) =>
         {
+            if (sp.GetService<IWorkstationInstrumentService>() is { } workstation)
+            {
+                return await workstation.WithSelectionAsync<IResult>(selection =>
+                    selection.ActiveInstrumentId is null || selection.ActiveInstrumentId != body.InstrumentId
+                        ? Task.FromResult<IResult>(Results.Conflict(TargetChanged()))
+                        : StartAcquisitionAsync(body, sp, ct), ct);
+            }
+
+            return await StartAcquisitionAsync(body, sp, ct);
+        });
+
+        static async Task<IResult> StartAcquisitionAsync(
+            StartAcquisitionHttpRequest body, IServiceProvider sp, CancellationToken ct)
+        {
             var service = sp.GetRequiredService<IMeasurementAcquisitionService>();
             var result = await service.StartAcquisitionAsync(
                 new StartAcquisitionRequest(
@@ -61,7 +75,7 @@ public static class AcquisitionEndpoints
                 _ =>
                     Results.Conflict(new ApiErrorResponse(result.Status.ToString(), result.ErrorMessage ?? "Acquisition rejected.")),
             };
-        });
+        }
 
         acquisitions.MapPost("/{id:guid}/stop", async (
             Guid id,
@@ -198,15 +212,22 @@ public static class AcquisitionEndpoints
         {
             var runtimeService = sp.GetService<IInstrumentRuntimeService>();
             var options = sp.GetService<InstrumentsPersistenceOptions>();
-            var targetInstrumentId = string.IsNullOrWhiteSpace(instrumentId)
+            var workstation = sp.GetService<IWorkstationInstrumentService>();
+            var selection = workstation?.Selection;
+            var targetInstrumentId = workstation is not null
+                ? selection?.ActiveInstrumentId ?? string.Empty
+                : string.IsNullOrWhiteSpace(instrumentId)
                 ? options?.DefaultInstrumentId ?? "inst-phoenix-1"
                 : instrumentId.Trim();
+            var currentInstrument = selection?.ActiveInstrumentId is { } activeId
+                ? await sp.GetRequiredService<IInstrumentRegistrationService>().FindAsync(activeId, ct)
+                : null;
 
             InstrumentRuntimeSnapshot? runtime = null;
             IReadOnlyList<InstrumentOperationRecord> pendingOps = [];
             TechnicalConfirmationSummary? latestConfirm = null;
 
-            if (runtimeService is not null)
+            if (runtimeService is not null && targetInstrumentId.Length > 0)
             {
                 runtime = await runtimeService.GetRuntimeAsync(targetInstrumentId, ct).ConfigureAwait(false);
                 if (runtime is not null)
@@ -224,16 +245,17 @@ public static class AcquisitionEndpoints
                 ? new ArtifactPublicationReadiness(IsReady: true)
                 : await scientificDataPort.GetArtifactPublicationReadinessAsync(ct).ConfigureAwait(false);
 
-            var serverPermitOpen = publicationReadiness.IsReady &&
+            var targetVerified = workstation is null ||
+                targetInstrumentId.Length > 0 && hostSession.SelectedInstrumentId == targetInstrumentId;
+            var serverPermitOpen = targetVerified && publicationReadiness.IsReady &&
                 procGate.CanAcceptNewWork &&
                 hostSession.CanAcceptNewOrdinaryWork &&
                 (runtime?.CanAcceptNewWork ?? false);
             var requiresConfirmation = (runtime?.RequiresOperatorConfirmation ?? false) || procGate.RequiresOperatorConfirmation;
             var hasUnknownOp = runtime?.HasUnknownOperation ?? false;
             var dualStreamConnected = hostSession.ControlStreamConnected && hostSession.SpectrumStreamConnected;
-            var canSubmitConfirmation = runtime?.CanSubmitConfirmation(
-                hostSession,
-                procGate.RequiresOperatorConfirmation) ?? false;
+            var canSubmitConfirmation = targetVerified &&
+                (runtime?.CanSubmitConfirmation(hostSession, procGate.RequiresOperatorConfirmation) ?? false);
 
             var latestConfirmDto = latestConfirm is not null
                 ? new LatestConfirmationHttpDto(
@@ -295,7 +317,7 @@ public static class AcquisitionEndpoints
                 PendingConfirmationOperations: pendingOpDtos,
                 LatestConfirmation: latestConfirmDto);
 
-            var hostCanExecute = dualStreamConnected && hostSession.CanExecuteNewScan;
+            var hostCanExecute = targetVerified && dualStreamConnected && hostSession.CanExecuteNewScan;
             var confirmationSyncPending = runtime?.GateState == InstrumentGateStates.BlockedReconciling &&
                 !runtime.RequiresOperatorConfirmation && latestConfirm?.ResultingRuntimeVersion == runtime.Version;
             var blockingReasonDtos = (hostSession.BlockingReasons ?? [])
@@ -337,7 +359,10 @@ public static class AcquisitionEndpoints
                 InstrumentId: targetInstrumentId,
                 CanAcceptNewWork: canAccept,
                 ServerPermit: serverPermit,
-                DeviceHostReadiness: deviceHostReadiness));
+                DeviceHostReadiness: deviceHostReadiness,
+                InstrumentSelection: selection,
+                CurrentInstrument: currentInstrument is null ? null :
+                    new CurrentInstrumentHttpResponse(currentInstrument.DisplayName, currentInstrument.SerialNumber)));
         });
 
         api.MapPost("/system/confirm-recovery", async (
@@ -414,6 +439,12 @@ public static class AcquisitionEndpoints
             var targetInstrumentId = string.IsNullOrWhiteSpace(body.InstrumentId)
                 ? options?.DefaultInstrumentId ?? "inst-phoenix-1"
                 : body.InstrumentId.Trim();
+            if (sp.GetService<IWorkstationInstrumentService>() is { } workstation &&
+                (workstation.Selection.ActiveInstrumentId != targetInstrumentId ||
+                 verifiedSession.SelectedInstrumentId != targetInstrumentId))
+            {
+                return Results.Conflict(TargetChanged());
+            }
 
             var result = await runtimeService.TryApplyTechnicalConfirmationAsync(
                 new TechnicalConfirmationRequest(
@@ -483,6 +514,12 @@ public static class AcquisitionEndpoints
                 : body.InstrumentId.Trim();
 
             var hostSession = deviceHostGateway.GetSessionSnapshot();
+            if (sp.GetService<IWorkstationInstrumentService>() is { } workstation &&
+                (workstation.Selection.ActiveInstrumentId != targetInstrumentId ||
+                 hostSession.SelectedInstrumentId != targetInstrumentId))
+            {
+                return Results.Conflict(TargetChanged());
+            }
             if (!hostSession.ControlStreamConnected)
             {
                 return Results.Conflict(new ApiErrorResponse(
@@ -554,6 +591,12 @@ public static class AcquisitionEndpoints
                 instrumentLinkState = HostStatusCodeFormatter.ToWireCode(result.InstrumentLinkState),
                 detail = result.Detail,
             });
+        }).AddEndpointFilter(async (context, next) =>
+        {
+            var workstation = context.HttpContext.RequestServices.GetService<IWorkstationInstrumentService>();
+            return workstation is null
+                ? await next(context)
+                : await workstation.WithSelectionAsync(_ => next(context).AsTask(), context.HttpContext.RequestAborted);
         });
     }
 
@@ -585,7 +628,14 @@ public static class AcquisitionEndpoints
         string InstrumentId,
         bool CanAcceptNewWork,
         ServerPermitHttpResponse ServerPermit,
-        DeviceHostReadinessHttpResponse DeviceHostReadiness);
+        DeviceHostReadinessHttpResponse DeviceHostReadiness,
+        WorkstationInstrumentSelection? InstrumentSelection = null,
+        CurrentInstrumentHttpResponse? CurrentInstrument = null);
+
+    internal sealed record CurrentInstrumentHttpResponse(string? DisplayName, string SerialNumber);
+
+    private static ApiErrorResponse TargetChanged() =>
+        new("CurrentInstrumentChanged", "The current instrument has changed or is disconnected. Verify the displayed instrument and submit a new scan.");
 
     internal sealed record ServerPermitHttpResponse(
         bool CanAcceptNewWork,

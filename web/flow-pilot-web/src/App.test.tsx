@@ -170,6 +170,53 @@ function makeAcquisition(overrides?: Partial<AcquisitionRecord>): AcquisitionRec
 }
 
 describe('App Operator Console', () => {
+  it('keeps the newer instrument status when an earlier refresh completes out of order', async () => {
+    const realtime = new FakeRealtimeClient();
+    const previous = {
+      ...makeOpenStatus(),
+      instrumentId: 'instrument-a',
+      currentInstrument: { displayName: 'Instrument A', serialNumber: 'SERIAL-A' },
+    };
+    const next = {
+      ...makeOpenStatus(),
+      instrumentId: 'instrument-b',
+      currentInstrument: { displayName: 'Instrument B', serialNumber: 'SERIAL-B' },
+    };
+    let status = previous;
+    let delayNext = false;
+    let releasePrevious: ((response: Response) => void) | undefined;
+    const response = (body: unknown) => new Response(JSON.stringify(body));
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      if (String(input).startsWith('/api/system/status')) {
+        if (delayNext) {
+          delayNext = false;
+          return new Promise<Response>((resolve) => { releasePrevious = resolve; });
+        }
+        return response(status);
+      }
+      return response({ items: [], totalCount: 0 });
+    });
+    render(<App apiClient={createHttpApiClient(fetchImpl)} realtimeClient={realtime} />);
+    await screen.findByText('Instrument A · SERIAL-A');
+    await waitFor(() => {
+      const statusCalls = fetchImpl.mock.calls.filter(([url]) => String(url).startsWith('/api/system/status'));
+      expect(statusCalls).toHaveLength(2);
+    });
+
+    const changed = {
+      instrumentId: 'instrument-b', gateState: 'Open', reason: null, timestampUtc: '2026-12-02T00:00:00Z',
+    };
+    delayNext = true;
+    act(() => realtime.emitSystemStatusChanged(changed));
+    expect(releasePrevious).toBeDefined();
+    status = next;
+    act(() => realtime.emitSystemStatusChanged(changed));
+    await screen.findByText('Instrument B · SERIAL-B');
+    await act(async () => { releasePrevious?.(response(previous)); });
+    expect(screen.getByText('Instrument B · SERIAL-B')).toBeInTheDocument();
+    expect(screen.queryByText('Instrument A · SERIAL-A')).not.toBeInTheDocument();
+  });
+
   it('keeps connected hardware visible when history fails because persistence is not configured', async () => {
     const base = makeOpenStatus();
     const status: SystemStatusResponse = {

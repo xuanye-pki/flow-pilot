@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
@@ -8,6 +9,7 @@ using FlowPilot.DeviceHost.Grpc;
 using FlowPilot.DeviceHost.Instrument;
 using FlowPilot.DeviceHost.Protocol;
 using FlowPilot.HostRuntime;
+using FlowPilot.Integrations.PhoenixProtocol;
 using FlowPilot.InstrumentSimulator.Configuration;
 using FlowPilot.InstrumentSimulator.Faults;
 using FlowPilot.InstrumentSimulator.Phoenix;
@@ -144,7 +146,8 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         ISignalDispatcher? customSignalDispatcher = null,
         bool connectDeviceHost = true,
         bool enableBackgroundWorker = true,
-        ISpectrumSource? spectrumSource = null)
+        ISpectrumSource? spectrumSource = null,
+        bool managedSelection = false)
     {
         var lockDir = Path.Combine(_tempDir, "locks");
         var storageRoot = Path.Combine(_tempDir, "storage");
@@ -202,6 +205,7 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
             DefaultInstrumentId = "inst-phoenix-1",
             DefaultInstrumentModel = "GA",
             DefaultInstrumentSerialNumber = simOptions.SerialNumber,
+            UseManagedInstrumentSelection = managedSelection,
             TransportMode = "uds",
         });
 
@@ -240,11 +244,19 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
 
         var app = builder.Build();
         var instrumentRuntime = app.Services.GetRequiredService<IInstrumentRuntimeService>();
-        await instrumentRuntime.EnsureDefaultInstrumentSeededAsync(openGateImmediately: false);
+        if (managedSelection)
+        {
+            await app.Services.GetRequiredService<IWorkstationInstrumentService>().InitializeAsync(CancellationToken.None);
+        }
+        else
+        {
+            await instrumentRuntime.EnsureDefaultInstrumentSeededAsync(openGateImmediately: false);
+        }
 
         app.MapHealthChecks("/health/live");
         app.MapDeviceHostGrpcBridge();
         app.MapAcquisitionApi();
+        app.MapInstrumentApi();
         if (spectrumSource is not null)
         {
             app.MapChiantiReplay();
@@ -269,6 +281,7 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
             {
                 Host = "127.0.0.1",
                 Port = simulator.Port,
+                AwaitSelectedInstrument = managedSelection,
                 CommandTimeout = TimeSpan.FromSeconds(5),
                 StopTimeout = TimeSpan.FromSeconds(3),
                 PollInterval = TimeSpan.FromMilliseconds(15),
@@ -291,18 +304,21 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
             Assert.True(connectResult.ControlAccepted, connectResult.ControlRejectReason);
             Assert.True(connectResult.SpectrumAccepted, connectResult.SpectrumRejectReason);
 
-            // Wait for DB runtime gate to sync to Open.
-            await WaitUntilAsync(async () =>
+            if (!managedSelection)
             {
-                if (!enableBackgroundWorker)
+                // Wait for DB runtime gate to sync to Open.
+                await WaitUntilAsync(async () =>
                 {
-                    await app.Services.GetRequiredService<IMeasurementAcquisitionService>().AdvancePendingAcquisitionsOnceAsync();
-                }
+                    if (!enableBackgroundWorker)
+                    {
+                        await app.Services.GetRequiredService<IMeasurementAcquisitionService>().AdvancePendingAcquisitionsOnceAsync();
+                    }
 
-                var rt = await instrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
-                return rt is { CanAcceptNewWork: true } &&
-                    app.Services.GetRequiredService<IDeviceHostGateway>().GetSessionSnapshot().CanAcceptNewOrdinaryWork;
-            }, TimeSpan.FromSeconds(5));
+                    var rt = await instrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
+                    return rt is { CanAcceptNewWork: true } &&
+                        app.Services.GetRequiredService<IDeviceHostGateway>().GetSessionSnapshot().CanAcceptNewOrdinaryWork;
+                }, TimeSpan.FromSeconds(5));
+            }
         }
 
         var httpClient = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{httpPort}") };
@@ -330,6 +346,332 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         {
             Skip = string.IsNullOrWhiteSpace(GetPostgresConnectionString()) ? "FLOWPILOT_TEST_POSTGRES is required." : null;
         }
+    }
+
+    [PostgresRequiredFact]
+    public async Task InstrumentRegistrationPersistsAndLegacyRegistrationCanBeCompletedInPlace()
+    {
+        var connectionString = GetPostgresConnectionString()!;
+        var harness = await StartFullStackAsync(connectionString);
+        var original = await StartInstrumentScanAsync(harness.HttpClient, "inst-phoenix-1");
+        await WaitForDownloadedSpectrumAsync(harness.HttpClient, original);
+        var spectrumUrl = $"/api/acquisitions/{original.AcquisitionId:D}/sp";
+        var originalSpectrum = await harness.HttpClient.GetByteArrayAsync(spectrumUrl);
+        await PostgresMigrationTests.RemoveInstrumentManagementSchemaAsync(connectionString);
+
+        using (var migrationLock = SingleInstanceLockFactory.Acquire(new SingleInstanceLockOptions
+        {
+            LockName = SingleInstanceLockIdentity.ServerLockName,
+            LockDirectory = Path.Combine(_tempDir, "mig-lock"),
+        }))
+        {
+            var upgrade = await DatabaseMigrationRunner.MigrateAsync(migrationLock, connectionString);
+            Assert.Equal("0006_instrument_registration.sql", Assert.Single(upgrade.AppliedVersions));
+        }
+
+        using var before = await GetInstrumentListAsync(harness.HttpClient);
+        var legacy = Assert.Single(before.RootElement.EnumerateArray());
+        Assert.Equal("inst-phoenix-1", legacy.GetProperty("instrumentId").GetString());
+        Assert.False(legacy.GetProperty("canConnect").GetBoolean());
+
+        var details = new { displayName = "Instrument A", host = "127.0.0.1", port = 7001 };
+        using var completed = await harness.HttpClient.PutAsJsonAsync("/api/instruments/inst-phoenix-1", details);
+        completed.EnsureSuccessStatusCode();
+        using var registered = await harness.HttpClient.PostAsJsonAsync("/api/instruments", new
+        {
+            displayName = "Instrument B", model = "GA", serialNumber = "SIM-REGISTRY-B", host = "127.0.0.1", port = 7002,
+        });
+        Assert.Equal(HttpStatusCode.Created, registered.StatusCode);
+
+        using var after = await GetInstrumentListAsync(harness.HttpClient);
+        var instruments = after.RootElement.EnumerateArray().ToDictionary(i => i.GetProperty("displayName").GetString()!);
+        Assert.Equal(2, instruments.Count);
+        Assert.Equal("inst-phoenix-1", instruments["Instrument A"].GetProperty("instrumentId").GetString());
+        Assert.Equal("SIM-L35-E2E-001", instruments["Instrument A"].GetProperty("serialNumber").GetString());
+        Assert.Equal(7002, instruments["Instrument B"].GetProperty("port").GetInt32());
+        Assert.All(instruments.Values, instrument => Assert.True(instrument.GetProperty("canConnect").GetBoolean()));
+        var preserved = await harness.HttpClient.GetFromJsonAsync<AcquisitionRecord>(
+            $"/api/acquisitions/{original.AcquisitionId:D}", JsonOptions);
+        Assert.Equal(original.InstrumentId, preserved!.InstrumentId);
+        Assert.Equal(originalSpectrum, await harness.HttpClient.GetByteArrayAsync(spectrumUrl));
+    }
+
+    private static async Task<JsonDocument> GetInstrumentListAsync(HttpClient client) =>
+        JsonDocument.Parse(await client.GetStringAsync("/api/instruments"));
+
+    [PostgresRequiredFact]
+    public async Task ManagedSelectionFencesTheOldSessionWhenTheLogoutReplyIsLost()
+    {
+        var harness = await StartFullStackAsync(GetPostgresConnectionString()!, managedSelection: true);
+        var client = harness.HttpClient;
+        var instrumentId = await RegisterInstrumentAsync(client, "A", "SIM-L35-E2E-001", harness.Simulator.Port);
+        using (var select = await SelectInstrumentAsync(client, instrumentId))
+        {
+            Assert.True(select.IsSuccessStatusCode, await select.Content.ReadAsStringAsync());
+        }
+        await WaitForInstrumentAsync(client, instrumentId);
+        var originalController = harness.Simulator.State.GetActiveController();
+        using var before = await ReadStatusAsync(client);
+        var oldSession = before.RootElement.GetProperty("deviceHostReadiness").GetProperty("connectionSessionId").GetString();
+
+        var other = await RegisterInstrumentAsync(client, "B", "SIM-OTHER", GetFreeTcpPort());
+        harness.Faults.InjectFrameInterference(PhoenixCommandIds.UserLogin,
+            new FrameInterferenceRule(ResponseDelay: TimeSpan.FromSeconds(6)));
+        using (var release = await SelectInstrumentAsync(client, other))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, release.StatusCode);
+            Assert.Contains("release could not be verified", await release.Content.ReadAsStringAsync());
+        }
+
+        using (var failed = await ReadStatusAsync(client))
+        {
+            Assert.Equal(instrumentId, failed.RootElement.GetProperty("instrumentId").GetString());
+            if (failed.RootElement.GetProperty("canAcceptNewWork").GetBoolean())
+            {
+                Assert.NotEqual(oldSession,
+                    failed.RootElement.GetProperty("deviceHostReadiness").GetProperty("connectionSessionId").GetString());
+            }
+        }
+        await WaitForInstrumentAsync(client, instrumentId);
+        using var after = await ReadStatusAsync(client);
+        Assert.NotEqual(oldSession, after.RootElement.GetProperty("deviceHostReadiness").GetProperty("connectionSessionId").GetString());
+        var newController = harness.Simulator.State.GetActiveController();
+        Assert.NotNull(newController);
+        Assert.NotEqual(originalController!.ConnectionId, newController.ConnectionId);
+    }
+
+    [PostgresRequiredFact]
+    public async Task ManagedSelectionScansBBAAndRejectsBusySwitchAndStaleBrowserWithoutDeviceCommands()
+    {
+        var harness = await StartFullStackAsync(GetPostgresConnectionString()!, managedSelection: true);
+        var (simulatorA, client) = (harness.Simulator, harness.HttpClient);
+        var optionsB = new PhoenixInstrumentOptions { Port = 0, Model = "GA", SerialNumber = "SIM-MANAGED-B" };
+        optionsB.ApplyHardwareProfile(SimulatorHardwareProfile.Lambda35Peak_0_4_5_18);
+        var simulatorB = new PhoenixVirtualInstrument(optionsB);
+        simulatorB.Start();
+        _asyncDisposables.Add(simulatorB);
+
+        var commandsA = new ConcurrentQueue<PhoenixCommandId>();
+        var commandsB = new ConcurrentQueue<PhoenixCommandId>();
+        simulatorA.CommandReceived += commandsA.Enqueue;
+        simulatorB.CommandReceived += commandsB.Enqueue;
+
+        using (var status = await ReadStatusAsync(client))
+        {
+            Assert.False(status.RootElement.GetProperty("canAcceptNewWork").GetBoolean());
+            Assert.True(status.RootElement.GetProperty("deviceHostReadiness").GetProperty("controlStreamConnected").GetBoolean());
+            Assert.True(status.RootElement.GetProperty("deviceHostReadiness").GetProperty("spectrumStreamConnected").GetBoolean());
+        }
+        Assert.Null(simulatorA.State.GetActiveController());
+        Assert.Null(simulatorB.State.GetActiveController());
+        var a = await RegisterInstrumentAsync(client, "A", "SIM-L35-E2E-001", simulatorA.Port);
+        var b = await RegisterInstrumentAsync(client, "B", optionsB.SerialNumber, simulatorB.Port);
+
+        using (var connect = await SelectInstrumentAsync(client, b))
+        {
+            Assert.True(connect.IsSuccessStatusCode, await connect.Content.ReadAsStringAsync());
+        }
+        await WaitForInstrumentAsync(client, b);
+        Assert.Null(simulatorA.State.GetActiveController());
+        Assert.NotNull(simulatorB.State.GetActiveController());
+
+        var barrier = simulatorB.Faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
+        AcquisitionRecord first;
+        try
+        {
+            first = await StartInstrumentScanAsync(client, b);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await barrier.WaitUntilReachedAsync(timeout.Token);
+            using var switchWhileBusy = await SelectInstrumentAsync(client, a);
+            using var releaseWhileBusy = await client.DeleteAsync("/api/instruments/selection");
+            Assert.Equal(HttpStatusCode.Conflict, switchWhileBusy.StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, releaseWhileBusy.StatusCode);
+            Assert.Contains(first.OperationId!.Value.ToString("D"), await switchWhileBusy.Content.ReadAsStringAsync());
+            Assert.NotNull(simulatorB.State.GetActiveController());
+            Assert.DoesNotContain(PhoenixCommandIds.CancelStop, commandsB);
+        }
+        finally
+        {
+            barrier.Release();
+        }
+
+        await WaitForDownloadedSpectrumAsync(client, first);
+        await WaitForInstrumentAsync(client, b);
+        var second = await StartInstrumentScanAsync(client, b);
+        await WaitForDownloadedSpectrumAsync(client, second);
+        await WaitForInstrumentAsync(client, b);
+
+        using (var rename = await client.PutAsJsonAsync($"/api/instruments/{b}", new { displayName = "Renamed B" }))
+        {
+            rename.EnsureSuccessStatusCode();
+        }
+        using (var address = await client.PutAsJsonAsync($"/api/instruments/{b}", new { port = simulatorA.Port }))
+        using (var disable = await client.PutAsJsonAsync($"/api/instruments/{b}", new { isEnabled = false }))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, address.StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, disable.StatusCode);
+        }
+
+        using (var change = await SelectInstrumentAsync(client, a))
+        {
+            Assert.True(change.IsSuccessStatusCode, await change.Content.ReadAsStringAsync());
+        }
+        await WaitForInstrumentAsync(client, a);
+        Assert.NotNull(simulatorA.State.GetActiveController());
+        Assert.Null(simulatorB.State.GetActiveController());
+
+        using (var stale = await PostInstrumentScanAsync(client, b))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+            Assert.Contains("CurrentInstrumentChanged", await stale.Content.ReadAsStringAsync());
+        }
+        Assert.DoesNotContain(PhoenixCommandIds.ScanPassive, commandsA);
+        Assert.Equal(2, commandsB.Count(command => command == PhoenixCommandIds.ScanPassive));
+        var third = await StartInstrumentScanAsync(client, a);
+        await WaitForDownloadedSpectrumAsync(client, third);
+        await WaitForInstrumentAsync(client, a);
+        Assert.Equal(1, commandsA.Count(command => command == PhoenixCommandIds.ScanPassive));
+        Assert.Equal(2, commandsB.Count(command => command == PhoenixCommandIds.ScanPassive));
+
+        using (var disable = await client.PutAsJsonAsync($"/api/instruments/{b}", new { isEnabled = false }))
+        {
+            disable.EnsureSuccessStatusCode();
+        }
+        var history = await client.GetFromJsonAsync<AcquisitionListResult>("/api/acquisitions", JsonOptions);
+        Assert.Equal([a, b, b], history!.Items.Select(item => item.InstrumentId).ToArray());
+        using (var selectDisabled = await SelectInstrumentAsync(client, b))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, selectDisabled.StatusCode);
+        }
+
+        var wrong = await RegisterInstrumentAsync(client, "Wrong identity", "MISMATCH", simulatorB.Port);
+        using (var failedSwitch = await SelectInstrumentAsync(client, wrong))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, failedSwitch.StatusCode);
+            Assert.Contains("serial number mismatch", await failedSwitch.Content.ReadAsStringAsync());
+        }
+        Assert.Null(simulatorA.State.GetActiveController());
+        using (var status = await ReadStatusAsync(client))
+        {
+            Assert.False(status.RootElement.GetProperty("canAcceptNewWork").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, status.RootElement.GetProperty("instrumentSelection").GetProperty("activeInstrumentId").ValueKind);
+        }
+        var offline = await RegisterInstrumentAsync(client, "Offline", "SIM-OFFLINE", GetFreeTcpPort());
+        using (var unreachable = await SelectInstrumentAsync(client, offline))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, unreachable.StatusCode);
+            Assert.Contains("Could not connect", await unreachable.Content.ReadAsStringAsync());
+        }
+
+        Assert.True(simulatorA.State.TryLogin("other", "other", 1));
+        try
+        {
+            using var occupied = await SelectInstrumentAsync(client, a);
+            Assert.Equal(HttpStatusCode.Conflict, occupied.StatusCode);
+            Assert.Contains("Exclusive Controller login failed", await occupied.Content.ReadAsStringAsync());
+        }
+        finally
+        {
+            simulatorA.State.ReleaseControllerIfOwned("other");
+        }
+
+        using (var retry = await SelectInstrumentAsync(client, a))
+        {
+            Assert.True(retry.IsSuccessStatusCode, await retry.Content.ReadAsStringAsync());
+        }
+        await WaitForInstrumentAsync(client, a);
+
+        using (var enable = await client.PutAsJsonAsync($"/api/instruments/{b}", new { isEnabled = true }))
+        {
+            enable.EnsureSuccessStatusCode();
+        }
+        var readyToRace = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var switchTask = Task.Run(async () =>
+        {
+            await readyToRace.Task;
+            return await SelectInstrumentAsync(client, b);
+        });
+        var startTask = Task.Run(async () =>
+        {
+            await readyToRace.Task;
+            return await PostInstrumentScanAsync(client, a);
+        });
+        readyToRace.SetResult();
+        await Task.WhenAll(switchTask, startTask);
+        using var racingSwitch = await switchTask;
+        using var racingScan = await startTask;
+        if (racingScan.StatusCode == HttpStatusCode.Accepted)
+        {
+            var measured = (await racingScan.Content.ReadFromJsonAsync<AcquisitionRecord>(JsonOptions))!;
+            Assert.Equal(a, measured.InstrumentId);
+            await WaitForDownloadedSpectrumAsync(client, measured);
+            Assert.Equal(2, commandsA.Count(command => command == PhoenixCommandIds.ScanPassive));
+        }
+        else
+        {
+            Assert.Equal(HttpStatusCode.Conflict, racingScan.StatusCode);
+            Assert.True(racingSwitch.IsSuccessStatusCode, await racingSwitch.Content.ReadAsStringAsync());
+            Assert.Equal(1, commandsA.Count(command => command == PhoenixCommandIds.ScanPassive));
+        }
+        Assert.Equal(2, commandsB.Count(command => command == PhoenixCommandIds.ScanPassive));
+        if (!racingSwitch.IsSuccessStatusCode)
+        {
+            Assert.Equal(HttpStatusCode.Conflict, racingSwitch.StatusCode);
+        }
+        await WaitForInstrumentAsync(client, racingSwitch.IsSuccessStatusCode ? b : a);
+        using var disconnected = await client.DeleteAsync("/api/instruments/selection");
+        disconnected.EnsureSuccessStatusCode();
+        Assert.Null(simulatorA.State.GetActiveController());
+        Assert.Null(simulatorB.State.GetActiveController());
+    }
+
+    private static async Task<string> RegisterInstrumentAsync(HttpClient client, string name, string serial, int port)
+    {
+        using var response = await client.PostAsJsonAsync("/api/instruments",
+            new { displayName = name, model = "GA", serialNumber = serial, host = "127.0.0.1", port });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        using var registration = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return registration.RootElement.GetProperty("instrumentId").GetString()!;
+    }
+
+    private static Task<HttpResponseMessage> SelectInstrumentAsync(HttpClient client, string instrumentId) =>
+        client.PutAsJsonAsync("/api/instruments/selection", new { instrumentId });
+
+    private static async Task<JsonDocument> ReadStatusAsync(HttpClient client) =>
+        JsonDocument.Parse(await client.GetStringAsync("/api/system/status"));
+
+    private static Task WaitForInstrumentAsync(HttpClient client, string instrumentId) =>
+        WaitUntilAsync(async () =>
+        {
+            using var status = await ReadStatusAsync(client);
+            return status.RootElement.GetProperty("instrumentId").GetString() == instrumentId &&
+                status.RootElement.GetProperty("canAcceptNewWork").GetBoolean();
+        }, TimeSpan.FromSeconds(12), () => client.GetStringAsync("/api/system/status").GetAwaiter().GetResult());
+
+    private static Task<HttpResponseMessage> PostInstrumentScanAsync(HttpClient client, string instrumentId) =>
+        client.PostAsJsonAsync("/api/acquisitions", new
+        {
+            instrumentId, startWavelengthNm = 400, endWavelengthNm = 420, intervalNm = 1,
+        });
+
+    private static async Task<AcquisitionRecord> StartInstrumentScanAsync(HttpClient client, string instrumentId)
+    {
+        using var response = await PostInstrumentScanAsync(client, instrumentId);
+        Assert.True(response.StatusCode == HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        return (await response.Content.ReadFromJsonAsync<AcquisitionRecord>(JsonOptions))!;
+    }
+
+    private static async Task WaitForDownloadedSpectrumAsync(HttpClient client, AcquisitionRecord acquisition)
+    {
+        await WaitUntilAsync(async () =>
+        {
+            var measurement = await client.GetFromJsonAsync<AcquisitionRecord>(
+                $"/api/acquisitions/{acquisition.AcquisitionId:D}", JsonOptions);
+            Assert.Equal(acquisition.InstrumentId, measurement!.InstrumentId);
+            return measurement.State == AcquisitionState.Completed;
+        }, TimeSpan.FromSeconds(12));
+        var spectrum = await client.GetByteArrayAsync($"/api/acquisitions/{acquisition.AcquisitionId:D}/sp");
+        Assert.NotEmpty(spectrum);
     }
 
     [PostgresRequiredFact]

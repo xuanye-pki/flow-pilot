@@ -28,6 +28,7 @@ public enum InstrumentLinkState
     OfflineRetrying = 3,
     PollingTimeoutHold = 4,
     HardwareIdentityMismatch = 5,
+    NotSelected = 6,
 }
 
 public enum HostBlockingReasonCode
@@ -45,6 +46,7 @@ public enum HostBlockingReasonCode
     InsufficientStorageSpace = 10,
     ConfirmationSyncPending = 11,
     ShuttingDown = 12,
+    InstrumentNotSelected = 13,
 }
 
 public sealed record HostBlockingReason(
@@ -121,7 +123,8 @@ public sealed record DeviceHostSessionSnapshot(
     uint PendingSpoolChunks = 0,
     string? ActiveOperationId = null,
     long RecoveryRevision = 0,
-    bool RecoveryRevocationPending = false)
+    bool RecoveryRevocationPending = false,
+    string? SelectedInstrumentId = null)
 {
     public bool IsSameRecoverySession(DeviceHostSessionSnapshot other) =>
         ControlStreamConnected && SpectrumStreamConnected &&
@@ -130,6 +133,7 @@ public sealed record DeviceHostSessionSnapshot(
         RecoveryRevision == other.RecoveryRevision &&
         HostSessionId == other.HostSessionId &&
         AccessSessionId == other.AccessSessionId &&
+        SelectedInstrumentId == other.SelectedInstrumentId &&
         ConnectionSessionId == other.ConnectionSessionId &&
         AuthorityEpoch == other.AuthorityEpoch;
 }

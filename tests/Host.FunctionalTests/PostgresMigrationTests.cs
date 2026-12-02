@@ -96,13 +96,14 @@ public sealed class PostgresMigrationTests : IDisposable
         };
         using var serverLock = SingleInstanceLockFactory.Acquire(serverLockOptions, NullLogger.Instance);
 
-        // First run applies 0001..0005 migrations.
+        // First run applies all migrations.
         var firstRun = await DatabaseMigrationRunner.MigrateAsync(serverLock, connectionString, NullLogger.Instance);
         Assert.Contains("0001_s1_initial_schemas.sql", firstRun.AppliedVersions);
         Assert.Contains("0002_s1_windows_db_staging_fallback.sql", firstRun.AppliedVersions);
         Assert.Contains("0003_s1_frozen_permit_sessions.sql", firstRun.AppliedVersions);
         Assert.Contains("0004_s1_unknown_recovery_confirmations.sql", firstRun.AppliedVersions);
         Assert.Contains("0005_chianti_replay.sql", firstRun.AppliedVersions);
+        Assert.Contains("0006_instrument_registration.sql", firstRun.AppliedVersions);
         Assert.Empty(firstRun.SkippedVersions);
 
         // Second run is a clean idempotent no-op.
@@ -113,6 +114,7 @@ public sealed class PostgresMigrationTests : IDisposable
         Assert.Contains("0003_s1_frozen_permit_sessions.sql", secondRun.SkippedVersions);
         Assert.Contains("0004_s1_unknown_recovery_confirmations.sql", secondRun.SkippedVersions);
         Assert.Contains("0005_chianti_replay.sql", secondRun.SkippedVersions);
+        Assert.Contains("0006_instrument_registration.sql", secondRun.SkippedVersions);
 
         await using var conn = new NpgsqlConnection(connectionString);
         await conn.OpenAsync();
@@ -144,6 +146,7 @@ public sealed class PostgresMigrationTests : IDisposable
             "instruments.instruments",
             "instruments.technical_confirmation_operations",
             "instruments.technical_confirmations",
+            "instruments.workstation_selection",
             "measurement.acquisition_requests",
             "measurement.acquisitions",
             "scientific_data.artifacts",
@@ -313,6 +316,16 @@ public sealed class PostgresMigrationTests : IDisposable
             DROP SCHEMA IF EXISTS samples CASCADE;
             DROP SCHEMA IF EXISTS scientific_processing CASCADE;
             DROP TABLE IF EXISTS public.schema_migrations;
+            """);
+    }
+
+    internal static async Task RemoveInstrumentManagementSchemaAsync(string connectionString)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.ExecuteAsync("""
+            DROP TABLE instruments.workstation_selection;
+            ALTER TABLE instruments.instruments DROP COLUMN display_name, DROP COLUMN host, DROP COLUMN port;
+            DELETE FROM public.schema_migrations WHERE version = '0006_instrument_registration.sql';
             """);
     }
 }

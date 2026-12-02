@@ -11,6 +11,7 @@ export interface AcquisitionDetailPanelProps {
   spectrum: AcquisitionSpectrumResult | null;
   artifactInfo: ArtifactInfo | null;
   isLivePreview: boolean;
+  instrumentLabel?: string;
 }
 
 export function AcquisitionDetailPanel({
@@ -18,6 +19,7 @@ export function AcquisitionDetailPanel({
   spectrum,
   artifactInfo,
   isLivePreview,
+  instrumentLabel,
 }: AcquisitionDetailPanelProps) {
   if (!acquisition) {
     return (
@@ -111,6 +113,14 @@ export function AcquisitionDetailPanel({
         <div className="subcard">
           <h3>Frozen MethodSnapshot</h3>
           <dl className="kv-grid">
+            {instrumentLabel && (
+              <>
+                <dt>Instrument</dt>
+                <dd>{instrumentLabel}</dd>
+              </>
+            )}
+            <dt>Instrument ID</dt>
+            <dd className="mono-id">{acquisition.instrumentId}</dd>
             <dt>Range</dt>
             <dd>
               {acquisition.methodSnapshot.startWavelengthNm} → {acquisition.methodSnapshot.endWavelengthNm} nm
