@@ -3,13 +3,9 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 const webRoot = fileURLToPath(new URL('.', import.meta.url));
-const chiantiRoot = fileURLToPath(new URL('../../spike/chianti/web/', import.meta.url));
 
-export default defineConfig(({ mode }) => ({
-  root: mode === 'chianti' ? chiantiRoot : webRoot,
-  optimizeDeps: mode === 'chianti' ? {
-    entries: ['index.html', '../../../web/flow-pilot-web/src/app/Workbench.tsx'],
-  } : undefined,
+export default defineConfig({
+  root: webRoot,
   resolve: {
     alias: Object.fromEntries(
       ['react', 'react-dom', '@testing-library/react', '@testing-library/user-event', 'vitest'].map(
@@ -22,7 +18,7 @@ export default defineConfig(({ mode }) => ({
     host: '127.0.0.1',
     port: 5173,
     strictPort: true,
-    fs: { allow: [webRoot, chiantiRoot] },
+    fs: { allow: [webRoot] },
     proxy: {
       '/health': 'http://127.0.0.1:5100',
       '/api': 'http://127.0.0.1:5100',
@@ -32,4 +28,4 @@ export default defineConfig(({ mode }) => ({
       },
     },
   },
-}));
+});

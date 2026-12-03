@@ -93,19 +93,35 @@
 .wb-mock-fields { display: grid; gap: 14px; padding: 0 15px 15px; }
 .wb-mock-fields .wb-section-head { padding-inline: 0; }
 
-/* Acquisition controls share the Workbench surface and focus tokens. */
-.wb-controls :where(.panel, .subcard, .gate-bar, fieldset) { color: var(--wb-text); background: var(--wb-surface); border-color: var(--wb-rule); box-shadow: none; }
-.wb-controls .panel { padding: 14px; border-radius: 0; border: 0; }
-.wb-controls .panel-header { min-width: 0; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+/* Workbench layouts around themed controls. */
+.wb-controls .panel { padding: 14px; }
+.wb-controls .panel-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .wb-controls .panel-header h2 { font-size: 14px; letter-spacing: normal; }
-.wb-controls :where(.panel-subtitle, .empty-hint, .mono-id, .kv-grid dt) { color: var(--wb-muted); }
-.wb-controls :where(input:not([type='checkbox']), select, textarea) { color: var(--wb-text); background: var(--wb-surface); border: 1px solid var(--wb-rule); }
-.wb-controls .btn-primary { background: var(--wb-accent); color: var(--wb-surface); border-color: transparent; }
-.wb-controls .btn-secondary { color: var(--wb-text); background: var(--wb-hover); border-color: var(--wb-rule); }
-.wb-controls .detail-cards, .wb-scan-fields .scan-grid { grid-template-columns: minmax(0, 1fr); }
-.wb-scan-fields .field-span-2 { grid-column: auto; }
+.wb-controls :where(.panel-subtitle, .empty-hint, .mono-id, dl dt) { color: var(--wb-muted); }
+.wb-controls :where(.mono-id, .mono-break, code) { overflow-wrap: anywhere; font-family: Consolas, monospace; }
+.wb-controls :where(.detail-badges, .scan-actions, .confirm-fields) { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.wb-controls :where(.detail-cards, .scan-actions, .artifact-actions) { margin-top: 12px; }
+.wb-controls .detail-cards { display: grid; gap: 12px; }
+.wb-controls .subcard { padding: 12px; }
+.wb-controls .subcard h3 { margin: 0 0 8px; font-size: 13px; }
+.wb-controls .progress-row { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.wb-controls .detail-panel .MuiAlert-root + .MuiAlert-root { margin-top: 8px; }
 .wb-inspector .wb-controls .detail-panel { border-top: 1px solid var(--wb-rule); }
-.wb-controls .kv-grid { grid-template-columns: minmax(76px, 1fr) minmax(0, 1.4fr); }
+.wb-controls :where(.kv-grid, .gate-zone-kv) { display: grid; grid-template-columns: minmax(76px, 1fr) minmax(0, 1.4fr); gap: 4px 8px; margin: 0; }
+.wb-controls dl dd { margin: 0; overflow-wrap: anywhere; }
+.wb-controls .status-gate-bar { display: grid; gap: 12px; padding: 14px; }
+.wb-controls :where(.status-top-row, .gate-zone-header) { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wb-controls .status-top-row h2 { font-size: 16px; }
+.wb-controls .gate-zone-header h2 { font-size: 14px; }
+.wb-controls .status-pills { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 8px; }
+.wb-controls .gate-zones-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 12px; align-items: start; }
+.wb-controls :where(.gate-zone, .confirm-form) { display: grid; gap: 12px; padding: 12px; }
+.wb-controls .status-pill { display: grid; gap: 4px; padding: 8px; overflow-wrap: anywhere; }
+.wb-controls .pill-label { color: var(--wb-muted); font-size: 12px; }
+.wb-controls .pill-value { font-weight: 600; }
+.wb-controls .blocking-reasons-list { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.wb-controls .pending-ops-list { margin: 4px 0 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
+.wb-controls .rebuild-actions .MuiAlert-root { margin-top: 8px; }
 .wb-instrument-list, .wb-recovery { border: 1px solid var(--wb-rule); border-radius: 8px; overflow: hidden; }
 .wb-instrument-list .instrument-layout { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(240px, 1fr); gap: 20px; }
 .wb-instrument-list .instrument-editor { border-inline-start: 1px solid var(--wb-rule); padding-inline-start: 16px; }
@@ -113,7 +129,7 @@
 .wb-instrument-list .instrument-directory ul { list-style: none; padding: 0; margin: 16px 0 0; }
 .wb-instrument-list .instrument-directory li { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between;
   padding: 9px 4px; border-top: 1px solid var(--wb-rule); }
-.wb-instrument-list .panel > form { margin-top: 12px; }
+.wb-instrument-list fieldset { margin: 0; min-width: 0; border: 1px solid var(--wb-rule); }
 
 @media (max-width: 1050px) {
   .wb-shell { --wb-gutter: 16px; grid-template-columns: 175px minmax(0, 1fr); }

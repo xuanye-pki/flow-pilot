@@ -1,3 +1,6 @@
+import Alert from '@mui/material/Alert';
+import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
 import { useState, type FormEvent } from 'react';
 import type { AcquisitionRecord, StartAcquisitionPayload } from '../types/api';
 
@@ -86,47 +89,24 @@ export function PassiveScanPanel({
       </div>
 
       <form id={formId} className="scan-form" onSubmit={handleStart}>
-        <div className="scan-grid">
-          <label className="field">
-            <span>起始波长 (nm)</span>
-            <input
-              type="number"
-              step="0.1"
-              value={startWavelength}
-              onChange={(e) => setStartWavelength(e.target.value)}
-              disabled={starting}
-              required
-            />
-          </label>
-
-          <label className="field">
-            <span>结束波长 (nm)</span>
-            <input
-              type="number"
-              step="0.1"
-              value={endWavelength}
-              onChange={(e) => setEndWavelength(e.target.value)}
-              disabled={starting}
-              required
-            />
-          </label>
-
-          <label className="field">
-            <span>步长 (nm)</span>
-            <input
-              type="number"
-              step="0.1"
-              min="0.1"
-              value={intervalNm}
-              onChange={(e) => setIntervalNm(e.target.value)}
-              disabled={starting}
-              required
-            />
-          </label>
-
-          <label className="field">
-            <span>扫描速度</span>
-            <select
+        <Stack spacing={1.5}>
+          <TextField
+            label="起始波长 (nm)" type="number" slotProps={{ htmlInput: { step: 0.1 } }}
+            value={startWavelength} onChange={(e) => setStartWavelength(e.target.value)}
+            disabled={starting} required
+          />
+          <TextField
+            label="结束波长 (nm)" type="number" slotProps={{ htmlInput: { step: 0.1 } }}
+            value={endWavelength} onChange={(e) => setEndWavelength(e.target.value)}
+            disabled={starting} required
+          />
+          <TextField
+            label="步长 (nm)" type="number" slotProps={{ htmlInput: { step: 0.1, min: 0.1 } }}
+            value={intervalNm} onChange={(e) => setIntervalNm(e.target.value)}
+            disabled={starting} required
+          />
+          <TextField
+              label="扫描速度" select slotProps={{ select: { native: true } }}
               value={scanSpeedCode}
               onChange={(e) => setScanSpeedCode(e.target.value)}
               disabled={starting}
@@ -136,32 +116,14 @@ export function PassiveScanPanel({
                   {opt.label}
                 </option>
               ))}
-            </select>
-          </label>
-
-          <label className="field field-span-2">
-            <span>样品名称（可选）</span>
-            <input
-              type="text"
-              value={sampleLabel}
-              onChange={(e) => setSampleLabel(e.target.value)}
-              placeholder="例如：参考样-01"
-              disabled={starting}
-            />
-          </label>
-        </div>
-
-        {(localError ?? actionError) && (
-          <p className="form-error" role="alert">
-            {localError ?? actionError}
-          </p>
-        )}
-
-        {actionNotice && !localError && !actionError && (
-          <p className="form-notice" role="status">
-            {actionNotice}
-          </p>
-        )}
+          </TextField>
+          <TextField
+            label="样品名称（可选）" value={sampleLabel} onChange={(e) => setSampleLabel(e.target.value)}
+            placeholder="例如：参考样-01" disabled={starting}
+          />
+          {(localError ?? actionError) && <Alert severity="error">{localError ?? actionError}</Alert>}
+          {actionNotice && !localError && !actionError && <Alert severity="info" role="status">{actionNotice}</Alert>}
+        </Stack>
       </form>
     </section>
   );

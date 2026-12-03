@@ -4,6 +4,8 @@
 
 工作流优先的实施顺序、红酒 POC 和后续切片安排见 [MVP 实现路线图](mvp-roadmap.md)。
 
+前端工作台的产品交互与状态语义见[前端工作台设计](frontend-workbench-design.md)，视觉 Token 和组件呈现见[前端设计系统](../web/flow-pilot-web/DESIGN.md)，当前功能入口和验收场景见[前端工作台迁移](frontend-workbench-migration.md)。
+
 ## 目录用途
 
 ```text
@@ -11,6 +13,8 @@ docs/
 ├── README.md                       # 文档入口
 ├── development.md                  # 开发环境、启动与验证
 ├── mvp-roadmap.md                  # MVP 实施顺序与阶段退出条件
+├── frontend-workbench-design.md     # 工作台交互、导航与状态语义
+├── frontend-workbench-migration.md  # 工作台切片、迁移范围与验收
 ├── agents/                         # 工程技能配置
 ├── architecture/                   # 首发基线与架构专题
 │   ├── figures/                    # 正文引用的 SVG 插图
@@ -42,6 +46,7 @@ docs/
 | 跨模块控制与可靠交接 | [10 跨上下文控制、提交与可靠交接](architecture/10-coordination-protocols.md) |
 | 查找设计决策 | [11 架构决策目录](architecture/11-decision-catalog.md) |
 | 查找稳定规则编号 | [12 领域与执行不变量](architecture/12-invariants.md) |
+| 前端文档、命令与状态所有权 | [13 前端工作台架构](architecture/13-frontend-workbench.md) |
 
 ## 概念说明与图源
 

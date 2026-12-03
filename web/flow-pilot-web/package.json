@@ -17,6 +17,7 @@
   "dependencies": {
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
+    "@fontsource-variable/noto-sans-sc": "^5.3.1",
     "@microsoft/signalr": "^11.0.0",
     "@mui/icons-material": "^9.6.0",
     "@mui/material": "^9.6.0",
@@ -24,6 +25,7 @@
     "ag-grid-community": "^36.3.0",
     "ag-grid-react": "^36.3.0",
     "echarts": "^6.1.0",
+    "lucide-react": "^1.86.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-resizable-panels": "^4.27.0",

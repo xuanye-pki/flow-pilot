@@ -1,6 +1,7 @@
 import { Activity, lazy, Suspense, useCallback, useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import CssBaseline from '@mui/material/CssBaseline';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -164,6 +165,7 @@ export function Workbench({ simulationOnly = false, ...clients }: AcquisitionCli
   }
 
   return <ThemeProvider theme={theme}><QueryClientProvider client={query}>
+    <CssBaseline enableColorScheme />
     <Box className="wb-shell" data-density={dense ? 'compact' : 'standard'} lang="zh-CN" sx={{
       '--wb-bg': theme.palette.background.default, '--wb-surface': theme.palette.background.paper,
       '--wb-rule': theme.palette.divider, '--wb-text': theme.palette.text.primary,

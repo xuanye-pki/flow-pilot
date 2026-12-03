@@ -52,7 +52,7 @@ if ($ChiantiReplay) {
         $devEnvironment[$name] = $replayEnvironment[$name]
     }
     $spikeBuild = @('-p:FlowPilotChiantiSpike=true', '--artifacts-path', 'spike\chianti\artifacts')
-    $spikeFrontend = @('--mode', 'chianti')
+    $spikeFrontend = @('--config', '../../spike/chianti/web/vite.config.mts')
 }
 
 $processes = @()

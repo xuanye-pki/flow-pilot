@@ -1,3 +1,9 @@
+import Alert from '@mui/material/Alert';
+import Button from '@mui/material/Button';
+import Checkbox from '@mui/material/Checkbox';
+import FormControlLabel from '@mui/material/FormControlLabel';
+import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { FlowPilotApiClient, RegisteredInstrument } from '../services/apiClient';
 import type { WorkstationInstrumentSelection } from '../types/api';
@@ -89,11 +95,11 @@ export function InstrumentManagementPanel({
     <section className="panel" aria-labelledby="instrument-management-title">
       <div className="panel-header">
         <h2 id="instrument-management-title">已登记仪器</h2>
-        <button className="btn btn-secondary" type="button" disabled={saving} onClick={() => { setEditing(null); setShowForm(true); }}>
+        <Button variant="outlined" disabled={saving} onClick={() => { setEditing(null); setShowForm(true); }}>
           登记仪器
-        </button>
+        </Button>
       </div>
-      {error && <p role="alert">{error}</p>}
+      {error && <Alert severity="error">{error}</Alert>}
       <div className="instrument-layout">
         <div className="instrument-directory">
           {selection && (
@@ -103,9 +109,9 @@ export function InstrumentManagementPanel({
                 void changeSelection(selectionId);
               }
             }}>
-              <label className="field">
-                <span>选择连接仪器</span>
-                <select value={connectable.some((instrument) => instrument.instrumentId === selectionId) ? selectionId : ''}
+              <TextField
+                  label="选择连接仪器" fullWidth select slotProps={{ select: { native: true } }}
+                  value={connectable.some((instrument) => instrument.instrumentId === selectionId) ? selectionId : ''}
                   onChange={(event) => setChosenId(event.target.value)} disabled={saving}>
                   <option value="">请选择仪器</option>
                   {connectable.map((instrument) => (
@@ -113,16 +119,15 @@ export function InstrumentManagementPanel({
                       {instrument.displayName} ({instrument.serialNumber})
                     </option>
                   ))}
-                </select>
-              </label>
+              </TextField>
               <div className="scan-actions">
-                <button className="btn btn-primary" type="submit" disabled={saving || selectionId === activeId ||
+                <Button variant="contained" type="submit" disabled={saving || selectionId === activeId ||
                   !connectable.some((instrument) => instrument.instrumentId === selectionId)}>
                   {activeId && selectionId !== activeId ? '切换仪器' : '连接仪器'}
-                </button>
+                </Button>
                 {activeId && (
-                  <button className="btn btn-secondary" type="button" disabled={saving}
-                    onClick={() => void changeSelection(null)}>断开仪器</button>
+                  <Button variant="outlined" disabled={saving}
+                    onClick={() => void changeSelection(null)}>断开仪器</Button>
                 )}
               </div>
             </form>
@@ -134,10 +139,10 @@ export function InstrumentManagementPanel({
                 {!instrument.hasConnectionDetails && ' · 待补充连接信息'}
                 {!instrument.isEnabled && ' · 已停用'}
                 {' '}
-                <button className="btn btn-secondary" type="button" disabled={saving}
+                <Button variant="outlined" disabled={saving}
                   onClick={() => { setEditing(instrument); setShowForm(true); }}>
                   {instrument.hasConnectionDetails ? '编辑登记' : '补充登记'}
-                </button>
+                </Button>
               </li>
             ))}
           </ul>
@@ -156,18 +161,28 @@ export function InstrumentManagementPanel({
             <form className="scan-form" key={editing?.instrumentId ?? 'new'} onSubmit={(event) => void save(event)}>
               <fieldset disabled={saving}>
                 <legend>{editing ? '编辑仪器' : '新仪器'}</legend>
-                <div className="scan-grid">
-                  <label className="field">显示名称 <input name="displayName" required maxLength={128} defaultValue={editing?.displayName ?? ''} /></label>
-                  <label className="field">仪器型号 <input name="model" required maxLength={128} readOnly={Boolean(editing)} defaultValue={editing?.model ?? ''} /></label>
-                  <label className="field">序列号 <input name="serialNumber" required maxLength={128} readOnly={Boolean(editing)} defaultValue={editing?.serialNumber ?? ''} /></label>
-                  <label className="field">主机地址 <input name="host" required maxLength={253} readOnly={editingCurrent && Boolean(editing?.host)} defaultValue={editing?.host ?? ''} /></label>
-                  <label className="field">端口 <input name="port" type="number" min={1} max={65535} required readOnly={editingCurrent && Boolean(editing?.port)} defaultValue={editing?.port ?? ''} /></label>
-                </div>
-                {editing && <label><input type="checkbox" name="isEnabled" disabled={editingCurrent} defaultChecked={editing.isEnabled} /> 已启用</label>}
+                <Stack spacing={1.5}>
+                  <TextField label="显示名称" name="displayName" required disabled={saving}
+                    slotProps={{ htmlInput: { maxLength: 128 } }} defaultValue={editing?.displayName ?? ''} />
+                  <TextField label="仪器型号" name="model" required disabled={saving}
+                    slotProps={{ htmlInput: { maxLength: 128 }, input: { readOnly: Boolean(editing) } }}
+                    defaultValue={editing?.model ?? ''} />
+                  <TextField label="序列号" name="serialNumber" required disabled={saving}
+                    slotProps={{ htmlInput: { maxLength: 128 }, input: { readOnly: Boolean(editing) } }}
+                    defaultValue={editing?.serialNumber ?? ''} />
+                  <TextField label="主机地址" name="host" required disabled={saving}
+                    slotProps={{ htmlInput: { maxLength: 253 }, input: { readOnly: editingCurrent && Boolean(editing?.host) } }}
+                    defaultValue={editing?.host ?? ''} />
+                  <TextField label="端口" name="port" type="number" required disabled={saving}
+                    slotProps={{ htmlInput: { min: 1, max: 65535 }, input: { readOnly: editingCurrent && Boolean(editing?.port) } }}
+                    defaultValue={editing?.port ?? ''} />
+                </Stack>
+                {editing && <FormControlLabel label="已启用"
+                  control={<Checkbox name="isEnabled" disabled={saving || editingCurrent} defaultChecked={editing.isEnabled} />} />}
                 {editingCurrent && <p>先断开当前仪器，再修改连接地址或停用。</p>}
                 <div className="scan-actions">
-                  <button className="btn btn-primary" type="submit">保存仪器</button>
-                  <button className="btn btn-secondary" type="button" onClick={() => setShowForm(false)}>取消</button>
+                  <Button variant="contained" type="submit" disabled={saving}>保存仪器</Button>
+                  <Button variant="outlined" disabled={saving} onClick={() => setShowForm(false)}>取消</Button>
                 </div>
               </fieldset>
             </form>

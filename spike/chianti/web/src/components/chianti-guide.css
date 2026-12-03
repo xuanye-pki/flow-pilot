@@ -1,3 +1,7 @@
+body:has(.chianti-guide) {
+  margin: 0;
+}
+
 .chianti-guide {
   --blue: #104bc5;
   --ink: #142d60;
@@ -9,6 +13,15 @@
   color-scheme: light;
   * {
     box-sizing: border-box;
+  }
+  .chianti-details {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: .25rem 1rem;
+  }
+  .chianti-details dd {
+    margin: 0;
+    overflow-wrap: anywhere;
   }
   header {
     background: #1049ba;

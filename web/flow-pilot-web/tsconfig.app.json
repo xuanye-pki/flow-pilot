@@ -27,7 +27,6 @@
     "erasableSyntaxOnly": true
   },
   "include": [
-    "src",
-    "../../spike/chianti/web/src"
+    "src"
   ]
 }

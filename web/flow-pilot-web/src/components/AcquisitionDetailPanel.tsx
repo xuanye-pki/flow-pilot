@@ -1,8 +1,25 @@
+import Alert from '@mui/material/Alert';
+import Button from '@mui/material/Button';
+import Chip, { type ChipProps } from '@mui/material/Chip';
+import LinearProgress from '@mui/material/LinearProgress';
+import Paper from '@mui/material/Paper';
 import {
   isActiveAcquisitionState,
   type AcquisitionRecord,
   type ArtifactInfo,
 } from '../types/api';
+
+const stateColor: Partial<Record<AcquisitionRecord['state'], ChipProps['color']>> = {
+  Completed: 'success',
+  Armed: 'info',
+  Accepted: 'info',
+  Running: 'info',
+  Completing: 'info',
+  Interrupted: 'warning',
+  Unknown: 'warning',
+  Failed: 'error',
+  Rejected: 'error',
+};
 
 export interface AcquisitionDetailPanelProps {
   acquisition: AcquisitionRecord | null;
@@ -43,27 +60,22 @@ export function AcquisitionDetailPanel({
           <span className="mono-id">{acquisition.acquisitionId}</span>
         </div>
         <div className="detail-badges">
-          <span className={`state-badge state-${acquisition.state.toLowerCase()}`}>
-            {acquisition.state}
-          </span>
-          <span className="badge badge-coverage">
-            {acquisition.coverageState} ({acquisition.receivedPointCount}/{acquisition.expectedPointCount} pts)
-          </span>
+          <Chip size="small" label={acquisition.state} color={stateColor[acquisition.state]} />
+          <Chip size="small" variant="outlined"
+            label={`${acquisition.coverageState} (${acquisition.receivedPointCount}/${acquisition.expectedPointCount} pts)`} />
         </div>
       </div>
 
       {isActive && (
-        <div className="progress-row" aria-label="Acquisition Progress">
-          <div className="progress-track">
-            <div className="progress-fill" style={{ width: `${progressPct}%` }} />
-          </div>
+        <div className="progress-row">
+          <LinearProgress variant="determinate" value={progressPct} aria-label="Acquisition Progress" sx={{ flex: 1 }} />
           <span className="progress-label">{progressPct}%</span>
         </div>
       )}
 
       {acquisition.state === 'Unknown' && (
-        <div
-          className="gate-notice gate-notice-critical unknown-evidence-banner"
+        <Alert
+          severity="warning"
           role="note"
           aria-label="Historical Unknown Evidence"
         >
@@ -82,17 +94,17 @@ export function AcquisitionDetailPanel({
               尚未关联人工恢复确认（PreSecurityTechnicalConfirmation）。
             </div>
           )}
-        </div>
+        </Alert>
       )}
 
       {acquisition.failureReason && (
-        <div className="gate-notice gate-notice-warn" role="status">
+        <Alert severity="warning" role="status">
           <strong>Outcome Detail:</strong> {acquisition.failureReason}
-        </div>
+        </Alert>
       )}
 
       <div className="detail-cards">
-        <div className="subcard">
+        <Paper variant="outlined" className="subcard">
           <h3>Frozen MethodSnapshot</h3>
           <dl className="kv-grid">
             {instrumentLabel && (
@@ -120,9 +132,9 @@ export function AcquisitionDetailPanel({
             <dt>Semantic Digest</dt>
             <dd className="mono-break">{acquisition.methodSnapshot.semanticDigest}</dd>
           </dl>
-        </div>
+        </Paper>
 
-        <div className="subcard">
+        <Paper variant="outlined" className="subcard">
           <h3>Immutable Artifact (.sp)</h3>
           {acquisition.artifactId ? (
             <>
@@ -141,19 +153,19 @@ export function AcquisitionDetailPanel({
                 <dd>{acquisition.coverageState}</dd>
               </dl>
               <div className="artifact-actions">
-                <a
-                  className="btn btn-secondary"
+                <Button
+                  component="a" variant="outlined"
                   href={artifactInfo?.downloadUrl ?? `/api/acquisitions/${acquisition.acquisitionId}/sp`}
                   download={artifactInfo?.fileName ?? `${acquisition.artifactId}.sp`}
                 >
                   Download .sp
-                </a>
+                </Button>
               </div>
             </>
           ) : (
             <p className="empty-hint">No formal immutable .sp artifact published yet.</p>
           )}
-        </div>
+        </Paper>
       </div>
     </section>
   );
