@@ -4,9 +4,13 @@ import { LineChart } from 'echarts/charts';
 import { DataZoomComponent, GridComponent, TooltipComponent } from 'echarts/components';
 import { init, use, type EChartsType } from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
+import { colors, spacing, typography } from '../../shared/tokens/designTokens';
 import type { SpectrumPoint } from './acquisitionTypes';
 
 use([LineChart, DataZoomComponent, GridComponent, TooltipComponent, CanvasRenderer]);
+
+// The dark Measurement Workspace prototype uses this teal for the same series.
+const spectrumColors = { light: colors.series.teal, dark: '#2CA6AA' };
 
 export function spectrumDisplaySeries(points: readonly SpectrumPoint[], stepNm?: number) {
   const series: [number, number | null][] = [];
@@ -68,35 +72,41 @@ export function SpectrumPlot({ points, xUnit = 'nm', yUnit = 'A', stepNm, viewpo
     };
   }, []);
 
-  const ink = theme.palette.text.secondary;
-  const rule = theme.palette.divider;
-  const dataColor = theme.palette.mode === 'dark' ? '#67cbcf' : '#007d84';
+  const color = colors[theme.palette.mode];
+  const dataColor = spectrumColors[theme.palette.mode];
   const zoomStart = viewport?.start ?? 0;
   const zoomEnd = viewport?.end ?? 100;
 
   useEffect(() => {
+    const axisText = { color: color.textSecondary, fontFamily: typography.chartLabel.fontFamily, fontSize: typography.chartLabel.fontSize };
+    const axisLine = { lineStyle: { color: color.borderStrong } };
+    const splitLine = { lineStyle: { color: color.border, width: spacing.chart.gridLine } };
     chart.current?.setOption({
       animation: false,
-      grid: { left: 62, right: 28, top: 34, bottom: 67 },
-      tooltip: { trigger: 'axis', axisPointer: { type: 'line' }, confine: true },
+      grid: { left: 62, right: 24, top: 28, bottom: 67 },
+      tooltip: {
+        trigger: 'axis', axisPointer: { type: 'line' }, confine: true,
+        backgroundColor: color.surface, borderColor: color.borderStrong, textStyle: { color: color.onSurface },
+      },
       xAxis: {
         type: 'value', name: `波长 (${xUnit})`, nameLocation: 'middle', nameGap: 29,
-        nameTextStyle: { color: ink }, axisLabel: { color: ink }, axisLine: { lineStyle: { color: rule } },
-        splitLine: { show: false }, min: series.length ? 'dataMin' : 380, max: series.length ? 'dataMax' : 780,
+        nameTextStyle: axisText, axisLabel: axisText, axisLine,
+        splitLine, min: series.length ? 'dataMin' : 380, max: series.length ? 'dataMax' : 780,
       },
       yAxis: {
-        type: 'value', name: `信号 (${yUnit})`, nameTextStyle: { color: ink },
-        axisLabel: { color: ink }, splitLine: { lineStyle: { color: rule, type: 'dashed' } },
+        type: 'value', name: `信号 (${yUnit})`, nameTextStyle: axisText,
+        axisLabel: axisText, axisLine: { ...axisLine, show: true }, splitLine,
       },
       dataZoom: [
         { type: 'inside', start: zoomStart, end: zoomEnd, filterMode: 'none' },
         { type: 'slider', start: zoomStart, end: zoomEnd, filterMode: 'none', height: 15, bottom: 5,
-          showDetail: false, brushSelect: false, borderColor: rule, fillerColor: '#00858e22' },
+          showDetail: false, brushSelect: false, borderColor: color.border, fillerColor: color.accentSurface },
       ],
       series: [{ type: 'line', data: series, connectNulls: false, showSymbol: series.length === 1,
-        lineStyle: { width: 1.8, color: dataColor }, itemStyle: { color: dataColor } }],
+        symbolSize: spacing.chart.marker,
+        lineStyle: { width: spacing.chart.selectedLine, color: dataColor }, itemStyle: { color: dataColor } }],
     });
-  }, [dataColor, ink, rule, series, xUnit, yUnit, zoomStart, zoomEnd]);
+  }, [color, dataColor, series, xUnit, yUnit, zoomStart, zoomEnd]);
 
   return (
     <div className="wb-plot-frame">

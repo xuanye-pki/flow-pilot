@@ -3,19 +3,19 @@ import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import TextField from '@mui/material/TextField';
 import SaveOutlinedIcon from '@mui/icons-material/SaveOutlined';
-import { ClientSideRowModelModule, NumberEditorModule, TextEditorModule, type ColDef } from 'ag-grid-community';
+import { CellStyleModule, ClientSideRowModelModule, NumberEditorModule, TextEditorModule, type ColDef } from 'ag-grid-community';
 import { AgGridReact } from 'ag-grid-react';
 import { useStore } from 'zustand';
 import { SpectrumWorkspace } from './AcquisitionWorkspaces';
 import { useWorkbenchGrid } from './gridTheme';
 import { isMockDirty, mockSpectrum, type MockRuntime, type MockSample } from './mockMeasurement';
 
-const modules = [ClientSideRowModelModule, NumberEditorModule, TextEditorModule];
+const modules = [CellStyleModule, ClientSideRowModelModule, NumberEditorModule, TextEditorModule];
 const columns: ColDef<MockSample>[] = [
   { field: 'name', headerName: '样品名称 · 输入', editable: true, flex: 1, minWidth: 150 },
-  { field: 'dilution', headerName: '稀释倍数 · 输入', editable: true, flex: 1,
+  { field: 'dilution', headerName: '稀释倍数 · 输入', editable: true, flex: 1, type: 'numericColumn',
     valueFormatter: ({ value }) => value ?? '—' },
-  { field: 'signal', headerName: '吸光度 · 只读', flex: 1, valueFormatter: ({ value }) => value ?? '—' },
+  { field: 'signal', headerName: '吸光度 · 只读', flex: 1, type: 'numericColumn', valueFormatter: ({ value }) => value ?? '—' },
 ];
 
 export function MeasurementMock({ taskId, runtime, dense, visible }: {
@@ -55,8 +55,7 @@ export function MeasurementMock({ taskId, runtime, dense, visible }: {
         onChange={(event) => change((copy) => ({ ...copy, from: event.target.value }))} />
       <TextField label="结束波长 (nm)" type="number" value={draft.to} disabled={saving}
         onChange={(event) => change((copy) => ({ ...copy, to: event.target.value }))} />
-    </section>} />
-    <section className="wb-mock-samples">
+    </section>} samples={<section className="wb-mock-samples" aria-label="样品表">
       <div className="wb-section-head"><h2>样品表</h2><p>双击输入列以编辑</p></div>
       <div className="wb-grid wb-sample-grid">
         {visible && <AgGridReact ref={grid} modules={modules} theme={gridTheme} rowData={draft.rows} columnDefs={columns}
@@ -78,6 +77,6 @@ export function MeasurementMock({ taskId, runtime, dense, visible }: {
             return row;
           }) }))} />}
       </div>
-    </section>
+    </section>} />
   </div>;
 }

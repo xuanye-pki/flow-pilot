@@ -7,6 +7,7 @@ import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import IconButton from '@mui/material/IconButton';
+import Tooltip from '@mui/material/Tooltip';
 import { ThemeProvider } from '@mui/material/styles';
 import AssessmentOutlinedIcon from '@mui/icons-material/AssessmentOutlined';
 import CloseIcon from '@mui/icons-material/Close';
@@ -14,9 +15,11 @@ import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
 import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
 import ScienceOutlinedIcon from '@mui/icons-material/ScienceOutlined';
 import ShowChartIcon from '@mui/icons-material/ShowChart';
+import WarningAmberOutlinedIcon from '@mui/icons-material/WarningAmberOutlined';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { useStore } from 'zustand';
 import { useDocumentSessions } from '../workbench/sessions/useDocumentSessions';
+import { colors, radii, spacing, typography } from '../shared/tokens/designTokens';
 import { createWorkbenchTheme } from './theme';
 import { liveDocuments, useWorkbenchComposition, type WorkbenchProps } from './workbenchComposition';
 import './workbench.css';
@@ -30,18 +33,23 @@ function writePreference(key: string, value: string) {
 }
 
 const signalLabels = { connecting: '连接中', connected: '已连接', reconnecting: '正在重连', disconnected: '已断开' };
+const cssPixels = (value: number) => `${value}px`;
 
 export function Workbench({ simulationOnly = false, ...clients }: WorkbenchProps) {
   const { query, documents: documentsStore, liveNavigation, demoNavigation, runtime } = useWorkbenchComposition(simulationOnly, clients);
   const [dark, setDark] = useState(() => preference('theme') === 'dark');
   const [dense, setDense] = useState(() => preference('density') === 'compact');
-  const theme = useMemo(() => createWorkbenchTheme(dark), [dark]);
+  const density = dense ? 'compact' : 'standard';
+  const theme = useMemo(() => createWorkbenchTheme(dark, density), [dark, density]);
+  const color = dark ? colors.dark : colors.light;
+  const sizes = spacing.density[density];
   const documents = useStore(documentsStore, (state) => state.documents);
   const active = useStore(documentsStore, (state) => state.active);
   const { activate, requestClose, closeTarget, savingOnClose, finishClose, cancelClose } = useDocumentSessions(documentsStore);
   const { systemStatus, serverReachable, statusError, realtimeState } = runtime;
   const status = systemStatus?.deviceHostReadiness;
   const current = systemStatus?.currentInstrument;
+  const demoActive = demoNavigation.some(({ key }) => key === active.navigationKey);
 
   function handleTabKeys(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const nextIndex = {
@@ -59,11 +67,28 @@ export function Workbench({ simulationOnly = false, ...clients }: WorkbenchProps
 
   return <ThemeProvider theme={theme}><QueryClientProvider client={query}>
     <CssBaseline enableColorScheme />
-    <Box className="wb-shell" data-density={dense ? 'compact' : 'standard'} lang="zh-CN" sx={{
+    <Box className="wb-shell" data-density={density} lang="zh-CN" sx={{
       '--wb-bg': theme.palette.background.default, '--wb-surface': theme.palette.background.paper,
       '--wb-rule': theme.palette.divider, '--wb-text': theme.palette.text.primary,
       '--wb-muted': theme.palette.text.secondary, '--wb-accent': theme.palette.primary.main,
-      '--wb-hover': theme.palette.action.hover, colorScheme: dark ? 'dark' : 'light',
+      '--wb-chrome': color.chrome, '--wb-subtle': color.surfaceSubtle, '--wb-selection': color.accentSurface,
+      '--wb-selection-border': color.accentBorder, '--wb-focus': color.focus,
+      '--wb-good': color.status.positive, '--wb-warning': color.status.caution, '--wb-neutral': color.status.neutral,
+      '--wb-brand': colors.brand.primary, '--wb-on-brand': colors.brand.onPrimary,
+      '--wb-activity': cssPixels(spacing.shell.activityBar), '--wb-navigation': cssPixels(spacing.shell.navigationWidth),
+      '--wb-inspector': cssPixels(spacing.shell.inspectorWidth), '--wb-menu': cssPixels(spacing.shell.menuBar),
+      '--wb-tabs': cssPixels(spacing.shell.documentTabStrip), '--wb-toolbar': cssPixels(spacing.shell.workspaceToolbar),
+      '--wb-status': cssPixels(spacing.shell.statusBar), '--wb-splitter': cssPixels(spacing.shell.splitterLine),
+      '--wb-hit-area': cssPixels(spacing.shell.splitterHitArea), '--wb-control': cssPixels(sizes.control),
+      '--wb-panel-header': cssPixels(sizes.panelHeader), '--wb-tree-row': cssPixels(sizes.treeRow),
+      '--wb-form-gap': cssPixels(sizes.formGap), '--wb-grid-header': cssPixels(sizes.gridHeader),
+      '--wb-grid-row': cssPixels(sizes.gridRow), '--wb-bottom-panel': cssPixels(spacing.shell.bottomPanelHeight),
+      '--wb-inset': cssPixels(spacing.panelPadding), '--wb-workspace-inset': cssPixels(spacing.workspacePadding),
+      '--wb-radius': cssPixels(radii.sm),
+      '--wb-focus-ring': cssPixels(spacing.focusRing), '--wb-focus-offset': cssPixels(spacing.focusOffset),
+      '--wb-activity-icon': cssPixels(spacing.icons.activity), '--wb-toolbar-icon': cssPixels(spacing.icons.toolbar),
+      '--wb-tab-icon': cssPixels(spacing.icons.tab), '--wb-mono-font': typography.code.fontFamily,
+      colorScheme: theme.palette.mode,
     }} onKeyDown={(event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && active.session) {
         event.preventDefault();
@@ -80,7 +105,20 @@ export function Workbench({ simulationOnly = false, ...clients }: WorkbenchProps
             aria-label={dark ? '切换浅色主题' : '切换深色主题'}>{dark ? <LightModeOutlinedIcon /> : <DarkModeOutlinedIcon />}</IconButton>
         </div>
       </header>
+      <nav className="wb-activity" aria-label="工作台活动栏">
+        {!simulationOnly && liveNavigation.map(({ document, icon: Icon }) => (
+          <Tooltip key={document.key} title={document.title} placement="right" disableInteractive>
+            <IconButton aria-label={`打开 ${document.title}`} aria-pressed={active.navigationKey === document.navigationKey}
+              onClick={() => activate(document)}><Icon /></IconButton>
+          </Tooltip>
+        ))}
+        <Tooltip title="测量演示" placement="right" disableInteractive>
+          <IconButton aria-label="打开测量演示" aria-pressed={demoActive}
+            onClick={() => { if (!demoActive) activate(demoNavigation[0].open()); }}><ScienceOutlinedIcon /></IconButton>
+        </Tooltip>
+      </nav>
       <aside className="wb-side">
+        <h2 className="wb-explorer-heading">资源导航</h2>
         {!simulationOnly && <nav aria-label="采集工作区">
           <p className="wb-nav-label">采集工作区</p>
           {liveNavigation.map(({ document, icon: Icon }) => <button key={document.key} type="button" className="wb-nav-item"
@@ -134,12 +172,16 @@ export function Workbench({ simulationOnly = false, ...clients }: WorkbenchProps
             {systemStatus?.canAcceptNewWork && serverReachable ? '允许新采集' : '新采集受限'}</button>
         </>}
       </footer>
-      <Dialog open={closeTarget !== null} onClose={cancelClose}>
-        <DialogTitle>保存 {closeTarget?.title} 的草稿？</DialogTitle>
+      <Dialog open={closeTarget !== null} onClose={cancelClose} fullWidth maxWidth={false}
+        slotProps={{ paper: { sx: { maxWidth: 480, border: `1px solid ${color.borderStrong}` } } }}>
+        <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <WarningAmberOutlinedIcon color="warning" fontSize="small" />
+          保存 {closeTarget?.title} 的草稿？
+        </DialogTitle>
         <DialogContent>此测量文档有未保存的更改。</DialogContent>
         <DialogActions>
-          <Button disabled={savingOnClose} onClick={cancelClose}>取消关闭</Button>
-          <Button disabled={savingOnClose} onClick={() => void finishClose(false)}>放弃更改</Button>
+          <Button sx={{ marginInlineEnd: 'auto' }} disabled={savingOnClose} onClick={cancelClose}>取消关闭</Button>
+          <Button variant="outlined" color="error" disabled={savingOnClose} onClick={() => void finishClose(false)}>放弃更改</Button>
           <Button disabled={savingOnClose} variant="contained" onClick={() => void finishClose(true)}>保存并关闭</Button>
         </DialogActions>
       </Dialog>

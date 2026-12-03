@@ -13,6 +13,10 @@ it('retains independent demo drafts and handles save, discard and cancel without
   const field = () => within(screen.getByRole('tabpanel')).getByRole('spinbutton', { name: '起始波长 (nm)' });
 
   expect(await screen.findByRole('button', { name: '执行测量' }, { timeout: 5_000 })).toBeDisabled();
+  const activity = within(screen.getByRole('navigation', { name: '工作台活动栏' }));
+  expect(activity.getByRole('button', { name: '打开测量演示' })).toHaveAttribute('aria-pressed', 'true');
+  expect(within(screen.getByRole('tabpanel')).getByRole('region', { name: '样品表' })).toBeInTheDocument();
+  expect(within(screen.getByRole('complementary', { name: '检查器' })).getByRole('spinbutton', { name: '起始波长 (nm)' })).toBe(field());
   fireEvent.change(field(), { target: { value: '700' } });
   expect(field()).toHaveValue(700);
   await user.click(navigation.getByRole('button', { name: 'TASK-002' }));
