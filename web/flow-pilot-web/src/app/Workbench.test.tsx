@@ -40,6 +40,31 @@ it('retains independent demo drafts and handles save, discard and cancel without
   expect(field()).toHaveValue(700);
 }, 12_000);
 
+it('keeps a failed close on its original draft when another document is active', async () => {
+  const user = userEvent.setup();
+  render(<Workbench simulationOnly />);
+  const field = () => within(screen.getByRole('tabpanel')).getByRole('spinbutton', { name: '起始波长 (nm)' });
+
+  await screen.findByRole('spinbutton', { name: '起始波长 (nm)' });
+  fireEvent.change(field(), { target: { value: '100' } });
+  await user.click(within(screen.getByRole('navigation', { name: '测量演示' })).getByRole('button', { name: 'TASK-002' }));
+  fireEvent.change(field(), { target: { value: '710' } });
+
+  await user.click(screen.getByRole('button', { name: '关闭 TASK-001' }));
+  const dialog = screen.getByRole('dialog');
+  expect(within(dialog).getByText('保存 TASK-001 的草稿？')).toBeInTheDocument();
+  await user.click(within(dialog).getByRole('button', { name: '保存并关闭' }));
+
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(screen.getByRole('tab', { name: 'TASK-001' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('alert')).toHaveTextContent('输入两个不同的波长');
+  expect(field()).toHaveValue(100);
+  await user.click(screen.getByRole('tab', { name: 'TASK-002' }));
+  expect(field()).toHaveValue(710);
+  fireEvent.keyDown(field(), { key: 's', ctrlKey: true });
+  await waitFor(() => expect(within(screen.getByRole('tabpanel')).getByText('TASK-002 · 草稿版本 2')).toBeInTheDocument());
+}, 12_000);
+
 it('leaves missing samples and wavelength gaps visible in the plot', () => {
   const points = [
     { wavelengthNm: 452, signalValue: 0.42 },

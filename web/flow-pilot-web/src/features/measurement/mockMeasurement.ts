@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { createStore } from 'zustand/vanilla';
+import type { DocumentSession } from '../../workbench/sessions/useDocumentSessions';
 import type { AcquisitionRecord, AcquisitionSpectrumResult } from './acquisitionTypes';
 
 export const mockTaskIds = ['TASK-001', 'TASK-002'] as const;
@@ -95,7 +96,21 @@ export function createMockRuntime(queryClient: QueryClient) {
     return true;
   }
 
-  return { session, save, registerEditor, commitEditor, release: (taskId: string) => sessions.delete(taskId) };
+  function openDocumentSession(taskId: string): DocumentSession {
+    session(taskId);
+    return {
+      commitPendingEdit: () => commitEditor(taskId),
+      closeState: () => {
+        const state = session(taskId).getState();
+        if (state.saving) return 'saving';
+        return isMockDirty(state) ? 'dirty' : 'clean';
+      },
+      save: () => save(taskId),
+      release: () => { sessions.delete(taskId); },
+    };
+  }
+
+  return { session, save, registerEditor, openDocumentSession };
 }
 
 export type MockRuntime = ReturnType<typeof createMockRuntime>;

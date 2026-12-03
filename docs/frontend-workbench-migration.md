@@ -77,11 +77,12 @@ web/flow-pilot-web/
 
 采集历史列表到只读谱图文档是验证真实导航、Tab、布局、AG Grid 和 ECharts 的一条完整路径。用同一条采集记录核对仪器身份、完整或部分谱及原始 `.sp` 下载。仪器管理、独立扫描和恢复按工作区分别验收，采集实时增量、终态和重连后 HTTP 重查沿用 [S1 实时观测约定](adr/0005-s1-module-boundaries-persistence-and-sp-storage.md)。真实操作按[发布门禁](architecture/04-verification-and-release.md)和对应 Server / DeviceHost 契约验收。
 
-### 首个正式编辑器
+### 现有工作台与首个正式编辑器
 
-- 随首个正式可编辑文档切片，让应用装配入口提供专业文档描述。Workbench Core 负责文档 Key、去重、激活和关闭，编辑器提供修改状态、保存和释放操作。
-- 验证重复打开同一文档、不同草稿隔离、保存失败保留编辑，以及切换 Tab 后关闭仍作用于原文档。
-- 增加导入检查，覆盖 Workbench Core 对 Feature 的反向依赖，以及 Feature 间对内部 Store 或会话实现的直接导入。公开入口和测试沿用项目现有组织，随实际调用拆分。
+现有测量、仪器、历史、恢复和测量演示通过[应用装配入口](../web/flow-pilot-web/src/app/workbenchComposition.tsx)提供文档描述。Workbench Core 按 Key 管理打开、去重、激活和关闭。演示测量持有草稿并提供会话操作，外壳通过会话操作保存或关闭文档。
+
+- 首个正式可编辑文档沿用文档描述及会话契约，验证重复打开、草稿隔离、保存失败和关闭原文档。
+- 导入测试检查 Workbench Core 的层间依赖及 Feature 间的公开入口。新增跨 Feature 调用时，按实际消费的契约更新公开入口。
 
 通用资源管理从多个文档类型的共同释放需求中提炼。专用光谱缓存根据多文档下的内存占用、切换延迟和资源释放实测决定是否引入。
 
