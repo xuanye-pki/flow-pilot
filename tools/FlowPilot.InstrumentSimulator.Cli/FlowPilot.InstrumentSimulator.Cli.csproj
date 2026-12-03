@@ -6,7 +6,5 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../FlowPilot.InstrumentSimulator/FlowPilot.InstrumentSimulator.csproj" />
-    <Content Include="../../tests/fixtures/wine-analysis/samples/chianti-1.csv"
-             Link="chianti-1.csv" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

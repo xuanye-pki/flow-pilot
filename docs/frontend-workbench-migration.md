@@ -11,7 +11,6 @@
 - 在现有 `web/flow-pilot-web` 内构建工作台。沿用 React、TypeScript、Vite、pnpm 和现有锁文件，通过 MUI 主题统一工作区。
 - 脚手架验收后接入文档会话和 UI-02 V0.1 的 Measurement Mock，验证文档、布局与保存。首轮 Measurement 是明确标记的模拟工作区，执行入口禁用。
 - 采集控制台的现有业务能力迁入目标工作台。功能按目标导航和工作区重新组织，使用目标主题、布局和交互。业务行为以现有 Server API、SignalR 和数据追溯关系为验收基线。
-- Chianti 回放从独立 Spike 启动。待正式工作流具备相应能力后，再以单独切片接入。 [Chianti Spike](../spike/chianti/README.md)
 - [UI-01 D01～D10](architecture/13-frontend-workbench.md#ui-01-决策)是目标架构依据。UI-02 V0.1 将首轮范围聚焦于 Measurement，Method Editor 和 Workflow Designer 另行验证。
 
 ## MVP 目标目录
@@ -57,7 +56,7 @@ web/flow-pilot-web/
     └── test/                         现有单元与组件测试配置
 ```
 
-测量与仪器功能已各自持有工作区、组件和 API 契约。通用 JSON 请求和 SignalR 连接分别位于 `src/infrastructure/http/` 和 `src/infrastructure/realtime/`。Chianti 回放继续从独立 Spike 启动并复用通用 JSON 请求。
+测量与仪器功能已各自持有工作区、组件和 API 契约。通用 JSON 请求和 SignalR 连接分别位于 `src/infrastructure/http/` 和 `src/infrastructure/realtime/`。
 
 ## 功能与工作区划分提案
 

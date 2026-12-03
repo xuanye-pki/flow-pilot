@@ -11,10 +11,7 @@ force-stopped after 15 s. Supply PGPASSWORD through the environment and start Po
 Also start the calibrated Lambda 35 simulator and point both hosts at it.
 
 .PARAMETER SimulatorPort
-TCP port shared by the simulator and DeviceHost. Requires -Simulator or -ChiantiReplay.
-
-.PARAMETER ChiantiReplay
-Start the dedicated simulator with the Chianti 1 fixture and enable the replay workflow.
+TCP port shared by the simulator and DeviceHost. Requires -Simulator.
 
 .EXAMPLE
 .\scripts\start-develop-host.ps1 -Simulator
@@ -22,15 +19,14 @@ Start the dedicated simulator with the Chianti 1 fixture and enable the replay w
 [CmdletBinding()]
 param(
     [switch]$Simulator,
-    [switch]$ChiantiReplay,
     [ValidateRange(1, 65535)]
     [int]$SimulatorPort = 7000
 )
 
 $ErrorActionPreference = 'Stop'
 
-if ($PSBoundParameters.ContainsKey('SimulatorPort') -and -not ($Simulator -or $ChiantiReplay)) {
-    throw '-SimulatorPort requires -Simulator or -ChiantiReplay.'
+if ($PSBoundParameters.ContainsKey('SimulatorPort') -and -not $Simulator) {
+    throw '-SimulatorPort requires -Simulator.'
 }
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -44,16 +40,6 @@ $devEnvironment = [ordered]@{
     DOTNET_ENVIRONMENT     = 'Development'
     ASPNETCORE_ENVIRONMENT = 'Development'
 }
-$spikeBuild = @()
-$spikeFrontend = @()
-if ($ChiantiReplay) {
-    $replayEnvironment = & (Join-Path $root 'spike\chianti\environment.ps1') -SimulatorPort $SimulatorPort
-    foreach ($name in $replayEnvironment.Keys) {
-        $devEnvironment[$name] = $replayEnvironment[$name]
-    }
-    $spikeBuild = @('-p:FlowPilotChiantiSpike=true', '--artifacts-path', 'spike\chianti\artifacts')
-    $spikeFrontend = @('--config', '../../spike/chianti/web/vite.config.mts')
-}
 
 $processes = @()
 $savedEnvironment = @{}
@@ -65,7 +51,7 @@ try {
 
     Push-Location $root
     try {
-        dotnet build FlowPilot.sln --nologo -v q @spikeBuild
+        dotnet build FlowPilot.sln --nologo -v q
     }
     finally {
         Pop-Location
@@ -73,23 +59,18 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "dotnet build failed (exit $LASTEXITCODE)." }
 
     $launches = @()
-    if ($Simulator -or $ChiantiReplay) {
-        $simulatorMode = if ($ChiantiReplay) {
-            @('--chianti-replay')
-        } else {
-            @('--profile', 'lambda35-0.4.5.18', '--pre-calibrated')
-        }
+    if ($Simulator) {
         $launches += @{ Name = 'Simulator'; File = 'dotnet'; Args = @(
-            'run', '--no-build', '--no-launch-profile', '--project', 'tools\FlowPilot.InstrumentSimulator.Cli') +
-            $spikeBuild + @('--', '--bind', '127.0.0.1', '--port', "$SimulatorPort") + $simulatorMode }
+            'run', '--no-build', '--no-launch-profile', '--project', 'tools\FlowPilot.InstrumentSimulator.Cli',
+            '--', '--bind', '127.0.0.1', '--port', "$SimulatorPort", '--profile', 'lambda35-0.4.5.18', '--pre-calibrated') }
     }
     $launches += @{ Name = 'Server'; File = 'dotnet'; Args = @(
-        'run', '--no-build', '--no-launch-profile', '--project', 'src\Hosts\FlowPilot.Server') +
-        $spikeBuild + @('--', '--urls=http://127.0.0.1:5100') }
+        'run', '--no-build', '--no-launch-profile', '--project', 'src\Hosts\FlowPilot.Server',
+        '--', '--urls=http://127.0.0.1:5100') }
     $launches += @{ Name = 'DeviceHost'; File = 'dotnet'; Args = @(
-        'run', '--no-build', '--no-launch-profile', '--project', 'src\Hosts\FlowPilot.DeviceHost') + $spikeBuild }
+        'run', '--no-build', '--no-launch-profile', '--project', 'src\Hosts\FlowPilot.DeviceHost') }
     $launches += @{ Name = 'Frontend'; File = 'pnpm.cmd'; Args = @(
-        '--dir', 'web\flow-pilot-web', 'dev', '--host', '127.0.0.1', '--port', '5173', '--strictPort') + $spikeFrontend }
+        '--dir', 'web\flow-pilot-web', 'dev', '--host', '127.0.0.1', '--port', '5173', '--strictPort') }
 
     foreach ($launch in $launches) {
         $process = Start-Process -FilePath $launch.File -ArgumentList $launch.Args -WorkingDirectory $root `
@@ -98,8 +79,7 @@ try {
         Write-Host "[$($launch.Name)] started (PID $($process.Id))" -ForegroundColor Cyan
     }
 
-    $url = if ($ChiantiReplay) { 'http://127.0.0.1:5173/chianti-replay' } else { 'http://127.0.0.1:5173' }
-    Write-Host "Open $url once all processes are ready. Press Ctrl+C to stop." -ForegroundColor Green
+    Write-Host "Open http://127.0.0.1:5173 once all processes are ready. Press Ctrl+C to stop." -ForegroundColor Green
     $reported = @{}
     while ($processes | Where-Object { -not $_.Process.HasExited }) {
         foreach ($entry in $processes | Where-Object { $_.Process.HasExited -and -not $reported[$_.Name] }) {

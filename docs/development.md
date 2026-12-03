@@ -42,7 +42,7 @@ scripts/check.sh
 compose.yaml
 ```
 
-Each business module has `Contracts`, `Domain`, `Application` and `Infrastructure` directories. All eight modules retain zero direct project references to each other. S1 uses Measurement, Instruments and ScientificData through public contracts and dedicated adapters. The Chianti replay adds Samples, Workflow and ScientificProcessing. Methods and Reporting remain scaffolds.
+Each business module has `Contracts`, `Domain`, `Application` and `Infrastructure` directories. All eight modules retain zero direct project references to each other. S1 uses Measurement, Instruments and ScientificData through public contracts and dedicated adapters. Samples, Methods, Workflow, ScientificProcessing and Reporting remain scaffolds.
 
 ## Restore dependencies
 
@@ -127,18 +127,12 @@ The simulator defaults to a flat `0.25 A` spectrum. For a varying curve, select 
 ```sh
 dotnet run --project tools/FlowPilot.InstrumentSimulator.Cli -- \
   --profile lambda35-0.4.5.18 --pre-calibrated \
-  --spectrum-file "$PWD/tests/fixtures/wine-analysis/samples/chianti-1.csv"
+  --spectrum-file "$PWD/tests/fixtures/wine-analysis/samples/pinot-nero.csv"
 ```
 
 This repository fixture is synthetic absorbance data covering 380–780 nm, suitable for the console's default 600→400 nm scan. It is not a real-device reference. `--fixtures-dir` only registers named spectra; it does not select the default spectrum. The Web sample label does not select an instrument spectrum. Use a new acquisition after changing the simulator source; existing spectra remain historical facts.
 
 For physical validation, omit the simulator and use the hardware configuration described in [step 3](#3-launch-the-development-processes). The S0 verified hardware is Lambda 35 Peak, protocol model `GA`, firmware `0.4.5.18`, instrument TCP port `7000`. Close other instrument clients, including UV-Touch and S0Probe, before DeviceHost takes control. Confirm calibration and safe instrument conditions before scanning. Simulator results do not establish real-device guarantees.
-
-### Chianti single-sample replay
-
-Use the [Chianti Spike](../spike/chianti/README.md) for isolated startup,
-database settings and regression commands. The shared simulator accepts the
-`--chianti-replay` profile for the dedicated fixture.
 
 For manual startup from PowerShell, set the development environment in each host terminal and supply the Server database credentials through the environment:
 

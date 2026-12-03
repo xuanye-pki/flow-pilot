@@ -290,13 +290,13 @@ public sealed class PassiveScanAndSelfCheckTests
     [Fact]
     public async Task WineAnalysisCsvFixture_RoundTripsAccuratelyOverTcpPassiveScan()
     {
-        var csvPath = Path.Combine(FindRepositoryRoot(), "tests", "fixtures", "wine-analysis", "samples", "chianti-1.csv");
+        var csvPath = Path.Combine(FindRepositoryRoot(), "tests", "fixtures", "wine-analysis", "samples", "pinot-nero.csv");
         Assert.True(File.Exists(csvPath), $"Fixture file not found at {csvPath}");
 
-        var chiantiSpectrum = InMemorySpectrumSource.LoadFromCsv(csvPath, sampleName: "chianti-1");
-        Assert.Equal(401, chiantiSpectrum.AxisAscending.Length);
+        var fixtureSpectrum = InMemorySpectrumSource.LoadFromCsv(csvPath);
+        Assert.Equal(401, fixtureSpectrum.AxisAscending.Length);
 
-        var source = new InMemorySpectrumSource(chiantiSpectrum);
+        var source = new InMemorySpectrumSource(fixtureSpectrum);
         await using var instrument = new PhoenixVirtualInstrument(
             new PhoenixInstrumentOptions
             {
@@ -336,11 +336,11 @@ public sealed class PassiveScanAndSelfCheckTests
 
         Assert.Equal(401, received.Count);
 
-        // Verify reconstructed absorbance from ADC (-log10(Sample/Ref)) matches chianti-1.csv within 1e-4 AU.
+        // Verify reconstructed absorbance from ADC (-log10(Sample/Ref)) matches the fixture within 1e-4 AU.
         var expectedByWl = new Dictionary<int, double>();
-        for (var i = 0; i < chiantiSpectrum.AxisAscending.Length; i++)
+        for (var i = 0; i < fixtureSpectrum.AxisAscending.Length; i++)
         {
-            expectedByWl[(int)Math.Round(chiantiSpectrum.AxisAscending[i])] = chiantiSpectrum.PrimaryValues[i];
+            expectedByWl[(int)Math.Round(fixtureSpectrum.AxisAscending[i])] = fixtureSpectrum.PrimaryValues[i];
         }
 
         foreach (var point in received)

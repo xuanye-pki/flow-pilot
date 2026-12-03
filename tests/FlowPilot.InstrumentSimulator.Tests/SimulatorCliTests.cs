@@ -23,7 +23,7 @@ public sealed class SimulatorCliTests
     public async Task SpectrumFileFeedsNonFlatSignalIntoPassiveScan()
     {
         var csvPath = Path.GetFullPath(Path.Combine(
-            AppContext.BaseDirectory, "../../../../../tests/fixtures/wine-analysis/samples/chianti-1.csv"));
+            AppContext.BaseDirectory, "../../../../../tests/fixtures/wine-analysis/samples/pinot-nero.csv"));
         var parsed = CliArguments.Parse([
             "--spectrum-file", csvPath, "--port", "0", "--ignore-scan-speed", "--pre-calibrated",
         ]);

@@ -36,12 +36,9 @@ using Xunit.Abstractions;
 namespace FlowPilot.Tests.Host;
 
 [Collection("Postgres")]
-public sealed partial class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyncLifetime
+public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyncLifetime
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-#if FLOWPILOT_CHIANTI_SPIKE
-    private void WriteChiantiOutput(string message) => output.WriteLine(message);
-#endif
 
     private readonly string _tempDir = CreateTempDir();
     private readonly List<IAsyncDisposable> _asyncDisposables = [];
@@ -113,9 +110,6 @@ public sealed partial class S1EndToEndAcquisitionTests(ITestOutputHelper output)
                 DROP SCHEMA IF EXISTS measurement CASCADE;
                 DROP SCHEMA IF EXISTS instruments CASCADE;
                 DROP SCHEMA IF EXISTS scientific_data CASCADE;
-                DROP SCHEMA IF EXISTS workflow CASCADE;
-                DROP SCHEMA IF EXISTS samples CASCADE;
-                DROP SCHEMA IF EXISTS scientific_processing CASCADE;
                 DROP TABLE IF EXISTS public.schema_migrations;
                 """);
         }
@@ -149,7 +143,6 @@ public sealed partial class S1EndToEndAcquisitionTests(ITestOutputHelper output)
         ISignalDispatcher? customSignalDispatcher = null,
         bool connectDeviceHost = true,
         bool enableBackgroundWorker = true,
-        ISpectrumSource? spectrumSource = null,
         bool managedSelection = false)
     {
         var lockDir = Path.Combine(_tempDir, "locks");
@@ -164,21 +157,12 @@ public sealed partial class S1EndToEndAcquisitionTests(ITestOutputHelper output)
         var simOptions = new PhoenixInstrumentOptions
         {
             Port = 0,
-#if FLOWPILOT_CHIANTI_SPIKE
-            SerialNumber = spectrumSource is null ? "SIM-L35-E2E-001" : ChiantiReplayEndpoints.SimulatorSerialNumber,
-#else
             SerialNumber = "SIM-L35-E2E-001",
-#endif
             Model = "GA",
         };
         simOptions.ApplyHardwareProfile(SimulatorHardwareProfile.Lambda35Peak_0_4_5_18);
-        if (spectrumSource is not null)
-        {
-            simOptions.IgnoreScanSpeed = true;
-            simOptions.JitterMode = SignalJitterMode.None;
-        }
         var faults = new SimulatorFaultController();
-        var simulator = new PhoenixVirtualInstrument(simOptions, spectrumSource, faults);
+        var simulator = new PhoenixVirtualInstrument(simOptions, faults: faults);
         simulator.Start();
         _asyncDisposables.Add(simulator);
 
@@ -244,12 +228,6 @@ public sealed partial class S1EndToEndAcquisitionTests(ITestOutputHelper output)
 
         builder.Services.AddServerDeviceHostAdapter(new DeviceHostRegistration("host-1"));
         builder.Services.AddServerIntegration();
-#if FLOWPILOT_CHIANTI_SPIKE
-        if (spectrumSource is not null)
-        {
-            builder.Services.AddChiantiReplay(connectionString, "inst-phoenix-1");
-        }
-#endif
 
         var app = builder.Build();
         var instrumentRuntime = app.Services.GetRequiredService<IInstrumentRuntimeService>();
@@ -266,12 +244,6 @@ public sealed partial class S1EndToEndAcquisitionTests(ITestOutputHelper output)
         app.MapDeviceHostGrpcBridge();
         app.MapAcquisitionApi();
         app.MapInstrumentApi();
-#if FLOWPILOT_CHIANTI_SPIKE
-        if (spectrumSource is not null)
-        {
-            app.MapChiantiReplay();
-        }
-#endif
 
         await app.StartAsync();
         _asyncDisposables.Add(app);
@@ -715,13 +687,13 @@ public sealed partial class S1EndToEndAcquisitionTests(ITestOutputHelper output)
             endWavelengthNm = 406.0,
             intervalNm = 0.3,
             scanSpeedCode = 7,
-            sampleLabel = "Wine-Chianti-E2E",
+            sampleLabel = "S1-E2E-Sample",
         };
         var postResp = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", startPayload);
         Assert.Equal(HttpStatusCode.Accepted, postResp.StatusCode);
         var created = await postResp.Content.ReadFromJsonAsync<AcquisitionRecord>(JsonOptions);
         Assert.NotNull(created);
-        Assert.Equal("Wine-Chianti-E2E", created!.SampleLabel);
+        Assert.Equal("S1-E2E-Sample", created!.SampleLabel);
         Assert.Equal(400.0, created.MethodSnapshot.StartWavelengthNm);
         Assert.Equal(406.0, created.MethodSnapshot.EndWavelengthNm);
         Assert.Equal(0.3, created.MethodSnapshot.IntervalNm);

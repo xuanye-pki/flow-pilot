@@ -60,10 +60,6 @@ using (singleInstanceLock)
     var defaultInstrumentSerial = builder.Configuration["FlowPilot:Instruments:DefaultSerialNumber"] ?? "SIM-PHOENIX-0001";
     var useFixedInstrument = builder.Environment.IsDevelopment() &&
         builder.Configuration.GetValue<bool>("FlowPilot:Instruments:UseFixedTarget");
-#if FLOWPILOT_CHIANTI_SPIKE
-    var chiantiReplayEnabled = builder.Configuration.GetValue<bool>("FlowPilot:ChiantiReplay:Enabled");
-    useFixedInstrument |= chiantiReplayEnabled;
-#endif
     DeviceHostRegistration? preRegisteredHost = !string.IsNullOrWhiteSpace(deviceHostSection["RegisteredDeviceHostId"])
         ? new DeviceHostRegistration(
             DeviceHostId: registeredHostId,
@@ -102,15 +98,6 @@ using (singleInstanceLock)
         return 1;
     }
 
-#if FLOWPILOT_CHIANTI_SPIKE
-    if (chiantiReplayEnabled && (!builder.Environment.IsDevelopment() || storageOptions is null ||
-        defaultInstrumentSerial != ChiantiReplayEndpoints.SimulatorSerialNumber))
-    {
-        Console.Error.WriteLine("[FlowPilot.Server] Fatal: Chianti replay requires Development, PostgreSQL and the registered Chianti simulator.");
-        return 1;
-    }
-#endif
-
     if (storageOptions is not null)
     {
         builder.Services.AddServerIntegration();
@@ -147,13 +134,6 @@ using (singleInstanceLock)
                 ActivePollDelay = TimeSpan.FromMilliseconds(Math.Max(10, activePollMs)),
                 EnableBackgroundWorker = builder.Configuration.GetValue<bool?>("FlowPilot:Measurement:EnableBackgroundWorker") ?? true,
             });
-
-#if FLOWPILOT_CHIANTI_SPIKE
-        if (chiantiReplayEnabled)
-        {
-            builder.Services.AddChiantiReplay(storageOptions.ConnectionString, defaultInstrumentId);
-        }
-#endif
     }
 
     var app = builder.Build();
@@ -193,12 +173,6 @@ using (singleInstanceLock)
     {
         app.MapInstrumentApi();
     }
-#if FLOWPILOT_CHIANTI_SPIKE
-    if (chiantiReplayEnabled)
-    {
-        app.MapChiantiReplay();
-    }
-#endif
     app.MapHub<AcquisitionHub>("/hubs/acquisitions");
 
     await app.RunAsync();
