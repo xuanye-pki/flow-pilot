@@ -27,15 +27,6 @@ body {
   margin: 0;
 }
 
-.console-shell {
-  max-width: 1360px;
-  margin: 0 auto;
-  padding: 1.25rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-
 .status-gate-bar,
 .panel {
   background: var(--surface);
@@ -52,18 +43,9 @@ body {
   flex-wrap: wrap;
 }
 
-.brand-eyebrow {
-  display: block;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  color: var(--accent);
-}
-
-.brand-title {
-  margin: 0.15rem 0 0;
-  font-size: 1.35rem;
-  line-height: 1.25;
+.status-top-row h2 {
+  margin: 0;
+  font-size: 1.05rem;
 }
 
 .status-pills {
@@ -372,17 +354,6 @@ a:focus-visible {
   border-color: var(--border);
 }
 
-.btn-danger {
-  background: var(--danger);
-  color: #ffffff;
-}
-
-.console-main {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-
 .panel-header {
   display: flex;
   justify-content: space-between;
@@ -416,12 +387,6 @@ a:focus-visible {
   flex-wrap: wrap;
 }
 
-.active-scan-hint {
-  font-size: 0.85rem;
-  color: var(--accent);
-  font-weight: 600;
-}
-
 .form-error {
   margin: 0.65rem 0 0;
   font-size: 0.86rem;
@@ -435,71 +400,10 @@ a:focus-visible {
   color: var(--accent);
 }
 
-.workspace-split {
-  display: grid;
-  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
-  gap: 1rem;
-  align-items: start;
-}
-
 @media (max-width: 900px) {
-  .workspace-split {
-    grid-template-columns: 1fr;
-  }
-
   .field-span-2 {
     grid-column: span 1;
   }
-}
-
-.history-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  max-height: 540px;
-  overflow-y: auto;
-}
-
-.history-item {
-  width: 100%;
-  text-align: left;
-  background: var(--surface-subtle);
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  padding: 0.65rem 0.75rem;
-  cursor: pointer;
-  color: inherit;
-}
-
-.history-item-selected {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
-}
-
-.history-item-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.history-label {
-  font-weight: 600;
-  font-size: 0.9rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.history-item-meta {
-  margin-top: 0.35rem;
-  display: flex;
-  justify-content: space-between;
-  font-size: 0.78rem;
-  color: var(--text-muted);
 }
 
 .state-badge,
@@ -539,18 +443,6 @@ a:focus-visible {
   background: var(--danger-bg);
   color: var(--danger);
   border-color: #fca5a5;
-}
-
-.badge-live {
-  background: #eff6ff;
-  color: #1d4ed8;
-  border-color: #93c5fd;
-}
-
-.badge-authoritative {
-  background: var(--ok-bg);
-  color: var(--ok);
-  border-color: #86efac;
 }
 
 .badge-coverage {
@@ -599,73 +491,6 @@ a:focus-visible {
   font-weight: 600;
   min-width: 3rem;
   text-align: right;
-}
-
-.spectrum-chart-wrapper {
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  padding: 0.75rem;
-  background: var(--surface-subtle);
-}
-
-.spectrum-chart-meta {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.5rem;
-  margin-bottom: 0.5rem;
-  flex-wrap: wrap;
-}
-
-.spectrum-meta-text {
-  font-size: 0.8rem;
-  color: var(--text-muted);
-}
-
-.spectrum-svg {
-  width: 100%;
-  height: auto;
-  display: block;
-}
-
-.chart-grid-line {
-  stroke: #cbd5e1;
-  stroke-width: 1;
-  stroke-dasharray: 3 3;
-}
-
-.chart-axis-line {
-  stroke: #475569;
-  stroke-width: 1.5;
-}
-
-.chart-axis-tick {
-  fill: #475569;
-  font-size: 11px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-
-.chart-axis-label {
-  fill: #334155;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.chart-trace {
-  stroke: #0f766e;
-  stroke-width: 1.8;
-}
-
-.chart-point {
-  fill: #0284c7;
-}
-
-.spectrum-empty {
-  border: 1px dashed var(--border);
-  border-radius: 0.5rem;
-  padding: 2rem;
-  text-align: center;
-  color: var(--text-muted);
 }
 
 .detail-cards {
@@ -743,27 +568,6 @@ a:focus-visible {
 
   .gate-notice-critical {
     color: #fecaca;
-  }
-
-  .chart-grid-line {
-    stroke: #334155;
-  }
-
-  .chart-axis-line {
-    stroke: #94a3b8;
-  }
-
-  .chart-axis-tick,
-  .chart-axis-label {
-    fill: #cbd5e1;
-  }
-
-  .chart-trace {
-    stroke: #2dd4bf;
-  }
-
-  .chart-point {
-    fill: #38bdf8;
   }
 
   .rebuild-confirm-dialog {

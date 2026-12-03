@@ -1,0 +1,78 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, it } from 'vitest';
+import { QueryClient } from '@tanstack/react-query';
+import { Workbench } from './Workbench';
+import { createMockRuntime } from '../features/measurement/mockMeasurement';
+import { SpectrumPlot, spectrumDisplaySeries } from '../features/measurement/SpectrumPlot';
+
+it('retains independent demo drafts and handles save, discard and cancel without exposing execution', async () => {
+  const user = userEvent.setup();
+  render(<Workbench simulationOnly />);
+  const navigation = within(screen.getByRole('navigation', { name: '测量演示' }));
+  const field = () => within(screen.getByRole('tabpanel')).getByRole('spinbutton', { name: '起始波长 (nm)' });
+
+  expect(await screen.findByRole('button', { name: '执行测量' }, { timeout: 5_000 })).toBeDisabled();
+  fireEvent.change(field(), { target: { value: '700' } });
+  expect(field()).toHaveValue(700);
+  await user.click(navigation.getByRole('button', { name: 'TASK-002' }));
+  expect(field()).toHaveValue(850);
+  await user.click(navigation.getByRole('button', { name: 'TASK-001' }));
+  expect(screen.getAllByRole('tab')).toHaveLength(2);
+  expect(field()).toHaveValue(700);
+
+  await user.click(screen.getByRole('button', { name: '关闭 TASK-001' }));
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '取消关闭' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(field()).toHaveValue(700);
+  await user.click(screen.getByRole('button', { name: '关闭 TASK-001' }));
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '保存并关闭' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(screen.getByRole('tab', { name: 'TASK-002' })).toHaveAttribute('aria-selected', 'true');
+
+  await user.click(navigation.getByRole('button', { name: 'TASK-001' }));
+  expect(field()).toHaveValue(700);
+  fireEvent.change(field(), { target: { value: '900' } });
+  await user.click(screen.getByRole('button', { name: '关闭 TASK-001' }));
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '放弃更改' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  await user.click(navigation.getByRole('button', { name: 'TASK-001' }));
+  expect(field()).toHaveValue(700);
+}, 12_000);
+
+it('leaves missing samples and wavelength gaps visible in the plot', () => {
+  const points = [
+    { wavelengthNm: 452, signalValue: 0.42 },
+    { wavelengthNm: 451, signalValue: null },
+    { wavelengthNm: 449, signalValue: 0 },
+  ];
+  expect(spectrumDisplaySeries(points, 1)).toEqual([[452, 0.42], [451, null], [450, null], [449, 0]]);
+  expect(points).toHaveLength(3);
+});
+
+it('keeps the original discrete coordinate pairs and preserves non-finite signals as gaps', () => {
+  expect(spectrumDisplaySeries([
+    { wavelengthNm: 599.94, signalValue: 0.1125 },
+    { wavelengthNm: 598.03, signalValue: Number.NaN },
+    { wavelengthNm: 595.98, signalValue: 0.2891 },
+  ], 2)).toEqual([[599.94, 0.1125], [598.03, null], [595.98, 0.2891]]);
+});
+
+it('shows an empty state before any spectrum data is available', () => {
+  render(<SpectrumPlot points={[]} />);
+  expect(screen.getByText('暂无光谱数据')).toBeInTheDocument();
+});
+
+it('captures a demo save after the active cell editor has committed', async () => {
+  const runtime = createMockRuntime(new QueryClient());
+  const store = runtime.session('TASK-001');
+  let complete = () => {};
+  runtime.registerEditor('TASK-001', () => new Promise<void>((resolve) => { complete = resolve; }));
+
+  const save = runtime.save('TASK-001');
+  store.getState().update((draft) => ({ ...draft, from: '700' }));
+  complete();
+
+  expect(await save).toBe(true);
+  expect(store.getState().base).toMatchObject({ revision: 2, draft: { from: '700' } });
+});

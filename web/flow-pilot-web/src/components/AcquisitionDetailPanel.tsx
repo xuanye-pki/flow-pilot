@@ -1,24 +1,18 @@
 import {
   isActiveAcquisitionState,
   type AcquisitionRecord,
-  type AcquisitionSpectrumResult,
   type ArtifactInfo,
 } from '../types/api';
-import { SpectrumChart } from './SpectrumChart';
 
 export interface AcquisitionDetailPanelProps {
   acquisition: AcquisitionRecord | null;
-  spectrum: AcquisitionSpectrumResult | null;
   artifactInfo: ArtifactInfo | null;
-  isLivePreview: boolean;
   instrumentLabel?: string;
 }
 
 export function AcquisitionDetailPanel({
   acquisition,
-  spectrum,
   artifactInfo,
-  isLivePreview,
   instrumentLabel,
 }: AcquisitionDetailPanelProps) {
   if (!acquisition) {
@@ -38,10 +32,6 @@ export function AcquisitionDetailPanel({
       : 0;
 
   const isActive = isActiveAcquisitionState(acquisition.state);
-  const points = spectrum?.points ?? [];
-  const xUnit = spectrum?.xUnit ?? 'nm';
-  const yUnit = spectrum?.yUnit ?? 'A';
-  const isPartial = spectrum?.isPartial ?? acquisition.coverageState !== 'Full';
 
   return (
     <section className="panel detail-panel" aria-labelledby="detail-heading">
@@ -100,14 +90,6 @@ export function AcquisitionDetailPanel({
           <strong>Outcome Detail:</strong> {acquisition.failureReason}
         </div>
       )}
-
-      <SpectrumChart
-        points={points}
-        xUnit={xUnit}
-        yUnit={yUnit}
-        isLivePreview={isLivePreview}
-        isPartial={isPartial}
-      />
 
       <div className="detail-cards">
         <div className="subcard">

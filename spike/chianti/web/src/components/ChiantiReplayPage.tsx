@@ -130,7 +130,7 @@ export function ChiantiReplayPage() {
               <i aria-hidden="true">{definition && i < step ? '✓' : definition && i === step ? '●' : ''}</i>{name}
             </li>
           ))}</ol></nav>
-          <a href="/">返回采集控制台</a>
+          <a href="/">返回采集工作台</a>
         </aside>
         <main>
           <h1>{!definition ? 'Chianti 单样品分析' : failed ? '运行失败' : stages[step]}</h1>

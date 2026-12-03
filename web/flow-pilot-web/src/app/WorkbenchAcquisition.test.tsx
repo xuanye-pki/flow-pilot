@@ -1,9 +1,9 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { App } from './App';
-import { createHttpApiClient, type FlowPilotApiClient } from './services/apiClient';
-import type { AcquisitionRealtimeClient } from './services/realtimeClient';
+import { Workbench } from './Workbench';
+import { createHttpApiClient, type FlowPilotApiClient } from '../services/apiClient';
+import type { AcquisitionRealtimeClient } from '../services/realtimeClient';
 import type {
   AcquisitionRecord,
   AcquisitionSpectrumResult,
@@ -12,7 +12,7 @@ import type {
   SpectrumChunkStagedHubEvent,
   SystemStatusChangedHubEvent,
   SystemStatusResponse,
-} from './types/api';
+} from '../types/api';
 
 class FakeRealtimeClient implements AcquisitionRealtimeClient {
   readonly subscribedInstruments: string[] = [];
@@ -169,7 +169,46 @@ function makeAcquisition(overrides?: Partial<AcquisitionRecord>): AcquisitionRec
   };
 }
 
-describe('App Operator Console', () => {
+it('opens an independent historical document without changing the live scan or stop target', async () => {
+  const user = userEvent.setup();
+  const realtime = new FakeRealtimeClient();
+  const history = makeAcquisition({ sampleLabel: 'Archive-01', instrumentId: 'instrument-archive' });
+  const live = makeAcquisition({ acquisitionId: 'live-scan', sampleLabel: 'Live-01', state: 'Running',
+    artifactId: null, coverageState: 'Partial', receivedPointCount: 2 });
+  const file = {
+    artifactId: history.artifactId!, formatId: 'SP', contentSha256: 'previous-sha256', fileName: 'original.sp',
+    downloadUrl: '/api/acquisitions/original/sp', byteLength: 100, isPartial: false, pointCount: 51,
+    createdAtUtc: history.createdAtUtc,
+  };
+  const apiClient: FlowPilotApiClient = {
+    getSystemStatus: vi.fn(async () => makeOpenStatus()),
+    listAcquisitions: vi.fn(async () => ({ items: [history, live], totalCount: 2 })),
+    getAcquisition: vi.fn(async (id) => id === live.acquisitionId ? live : history),
+    getSpectrum: vi.fn(async (acquisitionId) => ({ acquisitionId, artifactId: null, isPartial: true,
+      pointCount: 1, xUnit: 'nm', yUnit: 'A', points: [{ wavelengthNm: 540, signalValue: 0.3 }] })),
+    getArtifactInfo: vi.fn(async () => file),
+    startAcquisition: vi.fn(async () => live),
+    stopAcquisition: vi.fn(async () => undefined),
+    confirmRecovery: vi.fn(async () => undefined),
+    rebuildInstrumentSession: vi.fn(async () => ({ accepted: false, succeeded: false, connectionSessionId: null,
+      connectionGeneration: 1, instrumentLinkState: 'CONNECTED', detail: null })),
+  };
+
+  render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
+  await waitFor(() => expect(realtime.subscribedAcquisitions).toContain(live.acquisitionId));
+  await user.click(screen.getByRole('button', { name: '采集历史' }));
+  await screen.findByRole('heading', { name: '采集历史', level: 1 }, { timeout: 5_000 });
+  await user.click(await screen.findByRole('button', { name: 'Archive-01' }, { timeout: 5_000 }));
+  expect(await screen.findByRole('heading', { name: 'Archive-01', level: 1 })).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole('link', { name: 'Download .sp' })).toHaveAttribute('href', file.downloadUrl));
+  expect(realtime.subscribedAcquisitions).not.toContain(history.acquisitionId);
+
+  await user.click(screen.getByRole('tab', { name: '独立测量' }));
+  await user.click(screen.getByRole('button', { name: '停止扫描' }));
+  expect(apiClient.stopAcquisition).toHaveBeenCalledWith(live.acquisitionId, expect.any(String));
+}, 12_000);
+
+describe('Workbench acquisition', () => {
   it('keeps the newer instrument status when an earlier refresh completes out of order', async () => {
     const realtime = new FakeRealtimeClient();
     const previous = {
@@ -196,8 +235,8 @@ describe('App Operator Console', () => {
       }
       return response({ items: [], totalCount: 0 });
     });
-    render(<App apiClient={createHttpApiClient(fetchImpl)} realtimeClient={realtime} />);
-    await screen.findByText('Instrument A · SERIAL-A');
+    render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={realtime} />);
+    await screen.findByRole('button', { name: 'Instrument A · SERIAL-A' });
     await waitFor(() => {
       const statusCalls = fetchImpl.mock.calls.filter(([url]) => String(url).startsWith('/api/system/status'));
       expect(statusCalls).toHaveLength(2);
@@ -211,13 +250,14 @@ describe('App Operator Console', () => {
     expect(releasePrevious).toBeDefined();
     status = next;
     act(() => realtime.emitSystemStatusChanged(changed));
-    await screen.findByText('Instrument B · SERIAL-B');
+    await screen.findByRole('button', { name: 'Instrument B · SERIAL-B' });
     await act(async () => { releasePrevious?.(response(previous)); });
-    expect(screen.getByText('Instrument B · SERIAL-B')).toBeInTheDocument();
-    expect(screen.queryByText('Instrument A · SERIAL-A')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Instrument B · SERIAL-B' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Instrument A · SERIAL-A' })).not.toBeInTheDocument();
   });
 
   it('keeps connected hardware visible when history fails because persistence is not configured', async () => {
+    const user = userEvent.setup();
     const base = makeOpenStatus();
     const status: SystemStatusResponse = {
       ...base,
@@ -240,15 +280,17 @@ describe('App Operator Console', () => {
       }, { status: 503 });
     });
 
-    render(<App apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
+    render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
 
+    expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: '状态与恢复' }));
     expect(await screen.findByText('Online')).toBeInTheDocument();
     expect(await screen.findByText(/GA · S\/N L35-9901/)).toBeInTheDocument();
     expect(screen.getByText('host-1 (Gen 2/1)')).toBeInTheDocument();
     expect(screen.getByText(/Blocked \(Persistence not configured\)/)).toBeInTheDocument();
-    expect(screen.getByRole('alert')).toHaveTextContent(/PostgreSQL persistence is not configured/);
-    expect(screen.queryByText('No acquisitions recorded yet.')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Start Scan/i })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: '采集历史' }));
+    expect(await screen.findByRole('alert', {}, { timeout: 5_000 })).toHaveTextContent(/PostgreSQL persistence is not configured/);
+    expect(screen.queryByText('暂无采集记录')).not.toBeInTheDocument();
   });
 
   it('marks failed status as unknown, blocks stale readiness, and recovers after manual resync', async () => {
@@ -263,7 +305,8 @@ describe('App Operator Console', () => {
       }
       return Response.json({ items: [], totalCount: 0 });
     });
-    render(<App apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
+    render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
+    await user.click(screen.getByRole('button', { name: '状态与恢复' }));
     await screen.findByText('Open (Ready)');
 
     failStatus = true;
@@ -272,9 +315,11 @@ describe('App Operator Console', () => {
     expect(screen.getByText('Online')).toBeInTheDocument();
     expect(screen.queryByText(/GA · S\/N L35-9901/)).not.toBeInTheDocument();
     expect(screen.getAllByText('Unknown')).toHaveLength(2);
-    expect(screen.getByRole('button', { name: /Start Scan/i })).toBeDisabled();
+    await user.click(screen.getByRole('tab', { name: '独立测量' }));
+    expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
 
     failStatus = false;
+    await user.click(screen.getByRole('tab', { name: '状态与恢复' }));
     await user.click(screen.getByRole('button', { name: /Resync Authoritative State/i }));
     expect(await screen.findByText('Open (Ready)')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -357,16 +402,16 @@ describe('App Operator Console', () => {
       })),
     };
 
-    render(<App apiClient={apiClient} realtimeClient={realtime} />);
+    render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
 
     await waitFor(() => {
-      expect(screen.getByText(/Open \(Ready\)/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled();
     });
 
-    const sampleInput = screen.getByLabelText(/Sample Label/i);
+    const sampleInput = screen.getByLabelText(/样品名称/);
     await user.clear(sampleInput);
     await user.type(sampleInput, 'Live-Wine-Sample');
-    await user.click(screen.getByRole('button', { name: /Start Scan/i }));
+    await user.click(screen.getByRole('button', { name: '开始扫描' }));
 
     await waitFor(() => {
       expect(apiClient.startAcquisition).toHaveBeenCalledTimes(1);
@@ -402,12 +447,11 @@ describe('App Operator Console', () => {
       });
     });
 
-    const chart = await screen.findByTestId('spectrum-chart');
-    expect(chart.querySelectorAll('circle[data-wavelength]')).toHaveLength(3);
-    expect(screen.getByText(/Non-Authoritative Live Preview/i)).toBeInTheDocument();
+    expect(await screen.findByRole('img', { name: '光谱图，3 个数据点' })).toBeInTheDocument();
+    expect(screen.getByText('实时预览', { exact: true })).toBeInTheDocument();
 
     // Click Stop button while Running.
-    const stopButton = screen.getByRole('button', { name: /^Stop$/i });
+    const stopButton = screen.getByRole('button', { name: '停止扫描' });
     expect(stopButton).toBeEnabled();
     await user.click(stopButton);
     expect(apiClient.stopAcquisition).toHaveBeenCalledWith(runningAcq.acquisitionId, expect.any(String));
@@ -433,7 +477,7 @@ describe('App Operator Console', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText(/Authoritative Persisted Spectrum/i)).toBeInTheDocument();
+      expect(screen.getByText('采集记录', { exact: true })).toBeInTheDocument();
       expect(screen.getByText(/deadbeef0123456789abcdef/i)).toBeInTheDocument();
     });
   });
@@ -495,11 +539,10 @@ describe('App Operator Console', () => {
       })),
     };
 
-    render(<App apiClient={apiClient} realtimeClient={realtime} />);
+    render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
 
     await waitFor(() => {
-      const chart = screen.getByTestId('spectrum-chart');
-      expect(chart.querySelectorAll('circle[data-wavelength]')).toHaveLength(1);
+      expect(screen.getByRole('img', { name: '光谱图，1 个数据点' })).toBeInTheDocument();
     });
 
     const statusCallsBefore = vi.mocked(apiClient.getSystemStatus).mock.calls.length;
@@ -511,7 +554,7 @@ describe('App Operator Console', () => {
     await act(async () => {
       realtime.emitReconnecting();
     });
-    expect(screen.getByText('reconnecting')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'SignalR 正在重连' })).toBeInTheDocument();
 
     await act(async () => {
       realtime.emitReconnected();
@@ -521,8 +564,7 @@ describe('App Operator Console', () => {
       expect(vi.mocked(apiClient.getSystemStatus).mock.calls.length).toBeGreaterThan(statusCallsBefore);
       expect(vi.mocked(apiClient.listAcquisitions).mock.calls.length).toBeGreaterThan(listCallsBefore);
       expect(vi.mocked(apiClient.getSpectrum).mock.calls.length).toBeGreaterThan(spectrumCallsBefore);
-      const chart = screen.getByTestId('spectrum-chart');
-      expect(chart.querySelectorAll('circle[data-wavelength]')).toHaveLength(3);
+      expect(screen.getByRole('img', { name: '光谱图，3 个数据点' })).toBeInTheDocument();
     });
   });
 
@@ -570,7 +612,7 @@ describe('App Operator Console', () => {
       })),
     };
 
-    render(<App apiClient={apiClient} realtimeClient={realtime} />);
+    render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
 
     await waitFor(() => {
       expect(screen.getByText(/sha256-method-digest-abc123/i)).toBeInTheDocument();
@@ -634,12 +676,11 @@ describe('App Operator Console', () => {
       })),
     };
 
-    render(<App apiClient={apiClient} realtimeClient={realtime} />);
+    render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
 
-    await waitFor(() => {
-      expect(screen.getByText(/PreSecurityTechnicalConfirmation Required/i)).toBeInTheDocument();
-    });
-    expect(screen.getByRole('button', { name: /Start Scan/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: '状态与恢复' }));
+    await screen.findByText(/PreSecurityTechnicalConfirmation Required/i);
 
     await user.type(screen.getByLabelText(/Operator Name/i), 'Alice');
     await user.type(screen.getByLabelText(/Confirmation Reason/i), 'Checked optics after restart');
@@ -654,8 +695,9 @@ describe('App Operator Console', () => {
         confirmedOperationIds: [],
       });
       expect(screen.getByText(/Open \(Ready\)/i)).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Start Scan/i })).toBeEnabled();
     });
+    await user.click(screen.getByRole('tab', { name: '独立测量' }));
+    expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled();
   });
 
   it('closes initial GET-to-SignalR-subscribe race via post-subscribe compensating HTTP resync', async () => {
@@ -728,17 +770,17 @@ describe('App Operator Console', () => {
       })),
     };
 
-    render(<App apiClient={apiClient} realtimeClient={realtime} />);
+    render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
 
     // Even with zero SignalR events emitted, the post-subscribe compensating GET brings UI to Completed (5 pts).
     await waitFor(() => {
-      const chart = screen.getByTestId('spectrum-chart');
-      expect(chart.querySelectorAll('circle[data-wavelength]')).toHaveLength(5);
+      expect(screen.getByRole('img', { name: '光谱图，5 个数据点' })).toBeInTheDocument();
       expect(screen.getAllByText(/^Completed$/i).length).toBeGreaterThanOrEqual(1);
     });
   });
 
   it('refreshes two-zone gate bar when SystemStatusChanged fires for DeviceHost independent block', async () => {
+    const user = userEvent.setup();
     const realtime = new FakeRealtimeClient();
     let hostBlocked = false;
 
@@ -802,9 +844,8 @@ describe('App Operator Console', () => {
       })),
     };
 
-    render(<App apiClient={apiClient} realtimeClient={realtime} />);
-    await screen.findByText('Open (Ready)');
-    expect(screen.getByRole('button', { name: /Start Scan/i })).toBeEnabled();
+    render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled());
 
     hostBlocked = true;
     await act(async () => {
@@ -816,11 +857,10 @@ describe('App Operator Console', () => {
       });
     });
 
-    await waitFor(() => {
-      expect(screen.getByText(/Server 确认已记录，无需重复提交；请按 DeviceHost 下一步处理/)).toBeInTheDocument();
-      expect(screen.getByText('INSTRUMENT_OFFLINE')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Start Scan/i })).toBeDisabled();
-    });
+    await waitFor(() => expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled());
+    await user.click(screen.getByRole('button', { name: '状态与恢复' }));
+    expect(await screen.findByText(/Server 确认已记录，无需重复提交；请按 DeviceHost 下一步处理/)).toBeInTheDocument();
+    expect(screen.getByText('INSTRUMENT_OFFLINE')).toBeInTheDocument();
   });
 
   it('rebuilds instrument session via lightweight confirmation and resyncs authoritative status', async () => {
@@ -889,9 +929,10 @@ describe('App Operator Console', () => {
       }),
     };
 
-    render(<App apiClient={apiClient} realtimeClient={realtime} />);
+    render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
+    expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: '状态与恢复' }));
     await screen.findByText('POLLING_TIMEOUT_HOLD');
-    expect(screen.getByRole('button', { name: /Start Scan/i })).toBeDisabled();
 
     await user.click(screen.getByRole('button', { name: '重建仪器会话' }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
@@ -900,8 +941,9 @@ describe('App Operator Console', () => {
     await waitFor(() => {
       expect(apiClient.rebuildInstrumentSession).toHaveBeenCalledTimes(1);
       expect(screen.getByText('Open (Ready)')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Start Scan/i })).toBeEnabled();
     });
+    await user.click(screen.getByRole('tab', { name: '独立测量' }));
+    expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled();
   });
 
   it('shows prominent historical Unknown banner with confirmation operator and timestamp in AcquisitionDetailPanel', async () => {
@@ -952,7 +994,7 @@ describe('App Operator Console', () => {
       })),
     };
 
-    render(<App apiClient={apiClient} realtimeClient={realtime} />);
+    render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
 
     const banner = await screen.findByRole('note', { name: /Historical Unknown Evidence/i });
     expect(banner).toHaveTextContent(/Unknown/i);

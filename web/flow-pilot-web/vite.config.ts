@@ -7,6 +7,9 @@ const chiantiRoot = fileURLToPath(new URL('../../spike/chianti/web/', import.met
 
 export default defineConfig(({ mode }) => ({
   root: mode === 'chianti' ? chiantiRoot : webRoot,
+  optimizeDeps: mode === 'chianti' ? {
+    entries: ['index.html', '../../../web/flow-pilot-web/src/app/Workbench.tsx'],
+  } : undefined,
   resolve: {
     alias: Object.fromEntries(
       ['react', 'react-dom', '@testing-library/react', '@testing-library/user-event', 'vitest'].map(

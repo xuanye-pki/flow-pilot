@@ -77,7 +77,7 @@ Machine-specific overrides belong beside each host's base file in `appsettings.D
 
 The local Server file can override `ConnectionStrings:FlowPilot`, `FlowPilot:Storage:RootPath` and `FlowPilot:DeviceHost:UdsSocketPath`. The local DeviceHost file can override `JournalPath`, `LocalAdminUdsPath` and the matching Server UDS path. Keep both UDS paths identical and use absolute Windows paths. Supply passwords through environment variables.
 
-Enter instrument addresses and expected hardware identities in the Web console. On upgrade, use **Complete registration** for an existing instrument to retain its ID and historical acquisitions. Use the same Server and DeviceHost release for the v1.2 control protocol.
+Enter instrument addresses and expected hardware identities in the workbench's **仪器管理** workspace. On upgrade, use **补充登记** for an existing instrument to retain its ID and historical acquisitions. Use the same Server and DeviceHost release for the v1.2 control protocol.
 
 Prepare the data root with controlled NTFS permissions for the current development account. Do not grant broad write access to the UDS/Journal directories or use a network share. Applications create their child directories; permission failures must be resolved explicitly. This is a single-account development setup, not a Windows Service installation.
 
@@ -109,9 +109,9 @@ Press **Ctrl+C once** to stop: every process in the console receives it and shut
 
 Each compound first runs the `build: solution` task and stops all members together. The individual entries (for example `DeviceHost`) do not build, to avoid concurrent builds; run the build task first when launching them alone. VS Code inherits `PGPASSWORD` only if it was set before VS Code started.
 
-For **Dev + Simulator**, register model `GA`, serial `SIM-PHOENIX-0001`, host `127.0.0.1`, and the simulator's TCP port (default `7000`). Select that registration and click **Connect instrument**. On an idle restart, the last successful selection is preselected for you to connect. Use separate persistent data directories and databases for simulator and physical validation.
+For **Dev + Simulator**, register model `GA`, serial `SIM-PHOENIX-0001`, host `127.0.0.1`, and the simulator's TCP port (default `7000`). Select that registration and click **连接仪器**. On an idle restart, the last successful selection is preselected for you to connect. Use separate persistent data directories and databases for simulator and physical validation.
 
-For physical hardware, leave the simulator disabled and register the verified model, serial number, address and port in **Instruments**. Use **Disconnect instrument** before editing the current endpoint or disabling the registration. A switch waits for the original physical operation and spectrum handoff to settle.
+For physical hardware, leave the simulator disabled and register the verified model, serial number, address and port in **仪器管理**. Use **断开仪器** before editing the current endpoint or disabling the registration. A switch waits for the original physical operation and spectrum handoff to settle.
 
 ### 4. Manual startup and simulator spectrum selection
 
@@ -156,7 +156,7 @@ $env:ASPNETCORE_ENVIRONMENT = "Development"
 dotnet run --project src\Hosts\FlowPilot.DeviceHost
 ```
 
-### 5. Open the console
+### 5. Open the workbench
 
 Start Vite in another terminal:
 
@@ -164,7 +164,7 @@ Start Vite in another terminal:
 pnpm --dir web\flow-pilot-web dev
 ```
 
-Open <http://127.0.0.1:5173>. Vite proxies `/api`, `/health` and `/hubs` (including WebSockets) to Server on port 5100. Both HTTP development servers bind to loopback. `/health/live` reports Server liveness. In the console, connect an instrument, verify the displayed name and serial, and wait for `CanAcceptNewWork: Open (Ready)`. See the [instrument management acceptance record](verification/instrument-management-acceptance.md).
+Open <http://127.0.0.1:5173>. Vite proxies `/api`, `/health` and `/hubs` (including WebSockets) to Server on port 5100. Both HTTP development servers bind to loopback. `/health/live` reports Server liveness. In **仪器管理**, connect an instrument and verify its displayed name and serial. Wait for **允许新采集** in the status bar. Open **状态与恢复** for the detailed Server and DeviceHost gates.
 
 Recovery first verifies the registered instrument identity, exclusive control, Idle state, invalidated old permits, absence of unsettled physical commands, and reliable handoff of recovery data. A Server/DeviceHost restart, Host generation change, gRPC reconnect or Spool backlog alone does not require an operator confirmation. After automatic verification, new independent scans can be accepted without creating a technical confirmation record. `PreSecurityTechnicalConfirmation` remains required for original operations or field problems that need operator action, including unconfirmed `Unknown` operations, local CLI interventions and storage faults. Historical `Unknown` results remain unchanged; automatic continuation and rescanning remain prohibited. Target-machine recovery acceptance is still separate from automated verification.
 

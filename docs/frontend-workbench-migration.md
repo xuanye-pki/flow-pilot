@@ -1,8 +1,14 @@
 # 前端工作台迁移
 
+## 工作台入口
+
+从仓库根目录运行 `pnpm --dir web/flow-pilot-web dev`。打开 [工作台](http://127.0.0.1:5173/) 使用 Server 和 DeviceHost，或打开 [离线测量演示](http://127.0.0.1:5173/?demo=1) 查看两份独立的模拟文档。演示模式的样品、草稿版本和合成谱都保存在当前页面会话中，执行命令不可用。
+
+默认工作台包含仪器管理、实时独立测量、状态与恢复和只读采集历史。模拟器验收覆盖登记与切换、采集与停止、重连重查、历史及原始 `.sp` 下载。
+
 ## 已确认的范围
 
-- 先在现有 `web/flow-pilot-web` 内搭建目标脚手架。沿用 React、TypeScript、Vite、pnpm 和现有锁文件，通过独立入口验证 MUI 品牌主题和工作台基础布局。采集控制台 `/` 在此阶段继续可用。
+- 在现有 `web/flow-pilot-web` 内构建工作台。沿用 React、TypeScript、Vite、pnpm 和现有锁文件，通过 MUI 主题统一工作区。
 - 脚手架验收后接入文档会话和 UI-02 V0.1 的 Measurement Mock，验证文档、布局与保存。首轮 Measurement 是明确标记的模拟工作区，执行入口禁用。
 - 采集控制台的现有业务能力迁入目标工作台。功能按目标导航和工作区重新组织，使用目标主题、布局和交互。业务行为以现有 Server API、SignalR 和数据追溯关系为验收基线。
 - 现有 Chianti 回放迁入仓库根目录的独立 Spike。待正式工作流具备相应能力后，再以单独切片迁入正式项目。当前回放入口的切换取决于 Spike 回放验证。 [Chianti Spike](../spike/chianti/README.md)
@@ -18,7 +24,7 @@
 
 拆分后分别使用当前仪器作为启动与受理目标、活动采集作为停止目标、历史记录作为查看目标。浏览历史时验证当前扫描与停止目标保持正确。
 
-现有入口由 [前端入口](../web/flow-pilot-web/src/main.tsx) 分派。采集行为参考 [采集控制台](../web/flow-pilot-web/src/App.tsx)。
+启动和工作区实现见 [前端入口](../web/flow-pilot-web/src/main.tsx) 和 [采集工作区](../web/flow-pilot-web/src/features/measurement/AcquisitionWorkspaces.tsx)。
 
 ## 样式与布局提案
 
@@ -31,4 +37,4 @@
 
 先做采集历史列表到只读谱图文档。用同一条采集记录核对仪器身份、完整或部分谱及原始 `.sp` 下载。切片同时验证导航、Tab、工作区布局、AG Grid 和 ECharts。
 
-后续分片迁入仪器管理、独立扫描与恢复。每个切片同时验证业务行为和目标界面。采集实时增量、终态和重连后 HTTP 重查沿用 [S1 实时观测约定](adr/0005-s1-module-boundaries-persistence-and-sp-storage.md)。涉及实际操作的入口在切换前通过适用的模拟器回归和运行门禁。默认入口切换和旧入口退役等待单独确认。
+仪器管理、独立扫描和恢复按工作区验收。采集实时增量、终态和重连后 HTTP 重查沿用 [S1 实时观测约定](adr/0005-s1-module-boundaries-persistence-and-sp-storage.md)。真实操作继续由 Server 门禁控制。

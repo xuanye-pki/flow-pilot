@@ -1,6 +1,6 @@
 # Flow Pilot
 
-Flow Pilot is a browser-based UV/Vis spectrophotometry workstation. Its React and TypeScript console connects to a modular .NET Server that stores metadata in PostgreSQL and manages scientific files. A separate DeviceHost controls the instrument.
+Flow Pilot is a browser-based UV/Vis spectrophotometry workstation. Its React and TypeScript workbench connects to a modular .NET Server that stores metadata in PostgreSQL and manages scientific files. A separate DeviceHost controls the instrument.
 
 The current release slice (S1) supports independent wavelength scans on Phoenix instruments. Operators can start and stop scans, monitor progress, browse scan history, download saved spectra, and confirm recovery when needed.
 

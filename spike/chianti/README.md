@@ -12,7 +12,7 @@
 .\spike\chianti\start.ps1
 ```
 
-脚本启动专用模拟器、Server、DeviceHost 和 Spike 前端。打开 [采集门禁页](http://127.0.0.1:5173)，待门禁就绪后进入 [Chianti](http://127.0.0.1:5173/chianti-replay)。运行数据保存在 `spike/chianti/artifacts/runtime/`。Server 和 DeviceHost 沿用单实例锁，启动前结束其他开发实例。
+脚本启动专用模拟器、Server、DeviceHost 和 Spike 前端。打开 [采集工作台](http://127.0.0.1:5173)，待状态栏显示 **允许新采集** 后进入 [Chianti](http://127.0.0.1:5173/chianti-replay)。运行数据保存在 `spike/chianti/artifacts/runtime/`。Server 和 DeviceHost 沿用单实例锁，启动前结束其他开发实例。
 
 Spike 通过 Vite `chianti` 模式选择前端入口，通过 `FlowPilotChiantiSpike=true` 的 .NET 构建接入回放源码。回放复用共享测量、原谱查询和科学计算。已发布的 SQL 迁移保留原名和内容，以支持现有数据库的校验记录。
 

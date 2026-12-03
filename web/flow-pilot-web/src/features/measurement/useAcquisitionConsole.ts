@@ -1,14 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AcquisitionDetailPanel } from './components/AcquisitionDetailPanel';
-import { AcquisitionHistoryList } from './components/AcquisitionHistoryList';
-import { PassiveScanPanel } from './components/PassiveScanPanel';
-import { InstrumentManagementPanel } from './components/InstrumentManagementPanel';
-import { StatusGateBar } from './components/StatusGateBar';
-import { ApiError, createHttpApiClient, type FlowPilotApiClient, type RegisteredInstrument } from './services/apiClient';
+import { ApiError, createHttpApiClient, type FlowPilotApiClient, type RegisteredInstrument } from '../../services/apiClient';
 import {
   createSignalRRealtimeClient,
   type AcquisitionRealtimeClient,
-} from './services/realtimeClient';
+} from '../../services/realtimeClient';
 import {
   isActiveAcquisitionState,
   isTerminalAcquisitionState,
@@ -21,9 +16,9 @@ import {
   type SignalRConnectionState,
   type StartAcquisitionPayload,
   type SystemStatusResponse,
-} from './types/api';
+} from '../../types/api';
 
-export interface AppProps {
+export interface AcquisitionClients {
   apiClient?: FlowPilotApiClient;
   realtimeClient?: AcquisitionRealtimeClient;
 }
@@ -38,11 +33,13 @@ function formatError(err: unknown): string {
   return 'Unexpected error occurred.';
 }
 
-export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }: AppProps = {}) {
+export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: injectedRealtime }: AcquisitionClients = {},
+  { enabled = true } = {},
+) {
   const api = useMemo(() => injectedApi ?? createHttpApiClient(), [injectedApi]);
   const realtime = useMemo(
-    () => injectedRealtime ?? createSignalRRealtimeClient(),
-    [injectedRealtime],
+    () => enabled ? injectedRealtime ?? createSignalRRealtimeClient() : null,
+    [enabled, injectedRealtime],
   );
 
   const [serverReachable, setServerReachable] = useState(true);
@@ -140,7 +137,9 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
       setAcquisitions(list.items);
       setTotalCount(list.totalCount);
 
+      const activeId = list.items.find((item) => isActiveAcquisitionState(item.state))?.acquisitionId;
       const targetId =
+        activeId ??
         preferredSelectedId ??
         selectedIdRef.current ??
         (list.items.length > 0 ? list.items[0].acquisitionId : null);
@@ -161,6 +160,7 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
 
   // Initial authoritative load + SignalR WebSocket lifecycle.
   useEffect(() => {
+    if (!realtime) return;
     let disposed = false;
 
     const unsubAcq = realtime.onAcquisitionUpdated((evt) => {
@@ -316,6 +316,7 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
 
   // Keep SignalR acquisition group subscription aligned with selectedId.
   useEffect(() => {
+    if (!realtime) return;
     const prevId = subscribedAcquisitionRef.current;
     if (prevId && prevId !== selectedId) {
       void realtime.unsubscribeAcquisition(prevId);
@@ -387,7 +388,7 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
       });
       setArtifactInfo(null);
       setIsLivePreview(true);
-      await realtime.subscribeAcquisition(created.acquisitionId);
+      await realtime?.subscribeAcquisition(created.acquisitionId);
       setActionNotice(`Scan accepted (${created.acquisitionId.slice(0, 8)}).`);
     } catch (err) {
       setActionError(formatError(err));
@@ -403,7 +404,7 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
     setStopping(true);
     setActionError(null);
     try {
-      await api.stopAcquisition(acquisitionId, 'Operator clicked Stop in Web Console');
+      await api.stopAcquisition(acquisitionId, 'Operator clicked Stop in Workbench');
       setActionNotice('Controlled stop requested; preserving reliable partial spectrum.');
     } catch (err) {
       setActionError(formatError(err));
@@ -412,74 +413,11 @@ export function App({ apiClient: injectedApi, realtimeClient: injectedRealtime }
     }
   }
 
-  function handleSelectAcquisition(acquisitionId: string) {
-    selectedIdRef.current = acquisitionId;
-    setSelectedId(acquisitionId);
-    void loadAuthoritativeDetail(acquisitionId);
-  }
-
-  const historicalInstrument = registeredInstruments.find(
-    (instrument) => instrument.instrumentId === selectedDetail?.instrumentId);
-
-  return (
-    <div className="console-shell">
-      <StatusGateBar
-        serverReachable={serverReachable}
-        realtimeState={realtimeState}
-        systemStatus={systemStatus}
-        statusError={statusError}
-        confirming={confirming}
-        confirmError={confirmError}
-        hasActiveAcquisition={Boolean(activeAcquisition)}
-        rebuilding={rebuilding}
-        rebuildError={rebuildError}
-        onConfirmRecovery={handleConfirmRecovery}
-        onRebuildInstrumentSession={handleRebuildInstrumentSession}
-        onManualResync={() => void resyncAll(selectedIdRef.current)}
-      />
-
-      <main className="console-main">
-        {import.meta.env.DEV && <a href="/chianti-replay">Chianti single-sample analysis</a>}
-        {api.instruments && systemStatus?.instrumentSelection && (
-          <InstrumentManagementPanel api={api.instruments} selection={systemStatus.instrumentSelection}
-            instruments={registeredInstruments} onInstrumentsChanged={setRegisteredInstruments}
-            onSelectionChanged={() => resyncAll(selectedIdRef.current)} />
-        )}
-        <PassiveScanPanel
-          instrumentId={systemStatus?.instrumentId ?? 'inst-phoenix-1'}
-          instrumentLabel={systemStatus?.currentInstrument
-            ? `${systemStatus.currentInstrument.displayName ?? 'Current instrument'} · ${systemStatus.currentInstrument.serialNumber}`
-            : systemStatus?.instrumentSelection ? 'No instrument selected' : undefined}
-          canAcceptNewWork={Boolean(systemStatus?.canAcceptNewWork && serverReachable)}
-          activeAcquisition={activeAcquisition}
-          starting={starting}
-          stopping={stopping}
-          actionError={actionError}
-          actionNotice={actionNotice}
-          onStartScan={handleStartScan}
-          onStopScan={handleStopScan}
-        />
-
-        <div className="workspace-split">
-          <AcquisitionHistoryList
-            acquisitions={acquisitions}
-            totalCount={totalCount}
-            error={historyError}
-            selectedId={selectedId}
-            onSelect={handleSelectAcquisition}
-          />
-
-          <AcquisitionDetailPanel
-            acquisition={selectedDetail}
-            spectrum={spectrum}
-            artifactInfo={artifactInfo}
-            isLivePreview={isLivePreview}
-            instrumentLabel={historicalInstrument
-              ? `${historicalInstrument.displayName ?? historicalInstrument.model} · ${historicalInstrument.serialNumber}`
-              : undefined}
-          />
-        </div>
-      </main>
-    </div>
-  );
+  return {
+    api, serverReachable, realtimeState, systemStatus, statusError, registeredInstruments, setRegisteredInstruments,
+    acquisitions, totalCount, historyError, selectedDetail, spectrum, artifactInfo, isLivePreview,
+    activeAcquisition, starting, stopping, actionError, actionNotice, confirming, confirmError, rebuilding, rebuildError,
+    handleConfirmRecovery, handleRebuildInstrumentSession, handleStartScan, handleStopScan,
+    resync: () => resyncAll(selectedIdRef.current),
+  };
 }

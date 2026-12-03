@@ -160,10 +160,7 @@ export function StatusGateBar({
   return (
     <header className="status-gate-bar" aria-label="Connection and Runtime Gate Status">
       <div className="status-top-row">
-        <div className="brand-block">
-          <span className="brand-eyebrow">FLOW PILOT · S1 WORKSTATION</span>
-          <h1 className="brand-title">UV/Vis Independent Acquisition Console</h1>
-        </div>
+        <h2>运行门禁</h2>
         <button type="button" className="btn btn-secondary" onClick={onManualResync}>
           Resync Authoritative State
         </button>
