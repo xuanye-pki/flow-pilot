@@ -5,11 +5,10 @@ import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import { useEffect, useState, type FormEvent } from 'react';
-import type { FlowPilotApiClient, RegisteredInstrument } from '../services/apiClient';
-import type { WorkstationInstrumentSelection } from '../types/api';
+import type { InstrumentApiClient, RegisteredInstrument, WorkstationInstrumentSelection } from './instrumentApi';
 
 interface InstrumentManagementPanelProps {
-  api: NonNullable<FlowPilotApiClient['instruments']>;
+  api: InstrumentApiClient;
   selection: WorkstationInstrumentSelection | null;
   instruments: RegisteredInstrument[];
   onInstrumentsChanged: (instruments: RegisteredInstrument[]) => void;

@@ -4,7 +4,7 @@ import { LineChart } from 'echarts/charts';
 import { DataZoomComponent, GridComponent, TooltipComponent } from 'echarts/components';
 import { init, use, type EChartsType } from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
-import type { SpectrumPoint } from '../../types/api';
+import type { SpectrumPoint } from './acquisitionTypes';
 
 use([LineChart, DataZoomComponent, GridComponent, TooltipComponent, CanvasRenderer]);
 

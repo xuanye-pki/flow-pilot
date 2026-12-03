@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { createStore } from 'zustand/vanilla';
-import type { AcquisitionRecord, AcquisitionSpectrumResult } from '../../types/api';
+import type { AcquisitionRecord, AcquisitionSpectrumResult } from './acquisitionTypes';
 
 export const mockTaskIds = ['TASK-001', 'TASK-002'] as const;
 export type MockTaskId = typeof mockTaskIds[number];

@@ -9,12 +9,12 @@ import DialogTitle from '@mui/material/DialogTitle';
 import Paper from '@mui/material/Paper';
 import TextField from '@mui/material/TextField';
 import { useState, type FormEvent } from 'react';
+import type { SignalRConnectionState } from '../../infrastructure/realtime/signalRConnection';
 import type {
   ConfirmRecoveryPayload,
   PendingConfirmationOperation,
-  SignalRConnectionState,
   SystemStatusResponse,
-} from '../types/api';
+} from './recoveryTypes';
 
 function renderPendingConfirmationOperationsList(
   operations: PendingConfirmationOperation[],

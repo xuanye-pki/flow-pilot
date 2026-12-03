@@ -19,10 +19,11 @@ import SettingsInputComponentOutlinedIcon from '@mui/icons-material/SettingsInpu
 import ShowChartIcon from '@mui/icons-material/ShowChart';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useStore } from 'zustand';
-import { AcquisitionWorkspace, acquisitionTitle, InstrumentsWorkspace, MeasurementWorkspace, RecoveryWorkspace } from '../features/measurement/AcquisitionWorkspaces';
+import { InstrumentsWorkspace } from '../features/instruments/InstrumentsWorkspace';
+import { AcquisitionWorkspace, acquisitionTitle, MeasurementWorkspace, RecoveryWorkspace } from '../features/measurement/AcquisitionWorkspaces';
+import type { AcquisitionRecord } from '../features/measurement/acquisitionTypes';
 import { createMockRuntime, isMockDirty, mockTaskIds } from '../features/measurement/mockMeasurement';
 import { useAcquisitionConsole, type AcquisitionClients } from '../features/measurement/useAcquisitionConsole';
-import type { AcquisitionRecord } from '../types/api';
 import { createDocumentStore, documentKey, type ToolDocument, type WorkbenchDocument } from '../workbench/documents';
 import { createWorkbenchTheme } from './theme';
 import './workbench.css';
@@ -158,7 +159,9 @@ export function Workbench({ simulationOnly = false, ...clients }: AcquisitionCli
       case 'measurement': return <MeasurementWorkspace runtime={consoleState} />;
       case 'history': return <HistoryWorkspace runtime={consoleState} open={openAcquisition} dense={dense} visible={visible} />;
       case 'acquisition': return <AcquisitionWorkspace runtime={consoleState} acquisitionId={document.acquisitionId} />;
-      case 'instruments': return <InstrumentsWorkspace runtime={consoleState} />;
+      case 'instruments': return <InstrumentsWorkspace api={api.instruments} selection={systemStatus?.instrumentSelection}
+        instruments={consoleState.registeredInstruments} onInstrumentsChanged={setRegisteredInstruments}
+        onSelectionChanged={consoleState.resync} />;
       case 'recovery': return <RecoveryWorkspace runtime={consoleState} />;
       case 'mock': return <MeasurementMock runtime={runtime} taskId={document.taskId} dense={dense} visible={visible} />;
     }

@@ -6,11 +6,10 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import StopOutlinedIcon from '@mui/icons-material/StopOutlined';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Group, Panel, Separator, useDefaultLayout, useGroupRef, usePanelRef } from 'react-resizable-panels';
-import { AcquisitionDetailPanel } from '../../components/AcquisitionDetailPanel';
-import { PassiveScanPanel } from '../../components/PassiveScanPanel';
-import { InstrumentManagementPanel } from '../../components/InstrumentManagementPanel';
-import { StatusGateBar } from '../../components/StatusGateBar';
-import type { AcquisitionRecord, AcquisitionSpectrumResult, SpectrumPoint } from '../../types/api';
+import { AcquisitionDetailPanel } from './AcquisitionDetailPanel';
+import { PassiveScanPanel } from './PassiveScanPanel';
+import { StatusGateBar } from './StatusGateBar';
+import type { AcquisitionRecord, AcquisitionSpectrumResult, SpectrumPoint } from './acquisitionTypes';
 import type { useAcquisitionConsole } from './useAcquisitionConsole';
 import type { SpectrumViewport } from './SpectrumPlot';
 
@@ -142,17 +141,6 @@ export function AcquisitionWorkspace({ acquisitionId, runtime }: { acquisitionId
         artifactInfo={artifact.data ?? null}
         instrumentLabel={instrument ? `${instrument.displayName ?? instrument.model} · ${instrument.serialNumber}` : undefined} />
       </div>} />
-  </div>;
-}
-
-export function InstrumentsWorkspace({ runtime }: { runtime: AcquisitionConsole }) {
-  return <div className="wb-workspace">
-    <header className="wb-workspace-heading"><div><h1>仪器管理</h1><p>仪器登记与工作站当前连接</p></div></header>
-    {runtime.api.instruments && runtime.systemStatus?.instrumentSelection ?
-      <div className="wb-controls wb-instrument-list"><InstrumentManagementPanel api={runtime.api.instruments}
-        selection={runtime.systemStatus.instrumentSelection} instruments={runtime.registeredInstruments}
-        onInstrumentsChanged={runtime.setRegisteredInstruments} onSelectionChanged={runtime.resync} /></div> :
-      <Alert severity="info">当前仪器管理状态不可用。确认 Server 可达后重试。</Alert>}
   </div>;
 }
 

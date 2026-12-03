@@ -7,7 +7,7 @@ import {
   isActiveAcquisitionState,
   type AcquisitionRecord,
   type ArtifactInfo,
-} from '../types/api';
+} from './acquisitionTypes';
 
 const stateColor: Partial<Record<AcquisitionRecord['state'], ChipProps['color']>> = {
   Completed: 'success',

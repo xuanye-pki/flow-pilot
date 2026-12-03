@@ -1,3 +1,5 @@
+import { createJsonRequester, parseErrorResponse } from '../../infrastructure/http/jsonRequest';
+import { createInstrumentApiClient, type InstrumentApiClient } from '../instruments/instrumentApi';
 import {
   normalizeAcquisitionState,
   normalizeCoverageState,
@@ -5,28 +7,17 @@ import {
   type AcquisitionRecord,
   type AcquisitionSpectrumResult,
   type ArtifactInfo,
-  type ConfirmRecoveryPayload,
-  type RebuildInstrumentSessionPayload,
-  type RebuildInstrumentSessionResult,
   type StartAcquisitionPayload,
-  type SystemStatusResponse,
-  type WorkstationInstrumentSelection,
-} from '../types/api';
-
-export class ApiError extends Error {
-  readonly status: number;
-  readonly code: string;
-
-  constructor(status: number, code: string, message: string) {
-    super(message);
-    this.name = 'ApiError';
-    this.status = status;
-    this.code = code;
-  }
-}
+} from './acquisitionTypes';
+import type {
+  ConfirmRecoveryPayload,
+  RebuildInstrumentSessionPayload,
+  RebuildInstrumentSessionResult,
+  SystemStatusResponse,
+} from './recoveryTypes';
 
 export interface FlowPilotApiClient {
-  instruments?: ReturnType<typeof createInstrumentApiClient>;
+  instruments?: InstrumentApiClient;
   getSystemStatus(instrumentId?: string): Promise<SystemStatusResponse>;
   confirmRecovery(payload: ConfirmRecoveryPayload): Promise<void>;
   listAcquisitions(limit?: number, offset?: number): Promise<AcquisitionListResult>;
@@ -48,48 +39,11 @@ interface RawAcquisitionListResult {
   totalCount: number;
 }
 
-interface RawErrorBody {
-  code?: string;
-  message?: string;
-  title?: string;
-  detail?: string;
-}
-
 function mapAcquisitionRecord(raw: RawAcquisitionRecord): AcquisitionRecord {
   return {
     ...raw,
     state: normalizeAcquisitionState(raw.state),
     coverageState: normalizeCoverageState(raw.coverageState),
-  };
-}
-
-async function parseErrorResponse(response: Response): Promise<ApiError> {
-  try {
-    const body = (await response.json()) as RawErrorBody;
-    const code = body.code ?? body.title ?? `HTTP_${response.status}`;
-    const message = body.message ?? body.detail ?? response.statusText ?? 'Request failed';
-    return new ApiError(response.status, code, message);
-  } catch {
-    return new ApiError(response.status, `HTTP_${response.status}`, response.statusText || 'Request failed');
-  }
-}
-
-export function createJsonRequester(fetchImpl: typeof fetch) {
-  return async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-    const response = await fetchImpl(url, {
-      cache: 'no-store',
-      ...init,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(init?.headers ?? {}),
-      },
-    });
-
-    if (!response.ok) {
-      throw await parseErrorResponse(response);
-    }
-
-    return (await response.json()) as T;
   };
 }
 
@@ -164,42 +118,5 @@ export function createHttpApiClient(fetchImpl: typeof fetch = fetch): FlowPilotA
         body: JSON.stringify(payload ?? {}),
       });
     },
-  };
-}
-
-export interface RegisteredInstrument {
-  instrumentId: string;
-  displayName: string | null;
-  model: string;
-  serialNumber: string;
-  host: string | null;
-  port: number | null;
-  isEnabled: boolean;
-  hasConnectionDetails: boolean;
-  canConnect: boolean;
-}
-
-interface InstrumentDetails {
-  displayName: string;
-  host?: string;
-  port?: number;
-  isEnabled?: boolean;
-}
-
-function createInstrumentApiClient(fetchImpl: typeof fetch) {
-  const request = createJsonRequester(fetchImpl);
-  const base = '/api/instruments';
-  return {
-    list: () => request<RegisteredInstrument[]>(base),
-    select: (instrumentId: string | null) =>
-      request<WorkstationInstrumentSelection>(base + '/selection', instrumentId === null
-        ? { method: 'DELETE' }
-        : { method: 'PUT', body: JSON.stringify({ instrumentId }) }),
-    register: (details: InstrumentDetails & { model: string; serialNumber: string }) =>
-      request<RegisteredInstrument>(base, { method: 'POST', body: JSON.stringify(details) }),
-    update: (id: string, details: Partial<InstrumentDetails>) =>
-      request<RegisteredInstrument>(base + '/' + encodeURIComponent(id), {
-        method: 'PUT', body: JSON.stringify(details),
-      }),
   };
 }

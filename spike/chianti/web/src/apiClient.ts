@@ -1,4 +1,4 @@
-import { createJsonRequester } from '../../../../web/flow-pilot-web/src/services/apiClient';
+import { createJsonRequester } from '../../../../web/flow-pilot-web/src/infrastructure/http/jsonRequest';
 import type {
   ChiantiDefinition,
   ChiantiHistoryItem,

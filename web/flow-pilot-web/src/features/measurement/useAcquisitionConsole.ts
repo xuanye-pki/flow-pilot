@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, createHttpApiClient, type FlowPilotApiClient, type RegisteredInstrument } from '../../services/apiClient';
+import { ApiError } from '../../infrastructure/http/jsonRequest';
+import type { SignalRConnectionState } from '../../infrastructure/realtime/signalRConnection';
+import type { RegisteredInstrument } from '../instruments/instrumentApi';
+import { createHttpApiClient, type FlowPilotApiClient } from './acquisitionApi';
 import {
   createSignalRRealtimeClient,
   type AcquisitionRealtimeClient,
-} from '../../services/realtimeClient';
+} from './acquisitionRealtime';
 import {
   isActiveAcquisitionState,
   isTerminalAcquisitionState,
@@ -12,11 +15,9 @@ import {
   type AcquisitionRecord,
   type AcquisitionSpectrumResult,
   type ArtifactInfo,
-  type ConfirmRecoveryPayload,
-  type SignalRConnectionState,
   type StartAcquisitionPayload,
-  type SystemStatusResponse,
-} from '../../types/api';
+} from './acquisitionTypes';
+import type { ConfirmRecoveryPayload, SystemStatusResponse } from './recoveryTypes';
 
 export interface AcquisitionClients {
   apiClient?: FlowPilotApiClient;

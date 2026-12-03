@@ -2,17 +2,15 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { Workbench } from './Workbench';
-import { createHttpApiClient, type FlowPilotApiClient } from '../services/apiClient';
-import type { AcquisitionRealtimeClient } from '../services/realtimeClient';
+import { createHttpApiClient, type FlowPilotApiClient } from '../features/measurement/acquisitionApi';
 import type {
-  AcquisitionRecord,
-  AcquisitionSpectrumResult,
+  AcquisitionRealtimeClient,
   AcquisitionUpdatedHubEvent,
-  ArtifactInfo,
   SpectrumChunkStagedHubEvent,
   SystemStatusChangedHubEvent,
-  SystemStatusResponse,
-} from '../types/api';
+} from '../features/measurement/acquisitionRealtime';
+import type { AcquisitionRecord, AcquisitionSpectrumResult, ArtifactInfo } from '../features/measurement/acquisitionTypes';
+import type { SystemStatusResponse } from '../features/measurement/recoveryTypes';
 
 class FakeRealtimeClient implements AcquisitionRealtimeClient {
   readonly subscribedInstruments: string[] = [];

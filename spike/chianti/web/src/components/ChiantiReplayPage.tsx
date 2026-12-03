@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ApiError } from '../../../../../web/flow-pilot-web/src/services/apiClient';
+import { ApiError } from '../../../../../web/flow-pilot-web/src/infrastructure/http/jsonRequest';
 import { createChiantiReplayApiClient } from '../apiClient';
 import type {
   ChiantiDefinition,

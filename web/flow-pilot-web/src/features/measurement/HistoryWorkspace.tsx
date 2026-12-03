@@ -5,7 +5,7 @@ import TextField from '@mui/material/TextField';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { ClientSideRowModelModule, type ColDef, type ICellRendererParams } from 'ag-grid-community';
 import { AgGridReact } from 'ag-grid-react';
-import type { AcquisitionRecord } from '../../types/api';
+import type { AcquisitionRecord } from './acquisitionTypes';
 import { acquisitionTitle, coverageLabels, stateLabels, type AcquisitionConsole } from './AcquisitionWorkspaces';
 import { useWorkbenchGrid } from './gridTheme';
 

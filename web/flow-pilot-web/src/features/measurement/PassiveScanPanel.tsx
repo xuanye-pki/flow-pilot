@@ -2,7 +2,7 @@ import Alert from '@mui/material/Alert';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import { useState, type FormEvent } from 'react';
-import type { AcquisitionRecord, StartAcquisitionPayload } from '../types/api';
+import type { AcquisitionRecord, StartAcquisitionPayload } from './acquisitionTypes';
 
 export interface PassiveScanPanelProps {
   instrumentId: string;
