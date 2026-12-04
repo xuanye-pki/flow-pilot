@@ -6,7 +6,7 @@ using Npgsql;
 
 namespace FlowPilot.Modules.Workflow.Infrastructure;
 
-internal sealed class PostgresWorkflowRuns(string connectionString, IWorkflowRevisions revisions) : IWorkflowRuns
+internal sealed partial class PostgresWorkflowRuns(string connectionString, IWorkflowRevisions revisions) : IWorkflowRuns
 {
     private const string RunColumns = """
         r.run_id AS RunId, r.sample_id AS SampleId, r.sample_name AS SampleName,
@@ -62,8 +62,7 @@ internal sealed class PostgresWorkflowRuns(string connectionString, IWorkflowRev
             new(row.RevisionId, ChiantiWorkflow.DefinitionId, row.RevisionNumber, row.DraftVersion, new(row.PublishedAtUtc)),
             plan.Title, Enum.Parse<WorkflowRunStatus>(row.Status), plan.Steps.Single(step => step.Id == row.CurrentNodeId),
             new(row.WaitId, plan.Steps[0].ManualConfirmation!.Instruction, ReadReceipt(row, plan.Steps[1].Id)),
-            new(row.StartedAtUtc), row.ScanExecution is null ? null :
-                JsonSerializer.Deserialize<WorkflowScanExecution>(row.ScanExecution, JsonOptions));
+            new(row.StartedAtUtc), ReadScan(row), ReadResult(row));
     }
 
     public async Task<IReadOnlyList<WorkflowRunSummary>> ListRunsAsync(CancellationToken ct = default)
@@ -239,7 +238,7 @@ internal sealed class PostgresWorkflowRuns(string connectionString, IWorkflowRev
               r.preparation_response_key AS ResponseKey, r.preparation_operator_name AS OperatorName,
               r.preparation_confirmed_at_utc AS ConfirmedAtUtc, v.draft_version AS DraftVersion,
               v.published_at_utc AS PublishedAtUtc, v.execution_plan::text AS ExecutionPlan,
-              r.scan_execution::text AS ScanExecution
+              r.scan_execution::text AS ScanExecution, r.result_execution::text AS ResultExecution
             """ + "\n" + FromChiantiRuns + " AND r.run_id = @RunId;",
             new { ChiantiWorkflow.DefinitionId, RunId = runId }, cancellationToken: ct));
 
@@ -268,6 +267,7 @@ internal sealed class PostgresWorkflowRuns(string connectionString, IWorkflowRev
         public DateTime PublishedAtUtc { get; init; }
         public string ExecutionPlan { get; init; } = "";
         public string? ScanExecution { get; init; }
+        public string? ResultExecution { get; init; }
         public string CurrentNodeId { get; init; } = "";
         public Guid WaitId { get; init; }
         public Guid? ResponseKey { get; init; }

@@ -6,6 +6,7 @@ type Schemas = components['schemas'];
 export type WorkflowRun = Schemas['WorkflowRun'];
 export type WorkflowRunSummary = Schemas['WorkflowRunSummary'];
 export type WorkflowScanTarget = Schemas['WorkflowScanTarget'];
+export type WorkflowColourResult = Schemas['ColourIntensityCalculation'];
 
 async function dataFrom<T>(response: Promise<{ data?: T }>): Promise<T> {
   return requireData((await response).data);
@@ -21,6 +22,9 @@ export function createWorkflowRunClient(http = createApiClient()) {
       body: { sampleId, revisionId },
     })),
     get: (runId: string, signal: AbortSignal) => dataFrom(http.GET('/api/workflows/chianti/runs/{runId}', {
+      params: { path: { runId } }, signal,
+    })),
+    getResult: (runId: string, signal: AbortSignal) => dataFrom(http.GET('/api/workflows/chianti/runs/{runId}/result', {
       params: { path: { runId } }, signal,
     })),
     getScanTarget: (signal: AbortSignal) => dataFrom(http.GET('/api/workflows/chianti/runs/scan-target', { signal })),

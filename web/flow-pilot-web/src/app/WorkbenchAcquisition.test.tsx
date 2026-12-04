@@ -1867,7 +1867,7 @@ it('reopens the same Chianti run in the workbench and confirms preparation for t
     await user.click(screen.getByRole('button', { name: '打开 工作流运行' }));
     return workbench;
   };
-  const panel = () => within(screen.getByRole('tabpanel'));
+  const panel = () => within(screen.getByRole('tabpanel', { name: /^(工作流运行|运行 · Chianti 1)$/ }));
 
   try {
     const workbench = await open();

@@ -9,6 +9,9 @@ public enum WorkflowRunStatus
     PendingScan,
     ScanNeedsAttention,
     PendingCalculation,
+    CalculationNeedsAttention,
+    PendingRegistration,
+    Completed,
 }
 
 public sealed record WorkflowSampleSnapshot(Guid SampleId, string Name);
@@ -83,7 +86,20 @@ public sealed record WorkflowRun(
     WorkflowPlanStep CurrentStep,
     WorkflowPreparationWait Preparation,
     DateTimeOffset StartedAtUtc,
-    WorkflowScanExecution? Scan = null);
+    WorkflowScanExecution? Scan = null,
+    WorkflowResultExecution? Result = null);
+
+public sealed record WorkflowResultExecution(Guid? CalculationId, string? FailureCode = null, string? Reason = null);
+
+public sealed record WorkflowResultWork(
+    Guid RunId,
+    string CalculationNodeId,
+    string RegistrationNodeId,
+    double PathLengthMm,
+    WorkflowScanTarget Target,
+    WorkflowScanOutput ScanOutput,
+    WorkflowScanEvidence ScanEvidence,
+    WorkflowResultExecution? Result);
 
 public sealed record WorkflowRunSummary(
     Guid RunId,
@@ -104,4 +120,8 @@ public interface IWorkflowRuns
     Task<IReadOnlyList<Guid>> ListUnsettledScanRunIdsAsync(CancellationToken ct = default);
     Task SaveScanProgressAsync(Guid runId, WorkflowScanExecution previous, WorkflowScanExecution current,
         CancellationToken ct = default);
+    Task<IReadOnlyList<Guid>> ListPendingResultRunIdsAsync(CancellationToken ct = default);
+    Task<WorkflowResultWork?> GetPendingResultWorkAsync(Guid runId, CancellationToken ct = default);
+    Task SaveCalculationOutcomeAsync(WorkflowResultWork work, WorkflowResultExecution result, CancellationToken ct = default);
+    Task RegisterResultAsync(WorkflowResultWork work, Guid calculationId, CancellationToken ct = default);
 }

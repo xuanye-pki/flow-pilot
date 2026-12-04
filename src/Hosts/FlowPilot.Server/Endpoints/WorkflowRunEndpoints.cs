@@ -1,5 +1,6 @@
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Samples.Contracts;
+using FlowPilot.Modules.ScientificProcessing.Contracts;
 using FlowPilot.Modules.Workflow.Contracts;
 using Microsoft.AspNetCore.Mvc;
 using ApiErrorResponse = FlowPilot.Server.Endpoints.AcquisitionEndpoints.ApiErrorResponse;
@@ -43,6 +44,9 @@ internal static class WorkflowRunEndpoints
             await runs.GetRunAsync(runId, ct) is { } run ? Results.Ok(run) : RunNotFound())
             .WithName("GetChiantiWorkflowRun").Produces<WorkflowRun>()
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
+        group.MapGet("/{runId:guid}/result", GetResultAsync)
+            .WithName("GetChiantiWorkflowResult").Produces<ColourIntensityCalculation>()
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
         group.MapPost("", StartAsync)
             .WithName("StartChiantiWorkflowRun").Produces<WorkflowRun>(StatusCodes.Status201Created)
             .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
@@ -57,6 +61,19 @@ internal static class WorkflowRunEndpoints
             .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
             .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
+    }
+
+    private static async Task<IResult> GetResultAsync(Guid runId, [FromServices] IWorkflowRuns runs,
+        [FromServices] IColourIntensityCalculations calculations, CancellationToken ct)
+    {
+        var run = await runs.GetRunAsync(runId, ct);
+        if (run is { Status: WorkflowRunStatus.Completed, Result.CalculationId: { } calculationId } &&
+            await calculations.GetAsync(calculationId, ct) is { } calculation)
+        {
+            return Results.Ok(calculation);
+        }
+
+        return Results.NotFound(new ApiErrorResponse("WorkflowResultNotFound", "此运行尚无已登记的色强结果。"));
     }
 
     private static async Task<IResult> ConfirmAsync(Guid runId, Guid waitId, ConfirmPreparationRequest request,

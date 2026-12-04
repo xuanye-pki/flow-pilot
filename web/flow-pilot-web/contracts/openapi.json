@@ -1331,6 +1331,47 @@
         }
       }
     },
+    "/api/workflows/chianti/runs/{runId}/result": {
+      "get": {
+        "tags": [
+          "WorkflowRunEndpoints"
+        ],
+        "operationId": "GetChiantiWorkflowResult",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ColourIntensityCalculation"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workflows/chianti/runs/{runId}/scan": {
       "post": {
         "tags": [
@@ -1722,6 +1763,110 @@
               "null",
               "string"
             ]
+          }
+        }
+      },
+      "ColourIntensityCalculation": {
+        "required": [
+          "calculationId",
+          "input",
+          "algorithmVersion",
+          "referencePathLengthMm",
+          "readings",
+          "value"
+        ],
+        "type": "object",
+        "properties": {
+          "calculationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "input": {
+            "$ref": "#/components/schemas/ColourIntensityInput"
+          },
+          "algorithmVersion": {
+            "type": "string"
+          },
+          "referencePathLengthMm": {
+            "type": "number",
+            "format": "double"
+          },
+          "readings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ColourIntensityReading"
+            }
+          },
+          "value": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "ColourIntensityInput": {
+        "required": [
+          "runId",
+          "calculationNodeId",
+          "acquisitionId",
+          "artifactId",
+          "operationId",
+          "contentSha256",
+          "pointCount",
+          "pathLengthMm"
+        ],
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "calculationNodeId": {
+            "type": "string"
+          },
+          "acquisitionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "artifactId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "contentSha256": {
+            "type": "string"
+          },
+          "pointCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pathLengthMm": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "ColourIntensityReading": {
+        "required": [
+          "wavelengthNm",
+          "absorbance",
+          "normalizedAbsorbance"
+        ],
+        "type": "object",
+        "properties": {
+          "wavelengthNm": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "absorbance": {
+            "type": "number",
+            "format": "double"
+          },
+          "normalizedAbsorbance": {
+            "type": "number",
+            "format": "double"
           }
         }
       },
@@ -3256,6 +3401,33 @@
           }
         }
       },
+      "WorkflowResultExecution": {
+        "required": [
+          "calculationId"
+        ],
+        "type": "object",
+        "properties": {
+          "calculationId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "failureCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "reason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "WorkflowRevision": {
         "required": [
           "revisionId",
@@ -3370,6 +3542,16 @@
                 "$ref": "#/components/schemas/WorkflowScanExecution"
               }
             ]
+          },
+          "result": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowResultExecution"
+              }
+            ]
           }
         }
       },
@@ -3378,7 +3560,10 @@
           "WaitingForPreparation",
           "PendingScan",
           "ScanNeedsAttention",
-          "PendingCalculation"
+          "PendingCalculation",
+          "CalculationNeedsAttention",
+          "PendingRegistration",
+          "Completed"
         ]
       },
       "WorkflowRunSummary": {

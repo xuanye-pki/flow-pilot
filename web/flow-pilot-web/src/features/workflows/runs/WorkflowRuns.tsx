@@ -2,6 +2,8 @@ import { useRef, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Tab from '@mui/material/Tab';
+import Tabs from '@mui/material/Tabs';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
@@ -13,19 +15,23 @@ import Typography from '@mui/material/Typography';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../../infrastructure/http/apiError';
 import { typography } from '../../../shared/tokens/designTokens';
-import type { WorkflowRun, WorkflowRunClient, WorkflowRunSummary, WorkflowScanTarget } from './workflowRunClient';
+import type { WorkflowColourResult, WorkflowRun, WorkflowRunClient, WorkflowRunSummary, WorkflowScanTarget } from './workflowRunClient';
 
 const samplesKey = ['samples'] as const;
 const revisionsKey = ['workflow', 'chianti', 'revisions'] as const;
 const runsKey = ['workflow', 'chianti', 'runs'] as const;
 const runKey = (runId: string) => [...runsKey, runId] as const;
+const resultKey = (runId: string) => [...runKey(runId), 'result'] as const;
 const scanTargetKey = ['workflow', 'chianti', 'scan-target'] as const;
 
 const statusLabels: Record<WorkflowRun['status'], string> = {
   WaitingForPreparation: '等待制样确认',
   PendingScan: '扫描步骤',
   ScanNeedsAttention: '扫描待处置',
-  PendingCalculation: '原谱已交接',
+  PendingCalculation: '正在计算色强',
+  CalculationNeedsAttention: '色强待处置',
+  PendingRegistration: '正在登记结果',
+  Completed: '已登记',
 };
 const scanPhaseLabels: Record<NonNullable<WorkflowRun['scan']>['phase'], string> = {
   Submitting: '正在受理扫描',
@@ -65,6 +71,8 @@ export function WorkflowRuns({ client, open }: {
   const [sampleName, setSampleName] = useState('');
   const [sampleId, setSampleId] = useState('');
   const [revisionId, setRevisionId] = useState('');
+  const [history, setHistory] = useState(false);
+  const rows = runs.data?.filter((run) => (run.status === 'Completed') === history);
   const selectedSample = samples.data?.find((sample) => sample.sampleId === sampleId);
   const selectedRevision = revisions.data?.find((revision) => revision.revisionId === revisionId) ?? revisions.data?.[0];
 
@@ -140,23 +148,32 @@ export function WorkflowRuns({ client, open }: {
       </Box>
     </section>
 
-    <section aria-label="运行记录">
-      <div className="wb-section-head"><h2>运行记录</h2></div>
+    <section aria-label={history ? '结果历史' : '运行记录'}>
+      <Tabs value={history ? 'results' : 'runs'} aria-label="工作流记录"
+        onChange={(_, value: string) => {
+          setHistory(value === 'results');
+          void runs.refetch();
+        }}>
+        <Tab value="runs" label="运行记录" id="chianti-runs-tab" aria-controls="chianti-runs-panel" />
+        <Tab value="results" label="结果历史" id="chianti-results-tab" aria-controls="chianti-runs-panel" />
+      </Tabs>
+      <div role="tabpanel" id="chianti-runs-panel" aria-labelledby={history ? 'chianti-results-tab' : 'chianti-runs-tab'}>
       <WorkflowError error={runs.error} fallback="无法加载运行记录。" />
       {loading && <p className="wb-empty" role="status">正在加载…</p>}
-      {runs.data?.length ? <TableContainer>
-        <Table size="small" aria-label="工作流运行记录">
+      {rows?.length ? <TableContainer>
+        <Table size="small" aria-label={history ? '色强结果历史' : '工作流运行记录'}>
           <TableHead><TableRow>{['样品', '修订', '状态', '启动时间'].map((label) =>
             <TableCell key={label} scope="col">{label}</TableCell>)}</TableRow></TableHead>
-          <TableBody>{runs.data.map((run) => <TableRow key={run.runId}>
+          <TableBody>{rows.map((run) => <TableRow key={run.runId}>
             <TableCell><button className="wb-cell-link" type="button"
-              aria-label={'打开运行 ' + run.sample.name} onClick={() => open(run)}>{run.sample.name}</button></TableCell>
+              aria-label={(history ? '打开结果 ' : '打开运行 ') + run.sample.name} onClick={() => open(run)}>{run.sample.name}</button></TableCell>
             <TableCell>V{run.revisionNumber}</TableCell>
             <TableCell>{statusLabels[run.status]}</TableCell>
             <TableCell>{dateFormat.format(new Date(run.startedAtUtc))}</TableCell>
           </TableRow>)}</TableBody>
         </Table>
-      </TableContainer> : !runs.isPending && !runs.error ? <p className="wb-empty">暂无运行记录</p> : null}
+      </TableContainer> : !runs.isPending && !runs.error ? <p className="wb-empty">{history ? '暂无登记结果' : '暂无运行记录'}</p> : null}
+      </div>
     </section>
   </div>;
 }
@@ -285,17 +302,54 @@ function ScanProgress({ scan }: { scan: NonNullable<WorkflowRun['scan']> }) {
   </Box>;
 }
 
+function ColourResult({ result }: { result: WorkflowColourResult }) {
+  const { input } = result;
+  return <Box sx={sectionContent}>
+    <Alert severity="success" role="status">已登记色强结果</Alert>
+    <Box component="dl" sx={{ ...sectionContent, m: 0, p: 0, gridTemplateColumns: { sm: 'repeat(2, minmax(0, 1fr))' } }}>
+      <RunFact label="色强（未舍入）" value={String(result.value)} mono />
+      <RunFact label="实际光程" value={input.pathLengthMm + ' mm'} />
+      <RunFact label="归一化光程" value={result.referencePathLengthMm + ' mm'} />
+      <RunFact label="算法版本" value={result.algorithmVersion} mono />
+      <RunFact label="计算 ID" value={result.calculationId} mono />
+      <RunFact label="输入原谱 Artifact ID" value={input.artifactId} mono />
+      <RunFact label="输入原谱 SHA-256" value={input.contentSha256} mono />
+    </Box>
+    <TableContainer>
+      <Table size="small" aria-label="计算使用的吸光度">
+        <TableHead><TableRow>
+          <TableCell scope="col">波长（nm）</TableCell>
+          <TableCell scope="col" align="right">吸光度</TableCell>
+          <TableCell scope="col" align="right">归一化吸光度</TableCell>
+        </TableRow></TableHead>
+        <TableBody>{result.readings.map((reading) => <TableRow key={reading.wavelengthNm}>
+          <TableCell component="th" scope="row">{reading.wavelengthNm}</TableCell>
+          <TableCell align="right" sx={typography.code}>{String(reading.absorbance)}</TableCell>
+          <TableCell align="right" sx={typography.code}>{String(reading.normalizedAbsorbance)}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table>
+    </TableContainer>
+  </Box>;
+}
+
 export function WorkflowRunDetails({ client, runId }: { client: WorkflowRunClient; runId: string }) {
   const state = useQuery({
     queryKey: runKey(runId), queryFn: ({ signal }) => client.get(runId, signal), staleTime: 0,
     refetchInterval: ({ state: { data } }) => {
+      const status = data?.status;
       const scan = data?.scan;
-      return scan && (data?.status === 'PendingScan' || scan.failureCode === 'SubmissionUncertain' ||
-        isAwaitingPartialSpectrum(scan)) ? 1000 : false;
+      return status === 'PendingCalculation' || status === 'PendingRegistration' ||
+        (scan && (status === 'PendingScan' || scan.failureCode === 'SubmissionUncertain' ||
+          isAwaitingPartialSpectrum(scan))) ? 1000 : false;
     },
   });
   const run = state.data;
   const receipt = run?.preparation.receipt;
+  const completed = run?.status === 'Completed';
+  const result = useQuery({
+    queryKey: resultKey(runId), queryFn: ({ signal }) => client.getResult(runId, signal),
+    enabled: completed, staleTime: Infinity,
+  });
   const needsTarget = !!run && !run.scan && (run.status === 'WaitingForPreparation' || run.status === 'PendingScan');
   const target = useQuery({
     queryKey: scanTargetKey,
@@ -309,8 +363,10 @@ export function WorkflowRunDetails({ client, runId }: { client: WorkflowRunClien
       <div><h1>{run?.sample.name ?? '工作流运行详情'}</h1>
         {run && <p>{run.workflowTitle} · V{run.revision.revisionNumber}</p>}
       </div>
-      <Button variant="outlined" disabled={state.isFetching}
-        onClick={() => void Promise.all([state.refetch(), needsTarget ? target.refetch() : undefined])}>刷新状态</Button>
+      <Button variant="outlined" disabled={state.isFetching || result.isFetching}
+        onClick={() => void Promise.all([
+          state.refetch(), needsTarget ? target.refetch() : undefined, completed ? result.refetch() : undefined,
+        ])}>刷新状态</Button>
     </header>
     <WorkflowError error={state.error} fallback="无法读取运行详情。" />
     {needsTarget && <WorkflowError error={target.error} fallback="无法查询当前扫描目标。" />}
@@ -336,6 +392,17 @@ export function WorkflowRunDetails({ client, runId }: { client: WorkflowRunClien
       {(run.scan || run.status === 'PendingScan') && <section aria-label="可见光扫描">
         <div className="wb-section-head"><h2>可见光扫描</h2></div>
         {run.scan ? <ScanProgress scan={run.scan} /> : <ScanStart client={client} run={run} target={target.data?.target} />}
+      </section>}
+      {run.scan?.output && <section aria-label="色强结果">
+        <div className="wb-section-head"><h2>色强结果</h2></div>
+        {result.data ? <ColourResult result={result.data} /> : <Box sx={sectionContent}>
+          <WorkflowError error={result.error} fallback="无法读取已登记的色强结果。" />
+          {run.status === 'CalculationNeedsAttention'
+            ? <Alert severity="warning" role="status">{run.result?.reason ?? statusLabels[run.status]}</Alert>
+            : !result.error && <Alert severity="info" role="status">
+                {completed ? '正在读取已登记结果…' : statusLabels[run.status]}
+              </Alert>}
+        </Box>}
       </section>}
     </>}
   </div>;
