@@ -49,7 +49,12 @@ public static class AcquisitionEndpoints
             }
 
             return await StartAcquisitionAsync(body, sp, ct);
-        });
+        })
+        .WithName("StartAcquisition")
+        .Produces<AcquisitionRecord>(StatusCodes.Status202Accepted)
+        .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
+        .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict)
+        .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         static async Task<IResult> StartAcquisitionAsync(
             StartAcquisitionHttpRequest body, IServiceProvider sp, CancellationToken ct)
@@ -87,16 +92,19 @@ public static class AcquisitionEndpoints
             var result = await service.StopAcquisitionAsync(id, body?.Reason, ct).ConfigureAwait(false);
             return result.Status switch
             {
-                StopAcquisitionStatus.StopRequested => Results.Ok(new
-                {
-                    status = result.Status.ToString(),
-                    detail = result.Detail,
-                    acquisition = result.Acquisition,
-                }),
+                StopAcquisitionStatus.StopRequested => Results.Ok(new StopAcquisitionHttpResponse(
+                    Status: result.Status.ToString(),
+                    Detail: result.Detail,
+                    Acquisition: result.Acquisition)),
                 StopAcquisitionStatus.NotFound => Results.NotFound(new ApiErrorResponse("NotFound", result.Detail ?? "Acquisition not found.")),
                 _ => Results.Conflict(new ApiErrorResponse(result.Status.ToString(), result.Detail ?? "Unable to stop acquisition.")),
             };
-        });
+        })
+        .WithName("StopAcquisition")
+        .Produces<StopAcquisitionHttpResponse>(StatusCodes.Status200OK)
+        .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+        .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict)
+        .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         acquisitions.MapGet(string.Empty, async (
             int? limit,
@@ -107,7 +115,10 @@ public static class AcquisitionEndpoints
             var service = sp.GetRequiredService<IMeasurementAcquisitionService>();
             var list = await service.ListAcquisitionsAsync(limit ?? 50, offset ?? 0, ct).ConfigureAwait(false);
             return Results.Ok(list);
-        });
+        })
+        .WithName("ListAcquisitions")
+        .Produces<AcquisitionListResult>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         acquisitions.MapGet("/{id:guid}", async (
             Guid id,
@@ -119,7 +130,11 @@ public static class AcquisitionEndpoints
             return acq is null
                 ? Results.NotFound(new ApiErrorResponse("NotFound", $"Acquisition '{id:D}' not found."))
                 : Results.Ok(acq);
-        });
+        })
+        .WithName("GetAcquisition")
+        .Produces<AcquisitionRecord>(StatusCodes.Status200OK)
+        .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+        .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         acquisitions.MapGet("/{id:guid}/spectrum", async (
             Guid id,
@@ -150,7 +165,11 @@ public static class AcquisitionEndpoints
                 spectrum.XUnit,
                 spectrum.YUnit,
                 jsonPoints));
-        });
+        })
+        .WithName("GetAcquisitionSpectrum")
+        .Produces<AcquisitionSpectrumHttpResponse>(StatusCodes.Status200OK)
+        .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+        .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         async Task<IResult> DownloadArtifactAsync(Guid id, HttpContext httpContext, IServiceProvider sp, CancellationToken ct)
         {
@@ -165,7 +184,11 @@ public static class AcquisitionEndpoints
             return Results.File(download.Content, "application/octet-stream", download.FileName);
         }
 
-        acquisitions.MapGet("/{id:guid}/sp", DownloadArtifactAsync);
+        acquisitions.MapGet("/{id:guid}/sp", DownloadArtifactAsync)
+            .WithName("DownloadAcquisitionArtifact")
+            .Produces(StatusCodes.Status200OK, contentType: "application/octet-stream")
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         acquisitions.MapGet("/{id:guid}/artifact-info", async (
             Guid id,
@@ -201,7 +224,11 @@ public static class AcquisitionEndpoints
                 FileName: $"{artifact.ArtifactId:D}.sp",
                 DownloadUrl: $"/api/acquisitions/{id:D}/sp",
                 CreatedAtUtc: artifact.CreatedAtUtc));
-        });
+        })
+        .WithName("GetAcquisitionArtifactInfo")
+        .Produces<ArtifactInfoHttpResponse>(StatusCodes.Status200OK)
+        .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+        .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         api.MapGet("/system/status", async (
             string? instrumentId,
@@ -363,7 +390,9 @@ public static class AcquisitionEndpoints
                 InstrumentSelection: selection,
                 CurrentInstrument: currentInstrument is null ? null :
                     new CurrentInstrumentHttpResponse(currentInstrument.DisplayName, currentInstrument.SerialNumber)));
-        });
+        })
+        .WithName("GetSystemStatus")
+        .Produces<SystemStatusHttpResponse>(StatusCodes.Status200OK);
 
         api.MapPost("/system/confirm-recovery", async (
             [FromBody] ConfirmRecoveryHttpRequest body,
@@ -479,15 +508,18 @@ public static class AcquisitionEndpoints
                     ct).ConfigureAwait(false);
             }
 
-            return Results.Ok(new
-            {
-                confirmationId = result.ConfirmationId,
-                status = result.Status.ToString(),
-                runtime = result.Runtime,
-                confirmedOperationIds = result.ConfirmedOperationIds ?? [],
-                confirmedAtUtc = result.ConfirmedAtUtc,
-            });
-        });
+            return Results.Ok(new ConfirmRecoveryHttpResponse(
+                ConfirmationId: result.ConfirmationId,
+                Status: result.Status.ToString(),
+                Runtime: result.Runtime,
+                ConfirmedOperationIds: result.ConfirmedOperationIds ?? [],
+                ConfirmedAtUtc: result.ConfirmedAtUtc));
+        })
+        .WithName("ConfirmRecovery")
+        .Produces<ConfirmRecoveryHttpResponse>(StatusCodes.Status200OK)
+        .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
+        .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict)
+        .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         api.MapPost("/system/rebuild-instrument-session", async (
             HttpContext httpContext,
@@ -582,16 +614,20 @@ public static class AcquisitionEndpoints
                     result.Detail ?? "Instrument session rebuild did not reach Connected & Idle."));
             }
 
-            return Results.Ok(new
-            {
-                accepted = result.Accepted,
-                succeeded = result.Succeeded,
-                connectionSessionId = result.ConnectionSessionId,
-                connectionGeneration = result.ConnectionGeneration,
-                instrumentLinkState = HostStatusCodeFormatter.ToWireCode(result.InstrumentLinkState),
-                detail = result.Detail,
-            });
-        }).AddEndpointFilter(async (context, next) =>
+            return Results.Ok(new RebuildInstrumentSessionHttpResponse(
+                Accepted: result.Accepted,
+                Succeeded: result.Succeeded,
+                ConnectionSessionId: result.ConnectionSessionId,
+                ConnectionGeneration: result.ConnectionGeneration,
+                InstrumentLinkState: HostStatusCodeFormatter.ToWireCode(result.InstrumentLinkState),
+                Detail: result.Detail));
+        })
+        .WithName("RebuildInstrumentSession")
+        .Accepts<RebuildInstrumentSessionHttpRequest>(isOptional: true, "application/json")
+        .Produces<RebuildInstrumentSessionHttpResponse>(StatusCodes.Status200OK)
+        .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
+        .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict)
+        .AddEndpointFilter(async (context, next) =>
         {
             var workstation = context.HttpContext.RequestServices.GetService<IWorkstationInstrumentService>();
             return workstation is null
@@ -600,27 +636,56 @@ public static class AcquisitionEndpoints
         });
     }
 
-    internal sealed record StartAcquisitionHttpRequest(
-        string? IdempotencyKey,
-        string? InstrumentId,
-        double StartWavelengthNm,
-        double EndWavelengthNm,
-        double IntervalNm,
-        uint? ScanSpeedCode,
-        string? SampleLabel);
+    internal sealed record StartAcquisitionHttpRequest
+    {
+        public string? IdempotencyKey { get; init; }
+        public string? InstrumentId { get; init; }
+        public required double StartWavelengthNm { get; init; }
+        public required double EndWavelengthNm { get; init; }
+        public required double IntervalNm { get; init; }
+        public uint? ScanSpeedCode { get; init; }
+        public string? SampleLabel { get; init; }
+    }
 
-    internal sealed record StopAcquisitionHttpRequest(string? Reason);
+    internal sealed record StopAcquisitionHttpRequest
+    {
+        public string? Reason { get; init; }
+    }
 
-    internal sealed record ConfirmRecoveryHttpRequest(
-        string? InstrumentId,
-        string OperatorName,
-        string Reason,
-        long ExpectedRuntimeVersion,
-        IReadOnlyList<Guid>? ConfirmedOperationIds = null);
+    internal sealed record ConfirmRecoveryHttpRequest
+    {
+        public string? InstrumentId { get; init; }
+        public required string OperatorName { get; init; }
+        public required string Reason { get; init; }
+        public required long ExpectedRuntimeVersion { get; init; }
+        public IReadOnlyList<Guid>? ConfirmedOperationIds { get; init; }
+    }
 
-    internal sealed record RebuildInstrumentSessionHttpRequest(
-        string? InstrumentId,
-        string? Reason);
+    internal sealed record RebuildInstrumentSessionHttpRequest
+    {
+        public string? InstrumentId { get; init; }
+        public string? Reason { get; init; }
+    }
+
+    internal sealed record StopAcquisitionHttpResponse(
+        string Status,
+        string? Detail,
+        AcquisitionRecord? Acquisition);
+
+    internal sealed record ConfirmRecoveryHttpResponse(
+        Guid? ConfirmationId,
+        string Status,
+        InstrumentRuntimeSnapshot? Runtime,
+        IReadOnlyList<Guid> ConfirmedOperationIds,
+        DateTimeOffset? ConfirmedAtUtc);
+
+    internal sealed record RebuildInstrumentSessionHttpResponse(
+        bool Accepted,
+        bool Succeeded,
+        string? ConnectionSessionId,
+        long ConnectionGeneration,
+        string InstrumentLinkState,
+        string? Detail);
 
     internal sealed record ApiErrorResponse(string Code, string Message);
 

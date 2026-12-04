@@ -13,6 +13,27 @@ using FlowPilot.Server.Hubs;
 using FlowPilot.Server.Integration;
 using FlowPilot.Server.Persistence;
 
+var exportOpenApiIndex = Array.IndexOf(args, "--export-openapi");
+if (exportOpenApiIndex >= 0)
+{
+    if (exportOpenApiIndex + 1 >= args.Length || string.IsNullOrWhiteSpace(args[exportOpenApiIndex + 1]))
+    {
+        Console.Error.WriteLine("[FlowPilot.Server] Fatal: --export-openapi requires an output file path.");
+        return 1;
+    }
+
+    var outputPath = Path.GetFullPath(args[exportOpenApiIndex + 1]);
+    var directory = Path.GetDirectoryName(outputPath);
+    if (!string.IsNullOrWhiteSpace(directory))
+    {
+        Directory.CreateDirectory(directory);
+    }
+
+    var json = await OpenApiSetup.GenerateOpenApiJsonAsync();
+    await File.WriteAllTextAsync(outputPath, json, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+    return 0;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 var lockDirectory = builder.Configuration["FlowPilot:Runtime:LockDirectory"]
@@ -75,6 +96,7 @@ using (singleInstanceLock)
         sp));
 
     builder.Services.AddHealthChecks();
+    builder.Services.AddFlowPilotOpenApi();
     builder.Services.AddSignalR();
     builder.Services.AddSingleton<IAcquisitionEventPublisher, SignalRAcquisitionEventPublisher>();
     builder.Services.AddMeasurementModule();
@@ -167,6 +189,10 @@ using (singleInstanceLock)
 
     app.MapHealthChecks("/health/live");
     app.MapGet("/health/gate", (RuntimeGateState state) => Results.Ok(state.GetSnapshot()));
+    if (app.Environment.IsDevelopment())
+    {
+        app.MapOpenApi();
+    }
     app.MapDeviceHostGrpcBridge();
     app.MapAcquisitionApi();
     if (storageOptions is not null)

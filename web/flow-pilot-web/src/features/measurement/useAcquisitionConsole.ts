@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError } from '../../infrastructure/http/jsonRequest';
+import { ApiError } from '../../infrastructure/http/apiError';
 import type { SignalRConnectionState } from '../../infrastructure/realtime/signalRConnection';
 import type { RegisteredInstrument } from '../instruments/instrumentApi';
 import { createHttpApiClient, type FlowPilotApiClient } from './acquisitionApi';
@@ -364,7 +364,7 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
     }
   }
 
-  async function handleStartScan(payload: StartAcquisitionPayload) {
+  async function handleStartScan(payload: StartAcquisitionPayload): Promise<'accepted' | 'rejected' | 'unknown'> {
     setStarting(true);
     setActionError(null);
     setActionNotice(null);
@@ -391,11 +391,13 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
       setIsLivePreview(true);
       await realtime?.subscribeAcquisition(created.acquisitionId);
       setActionNotice(`Scan accepted (${created.acquisitionId.slice(0, 8)}).`);
+      return 'accepted';
     } catch (err) {
       setActionError(formatError(err));
       if (err instanceof ApiError && err.code === 'CurrentInstrumentChanged') {
         await resyncAll(selectedIdRef.current);
       }
+      return err instanceof ApiError && err.status >= 400 && err.status < 500 ? 'rejected' : 'unknown';
     } finally {
       setStarting(false);
     }

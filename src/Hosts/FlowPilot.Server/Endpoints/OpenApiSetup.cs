@@ -1,0 +1,94 @@
+using System.Net;
+using System.Text.Json;
+using FlowPilot.HostRuntime;
+using FlowPilot.Server.DeviceHostAdapter;
+using Microsoft.OpenApi;
+
+namespace FlowPilot.Server.Endpoints;
+
+public static class OpenApiSetup
+{
+    private static readonly JsonSerializerOptions IndentedJsonOptions = new()
+    {
+        WriteIndented = true,
+    };
+
+    public static IServiceCollection AddFlowPilotOpenApi(this IServiceCollection services)
+    {
+        services.AddOpenApi(options =>
+        {
+            options.AddDocumentTransformer((document, _, _) =>
+            {
+                document.Info.Title = "Flow Pilot Application API";
+                document.Info.Version = "v1";
+                document.Servers?.Clear();
+                return Task.CompletedTask;
+            });
+
+            options.AddSchemaTransformer((schema, _, _) =>
+            {
+                if (schema.Type is { } type &&
+                    type.HasFlag(JsonSchemaType.String) &&
+                    (type.HasFlag(JsonSchemaType.Integer) || type.HasFlag(JsonSchemaType.Number)))
+                {
+                    schema.Type = type & ~JsonSchemaType.String;
+                    schema.Pattern = null;
+                }
+
+                return Task.CompletedTask;
+            });
+        });
+
+        return services;
+    }
+
+    public static WebApplication BuildOpenApiDocumentApp(Action<IWebHostBuilder>? configureWebHost = null)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            EnvironmentName = Environments.Development,
+            ApplicationName = typeof(OpenApiSetup).Assembly.GetName().Name,
+        });
+        builder.Logging.ClearProviders();
+        configureWebHost?.Invoke(builder.WebHost);
+        builder.Services.AddSingleton<RuntimeGateState>();
+        builder.Services.AddServerDeviceHostAdapter();
+        builder.Services.AddFlowPilotOpenApi();
+
+        var app = builder.Build();
+        app.MapOpenApi();
+        app.MapAcquisitionApi();
+        app.MapInstrumentApi();
+        return app;
+    }
+
+    public static async Task<string> GenerateOpenApiJsonAsync(CancellationToken cancellationToken = default)
+    {
+        await using var app = BuildOpenApiDocumentApp(webHost =>
+            webHost.ConfigureKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0)));
+        await app.StartAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var baseAddress = app.Urls.FirstOrDefault()
+                ?? throw new InvalidOperationException("OpenAPI export host did not bind to an address.");
+            using var client = new HttpClient { BaseAddress = new Uri(baseAddress) };
+            using var response = await client.GetAsync("/openapi/v1.json", cancellationToken).ConfigureAwait(false);
+            var rawJson = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new InvalidOperationException($"OpenAPI endpoint returned {(int)response.StatusCode}: {rawJson}");
+            }
+            return FormatOpenApiJson(rawJson);
+        }
+        finally
+        {
+            await app.StopAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
+    public static string FormatOpenApiJson(string rawJson)
+    {
+        using var document = JsonDocument.Parse(rawJson);
+        return JsonSerializer.Serialize(document.RootElement, IndentedJsonOptions).Replace("\r\n", "\n") + "\n";
+    }
+}

@@ -9,6 +9,9 @@
   },
   "scripts": {
     "dev": "vite",
+    "api:export": "node ./scripts/export-openapi.mjs",
+    "api:generate": "node ./scripts/generate-openapi-types.mjs",
+    "api:check": "node ./scripts/generate-openapi-types.mjs --check",
     "check": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json",
     "build": "pnpm check && vite build",
     "preview": "vite preview",
@@ -27,6 +30,7 @@
     "ag-grid-react": "^36.3.0",
     "echarts": "^6.1.0",
     "lucide-react": "^1.86.0",
+    "openapi-fetch": "^0.17.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-resizable-panels": "^4.27.0",

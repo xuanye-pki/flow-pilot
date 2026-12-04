@@ -20,9 +20,17 @@ public sealed record RegisteredInstrument(
 }
 
 public sealed record RegisterInstrument(
-    string? DisplayName, string? Model, string? SerialNumber, string? Host, int? Port);
+    string? DisplayName = null,
+    string? Model = null,
+    string? SerialNumber = null,
+    string? Host = null,
+    int? Port = null);
 
-public sealed record UpdateInstrument(string? DisplayName, string? Host, int? Port, bool? IsEnabled);
+public sealed record UpdateInstrument(
+    string? DisplayName = null,
+    string? Host = null,
+    int? Port = null,
+    bool? IsEnabled = null);
 
 public sealed record InstrumentRegistrationResult(RegisteredInstrument? Instrument, string? Code, string? Message);
 

@@ -1,4 +1,5 @@
 using FlowPilot.Modules.Instruments.Contracts;
+using Microsoft.AspNetCore.Mvc;
 
 namespace FlowPilot.Server.Endpoints;
 
@@ -7,22 +8,45 @@ public static class InstrumentEndpoints
     public static IEndpointRouteBuilder MapInstrumentApi(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/instruments");
-        group.MapGet("", async (IInstrumentRegistrationService service, CancellationToken ct) =>
-            Results.Ok(await service.ListAsync(ct)));
-        group.MapPost("", async (RegisterInstrument request, IInstrumentRegistrationService service, CancellationToken ct) =>
-            ToResponse(await service.RegisterAsync(request, ct), created: true));
+        group.MapGet("", async ([FromServices] IInstrumentRegistrationService service, CancellationToken ct) =>
+            Results.Ok(await service.ListAsync(ct)))
+            .WithName("ListInstruments")
+            .Produces<IReadOnlyList<RegisteredInstrument>>(StatusCodes.Status200OK);
+        group.MapPost("", async (RegisterInstrument request, [FromServices] IInstrumentRegistrationService service, CancellationToken ct) =>
+            ToResponse(await service.RegisterAsync(request, ct), created: true))
+            .WithName("RegisterInstrument")
+            .Produces<RegisteredInstrument>(StatusCodes.Status201Created)
+            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status400BadRequest)
+            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status409Conflict);
         group.MapPut("/{instrumentId}", async (string instrumentId, UpdateInstrument request,
-            IInstrumentRegistrationService service, IServiceProvider sp, CancellationToken ct) =>
+            [FromServices] IInstrumentRegistrationService service, IServiceProvider sp, CancellationToken ct) =>
             ToResponse(sp.GetService<IWorkstationInstrumentService>() is { } workstation
                 ? await workstation.UpdateRegistrationAsync(instrumentId, request, ct)
-                : await service.UpdateAsync(instrumentId, request, ct)));
-        group.MapGet("/{instrumentId}", async (string instrumentId, IInstrumentRegistrationService service, CancellationToken ct) =>
-            await service.FindAsync(instrumentId, ct) is { } instrument ? Results.Ok(instrument) : Results.NotFound());
+                : await service.UpdateAsync(instrumentId, request, ct)))
+            .WithName("UpdateInstrument")
+            .Produces<RegisteredInstrument>(StatusCodes.Status200OK)
+            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status400BadRequest)
+            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status409Conflict);
+        group.MapGet("/{instrumentId}", async (string instrumentId, [FromServices] IInstrumentRegistrationService service, CancellationToken ct) =>
+            await service.FindAsync(instrumentId, ct) is { } instrument ? Results.Ok(instrument) : Results.NotFound())
+            .WithName("GetInstrument")
+            .Produces<RegisteredInstrument>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status404NotFound);
         group.MapPut("/selection", (SelectInstrumentHttpRequest request, IServiceProvider sp, CancellationToken ct) =>
             string.IsNullOrWhiteSpace(request.InstrumentId)
-                ? Task.FromResult<IResult>(Results.BadRequest(new { code = "InstrumentRequired", message = "Select an instrument." }))
-                : SelectAsync(request.InstrumentId, sp, ct));
-        group.MapDelete("/selection", (IServiceProvider sp, CancellationToken ct) => SelectAsync(null, sp, ct));
+                ? Task.FromResult<IResult>(Results.BadRequest(new AcquisitionEndpoints.ApiErrorResponse("InstrumentRequired", "Select an instrument.")))
+                : SelectAsync(request.InstrumentId, sp, ct))
+            .WithName("SelectInstrument")
+            .Produces<WorkstationInstrumentSelection>(StatusCodes.Status200OK)
+            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces<InstrumentSelectionResult>(StatusCodes.Status409Conflict);
+        group.MapDelete("/selection", (IServiceProvider sp, CancellationToken ct) => SelectAsync(null, sp, ct))
+            .WithName("ClearInstrumentSelection")
+            .Produces<WorkstationInstrumentSelection>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces<InstrumentSelectionResult>(StatusCodes.Status409Conflict);
         return app;
     }
 
@@ -47,7 +71,9 @@ public static class InstrumentEndpoints
                 : Results.Ok(instrument);
         }
 
-        var error = new { result.Code, result.Message };
+        var error = new AcquisitionEndpoints.ApiErrorResponse(
+            result.Code ?? "InstrumentError",
+            result.Message ?? "Instrument operation failed.");
         return result.Code switch
         {
             "InstrumentNotFound" => Results.NotFound(error),
@@ -56,5 +82,5 @@ public static class InstrumentEndpoints
         };
     }
 
-    private sealed record SelectInstrumentHttpRequest(string? InstrumentId);
+    private sealed record SelectInstrumentHttpRequest(string? InstrumentId = null);
 }

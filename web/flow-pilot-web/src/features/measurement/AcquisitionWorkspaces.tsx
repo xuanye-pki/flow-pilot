@@ -10,6 +10,7 @@ import { spacing } from '../../shared/tokens/designTokens';
 import { AcquisitionDetailPanel } from './AcquisitionDetailPanel';
 import { PassiveScanPanel } from './PassiveScanPanel';
 import { StatusGateBar } from './StatusGateBar';
+import { acquisitionQueryKeys, createAcquisitionQueries } from './acquisitionQueries';
 import type { AcquisitionRecord, AcquisitionSpectrumResult, SpectrumPoint } from './acquisitionTypes';
 import type { useAcquisitionConsole } from './useAcquisitionConsole';
 import type { SpectrumViewport } from './SpectrumPlot';
@@ -124,13 +125,13 @@ export function SpectrumWorkspace({ layoutId, acquisition, spectrum, live, inspe
 export function AcquisitionWorkspace({ acquisitionId, runtime }: { acquisitionId: string; runtime: AcquisitionConsole }) {
   const queryClient = useQueryClient();
   const latestVersion = runtime.acquisitions.find((row) => row.acquisitionId === acquisitionId)?.version;
-  const detail = useQuery({ queryKey: ['acquisition', acquisitionId, 'detail'], queryFn: () => runtime.api.getAcquisition(acquisitionId) });
-  const spectrum = useQuery({ queryKey: ['acquisition', acquisitionId, 'spectrum'], queryFn: () => runtime.api.getSpectrum(acquisitionId) });
-  const artifact = useQuery({ queryKey: ['acquisition', acquisitionId, 'artifact', detail.data?.artifactId],
-    enabled: Boolean(detail.data?.artifactId), queryFn: () => runtime.api.getArtifactInfo(acquisitionId) });
+  const queries = createAcquisitionQueries(runtime.api);
+  const detail = useQuery(queries.detail(acquisitionId));
+  const spectrum = useQuery(queries.spectrum(acquisitionId));
+  const artifact = useQuery(queries.artifact(acquisitionId, detail.data?.artifactId));
   useEffect(() => {
     if (latestVersion !== undefined && runtime.realtimeState === 'connected') {
-      void queryClient.invalidateQueries({ queryKey: ['acquisition', acquisitionId] });
+      void queryClient.invalidateQueries({ queryKey: acquisitionQueryKeys.all(acquisitionId) });
     }
   }, [queryClient, acquisitionId, latestVersion, runtime.realtimeState]);
   const record = detail.data ?? null;

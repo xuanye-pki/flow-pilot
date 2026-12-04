@@ -3,7 +3,7 @@ import DeveloperBoardOutlinedIcon from '@mui/icons-material/DeveloperBoardOutlin
 import HistoryIcon from '@mui/icons-material/History';
 import SettingsInputComponentOutlinedIcon from '@mui/icons-material/SettingsInputComponentOutlined';
 import ShowChartIcon from '@mui/icons-material/ShowChart';
-import { QueryClient } from '@tanstack/react-query';
+import { createWorkbenchQueryClient } from '../infrastructure/query/queryClient';
 import { InstrumentsWorkspace } from '../features/instruments/InstrumentsWorkspace';
 import {
   AcquisitionWorkspace, acquisitionTitle, MeasurementWorkspace, RecoveryWorkspace, type AcquisitionConsole,
@@ -78,7 +78,7 @@ const liveNavigation = [
 ];
 
 function createWorkbenchComposition(simulationOnly: boolean, openWorkflow: boolean) {
-  const query = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 15_000 } } });
+  const query = createWorkbenchQueryClient();
   const demo = createMockRuntime(query);
   const demoNavigation = mockTaskIds.map((taskId) => {
     const key = `mock:${taskId}`;

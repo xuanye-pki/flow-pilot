@@ -1,8 +1,10 @@
 import Alert from '@mui/material/Alert';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import type { AcquisitionRecord, StartAcquisitionPayload } from './acquisitionTypes';
+
+export type StartScanOutcome = 'accepted' | 'rejected' | 'unknown' | void;
 
 export interface PassiveScanPanelProps {
   instrumentId: string;
@@ -12,7 +14,7 @@ export interface PassiveScanPanelProps {
   starting: boolean;
   actionError: string | null;
   actionNotice: string | null;
-  onStartScan: (payload: StartAcquisitionPayload) => Promise<void>;
+  onStartScan: (payload: StartAcquisitionPayload) => Promise<StartScanOutcome>;
   formId: string;
 }
 
@@ -42,6 +44,7 @@ export function PassiveScanPanel({
   const [scanSpeedCode, setScanSpeedCode] = useState('7');
   const [sampleLabel, setSampleLabel] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
+  const pendingKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
 
   async function handleStart(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -67,18 +70,35 @@ export function PassiveScanPanel({
     }
 
     setLocalError(null);
-    await onStartScan({
-      idempotencyKey:
-        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-          ? crypto.randomUUID()
-          : `scan-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+    const trimmedSampleLabel = sampleLabel.trim() || undefined;
+    const fingerprint = JSON.stringify({
       instrumentId,
       startWavelengthNm: startVal,
       endWavelengthNm: endVal,
       intervalNm: stepVal,
       scanSpeedCode: speedVal,
-      sampleLabel: sampleLabel.trim() || undefined,
+      sampleLabel: trimmedSampleLabel ?? null,
     });
+    const requestKey =
+      pendingKeyRef.current?.fingerprint === fingerprint
+        ? pendingKeyRef.current.key
+        : typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `scan-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    pendingKeyRef.current = { fingerprint, key: requestKey };
+
+    const outcome = await onStartScan({
+      idempotencyKey: requestKey,
+      instrumentId,
+      startWavelengthNm: startVal,
+      endWavelengthNm: endVal,
+      intervalNm: stepVal,
+      scanSpeedCode: speedVal,
+      sampleLabel: trimmedSampleLabel,
+    });
+    if (outcome !== 'unknown') {
+      pendingKeyRef.current = null;
+    }
   }
 
   return (

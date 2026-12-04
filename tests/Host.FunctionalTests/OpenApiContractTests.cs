@@ -1,0 +1,113 @@
+using System.Text.Json;
+using FlowPilot.Server.Endpoints;
+using Microsoft.AspNetCore.TestHost;
+
+namespace FlowPilot.Tests.Host;
+
+public sealed class OpenApiContractTests
+{
+    [Fact]
+    public async Task OpenApiDocumentCoversAllPublicEndpointsWithTypedSchemas()
+    {
+        await using var app = OpenApiSetup.BuildOpenApiDocumentApp(webHost => webHost.UseTestServer());
+        await app.StartAsync();
+        try
+        {
+            using var client = app.GetTestClient();
+            var rawJson = await client.GetStringAsync("/openapi/v1.json");
+            using var doc = JsonDocument.Parse(rawJson);
+            var root = doc.RootElement;
+
+            Assert.False(
+                root.TryGetProperty("servers", out var servers) && servers.GetArrayLength() > 0,
+                "Exported OpenAPI document must not embed ephemeral server URLs.");
+
+            var paths = root.GetProperty("paths");
+            AssertEndpointOperation(paths, "/api/acquisitions", "post", "202");
+            AssertEndpointOperation(paths, "/api/acquisitions", "get", "200");
+            AssertEndpointOperation(paths, "/api/acquisitions/{id}/stop", "post", "200");
+            AssertEndpointOperation(paths, "/api/acquisitions/{id}", "get", "200");
+            AssertEndpointOperation(paths, "/api/acquisitions/{id}/spectrum", "get", "200");
+            AssertEndpointOperation(paths, "/api/acquisitions/{id}/sp", "get", "200");
+            AssertEndpointOperation(paths, "/api/acquisitions/{id}/artifact-info", "get", "200");
+            AssertEndpointOperation(paths, "/api/system/status", "get", "200");
+            AssertEndpointOperation(paths, "/api/system/confirm-recovery", "post", "200");
+            AssertEndpointOperation(paths, "/api/system/rebuild-instrument-session", "post", "200");
+            AssertEndpointOperation(paths, "/api/instruments", "get", "200");
+            AssertEndpointOperation(paths, "/api/instruments", "post", "201");
+            AssertEndpointOperation(paths, "/api/instruments/{instrumentId}", "put", "200");
+            AssertEndpointOperation(paths, "/api/instruments/{instrumentId}", "get", "200");
+            AssertEndpointOperation(paths, "/api/instruments/selection", "put", "200");
+            AssertEndpointOperation(paths, "/api/instruments/selection", "delete", "200");
+
+            var schemas = root.GetProperty("components").GetProperty("schemas");
+            var totalCountType = schemas
+                .GetProperty("AcquisitionListResult")
+                .GetProperty("properties")
+                .GetProperty("totalCount")
+                .GetProperty("type")
+                .GetString();
+            Assert.Equal("integer", totalCountType);
+
+            var startRequired = schemas
+                .GetProperty("StartAcquisitionHttpRequest")
+                .GetProperty("required")
+                .EnumerateArray()
+                .Select(x => x.GetString()!)
+                .ToArray();
+            Assert.Equal(["startWavelengthNm", "endWavelengthNm", "intervalNm"], startRequired);
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+    }
+
+    [Fact]
+    public async Task CommittedOpenApiSnapshotMatchesCurrentServerContract()
+    {
+        var snapshotPath = Path.Combine(FindRepoRoot(), "web", "flow-pilot-web", "contracts", "openapi.json");
+        Assert.True(File.Exists(snapshotPath), $"Expected OpenAPI snapshot at '{snapshotPath}'.");
+
+        var committed = (await File.ReadAllTextAsync(snapshotPath)).Replace("\r\n", "\n");
+
+        await using var app = OpenApiSetup.BuildOpenApiDocumentApp(webHost => webHost.UseTestServer());
+        await app.StartAsync();
+        try
+        {
+            using var client = app.GetTestClient();
+            var rawJson = await client.GetStringAsync("/openapi/v1.json");
+            var current = OpenApiSetup.FormatOpenApiJson(rawJson);
+
+            Assert.Equal(current, committed);
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+    }
+
+    private static void AssertEndpointOperation(JsonElement paths, string path, string method, string expectedSuccessStatus)
+    {
+        Assert.True(paths.TryGetProperty(path, out var pathItem), $"Missing path '{path}'.");
+        Assert.True(pathItem.TryGetProperty(method, out var operation), $"Missing method '{method.ToUpperInvariant()} {path}'.");
+        var responses = operation.GetProperty("responses");
+        Assert.True(responses.TryGetProperty(expectedSuccessStatus, out _), $"Missing '{expectedSuccessStatus}' response on '{method.ToUpperInvariant()} {path}'.");
+    }
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "FlowPilot.sln")))
+            {
+                return dir.FullName;
+            }
+
+            dir = dir.Parent;
+        }
+
+        throw new DirectoryNotFoundException("Could not locate FlowPilot.sln from test base directory.");
+    }
+}

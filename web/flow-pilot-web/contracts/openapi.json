@@ -1,0 +1,2046 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Flow Pilot Application API",
+    "version": "v1"
+  },
+  "paths": {
+    "/api/acquisitions": {
+      "post": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "StartAcquisition",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartAcquisitionHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcquisitionRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "ListAcquisitions",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcquisitionListResult"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/acquisitions/{id}/stop": {
+      "post": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "StopAcquisition",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/StopAcquisitionHttpRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StopAcquisitionHttpResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/acquisitions/{id}": {
+      "get": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "GetAcquisition",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcquisitionRecord"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/acquisitions/{id}/spectrum": {
+      "get": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "GetAcquisitionSpectrum",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcquisitionSpectrumHttpResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/acquisitions/{id}/sp": {
+      "get": {
+        "tags": [
+          "AcquisitionEndpoints"
+        ],
+        "operationId": "DownloadAcquisitionArtifact",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/acquisitions/{id}/artifact-info": {
+      "get": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "GetAcquisitionArtifactInfo",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactInfoHttpResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/system/status": {
+      "get": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "GetSystemStatus",
+        "parameters": [
+          {
+            "name": "instrumentId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemStatusHttpResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/system/confirm-recovery": {
+      "post": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "ConfirmRecovery",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmRecoveryHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmRecoveryHttpResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/system/rebuild-instrument-session": {
+      "post": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "RebuildInstrumentSession",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RebuildInstrumentSessionHttpRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RebuildInstrumentSessionHttpResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/instruments": {
+      "get": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "ListInstruments",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RegisteredInstrument"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "RegisterInstrument",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterInstrument"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisteredInstrument"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/instruments/{instrumentId}": {
+      "put": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "UpdateInstrument",
+        "parameters": [
+          {
+            "name": "instrumentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateInstrument"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisteredInstrument"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "GetInstrument",
+        "parameters": [
+          {
+            "name": "instrumentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisteredInstrument"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/api/instruments/selection": {
+      "put": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "SelectInstrument",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelectInstrumentHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkstationInstrumentSelection"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstrumentSelectionResult"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "ClearInstrumentSelection",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkstationInstrumentSelection"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstrumentSelectionResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AcquisitionListResult": {
+        "required": [
+          "items",
+          "totalCount"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AcquisitionRecord"
+            }
+          },
+          "totalCount": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "AcquisitionRecord": {
+        "required": [
+          "acquisitionId",
+          "requestId",
+          "instrumentId",
+          "operationId",
+          "sampleLabel",
+          "methodSnapshot",
+          "coverageState",
+          "receivedPointCount",
+          "expectedPointCount",
+          "artifactId",
+          "state",
+          "failureReason",
+          "version",
+          "createdAtUtc",
+          "updatedAtUtc"
+        ],
+        "type": "object",
+        "properties": {
+          "acquisitionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "instrumentId": {
+            "type": "string"
+          },
+          "operationId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "sampleLabel": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "methodSnapshot": {
+            "$ref": "#/components/schemas/PassiveScanMethodSnapshot"
+          },
+          "coverageState": {
+            "$ref": "#/components/schemas/SpectrumCoverageState"
+          },
+          "receivedPointCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "expectedPointCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "artifactId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AcquisitionState"
+          },
+          "failureReason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "createdAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "recoveryConfirmation": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RecoveryConfirmationInfo"
+              }
+            ]
+          }
+        }
+      },
+      "AcquisitionSpectrumHttpResponse": {
+        "required": [
+          "acquisitionId",
+          "artifactId",
+          "isPartial",
+          "pointCount",
+          "xUnit",
+          "yUnit",
+          "points"
+        ],
+        "type": "object",
+        "properties": {
+          "acquisitionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "artifactId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "isPartial": {
+            "type": "boolean"
+          },
+          "pointCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "xUnit": {
+            "type": "string"
+          },
+          "yUnit": {
+            "type": "string"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpectrumPointJsonDto"
+            }
+          }
+        }
+      },
+      "AcquisitionState": {
+        "type": "integer"
+      },
+      "ApiErrorResponse": {
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "ArtifactInfoHttpResponse": {
+        "required": [
+          "artifactId",
+          "formatId",
+          "contentSha256",
+          "byteLength",
+          "isPartial",
+          "pointCount",
+          "fileName",
+          "downloadUrl",
+          "createdAtUtc"
+        ],
+        "type": "object",
+        "properties": {
+          "artifactId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "formatId": {
+            "type": "string"
+          },
+          "contentSha256": {
+            "type": "string"
+          },
+          "byteLength": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "isPartial": {
+            "type": "boolean"
+          },
+          "pointCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "downloadUrl": {
+            "type": "string"
+          },
+          "createdAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ConfirmRecoveryHttpRequest": {
+        "required": [
+          "operatorName",
+          "reason",
+          "expectedRuntimeVersion"
+        ],
+        "type": "object",
+        "properties": {
+          "instrumentId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "operatorName": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "expectedRuntimeVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "confirmedOperationIds": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
+      "ConfirmRecoveryHttpResponse": {
+        "required": [
+          "confirmationId",
+          "status",
+          "runtime",
+          "confirmedOperationIds",
+          "confirmedAtUtc"
+        ],
+        "type": "object",
+        "properties": {
+          "confirmationId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "runtime": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/InstrumentRuntimeSnapshot"
+              }
+            ]
+          },
+          "confirmedOperationIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "confirmedAtUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "CurrentInstrumentHttpResponse": {
+        "required": [
+          "displayName",
+          "serialNumber"
+        ],
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "serialNumber": {
+            "type": "string"
+          }
+        }
+      },
+      "DeviceHardwareIdentity": {
+        "required": [
+          "serialNumber",
+          "model",
+          "firmwareVersion",
+          "hardwareVersion"
+        ],
+        "type": "object",
+        "properties": {
+          "serialNumber": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "firmwareVersion": {
+            "type": "string"
+          },
+          "hardwareVersion": {
+            "type": "string"
+          }
+        }
+      },
+      "DeviceHostReadinessHttpResponse": {
+        "required": [
+          "deviceHostId",
+          "hostSessionId",
+          "hostGeneration",
+          "connectionSessionId",
+          "connectionGeneration",
+          "accessGeneration",
+          "accessSessionId",
+          "authorityEpoch",
+          "controlStreamConnected",
+          "spectrumStreamConnected",
+          "controlConnectionId",
+          "spectrumConnectionId",
+          "instrumentLinkState",
+          "instrumentState",
+          "instrumentErrorCode",
+          "hardwareIdentity",
+          "canExecuteNewScan",
+          "pendingSpoolChunks",
+          "activeOperationId",
+          "blockingReasons"
+        ],
+        "type": "object",
+        "properties": {
+          "deviceHostId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "hostSessionId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "hostGeneration": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "connectionSessionId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "connectionGeneration": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "accessGeneration": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "accessSessionId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "authorityEpoch": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "controlStreamConnected": {
+            "type": "boolean"
+          },
+          "spectrumStreamConnected": {
+            "type": "boolean"
+          },
+          "controlConnectionId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "spectrumConnectionId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "instrumentLinkState": {
+            "type": "string"
+          },
+          "instrumentState": {
+            "type": "string"
+          },
+          "instrumentErrorCode": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "uint32"
+          },
+          "hardwareIdentity": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DeviceHardwareIdentity"
+              }
+            ]
+          },
+          "canExecuteNewScan": {
+            "type": "boolean"
+          },
+          "pendingSpoolChunks": {
+            "type": "integer",
+            "format": "uint32"
+          },
+          "activeOperationId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "blockingReasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HostBlockingReasonHttpDto"
+            }
+          }
+        }
+      },
+      "HostBlockingReasonHttpDto": {
+        "required": [
+          "code",
+          "summary",
+          "nextStep"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "nextStep": {
+            "type": "string"
+          }
+        }
+      },
+      "InstrumentRuntimeSnapshot": {
+        "required": [
+          "instrumentId",
+          "deviceHostId",
+          "authorityEpoch",
+          "hostGeneration",
+          "connectionGeneration",
+          "activeOperationId",
+          "gateState",
+          "gateReason",
+          "requiresOperatorConfirmation",
+          "hasUnknownOperation",
+          "version",
+          "updatedAtUtc"
+        ],
+        "type": "object",
+        "properties": {
+          "instrumentId": {
+            "type": "string"
+          },
+          "deviceHostId": {
+            "type": "string"
+          },
+          "authorityEpoch": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "hostGeneration": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "connectionGeneration": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "activeOperationId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "gateState": {
+            "type": "string"
+          },
+          "gateReason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "requiresOperatorConfirmation": {
+            "type": "boolean"
+          },
+          "hasUnknownOperation": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updatedAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "canAcceptNewWork": {
+            "type": "boolean"
+          }
+        }
+      },
+      "InstrumentSelectionResult": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "message": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "operationId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "LatestConfirmationHttpDto": {
+        "required": [
+          "confirmationId",
+          "operatorName",
+          "reason",
+          "resultingRuntimeVersion",
+          "confirmedAtUtc"
+        ],
+        "type": "object",
+        "properties": {
+          "confirmationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "operatorName": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "resultingRuntimeVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "confirmedAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PassiveScanMethodSnapshot": {
+        "required": [
+          "startWavelengthNm",
+          "endWavelengthNm",
+          "intervalNm",
+          "scanSpeedCode",
+          "expectedPointCount",
+          "actionType",
+          "actionVersion",
+          "semanticDigest"
+        ],
+        "type": "object",
+        "properties": {
+          "startWavelengthNm": {
+            "type": "number",
+            "format": "double"
+          },
+          "endWavelengthNm": {
+            "type": "number",
+            "format": "double"
+          },
+          "intervalNm": {
+            "type": "number",
+            "format": "double"
+          },
+          "scanSpeedCode": {
+            "type": "integer",
+            "format": "uint32"
+          },
+          "expectedPointCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "actionType": {
+            "type": "string"
+          },
+          "actionVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "semanticDigest": {
+            "type": "string"
+          }
+        }
+      },
+      "PendingConfirmationOperationHttpDto": {
+        "required": [
+          "operationId",
+          "deviceCommandId",
+          "actionType",
+          "authorityEpoch",
+          "hostGeneration",
+          "connectionGeneration",
+          "state",
+          "statusDetail",
+          "updatedAtUtc"
+        ],
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "deviceCommandId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "actionType": {
+            "type": "string"
+          },
+          "authorityEpoch": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "hostGeneration": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "connectionGeneration": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "type": "string"
+          },
+          "statusDetail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "updatedAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "acquisitionId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "sampleLabel": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "coverageState": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "receivedPointCount": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "expectedPointCount": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "ProblemDetails": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "title": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "status": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "instance": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "RebuildInstrumentSessionHttpRequest": {
+        "type": "object",
+        "properties": {
+          "instrumentId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "reason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "RebuildInstrumentSessionHttpResponse": {
+        "required": [
+          "accepted",
+          "succeeded",
+          "connectionSessionId",
+          "connectionGeneration",
+          "instrumentLinkState",
+          "detail"
+        ],
+        "type": "object",
+        "properties": {
+          "accepted": {
+            "type": "boolean"
+          },
+          "succeeded": {
+            "type": "boolean"
+          },
+          "connectionSessionId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "connectionGeneration": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "instrumentLinkState": {
+            "type": "string"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "RecoveryConfirmationInfo": {
+        "required": [
+          "confirmationId",
+          "operatorName",
+          "reason",
+          "confirmedAtUtc"
+        ],
+        "type": "object",
+        "properties": {
+          "confirmationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "operatorName": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "confirmedAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RegisteredInstrument": {
+        "required": [
+          "instrumentId",
+          "displayName",
+          "model",
+          "serialNumber",
+          "host",
+          "port",
+          "isEnabled"
+        ],
+        "type": "object",
+        "properties": {
+          "instrumentId": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "model": {
+            "type": "string"
+          },
+          "serialNumber": {
+            "type": "string"
+          },
+          "host": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "port": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "isEnabled": {
+            "type": "boolean"
+          },
+          "canConnect": {
+            "type": "boolean"
+          },
+          "hasConnectionDetails": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RegisterInstrument": {
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "model": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "serialNumber": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "host": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "port": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "SelectInstrumentHttpRequest": {
+        "type": "object",
+        "properties": {
+          "instrumentId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ServerPermitHttpResponse": {
+        "required": [
+          "canAcceptNewWork",
+          "persistenceConfigured",
+          "gateState",
+          "gateReason",
+          "isStartupReconciled",
+          "isCommunicationHealthy",
+          "requiresOperatorConfirmation",
+          "hasUnknownOperation",
+          "authorityEpoch",
+          "runtimeVersion",
+          "activeOperationId",
+          "canSubmitConfirmation",
+          "pendingConfirmationOperations",
+          "latestConfirmation"
+        ],
+        "type": "object",
+        "properties": {
+          "canAcceptNewWork": {
+            "type": "boolean"
+          },
+          "persistenceConfigured": {
+            "type": "boolean"
+          },
+          "gateState": {
+            "type": "string"
+          },
+          "gateReason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "isStartupReconciled": {
+            "type": "boolean"
+          },
+          "isCommunicationHealthy": {
+            "type": "boolean"
+          },
+          "requiresOperatorConfirmation": {
+            "type": "boolean"
+          },
+          "hasUnknownOperation": {
+            "type": "boolean"
+          },
+          "authorityEpoch": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "runtimeVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "activeOperationId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "canSubmitConfirmation": {
+            "type": "boolean"
+          },
+          "pendingConfirmationOperations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PendingConfirmationOperationHttpDto"
+            }
+          },
+          "latestConfirmation": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LatestConfirmationHttpDto"
+              }
+            ]
+          }
+        }
+      },
+      "SpectrumCoverageState": {
+        "type": "integer"
+      },
+      "SpectrumPointJsonDto": {
+        "required": [
+          "wavelengthNm",
+          "signalValue"
+        ],
+        "type": "object",
+        "properties": {
+          "wavelengthNm": {
+            "type": "number",
+            "format": "double"
+          },
+          "signalValue": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          }
+        }
+      },
+      "StartAcquisitionHttpRequest": {
+        "required": [
+          "startWavelengthNm",
+          "endWavelengthNm",
+          "intervalNm"
+        ],
+        "type": "object",
+        "properties": {
+          "idempotencyKey": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "instrumentId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "startWavelengthNm": {
+            "type": "number",
+            "format": "double"
+          },
+          "endWavelengthNm": {
+            "type": "number",
+            "format": "double"
+          },
+          "intervalNm": {
+            "type": "number",
+            "format": "double"
+          },
+          "scanSpeedCode": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "uint32"
+          },
+          "sampleLabel": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "StopAcquisitionHttpRequest": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "StopAcquisitionHttpResponse": {
+        "required": [
+          "status",
+          "detail",
+          "acquisition"
+        ],
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "acquisition": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AcquisitionRecord"
+              }
+            ]
+          }
+        }
+      },
+      "SystemStatusHttpResponse": {
+        "required": [
+          "instrumentId",
+          "canAcceptNewWork",
+          "serverPermit",
+          "deviceHostReadiness"
+        ],
+        "type": "object",
+        "properties": {
+          "instrumentId": {
+            "type": "string"
+          },
+          "canAcceptNewWork": {
+            "type": "boolean"
+          },
+          "serverPermit": {
+            "$ref": "#/components/schemas/ServerPermitHttpResponse"
+          },
+          "deviceHostReadiness": {
+            "$ref": "#/components/schemas/DeviceHostReadinessHttpResponse"
+          },
+          "instrumentSelection": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkstationInstrumentSelection"
+              }
+            ]
+          },
+          "currentInstrument": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CurrentInstrumentHttpResponse"
+              }
+            ]
+          }
+        }
+      },
+      "UpdateInstrument": {
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "host": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "port": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "isEnabled": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          }
+        }
+      },
+      "WorkstationInstrumentSelection": {
+        "required": [
+          "activeInstrumentId",
+          "lastInstrumentId"
+        ],
+        "type": "object",
+        "properties": {
+          "activeInstrumentId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "lastInstrumentId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "FlowPilot.Server"
+    },
+    {
+      "name": "AcquisitionEndpoints"
+    }
+  ]
+}

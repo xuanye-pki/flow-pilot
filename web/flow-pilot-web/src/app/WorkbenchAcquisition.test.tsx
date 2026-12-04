@@ -12,6 +12,9 @@ import type {
 import type { AcquisitionRecord, AcquisitionSpectrumResult, ArtifactInfo } from '../features/measurement/acquisitionTypes';
 import type { SystemStatusResponse } from '../features/measurement/recoveryTypes';
 
+const requestPath = (input: RequestInfo | URL) =>
+  new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost').pathname;
+
 class FakeRealtimeClient implements AcquisitionRealtimeClient {
   readonly subscribedInstruments: string[] = [];
   readonly subscribedAcquisitions: string[] = [];
@@ -170,7 +173,7 @@ function makeAcquisition(overrides?: Partial<AcquisitionRecord>): AcquisitionRec
 it('opens single-entry live workspaces without a sidebar', async () => {
   const user = userEvent.setup();
   const fetchImpl = vi.fn<typeof fetch>(async (input) => {
-    if (String(input).startsWith('/api/system/status')) return Response.json(makeOpenStatus());
+    if (requestPath(input).startsWith('/api/system/status')) return Response.json(makeOpenStatus());
     return Response.json({ items: [], totalCount: 0 });
   });
   render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
@@ -248,9 +251,9 @@ describe('Workbench acquisition', () => {
     let status = previous;
     let delayNext = false;
     let releasePrevious: ((response: Response) => void) | undefined;
-    const response = (body: unknown) => new Response(JSON.stringify(body));
+    const response = (body: unknown) => Response.json(body);
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
-      if (String(input).startsWith('/api/system/status')) {
+      if (requestPath(input).startsWith('/api/system/status')) {
         if (delayNext) {
           delayNext = false;
           return new Promise<Response>((resolve) => { releasePrevious = resolve; });
@@ -262,7 +265,7 @@ describe('Workbench acquisition', () => {
     render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={realtime} />);
     await screen.findByRole('button', { name: 'Instrument A · SERIAL-A' });
     await waitFor(() => {
-      const statusCalls = fetchImpl.mock.calls.filter(([url]) => String(url).startsWith('/api/system/status'));
+      const statusCalls = fetchImpl.mock.calls.filter(([url]) => requestPath(url).startsWith('/api/system/status'));
       expect(statusCalls).toHaveLength(2);
     });
 
@@ -271,7 +274,7 @@ describe('Workbench acquisition', () => {
     };
     delayNext = true;
     act(() => realtime.emitSystemStatusChanged(changed));
-    expect(releasePrevious).toBeDefined();
+    await waitFor(() => expect(releasePrevious).toBeDefined());
     status = next;
     act(() => realtime.emitSystemStatusChanged(changed));
     await screen.findByRole('button', { name: 'Instrument B · SERIAL-B' });
@@ -295,7 +298,7 @@ describe('Workbench acquisition', () => {
       },
     };
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
-      if (String(input).startsWith('/api/system/status')) {
+      if (requestPath(input).startsWith('/api/system/status')) {
         return Response.json(status);
       }
       return Response.json({
@@ -321,7 +324,7 @@ describe('Workbench acquisition', () => {
     const user = userEvent.setup();
     let failStatus = false;
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
-      if (String(input).startsWith('/api/system/status')) {
+      if (requestPath(input).startsWith('/api/system/status')) {
         if (failStatus) {
           return Response.json({ title: 'Status unavailable', detail: 'Status query failed.' }, { status: 500 });
         }

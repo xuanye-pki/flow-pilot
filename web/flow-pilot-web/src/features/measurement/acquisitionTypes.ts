@@ -1,3 +1,5 @@
+import type { components } from '../../infrastructure/http/generated/schema';
+
 export type AcquisitionStateName =
   | 'Accepted'
   | 'Armed'
@@ -69,81 +71,21 @@ export function isTerminalAcquisitionState(state: AcquisitionStateName): boolean
   );
 }
 
-export interface PassiveScanMethodSnapshot {
-  startWavelengthNm: number;
-  endWavelengthNm: number;
-  intervalNm: number;
-  scanSpeedCode: number;
-  expectedPointCount: number;
-  actionType: string;
-  actionVersion: number;
-  semanticDigest: string;
-}
+export type PassiveScanMethodSnapshot = components['schemas']['PassiveScanMethodSnapshot'];
+export type RecoveryConfirmationInfo = components['schemas']['RecoveryConfirmationInfo'];
+export type RawAcquisitionRecord = components['schemas']['AcquisitionRecord'];
 
-export interface RecoveryConfirmationInfo {
-  confirmationId: string;
-  operatorName: string;
-  reason: string;
-  confirmedAtUtc: string;
-}
-
-export interface AcquisitionRecord {
-  acquisitionId: string;
-  requestId: string;
-  instrumentId: string;
-  operationId: string | null;
-  sampleLabel: string | null;
-  methodSnapshot: PassiveScanMethodSnapshot;
-  coverageState: SpectrumCoverageStateName;
-  receivedPointCount: number;
-  expectedPointCount: number;
-  artifactId: string | null;
+export type AcquisitionRecord = Omit<RawAcquisitionRecord, 'state' | 'coverageState'> & {
   state: AcquisitionStateName;
-  failureReason: string | null;
-  version: number;
-  createdAtUtc: string;
-  updatedAtUtc: string;
-  recoveryConfirmation?: RecoveryConfirmationInfo | null;
-}
+  coverageState: SpectrumCoverageStateName;
+};
 
 export interface AcquisitionListResult {
   items: AcquisitionRecord[];
   totalCount: number;
 }
 
-export interface SpectrumPoint {
-  wavelengthNm: number;
-  signalValue: number | null;
-}
-
-export interface AcquisitionSpectrumResult {
-  acquisitionId: string;
-  artifactId: string | null;
-  isPartial: boolean;
-  pointCount: number;
-  xUnit: string;
-  yUnit: string;
-  points: SpectrumPoint[];
-}
-
-export interface ArtifactInfo {
-  artifactId: string;
-  formatId: string;
-  contentSha256: string;
-  byteLength: number;
-  isPartial: boolean;
-  pointCount: number;
-  fileName: string;
-  downloadUrl: string;
-  createdAtUtc: string;
-}
-
-export interface StartAcquisitionPayload {
-  idempotencyKey?: string;
-  instrumentId?: string;
-  startWavelengthNm: number;
-  endWavelengthNm: number;
-  intervalNm: number;
-  scanSpeedCode: number;
-  sampleLabel?: string;
-}
+export type SpectrumPoint = components['schemas']['SpectrumPointJsonDto'];
+export type AcquisitionSpectrumResult = components['schemas']['AcquisitionSpectrumHttpResponse'];
+export type ArtifactInfo = components['schemas']['ArtifactInfoHttpResponse'];
+export type StartAcquisitionPayload = components['schemas']['StartAcquisitionHttpRequest'];
