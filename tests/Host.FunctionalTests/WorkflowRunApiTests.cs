@@ -4,6 +4,10 @@ using System.Text.Json.Nodes;
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.Samples;
+using FlowPilot.Modules.ScientificData;
+using FlowPilot.Modules.ScientificData.Contracts.SpFormat;
+using FlowPilot.Modules.ScientificData.Contracts.Storage;
+using FlowPilot.Modules.ScientificProcessing;
 using FlowPilot.Modules.Workflow;
 using FlowPilot.Server;
 using FlowPilot.Server.Endpoints;
@@ -240,6 +244,103 @@ public sealed class WorkflowRunApiTests
         Assert.True(JsonNode.DeepEquals(handedOff, await reopened.GetFromJsonAsync<JsonObject>(runUrl)));
     }
 
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("MissingWavelength")]
+    [InlineData("WrongArtifact")]
+    public async Task PublishedSpectrumSettlesColourIntensityOrRetainsEvidence(string? inputProblem)
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return;
+        }
+
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(connectionString);
+        var boundary = new SimulatedScanBoundary();
+        string runUrl;
+        JsonObject expected;
+        await using (var app = await storage.StartServerAsync(boundary, enableResults: true))
+        {
+            using var client = app.GetTestClient();
+            await client.GetFromJsonAsync<JsonObject>(WorkflowUrl + "/draft");
+            var revisionId = await PublishAsync(client, 1);
+            var run = await StartRunAsync(client, await CreateSampleAsync(client), revisionId);
+            runUrl = $"{RunsUrl}/{run["runId"]!.GetValue<Guid>()}";
+            var waitId = run["preparation"]!["waitId"]!.GetValue<Guid>();
+            using var confirmed = await client.PostAsJsonAsync($"{runUrl}/waits/{waitId}/confirm", new
+            {
+                responseKey = Guid.NewGuid(),
+                operatorName = "Operator Chen",
+                instrumentId = "chianti-simulator",
+            });
+            Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
+            using (var premature = await client.GetAsync(runUrl + "/result"))
+            {
+                Assert.Equal(HttpStatusCode.NotFound, premature.StatusCode);
+            }
+
+            boundary.PublishSpectrum(inputProblem);
+            if (inputProblem is not null)
+            {
+                var blocked = await WaitForStatusAsync(client, runUrl, "CalculationNeedsAttention");
+                Assert.Equal(boundary.Acquisition!.AcquisitionId, blocked["scan"]!["evidence"]!["acquisitionId"]!.GetValue<Guid>());
+                Assert.Equal(boundary.Acquisition.ArtifactId, blocked["scan"]!["output"]!["artifactId"]!.GetValue<Guid>());
+                Assert.Equal("InvalidColourIntensityInput", blocked["result"]!["failureCode"]!.GetValue<string>());
+                Assert.Contains(inputProblem == "MissingWavelength" ? "520 nm" : "交接记录", blocked["result"]!["reason"]!.GetValue<string>());
+                Assert.Null(blocked["result"]!["calculationId"]);
+                using var failed = await client.GetAsync(runUrl + "/result");
+                Assert.Equal(HttpStatusCode.NotFound, failed.StatusCode);
+                Assert.Single(boundary.Requests);
+                return;
+            }
+
+            var completed = await WaitForStatusAsync(client, runUrl, "Completed");
+            expected = (await client.GetFromJsonAsync<JsonObject>(runUrl + "/result"))!;
+            Assert.Equal("register", completed["currentStep"]!["id"]!.GetValue<string>());
+            Assert.Equal(revisionId, completed["revision"]!["revisionId"]!.GetValue<Guid>());
+            Assert.Equal("Operator Chen", completed["preparation"]!["receipt"]!["operatorName"]!.GetValue<string>());
+            Assert.True(completed["scan"]!["target"]!["isSimulated"]!.GetValue<bool>());
+            Assert.Equal(boundary.Acquisition!.ArtifactId, expected["input"]!["artifactId"]!.GetValue<Guid>());
+            Assert.Equal(boundary.Acquisition.AcquisitionId, expected["input"]!["acquisitionId"]!.GetValue<Guid>());
+            Assert.Equal(2, expected["input"]!["pathLengthMm"]!.GetValue<double>());
+            Assert.Equal("wine-colour-intensity/v1", expected["algorithmVersion"]!.GetValue<string>());
+            Assert.Equal(7.7, expected["value"]!.GetValue<double>(), 10);
+            Assert.Equal(expected["calculationId"]!.GetValue<Guid>(), completed["result"]!["calculationId"]!.GetValue<Guid>());
+            Assert.Single(boundary.Requests);
+        }
+
+        await using var reopened = await storage.StartServerAsync(boundary, enableResults: true);
+        using var history = reopened.GetTestClient();
+        Assert.True(JsonNode.DeepEquals(expected, await history.GetFromJsonAsync<JsonObject>(runUrl + "/result")));
+        var entry = Assert.Single((await history.GetFromJsonAsync<JsonArray>(RunsUrl))!)!;
+        Assert.Equal("Completed", entry["status"]!.GetValue<string>());
+        using var downloaded = await history.GetAsync($"/api/acquisitions/{boundary.Acquisition!.AcquisitionId}/sp");
+        Assert.Equal(HttpStatusCode.OK, downloaded.StatusCode);
+        Assert.Equal($"{boundary.Acquisition.ArtifactId}.sp", downloaded.Content.Headers.ContentDisposition?.FileName?.Trim('"'));
+        Assert.Equal(expected["input"]!["contentSha256"]!.GetValue<string>(),
+            new SpSpectrumCodec().ComputeSha256Hex(await downloaded.Content.ReadAsByteArrayAsync()));
+        Assert.Single(boundary.Requests);
+    }
+
+    private static async Task<JsonObject> WaitForStatusAsync(HttpClient client, string runUrl, string status)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(50));
+        do
+        {
+            var run = (await client.GetFromJsonAsync<JsonObject>(runUrl, timeout.Token))!;
+            if (run["status"]?.GetValue<string>() == status)
+            {
+                return run;
+            }
+        }
+        while (await timer.WaitForNextTickAsync(timeout.Token));
+
+        throw new InvalidOperationException($"The run did not reach status {status}.");
+    }
+
     private static async Task<JsonObject> WaitForPhaseAsync(HttpClient client, string runUrl, string phase)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -286,13 +387,62 @@ public sealed class WorkflowRunApiTests
     }
 
     private sealed class SimulatedScanBoundary :
-        IWorkstationInstrumentService, IInstrumentRegistrationService, IMeasurementAcquisitionService
+        IWorkstationInstrumentService, IInstrumentRegistrationService, IMeasurementAcquisitionService, IManagedSpectrumStorage
     {
         private static readonly RegisteredInstrument Instrument = new("chianti-simulator", "Chianti 仪器", "GA", "SIM-CHIANTI", "127.0.0.1", 7000, true);
 
         public System.Collections.Concurrent.ConcurrentQueue<StartAcquisitionRequest> Requests { get; } = new();
         public volatile AcquisitionRecord? Acquisition;
         public volatile bool ArtifactReadable;
+        private ArtifactRecord? _publishedArtifact;
+        private byte[]? _publishedContent;
+        private bool _wrongPublishedArtifact;
+
+        public void PublishSpectrum(string? inputProblem)
+        {
+            var acquisition = Acquisition ?? throw new InvalidOperationException("Start the scan before publishing.");
+            var artifactId = Guid.NewGuid();
+            var wavelengths = Enumerable.Range(0, 401).Select(index => 780d - index).ToArray();
+            var values = new double[401];
+            values[360] = 0.2;
+            values[260] = 0.34;
+            values[160] = 1;
+            if (inputProblem == "MissingWavelength")
+            {
+                wavelengths[260] = 520.25;
+            }
+
+            var document = new SpSpectrumDocument
+            {
+                Id = acquisition.AcquisitionId.ToString(),
+                DSets = new Dictionary<string, SpDSet2D>
+                {
+                    [SpDSetNames.Spectrum] = new(new("Wavelength", SpUnitType.Nanometer, wavelengths),
+                        new("Absorbance", SpUnitType.Absorbance, values)),
+                },
+                AcquisitionMetadata = new()
+                {
+                    InstrumentId = acquisition.InstrumentId,
+                    AcquisitionId = acquisition.AcquisitionId.ToString(),
+                    OperationId = acquisition.OperationId!.Value.ToString(),
+                    ReceivedPointCount = 401,
+                    ExpectedPointCount = 401,
+                },
+            };
+            var codec = new SpSpectrumCodec();
+            _publishedContent = codec.Encode(document);
+            _publishedArtifact = new(artifactId, acquisition.OperationId!.Value, ManagedStorageOptions.DefaultArtifactFormatId,
+                $"{artifactId}.sp", codec.ComputeSha256Hex(_publishedContent), _publishedContent.Length, false, 401, DateTimeOffset.UtcNow);
+            Acquisition = acquisition with
+            {
+                State = AcquisitionState.Completed,
+                CoverageState = SpectrumCoverageState.Full,
+                ReceivedPointCount = 401,
+                ArtifactId = artifactId,
+            };
+            _wrongPublishedArtifact = inputProblem == "WrongArtifact";
+            ArtifactReadable = true;
+        }
 
         public WorkstationInstrumentSelection Selection { get; } = new(Instrument.InstrumentId, null);
 
@@ -323,8 +473,30 @@ public sealed class WorkflowRunApiTests
         public Task<ArtifactDownloadResult?> GetArtifactDownloadAsync(Guid id, CancellationToken ct) =>
             Task.FromResult<ArtifactDownloadResult?>(ArtifactReadable &&
                 Acquisition is { ArtifactId: { } artifactId } acquisition && acquisition.AcquisitionId == id
-                    ? new(artifactId, $"{artifactId}.sp", "test-sha256", [1])
+                    ? new(artifactId, $"{artifactId}.sp", _publishedArtifact?.ContentSha256 ?? "test-sha256", _publishedContent ?? [1])
                     : null);
+
+        public Task<(ArtifactRecord Artifact, byte[] Content)?> ReadArtifactBytesAsync(Guid artifactId, CancellationToken ct) =>
+            Task.FromResult<(ArtifactRecord Artifact, byte[] Content)?>(_publishedArtifact?.ArtifactId == artifactId &&
+                _publishedContent is { } content ? (_wrongPublishedArtifact ? _publishedArtifact with { ArtifactId = Guid.Empty } : _publishedArtifact, content) : null);
+
+        public Task<CommitOperationSnapshot> EnsureCommitOperationAsync(BeginCommitOperationRequest request, CancellationToken ct) =>
+            throw new NotSupportedException();
+        public Task<ChunkReceiveResult> ReceiveChunkAsync(ReceiveSpectrumChunkRequest request, CancellationToken ct) =>
+            throw new NotSupportedException();
+        public Task<SealAndPublishResult> SealAndPublishAsync(SealAndPublishRequest request, CancellationToken ct) =>
+            throw new NotSupportedException();
+        public Task<CommitOperationSnapshot?> GetCommitOperationAsync(Guid id, CancellationToken ct) => throw new NotSupportedException();
+        public Task<ArtifactRecord?> GetArtifactByCommitOperationAsync(Guid id, CancellationToken ct) => throw new NotSupportedException();
+        public Task<ArtifactRecord?> GetArtifactAsync(Guid id, CancellationToken ct) => throw new NotSupportedException();
+        public Task<SpSpectrumDocument> ReadArtifactSpectrumAsync(Guid id, SpDecodeOptions? options, CancellationToken ct) =>
+            throw new NotSupportedException();
+        public Task<IReadOnlyList<SpectrumChunkPoint>> ReadStagedSpectrumPointsAsync(Guid id, string streamId, CancellationToken ct) =>
+            throw new NotSupportedException();
+        public Task<CloseFailedResult> CloseFailedAsync(CloseFailedRequest request, CancellationToken ct) =>
+            throw new NotSupportedException();
+        public Task<ReconciliationSummary> ReconcilePendingOperationsAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Task<StagingCleanupResult> CleanupStagingAsync(StagingCleanupRequest request, CancellationToken ct) => throw new NotSupportedException();
 
         public Task InitializeAsync(CancellationToken ct) => throw new NotSupportedException();
         public Task SynchronizeHostAsync(CancellationToken ct) => throw new NotSupportedException();
@@ -347,6 +519,7 @@ public sealed class WorkflowRunApiTests
     {
         private readonly string _workflowSchema = "workflow_test_" + Guid.NewGuid().ToString("N");
         private readonly string _samplesSchema = "samples_test_" + Guid.NewGuid().ToString("N");
+        private readonly string _processingSchema = "processing_test_" + Guid.NewGuid().ToString("N");
 
         public static async Task<WorkflowRunTestStorage> CreateAsync(string connectionString)
         {
@@ -356,6 +529,7 @@ public sealed class WorkflowRunApiTests
                 await storage.ApplyMigrationAsync("0007_workflow_definitions.sql");
                 await storage.ApplyMigrationAsync("0008_workflow_runs.sql");
                 await storage.ApplyMigrationAsync("0009_workflow_scan_execution.sql");
+                await storage.ApplyMigrationAsync("0010_workflow_colour_results.sql");
                 return storage;
             }
             catch
@@ -376,11 +550,13 @@ public sealed class WorkflowRunApiTests
                 .Replace("EXISTS workflow;", $"EXISTS {_workflowSchema};", StringComparison.Ordinal)
                 .Replace("workflow.", _workflowSchema + ".", StringComparison.Ordinal)
                 .Replace("EXISTS samples;", $"EXISTS {_samplesSchema};", StringComparison.Ordinal)
-                .Replace("samples.", _samplesSchema + ".", StringComparison.Ordinal);
+                .Replace("samples.", _samplesSchema + ".", StringComparison.Ordinal)
+                .Replace("EXISTS scientific_processing;", $"EXISTS {_processingSchema};", StringComparison.Ordinal)
+                .Replace("scientific_processing.", _processingSchema + ".", StringComparison.Ordinal);
             await ExecuteAsync(sql);
         }
 
-        public async Task<WebApplication> StartServerAsync(SimulatedScanBoundary? boundary = null)
+        public async Task<WebApplication> StartServerAsync(SimulatedScanBoundary? boundary = null, bool enableResults = false)
         {
             var settings = new NpgsqlConnectionStringBuilder(connectionString) { SearchPath = _workflowSchema, Pooling = false };
             var builder = WebApplication.CreateBuilder();
@@ -389,6 +565,14 @@ public sealed class WorkflowRunApiTests
             builder.Services.AddWorkflowDefinitions(settings.ConnectionString);
             settings.SearchPath = _samplesSchema;
             builder.Services.AddSamplesPersistence(settings.ConnectionString);
+            settings.SearchPath = _processingSchema;
+            builder.Services.AddColourIntensityCalculations(settings.ConnectionString);
+            if (enableResults && boundary is not null)
+            {
+                builder.Services.AddScientificDataModule();
+                builder.Services.AddSingleton<IManagedSpectrumStorage>(boundary);
+                builder.Services.AddHostedService<WorkflowResultCoordinator>();
+            }
             if (boundary is not null)
             {
                 builder.Configuration["FlowPilot:Workflows:Chianti:SimulatorSerialNumber"] = "SIM-CHIANTI";
@@ -402,11 +586,15 @@ public sealed class WorkflowRunApiTests
             app.MapWorkflowApi();
             app.MapSamplesApi();
             app.MapWorkflowRunApi();
+            if (enableResults)
+            {
+                app.MapAcquisitionApi();
+            }
             await app.StartAsync();
             return app;
         }
 
-        public async ValueTask DisposeAsync() => await ExecuteAsync($"DROP SCHEMA IF EXISTS {_workflowSchema}, {_samplesSchema} CASCADE;");
+        public async ValueTask DisposeAsync() => await ExecuteAsync($"DROP SCHEMA IF EXISTS {_workflowSchema}, {_samplesSchema}, {_processingSchema} CASCADE;");
 
         private async Task ExecuteAsync(string sql)
         {

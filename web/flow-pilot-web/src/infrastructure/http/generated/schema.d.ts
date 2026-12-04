@@ -233,6 +233,16 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/workflows/chianti/runs/{runId}/result": {
+    get: operations["GetChiantiWorkflowResult"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/workflows/chianti/runs/{runId}/scan": {
     post: operations["BeginChiantiWorkflowScan"];
     get?: never;
@@ -306,6 +316,29 @@ export interface components {
     };
     BeginScanRequest: {
       instrumentId: null | string;
+    };
+    ColourIntensityCalculation: {
+      calculationId: string;
+      input: components["schemas"]["ColourIntensityInput"];
+      algorithmVersion: string;
+      referencePathLengthMm: number;
+      readings: components["schemas"]["ColourIntensityReading"][];
+      value: number;
+    };
+    ColourIntensityInput: {
+      runId: string;
+      calculationNodeId: string;
+      acquisitionId: string;
+      artifactId: string;
+      operationId: string;
+      contentSha256: string;
+      pointCount: number;
+      pathLengthMm: number;
+    };
+    ColourIntensityReading: {
+      wavelengthNm: number;
+      absorbance: number;
+      normalizedAbsorbance: number;
     };
     ConfirmPreparationRequest: {
       responseKey: string;
@@ -623,6 +656,11 @@ export interface components {
       instruction: string;
       receipt?: null | components["schemas"]["WorkflowPreparationReceipt"];
     };
+    WorkflowResultExecution: {
+      calculationId: null | string;
+      failureCode?: null | string;
+      reason?: null | string;
+    };
     WorkflowRevision: {
       revisionId: string;
       definitionId: string;
@@ -648,8 +686,9 @@ export interface components {
       preparation: components["schemas"]["WorkflowPreparationWait"];
       startedAtUtc: string;
       scan?: null | components["schemas"]["WorkflowScanExecution"];
+      result?: null | components["schemas"]["WorkflowResultExecution"];
     };
-    WorkflowRunStatus: "WaitingForPreparation" | "PendingScan" | "ScanNeedsAttention" | "PendingCalculation";
+    WorkflowRunStatus: "WaitingForPreparation" | "PendingScan" | "ScanNeedsAttention" | "PendingCalculation" | "CalculationNeedsAttention" | "PendingRegistration" | "Completed";
     WorkflowRunSummary: {
       runId: string;
       sample: components["schemas"]["WorkflowSampleSnapshot"];
@@ -1724,6 +1763,35 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["WorkflowRun"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  GetChiantiWorkflowResult: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        runId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ColourIntensityCalculation"];
         };
       };
       404: {

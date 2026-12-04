@@ -7,6 +7,7 @@ using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.Samples;
 using FlowPilot.Modules.ScientificData;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
+using FlowPilot.Modules.ScientificProcessing;
 using FlowPilot.Modules.Workflow;
 using FlowPilot.Server;
 using FlowPilot.Server.DeviceHostAdapter;
@@ -129,6 +130,8 @@ using (singleInstanceLock)
         builder.Services.AddSamplesPersistence(storageOptions.ConnectionString);
         builder.Services.AddSingleton<WorkflowScanCoordinator>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<WorkflowScanCoordinator>());
+        builder.Services.AddColourIntensityCalculations(storageOptions.ConnectionString);
+        builder.Services.AddHostedService<WorkflowResultCoordinator>();
 
         var rescanMs = builder.Configuration.GetValue<int?>("FlowPilot:Measurement:RescanIntervalMs") ?? 2000;
         var pageLimit = builder.Configuration.GetValue<int?>("FlowPilot:Measurement:PageLimit") ?? 50;
