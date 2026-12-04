@@ -1809,3 +1809,86 @@ it('saves and reopens the live Chianti draft, locates server rejection, and keep
     vi.unstubAllGlobals();
   }
 }, 15_000);
+
+it('reopens the same Chianti run in the workbench and confirms preparation for the selected revision', async () => {
+  const user = userEvent.setup();
+  const sample = { sampleId: 'e6f8f642-dd2d-4d71-a565-111111111111', name: 'Chianti 1' };
+  const revision = { revisionId: 'e6f8f642-dd2d-4d71-a565-222222222222', definitionId: 'chianti-colour-analysis',
+    revisionNumber: 1, draftVersion: 1, publishedAtUtc: '2026-12-04T00:00:00Z' };
+  const latest = { ...revision, revisionId: 'e6f8f642-dd2d-4d71-a565-333333333333', revisionNumber: 2, draftVersion: 2 };
+  const started = {
+    runId: 'e6f8f642-dd2d-4d71-a565-444444444444', sample, revision, workflowTitle: 'Chianti 单样品色强分析',
+    status: 'WaitingForPreparation', startedAtUtc: '2026-12-04T00:30:00Z',
+    currentStep: { id: 'prepare', title: '制样确认', typeId: 'manual.confirm', typeVersion: '1.0.0' },
+    preparation: { waitId: 'e6f8f642-dd2d-4d71-a565-555555555555', instruction: '清洗并装入 2 mm 比色皿。' },
+  };
+  const runsPath = '/api/workflows/chianti/runs';
+  let hasSample = false;
+  let run: typeof started | null = null;
+  const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+    const request = input as Request;
+    const path = new URL(request.url).pathname;
+    if (path === '/api/instruments') return Response.json([]);
+    if (path === '/api/system/status') return Response.json(makeOpenStatus());
+    if (path === '/api/workflows/chianti/revisions') return Response.json([latest, revision]);
+    if (path === '/api/samples') {
+      if (request.method === 'POST') {
+        expect(await request.json()).toEqual({ name: sample.name });
+        hasSample = true;
+        return Response.json(sample, { status: 201 });
+      }
+      return Response.json(hasSample ? [sample] : []);
+    }
+    if (path === runsPath) {
+      if (request.method === 'POST') {
+        expect(await request.json()).toEqual({ sampleId: sample.sampleId, revisionId: revision.revisionId });
+        run = started;
+        return Response.json(run, { status: 201 });
+      }
+      return Response.json(run ? [{ ...run, revisionNumber: run.revision.revisionNumber }] : []);
+    }
+    if (path === runsPath + '/' + started.runId) return Response.json(run);
+    if (path === runsPath + '/' + started.runId + '/waits/' + started.preparation.waitId + '/confirm') {
+      const body = await request.json();
+      expect(body).toEqual({ responseKey: expect.any(String), operatorName: '李明' });
+      const receipt = { ...body, runId: started.runId, waitId: started.preparation.waitId,
+        nextNodeId: 'scan', confirmedAtUtc: '2026-12-04T00:35:00Z' };
+      run = { ...started, status: 'PendingScan',
+        currentStep: { id: 'scan', title: '可见光扫描', typeId: 'measurement.scan', typeVersion: '1.0.0' },
+        preparation: { ...started.preparation, ...{ receipt } } };
+      return Response.json(receipt);
+    }
+    return Response.json({ code: 'NotFound' }, { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetchImpl);
+  const open = async () => {
+    const workbench = render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
+    await user.click(screen.getByRole('button', { name: '打开 工作流运行' }));
+    return workbench;
+  };
+  const panel = () => within(screen.getByRole('tabpanel'));
+
+  try {
+    const workbench = await open();
+    await user.type(await panel().findByLabelText('新样品名称', undefined, { timeout: 5_000 }), sample.name);
+    await user.click(panel().getByRole('button', { name: '录入样品' }));
+    expect(await panel().findByRole('option', { name: /Chianti 1/ })).toBeInTheDocument();
+    await panel().findByRole('option', { name: /^V1/ });
+    await user.selectOptions(panel().getByLabelText('已发布修订'), revision.revisionId);
+    await user.click(panel().getByRole('button', { name: '启动运行' }));
+    expect(await screen.findByText(started.preparation.instruction, undefined, { timeout: 5_000 })).toBeInTheDocument();
+    expect(panel().getByText(started.runId)).toBeInTheDocument();
+    workbench.unmount();
+
+    await open();
+    await user.click(await panel().findByRole('button', { name: '打开运行 Chianti 1' }));
+    expect(await screen.findByText(started.preparation.instruction, undefined, { timeout: 5_000 })).toBeInTheDocument();
+    expect(panel().getByText(started.runId)).toBeInTheDocument();
+    await user.type(panel().getByLabelText('操作员姓名'), '李明');
+    await user.click(panel().getByRole('button', { name: '确认制样' }));
+    expect(await panel().findByText('待扫描')).toBeInTheDocument();
+    expect(panel().getByText(started.runId)).toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}, 15_000);

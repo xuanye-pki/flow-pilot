@@ -1,0 +1,173 @@
+using System.Text.Json;
+using Dapper;
+using FlowPilot.Modules.Workflow.Contracts;
+using FlowPilot.Modules.Workflow.Domain;
+using Npgsql;
+
+namespace FlowPilot.Modules.Workflow.Infrastructure;
+
+internal sealed class PostgresWorkflowRuns(string connectionString, IWorkflowRevisions revisions) : IWorkflowRuns
+{
+    private const string RunColumns = """
+        r.run_id AS RunId, r.sample_id AS SampleId, r.sample_name AS SampleName,
+        r.status AS Status, r.started_at_utc AS StartedAtUtc, v.revision_number AS RevisionNumber
+        """;
+    private const string FromChiantiRuns = """
+        FROM runs r JOIN definition_revisions v ON r.revision_id = v.revision_id
+        WHERE v.definition_id = @DefinitionId
+        """;
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    public async Task<WorkflowRun?> StartRunAsync(WorkflowSampleSnapshot sample, Guid revisionId, CancellationToken ct = default)
+    {
+        var revision = await revisions.GetRevisionAsync(revisionId, ct);
+        if (revision is null)
+        {
+            return null;
+        }
+
+        var (runId, waitId) = (Guid.NewGuid(), Guid.NewGuid());
+        var preparation = revision.Plan.Steps[0];
+        var status = WorkflowRunStatus.WaitingForPreparation;
+        await using var connection = new NpgsqlConnection(connectionString);
+        var startedAt = await connection.QuerySingleAsync<DateTime>(new CommandDefinition("""
+            INSERT INTO runs (run_id, revision_id, sample_id, sample_name, status, current_node_id, preparation_wait_id)
+            VALUES (@RunId, @RevisionId, @SampleId, @SampleName, @Status, @NodeId, @WaitId)
+            RETURNING started_at_utc;
+            """, new
+        {
+            RunId = runId,
+            RevisionId = revisionId,
+            sample.SampleId,
+            SampleName = sample.Name,
+            Status = status.ToString(),
+            NodeId = preparation.Id,
+            WaitId = waitId,
+        }, cancellationToken: ct));
+        return new(runId, sample, ToSummary(revision), revision.Plan.Title, status, preparation,
+            new(waitId, preparation.ManualConfirmation!.Instruction), new(startedAt));
+    }
+
+    public async Task<WorkflowRun?> GetRunAsync(Guid runId, CancellationToken ct = default)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        var row = await ReadRunAsync(connection, runId, ct);
+        if (row is null)
+        {
+            return null;
+        }
+
+        var plan = ReadPlan(row);
+        return new(row.RunId, new(row.SampleId, row.SampleName),
+            new(row.RevisionId, ChiantiWorkflow.DefinitionId, row.RevisionNumber, row.DraftVersion, new(row.PublishedAtUtc)),
+            plan.Title, Enum.Parse<WorkflowRunStatus>(row.Status), plan.Steps.Single(step => step.Id == row.CurrentNodeId),
+            new(row.WaitId, plan.Steps[0].ManualConfirmation!.Instruction, ReadReceipt(row, plan.Steps[1].Id)),
+            new(row.StartedAtUtc));
+    }
+
+    public async Task<IReadOnlyList<WorkflowRunSummary>> ListRunsAsync(CancellationToken ct = default)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        var rows = await connection.QueryAsync<RunRow>(new CommandDefinition(
+            "SELECT " + RunColumns + "\n" + FromChiantiRuns + " ORDER BY r.started_at_utc DESC, r.run_id;",
+            new { ChiantiWorkflow.DefinitionId }, cancellationToken: ct));
+        return rows.Select(row => new WorkflowRunSummary(row.RunId, new(row.SampleId, row.SampleName),
+            row.RevisionNumber, Enum.Parse<WorkflowRunStatus>(row.Status), new(row.StartedAtUtc))).ToArray();
+    }
+
+    public async Task<WorkflowPreparationResult> ConfirmPreparationAsync(
+        Guid runId, Guid waitId, Guid responseKey, string operatorName, CancellationToken ct = default)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        var row = await ReadRunAsync(connection, runId, ct);
+        if (row is null)
+        {
+            return new(WorkflowPreparationStatus.RunNotFound);
+        }
+
+        if (row.WaitId != waitId)
+        {
+            return new(WorkflowPreparationStatus.WaitMismatch);
+        }
+
+        var nextNodeId = ReadPlan(row).Steps[1].Id;
+        if (row.ResponseKey is null)
+        {
+            var confirmedAt = await connection.QuerySingleOrDefaultAsync<DateTime?>(new CommandDefinition("""
+                UPDATE runs
+                SET status = @PendingScan, current_node_id = @NextNodeId, preparation_response_key = @ResponseKey,
+                    preparation_operator_name = @OperatorName, preparation_confirmed_at_utc = NOW()
+                WHERE run_id = @RunId AND preparation_wait_id = @WaitId
+                    AND status = @Waiting AND preparation_response_key IS NULL
+                RETURNING preparation_confirmed_at_utc;
+                """, new
+            {
+                RunId = runId,
+                WaitId = waitId,
+                ResponseKey = responseKey,
+                OperatorName = operatorName,
+                NextNodeId = nextNodeId,
+                PendingScan = nameof(WorkflowRunStatus.PendingScan),
+                Waiting = nameof(WorkflowRunStatus.WaitingForPreparation),
+            }, cancellationToken: ct));
+            if (confirmedAt is { } timestamp)
+            {
+                return new(WorkflowPreparationStatus.Confirmed,
+                    new(runId, waitId, responseKey, operatorName, new(timestamp), nextNodeId));
+            }
+
+            // Read the committed receipt after a concurrent response wins the conditional update.
+            row = await ReadRunAsync(connection, runId, ct);
+            if (row is null)
+            {
+                return new(WorkflowPreparationStatus.RunNotFound);
+            }
+        }
+
+        var receipt = ReadReceipt(row, nextNodeId);
+        return receipt is not null && receipt.ResponseKey == responseKey && receipt.OperatorName == operatorName
+            ? new(WorkflowPreparationStatus.Confirmed, receipt)
+            : new(WorkflowPreparationStatus.ResponseConflict);
+    }
+
+    private static Task<RunRow?> ReadRunAsync(NpgsqlConnection connection, Guid runId, CancellationToken ct) =>
+        connection.QuerySingleOrDefaultAsync<RunRow>(new CommandDefinition(
+            "SELECT " + RunColumns + """
+            , r.revision_id AS RevisionId, r.current_node_id AS CurrentNodeId, r.preparation_wait_id AS WaitId,
+              r.preparation_response_key AS ResponseKey, r.preparation_operator_name AS OperatorName,
+              r.preparation_confirmed_at_utc AS ConfirmedAtUtc, v.draft_version AS DraftVersion,
+              v.published_at_utc AS PublishedAtUtc, v.execution_plan::text AS ExecutionPlan
+            """ + "\n" + FromChiantiRuns + " AND r.run_id = @RunId;",
+            new { ChiantiWorkflow.DefinitionId, RunId = runId }, cancellationToken: ct));
+
+    private static WorkflowExecutionPlan ReadPlan(RunRow row) =>
+        JsonSerializer.Deserialize<WorkflowExecutionPlan>(row.ExecutionPlan, JsonOptions)
+            ?? throw new InvalidDataException("Missing stored workflow execution plan.");
+
+    private static WorkflowPreparationReceipt? ReadReceipt(RunRow row, string nextNodeId) =>
+        row.ResponseKey is { } responseKey
+            ? new(row.RunId, row.WaitId, responseKey, row.OperatorName!, new(row.ConfirmedAtUtc!.Value), nextNodeId)
+            : null;
+
+    private static WorkflowRevisionSummary ToSummary(WorkflowRevision revision) =>
+        new(revision.RevisionId, revision.DefinitionId, revision.RevisionNumber, revision.DraftVersion, revision.PublishedAtUtc);
+
+    private sealed class RunRow
+    {
+        public Guid RunId { get; init; }
+        public Guid SampleId { get; init; }
+        public string SampleName { get; init; } = "";
+        public string Status { get; init; } = "";
+        public DateTime StartedAtUtc { get; init; }
+        public Guid RevisionId { get; init; }
+        public int RevisionNumber { get; init; }
+        public long DraftVersion { get; init; }
+        public DateTime PublishedAtUtc { get; init; }
+        public string ExecutionPlan { get; init; } = "";
+        public string CurrentNodeId { get; init; } = "";
+        public Guid WaitId { get; init; }
+        public Guid? ResponseKey { get; init; }
+        public string? OperatorName { get; init; }
+        public DateTime? ConfirmedAtUtc { get; init; }
+    }
+}

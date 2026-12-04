@@ -96,6 +96,8 @@ public static class OpenApiSetup
         app.MapAcquisitionApi();
         app.MapInstrumentApi();
         app.MapWorkflowApi();
+        app.MapSamplesApi();
+        app.MapWorkflowRunApi();
         return app;
     }
 

@@ -4,6 +4,7 @@ using FlowPilot.Modules.Instruments;
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement;
 using FlowPilot.Modules.Measurement.Contracts;
+using FlowPilot.Modules.Samples;
 using FlowPilot.Modules.ScientificData;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
 using FlowPilot.Modules.Workflow;
@@ -125,6 +126,7 @@ using (singleInstanceLock)
     {
         builder.Services.AddServerIntegration();
         builder.Services.AddWorkflowDefinitions(storageOptions.ConnectionString);
+        builder.Services.AddSamplesPersistence(storageOptions.ConnectionString);
 
         var rescanMs = builder.Configuration.GetValue<int?>("FlowPilot:Measurement:RescanIntervalMs") ?? 2000;
         var pageLimit = builder.Configuration.GetValue<int?>("FlowPilot:Measurement:PageLimit") ?? 50;
@@ -201,6 +203,8 @@ using (singleInstanceLock)
     {
         app.MapInstrumentApi();
         app.MapWorkflowApi();
+        app.MapSamplesApi();
+        app.MapWorkflowRunApi();
     }
     app.MapHub<AcquisitionHub>("/hubs/acquisitions");
 
