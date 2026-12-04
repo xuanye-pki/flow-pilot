@@ -783,7 +783,105 @@ public sealed class SystemStatusAndSpRouteTests : IAsyncLifetime
         public Task<RebuildInstrumentSessionResult> RebuildInstrumentSessionAsync(string? reason = null, CancellationToken cancellationToken = default) => Task.FromResult(RebuildResult);
     }
 
-    private sealed class StubMeasurementService(Guid acqId, Guid? opId = null) : IMeasurementAcquisitionService
+    [Fact]
+    public async Task ConfirmRecoveryWithMissingRequiredFieldsReturnsStructuredInvalidConfirmationBadRequest()
+    {
+        var gateState = new RuntimeGateState();
+        gateState.MarkStartupReconciled(requiresOperatorConfirmation: true);
+
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(gateState);
+        builder.Services.AddSingleton<IDeviceHostGateway>(new StubDeviceHostGateway
+        {
+            Snapshot = new DeviceHostSessionSnapshot(
+                DeviceHostId: "host-1",
+                HostSessionId: "hs-1",
+                HostGeneration: 1,
+                ConnectionSessionId: "cs-1",
+                ConnectionGeneration: 1,
+                AccessGeneration: 1,
+                AuthorityEpoch: 1,
+                ControlStreamConnected: true,
+                SpectrumStreamConnected: true,
+                ControlConnectionId: "c1",
+                SpectrumConnectionId: "s1",
+                CanAcceptNewOrdinaryWork: false,
+                RequiresReconciliation: false,
+                RequiresOperatorConfirmation: true,
+                HardwareIdentity: null,
+                LastGateReason: null,
+                InstrumentLinkState: InstrumentLinkState.Connected,
+                InstrumentState: "Idle"),
+        });
+        builder.Services.AddSingleton<IInstrumentRuntimeService>(new StubInstrumentRuntimeService());
+
+        await using var app = builder.Build();
+        app.MapAcquisitionApi();
+        await app.StartAsync();
+        try
+        {
+            using var client = app.GetTestClient();
+            using var resp = await client.PostAsync(
+                "/api/system/confirm-recovery",
+                new StringContent("{\"operatorName\":\"Dr. Lin\",\"expectedRuntimeVersion\":8}", System.Text.Encoding.UTF8, "application/json"));
+
+            Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            Assert.Equal("InvalidConfirmation", doc.RootElement.GetProperty("code").GetString());
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+    }
+
+    [Fact]
+    public async Task GetAcquisitionByIdempotencyKeyReturnsRecordNotFoundAndBadRequest()
+    {
+        var acqId = Guid.NewGuid();
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton<IMeasurementAcquisitionService>(new StubMeasurementService(acqId, knownIdempotencyKey: "key-known-1"));
+
+        await using var app = builder.Build();
+        app.MapAcquisitionApi();
+        await app.StartAsync();
+        try
+        {
+            using var client = app.GetTestClient();
+
+            using var okResp = await client.GetAsync("/api/acquisitions/by-idempotency-key?idempotencyKey=key-known-1");
+            var okBody = await okResp.Content.ReadAsStringAsync();
+            Assert.True(okResp.StatusCode == HttpStatusCode.OK, $"Expected 200 OK but got {(int)okResp.StatusCode}: {okBody}");
+            using (var doc = JsonDocument.Parse(okBody))
+            {
+                Assert.Equal(acqId.ToString("D"), doc.RootElement.GetProperty("acquisitionId").GetString());
+            }
+
+            using var notFoundResp = await client.GetAsync("/api/acquisitions/by-idempotency-key?idempotencyKey=key-missing");
+            Assert.Equal(HttpStatusCode.NotFound, notFoundResp.StatusCode);
+            using (var doc = JsonDocument.Parse(await notFoundResp.Content.ReadAsStringAsync()))
+            {
+                Assert.Equal("NotFound", doc.RootElement.GetProperty("code").GetString());
+            }
+
+            using var badResp = await client.GetAsync("/api/acquisitions/by-idempotency-key?idempotencyKey=%20");
+            Assert.Equal(HttpStatusCode.BadRequest, badResp.StatusCode);
+            using (var doc = JsonDocument.Parse(await badResp.Content.ReadAsStringAsync()))
+            {
+                Assert.Equal("InvalidIdempotencyKey", doc.RootElement.GetProperty("code").GetString());
+            }
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+    }
+
+    private sealed class StubMeasurementService(Guid acqId, Guid? opId = null, string? knownIdempotencyKey = null) : IMeasurementAcquisitionService
     {
         private readonly Guid _artifactId = Guid.NewGuid();
         private readonly byte[] _spBytes = [1, 2, 3, 4];
@@ -798,6 +896,10 @@ public sealed class SystemStatusAndSpRouteTests : IAsyncLifetime
                 new PassiveScanMethodSnapshot(600, 500, 1, 7, 101, "PassiveScan", 1, "digest"),
                 SpectrumCoverageState.Full, 101, 101, _artifactId, AcquisitionState.Completed,
                 null, 1, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow));
+        public Task<AcquisitionRecord?> GetAcquisitionByIdempotencyKeyAsync(string idempotencyKey, CancellationToken cancellationToken = default)
+            => knownIdempotencyKey is not null && string.Equals(idempotencyKey, knownIdempotencyKey, StringComparison.Ordinal)
+                ? GetAcquisitionAsync(acqId, cancellationToken)
+                : Task.FromResult<AcquisitionRecord?>(null);
         public Task<AcquisitionListResult> ListAcquisitionsAsync(int limit = 50, int offset = 0, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
         public Task<IReadOnlyDictionary<Guid, AcquisitionRecord>> GetAcquisitionsByOperationIdsAsync(IReadOnlyList<Guid> operationIds, CancellationToken cancellationToken = default)

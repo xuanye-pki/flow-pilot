@@ -4,30 +4,64 @@ import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ApiError } from '../../infrastructure/http/apiError';
 import type { InstrumentApiClient, RegisteredInstrument, WorkstationInstrumentSelection } from './instrumentApi';
 
 interface InstrumentManagementPanelProps {
   api: InstrumentApiClient;
   selection: WorkstationInstrumentSelection | null;
   instruments: RegisteredInstrument[];
+  instrumentLinkState?: string;
+  statusInstrumentId?: string;
   onInstrumentsChanged: (instruments: RegisteredInstrument[]) => void;
   onSelectionChanged: () => Promise<void>;
 }
 
 export function InstrumentManagementPanel({
-  api, selection, instruments, onInstrumentsChanged, onSelectionChanged,
+  api,
+  selection,
+  instruments,
+  instrumentLinkState,
+  statusInstrumentId,
+  onInstrumentsChanged,
+  onSelectionChanged,
 }: InstrumentManagementPanelProps) {
   const [editing, setEditing] = useState<RegisteredInstrument | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [chosenId, setChosenId] = useState<string | null>(null);
+  const [reconcileTick, setReconcileTick] = useState(0);
+  const unknownSelectionTargetRef = useRef<string | null | undefined>(undefined);
   const activeId = selection?.activeInstrumentId;
   const selectionId = chosenId ?? activeId ?? selection?.lastInstrumentId ?? '';
   const connectable = instruments.filter((instrument) => instrument.canConnect);
   const editingCurrent = editing?.instrumentId === activeId;
   const currentInstrument = instruments.find((instrument) => instrument.instrumentId === activeId);
+
+  useEffect(() => {
+    const pendingTarget = unknownSelectionTargetRef.current;
+    if (pendingTarget === undefined) {
+      return;
+    }
+
+    const connected =
+      pendingTarget !== null &&
+      activeId === pendingTarget &&
+      statusInstrumentId === pendingTarget &&
+      instrumentLinkState === 'CONNECTED';
+    const disconnected =
+      pendingTarget === null &&
+      activeId === null &&
+      (instrumentLinkState === 'NOT_SELECTED' || statusInstrumentId === '');
+
+    if (connected || disconnected) {
+      unknownSelectionTargetRef.current = undefined;
+      setChosenId(null);
+      setError(null);
+    }
+  }, [activeId, instrumentLinkState, statusInstrumentId, reconcileTick]);
 
   useEffect(() => {
     let disposed = false;
@@ -77,16 +111,24 @@ export function InstrumentManagementPanel({
   async function changeSelection(instrumentId: string | null) {
     setSaving(true);
     setError(null);
+    unknownSelectionTargetRef.current = undefined;
     try {
       await api.select(instrumentId);
       setChosenId(null);
     } catch (err) {
+      if (!(err instanceof ApiError && err.status >= 400 && err.status < 500)) {
+        unknownSelectionTargetRef.current = instrumentId;
+      }
       const target = instruments.find((instrument) => instrument.instrumentId === instrumentId);
       const message = err instanceof Error ? err.message : 'Could not change the current instrument.';
       setError(target ? `${target.displayName ?? target.serialNumber}: ${message}` : message);
     } finally {
-      await onSelectionChanged();
-      setSaving(false);
+      try {
+        await onSelectionChanged();
+      } finally {
+        setReconcileTick((tick) => tick + 1);
+        setSaving(false);
+      }
     }
   }
 

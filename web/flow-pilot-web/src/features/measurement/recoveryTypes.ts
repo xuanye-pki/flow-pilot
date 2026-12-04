@@ -1,11 +1,6 @@
-import type { WorkstationInstrumentSelection } from '../instruments/instrumentApi';
+import type { components } from '../../infrastructure/http/generated/schema';
 
-export interface DeviceHardwareIdentity {
-  serialNumber: string;
-  model: string;
-  firmwareVersion: string;
-  hardwareVersion: string;
-}
+export type DeviceHardwareIdentity = components['schemas']['DeviceHardwareIdentity'];
 
 export type InstrumentLinkState =
   | 'UNSPECIFIED'
@@ -32,104 +27,36 @@ export type HostBlockingReasonCode =
   | 'SHUTTING_DOWN'
   | 'INSTRUMENT_NOT_SELECTED';
 
-export interface HostBlockingReason {
+export type HostBlockingReason = Omit<components['schemas']['HostBlockingReasonHttpDto'], 'code'> & {
   code: HostBlockingReasonCode | string;
-  summary: string;
-  nextStep: string;
-}
+};
 
-export interface PendingConfirmationOperation {
-  operationId: string;
-  deviceCommandId: string;
-  actionType: string;
-  authorityEpoch: number;
-  hostGeneration: number;
-  connectionGeneration: number;
-  state: string;
-  statusDetail: string | null;
-  updatedAtUtc: string;
-  acquisitionId?: string | null;
-  sampleLabel?: string | null;
-  coverageState?: string | null;
-  receivedPointCount?: number | null;
-  expectedPointCount?: number | null;
-}
+export type PendingConfirmationOperation = components['schemas']['PendingConfirmationOperationHttpDto'];
+export type LatestConfirmationSummary = components['schemas']['LatestConfirmationHttpDto'];
+export type ServerPermitStatus = components['schemas']['ServerPermitHttpResponse'];
 
-export interface LatestConfirmationSummary {
-  confirmationId: string;
-  operatorName: string;
-  reason: string;
-  resultingRuntimeVersion: number;
-  confirmedAtUtc: string;
-}
-
-export interface ServerPermitStatus {
-  canAcceptNewWork: boolean;
-  persistenceConfigured: boolean;
-  gateState: string;
-  gateReason: string | null;
-  isStartupReconciled: boolean;
-  isCommunicationHealthy: boolean;
-  requiresOperatorConfirmation: boolean;
-  hasUnknownOperation: boolean;
-  authorityEpoch: number;
-  runtimeVersion: number | null;
-  activeOperationId: string | null;
-  canSubmitConfirmation: boolean;
-  pendingConfirmationOperations: PendingConfirmationOperation[];
-  latestConfirmation: LatestConfirmationSummary | null;
-}
-
-export interface DeviceHostReadinessStatus {
-  deviceHostId: string | null;
-  hostSessionId: string | null;
-  hostGeneration: number;
-  connectionSessionId: string | null;
-  connectionGeneration: number;
-  accessGeneration: number;
+export type DeviceHostReadinessStatus = Omit<
+  components['schemas']['DeviceHostReadinessHttpResponse'],
+  'accessSessionId' | 'authorityEpoch' | 'instrumentLinkState' | 'blockingReasons'
+> & {
   accessSessionId?: string | null;
   authorityEpoch?: number;
-  controlStreamConnected: boolean;
-  spectrumStreamConnected: boolean;
-  controlConnectionId: string | null;
-  spectrumConnectionId: string | null;
   instrumentLinkState: InstrumentLinkState | string;
-  instrumentState: string;
-  instrumentErrorCode: number | null;
-  hardwareIdentity: DeviceHardwareIdentity | null;
-  canExecuteNewScan: boolean;
-  pendingSpoolChunks: number;
-  activeOperationId: string | null;
   blockingReasons: HostBlockingReason[];
-}
+};
 
-export interface SystemStatusResponse {
-  instrumentId: string;
-  canAcceptNewWork: boolean;
-  serverPermit: ServerPermitStatus;
+export type SystemStatusResponse = Omit<
+  components['schemas']['SystemStatusHttpResponse'],
+  'deviceHostReadiness'
+> & {
   deviceHostReadiness: DeviceHostReadinessStatus;
-  instrumentSelection?: WorkstationInstrumentSelection | null;
-  currentInstrument?: { displayName: string | null; serialNumber: string } | null;
-}
+};
 
-export interface ConfirmRecoveryPayload {
-  instrumentId?: string;
-  operatorName: string;
-  reason: string;
-  expectedRuntimeVersion: number;
-  confirmedOperationIds: string[];
-}
-
-export interface RebuildInstrumentSessionPayload {
-  instrumentId?: string;
-  reason?: string;
-}
-
-export interface RebuildInstrumentSessionResult {
-  accepted: boolean;
-  succeeded: boolean;
-  connectionSessionId: string | null;
-  connectionGeneration: number;
+export type ConfirmRecoveryPayload = components['schemas']['ConfirmRecoveryHttpRequest'];
+export type RebuildInstrumentSessionPayload = components['schemas']['RebuildInstrumentSessionHttpRequest'];
+export type RebuildInstrumentSessionResult = Omit<
+  components['schemas']['RebuildInstrumentSessionHttpResponse'],
+  'instrumentLinkState'
+> & {
   instrumentLinkState: InstrumentLinkState | string;
-  detail: string | null;
-}
+};

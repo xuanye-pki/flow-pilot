@@ -1098,10 +1098,16 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         }
     }
 
-    private async Task<AcquisitionRecord?> GetAcquisitionByIdempotencyKeyAsync(
+    public async Task<AcquisitionRecord?> GetAcquisitionByIdempotencyKeyAsync(
         string idempotencyKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(idempotencyKey))
+        {
+            return null;
+        }
+
+        var normalizedKey = idempotencyKey.Trim();
         await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var row = await conn.QuerySingleOrDefaultAsync<AcquisitionRow>(
             new CommandDefinition(
@@ -1125,7 +1131,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                 JOIN measurement.acquisition_requests r ON r.request_id = a.request_id
                 WHERE r.idempotency_key = @IdempotencyKey;
                 """,
-                new { IdempotencyKey = idempotencyKey },
+                new { IdempotencyKey = normalizedKey },
                 cancellationToken: cancellationToken)).ConfigureAwait(false);
 
         return row is null ? null : MapAcquisition(row);

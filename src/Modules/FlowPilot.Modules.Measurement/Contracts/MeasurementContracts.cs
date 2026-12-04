@@ -182,6 +182,10 @@ public interface IMeasurementAcquisitionService
         Guid acquisitionId,
         CancellationToken cancellationToken = default);
 
+    Task<AcquisitionRecord?> GetAcquisitionByIdempotencyKeyAsync(
+        string idempotencyKey,
+        CancellationToken cancellationToken = default);
+
     Task<AcquisitionListResult> ListAcquisitionsAsync(
         int limit = 50,
         int offset = 0,

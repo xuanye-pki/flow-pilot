@@ -1,8 +1,12 @@
 import Alert from '@mui/material/Alert';
+import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { AcquisitionRecord, StartAcquisitionPayload } from './acquisitionTypes';
+import type { PendingScanSubmission } from './useAcquisitionConsole';
+
+export type StartScanOutcome = 'accepted' | 'rejected' | 'reconciled' | 'unknown' | void;
 
 export interface PassiveScanPanelProps {
   instrumentId: string;
@@ -10,9 +14,13 @@ export interface PassiveScanPanelProps {
   canAcceptNewWork: boolean;
   activeAcquisition: AcquisitionRecord | null;
   starting: boolean;
+  pendingUnknownScan?: PendingScanSubmission | null;
+  reconcilingPendingScan?: boolean;
+  onReconcilePendingScan?: () => Promise<void>;
+  onRetryPendingScan?: () => Promise<void>;
   actionError: string | null;
   actionNotice: string | null;
-  onStartScan: (payload: StartAcquisitionPayload) => Promise<void>;
+  onStartScan: (payload: StartAcquisitionPayload) => Promise<StartScanOutcome>;
   formId: string;
 }
 
@@ -31,6 +39,10 @@ export function PassiveScanPanel({
   canAcceptNewWork,
   activeAcquisition,
   starting,
+  pendingUnknownScan = null,
+  reconcilingPendingScan = false,
+  onReconcilePendingScan,
+  onRetryPendingScan,
   actionError,
   actionNotice,
   onStartScan,
@@ -42,10 +54,21 @@ export function PassiveScanPanel({
   const [scanSpeedCode, setScanSpeedCode] = useState('7');
   const [sampleLabel, setSampleLabel] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
+  const pendingKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
+  const prevPendingKeyRef = useRef<string | null>(null);
+  const locked = starting || Boolean(pendingUnknownScan);
+
+  useEffect(() => {
+    const currentKey = pendingUnknownScan?.idempotencyKey ?? null;
+    if (prevPendingKeyRef.current !== null && currentKey === null) {
+      pendingKeyRef.current = null;
+    }
+    prevPendingKeyRef.current = currentKey;
+  }, [pendingUnknownScan?.idempotencyKey]);
 
   async function handleStart(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!canAcceptNewWork || starting || activeAcquisition) return;
+    if (!canAcceptNewWork || starting || activeAcquisition || pendingUnknownScan) return;
     const startVal = Number(startWavelength);
     const endVal = Number(endWavelength);
     const stepVal = Number(intervalNm);
@@ -67,18 +90,35 @@ export function PassiveScanPanel({
     }
 
     setLocalError(null);
-    await onStartScan({
-      idempotencyKey:
-        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-          ? crypto.randomUUID()
-          : `scan-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+    const trimmedSampleLabel = sampleLabel.trim() || undefined;
+    const fingerprint = JSON.stringify({
       instrumentId,
       startWavelengthNm: startVal,
       endWavelengthNm: endVal,
       intervalNm: stepVal,
       scanSpeedCode: speedVal,
-      sampleLabel: sampleLabel.trim() || undefined,
+      sampleLabel: trimmedSampleLabel ?? null,
     });
+    const requestKey =
+      pendingKeyRef.current?.fingerprint === fingerprint
+        ? pendingKeyRef.current.key
+        : typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `scan-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    pendingKeyRef.current = { fingerprint, key: requestKey };
+
+    const outcome = await onStartScan({
+      idempotencyKey: requestKey,
+      instrumentId,
+      startWavelengthNm: startVal,
+      endWavelengthNm: endVal,
+      intervalNm: stepVal,
+      scanSpeedCode: speedVal,
+      sampleLabel: trimmedSampleLabel,
+    });
+    if (outcome !== 'unknown') {
+      pendingKeyRef.current = null;
+    }
   }
 
   return (
@@ -93,23 +133,23 @@ export function PassiveScanPanel({
           <TextField
             label="起始波长 (nm)" type="number" slotProps={{ htmlInput: { step: 0.1 } }}
             value={startWavelength} onChange={(e) => setStartWavelength(e.target.value)}
-            disabled={starting} required
+            disabled={locked} required
           />
           <TextField
             label="结束波长 (nm)" type="number" slotProps={{ htmlInput: { step: 0.1 } }}
             value={endWavelength} onChange={(e) => setEndWavelength(e.target.value)}
-            disabled={starting} required
+            disabled={locked} required
           />
           <TextField
             label="步长 (nm)" type="number" slotProps={{ htmlInput: { step: 0.1, min: 0.1 } }}
             value={intervalNm} onChange={(e) => setIntervalNm(e.target.value)}
-            disabled={starting} required
+            disabled={locked} required
           />
           <TextField
               label="扫描速度" select slotProps={{ select: { native: true } }}
               value={scanSpeedCode}
               onChange={(e) => setScanSpeedCode(e.target.value)}
-              disabled={starting}
+              disabled={locked}
             >
               {SCAN_SPEED_OPTIONS.map((opt) => (
                 <option key={opt.code} value={String(opt.code)}>
@@ -119,8 +159,41 @@ export function PassiveScanPanel({
           </TextField>
           <TextField
             label="样品名称（可选）" value={sampleLabel} onChange={(e) => setSampleLabel(e.target.value)}
-            placeholder="例如：参考样-01" disabled={starting}
+            placeholder="例如：参考样-01" disabled={locked}
           />
+          {pendingUnknownScan && (
+            <Alert
+              severity="warning"
+              action={
+                (onReconcilePendingScan || (pendingUnknownScan.lastLookupStatus === 'not-found' && onRetryPendingScan)) ? (
+                  <Stack direction="row" spacing={1}>
+                    {onReconcilePendingScan && (
+                      <Button
+                        color="inherit"
+                        size="small"
+                        disabled={reconcilingPendingScan || starting}
+                        onClick={() => void onReconcilePendingScan()}
+                      >
+                        {reconcilingPendingScan ? '核对中…' : '核对原请求结果'}
+                      </Button>
+                    )}
+                    {pendingUnknownScan.lastLookupStatus === 'not-found' && onRetryPendingScan && (
+                      <Button
+                        color="inherit"
+                        size="small"
+                        disabled={reconcilingPendingScan || starting}
+                        onClick={() => void onRetryPendingScan()}
+                      >
+                        按原幂等键重试原请求
+                      </Button>
+                    )}
+                  </Stack>
+                ) : undefined
+              }
+            >
+              原扫描请求（<code>{pendingUnknownScan.idempotencyKey}</code>）结果待核对，已锁定新扫描提交。
+            </Alert>
+          )}
           {(localError ?? actionError) && <Alert severity="error">{localError ?? actionError}</Alert>}
           {actionNotice && !localError && !actionError && <Alert severity="info" role="status">{actionNotice}</Alert>}
         </Stack>
