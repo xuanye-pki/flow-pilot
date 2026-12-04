@@ -13,16 +13,30 @@ import Typography from '@mui/material/Typography';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../../infrastructure/http/apiError';
 import { typography } from '../../../shared/tokens/designTokens';
-import type { WorkflowRun, WorkflowRunClient, WorkflowRunSummary } from './workflowRunClient';
+import type { WorkflowRun, WorkflowRunClient, WorkflowRunSummary, WorkflowScanTarget } from './workflowRunClient';
 
 const samplesKey = ['samples'] as const;
 const revisionsKey = ['workflow', 'chianti', 'revisions'] as const;
 const runsKey = ['workflow', 'chianti', 'runs'] as const;
 const runKey = (runId: string) => [...runsKey, runId] as const;
+const scanTargetKey = ['workflow', 'chianti', 'scan-target'] as const;
 
 const statusLabels: Record<WorkflowRun['status'], string> = {
   WaitingForPreparation: '等待制样确认',
-  PendingScan: '待扫描',
+  PendingScan: '扫描步骤',
+  ScanNeedsAttention: '扫描待处置',
+  PendingCalculation: '原谱已交接',
+};
+const scanPhaseLabels: Record<NonNullable<WorkflowRun['scan']>['phase'], string> = {
+  Submitting: '正在受理扫描',
+  Acquiring: '采集中',
+  AwaitingArtifact: '等待原谱发布',
+  NeedsAttention: '扫描待处置',
+  HandedOff: '原谱已交接',
+};
+const acquisitionStateLabels: Record<string, string> = {
+  Accepted: '已受理', Armed: '正在启动', Running: '正在采集', Completing: '正在发布原谱',
+  Completed: '已完成采集', Interrupted: '已中断', Failed: '失败', Unknown: '结果未知', Rejected: '已拒绝',
 };
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
 const actions = {
@@ -154,55 +168,142 @@ function RunFact({ label, value, mono = false }: { label: string; value: string;
   </Box>;
 }
 
-function PreparationForm({ client, run }: { client: WorkflowRunClient; run: WorkflowRun }) {
+function InstrumentLabel({ target }: { target: WorkflowScanTarget | null | undefined }) {
+  return <Typography>
+    扫描目标 {target
+      ? <>{target.displayName ?? target.instrumentId} · {target.serialNumber}{target.isSimulated ? ' · 模拟来源' : ''}</>
+      : '未连接仪器'}
+  </Typography>;
+}
+
+function PreparationForm({ client, run, target, targetLoading }: {
+  client: WorkflowRunClient;
+  run: WorkflowRun;
+  target: WorkflowScanTarget | null | undefined;
+  targetLoading: boolean;
+}) {
   const query = useQueryClient();
   const [operatorName, setOperatorName] = useState('');
   const pending = useRef<{ operatorName: string; responseKey: string } | null>(null);
   const confirmation = useMutation({
-    mutationFn: ({ operatorName, responseKey }: NonNullable<typeof pending.current>) =>
-      client.confirm(run.runId, run.preparation.waitId, responseKey, operatorName),
+    mutationFn: ({ operatorName, responseKey, instrumentId }: NonNullable<typeof pending.current> & { instrumentId?: string }) =>
+      client.confirm(run.runId, run.preparation.waitId, responseKey, operatorName, instrumentId),
     onSettled: async () => {
       await Promise.all([
         query.invalidateQueries({ queryKey: runKey(run.runId) }),
         query.invalidateQueries({ queryKey: runsKey, exact: true }),
+        query.invalidateQueries({ queryKey: scanTargetKey }),
       ]);
     },
   });
   return <Box sx={sectionContent}>
     <Alert severity="warning" role="status">等待操作员确认制样</Alert>
     <Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{run.preparation.instruction}</Typography>
+    {targetLoading ? <Typography>正在查询扫描目标…</Typography> : <InstrumentLabel target={target} />}
     <Box component="form" sx={actions} onSubmit={(event) => {
       event.preventDefault();
       const name = operatorName.trim();
-      if (!name || confirmation.isPending) return;
+      if (!name || targetLoading || confirmation.isPending) return;
       if (pending.current?.operatorName !== name) {
         pending.current = { operatorName: name, responseKey: crypto.randomUUID() };
       }
-      confirmation.mutate(pending.current);
+      confirmation.mutate({ ...pending.current, instrumentId: target?.instrumentId });
     }}>
       <TextField label="操作员姓名" slotProps={textLimit} value={operatorName} disabled={confirmation.isPending}
         onChange={(event) => setOperatorName(event.target.value)} />
-      <Button type="submit" variant="contained" disabled={!operatorName.trim() || confirmation.isPending}>确认制样</Button>
+      <Button type="submit" variant="contained" disabled={!operatorName.trim() || targetLoading || confirmation.isPending}>
+        {target ? '确认制样并扫描' : '确认制样'}
+      </Button>
     </Box>
     <WorkflowError error={confirmation.error} fallback="未能确认提交结果，请刷新状态或重试。" />
+  </Box>;
+}
+
+function ScanStart({ client, run, target }: {
+  client: WorkflowRunClient;
+  run: WorkflowRun;
+  target: WorkflowScanTarget | null | undefined;
+}) {
+  const query = useQueryClient();
+  const scan = useMutation({
+    mutationFn: (instrumentId: string) => client.beginScan(run.runId, instrumentId),
+    onSuccess: (current) => query.setQueryData(runKey(run.runId), current),
+    onSettled: async () => {
+      await Promise.all([
+        query.invalidateQueries({ queryKey: runKey(run.runId) }),
+        query.invalidateQueries({ queryKey: runsKey, exact: true }),
+        query.invalidateQueries({ queryKey: scanTargetKey }),
+      ]);
+    },
+  });
+  return <Box sx={sectionContent}>
+    <Alert severity="info" role="status">等待确认扫描目标</Alert>
+    <InstrumentLabel target={target} />
+    {target && <Box sx={actions}>
+      <Button variant="contained" disabled={scan.isPending} onClick={() => scan.mutate(target.instrumentId)}>
+        启动扫描
+      </Button>
+    </Box>}
+    <WorkflowError error={scan.error} fallback="未能确认扫描状态，请刷新运行详情。" />
+  </Box>;
+}
+
+function ScanProgress({ scan }: { scan: NonNullable<WorkflowRun['scan']> }) {
+  const { evidence, output, parameters, phase, target } = scan;
+  const partialSpectrum = phase === 'NeedsAttention' && evidence?.coverageState === 'Partial' && evidence.artifactId
+    ? evidence : null;
+  const spectrum = output ?? partialSpectrum;
+  return <Box sx={sectionContent}>
+    <Alert severity={phase === 'NeedsAttention' ? 'warning' : phase === 'HandedOff' ? 'success' : 'info'} role="status">
+      {scanPhaseLabels[phase]}{scan.reason ? ' · ' + scan.reason : ''}
+    </Alert>
+    <InstrumentLabel target={target} />
+    <Box component="dl" sx={{ ...sectionContent, m: 0, p: 0, gridTemplateColumns: { sm: 'repeat(2, minmax(0, 1fr))' } }}>
+      <RunFact label="仪器 ID" value={target.instrumentId} mono />
+      <RunFact label="扫描参数" value={`${parameters.startNm} → ${parameters.endNm} nm · 间隔 ${parameters.intervalNm} nm · 速度码 ${parameters.speedCode}`} />
+      <RunFact label="扫描请求键" value={scan.idempotencyKey} mono />
+      {evidence && <>
+        <RunFact label="采集 ID" value={evidence.acquisitionId} mono />
+        <RunFact label="采集状态" value={acquisitionStateLabels[evidence.acquisitionState] ?? evidence.acquisitionState} />
+        <RunFact label="谱点覆盖" value={`${evidence.receivedPointCount} / ${evidence.expectedPointCount}`} />
+        {evidence.operationId && <RunFact label="操作 ID" value={evidence.operationId} mono />}
+      </>}
+      {spectrum?.artifactId && <RunFact label="原谱 Artifact ID" value={spectrum.artifactId} mono />}
+    </Box>
+    {spectrum && <Box sx={actions}>
+      <Button component="a" variant="outlined" download href={`/api/acquisitions/${encodeURIComponent(spectrum.acquisitionId)}/sp`}>
+        {output ? '下载原始 .sp' : '下载部分原谱 .sp'}
+      </Button>
+    </Box>}
   </Box>;
 }
 
 export function WorkflowRunDetails({ client, runId }: { client: WorkflowRunClient; runId: string }) {
   const state = useQuery({
     queryKey: runKey(runId), queryFn: ({ signal }) => client.get(runId, signal), staleTime: 0,
+    refetchInterval: ({ state: { data } }) => data?.scan &&
+      (data.status === 'PendingScan' || data.scan.failureCode === 'SubmissionUncertain') ? 1000 : false,
   });
   const run = state.data;
   const receipt = run?.preparation.receipt;
+  const needsTarget = !!run && !run.scan && (run.status === 'WaitingForPreparation' || run.status === 'PendingScan');
+  const target = useQuery({
+    queryKey: scanTargetKey,
+    queryFn: ({ signal }) => client.getScanTarget(signal),
+    enabled: needsTarget,
+    refetchInterval: needsTarget ? 2000 : false,
+  });
 
   return <div className="wb-workspace">
     <header className="wb-workspace-heading">
       <div><h1>{run?.sample.name ?? '工作流运行详情'}</h1>
         {run && <p>{run.workflowTitle} · V{run.revision.revisionNumber}</p>}
       </div>
-      <Button variant="outlined" disabled={state.isFetching} onClick={() => void state.refetch()}>刷新状态</Button>
+      <Button variant="outlined" disabled={state.isFetching}
+        onClick={() => void Promise.all([state.refetch(), needsTarget ? target.refetch() : undefined])}>刷新状态</Button>
     </header>
     <WorkflowError error={state.error} fallback="无法读取运行详情。" />
+    {needsTarget && <WorkflowError error={target.error} fallback="无法查询当前扫描目标。" />}
     {state.isPending && <p className="wb-empty" role="status">正在读取运行详情…</p>}
     {run && <>
       <Box component="dl" sx={{ ...sectionContent, m: 0, gridTemplateColumns: { sm: 'repeat(2, minmax(0, 1fr))' } }}>
@@ -214,14 +315,18 @@ export function WorkflowRunDetails({ client, runId }: { client: WorkflowRunClien
       <section aria-label="制样确认">
         <div className="wb-section-head"><h2>制样确认</h2></div>
         {run.status === 'WaitingForPreparation'
-          ? <PreparationForm key={run.preparation.waitId} client={client} run={run} />
+          ? <PreparationForm key={run.preparation.waitId} client={client} run={run}
+              target={target.data?.target} targetLoading={target.isPending || target.isError} />
           : <Box sx={sectionContent}>
-              <Alert severity="info" role="status">{statusLabels[run.status]}</Alert>
               {receipt && <Typography color="text.secondary">
                 {receipt.operatorName} · {dateFormat.format(new Date(receipt.confirmedAtUtc))} 已确认制样
               </Typography>}
             </Box>}
       </section>
+      {(run.scan || run.status === 'PendingScan') && <section aria-label="可见光扫描">
+        <div className="wb-section-head"><h2>可见光扫描</h2></div>
+        {run.scan ? <ScanProgress scan={run.scan} /> : <ScanStart client={client} run={run} target={target.data?.target} />}
+      </section>}
     </>}
   </div>;
 }

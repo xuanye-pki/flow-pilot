@@ -5,6 +5,7 @@ import type { components } from '../../../infrastructure/http/generated/schema';
 type Schemas = components['schemas'];
 export type WorkflowRun = Schemas['WorkflowRun'];
 export type WorkflowRunSummary = Schemas['WorkflowRunSummary'];
+export type WorkflowScanTarget = Schemas['WorkflowScanTarget'];
 
 async function dataFrom<T>(response: Promise<{ data?: T }>): Promise<T> {
   return requireData((await response).data);
@@ -22,9 +23,14 @@ export function createWorkflowRunClient(http = createApiClient()) {
     get: (runId: string, signal: AbortSignal) => dataFrom(http.GET('/api/workflows/chianti/runs/{runId}', {
       params: { path: { runId } }, signal,
     })),
-    confirm: (runId: string, waitId: string, responseKey: string, operatorName: string) =>
+    getScanTarget: (signal: AbortSignal) => dataFrom(http.GET('/api/workflows/chianti/runs/scan-target', { signal })),
+    confirm: (runId: string, waitId: string, responseKey: string, operatorName: string, instrumentId?: string) =>
       dataFrom(http.POST('/api/workflows/chianti/runs/{runId}/waits/{waitId}/confirm', {
-        params: { path: { runId, waitId } }, body: { responseKey, operatorName },
+        params: { path: { runId, waitId } }, body: { responseKey, operatorName, instrumentId },
+      })),
+    beginScan: (runId: string, instrumentId: string) =>
+      dataFrom(http.POST('/api/workflows/chianti/runs/{runId}/scan', {
+        params: { path: { runId } }, body: { instrumentId },
       })),
   };
 }

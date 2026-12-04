@@ -1,3 +1,4 @@
+using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Samples.Contracts;
 using FlowPilot.Modules.Workflow.Contracts;
 using Microsoft.AspNetCore.Mvc;
@@ -34,6 +35,8 @@ internal static class WorkflowRunEndpoints
     public static void MapWorkflowRunApi(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/workflows/chianti/runs");
+        group.MapGet("/scan-target", GetScanTargetAsync)
+            .WithName("GetChiantiWorkflowScanTarget").Produces<ScanTargetResponse>();
         group.MapGet("", async ([FromServices] IWorkflowRuns runs, CancellationToken ct) => Results.Ok(await runs.ListRunsAsync(ct)))
             .WithName("ListChiantiWorkflowRuns").Produces<IReadOnlyList<WorkflowRunSummary>>();
         group.MapGet("/{runId:guid}", async (Guid runId, [FromServices] IWorkflowRuns runs, CancellationToken ct) =>
@@ -44,6 +47,11 @@ internal static class WorkflowRunEndpoints
             .WithName("StartChiantiWorkflowRun").Produces<WorkflowRun>(StatusCodes.Status201Created)
             .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
+        group.MapPost("/{runId:guid}/scan", BeginScanAsync)
+            .WithName("BeginChiantiWorkflowScan").Produces<WorkflowRun>()
+            .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
         group.MapPost("/{runId:guid}/waits/{waitId:guid}/confirm", ConfirmAsync)
             .WithName("ConfirmChiantiWorkflowPreparation").Produces<WorkflowPreparationReceipt>()
             .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
@@ -52,7 +60,7 @@ internal static class WorkflowRunEndpoints
     }
 
     private static async Task<IResult> ConfirmAsync(Guid runId, Guid waitId, ConfirmPreparationRequest request,
-        [FromServices] IWorkflowRuns runs, CancellationToken ct)
+        [FromServices] IWorkflowRuns runs, IServiceProvider services, CancellationToken ct)
     {
         var name = request.OperatorName?.Trim();
         if (request.ResponseKey == Guid.Empty || name is null || name.Length is 0 or > 200 || name.Contains('\0'))
@@ -60,16 +68,135 @@ internal static class WorkflowRunEndpoints
             return Results.BadRequest(new ApiErrorResponse("InvalidPreparationResponse", "需提供响应键和实际操作员姓名。"));
         }
 
-        var result = await runs.ConfirmPreparationAsync(runId, waitId, request.ResponseKey, name, ct);
-        return result.Status switch
+        if (request.InstrumentId is null)
         {
-            WorkflowPreparationStatus.Confirmed => Results.Ok(result.Receipt),
-            WorkflowPreparationStatus.RunNotFound => RunNotFound(),
-            WorkflowPreparationStatus.WaitMismatch =>
-                Results.Conflict(new ApiErrorResponse("PreparationWaitMismatch", "此制样待办不属于当前运行。")),
-            _ => Results.Conflict(new ApiErrorResponse("PreparationResponseConflict", "此制样待办已由另一响应结算。")),
-        };
+            return await ConfirmWaitAsync();
+        }
+
+        var run = await runs.GetRunAsync(runId, ct);
+        if (run is null)
+        {
+            return RunNotFound();
+        }
+
+        if (run.Preparation.Receipt is not null || run.Preparation.WaitId != waitId)
+        {
+            return await ConfirmWaitAsync();
+        }
+
+        return await WithTargetAsync(request.InstrumentId, services, async (target, coordinator) =>
+        {
+            var result = await runs.ConfirmPreparationAsync(runId, waitId, request.ResponseKey, name, ct, target);
+            if (result.ClaimedScan is { } scan)
+            {
+                await coordinator.SubmitAsync(runId, run.Sample.Name, scan, ApplicationStopping(services));
+            }
+
+            return PreparationResponse(result);
+        }, ct);
+
+        async Task<IResult> ConfirmWaitAsync() =>
+            PreparationResponse(await runs.ConfirmPreparationAsync(runId, waitId, request.ResponseKey, name, ct));
     }
+
+    private static async Task<IResult> BeginScanAsync(Guid runId, BeginScanRequest request,
+        [FromServices] IWorkflowRuns runs, IServiceProvider services, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.InstrumentId))
+        {
+            return Results.BadRequest(new ApiErrorResponse("InstrumentRequired", "请先选择扫描目标。"));
+        }
+
+        var run = await runs.GetRunAsync(runId, ct);
+        if (run is null)
+        {
+            return RunNotFound();
+        }
+
+        if (run.Scan?.Target.InstrumentId == request.InstrumentId)
+        {
+            return Results.Ok(run);
+        }
+
+        if (run.Status != WorkflowRunStatus.PendingScan || run.Scan is not null)
+        {
+            return ScanUnavailable();
+        }
+
+        return await WithTargetAsync(request.InstrumentId, services, async (target, coordinator) =>
+        {
+            var scan = await runs.TryClaimScanAsync(runId, target, ct);
+            if (scan is not null)
+            {
+                await coordinator.SubmitAsync(runId, run.Sample.Name, scan, ApplicationStopping(services));
+            }
+
+            var current = await runs.GetRunAsync(runId, ct);
+            return current?.Scan?.Target.InstrumentId == target.InstrumentId ? Results.Ok(current) : ScanUnavailable();
+        }, ct);
+    }
+
+    private static async Task<IResult> WithTargetAsync(string instrumentId, IServiceProvider services,
+        Func<WorkflowScanTarget, WorkflowScanCoordinator, Task<IResult>> action, CancellationToken ct)
+    {
+        var workstation = services.GetService<IWorkstationInstrumentService>();
+        if (workstation is null)
+        {
+            return TargetChanged();
+        }
+
+        return await workstation.WithSelectionAsync<IResult>(async selection =>
+        {
+            if (selection.ActiveInstrumentId != instrumentId ||
+                await ReadTargetAsync(selection, services, ct) is not { } target)
+            {
+                return TargetChanged();
+            }
+
+            var coordinator = services.GetRequiredService<WorkflowScanCoordinator>();
+            return await action(target, coordinator);
+        }, ct);
+    }
+
+    private static async Task<IResult> GetScanTargetAsync(IServiceProvider services, CancellationToken ct)
+    {
+        var workstation = services.GetService<IWorkstationInstrumentService>();
+        var target = workstation is null ? null :
+            await workstation.WithSelectionAsync(selection => ReadTargetAsync(selection, services, ct), ct);
+
+        return Results.Ok(new ScanTargetResponse(target));
+    }
+
+    private static async Task<WorkflowScanTarget?> ReadTargetAsync(
+        WorkstationInstrumentSelection selection, IServiceProvider services, CancellationToken ct)
+    {
+        if (selection.ActiveInstrumentId is not { } id ||
+            await services.GetRequiredService<IInstrumentRegistrationService>().FindAsync(id, ct) is not { } instrument)
+        {
+            return null;
+        }
+
+        var simulatorSerial = services.GetRequiredService<IConfiguration>()["FlowPilot:Workflows:Chianti:SimulatorSerialNumber"];
+        return new(id, instrument.DisplayName, instrument.SerialNumber, instrument.SerialNumber == simulatorSerial);
+    }
+
+    private static CancellationToken ApplicationStopping(IServiceProvider services) =>
+        services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
+
+    private static IResult PreparationResponse(WorkflowPreparationResult result) => result.Status switch
+    {
+        WorkflowPreparationStatus.Confirmed => Results.Ok(result.Receipt),
+        WorkflowPreparationStatus.RunNotFound => RunNotFound(),
+        WorkflowPreparationStatus.WaitMismatch =>
+            Results.Conflict(new ApiErrorResponse("PreparationWaitMismatch", "此制样待办不属于当前运行。")),
+        _ => Results.Conflict(new ApiErrorResponse("PreparationResponseConflict", "此制样待办已由另一响应结算。")),
+    };
+
+    private static IResult TargetChanged() =>
+        Results.Conflict(new ApiErrorResponse("CurrentInstrumentChanged", "当前仪器已变更或断开，请核对扫描目标后重新提交。"));
+
+    private static IResult ScanUnavailable() =>
+        Results.Conflict(new ApiErrorResponse("WorkflowScanUnavailable", "运行当前无法受理新的扫描。"));
 
     private static async Task<IResult> StartAsync(StartWorkflowRunRequest request, [FromServices] ISamples samples,
         [FromServices] IWorkflowRuns runs, CancellationToken ct)
@@ -96,7 +223,9 @@ internal static class WorkflowRunEndpoints
     private static IResult RunNotFound() =>
         Results.NotFound(new ApiErrorResponse("WorkflowRunNotFound", "未找到所选运行。"));
 
+    private sealed record ScanTargetResponse(WorkflowScanTarget? Target);
+    private sealed record BeginScanRequest(string? InstrumentId);
     private sealed record CreateSampleRequest(string? Name);
     private sealed record StartWorkflowRunRequest(Guid SampleId, Guid RevisionId);
-    private sealed record ConfirmPreparationRequest(Guid ResponseKey, string? OperatorName);
+    private sealed record ConfirmPreparationRequest(Guid ResponseKey, string? OperatorName, string? InstrumentId = null);
 }

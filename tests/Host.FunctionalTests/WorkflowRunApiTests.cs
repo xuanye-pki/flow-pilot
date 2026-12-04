@@ -1,11 +1,15 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
+using FlowPilot.Modules.Instruments.Contracts;
+using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.Samples;
 using FlowPilot.Modules.Workflow;
+using FlowPilot.Server;
 using FlowPilot.Server.Endpoints;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 
@@ -127,6 +131,132 @@ public sealed class WorkflowRunApiTests
         Assert.True(JsonNode.DeepEquals(originalReceipt, await ConfirmAsync(reopened, confirmationUrl, responseKey)));
     }
 
+    [Fact]
+    public async Task StaleScanTargetLeavesPreparationWaiting()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return;
+        }
+
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(connectionString);
+        var boundary = new SimulatedScanBoundary();
+        await using var app = await storage.StartServerAsync(boundary);
+        using var client = app.GetTestClient();
+        var sampleId = await CreateSampleAsync(client);
+        await client.GetFromJsonAsync<JsonObject>(WorkflowUrl + "/draft");
+        var revisionId = await PublishAsync(client, 1);
+        var run = await StartRunAsync(client, sampleId, revisionId);
+        var runUrl = $"{RunsUrl}/{run["runId"]!.GetValue<Guid>()}";
+        var waitId = run["preparation"]!["waitId"]!.GetValue<Guid>();
+
+        using var stale = await client.PostAsJsonAsync($"{runUrl}/waits/{waitId}/confirm",
+            new { responseKey = Guid.NewGuid(), operatorName = "Operator Chen", instrumentId = "old-instrument" });
+
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        var error = (await stale.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("CurrentInstrumentChanged", error["code"]!.GetValue<string>());
+        Assert.True(JsonNode.DeepEquals(run, await client.GetFromJsonAsync<JsonObject>(runUrl)));
+        Assert.Empty(boundary.Requests);
+    }
+
+    [Fact]
+    public async Task ScanBindsOneAcquisitionOnlyAfterTheFormalSpectrumIsReadable()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return;
+        }
+
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(connectionString);
+        var boundary = new SimulatedScanBoundary();
+        string runUrl;
+        JsonObject handedOff;
+        await using (var app = await storage.StartServerAsync(boundary))
+        {
+            using var client = app.GetTestClient();
+            var target = (await client.GetFromJsonAsync<JsonObject>(RunsUrl + "/scan-target"))!["target"]!;
+            Assert.Equal("SIM-CHIANTI", target["serialNumber"]!.GetValue<string>());
+            Assert.True(target["isSimulated"]!.GetValue<bool>());
+            var sampleId = await CreateSampleAsync(client);
+            await client.GetFromJsonAsync<JsonObject>(WorkflowUrl + "/draft");
+            var revisionId = await PublishAsync(client, 1);
+            var run = await StartRunAsync(client, sampleId, revisionId);
+            runUrl = $"{RunsUrl}/{run["runId"]!.GetValue<Guid>()}";
+            var waitId = run["preparation"]!["waitId"]!.GetValue<Guid>();
+            var response = new
+            {
+                responseKey = Guid.NewGuid(),
+                operatorName = "Operator Chen",
+                instrumentId = target["instrumentId"]!.GetValue<string>(),
+            };
+            var confirmUrl = $"{runUrl}/waits/{waitId}/confirm";
+            var confirmations = await Task.WhenAll(client.PostAsJsonAsync(confirmUrl, response), client.PostAsJsonAsync(confirmUrl, response));
+            foreach (var confirmation in confirmations)
+            {
+                using (confirmation)
+                {
+                    Assert.Equal(HttpStatusCode.OK, confirmation.StatusCode);
+                }
+            }
+
+            var acquiring = await WaitForPhaseAsync(client, runUrl, "Acquiring");
+            var scan = acquiring["scan"]!;
+            var sent = Assert.Single(boundary.Requests);
+            Assert.Equal(sent.IdempotencyKey, scan["idempotencyKey"]!.GetValue<string>());
+            Assert.Equal("chianti-simulator", sent.InstrumentId);
+            Assert.Equal(780, sent.StartWavelengthNm);
+            Assert.Equal(380, sent.EndWavelengthNm);
+            Assert.Equal(1, sent.IntervalNm);
+            Assert.Equal(7u, sent.ScanSpeedCode);
+            Assert.Null(scan["output"]);
+
+            boundary.Acquisition = boundary.Acquisition! with
+            {
+                State = AcquisitionState.Completed,
+                CoverageState = SpectrumCoverageState.Full,
+                ReceivedPointCount = 401,
+                ArtifactId = Guid.NewGuid(),
+            };
+            var waiting = await WaitForPhaseAsync(client, runUrl, "AwaitingArtifact");
+            Assert.Equal("scan", waiting["currentStep"]!["id"]!.GetValue<string>());
+            Assert.Null(waiting["scan"]!["output"]);
+
+            boundary.ArtifactReadable = true;
+            handedOff = await WaitForPhaseAsync(client, runUrl, "HandedOff");
+            Assert.Equal("PendingCalculation", handedOff["status"]!.GetValue<string>());
+            Assert.Equal("colour", handedOff["currentStep"]!["id"]!.GetValue<string>());
+            var output = handedOff["scan"]!["output"]!;
+            Assert.Equal(boundary.Acquisition.AcquisitionId, output["acquisitionId"]!.GetValue<Guid>());
+            Assert.Equal(boundary.Acquisition.ArtifactId, output["artifactId"]!.GetValue<Guid>());
+            Assert.Equal(401, handedOff["scan"]!["evidence"]!["receivedPointCount"]!.GetValue<int>());
+            Assert.Single(boundary.Requests);
+        }
+
+        await using var restarted = await storage.StartServerAsync();
+        using var reopened = restarted.GetTestClient();
+        Assert.True(JsonNode.DeepEquals(handedOff, await reopened.GetFromJsonAsync<JsonObject>(runUrl)));
+    }
+
+    private static async Task<JsonObject> WaitForPhaseAsync(HttpClient client, string runUrl, string phase)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(50));
+        do
+        {
+            var run = (await client.GetFromJsonAsync<JsonObject>(runUrl, timeout.Token))!;
+            if (run["scan"]?["phase"]?.GetValue<string>() == phase)
+            {
+                return run;
+            }
+        }
+        while (await timer.WaitForNextTickAsync(timeout.Token));
+
+        throw new InvalidOperationException($"The run did not reach scan phase {phase}.");
+    }
+
     private static async Task<JsonObject> ConfirmAsync(HttpClient client, string confirmationUrl, Guid responseKey)
     {
         using var response = await client.PostAsJsonAsync(confirmationUrl, new { responseKey, operatorName = "Operator Chen" });
@@ -155,6 +285,64 @@ public sealed class WorkflowRunApiTests
         return (await started.Content.ReadFromJsonAsync<JsonObject>())!;
     }
 
+    private sealed class SimulatedScanBoundary :
+        IWorkstationInstrumentService, IInstrumentRegistrationService, IMeasurementAcquisitionService
+    {
+        private static readonly RegisteredInstrument Instrument = new("chianti-simulator", "Chianti 仪器", "GA", "SIM-CHIANTI", "127.0.0.1", 7000, true);
+
+        public System.Collections.Concurrent.ConcurrentQueue<StartAcquisitionRequest> Requests { get; } = new();
+        public volatile AcquisitionRecord? Acquisition;
+        public volatile bool ArtifactReadable;
+
+        public WorkstationInstrumentSelection Selection { get; } = new(Instrument.InstrumentId, null);
+
+        public Task<TResult> WithSelectionAsync<TResult>(Func<WorkstationInstrumentSelection, Task<TResult>> action, CancellationToken ct) =>
+            action(Selection);
+
+        public Task<RegisteredInstrument?> FindAsync(string instrumentId, CancellationToken ct) =>
+            Task.FromResult<RegisteredInstrument?>(instrumentId == Instrument.InstrumentId ? Instrument : null);
+
+        public Task<StartAcquisitionResult> StartAcquisitionAsync(StartAcquisitionRequest request, CancellationToken ct)
+        {
+            Requests.Enqueue(request);
+            var method = new PassiveScanMethodSnapshot(request.StartWavelengthNm, request.EndWavelengthNm,
+                request.IntervalNm, request.ScanSpeedCode, 401, "PassiveScan", 1, "test-digest");
+            var now = DateTimeOffset.UtcNow;
+            var acquisition = new AcquisitionRecord(Guid.NewGuid(), Guid.NewGuid(), request.InstrumentId!, Guid.NewGuid(),
+                request.SampleLabel, method, SpectrumCoverageState.None, 0, 401, null, AcquisitionState.Running, null, 1, now, now);
+            Acquisition = acquisition;
+            return Task.FromResult(new StartAcquisitionResult(StartAcquisitionStatus.Accepted, acquisition));
+        }
+
+        public Task<AcquisitionRecord?> GetAcquisitionAsync(Guid id, CancellationToken ct) =>
+            Task.FromResult(Acquisition is { } acquisition && acquisition.AcquisitionId == id ? acquisition : null);
+
+        public Task<AcquisitionRecord?> GetAcquisitionByIdempotencyKeyAsync(string key, CancellationToken ct) =>
+            Task.FromResult(Requests.TryPeek(out var request) && request.IdempotencyKey == key ? Acquisition : null);
+
+        public Task<ArtifactDownloadResult?> GetArtifactDownloadAsync(Guid id, CancellationToken ct) =>
+            Task.FromResult<ArtifactDownloadResult?>(ArtifactReadable &&
+                Acquisition is { ArtifactId: { } artifactId } acquisition && acquisition.AcquisitionId == id
+                    ? new(artifactId, $"{artifactId}.sp", "test-sha256", [1])
+                    : null);
+
+        public Task InitializeAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Task SynchronizeHostAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Task<InstrumentSelectionResult> SelectAsync(string? instrumentId, CancellationToken ct) => throw new NotSupportedException();
+        public Task<InstrumentRegistrationResult> UpdateRegistrationAsync(string instrumentId, UpdateInstrument input, CancellationToken ct) =>
+            throw new NotSupportedException();
+        public Task<IReadOnlyList<RegisteredInstrument>> ListAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Task<InstrumentRegistrationResult> RegisterAsync(RegisterInstrument input, CancellationToken ct) => throw new NotSupportedException();
+        public Task<InstrumentRegistrationResult> UpdateAsync(string instrumentId, UpdateInstrument input, CancellationToken ct) =>
+            throw new NotSupportedException();
+        public Task<StopAcquisitionResult> StopAcquisitionAsync(Guid id, string? reason, CancellationToken ct) => throw new NotSupportedException();
+        public Task<AcquisitionListResult> ListAcquisitionsAsync(int limit, int offset, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyDictionary<Guid, AcquisitionRecord>> GetAcquisitionsByOperationIdsAsync(IReadOnlyList<Guid> ids, CancellationToken ct) =>
+            throw new NotSupportedException();
+        public Task<AcquisitionSpectrumResult?> GetSpectrumAsync(Guid id, CancellationToken ct) => throw new NotSupportedException();
+        public Task<int> AdvancePendingAcquisitionsOnceAsync(CancellationToken ct) => throw new NotSupportedException();
+    }
+
     private sealed class WorkflowRunTestStorage(string connectionString) : IAsyncDisposable
     {
         private readonly string _workflowSchema = "workflow_test_" + Guid.NewGuid().ToString("N");
@@ -167,6 +355,7 @@ public sealed class WorkflowRunApiTests
             {
                 await storage.ApplyMigrationAsync("0007_workflow_definitions.sql");
                 await storage.ApplyMigrationAsync("0008_workflow_runs.sql");
+                await storage.ApplyMigrationAsync("0009_workflow_scan_execution.sql");
                 return storage;
             }
             catch
@@ -191,7 +380,7 @@ public sealed class WorkflowRunApiTests
             await ExecuteAsync(sql);
         }
 
-        public async Task<WebApplication> StartServerAsync()
+        public async Task<WebApplication> StartServerAsync(SimulatedScanBoundary? boundary = null)
         {
             var settings = new NpgsqlConnectionStringBuilder(connectionString) { SearchPath = _workflowSchema, Pooling = false };
             var builder = WebApplication.CreateBuilder();
@@ -200,6 +389,15 @@ public sealed class WorkflowRunApiTests
             builder.Services.AddWorkflowDefinitions(settings.ConnectionString);
             settings.SearchPath = _samplesSchema;
             builder.Services.AddSamplesPersistence(settings.ConnectionString);
+            if (boundary is not null)
+            {
+                builder.Configuration["FlowPilot:Workflows:Chianti:SimulatorSerialNumber"] = "SIM-CHIANTI";
+                builder.Services.AddSingleton<IWorkstationInstrumentService>(boundary);
+                builder.Services.AddSingleton<IInstrumentRegistrationService>(boundary);
+                builder.Services.AddSingleton<IMeasurementAcquisitionService>(boundary);
+                builder.Services.AddSingleton<WorkflowScanCoordinator>();
+                builder.Services.AddHostedService(sp => sp.GetRequiredService<WorkflowScanCoordinator>());
+            }
             var app = builder.Build();
             app.MapWorkflowApi();
             app.MapSamplesApi();

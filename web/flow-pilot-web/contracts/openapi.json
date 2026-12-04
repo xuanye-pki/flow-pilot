@@ -1199,6 +1199,26 @@
         }
       }
     },
+    "/api/workflows/chianti/runs/scan-target": {
+      "get": {
+        "tags": [
+          "WorkflowRunEndpoints"
+        ],
+        "operationId": "GetChiantiWorkflowScanTarget",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanTargetResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workflows/chianti/runs": {
       "get": {
         "tags": [
@@ -1300,6 +1320,77 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workflows/chianti/runs/{runId}/scan": {
+      "post": {
+        "tags": [
+          "WorkflowRunEndpoints"
+        ],
+        "operationId": "BeginChiantiWorkflowScan",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BeginScanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRun"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "application/json": {
                 "schema": {
@@ -1620,6 +1711,20 @@
           }
         }
       },
+      "BeginScanRequest": {
+        "required": [
+          "instrumentId"
+        ],
+        "type": "object",
+        "properties": {
+          "instrumentId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "ConfirmPreparationRequest": {
         "required": [
           "responseKey",
@@ -1632,6 +1737,12 @@
             "format": "uuid"
           },
           "operatorName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "instrumentId": {
             "type": [
               "null",
               "string"
@@ -2428,6 +2539,24 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/WorkflowPosition"
             }
+          }
+        }
+      },
+      "ScanTargetResponse": {
+        "required": [
+          "target"
+        ],
+        "type": "object",
+        "properties": {
+          "target": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowScanTarget"
+              }
+            ]
           }
         }
       },
@@ -3231,13 +3360,25 @@
           "startedAtUtc": {
             "type": "string",
             "format": "date-time"
+          },
+          "scan": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowScanExecution"
+              }
+            ]
           }
         }
       },
       "WorkflowRunStatus": {
         "enum": [
           "WaitingForPreparation",
-          "PendingScan"
+          "PendingScan",
+          "ScanNeedsAttention",
+          "PendingCalculation"
         ]
       },
       "WorkflowRunSummary": {
@@ -3310,6 +3451,169 @@
           "speedCode": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "WorkflowScanEvidence": {
+        "required": [
+          "acquisitionId",
+          "requestId",
+          "operationId",
+          "acquisitionState",
+          "coverageState",
+          "receivedPointCount",
+          "expectedPointCount",
+          "artifactId"
+        ],
+        "type": "object",
+        "properties": {
+          "acquisitionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "operationId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "acquisitionState": {
+            "type": "string"
+          },
+          "coverageState": {
+            "type": "string"
+          },
+          "receivedPointCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "expectedPointCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "artifactId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "WorkflowScanExecution": {
+        "required": [
+          "idempotencyKey",
+          "target",
+          "parameters",
+          "phase",
+          "claimedAtUtc"
+        ],
+        "type": "object",
+        "properties": {
+          "idempotencyKey": {
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/WorkflowScanTarget"
+          },
+          "parameters": {
+            "$ref": "#/components/schemas/WorkflowScan"
+          },
+          "phase": {
+            "$ref": "#/components/schemas/WorkflowScanPhase"
+          },
+          "claimedAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "evidence": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowScanEvidence"
+              }
+            ]
+          },
+          "output": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowScanOutput"
+              }
+            ]
+          },
+          "failureCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "reason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "WorkflowScanOutput": {
+        "required": [
+          "acquisitionId",
+          "artifactId"
+        ],
+        "type": "object",
+        "properties": {
+          "acquisitionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "artifactId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "WorkflowScanPhase": {
+        "enum": [
+          "Submitting",
+          "Acquiring",
+          "AwaitingArtifact",
+          "NeedsAttention",
+          "HandedOff"
+        ]
+      },
+      "WorkflowScanTarget": {
+        "required": [
+          "instrumentId",
+          "displayName",
+          "serialNumber",
+          "isSimulated"
+        ],
+        "type": "object",
+        "properties": {
+          "instrumentId": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "serialNumber": {
+            "type": "string"
+          },
+          "isSimulated": {
+            "type": "boolean"
           }
         }
       },

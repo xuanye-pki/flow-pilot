@@ -127,6 +127,8 @@ using (singleInstanceLock)
         builder.Services.AddServerIntegration();
         builder.Services.AddWorkflowDefinitions(storageOptions.ConnectionString);
         builder.Services.AddSamplesPersistence(storageOptions.ConnectionString);
+        builder.Services.AddSingleton<WorkflowScanCoordinator>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<WorkflowScanCoordinator>());
 
         var rescanMs = builder.Configuration.GetValue<int?>("FlowPilot:Measurement:RescanIntervalMs") ?? 2000;
         var pageLimit = builder.Configuration.GetValue<int?>("FlowPilot:Measurement:PageLimit") ?? 50;
