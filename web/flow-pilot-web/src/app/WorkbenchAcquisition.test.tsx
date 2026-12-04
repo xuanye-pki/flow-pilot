@@ -1847,6 +1847,7 @@ it('reopens the same Chianti run in the workbench and confirms preparation for t
       }
       return Response.json(run ? [{ ...run, revisionNumber: run.revision.revisionNumber }] : []);
     }
+    if (path === runsPath + '/scan-target') return Response.json({ target: null });
     if (path === runsPath + '/' + started.runId) return Response.json(run);
     if (path === runsPath + '/' + started.runId + '/waits/' + started.preparation.waitId + '/confirm') {
       const body = await request.json();
@@ -1885,8 +1886,11 @@ it('reopens the same Chianti run in the workbench and confirms preparation for t
     expect(await screen.findByText(started.preparation.instruction, undefined, { timeout: 5_000 })).toBeInTheDocument();
     expect(panel().getByText(started.runId)).toBeInTheDocument();
     await user.type(panel().getByLabelText('操作员姓名'), '李明');
-    await user.click(panel().getByRole('button', { name: '确认制样' }));
-    expect(await panel().findByText('待扫描')).toBeInTheDocument();
+    const confirmPreparation = panel().getByRole('button', { name: '确认制样' });
+    await waitFor(() => expect(confirmPreparation).toBeEnabled());
+    await user.click(confirmPreparation);
+    expect(await panel().findByText('等待确认扫描目标')).toBeInTheDocument();
+    expect(panel().queryByRole('button', { name: '启动扫描' })).not.toBeInTheDocument();
     expect(panel().getByText(started.runId)).toBeInTheDocument();
   } finally {
     vi.unstubAllGlobals();
