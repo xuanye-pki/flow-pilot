@@ -22,6 +22,42 @@ public static class OpenApiSetup
                 document.Info.Title = "Flow Pilot Application API";
                 document.Info.Version = "v1";
                 document.Servers?.Clear();
+                if (document.Paths is not null)
+                {
+                    foreach (var pathItem in document.Paths.Values)
+                    {
+                        if (pathItem.Operations is null) continue;
+                        foreach (var operation in pathItem.Operations.Values)
+                        {
+                            if (string.Equals(operation.OperationId, "GetAcquisitionByIdempotencyKey", StringComparison.Ordinal) &&
+                                operation.Parameters is not null)
+                            {
+                                foreach (var parameter in operation.Parameters)
+                                {
+                                    if (parameter is OpenApiParameter openApiParam &&
+                                        string.Equals(openApiParam.Name, "idempotencyKey", StringComparison.Ordinal))
+                                    {
+                                        openApiParam.Required = true;
+                                    }
+                                }
+                            }
+
+                            if (operation.Responses is null) continue;
+                            foreach (var response in operation.Responses.Values)
+                            {
+                                if (response.Content is not null &&
+                                    response.Content.TryGetValue("application/octet-stream", out var mediaType))
+                                {
+                                    mediaType.Schema = new OpenApiSchema
+                                    {
+                                        Type = JsonSchemaType.String,
+                                        Format = "binary",
+                                    };
+                                }
+                            }
+                        }
+                    }
+                }
                 return Task.CompletedTask;
             });
 

@@ -88,7 +88,10 @@ export async function createApiErrorFromResponse(response: Response): Promise<Ap
   if (/\bapplication\/(?:problem\+)?json\b/i.test(contentType)) {
     try {
       problem = readProblem(await response.json());
-    } catch {
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) {
+        throw err;
+      }
       // Preserve HTTP status even if JSON error payload is empty or malformed.
     }
   } else {

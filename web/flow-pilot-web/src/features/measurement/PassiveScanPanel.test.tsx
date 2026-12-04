@@ -57,4 +57,83 @@ describe('PassiveScanPanel idempotency key stability', () => {
     await waitFor(() => expect(submitted).toHaveLength(5));
     expect(submitted[4].idempotencyKey).not.toBe(submitted[3].idempotencyKey);
   });
+
+  it('locks new submissions when pendingUnknownScan is active, allows idempotent retry on 404, and clears old key once resolved', async () => {
+    const user = userEvent.setup();
+    const submitted: StartAcquisitionPayload[] = [];
+    const onStartScan = vi.fn(async (payload: StartAcquisitionPayload) => {
+      submitted.push(payload);
+      return 'unknown' as const;
+    });
+    const onReconcile = vi.fn(async () => undefined);
+    const onRetry = vi.fn(async () => undefined);
+
+    const baseProps = {
+      formId: 'scan-form-locked',
+      instrumentId: 'inst-phoenix-1',
+      canAcceptNewWork: true,
+      activeAcquisition: null,
+      starting: false,
+      actionError: null,
+      actionNotice: null,
+      onStartScan,
+      onReconcilePendingScan: onReconcile,
+      onRetryPendingScan: onRetry,
+    };
+
+    const { rerender } = render(
+      <div>
+        <PassiveScanPanel {...baseProps} pendingUnknownScan={null} />
+        <button type="submit" form="scan-form-locked">
+          Submit
+        </button>
+      </div>,
+    );
+
+    const submitBtn = screen.getByRole('button', { name: 'Submit' });
+    await user.click(submitBtn);
+    await waitFor(() => expect(submitted).toHaveLength(1));
+
+    const pendingPayload = submitted[0];
+    rerender(
+      <div>
+        <PassiveScanPanel
+          {...baseProps}
+          pendingUnknownScan={{
+            idempotencyKey: pendingPayload.idempotencyKey!,
+            payload: pendingPayload,
+            lastLookupStatus: 'not-found',
+          }}
+        />
+        <button type="submit" form="scan-form-locked">
+          Submit
+        </button>
+      </div>,
+    );
+
+    expect(screen.getByLabelText(/起始波长/)).toBeDisabled();
+    expect(screen.getByText(pendingPayload.idempotencyKey!)).toBeInTheDocument();
+
+    await user.click(submitBtn);
+    expect(onStartScan).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: '核对原请求结果' }));
+    expect(onReconcile).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: '按原幂等键重试原请求' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    // Once pendingUnknownScan clears (resolved), submitting identical parameters generates a fresh key.
+    rerender(
+      <div>
+        <PassiveScanPanel {...baseProps} pendingUnknownScan={null} />
+        <button type="submit" form="scan-form-locked">
+          Submit
+        </button>
+      </div>,
+    );
+    await user.click(submitBtn);
+    await waitFor(() => expect(submitted).toHaveLength(2));
+    expect(submitted[1].idempotencyKey).not.toBe(submitted[0].idempotencyKey);
+  });
 });

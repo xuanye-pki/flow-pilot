@@ -44,7 +44,7 @@ export function MeasurementWorkspace({ runtime }: { runtime: AcquisitionConsole 
       <div><h1>独立测量</h1><p>波长扫描 <span aria-hidden="true">/</span> Passive Scan</p></div>
       <div className="wb-command-bar" role="group" aria-label="测量命令">
         <Button variant="contained" type="submit" form="workbench-scan" startIcon={<PlayArrowIcon />}
-          disabled={!permitted || runtime.starting || Boolean(activeAcquisition)}>
+          disabled={!permitted || runtime.starting || Boolean(activeAcquisition) || Boolean(runtime.pendingUnknownScan)}>
           {runtime.starting ? '正在受理' : '开始扫描'}
         </Button>
         <Button variant="outlined" color="error" startIcon={<StopOutlinedIcon />}
@@ -60,6 +60,10 @@ export function MeasurementWorkspace({ runtime }: { runtime: AcquisitionConsole 
         formId="workbench-scan" instrumentId={systemStatus?.instrumentId ?? 'inst-phoenix-1'}
         instrumentLabel={InstrumentLabel(runtime)} canAcceptNewWork={permitted}
         activeAcquisition={activeAcquisition} starting={runtime.starting}
+        pendingUnknownScan={runtime.pendingUnknownScan}
+        reconcilingPendingScan={runtime.reconcilingPendingScan}
+        onReconcilePendingScan={runtime.handleReconcilePendingScan}
+        onRetryPendingScan={runtime.handleRetryPendingScan}
         actionError={runtime.actionError} actionNotice={runtime.actionNotice}
         onStartScan={runtime.handleStartScan} />
         {displayed && <AcquisitionDetailPanel acquisition={displayed}

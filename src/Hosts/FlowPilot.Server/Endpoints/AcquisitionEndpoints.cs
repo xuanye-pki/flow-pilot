@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using FlowPilot.HostRuntime;
 using FlowPilot.Modules.Instruments.Contracts;
@@ -120,6 +121,31 @@ public static class AcquisitionEndpoints
         .Produces<AcquisitionListResult>(StatusCodes.Status200OK)
         .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
+        acquisitions.MapGet("/by-idempotency-key", async (
+            string? idempotencyKey,
+            IServiceProvider sp,
+            CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(idempotencyKey))
+            {
+                return Results.BadRequest(new ApiErrorResponse(
+                    "InvalidIdempotencyKey",
+                    "IdempotencyKey query parameter is required."));
+            }
+
+            var normalizedKey = idempotencyKey.Trim();
+            var service = sp.GetRequiredService<IMeasurementAcquisitionService>();
+            var acq = await service.GetAcquisitionByIdempotencyKeyAsync(normalizedKey, ct).ConfigureAwait(false);
+            return acq is null
+                ? Results.NotFound(new ApiErrorResponse("NotFound", $"No acquisition found for idempotency key '{normalizedKey}'."))
+                : Results.Ok(acq);
+        })
+        .WithName("GetAcquisitionByIdempotencyKey")
+        .Produces<AcquisitionRecord>(StatusCodes.Status200OK)
+        .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
+        .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+        .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
         acquisitions.MapGet("/{id:guid}", async (
             Guid id,
             IServiceProvider sp,
@@ -186,7 +212,7 @@ public static class AcquisitionEndpoints
 
         acquisitions.MapGet("/{id:guid}/sp", DownloadArtifactAsync)
             .WithName("DownloadAcquisitionArtifact")
-            .Produces(StatusCodes.Status200OK, contentType: "application/octet-stream")
+            .Produces<byte[]>(StatusCodes.Status200OK, contentType: "application/octet-stream")
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
@@ -232,8 +258,8 @@ public static class AcquisitionEndpoints
 
         api.MapGet("/system/status", async (
             string? instrumentId,
-            RuntimeGateState processGate,
-            IDeviceHostGateway deviceHostGateway,
+            [FromServices] RuntimeGateState processGate,
+            [FromServices] IDeviceHostGateway deviceHostGateway,
             IServiceProvider sp,
             CancellationToken ct) =>
         {
@@ -396,8 +422,8 @@ public static class AcquisitionEndpoints
 
         api.MapPost("/system/confirm-recovery", async (
             [FromBody] ConfirmRecoveryHttpRequest body,
-            RuntimeGateState processGate,
-            IDeviceHostGateway deviceHostGateway,
+            [FromServices] RuntimeGateState processGate,
+            [FromServices] IDeviceHostGateway deviceHostGateway,
             IServiceProvider sp,
             CancellationToken ct) =>
         {
@@ -523,7 +549,7 @@ public static class AcquisitionEndpoints
 
         api.MapPost("/system/rebuild-instrument-session", async (
             HttpContext httpContext,
-            IDeviceHostGateway deviceHostGateway,
+            [FromServices] IDeviceHostGateway deviceHostGateway,
             IServiceProvider sp,
             CancellationToken ct) =>
         {
@@ -640,9 +666,9 @@ public static class AcquisitionEndpoints
     {
         public string? IdempotencyKey { get; init; }
         public string? InstrumentId { get; init; }
-        public required double StartWavelengthNm { get; init; }
-        public required double EndWavelengthNm { get; init; }
-        public required double IntervalNm { get; init; }
+        [Required] public double StartWavelengthNm { get; init; }
+        [Required] public double EndWavelengthNm { get; init; }
+        [Required] public double IntervalNm { get; init; }
         public uint? ScanSpeedCode { get; init; }
         public string? SampleLabel { get; init; }
     }
@@ -655,9 +681,9 @@ public static class AcquisitionEndpoints
     internal sealed record ConfirmRecoveryHttpRequest
     {
         public string? InstrumentId { get; init; }
-        public required string OperatorName { get; init; }
-        public required string Reason { get; init; }
-        public required long ExpectedRuntimeVersion { get; init; }
+        [Required] public string OperatorName { get; init; } = string.Empty;
+        [Required] public string Reason { get; init; } = string.Empty;
+        [Required] public long ExpectedRuntimeVersion { get; init; }
         public IReadOnlyList<Guid>? ConfirmedOperationIds { get; init; }
     }
 

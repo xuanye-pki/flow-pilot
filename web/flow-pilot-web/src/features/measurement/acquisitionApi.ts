@@ -1,5 +1,9 @@
 import { ApiError, requireData } from '../../infrastructure/http/apiError';
-import { createApiClient, type ApiHttpClient } from '../../infrastructure/http/client';
+import {
+  createApiClient,
+  DEVICE_CONTROL_TIMEOUT_MS,
+  type ApiHttpClient,
+} from '../../infrastructure/http/client';
 import { createInstrumentApiClient, type InstrumentApiClient } from '../instruments/instrumentApi';
 import {
   normalizeAcquisitionState,
@@ -24,6 +28,7 @@ export interface FlowPilotApiClient {
   confirmRecovery(payload: ConfirmRecoveryPayload): Promise<void>;
   listAcquisitions(limit?: number, offset?: number): Promise<AcquisitionListResult>;
   getAcquisition(id: string): Promise<AcquisitionRecord>;
+  getAcquisitionByIdempotencyKey?(idempotencyKey: string): Promise<AcquisitionRecord | null>;
   getSpectrum(id: string): Promise<AcquisitionSpectrumResult>;
   getArtifactInfo(id: string): Promise<ArtifactInfo | null>;
   startAcquisition(payload: StartAcquisitionPayload): Promise<AcquisitionRecord>;
@@ -77,6 +82,20 @@ export function createHttpApiClient(clientOrFetch?: ApiHttpClient | typeof fetch
       return mapAcquisitionRecord(requireData(data));
     },
 
+    async getAcquisitionByIdempotencyKey(idempotencyKey: string): Promise<AcquisitionRecord | null> {
+      try {
+        const { data } = await http.GET('/api/acquisitions/by-idempotency-key', {
+          params: { query: { idempotencyKey } },
+        });
+        return mapAcquisitionRecord(requireData(data));
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) {
+          return null;
+        }
+        throw err;
+      }
+    },
+
     async getSpectrum(id: string): Promise<AcquisitionSpectrumResult> {
       const { data } = await http.GET('/api/acquisitions/{id}/spectrum', {
         params: { path: { id } },
@@ -115,6 +134,7 @@ export function createHttpApiClient(clientOrFetch?: ApiHttpClient | typeof fetch
     ): Promise<RebuildInstrumentSessionResult> {
       const { data } = await http.POST('/api/system/rebuild-instrument-session', {
         body: payload ?? {},
+        timeoutMs: DEVICE_CONTROL_TIMEOUT_MS,
       });
       return requireData(data);
     },

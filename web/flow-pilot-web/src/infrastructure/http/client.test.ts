@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, ProtocolError, requireData } from './apiError';
+import { ApiError, ProtocolError, TransportError, requireData } from './apiError';
+import { shouldRetryQuery } from '../query/queryClient';
 import { createApiClient, type ApiHttpClient } from './client';
 import { createHttpApiClient } from '../../features/measurement/acquisitionApi';
 
@@ -183,6 +184,119 @@ describe('infrastructure/http client', () => {
     });
   });
 
+  it('normalizes body-read timeout after 200 headers into retryable TransportError and invalid JSON into ProtocolError', async () => {
+    const bodyTimeoutClient = createApiClient({
+      timeoutMs: 25,
+      fetchImpl: async (_input, init) => {
+        const signal = init?.signal;
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              const abortHandler = () => {
+                controller.error(signal?.reason ?? new DOMException('Body read timed out', 'TimeoutError'));
+              };
+              if (signal?.aborted) {
+                abortHandler();
+                return;
+              }
+              signal?.addEventListener('abort', abortHandler, { once: true });
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      },
+    });
+
+    let caughtTimeout: unknown;
+    try {
+      await bodyTimeoutClient.GET('/api/system/status');
+    } catch (err) {
+      caughtTimeout = err;
+    }
+    expect(caughtTimeout).toBeInstanceOf(TransportError);
+    expect(caughtTimeout).toMatchObject({ name: 'TransportError', kind: 'timeout' });
+    expect(shouldRetryQuery(0, caughtTimeout)).toBe(true);
+
+    const malformedJsonClient = createApiClient({
+      fetchImpl: async () =>
+        new Response('{not-valid-json', {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    });
+    await expect(malformedJsonClient.GET('/api/system/status')).rejects.toBeInstanceOf(ProtocolError);
+  });
+
+  it('supports per-request timeoutMs override longer than client default', async () => {
+    const client = createApiClient({
+      timeoutMs: 20,
+      fetchImpl: (_input, init) =>
+        new Promise<Response>((resolve, reject) => {
+          const timer = setTimeout(() => resolve(Response.json([])), 50);
+          init?.signal?.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(timer);
+              reject(init.signal?.reason ?? new DOMException('Timed out', 'TimeoutError'));
+            },
+            { once: true },
+          );
+        }),
+    });
+
+    await expect(client.GET('/api/instruments')).rejects.toMatchObject({
+      name: 'TransportError',
+      kind: 'timeout',
+    });
+
+    const { data } = await client.GET('/api/instruments', { timeoutMs: 500 });
+    expect(data).toEqual([]);
+  });
+
+  it('normalizes 500 JSON error body read timeout into retryable TransportError while malformed 500 stays ApiError', async () => {
+    const errorBodyTimeoutClient = createApiClient({
+      timeoutMs: 25,
+      fetchImpl: async (_input, init) => {
+        const signal = init?.signal;
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              const abortHandler = () => {
+                controller.error(signal?.reason ?? new DOMException('Error body timed out', 'TimeoutError'));
+              };
+              if (signal?.aborted) {
+                abortHandler();
+                return;
+              }
+              signal?.addEventListener('abort', abortHandler, { once: true });
+            },
+          }),
+          { status: 500, headers: { 'Content-Type': 'application/json' } },
+        );
+      },
+    });
+
+    let caught: unknown;
+    try {
+      await errorBodyTimeoutClient.GET('/api/system/status');
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(TransportError);
+    expect(caught).toMatchObject({ name: 'TransportError', kind: 'timeout' });
+    expect(shouldRetryQuery(0, caught)).toBe(true);
+
+    const malformedErrorJsonClient = createApiClient({
+      fetchImpl: async () =>
+        new Response('{bad-json', { status: 500, headers: { 'Content-Type': 'application/json' } }),
+    });
+    await expect(malformedErrorJsonClient.GET('/api/system/status')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 500,
+      code: 'HTTP_500',
+    });
+  });
+
   it('enforces OpenAPI paths and request schemas at compile time', () => {
     function _typeLevelChecks(client: ApiHttpClient) {
       // @ts-expect-error invalid endpoint path must fail typecheck
@@ -190,6 +304,9 @@ describe('infrastructure/http client', () => {
 
       // @ts-expect-error missing required start/end/interval fields must fail typecheck
       void client.POST('/api/acquisitions', { body: { sampleLabel: 'only-label' } });
+
+      // @ts-expect-error missing required idempotencyKey query parameter must fail typecheck
+      void client.GET('/api/acquisitions/by-idempotency-key');
     }
     expect(_typeLevelChecks).toBeTypeOf('function');
   });

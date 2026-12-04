@@ -1,5 +1,5 @@
 import { requireData } from '../../infrastructure/http/apiError';
-import { createApiClient, type ApiHttpClient } from '../../infrastructure/http/client';
+import { DEVICE_CONTROL_TIMEOUT_MS, type ApiHttpClient } from '../../infrastructure/http/client';
 import type { components } from '../../infrastructure/http/generated/schema';
 
 export type RegisteredInstrument = components['schemas']['RegisteredInstrument'];
@@ -7,12 +7,7 @@ export type WorkstationInstrumentSelection = components['schemas']['WorkstationI
 export type RegisterInstrumentPayload = components['schemas']['RegisterInstrument'];
 export type UpdateInstrumentPayload = components['schemas']['UpdateInstrument'];
 
-export function createInstrumentApiClient(clientOrFetch?: ApiHttpClient | typeof fetch) {
-  const http =
-    typeof clientOrFetch === 'function'
-      ? createApiClient({ fetchImpl: clientOrFetch })
-      : (clientOrFetch ?? createApiClient());
-
+export function createInstrumentApiClient(http: ApiHttpClient) {
   return {
     list: async (): Promise<RegisteredInstrument[]> => {
       const { data } = await http.GET('/api/instruments');
@@ -20,11 +15,14 @@ export function createInstrumentApiClient(clientOrFetch?: ApiHttpClient | typeof
     },
     select: async (instrumentId: string | null): Promise<WorkstationInstrumentSelection> => {
       if (instrumentId === null) {
-        const { data } = await http.DELETE('/api/instruments/selection');
+        const { data } = await http.DELETE('/api/instruments/selection', {
+          timeoutMs: DEVICE_CONTROL_TIMEOUT_MS,
+        });
         return requireData(data);
       }
       const { data } = await http.PUT('/api/instruments/selection', {
         body: { instrumentId },
+        timeoutMs: DEVICE_CONTROL_TIMEOUT_MS,
       });
       return requireData(data);
     },

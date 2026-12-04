@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using FlowPilot.Server.Endpoints;
 using Microsoft.AspNetCore.TestHost;
@@ -25,6 +26,7 @@ public sealed class OpenApiContractTests
             var paths = root.GetProperty("paths");
             AssertEndpointOperation(paths, "/api/acquisitions", "post", "202");
             AssertEndpointOperation(paths, "/api/acquisitions", "get", "200");
+            AssertEndpointOperation(paths, "/api/acquisitions/by-idempotency-key", "get", "200");
             AssertEndpointOperation(paths, "/api/acquisitions/{id}/stop", "post", "200");
             AssertEndpointOperation(paths, "/api/acquisitions/{id}", "get", "200");
             AssertEndpointOperation(paths, "/api/acquisitions/{id}/spectrum", "get", "200");
@@ -39,6 +41,25 @@ public sealed class OpenApiContractTests
             AssertEndpointOperation(paths, "/api/instruments/{instrumentId}", "get", "200");
             AssertEndpointOperation(paths, "/api/instruments/selection", "put", "200");
             AssertEndpointOperation(paths, "/api/instruments/selection", "delete", "200");
+
+            var spSchema = paths
+                .GetProperty("/api/acquisitions/{id}/sp")
+                .GetProperty("get")
+                .GetProperty("responses")
+                .GetProperty("200")
+                .GetProperty("content")
+                .GetProperty("application/octet-stream")
+                .GetProperty("schema");
+            Assert.Equal("string", spSchema.GetProperty("type").GetString());
+            Assert.Equal("binary", spSchema.GetProperty("format").GetString());
+
+            var idempotencyParam = paths
+                .GetProperty("/api/acquisitions/by-idempotency-key")
+                .GetProperty("get")
+                .GetProperty("parameters")
+                .EnumerateArray()
+                .Single(p => p.GetProperty("name").GetString() == "idempotencyKey");
+            Assert.True(idempotencyParam.GetProperty("required").GetBoolean());
 
             var schemas = root.GetProperty("components").GetProperty("schemas");
             var totalCountType = schemas
@@ -56,6 +77,14 @@ public sealed class OpenApiContractTests
                 .Select(x => x.GetString()!)
                 .ToArray();
             Assert.Equal(["startWavelengthNm", "endWavelengthNm", "intervalNm"], startRequired);
+
+            var confirmRequired = schemas
+                .GetProperty("ConfirmRecoveryHttpRequest")
+                .GetProperty("required")
+                .EnumerateArray()
+                .Select(x => x.GetString()!)
+                .ToArray();
+            Assert.Equal(["operatorName", "reason", "expectedRuntimeVersion"], confirmRequired);
         }
         finally
         {
@@ -95,17 +124,25 @@ public sealed class OpenApiContractTests
         Assert.True(responses.TryGetProperty(expectedSuccessStatus, out _), $"Missing '{expectedSuccessStatus}' response on '{method.ToUpperInvariant()} {path}'.");
     }
 
-    private static string FindRepoRoot()
+    private static string FindRepoRoot([CallerFilePath] string sourcePath = "")
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
+        foreach (var start in new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory(), Path.GetDirectoryName(sourcePath) })
         {
-            if (File.Exists(Path.Combine(dir.FullName, "FlowPilot.sln")))
+            if (string.IsNullOrWhiteSpace(start))
             {
-                return dir.FullName;
+                continue;
             }
 
-            dir = dir.Parent;
+            var dir = new DirectoryInfo(start);
+            while (dir is not null)
+            {
+                if (File.Exists(Path.Combine(dir.FullName, "FlowPilot.sln")))
+                {
+                    return dir.FullName;
+                }
+
+                dir = dir.Parent;
+            }
         }
 
         throw new DirectoryNotFoundException("Could not locate FlowPilot.sln from test base directory.");

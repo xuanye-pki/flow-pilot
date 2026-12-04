@@ -1,7 +1,11 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Workbench } from './Workbench';
+
+afterEach(() => {
+  sessionStorage.clear();
+});
 import { createHttpApiClient, type FlowPilotApiClient } from '../features/measurement/acquisitionApi';
 import type {
   AcquisitionRealtimeClient,
@@ -11,6 +15,8 @@ import type {
 } from '../features/measurement/acquisitionRealtime';
 import type { AcquisitionRecord, AcquisitionSpectrumResult, ArtifactInfo } from '../features/measurement/acquisitionTypes';
 import type { SystemStatusResponse } from '../features/measurement/recoveryTypes';
+import { PENDING_SCAN_STORAGE_KEY } from '../features/measurement/useAcquisitionConsole';
+import { ApiError, TransportError } from '../infrastructure/http/apiError';
 
 const requestPath = (input: RequestInfo | URL) =>
   new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost').pathname;
@@ -1027,5 +1033,691 @@ describe('Workbench acquisition', () => {
     expect(banner).toHaveTextContent(/Unknown/i);
     expect(banner).toHaveTextContent(/Dr\. Lin/);
     expect(banner).toHaveTextContent(/Verified chamber and preserved partial \.sp/);
+  });
+
+  it('keeps scan locked when idempotency-key lookup returns 404, recovers completed scan, and rotates key on next scan', async () => {
+    const user = userEvent.setup();
+    const realtime = new FakeRealtimeClient();
+    const completedAcq = makeAcquisition({
+      acquisitionId: '99999999-9999-9999-9999-999999999999',
+      sampleLabel: 'Recovered-After-Timeout',
+      state: 'Completed',
+      coverageState: 'Full',
+      receivedPointCount: 3,
+      expectedPointCount: 3,
+    });
+    const nextLiveAcq = makeAcquisition({
+      acquisitionId: '88888888-8888-8888-8888-888888888888',
+      sampleLabel: 'Next-Fresh-Scan',
+      state: 'Running',
+      coverageState: 'None',
+      receivedPointCount: 0,
+      expectedPointCount: 51,
+      artifactId: null,
+    });
+
+    let lookupPhase: 'not-found' | 'found' = 'not-found';
+    let scanPersisted = false;
+    let startCount = 0;
+
+    const apiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => makeOpenStatus(5)),
+      confirmRecovery: vi.fn(async () => undefined),
+      listAcquisitions: vi.fn(async () => ({
+        items: scanPersisted ? [completedAcq] : [],
+        totalCount: scanPersisted ? 1 : 0,
+      })),
+      getAcquisition: vi.fn(async () => completedAcq),
+      getAcquisitionByIdempotencyKey: vi.fn(async () => {
+        if (lookupPhase === 'not-found') {
+          return null;
+        }
+        return completedAcq;
+      }),
+      getSpectrum: vi.fn(async (): Promise<AcquisitionSpectrumResult> => ({
+        acquisitionId: completedAcq.acquisitionId,
+        artifactId: completedAcq.artifactId,
+        isPartial: false,
+        pointCount: 3,
+        xUnit: 'nm',
+        yUnit: 'A',
+        points: [
+          { wavelengthNm: 600, signalValue: 0.2 },
+          { wavelengthNm: 550, signalValue: 0.4 },
+          { wavelengthNm: 500, signalValue: 0.1 },
+        ],
+      })),
+      getArtifactInfo: vi.fn(async () => null),
+      startAcquisition: vi.fn(async () => {
+        startCount += 1;
+        if (startCount === 1) {
+          scanPersisted = true;
+          throw new TransportError('timeout', new DOMException('Timed out', 'TimeoutError'));
+        }
+        return nextLiveAcq;
+      }),
+      stopAcquisition: vi.fn(async () => undefined),
+      rebuildInstrumentSession: vi.fn(async () => ({
+        accepted: true,
+        succeeded: true,
+        connectionSessionId: 'conn-2',
+        connectionGeneration: 2,
+        instrumentLinkState: 'CONNECTED',
+        detail: null,
+      })),
+    };
+
+    render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled());
+
+    // 1. POST times out and first lookup returns 404 -> must remain locked (must NOT unlock on 404).
+    await user.click(screen.getByRole('button', { name: '开始扫描' }));
+    const reconcileBtn = await screen.findByRole('button', { name: '核对原请求结果' });
+    expect(screen.getByRole('button', { name: '按原幂等键重试原请求' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
+    expect(apiClient.startAcquisition).toHaveBeenCalledTimes(1);
+
+    // 2. Subsequent lookup finds the committed Completed acquisition -> unlocks and renders authoritative data.
+    lookupPhase = 'found';
+    await user.click(reconcileBtn);
+
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: '核对原请求结果' })).not.toBeInTheDocument();
+      expect(screen.getByRole('img', { name: '光谱图，3 个数据点' })).toBeInTheDocument();
+      expect(screen.getByText('采集记录', { exact: true })).toBeInTheDocument();
+    });
+    expect(screen.queryByText('实时预览')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled();
+
+    // 3. Starting another scan with identical parameters rotates to a fresh idempotencyKey.
+    await user.click(screen.getByRole('button', { name: '开始扫描' }));
+    await waitFor(() => expect(apiClient.startAcquisition).toHaveBeenCalledTimes(2));
+    const firstKey = vi.mocked(apiClient.startAcquisition).mock.calls[0][0].idempotencyKey;
+    const secondKey = vi.mocked(apiClient.startAcquisition).mock.calls[1][0].idempotencyKey;
+    expect(firstKey).toBeTruthy();
+    expect(secondKey).toBeTruthy();
+    expect(secondKey).not.toBe(firstKey);
+  });
+
+  it('clears stale instrument selection error only when authoritative status confirms CONNECTED target, and keeps real 409 connection failures visible', async () => {
+    const user = userEvent.setup();
+    const realtime = new FakeRealtimeClient();
+    let activeInstrumentId: string = 'inst-a';
+    let linkState: 'CONNECTED' | 'OFFLINE_RETRYING' = 'CONNECTED';
+    let selectMode: 'timeout-connected' | 'timeout-offline' | 'reject-409' = 'timeout-connected';
+
+    const instruments = [
+      {
+        instrumentId: 'inst-a',
+        displayName: 'Instrument A',
+        model: 'GA',
+        serialNumber: 'SN-A',
+        host: '127.0.0.1',
+        port: 5001,
+        isEnabled: true,
+        hasConnectionDetails: true,
+        canConnect: true,
+      },
+      {
+        instrumentId: 'inst-b',
+        displayName: 'Instrument B',
+        model: 'GA',
+        serialNumber: 'SN-B',
+        host: '127.0.0.1',
+        port: 5002,
+        isEnabled: true,
+        hasConnectionDetails: true,
+        canConnect: true,
+      },
+    ];
+
+    const apiClient: FlowPilotApiClient = {
+      instruments: {
+        list: vi.fn(async () => instruments),
+        select: vi.fn(async (id) => {
+          activeInstrumentId = id ?? 'inst-a';
+          if (selectMode === 'reject-409') {
+            linkState = 'OFFLINE_RETRYING';
+            throw new ApiError(409, 'InstrumentConnectionFailed', 'Instrument B failed to connect.');
+          }
+          linkState = selectMode === 'timeout-connected' ? 'CONNECTED' : 'OFFLINE_RETRYING';
+          throw new TransportError('timeout', new DOMException('Timed out', 'TimeoutError'));
+        }),
+        register: vi.fn(async () => instruments[0]),
+        update: vi.fn(async () => instruments[0]),
+      },
+      getSystemStatus: vi.fn(async () => {
+        const base = makeOpenStatus();
+        return {
+          ...base,
+          instrumentId: activeInstrumentId,
+          instrumentSelection: { activeInstrumentId, lastInstrumentId: activeInstrumentId },
+          currentInstrument: {
+            displayName: activeInstrumentId === 'inst-b' ? 'Instrument B' : 'Instrument A',
+            serialNumber: activeInstrumentId === 'inst-b' ? 'SN-B' : 'SN-A',
+          },
+          deviceHostReadiness: {
+            ...base.deviceHostReadiness,
+            instrumentLinkState: linkState,
+          },
+        };
+      }),
+      confirmRecovery: vi.fn(async () => undefined),
+      listAcquisitions: vi.fn(async () => ({ items: [], totalCount: 0 })),
+      getAcquisition: vi.fn(async () => makeAcquisition()),
+      getSpectrum: vi.fn(async () => ({
+        acquisitionId: '11111111-1111-1111-1111-111111111111',
+        artifactId: null,
+        isPartial: false,
+        pointCount: 0,
+        xUnit: 'nm',
+        yUnit: 'A',
+        points: [],
+      })),
+      getArtifactInfo: vi.fn(async () => null),
+      startAcquisition: vi.fn(async () => makeAcquisition()),
+      stopAcquisition: vi.fn(async () => undefined),
+      rebuildInstrumentSession: vi.fn(async () => ({
+        accepted: true,
+        succeeded: true,
+        connectionSessionId: 'conn-2',
+        connectionGeneration: 2,
+        instrumentLinkState: 'CONNECTED',
+        detail: null,
+      })),
+    };
+
+    render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
+    await user.click(screen.getByRole('button', { name: '打开 仪器管理' }));
+    const select = await screen.findByLabelText('选择连接仪器');
+
+    // Case 1: Timeout where server finished switching AND InstrumentLinkState is CONNECTED -> error clears.
+    await user.selectOptions(select, 'inst-b');
+    await user.click(screen.getByRole('button', { name: '切换仪器' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Instrument B · SN-B' })).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // Case 2: Timeout where ID persisted as inst-a, but linkState is OFFLINE_RETRYING -> error stays visible.
+    selectMode = 'timeout-offline';
+    await user.selectOptions(select, 'inst-a');
+    await user.click(screen.getByRole('button', { name: '切换仪器' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Instrument A · SN-A' })).toBeInTheDocument();
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(/timeout/);
+
+    // Case 3: Confirmed 409 InstrumentConnectionFailed keeping inst-b -> real error MUST stay visible.
+    selectMode = 'reject-409';
+    await user.selectOptions(select, 'inst-b');
+    await user.click(screen.getByRole('button', { name: '切换仪器' }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/Instrument B failed to connect/);
+    });
+  });
+
+  it('keeps pending scan locked when same-key retry receives 409 CurrentInstrumentChanged and reconciles by original key', async () => {
+    const user = userEvent.setup();
+    const realtime = new FakeRealtimeClient();
+    const committedAcq = makeAcquisition({
+      acquisitionId: '77777777-7777-7777-7777-777777777777',
+      sampleLabel: 'Switched-Instrument-Committed',
+      state: 'Completed',
+      coverageState: 'Full',
+      receivedPointCount: 2,
+      expectedPointCount: 2,
+    });
+
+    let lookupPhase: 'not-found' | 'found' = 'not-found';
+    let calls = 0;
+
+    const apiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => makeOpenStatus(5)),
+      confirmRecovery: vi.fn(async () => undefined),
+      listAcquisitions: vi.fn(async () => ({
+        items: lookupPhase === 'found' ? [committedAcq] : [],
+        totalCount: lookupPhase === 'found' ? 1 : 0,
+      })),
+      getAcquisition: vi.fn(async () => committedAcq),
+      getAcquisitionByIdempotencyKey: vi.fn(async () => (lookupPhase === 'found' ? committedAcq : null)),
+      getSpectrum: vi.fn(async (): Promise<AcquisitionSpectrumResult> => ({
+        acquisitionId: committedAcq.acquisitionId,
+        artifactId: committedAcq.artifactId,
+        isPartial: false,
+        pointCount: 2,
+        xUnit: 'nm',
+        yUnit: 'A',
+        points: [
+          { wavelengthNm: 600, signalValue: 0.25 },
+          { wavelengthNm: 500, signalValue: 0.45 },
+        ],
+      })),
+      getArtifactInfo: vi.fn(async () => null),
+      startAcquisition: vi.fn(async () => {
+        calls += 1;
+        if (calls === 1) {
+          throw new TransportError('timeout', new DOMException('Timed out', 'TimeoutError'));
+        }
+        throw new ApiError(409, 'CurrentInstrumentChanged', 'The current instrument has changed.');
+      }),
+      stopAcquisition: vi.fn(async () => undefined),
+      rebuildInstrumentSession: vi.fn(async () => ({
+        accepted: true,
+        succeeded: true,
+        connectionSessionId: 'conn-2',
+        connectionGeneration: 2,
+        instrumentLinkState: 'CONNECTED',
+        detail: null,
+      })),
+    };
+
+    render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled());
+
+    await user.click(screen.getByRole('button', { name: '开始扫描' }));
+    const retryBtn = await screen.findByRole('button', { name: '按原幂等键重试原请求' });
+    const firstKey = vi.mocked(apiClient.startAcquisition).mock.calls[0][0].idempotencyKey!;
+
+    // Retry gets 409 CurrentInstrumentChanged while lookup still returns 404 -> lock & key MUST remain!
+    await user.click(retryBtn);
+    await waitFor(() => expect(apiClient.startAcquisition).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(apiClient.startAcquisition).mock.calls[1][0].idempotencyKey).toBe(firstKey);
+    expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
+    expect(screen.getByText(firstKey)).toBeInTheDocument();
+
+    // Once lookup finds the committed acquisition on the original instrument, reconcile unlocks cleanly.
+    lookupPhase = 'found';
+    await user.click(screen.getByRole('button', { name: '核对原请求结果' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: '核对原请求结果' })).not.toBeInTheDocument();
+      expect(screen.getByRole('img', { name: '光谱图，2 个数据点' })).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled();
+  });
+
+  it('does not downgrade a Completed acquisition or double-increment totalCount when late key lookup returns an older Running snapshot', async () => {
+    const user = userEvent.setup();
+    const realtime = new FakeRealtimeClient();
+    const runningSnapshot = makeAcquisition({
+      acquisitionId: '66666666-6666-6666-6666-666666666666',
+      sampleLabel: 'Late-Lookup-Scan',
+      state: 'Running',
+      coverageState: 'Partial',
+      receivedPointCount: 1,
+      expectedPointCount: 3,
+      artifactId: null,
+      version: 2,
+    });
+    const completedSnapshot = makeAcquisition({
+      ...runningSnapshot,
+      state: 'Completed',
+      coverageState: 'Full',
+      receivedPointCount: 3,
+      expectedPointCount: 3,
+      artifactId: '44444444-4444-4444-4444-444444444444',
+      version: 5,
+    });
+
+    let completedOnServer = false;
+    let resolveLateLookup: ((acq: AcquisitionRecord) => void) | undefined;
+
+    const apiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => makeOpenStatus(5)),
+      confirmRecovery: vi.fn(async () => undefined),
+      listAcquisitions: vi.fn(async () => ({
+        items: completedOnServer ? [completedSnapshot] : [],
+        totalCount: completedOnServer ? 1 : 0,
+      })),
+      getAcquisition: vi.fn(async () => completedSnapshot),
+      getAcquisitionByIdempotencyKey: vi.fn(
+        () =>
+          new Promise<AcquisitionRecord | null>((resolve) => {
+            resolveLateLookup = resolve;
+          }),
+      ),
+      getSpectrum: vi.fn(async (): Promise<AcquisitionSpectrumResult> => ({
+        acquisitionId: completedSnapshot.acquisitionId,
+        artifactId: completedSnapshot.artifactId,
+        isPartial: false,
+        pointCount: 3,
+        xUnit: 'nm',
+        yUnit: 'A',
+        points: [
+          { wavelengthNm: 600, signalValue: 0.2 },
+          { wavelengthNm: 550, signalValue: 0.4 },
+          { wavelengthNm: 500, signalValue: 0.1 },
+        ],
+      })),
+      getArtifactInfo: vi.fn(async () => null),
+      startAcquisition: vi.fn(async () => {
+        throw new TransportError('timeout', new DOMException('Timed out', 'TimeoutError'));
+      }),
+      stopAcquisition: vi.fn(async () => undefined),
+      rebuildInstrumentSession: vi.fn(async () => ({
+        accepted: true,
+        succeeded: true,
+        connectionSessionId: 'conn-2',
+        connectionGeneration: 2,
+        instrumentLinkState: 'CONNECTED',
+        detail: null,
+      })),
+    };
+
+    render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled());
+
+    await user.click(screen.getByRole('button', { name: '开始扫描' }));
+    await waitFor(() => expect(resolveLateLookup).toBeDefined());
+
+    // Authoritative resync already sees Completed (version 5) before the late lookup resolves with Running (version 2).
+    completedOnServer = true;
+    await act(async () => {
+      resolveLateLookup?.(runningSnapshot);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('img', { name: '光谱图，3 个数据点' })).toBeInTheDocument();
+      expect(screen.getByText('采集记录', { exact: true })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled();
+    });
+    expect(screen.queryByText('实时预览')).not.toBeInTheDocument();
+    expect(screen.getAllByText(/^Completed$/i).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('preserves pending scan lock across remount/refresh and reconciles read-only without replaying POST', async () => {
+    const user = userEvent.setup();
+    const completedAcq = makeAcquisition({
+      acquisitionId: '55555555-5555-5555-5555-555555555555',
+      sampleLabel: 'Recovered-After-Refresh',
+      state: 'Completed',
+      coverageState: 'Full',
+      receivedPointCount: 2,
+      expectedPointCount: 2,
+    });
+
+    const firstApiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => makeOpenStatus(5)),
+      confirmRecovery: vi.fn(async () => undefined),
+      listAcquisitions: vi.fn(async () => ({ items: [], totalCount: 0 })),
+      getAcquisition: vi.fn(async () => completedAcq),
+      getAcquisitionByIdempotencyKey: vi.fn(async () => null),
+      getSpectrum: vi.fn(async () => ({
+        acquisitionId: completedAcq.acquisitionId,
+        artifactId: null,
+        isPartial: false,
+        pointCount: 0,
+        xUnit: 'nm',
+        yUnit: 'A',
+        points: [],
+      })),
+      getArtifactInfo: vi.fn(async () => null),
+      startAcquisition: vi.fn(async () => {
+        throw new TransportError('timeout', new DOMException('Timed out', 'TimeoutError'));
+      }),
+      stopAcquisition: vi.fn(async () => undefined),
+      rebuildInstrumentSession: vi.fn(async () => ({
+        accepted: true,
+        succeeded: true,
+        connectionSessionId: 'conn-2',
+        connectionGeneration: 2,
+        instrumentLinkState: 'CONNECTED',
+        detail: null,
+      })),
+    };
+
+    const firstRender = render(<Workbench apiClient={firstApiClient} realtimeClient={new FakeRealtimeClient()} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled());
+
+    await user.click(screen.getByRole('button', { name: '开始扫描' }));
+    await screen.findByRole('button', { name: '核对原请求结果' });
+    const persistedKey = vi.mocked(firstApiClient.startAcquisition).mock.calls[0][0].idempotencyKey!;
+
+    // Simulate browser refresh: unmount and mount a fresh Workbench instance.
+    firstRender.unmount();
+
+    let lookupFound = false;
+    const secondApiClient: FlowPilotApiClient = {
+      ...firstApiClient,
+      listAcquisitions: vi.fn(async () => ({
+        items: lookupFound ? [completedAcq] : [],
+        totalCount: lookupFound ? 1 : 0,
+      })),
+      getAcquisitionByIdempotencyKey: vi.fn(async () => (lookupFound ? completedAcq : null)),
+      getSpectrum: vi.fn(async () => ({
+        acquisitionId: completedAcq.acquisitionId,
+        artifactId: completedAcq.artifactId,
+        isPartial: false,
+        pointCount: 2,
+        xUnit: 'nm',
+        yUnit: 'A',
+        points: [
+          { wavelengthNm: 600, signalValue: 0.3 },
+          { wavelengthNm: 500, signalValue: 0.5 },
+        ],
+      })),
+      startAcquisition: vi.fn(async () => completedAcq),
+    };
+
+    render(<Workbench apiClient={secondApiClient} realtimeClient={new FakeRealtimeClient()} />);
+
+    // Must verify by original idempotencyKey without replaying POST, and remain locked while 404.
+    await waitFor(() => {
+      expect(secondApiClient.getAcquisitionByIdempotencyKey).toHaveBeenCalledWith(persistedKey);
+    });
+    expect(secondApiClient.startAcquisition).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
+    expect(screen.getByText(persistedKey)).toBeInTheDocument();
+
+    lookupFound = true;
+    await user.click(screen.getByRole('button', { name: '核对原请求结果' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: '核对原请求结果' })).not.toBeInTheDocument();
+      expect(screen.getByRole('img', { name: '光谱图，2 个数据点' })).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled();
+  }, 12_000);
+
+  it('persists idempotency key before first POST settles so remounting mid-flight reconciles by the same key without replaying POST', async () => {
+    const user = userEvent.setup();
+
+    const firstApiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => makeOpenStatus(5)),
+      confirmRecovery: vi.fn(async () => undefined),
+      listAcquisitions: vi.fn(async () => ({ items: [], totalCount: 0 })),
+      getAcquisition: vi.fn(async () => makeAcquisition()),
+      getAcquisitionByIdempotencyKey: vi.fn(async () => null),
+      getSpectrum: vi.fn(async () => ({
+        acquisitionId: '11111111-1111-1111-1111-111111111111',
+        artifactId: null,
+        isPartial: false,
+        pointCount: 0,
+        xUnit: 'nm',
+        yUnit: 'A',
+        points: [],
+      })),
+      getArtifactInfo: vi.fn(async () => null),
+      startAcquisition: vi.fn(() => new Promise<AcquisitionRecord>(() => {})),
+      stopAcquisition: vi.fn(async () => undefined),
+      rebuildInstrumentSession: vi.fn(async () => ({
+        accepted: true,
+        succeeded: true,
+        connectionSessionId: 'conn-2',
+        connectionGeneration: 2,
+        instrumentLinkState: 'CONNECTED',
+        detail: null,
+      })),
+    };
+
+    const firstRender = render(<Workbench apiClient={firstApiClient} realtimeClient={new FakeRealtimeClient()} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled());
+
+    await user.click(screen.getByRole('button', { name: '开始扫描' }));
+    await waitFor(() => expect(firstApiClient.startAcquisition).toHaveBeenCalledTimes(1));
+
+    const submittingButton = screen.getByRole('button', { name: '正在受理' });
+    expect(submittingButton).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '核对原请求结果' })).not.toBeInTheDocument();
+
+    const inFlightKey = vi.mocked(firstApiClient.startAcquisition).mock.calls[0][0].idempotencyKey!;
+
+    // Simulate browser refresh before the first POST receives a response.
+    firstRender.unmount();
+
+    const secondApiClient: FlowPilotApiClient = {
+      ...firstApiClient,
+      listAcquisitions: vi.fn(async () => ({ items: [], totalCount: 0 })),
+      getAcquisitionByIdempotencyKey: vi.fn(async () => null),
+      startAcquisition: vi.fn(async () => makeAcquisition()),
+    };
+
+    render(<Workbench apiClient={secondApiClient} realtimeClient={new FakeRealtimeClient()} />);
+
+    await waitFor(() => {
+      expect(secondApiClient.getAcquisitionByIdempotencyKey).toHaveBeenCalledWith(inFlightKey);
+    });
+    expect(secondApiClient.startAcquisition).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
+    expect(screen.getByText(inFlightKey)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '核对原请求结果' })).toBeInTheDocument();
+  }, 12_000);
+
+  it('clears persisted pending scan key after an explicit 4xx rejection', async () => {
+    const user = userEvent.setup();
+
+    const apiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => makeOpenStatus(5)),
+      confirmRecovery: vi.fn(async () => undefined),
+      listAcquisitions: vi.fn(async () => ({ items: [], totalCount: 0 })),
+      getAcquisition: vi.fn(async () => makeAcquisition()),
+      getAcquisitionByIdempotencyKey: vi.fn(async () => null),
+      getSpectrum: vi.fn(async () => ({
+        acquisitionId: '11111111-1111-1111-1111-111111111111',
+        artifactId: null,
+        isPartial: false,
+        pointCount: 0,
+        xUnit: 'nm',
+        yUnit: 'A',
+        points: [],
+      })),
+      getArtifactInfo: vi.fn(async () => null),
+      startAcquisition: vi.fn(async () => {
+        throw new ApiError(409, 'ActiveAcquisitionExists', 'Another scan is already active');
+      }),
+      stopAcquisition: vi.fn(async () => undefined),
+      rebuildInstrumentSession: vi.fn(async () => ({
+        accepted: true,
+        succeeded: true,
+        connectionSessionId: 'conn-2',
+        connectionGeneration: 2,
+        instrumentLinkState: 'CONNECTED',
+        detail: null,
+      })),
+    };
+
+    render(<Workbench apiClient={apiClient} realtimeClient={new FakeRealtimeClient()} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled());
+
+    await user.click(screen.getByRole('button', { name: '开始扫描' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/ActiveAcquisitionExists/)).toBeInTheDocument();
+    });
+    expect(sessionStorage.getItem(PENDING_SCAN_STORAGE_KEY)).toBeNull();
+    expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled();
+  });
+
+  it('clears stale timeout error even when SignalR already updated target instrument to CONNECTED before HTTP select timed out', async () => {
+    const user = userEvent.setup();
+    const realtime = new FakeRealtimeClient();
+    let activeInstrumentId = 'inst-a';
+    const instruments = [
+      {
+        instrumentId: 'inst-a',
+        displayName: 'Instrument A',
+        model: 'GA',
+        serialNumber: 'SN-A',
+        host: '127.0.0.1',
+        port: 5001,
+        isEnabled: true,
+        hasConnectionDetails: true,
+        canConnect: true,
+      },
+      {
+        instrumentId: 'inst-b',
+        displayName: 'Instrument B',
+        model: 'GA',
+        serialNumber: 'SN-B',
+        host: '127.0.0.1',
+        port: 5002,
+        isEnabled: true,
+        hasConnectionDetails: true,
+        canConnect: true,
+      },
+    ];
+
+    const apiClient: FlowPilotApiClient = {
+      instruments: {
+        list: vi.fn(async () => instruments),
+        select: vi.fn(async (id) => {
+          activeInstrumentId = id ?? 'inst-a';
+          // SignalR pushes status update BEFORE HTTP select rejects with timeout.
+          realtime.emitSystemStatusChanged({
+            instrumentId: activeInstrumentId,
+            gateState: 'Open',
+            reason: null,
+            timestampUtc: '2026-12-04T08:00:00Z',
+          });
+          await Promise.resolve();
+          await Promise.resolve();
+          throw new TransportError('timeout', new DOMException('Timed out', 'TimeoutError'));
+        }),
+        register: vi.fn(async () => instruments[0]),
+        update: vi.fn(async () => instruments[0]),
+      },
+      getSystemStatus: vi.fn(async () => ({
+        ...makeOpenStatus(),
+        instrumentId: activeInstrumentId,
+        instrumentSelection: { activeInstrumentId, lastInstrumentId: activeInstrumentId },
+        currentInstrument: {
+          displayName: activeInstrumentId === 'inst-b' ? 'Instrument B' : 'Instrument A',
+          serialNumber: activeInstrumentId === 'inst-b' ? 'SN-B' : 'SN-A',
+        },
+      })),
+      confirmRecovery: vi.fn(async () => undefined),
+      listAcquisitions: vi.fn(async () => ({ items: [], totalCount: 0 })),
+      getAcquisition: vi.fn(async () => makeAcquisition()),
+      getSpectrum: vi.fn(async () => ({
+        acquisitionId: '11111111-1111-1111-1111-111111111111',
+        artifactId: null,
+        isPartial: false,
+        pointCount: 0,
+        xUnit: 'nm',
+        yUnit: 'A',
+        points: [],
+      })),
+      getArtifactInfo: vi.fn(async () => null),
+      startAcquisition: vi.fn(async () => makeAcquisition()),
+      stopAcquisition: vi.fn(async () => undefined),
+      rebuildInstrumentSession: vi.fn(async () => ({
+        accepted: true,
+        succeeded: true,
+        connectionSessionId: 'conn-2',
+        connectionGeneration: 2,
+        instrumentLinkState: 'CONNECTED',
+        detail: null,
+      })),
+    };
+
+    render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
+    await user.click(screen.getByRole('button', { name: '打开 仪器管理' }));
+    const select = await screen.findByLabelText('选择连接仪器');
+    await user.selectOptions(select, 'inst-b');
+    await user.click(screen.getByRole('button', { name: '切换仪器' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Instrument B · SN-B' })).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
   });
 });

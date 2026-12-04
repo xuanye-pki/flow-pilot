@@ -23,6 +23,16 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/acquisitions/by-idempotency-key": {
+    get: operations["GetAcquisitionByIdempotencyKey"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/acquisitions/{id}": {
     get: operations["GetAcquisition"];
     put?: never;
@@ -510,6 +520,51 @@ export interface operations {
       };
     };
   };
+  GetAcquisitionByIdempotencyKey: {
+    parameters: {
+      query: {
+        idempotencyKey: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AcquisitionRecord"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
   GetAcquisition: {
     parameters: {
       query?: never;
@@ -599,7 +654,9 @@ export interface operations {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          "application/octet-stream": string | Blob;
+        };
       };
       404: {
         headers: {

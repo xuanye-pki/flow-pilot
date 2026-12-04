@@ -58,6 +58,8 @@ export const liveDocuments = {
     key: 'instruments', title: '仪器管理', navigationKey: 'instruments',
     render: ({ runtime }) => <InstrumentsWorkspace api={runtime.api.instruments}
       selection={runtime.systemStatus?.instrumentSelection} instruments={runtime.registeredInstruments}
+      instrumentLinkState={runtime.systemStatus?.deviceHostReadiness.instrumentLinkState}
+      statusInstrumentId={runtime.systemStatus?.instrumentId}
       onInstrumentsChanged={runtime.setRegisteredInstruments} onSelectionChanged={runtime.resync} />,
   },
   history: {
