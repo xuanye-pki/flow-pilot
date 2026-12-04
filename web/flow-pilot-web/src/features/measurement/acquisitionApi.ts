@@ -1,4 +1,9 @@
-import { createJsonRequester, parseErrorResponse } from '../../infrastructure/http/jsonRequest';
+import { ApiError, requireData } from '../../infrastructure/http/apiError';
+import {
+  createApiClient,
+  DEVICE_CONTROL_TIMEOUT_MS,
+  type ApiHttpClient,
+} from '../../infrastructure/http/client';
 import { createInstrumentApiClient, type InstrumentApiClient } from '../instruments/instrumentApi';
 import {
   normalizeAcquisitionState,
@@ -7,6 +12,7 @@ import {
   type AcquisitionRecord,
   type AcquisitionSpectrumResult,
   type ArtifactInfo,
+  type RawAcquisitionRecord,
   type StartAcquisitionPayload,
 } from './acquisitionTypes';
 import type {
@@ -22,21 +28,12 @@ export interface FlowPilotApiClient {
   confirmRecovery(payload: ConfirmRecoveryPayload): Promise<void>;
   listAcquisitions(limit?: number, offset?: number): Promise<AcquisitionListResult>;
   getAcquisition(id: string): Promise<AcquisitionRecord>;
+  getAcquisitionByIdempotencyKey?(idempotencyKey: string): Promise<AcquisitionRecord | null>;
   getSpectrum(id: string): Promise<AcquisitionSpectrumResult>;
   getArtifactInfo(id: string): Promise<ArtifactInfo | null>;
   startAcquisition(payload: StartAcquisitionPayload): Promise<AcquisitionRecord>;
   stopAcquisition(id: string, reason?: string): Promise<void>;
   rebuildInstrumentSession(payload?: RebuildInstrumentSessionPayload): Promise<RebuildInstrumentSessionResult>;
-}
-
-interface RawAcquisitionRecord extends Omit<AcquisitionRecord, 'state' | 'coverageState'> {
-  state: number | string;
-  coverageState: number | string;
-}
-
-interface RawAcquisitionListResult {
-  items: RawAcquisitionRecord[];
-  totalCount: number;
 }
 
 function mapAcquisitionRecord(raw: RawAcquisitionRecord): AcquisitionRecord {
@@ -47,26 +44,31 @@ function mapAcquisitionRecord(raw: RawAcquisitionRecord): AcquisitionRecord {
   };
 }
 
-export function createHttpApiClient(fetchImpl: typeof fetch = fetch): FlowPilotApiClient {
-  const requestJson = createJsonRequester(fetchImpl);
+export function createHttpApiClient(clientOrFetch?: ApiHttpClient | typeof fetch): FlowPilotApiClient {
+  const http =
+    typeof clientOrFetch === 'function'
+      ? createApiClient({ fetchImpl: clientOrFetch })
+      : (clientOrFetch ?? createApiClient());
+
   return {
-    instruments: createInstrumentApiClient(fetchImpl),
+    instruments: createInstrumentApiClient(http),
     async getSystemStatus(instrumentId?: string): Promise<SystemStatusResponse> {
-      const qs = instrumentId ? `?instrumentId=${encodeURIComponent(instrumentId)}` : '';
-      return requestJson<SystemStatusResponse>(`/api/system/status${qs}`);
+      const { data } = await http.GET(
+        '/api/system/status',
+        instrumentId ? { params: { query: { instrumentId } } } : undefined,
+      );
+      return requireData(data);
     },
 
     async confirmRecovery(payload: ConfirmRecoveryPayload): Promise<void> {
-      await requestJson<unknown>('/api/system/confirm-recovery', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
+      await http.POST('/api/system/confirm-recovery', { body: payload });
     },
 
     async listAcquisitions(limit = 50, offset = 0): Promise<AcquisitionListResult> {
-      const raw = await requestJson<RawAcquisitionListResult>(
-        `/api/acquisitions?limit=${encodeURIComponent(limit)}&offset=${encodeURIComponent(offset)}`,
-      );
+      const { data } = await http.GET('/api/acquisitions', {
+        params: { query: { limit, offset } },
+      });
+      const raw = requireData(data);
       return {
         totalCount: raw.totalCount,
         items: raw.items.map(mapAcquisitionRecord),
@@ -74,49 +76,67 @@ export function createHttpApiClient(fetchImpl: typeof fetch = fetch): FlowPilotA
     },
 
     async getAcquisition(id: string): Promise<AcquisitionRecord> {
-      const raw = await requestJson<RawAcquisitionRecord>(`/api/acquisitions/${encodeURIComponent(id)}`);
-      return mapAcquisitionRecord(raw);
+      const { data } = await http.GET('/api/acquisitions/{id}', {
+        params: { path: { id } },
+      });
+      return mapAcquisitionRecord(requireData(data));
+    },
+
+    async getAcquisitionByIdempotencyKey(idempotencyKey: string): Promise<AcquisitionRecord | null> {
+      try {
+        const { data } = await http.GET('/api/acquisitions/by-idempotency-key', {
+          params: { query: { idempotencyKey } },
+        });
+        return mapAcquisitionRecord(requireData(data));
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) {
+          return null;
+        }
+        throw err;
+      }
     },
 
     async getSpectrum(id: string): Promise<AcquisitionSpectrumResult> {
-      return requestJson<AcquisitionSpectrumResult>(`/api/acquisitions/${encodeURIComponent(id)}/spectrum`);
+      const { data } = await http.GET('/api/acquisitions/{id}/spectrum', {
+        params: { path: { id } },
+      });
+      return requireData(data);
     },
 
     async getArtifactInfo(id: string): Promise<ArtifactInfo | null> {
-      const response = await fetchImpl(`/api/acquisitions/${encodeURIComponent(id)}/artifact-info`, {
-        cache: 'no-store',
-      });
-      if (response.status === 404) {
-        return null;
+      try {
+        const { data } = await http.GET('/api/acquisitions/{id}/artifact-info', {
+          params: { path: { id } },
+        });
+        return requireData(data);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) {
+          return null;
+        }
+        throw err;
       }
-      if (!response.ok) {
-        throw await parseErrorResponse(response);
-      }
-      return (await response.json()) as ArtifactInfo;
     },
 
     async startAcquisition(payload: StartAcquisitionPayload): Promise<AcquisitionRecord> {
-      const raw = await requestJson<RawAcquisitionRecord>('/api/acquisitions', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      return mapAcquisitionRecord(raw);
+      const { data } = await http.POST('/api/acquisitions', { body: payload });
+      return mapAcquisitionRecord(requireData(data));
     },
 
     async stopAcquisition(id: string, reason?: string): Promise<void> {
-      await requestJson<unknown>(`/api/acquisitions/${encodeURIComponent(id)}/stop`, {
-        method: 'POST',
-        body: JSON.stringify({ reason: reason ?? 'Operator requested stop from Web Console' }),
+      await http.POST('/api/acquisitions/{id}/stop', {
+        params: { path: { id } },
+        body: { reason: reason ?? 'Operator requested stop from Web Console' },
       });
     },
 
     async rebuildInstrumentSession(
       payload?: RebuildInstrumentSessionPayload,
     ): Promise<RebuildInstrumentSessionResult> {
-      return requestJson<RebuildInstrumentSessionResult>('/api/system/rebuild-instrument-session', {
-        method: 'POST',
-        body: JSON.stringify(payload ?? {}),
+      const { data } = await http.POST('/api/system/rebuild-instrument-session', {
+        body: payload ?? {},
+        timeoutMs: DEVICE_CONTROL_TIMEOUT_MS,
       });
+      return requireData(data);
     },
   };
 }
