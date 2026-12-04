@@ -1736,13 +1736,14 @@ it('saves and reopens the live Chianti draft, locates server rejection, and keep
     issues: [{ code: 'InvalidNodeParameters', nodeId: 'scan', message: '检查「可见光扫描」的参数。' }],
   };
   const scanValue = () => draft.definition.nodes.find((node) => node.typeId === 'measurement.scan')!.config.startNm;
-  const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
-    const path = String(input);
+  const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+    const request = input as Request;
+    const path = new URL(request.url).pathname;
     if (path === '/api/instruments') return Response.json([]);
-    if (path.startsWith('/api/system/status')) return Response.json(makeOpenStatus());
-    if (path === '/api/workflows/chianti/draft' && !init?.method) return Response.json(draft);
-    if (path === '/api/workflows/chianti/draft' && init?.method === 'PUT') {
-      const { expectedVersion, ...content } = JSON.parse(String(init.body)) as
+    if (path === '/api/system/status') return Response.json(makeOpenStatus());
+    if (path === '/api/workflows/chianti/draft' && request.method === 'GET') return Response.json(draft);
+    if (path === '/api/workflows/chianti/draft' && request.method === 'PUT') {
+      const { expectedVersion, ...content } = await request.json() as
         WorkflowContent & { expectedVersion: number };
       if (expectedVersion !== draft.version) {
         return Response.json({ code: 'WorkflowDraftVersionConflict', currentVersion: draft.version }, { status: 409 });
@@ -1751,12 +1752,12 @@ it('saves and reopens the live Chianti draft, locates server rejection, and keep
       return Response.json(draft);
     }
     if (path === '/api/workflows/chianti/validate') {
-      const definition = JSON.parse(String(init?.body)) as WorkflowContent['definition'];
+      const definition = await request.json() as WorkflowContent['definition'];
       const scan = definition.nodes.find((node) => node.typeId === 'measurement.scan');
       return scan?.config.startNm === 120 ? Response.json(invalid, { status: 400 }) : Response.json({ issues: [] });
     }
     if (path === '/api/workflows/chianti/revisions') {
-      expect(JSON.parse(String(init?.body))).toEqual({ expectedVersion: draft.version });
+      expect(await request.json()).toEqual({ expectedVersion: draft.version });
       if (scanValue() === 120) return Response.json(invalid, { status: 400 });
       const revision = { revisionId, definitionId: draft.definition.definitionId, revisionNumber: 1,
         draftVersion: draft.version, publishedAtUtc: '2026-12-04T00:00:00Z' };
@@ -1791,7 +1792,7 @@ it('saves and reopens the live Chianti draft, locates server rejection, and keep
     expect(await screen.findByText('检查「可见光扫描」的参数。')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '发布修订' }));
     expect(await screen.findByText('工作流定义需要修正。')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '可见光扫描', exact: true }));
+    await user.click(screen.getByRole('button', { name: '可见光扫描' }));
 
     await save(screen.getByRole('spinbutton', { name: '起始波长 (nm)' }), 780, 4);
     await user.click(screen.getByRole('button', { name: '发布修订' }));

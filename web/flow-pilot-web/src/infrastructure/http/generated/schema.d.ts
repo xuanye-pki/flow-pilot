@@ -133,6 +133,56 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/workflows/chianti/draft": {
+    get: operations["GetChiantiWorkflowDraft"];
+    put: operations["SaveChiantiWorkflowDraft"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/workflows/chianti/validate": {
+    post: operations["ValidateChiantiWorkflowDefinition"];
+    get?: never;
+    put?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/workflows/chianti/revisions": {
+    get: operations["ListChiantiWorkflowRevisions"];
+    post: operations["PublishChiantiWorkflowRevision"];
+    put?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/workflows/chianti/revisions/latest": {
+    get: operations["GetLatestChiantiWorkflowRevision"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/workflows/chianti/revisions/{revisionId}": {
+    get: operations["GetChiantiWorkflowRevision"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 
 export interface components {
@@ -255,6 +305,7 @@ export interface components {
       message?: null | string;
       operationId?: null | string;
     };
+    JsonElement: unknown;
     LatestConfirmationHttpDto: {
       confirmationId: string;
       operatorName: string;
@@ -295,6 +346,9 @@ export interface components {
       detail?: null | string;
       instance?: null | string;
     };
+    PublishWorkflowRequest: {
+      expectedVersion: number;
+    };
     RebuildInstrumentSessionHttpRequest: {
       instrumentId?: null | string;
       reason?: null | string;
@@ -330,6 +384,11 @@ export interface components {
       serialNumber?: null | string;
       host?: null | string;
       port?: null | number;
+    };
+    SaveWorkflowDraft: {
+      expectedVersion: number;
+      definition: components["schemas"]["WorkflowDefinition"];
+      positions: Record<string, components["schemas"]["WorkflowPosition"]>;
     };
     SelectInstrumentHttpRequest: {
       instrumentId?: null | string;
@@ -385,6 +444,103 @@ export interface components {
       host?: null | string;
       port?: null | number;
       isEnabled?: null | boolean;
+    };
+    WorkflowBinding: {
+      from: components["schemas"]["WorkflowPortReference"];
+      to: components["schemas"]["WorkflowPortReference"];
+    };
+    WorkflowColourIntensity: {
+      pathlengthMm: number;
+    };
+    WorkflowDefinition: {
+      schemaVersion: number;
+      definitionId: string;
+      title: string;
+      nodes: components["schemas"]["WorkflowNode"][];
+      edges: components["schemas"]["WorkflowEdge"][];
+      bindings: components["schemas"]["WorkflowBinding"][];
+    };
+    WorkflowDefinitionError: {
+      code: string;
+      issues: components["schemas"]["WorkflowIssue"][];
+    };
+    WorkflowDraft: {
+      version: number;
+      definition: components["schemas"]["WorkflowDefinition"];
+      positions: Record<string, components["schemas"]["WorkflowPosition"]>;
+      latestRevision: null | components["schemas"]["WorkflowRevisionSummary"];
+    };
+    WorkflowDraftConflict: {
+      code: string;
+      currentVersion: number;
+    };
+    WorkflowEdge: {
+      id: string;
+      source: string;
+      target: string;
+    };
+    WorkflowExecutionPlan: {
+      title: string;
+      steps: components["schemas"]["WorkflowPlanStep"][];
+      bindings: components["schemas"]["WorkflowBinding"][];
+    };
+    WorkflowIssue: {
+      code: string;
+      message: string;
+      nodeId?: null | string;
+      edgeId?: null | string;
+      binding?: null | components["schemas"]["WorkflowBinding"];
+    };
+    WorkflowManualConfirmation: {
+      instruction: string;
+    };
+    WorkflowNode: {
+      id: string;
+      title: string;
+      typeId: string;
+      typeVersion: string;
+      config: components["schemas"]["JsonElement"];
+    };
+    WorkflowPlanStep: {
+      id: string;
+      title: string;
+      typeId: string;
+      typeVersion: string;
+      manualConfirmation?: null | components["schemas"]["WorkflowManualConfirmation"];
+      scan?: null | components["schemas"]["WorkflowScan"];
+      colourIntensity?: null | components["schemas"]["WorkflowColourIntensity"];
+    };
+    WorkflowPortReference: {
+      nodeId: string;
+      portId: string;
+    };
+    WorkflowPosition: {
+      x: number;
+      y: number;
+    };
+    WorkflowRevision: {
+      revisionId: string;
+      definitionId: string;
+      revisionNumber: number;
+      draftVersion: number;
+      publishedAtUtc: string;
+      plan: components["schemas"]["WorkflowExecutionPlan"];
+    };
+    WorkflowRevisionSummary: {
+      revisionId: string;
+      definitionId: string;
+      revisionNumber: number;
+      draftVersion: number;
+      publishedAtUtc: string;
+    };
+    WorkflowScan: {
+      startNm: number;
+      endNm: number;
+      intervalNm: number;
+      speedCode: number;
+    };
+    WorkflowValidationResult: {
+      issues: components["schemas"]["WorkflowIssue"][];
     };
     WorkstationInstrumentSelection: {
       activeInstrumentId: null | string;
@@ -1028,6 +1184,209 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["InstrumentSelectionResult"];
+        };
+      };
+    };
+  };
+  GetChiantiWorkflowDraft: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WorkflowDraft"];
+        };
+      };
+    };
+  };
+  SaveChiantiWorkflowDraft: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SaveWorkflowDraft"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WorkflowDraft"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WorkflowDefinitionError"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WorkflowDraftConflict"];
+        };
+      };
+    };
+  };
+  ValidateChiantiWorkflowDefinition: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["WorkflowDefinition"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WorkflowValidationResult"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WorkflowDefinitionError"];
+        };
+      };
+    };
+  };
+  ListChiantiWorkflowRevisions: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WorkflowRevisionSummary"][];
+        };
+      };
+    };
+  };
+  PublishChiantiWorkflowRevision: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PublishWorkflowRequest"];
+      };
+    };
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WorkflowRevision"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WorkflowDefinitionError"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WorkflowDraftConflict"];
+        };
+      };
+    };
+  };
+  GetLatestChiantiWorkflowRevision: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WorkflowRevision"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  GetChiantiWorkflowRevision: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        revisionId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WorkflowRevision"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
         };
       };
     };

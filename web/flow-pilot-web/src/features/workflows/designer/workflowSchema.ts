@@ -17,8 +17,7 @@ export type WorkflowNode = {
   [Type in NodeTypeId]: { id: string; title: string; typeId: Type; typeVersion: string; config: NodeConfig[Type] }
 }[NodeTypeId];
 
-type PortId = NonNullable<(typeof nodeTypes)[NodeTypeId]['input' | 'output']>;
-type PortRef = { nodeId: string; portId: PortId };
+type PortRef = { nodeId: string; portId: string };
 export type WorkflowEdge = { id: string; source: string; target: string };
 export type WorkflowBinding = { from: PortRef; to: PortRef };
 

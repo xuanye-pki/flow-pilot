@@ -846,6 +846,256 @@
           }
         }
       }
+    },
+    "/api/workflows/chianti/draft": {
+      "get": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "GetChiantiWorkflowDraft",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowDraft"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "SaveChiantiWorkflowDraft",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveWorkflowDraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowDraft"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowDefinitionError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowDraftConflict"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workflows/chianti/validate": {
+      "post": {
+        "tags": [
+          "WorkflowEndpoints"
+        ],
+        "operationId": "ValidateChiantiWorkflowDefinition",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowDefinition"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowValidationResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowDefinitionError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workflows/chianti/revisions": {
+      "post": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "PublishChiantiWorkflowRevision",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishWorkflowRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRevision"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowDefinitionError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowDraftConflict"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "ListChiantiWorkflowRevisions",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkflowRevisionSummary"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workflows/chianti/revisions/latest": {
+      "get": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "GetLatestChiantiWorkflowRevision",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRevision"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workflows/chianti/revisions/{revisionId}": {
+      "get": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "GetChiantiWorkflowRevision",
+        "parameters": [
+          {
+            "name": "revisionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRevision"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1439,6 +1689,7 @@
           }
         }
       },
+      "JsonElement": {},
       "LatestConfirmationHttpDto": {
         "required": [
           "confirmationId",
@@ -1635,6 +1886,18 @@
           }
         }
       },
+      "PublishWorkflowRequest": {
+        "required": [
+          "expectedVersion"
+        ],
+        "type": "object",
+        "properties": {
+          "expectedVersion": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "RebuildInstrumentSessionHttpRequest": {
         "type": "object",
         "properties": {
@@ -1799,6 +2062,29 @@
               "integer"
             ],
             "format": "int32"
+          }
+        }
+      },
+      "SaveWorkflowDraft": {
+        "required": [
+          "expectedVersion",
+          "definition",
+          "positions"
+        ],
+        "type": "object",
+        "properties": {
+          "expectedVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "definition": {
+            "$ref": "#/components/schemas/WorkflowDefinition"
+          },
+          "positions": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/WorkflowPosition"
+            }
           }
         }
       },
@@ -2080,6 +2366,453 @@
           }
         }
       },
+      "WorkflowBinding": {
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object",
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/WorkflowPortReference"
+          },
+          "to": {
+            "$ref": "#/components/schemas/WorkflowPortReference"
+          }
+        }
+      },
+      "WorkflowColourIntensity": {
+        "required": [
+          "pathlengthMm"
+        ],
+        "type": "object",
+        "properties": {
+          "pathlengthMm": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "WorkflowDefinition": {
+        "required": [
+          "schemaVersion",
+          "definitionId",
+          "title",
+          "nodes",
+          "edges",
+          "bindings"
+        ],
+        "type": "object",
+        "properties": {
+          "schemaVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "definitionId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowNode"
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEdge"
+            }
+          },
+          "bindings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowBinding"
+            }
+          }
+        }
+      },
+      "WorkflowDefinitionError": {
+        "required": [
+          "code",
+          "issues"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowIssue"
+            }
+          }
+        }
+      },
+      "WorkflowDraft": {
+        "required": [
+          "version",
+          "definition",
+          "positions",
+          "latestRevision"
+        ],
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "definition": {
+            "$ref": "#/components/schemas/WorkflowDefinition"
+          },
+          "positions": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/WorkflowPosition"
+            }
+          },
+          "latestRevision": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowRevisionSummary"
+              }
+            ]
+          }
+        }
+      },
+      "WorkflowDraftConflict": {
+        "required": [
+          "code",
+          "currentVersion"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "currentVersion": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "WorkflowEdge": {
+        "required": [
+          "id",
+          "source",
+          "target"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        }
+      },
+      "WorkflowExecutionPlan": {
+        "required": [
+          "title",
+          "steps",
+          "bindings"
+        ],
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowPlanStep"
+            }
+          },
+          "bindings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowBinding"
+            }
+          }
+        }
+      },
+      "WorkflowIssue": {
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "nodeId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "edgeId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "binding": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowBinding"
+              }
+            ]
+          }
+        }
+      },
+      "WorkflowManualConfirmation": {
+        "required": [
+          "instruction"
+        ],
+        "type": "object",
+        "properties": {
+          "instruction": {
+            "type": "string"
+          }
+        }
+      },
+      "WorkflowNode": {
+        "required": [
+          "id",
+          "title",
+          "typeId",
+          "typeVersion",
+          "config"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "typeId": {
+            "type": "string"
+          },
+          "typeVersion": {
+            "type": "string"
+          },
+          "config": {
+            "$ref": "#/components/schemas/JsonElement"
+          }
+        }
+      },
+      "WorkflowPlanStep": {
+        "required": [
+          "id",
+          "title",
+          "typeId",
+          "typeVersion"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "typeId": {
+            "type": "string"
+          },
+          "typeVersion": {
+            "type": "string"
+          },
+          "manualConfirmation": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowManualConfirmation"
+              }
+            ]
+          },
+          "scan": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowScan"
+              }
+            ]
+          },
+          "colourIntensity": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowColourIntensity"
+              }
+            ]
+          }
+        }
+      },
+      "WorkflowPortReference": {
+        "required": [
+          "nodeId",
+          "portId"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "type": "string"
+          },
+          "portId": {
+            "type": "string"
+          }
+        }
+      },
+      "WorkflowPosition": {
+        "required": [
+          "x",
+          "y"
+        ],
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "number",
+            "format": "double"
+          },
+          "y": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "WorkflowRevision": {
+        "required": [
+          "revisionId",
+          "definitionId",
+          "revisionNumber",
+          "draftVersion",
+          "publishedAtUtc",
+          "plan"
+        ],
+        "type": "object",
+        "properties": {
+          "revisionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "definitionId": {
+            "type": "string"
+          },
+          "revisionNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "draftVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "publishedAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/WorkflowExecutionPlan"
+          }
+        }
+      },
+      "WorkflowRevisionSummary": {
+        "required": [
+          "revisionId",
+          "definitionId",
+          "revisionNumber",
+          "draftVersion",
+          "publishedAtUtc"
+        ],
+        "type": "object",
+        "properties": {
+          "revisionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "definitionId": {
+            "type": "string"
+          },
+          "revisionNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "draftVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "publishedAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "WorkflowScan": {
+        "required": [
+          "startNm",
+          "endNm",
+          "intervalNm",
+          "speedCode"
+        ],
+        "type": "object",
+        "properties": {
+          "startNm": {
+            "type": "number",
+            "format": "double"
+          },
+          "endNm": {
+            "type": "number",
+            "format": "double"
+          },
+          "intervalNm": {
+            "type": "number",
+            "format": "double"
+          },
+          "speedCode": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "WorkflowValidationResult": {
+        "required": [
+          "issues"
+        ],
+        "type": "object",
+        "properties": {
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowIssue"
+            }
+          }
+        }
+      },
       "WorkstationInstrumentSelection": {
         "required": [
           "activeInstrumentId",
@@ -2109,6 +2842,9 @@
     },
     {
       "name": "AcquisitionEndpoints"
+    },
+    {
+      "name": "WorkflowEndpoints"
     }
   ]
 }

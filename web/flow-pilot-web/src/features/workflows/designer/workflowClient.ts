@@ -1,70 +1,124 @@
-import { createJsonRequester } from '../../../infrastructure/http/jsonRequest';
-import type { WorkflowBinding, WorkflowDefinition } from './workflowSchema';
+import { ApiError, ProtocolError, requireData } from '../../../infrastructure/http/apiError';
+import { createApiClient, type ApiHttpClient } from '../../../infrastructure/http/client';
+import type { components } from '../../../infrastructure/http/generated/schema';
+import { chiantiDefinition, type WorkflowDefinition, type WorkflowNode } from './workflowSchema';
 
-export interface WorkflowIssue {
-  code: string;
-  message: string;
-  nodeId?: string | null;
-  edgeId?: string | null;
-  binding?: WorkflowBinding | null;
+type Schemas = components['schemas'];
+export type WorkflowIssue = Schemas['WorkflowIssue'];
+export type WorkflowRevisionSummary = Schemas['WorkflowRevisionSummary'];
+export type WorkflowContent = Pick<Schemas['WorkflowDraft'], 'positions'> & { definition: WorkflowDefinition };
+export type WorkflowDraftResponse = Omit<Schemas['WorkflowDraft'], 'definition'> & WorkflowContent;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isNumber = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value);
+
+function readNode({ config, typeId, ...node }: Schemas['WorkflowNode']): WorkflowNode {
+  if (isRecord(config)) {
+    switch (typeId) {
+      case 'manual.confirm': {
+        const { instruction } = config;
+        if (typeof instruction === 'string') return { ...node, typeId, config: { instruction } };
+        break;
+      }
+      case 'measurement.scan': {
+        const { startNm, endNm, intervalNm, speedCode } = config;
+        if (isNumber(startNm) && isNumber(endNm) && isNumber(intervalNm) && (speedCode === undefined || isNumber(speedCode))) {
+          return { ...node, typeId, config: { startNm, endNm, intervalNm, ...(speedCode === undefined ? {} : { speedCode }) } };
+        }
+        break;
+      }
+      case 'processing.colourIntensity': {
+        const { pathlengthMm } = config;
+        if (isNumber(pathlengthMm)) return { ...node, typeId, config: { pathlengthMm } };
+        break;
+      }
+      case 'result.register':
+        return { ...node, typeId, config: {} };
+    }
+  }
+  throw new ProtocolError('Unsupported workflow node configuration');
 }
 
-export interface WorkflowRevisionSummary {
-  revisionId: string;
-  definitionId: string;
-  revisionNumber: number;
-  draftVersion: number;
-  publishedAtUtc: string;
+function readDraft(draft: Schemas['WorkflowDraft']): WorkflowDraftResponse {
+  const { definition } = draft;
+  if (definition.schemaVersion !== 1 || definition.definitionId !== chiantiDefinition.definitionId) {
+    throw new ProtocolError('Unsupported workflow definition');
+  }
+  return {
+    ...draft,
+    definition: { ...definition, schemaVersion: 1, nodes: definition.nodes.map(readNode) },
+  };
 }
 
-export interface WorkflowContent {
-  definition: WorkflowDefinition;
-  positions: Record<string, { x: number; y: number }>;
+function readPort(value: unknown): Schemas['WorkflowPortReference'] | undefined {
+  if (isRecord(value) && typeof value.nodeId === 'string' && typeof value.portId === 'string') {
+    return { nodeId: value.nodeId, portId: value.portId };
+  }
+  return undefined;
 }
 
-export interface WorkflowDraftResponse extends WorkflowContent {
-  version: number;
-  latestRevision: WorkflowRevisionSummary | null;
+function readIssues(value: unknown): WorkflowIssue[] {
+  if (!Array.isArray(value)) return [];
+  const issues: WorkflowIssue[] = [];
+  for (const issue of value) {
+    if (!isRecord(issue) || typeof issue.code !== 'string' || typeof issue.message !== 'string') continue;
+    const from = isRecord(issue.binding) ? readPort(issue.binding.from) : undefined;
+    const to = isRecord(issue.binding) ? readPort(issue.binding.to) : undefined;
+    issues.push({
+      code: issue.code,
+      message: issue.message,
+      nodeId: typeof issue.nodeId === 'string' ? issue.nodeId : undefined,
+      edgeId: typeof issue.edgeId === 'string' ? issue.edgeId : undefined,
+      binding: from && to ? { from, to } : undefined,
+    });
+  }
+  return issues;
 }
 
 export class WorkflowCommandError extends Error {
   readonly issues: WorkflowIssue[];
-  readonly currentVersion?: number;
 
   constructor(issues: WorkflowIssue[], currentVersion?: number) {
     super(currentVersion === undefined
       ? '工作流定义需要修正。'
       : '草稿版本冲突。服务器已有版本 ' + currentVersion + '，本页修改已保留。');
     this.issues = issues;
-    this.currentVersion = currentVersion;
   }
 }
 
-export function createWorkflowClient(fetchImpl: typeof fetch = fetch) {
-  const request = createJsonRequester(async (input, init) => {
-    const response = await fetchImpl(input, init);
-    if (response.status === 400 || response.status === 409) {
-      const body = await response.clone().json().catch(() => undefined) as {
-        code?: string;
-        issues?: WorkflowIssue[];
-        currentVersion?: number;
-      } | undefined;
-      if (body?.code === 'InvalidWorkflowDefinition' || body?.code === 'WorkflowDraftVersionConflict') {
-        throw new WorkflowCommandError(body.issues ?? [], body.currentVersion);
+async function workflowCommand<T>(request: Promise<{ data?: T }>): Promise<T> {
+  try {
+    const { data } = await request;
+    return requireData(data);
+  } catch (error) {
+    if (error instanceof ApiError) {
+      const extensions = error.problem?.extensions;
+      if (error.status === 409 && error.code === 'WorkflowDraftVersionConflict' && isNumber(extensions?.currentVersion)) {
+        throw new WorkflowCommandError([], extensions.currentVersion);
+      }
+      if (error.status === 400 && error.code === 'InvalidWorkflowDefinition') {
+        throw new WorkflowCommandError(readIssues(extensions?.issues));
       }
     }
-    return response;
-  });
+    throw error;
+  }
+}
 
-  const base = '/api/workflows/chianti';
+export function createWorkflowClient(http: ApiHttpClient = createApiClient()) {
   return {
-    getDraft: () => request<WorkflowDraftResponse>(base + '/draft'),
-    saveDraft: (content: WorkflowContent, expectedVersion: number) =>
-      request<WorkflowDraftResponse>(base + '/draft', { method: 'PUT', body: JSON.stringify({ ...content, expectedVersion }) }),
+    getDraft: async () => {
+      const { data } = await http.GET('/api/workflows/chianti/draft');
+      return readDraft(requireData(data));
+    },
+    saveDraft: async (content: WorkflowContent, expectedVersion: number) =>
+      readDraft(await workflowCommand(http.PUT('/api/workflows/chianti/draft', { body: { ...content, expectedVersion } }))),
     validate: (definition: WorkflowDefinition) =>
-      request<{ issues: WorkflowIssue[] }>(base + '/validate', { method: 'POST', body: JSON.stringify(definition) }),
+      workflowCommand(http.POST('/api/workflows/chianti/validate', { body: definition })),
     publish: (expectedVersion: number) =>
-      request<WorkflowRevisionSummary>(base + '/revisions', { method: 'POST', body: JSON.stringify({ expectedVersion }) }),
+      workflowCommand(http.POST('/api/workflows/chianti/revisions', { body: { expectedVersion } })),
   };
 }
 
