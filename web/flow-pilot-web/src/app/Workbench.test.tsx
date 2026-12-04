@@ -69,6 +69,46 @@ it('keeps a failed close on its original draft when another document is active',
   await waitFor(() => expect(within(screen.getByRole('tabpanel')).getByText('TASK-002 · 草稿版本 2')).toBeInTheDocument());
 }, 12_000);
 
+it('opens the workflow designer in the shared workbench and retains its draft across tabs and close actions', async () => {
+  const user = userEvent.setup();
+  render(<Workbench simulationOnly />);
+  const activity = within(screen.getByRole('navigation', { name: '工作台活动栏' }));
+  const openWorkflow = activity.getByRole('button', { name: '打开工作流设计器' });
+  const sidebar = within(screen.getByRole('complementary', { name: '工作区导航' }));
+  const tabs = within(screen.getByRole('tablist', { name: '工作台文档' }));
+  const field = () => screen.getByRole('spinbutton', { name: '起始波长 (nm)' });
+
+  expect(sidebar.getAllByRole('navigation')).toEqual([sidebar.getByRole('navigation', { name: '测量演示' })]);
+  await user.click(openWorkflow);
+  expect(await screen.findByRole('toolbar', { name: '工作流命令' }, { timeout: 5_000 })).toBeInTheDocument();
+  expect(await sidebar.findByRole('group', { name: '节点库' })).toBeInTheDocument();
+  expect(sidebar.queryByRole('navigation', { name: '测量演示' })).not.toBeInTheDocument();
+  expect(tabs.getByRole('tab', { name: '工作流设计器' })).toHaveAttribute('aria-selected', 'true');
+  fireEvent.change(field(), { target: { value: '770' } });
+
+  await user.click(tabs.getByRole('tab', { name: 'TASK-001' }));
+  expect(sidebar.getByRole('button', { name: 'TASK-001' })).toHaveAttribute('aria-current', 'page');
+  expect(sidebar.queryByRole('group', { name: '节点库' })).not.toBeInTheDocument();
+  await user.click(openWorkflow);
+  await user.click(openWorkflow);
+  expect(tabs.getAllByRole('tab')).toHaveLength(2);
+  expect(field()).toHaveValue(770);
+
+  const closeWorkflow = screen.getByRole('button', { name: '关闭 工作流设计器' });
+  await user.click(closeWorkflow);
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '保存并关闭' }));
+  await waitFor(() => expect(tabs.queryByRole('tab', { name: '工作流设计器' })).not.toBeInTheDocument());
+  await user.click(openWorkflow);
+  expect(await screen.findByRole('spinbutton', { name: '起始波长 (nm)' })).toHaveValue(770);
+
+  fireEvent.change(field(), { target: { value: '760' } });
+  await user.click(screen.getByRole('button', { name: '关闭 工作流设计器' }));
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '放弃更改' }));
+  await waitFor(() => expect(tabs.queryByRole('tab', { name: '工作流设计器' })).not.toBeInTheDocument());
+  await user.click(openWorkflow);
+  expect(await screen.findByRole('spinbutton', { name: '起始波长 (nm)' })).toHaveValue(770);
+}, 12_000);
+
 it('leaves missing samples and wavelength gaps visible in the plot', () => {
   const points = [
     { wavelengthNm: 452, signalValue: 0.42 },

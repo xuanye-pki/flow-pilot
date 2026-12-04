@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { Workbench } from './Workbench';
@@ -167,6 +167,25 @@ function makeAcquisition(overrides?: Partial<AcquisitionRecord>): AcquisitionRec
   };
 }
 
+it('opens single-entry live workspaces without a sidebar', async () => {
+  const user = userEvent.setup();
+  const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+    if (String(input).startsWith('/api/system/status')) return Response.json(makeOpenStatus());
+    return Response.json({ items: [], totalCount: 0 });
+  });
+  render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
+
+  const activity = within(screen.getByRole('navigation', { name: '工作台活动栏' }));
+  expect(screen.queryByRole('complementary', { name: '工作区导航' })).not.toBeInTheDocument();
+  for (const title of ['采集历史', '仪器管理', '状态与恢复', '独立测量']) {
+    const entry = activity.getByRole('button', { name: `打开 ${title}` });
+    await user.click(entry);
+    expect(entry).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('tab', { name: title })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('complementary', { name: '工作区导航' })).not.toBeInTheDocument();
+  }
+});
+
 it('opens an independent historical document without changing the live scan or stop target', async () => {
   const user = userEvent.setup();
   const realtime = new FakeRealtimeClient();
@@ -194,12 +213,19 @@ it('opens an independent historical document without changing the live scan or s
 
   render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
   await waitFor(() => expect(realtime.subscribedAcquisitions).toContain(live.acquisitionId));
-  await user.click(screen.getByRole('button', { name: '采集历史' }));
+  await user.click(screen.getByRole('button', { name: '打开 采集历史' }));
   await screen.findByRole('heading', { name: '采集历史', level: 1 }, { timeout: 5_000 });
   await user.click(await screen.findByRole('button', { name: 'Archive-01' }, { timeout: 5_000 }));
   expect(await screen.findByRole('heading', { name: 'Archive-01', level: 1 })).toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole('link', { name: 'Download .sp' })).toHaveAttribute('href', file.downloadUrl));
   expect(realtime.subscribedAcquisitions).not.toContain(history.acquisitionId);
+
+  const openHistory = screen.getByRole('button', { name: '打开 采集历史' });
+  expect(openHistory).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.queryByRole('complementary', { name: '工作区导航' })).not.toBeInTheDocument();
+  await user.click(openHistory);
+  expect(screen.getByRole('tab', { name: '采集历史' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('tab', { name: 'Archive-01' })).toBeInTheDocument();
 
   await user.click(screen.getByRole('tab', { name: '独立测量' }));
   await user.click(screen.getByRole('button', { name: '停止扫描' }));
@@ -281,12 +307,12 @@ describe('Workbench acquisition', () => {
     render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
 
     expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: '状态与恢复' }));
+    await user.click(screen.getByRole('button', { name: '打开 状态与恢复' }));
     expect(await screen.findByText('Online')).toBeInTheDocument();
     expect(await screen.findByText(/GA · S\/N L35-9901/)).toBeInTheDocument();
     expect(screen.getByText('host-1 (Gen 2/1)')).toBeInTheDocument();
     expect(screen.getByText(/Blocked \(Persistence not configured\)/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '采集历史' }));
+    await user.click(screen.getByRole('button', { name: '打开 采集历史' }));
     expect(await screen.findByRole('alert', {}, { timeout: 5_000 })).toHaveTextContent(/PostgreSQL persistence is not configured/);
     expect(screen.queryByText('暂无采集记录')).not.toBeInTheDocument();
   });
@@ -304,7 +330,7 @@ describe('Workbench acquisition', () => {
       return Response.json({ items: [], totalCount: 0 });
     });
     render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
-    await user.click(screen.getByRole('button', { name: '状态与恢复' }));
+    await user.click(screen.getByRole('button', { name: '打开 状态与恢复' }));
     await screen.findByText('Open (Ready)');
 
     failStatus = true;
@@ -677,7 +703,7 @@ describe('Workbench acquisition', () => {
     render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
 
     expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: '状态与恢复' }));
+    await user.click(screen.getByRole('button', { name: '打开 状态与恢复' }));
     await screen.findByText(/PreSecurityTechnicalConfirmation Required/i);
 
     await user.type(screen.getByLabelText(/Operator Name/i), 'Alice');
@@ -856,7 +882,7 @@ describe('Workbench acquisition', () => {
     });
 
     await waitFor(() => expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled());
-    await user.click(screen.getByRole('button', { name: '状态与恢复' }));
+    await user.click(screen.getByRole('button', { name: '打开 状态与恢复' }));
     expect(await screen.findByText(/Server 确认已记录，无需重复提交；请按 DeviceHost 下一步处理/)).toBeInTheDocument();
     expect(screen.getByText('INSTRUMENT_OFFLINE')).toBeInTheDocument();
   });
@@ -929,7 +955,7 @@ describe('Workbench acquisition', () => {
 
     render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
     expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: '状态与恢复' }));
+    await user.click(screen.getByRole('button', { name: '打开 状态与恢复' }));
     await screen.findByText('POLLING_TIMEOUT_HOLD');
 
     await user.click(screen.getByRole('button', { name: '重建仪器会话' }));

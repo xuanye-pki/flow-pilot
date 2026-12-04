@@ -11,11 +11,14 @@ import {
 import type { AcquisitionRecord } from '../features/measurement/acquisitionTypes';
 import { createMockRuntime, mockTaskIds } from '../features/measurement/mockMeasurement';
 import { useAcquisitionConsole, type AcquisitionClients } from '../features/measurement/useAcquisitionConsole';
+import { createWorkflowDocument } from '../features/workflows/designer/workflowDocument';
 import { createDocumentStore, type DocumentDescriptor } from '../workbench/documents';
 import type { DocumentSession } from '../workbench/sessions/useDocumentSessions';
 
 const HistoryWorkspace = lazy(async () => ({ default: (await import('../features/measurement/HistoryWorkspace')).HistoryWorkspace }));
 const MeasurementMock = lazy(async () => ({ default: (await import('../features/measurement/MeasurementMock')).MeasurementMock }));
+const WorkflowDesigner = lazy(async () => ({ default: (await import('../features/workflows/designer/WorkflowDesignerDemo')).WorkflowDesigner }));
+const WorkflowExplorer = lazy(async () => ({ default: (await import('../features/workflows/designer/WorkflowDesignerDemo')).WorkflowExplorer }));
 
 interface WorkspaceView {
   runtime: AcquisitionConsole;
@@ -28,6 +31,7 @@ interface WorkbenchDocument extends DocumentDescriptor {
   title: string;
   navigationKey: string;
   render(view: WorkspaceView): ReactNode;
+  renderExplorer?(): ReactNode;
   session?: DocumentSession;
 }
 
@@ -73,7 +77,7 @@ const liveNavigation = [
   { document: liveDocuments.recovery, icon: SettingsInputComponentOutlinedIcon },
 ];
 
-function createWorkbenchComposition(simulationOnly: boolean) {
+function createWorkbenchComposition(simulationOnly: boolean, openWorkflow: boolean) {
   const query = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 15_000 } } });
   const demo = createMockRuntime(query);
   const demoNavigation = mockTaskIds.map((taskId) => {
@@ -91,13 +95,21 @@ function createWorkbenchComposition(simulationOnly: boolean) {
     };
   });
   const documents = createDocumentStore<WorkbenchDocument>(simulationOnly ? demoNavigation[0].open() : liveDocuments.measurement);
-  return { query, documents, liveNavigation, demoNavigation };
+  const workflow = createWorkflowDocument();
+  const workflowDesigner: WorkbenchDocument = {
+    key: 'workflow-designer', title: '工作流设计器', navigationKey: 'workflow-designer',
+    session: workflow.session,
+    render: () => <WorkflowDesigner document={workflow} />,
+    renderExplorer: () => <WorkflowExplorer document={workflow} />,
+  };
+  if (openWorkflow) documents.getState().open(workflowDesigner);
+  return { query, documents, liveNavigation, demoNavigation, workflowDesigner };
 }
 
-export type WorkbenchProps = AcquisitionClients & { simulationOnly?: boolean };
+export type WorkbenchProps = AcquisitionClients & { simulationOnly?: boolean; openWorkflow?: boolean };
 
-export function useWorkbenchComposition(simulationOnly: boolean, clients: AcquisitionClients) {
-  const [composition] = useState(() => createWorkbenchComposition(simulationOnly));
+export function useWorkbenchComposition(simulationOnly: boolean, openWorkflow: boolean, clients: AcquisitionClients) {
+  const [composition] = useState(() => createWorkbenchComposition(simulationOnly, openWorkflow));
   const runtime = useAcquisitionConsole(clients, { enabled: !simulationOnly });
   const { api, setRegisteredInstruments } = runtime;
 

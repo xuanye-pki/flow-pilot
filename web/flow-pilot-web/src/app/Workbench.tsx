@@ -9,6 +9,7 @@ import DialogTitle from '@mui/material/DialogTitle';
 import IconButton from '@mui/material/IconButton';
 import Tooltip from '@mui/material/Tooltip';
 import { ThemeProvider } from '@mui/material/styles';
+import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
 import AssessmentOutlinedIcon from '@mui/icons-material/AssessmentOutlined';
 import CloseIcon from '@mui/icons-material/Close';
 import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
@@ -35,9 +36,10 @@ function writePreference(key: string, value: string) {
 const signalLabels = { connecting: '连接中', connected: '已连接', reconnecting: '正在重连', disconnected: '已断开' };
 const cssPixels = (value: number) => `${value}px`;
 
-export function Workbench({ simulationOnly = false, ...clients }: WorkbenchProps) {
-  const { query, documents: documentsStore, liveNavigation, demoNavigation, runtime } = useWorkbenchComposition(simulationOnly, clients);
-  const [dark, setDark] = useState(() => preference('theme') === 'dark');
+export function Workbench({ simulationOnly = false, openWorkflow = false, ...clients }: WorkbenchProps) {
+  const { query, documents: documentsStore, liveNavigation, demoNavigation, workflowDesigner, runtime } =
+    useWorkbenchComposition(simulationOnly, openWorkflow, clients);
+  const [dark, setDark] = useState(() => (preference('theme') ?? (openWorkflow ? 'dark' : 'light')) === 'dark');
   const [dense, setDense] = useState(() => preference('density') === 'compact');
   const density = dense ? 'compact' : 'standard';
   const theme = useMemo(() => createWorkbenchTheme(dark, density), [dark, density]);
@@ -50,6 +52,9 @@ export function Workbench({ simulationOnly = false, ...clients }: WorkbenchProps
   const status = systemStatus?.deviceHostReadiness;
   const current = systemStatus?.currentInstrument;
   const demoActive = demoNavigation.some(({ key }) => key === active.navigationKey);
+  const workflowActive = active.navigationKey === workflowDesigner.navigationKey;
+  const renderExplorer = active.renderExplorer;
+  const showSidebar = Boolean(renderExplorer) || (demoActive && demoNavigation.length > 1);
 
   function handleTabKeys(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const nextIndex = {
@@ -112,27 +117,28 @@ export function Workbench({ simulationOnly = false, ...clients }: WorkbenchProps
               onClick={() => activate(document)}><Icon /></IconButton>
           </Tooltip>
         ))}
+        <Tooltip title={workflowDesigner.title} placement="right" disableInteractive>
+          <IconButton aria-label={`打开${workflowDesigner.title}`} aria-pressed={workflowActive}
+            onClick={() => activate(workflowDesigner)}><AccountTreeOutlinedIcon /></IconButton>
+        </Tooltip>
         <Tooltip title="测量演示" placement="right" disableInteractive>
           <IconButton aria-label="打开测量演示" aria-pressed={demoActive}
             onClick={() => { if (!demoActive) activate(demoNavigation[0].open()); }}><ScienceOutlinedIcon /></IconButton>
         </Tooltip>
       </nav>
-      <aside className="wb-side">
-        <h2 className="wb-explorer-heading">资源导航</h2>
-        {!simulationOnly && <nav aria-label="采集工作区">
-          <p className="wb-nav-label">采集工作区</p>
-          {liveNavigation.map(({ document, icon: Icon }) => <button key={document.key} type="button" className="wb-nav-item"
-            aria-current={active.navigationKey === document.key ? 'page' : undefined}
-            onClick={() => activate(document)}><Icon fontSize="small" /><span>{document.title}</span></button>)}
-        </nav>}
-        <nav aria-label="测量演示">
-          <p className="wb-nav-label">测量演示</p>
-          {demoNavigation.map(({ key, title, open }) => <button key={key} type="button" className="wb-nav-item"
-            aria-current={active.navigationKey === key ? 'page' : undefined} onClick={() => activate(open())}>
-            <ScienceOutlinedIcon fontSize="small" /><span>{title}</span>
-          </button>)}
-        </nav>
-      </aside>
+      {showSidebar && <aside className="wb-side" aria-label="工作区导航">
+        {renderExplorer ? (
+          <Suspense fallback={<p className="wb-empty" aria-busy="true">正在打开资源…</p>}>{renderExplorer()}</Suspense>
+        ) : (
+          <nav aria-label="测量演示">
+            <h2 className="wb-explorer-heading">测量演示</h2>
+            {demoNavigation.map(({ key, title, open }) => <button key={key} type="button" className="wb-nav-item"
+              aria-current={active.navigationKey === key ? 'page' : undefined} onClick={() => activate(open())}>
+              <ScienceOutlinedIcon fontSize="small" /><span>{title}</span>
+            </button>)}
+          </nav>
+        )}
+      </aside>}
       <main className="wb-sheet">
         <div className="wb-tabs" role="tablist" aria-label="工作台文档">
           {documents.map((document, index) => {
@@ -178,7 +184,7 @@ export function Workbench({ simulationOnly = false, ...clients }: WorkbenchProps
           <WarningAmberOutlinedIcon color="warning" fontSize="small" />
           保存 {closeTarget?.title} 的草稿？
         </DialogTitle>
-        <DialogContent>此测量文档有未保存的更改。</DialogContent>
+        <DialogContent>此文档有未保存的更改。</DialogContent>
         <DialogActions>
           <Button sx={{ marginInlineEnd: 'auto' }} disabled={savingOnClose} onClick={cancelClose}>取消关闭</Button>
           <Button variant="outlined" color="error" disabled={savingOnClose} onClick={() => void finishClose(false)}>放弃更改</Button>
