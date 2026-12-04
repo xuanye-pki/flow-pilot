@@ -71,6 +71,7 @@ public sealed record WorkflowScanExecution(
     string? Reason = null)
 {
     public const string SubmissionUncertain = "SubmissionUncertain";
+    public const string SpectrumIntegrityError = "SpectrumIntegrityError";
 }
 
 public sealed record WorkflowRun(

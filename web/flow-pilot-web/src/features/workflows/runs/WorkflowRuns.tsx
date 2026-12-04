@@ -248,6 +248,12 @@ function ScanStart({ client, run, target }: {
   </Box>;
 }
 
+function isAwaitingPartialSpectrum(scan: WorkflowRun['scan']) {
+  return scan?.phase === 'NeedsAttention' && scan.evidence?.coverageState === 'Partial' &&
+    !scan.evidence.artifactId && scan.failureCode !== 'SpectrumIntegrityError' &&
+    scan.failureCode !== 'ScanEvidenceMismatch';
+}
+
 function ScanProgress({ scan }: { scan: NonNullable<WorkflowRun['scan']> }) {
   const { evidence, output, parameters, phase, target } = scan;
   const partialSpectrum = phase === 'NeedsAttention' && evidence?.coverageState === 'Partial' && evidence.artifactId
@@ -270,6 +276,7 @@ function ScanProgress({ scan }: { scan: NonNullable<WorkflowRun['scan']> }) {
       </>}
       {spectrum?.artifactId && <RunFact label="原谱 Artifact ID" value={spectrum.artifactId} mono />}
     </Box>
+    {isAwaitingPartialSpectrum(scan) && <Typography color="text.secondary">正在核验部分原谱。</Typography>}
     {spectrum && <Box sx={actions}>
       <Button component="a" variant="outlined" download href={`/api/acquisitions/${encodeURIComponent(spectrum.acquisitionId)}/sp`}>
         {output ? '下载原始 .sp' : '下载部分原谱 .sp'}
@@ -281,8 +288,11 @@ function ScanProgress({ scan }: { scan: NonNullable<WorkflowRun['scan']> }) {
 export function WorkflowRunDetails({ client, runId }: { client: WorkflowRunClient; runId: string }) {
   const state = useQuery({
     queryKey: runKey(runId), queryFn: ({ signal }) => client.get(runId, signal), staleTime: 0,
-    refetchInterval: ({ state: { data } }) => data?.scan &&
-      (data.status === 'PendingScan' || data.scan.failureCode === 'SubmissionUncertain') ? 1000 : false,
+    refetchInterval: ({ state: { data } }) => {
+      const scan = data?.scan;
+      return scan && (data?.status === 'PendingScan' || scan.failureCode === 'SubmissionUncertain' ||
+        isAwaitingPartialSpectrum(scan)) ? 1000 : false;
+    },
   });
   const run = state.data;
   const receipt = run?.preparation.receipt;

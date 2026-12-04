@@ -102,18 +102,22 @@ internal sealed class WorkflowScanCoordinator(
         var method = acquisition.MethodSnapshot;
         var parameters = previous.Parameters;
         if (acquisition.InstrumentId != previous.Target.InstrumentId ||
+            (previous.Evidence is { } evidence &&
+                (evidence.AcquisitionId != acquisition.AcquisitionId || evidence.RequestId != acquisition.RequestId ||
+                    (evidence.OperationId is { } operationId && operationId != acquisition.OperationId))) ||
             method.StartWavelengthNm != parameters.StartNm || method.EndWavelengthNm != parameters.EndNm ||
             method.IntervalNm != parameters.IntervalNm || method.ScanSpeedCode != parameters.SpeedCode)
         {
             await runs.SaveScanProgressAsync(runId, previous,
-                NeedsAttention(previous, "ScanEvidenceMismatch", "采集记录与已冻结的目标或扫描参数不一致。"), ct);
+                NeedsAttention(previous, "ScanEvidenceMismatch", "采集记录与原操作、已冻结的目标或扫描参数不一致。"), ct);
             return;
         }
 
         var observed = previous with
         {
             Evidence = new(acquisition.AcquisitionId, acquisition.RequestId, acquisition.OperationId, acquisition.State.ToString(),
-                acquisition.CoverageState.ToString(), acquisition.ReceivedPointCount, acquisition.ExpectedPointCount, acquisition.ArtifactId),
+                acquisition.CoverageState.ToString(), acquisition.ReceivedPointCount, acquisition.ExpectedPointCount,
+                acquisition.CoverageState == SpectrumCoverageState.Partial ? null : acquisition.ArtifactId),
             FailureCode = null,
             Reason = null,
         };
@@ -124,7 +128,9 @@ internal sealed class WorkflowScanCoordinator(
             AcquisitionState.Completing =>
                 observed with { Phase = WorkflowScanPhase.AwaitingArtifact },
             AcquisitionState.Completed => await CheckHandoffAsync(observed, acquisition, ct),
-            _ => NeedsAttention(observed, acquisition.State.ToString(), acquisition.FailureReason ?? "原采集需要处置。"),
+            _ => await CheckPartialArtifactAsync(
+                NeedsAttention(observed, acquisition.State.ToString(), acquisition.FailureReason ?? "原采集需要处置。"),
+                acquisition, ct),
         };
 
         if (observed != previous)
@@ -133,12 +139,36 @@ internal sealed class WorkflowScanCoordinator(
         }
     }
 
+    private async Task<WorkflowScanExecution> CheckPartialArtifactAsync(
+        WorkflowScanExecution observed, AcquisitionRecord acquisition, CancellationToken ct)
+    {
+        if (acquisition.CoverageState != SpectrumCoverageState.Partial || acquisition.ArtifactId is not { } artifactId)
+        {
+            return observed;
+        }
+
+        try
+        {
+            return await IsReadableArtifactAsync(acquisition.AcquisitionId, artifactId, ct)
+                ? observed with { Evidence = observed.Evidence! with { ArtifactId = artifactId } }
+                : observed;
+        }
+        catch (InvalidDataException ex)
+        {
+            logger.LogWarning(ex, "Formal partial spectrum integrity verification failed for acquisition {AcquisitionId}.",
+                acquisition.AcquisitionId);
+            return NeedsAttention(observed, WorkflowScanExecution.SpectrumIntegrityError,
+                $"{observed.Reason} 正式部分谱的完整性校验失败。");
+        }
+    }
+
     private async Task<WorkflowScanExecution> CheckHandoffAsync(WorkflowScanExecution scan, AcquisitionRecord acquisition, CancellationToken ct)
     {
         if (acquisition.CoverageState != SpectrumCoverageState.Full ||
             acquisition.ReceivedPointCount != acquisition.ExpectedPointCount)
         {
-            return NeedsAttention(scan, "IncompleteSpectrum", "原谱覆盖不完整。");
+            return await CheckPartialArtifactAsync(
+                NeedsAttention(scan, "IncompleteSpectrum", "原谱覆盖不完整。"), acquisition, ct);
         }
 
         if (acquisition.ArtifactId is not { } artifactId)
@@ -146,21 +176,21 @@ internal sealed class WorkflowScanCoordinator(
             return scan with { Phase = WorkflowScanPhase.AwaitingArtifact };
         }
 
-        ArtifactDownloadResult? download;
         try
         {
-            download = await measurement.GetArtifactDownloadAsync(acquisition.AcquisitionId, ct);
+            return await IsReadableArtifactAsync(acquisition.AcquisitionId, artifactId, ct)
+                ? scan with { Phase = WorkflowScanPhase.HandedOff, Output = new(acquisition.AcquisitionId, artifactId) }
+                : scan with { Phase = WorkflowScanPhase.AwaitingArtifact };
         }
         catch (InvalidDataException ex)
         {
             logger.LogWarning(ex, "Formal spectrum integrity verification failed for acquisition {AcquisitionId}.", acquisition.AcquisitionId);
-            return NeedsAttention(scan, "SpectrumIntegrityError", "正式原谱的完整性校验失败。");
+            return NeedsAttention(scan, WorkflowScanExecution.SpectrumIntegrityError, "正式原谱的完整性校验失败。");
         }
-
-        return download?.ArtifactId == artifactId
-            ? scan with { Phase = WorkflowScanPhase.HandedOff, Output = new(acquisition.AcquisitionId, artifactId) }
-            : scan with { Phase = WorkflowScanPhase.AwaitingArtifact };
     }
+
+    private async Task<bool> IsReadableArtifactAsync(Guid acquisitionId, Guid artifactId, CancellationToken ct) =>
+        (await measurement.GetArtifactDownloadAsync(acquisitionId, ct))?.ArtifactId == artifactId;
 
     private static WorkflowScanExecution SubmissionUncertain(WorkflowScanExecution scan) =>
         NeedsAttention(scan, WorkflowScanExecution.SubmissionUncertain, "扫描受理尚未核实，正在查询原请求。");

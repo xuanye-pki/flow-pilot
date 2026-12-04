@@ -169,13 +169,18 @@ internal sealed class PostgresWorkflowRuns(string connectionString, IWorkflowRev
             SELECT run_id FROM runs
             WHERE scan_execution IS NOT NULL AND (
                 status = @PendingScan OR
-                (status = @NeedsAttention AND scan_execution->>'failureCode' = @SubmissionUncertain))
+                (status = @NeedsAttention AND (
+                    scan_execution->>'failureCode' = @SubmissionUncertain OR
+                    (scan_execution->>'failureCode' NOT IN (@SpectrumIntegrityError, 'ScanEvidenceMismatch') AND
+                        scan_execution #>> '{evidence,coverageState}' = 'Partial' AND
+                        scan_execution #>> '{evidence,artifactId}' IS NULL))))
             ORDER BY started_at_utc, run_id;
             """, new
         {
             PendingScan = nameof(WorkflowRunStatus.PendingScan),
             NeedsAttention = nameof(WorkflowRunStatus.ScanNeedsAttention),
             WorkflowScanExecution.SubmissionUncertain,
+            WorkflowScanExecution.SpectrumIntegrityError,
         }, cancellationToken: ct));
         return rows.ToArray();
     }
