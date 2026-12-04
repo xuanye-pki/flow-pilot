@@ -75,7 +75,7 @@ internal static class WorkflowDefinitionRules
     {
         List<WorkflowIssue> issues = [];
         if (definition is null || definition.SchemaVersion != 1 || definition.DefinitionId != ChiantiWorkflow.DefinitionId ||
-            definition.Title is null || definition.Nodes is null || definition.Edges is null || definition.Bindings is null)
+            !IsDraftText(definition.Title) || definition.Nodes is null || definition.Edges is null || definition.Bindings is null)
         {
             issues.Add(new("InvalidDefinition", "提供适用于 Chianti 的第 1 版工作流定义。"));
             return issues;
@@ -84,7 +84,7 @@ internal static class WorkflowDefinitionRules
         var nodeIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var node in definition.Nodes)
         {
-            if (node is null || string.IsNullOrWhiteSpace(node.Id) || !nodeIds.Add(node.Id))
+            if (node is null || string.IsNullOrWhiteSpace(node.Id) || node.Id.Contains('\0') || !nodeIds.Add(node.Id))
             {
                 issues.Add(new("InvalidNodeId", "每个节点须有唯一标识。", NodeId: node?.Id));
             }
@@ -92,7 +92,8 @@ internal static class WorkflowDefinitionRules
             {
                 issues.Add(new("UnknownNodeType", "此工作流不支持该节点类型。", NodeId: node.Id));
             }
-            else if (node.Title is null || string.IsNullOrWhiteSpace(node.TypeVersion) || !HasConfigShape(node))
+            else if (!IsDraftText(node.Title) || string.IsNullOrWhiteSpace(node.TypeVersion) || node.TypeVersion.Contains('\0') ||
+                !HasConfigShape(node))
             {
                 issues.Add(new("InvalidNodeParameters", "提供节点名称、类型版本及匹配的参数字段。", NodeId: node.Id));
             }
@@ -101,7 +102,7 @@ internal static class WorkflowDefinitionRules
         var edgeIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var edge in definition.Edges)
         {
-            if (edge is null || string.IsNullOrWhiteSpace(edge.Id) || !edgeIds.Add(edge.Id))
+            if (edge is null || string.IsNullOrWhiteSpace(edge.Id) || edge.Id.Contains('\0') || !edgeIds.Add(edge.Id))
             {
                 issues.Add(new("InvalidEdgeId", "每条控制边须有唯一标识。", EdgeId: edge?.Id));
             }
@@ -115,7 +116,8 @@ internal static class WorkflowDefinitionRules
         {
             if (binding?.From is null || binding.To is null ||
                 !nodeIds.Contains(binding.From.NodeId) || !nodeIds.Contains(binding.To.NodeId) ||
-                string.IsNullOrWhiteSpace(binding.From.PortId) || string.IsNullOrWhiteSpace(binding.To.PortId))
+                string.IsNullOrWhiteSpace(binding.From.PortId) || binding.From.PortId.Contains('\0') ||
+                string.IsNullOrWhiteSpace(binding.To.PortId) || binding.To.PortId.Contains('\0'))
             {
                 issues.Add(new("InvalidBindingReference", "绑定须引用存在的节点和端口。", Binding: binding));
             }
@@ -123,6 +125,8 @@ internal static class WorkflowDefinitionRules
 
         return issues;
     }
+
+    private static bool IsDraftText(string? value) => value is not null && !value.Contains('\0');
 
     private static bool HasConfigShape(WorkflowNode node)
     {
@@ -148,7 +152,8 @@ internal static class WorkflowDefinitionRules
     private static bool HasFields(JsonElement config, params (string Name, JsonValueKind Kind)[] required) =>
         config.EnumerateObject().Count() == required.Length &&
         required.All(field => config.TryGetProperty(field.Name, out var value) && value.ValueKind == field.Kind &&
-            (field.Kind != JsonValueKind.Number || value.TryGetDouble(out var number) && double.IsFinite(number)));
+            (field.Kind != JsonValueKind.Number || value.TryGetDouble(out var number) && double.IsFinite(number)) &&
+            (field.Kind != JsonValueKind.String || IsDraftText(value.GetString())));
 
     private static WorkflowPlanStep? CompileStep(WorkflowNode node)
     {

@@ -32,12 +32,14 @@ internal sealed class WorkflowScanCoordinator(
         {
             await SaveObservationAsync(runId, scan, acquisition, ct);
         }
+        else if (result.Status is StartAcquisitionStatus.Accepted or StartAcquisitionStatus.IdempotentReplay)
+        {
+            await runs.SaveScanProgressAsync(runId, scan, SubmissionUncertain(scan), ct);
+        }
         else
         {
-            var observed = result.Status is StartAcquisitionStatus.Accepted or StartAcquisitionStatus.IdempotentReplay
-                ? SubmissionUncertain(scan)
-                : NeedsAttention(scan, result.Status.ToString(), result.ErrorMessage ?? "测量服务拒绝了扫描受理。");
-            await runs.SaveScanProgressAsync(runId, scan, observed, ct);
+            await runs.RejectScanSubmissionAsync(runId, scan.IdempotencyKey, result.Status.ToString(),
+                result.ErrorMessage ?? "测量服务拒绝了扫描受理。", ct);
         }
     }
 

@@ -117,6 +117,8 @@ public interface IWorkflowRuns
         Guid runId, Guid waitId, Guid responseKey, string operatorName, CancellationToken ct = default,
         WorkflowScanTarget? target = null);
     Task<WorkflowScanExecution?> TryClaimScanAsync(Guid runId, WorkflowScanTarget target, CancellationToken ct = default);
+    Task RejectScanSubmissionAsync(Guid runId, string idempotencyKey, string failureCode, string reason,
+        CancellationToken ct = default);
     Task<IReadOnlyList<Guid>> ListUnsettledScanRunIdsAsync(CancellationToken ct = default);
     Task SaveScanProgressAsync(Guid runId, WorkflowScanExecution previous, WorkflowScanExecution current,
         CancellationToken ct = default);

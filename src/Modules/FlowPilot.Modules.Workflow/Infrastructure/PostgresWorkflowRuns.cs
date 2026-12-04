@@ -161,6 +161,34 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
         return rows == 1 ? scan : null;
     }
 
+    public async Task RejectScanSubmissionAsync(Guid runId, string idempotencyKey, string failureCode, string reason,
+        CancellationToken ct = default)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.ExecuteAsync(new CommandDefinition("""
+            UPDATE runs
+            SET status = @ScanNeedsAttention,
+                scan_execution = scan_execution || jsonb_build_object(
+                    'phase', @NeedsAttention, 'failureCode', @FailureCode, 'reason', @Reason)
+            WHERE run_id = @RunId AND scan_execution->>'idempotencyKey' = @IdempotencyKey
+                AND scan_execution->>'evidence' IS NULL AND scan_execution->>'output' IS NULL
+                AND ((status = @PendingScan AND scan_execution->>'phase' = @Submitting)
+                    OR (status = @ScanNeedsAttention AND scan_execution->>'phase' = @NeedsAttention
+                        AND scan_execution->>'failureCode' = @SubmissionUncertain));
+            """, new
+        {
+            RunId = runId,
+            IdempotencyKey = idempotencyKey,
+            FailureCode = failureCode,
+            Reason = reason,
+            PendingScan = nameof(WorkflowRunStatus.PendingScan),
+            ScanNeedsAttention = nameof(WorkflowRunStatus.ScanNeedsAttention),
+            Submitting = nameof(WorkflowScanPhase.Submitting),
+            NeedsAttention = nameof(WorkflowScanPhase.NeedsAttention),
+            WorkflowScanExecution.SubmissionUncertain,
+        }, cancellationToken: ct));
+    }
+
     public async Task<IReadOnlyList<Guid>> ListUnsettledScanRunIdsAsync(CancellationToken ct = default)
     {
         await using var connection = new NpgsqlConnection(connectionString);

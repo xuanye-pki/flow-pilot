@@ -142,6 +142,64 @@ public sealed class WorkflowRunApiTests
         Assert.True(JsonNode.DeepEquals(originalReceipt, await ConfirmAsync(reopened, confirmationUrl, responseKey)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConcurrentManagedConfirmationReplaysReceiptAfterTargetBecomesUnavailable(bool selectionChanged)
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return;
+        }
+
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(connectionString);
+        var firstSelection = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var selections = 0;
+        var boundary = new SimulatedScanBoundary
+        {
+            BeforeSelection = async ct =>
+            {
+                if (Interlocked.Increment(ref selections) == 1)
+                {
+                    firstSelection.SetResult();
+                    await resume.Task.WaitAsync(TimeSpan.FromSeconds(8), ct);
+                }
+            },
+        };
+        await using var app = await storage.StartServerAsync(boundary);
+        using var firstPage = app.GetTestClient();
+        using var secondPage = app.GetTestClient();
+        await firstPage.GetFromJsonAsync<JsonObject>(WorkflowUrl + "/draft");
+        var run = await StartRunAsync(firstPage, await CreateSampleAsync(firstPage), await PublishAsync(firstPage, 1));
+        var runId = run["runId"]!.GetValue<Guid>();
+        var waitId = run["preparation"]!["waitId"]!.GetValue<Guid>();
+        var confirmationUrl = $"{RunsUrl}/{runId}/waits/{waitId}/confirm";
+        var instrumentId = boundary.Selection.ActiveInstrumentId;
+        var payload = new { responseKey = Guid.NewGuid(), operatorName = "Operator Chen", instrumentId };
+
+        var delayed = firstPage.PostAsJsonAsync(confirmationUrl, payload);
+        await firstSelection.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        using var original = await secondPage.PostAsJsonAsync(confirmationUrl, payload);
+        Assert.Equal(HttpStatusCode.OK, original.StatusCode);
+        if (selectionChanged)
+        {
+            boundary.Selection = new(null, instrumentId);
+        }
+        else
+        {
+            boundary.RegistrationUnavailable = true;
+        }
+
+        resume.SetResult();
+        using var replayed = await delayed;
+        Assert.Equal(HttpStatusCode.OK, replayed.StatusCode);
+        Assert.True(JsonNode.DeepEquals(await original.Content.ReadFromJsonAsync<JsonObject>(),
+            await replayed.Content.ReadFromJsonAsync<JsonObject>()));
+        Assert.Single(boundary.Requests);
+    }
+
     [Fact]
     public async Task StaleScanTargetLeavesPreparationWaiting()
     {
@@ -170,6 +228,44 @@ public sealed class WorkflowRunApiTests
         Assert.Equal("CurrentInstrumentChanged", error["code"]!.GetValue<string>());
         Assert.True(JsonNode.DeepEquals(run, await client.GetFromJsonAsync<JsonObject>(runUrl)));
         Assert.Empty(boundary.Requests);
+    }
+
+    [Fact]
+    public async Task LateAdmissionRejectionSettlesTheOriginalUncertainScan()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return;
+        }
+
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(connectionString);
+        var admission = new TaskCompletionSource<StartAcquisitionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var boundary = new SimulatedScanBoundary { AdmissionOverride = ct => admission.Task.WaitAsync(ct) };
+        await using var app = await storage.StartServerAsync(boundary);
+        using var client = app.GetTestClient();
+        await client.GetFromJsonAsync<JsonObject>(WorkflowUrl + "/draft");
+        var run = await StartRunAsync(client, await CreateSampleAsync(client), await PublishAsync(client, 1));
+        var runUrl = $"{RunsUrl}/{run["runId"]!.GetValue<Guid>()}";
+        var waitId = run["preparation"]!["waitId"]!.GetValue<Guid>();
+        var confirmation = client.PostAsJsonAsync($"{runUrl}/waits/{waitId}/confirm",
+            new { responseKey = Guid.NewGuid(), operatorName = "Operator Chen", instrumentId = boundary.Selection.ActiveInstrumentId });
+
+        var uncertain = await WaitForStatusAsync(client, runUrl, "ScanNeedsAttention", TimeSpan.FromSeconds(20));
+        Assert.Equal("SubmissionUncertain", uncertain["scan"]!["failureCode"]!.GetValue<string>());
+
+        admission.SetResult(new(StartAcquisitionStatus.GateClosed, null, "The measurement gate is closed."));
+        using var confirmed = await confirmation;
+        Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
+
+        var settled = (await client.GetFromJsonAsync<JsonObject>(runUrl))!;
+        Assert.Equal("ScanNeedsAttention", settled["status"]!.GetValue<string>());
+        var scan = settled["scan"]!;
+        Assert.Equal("GateClosed", scan["failureCode"]!.GetValue<string>());
+        Assert.Equal("The measurement gate is closed.", scan["reason"]!.GetValue<string>());
+        Assert.Equal(Assert.Single(boundary.Requests).IdempotencyKey, scan["idempotencyKey"]!.GetValue<string>());
+        Assert.Null(scan["evidence"]);
+        Assert.Null(scan["output"]);
     }
 
     [Fact]
@@ -505,9 +601,9 @@ public sealed class WorkflowRunApiTests
         Assert.Single(boundary.Requests);
     }
 
-    private static async Task<JsonObject> WaitForStatusAsync(HttpClient client, string runUrl, string status)
+    private static async Task<JsonObject> WaitForStatusAsync(HttpClient client, string runUrl, string status, TimeSpan? wait = null)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var timeout = new CancellationTokenSource(wait ?? TimeSpan.FromSeconds(8));
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(50));
         do
         {
@@ -561,6 +657,7 @@ public sealed class WorkflowRunApiTests
         public bool LoseAdmissionResponse { get; init; }
         public volatile bool HideAcquisitionLookup;
         public Func<StartAcquisitionRequest, AcquisitionRecord, CancellationToken, Task>? Dispatch { get; init; }
+        public Func<CancellationToken, Task<StartAcquisitionResult>>? AdmissionOverride { get; init; }
         private ArtifactRecord? _publishedArtifact;
         private byte[]? _publishedContent;
         private bool _wrongPublishedArtifact;
@@ -611,17 +708,31 @@ public sealed class WorkflowRunApiTests
             ArtifactReadable = true;
         }
 
-        public WorkstationInstrumentSelection Selection { get; } = new(Instrument.InstrumentId, null);
+        public WorkstationInstrumentSelection Selection { get; set; } = new(Instrument.InstrumentId, null);
+        public Func<CancellationToken, Task>? BeforeSelection { get; init; }
+        public bool RegistrationUnavailable { get; set; }
 
-        public Task<TResult> WithSelectionAsync<TResult>(Func<WorkstationInstrumentSelection, Task<TResult>> action, CancellationToken ct) =>
-            action(Selection);
+        public async Task<TResult> WithSelectionAsync<TResult>(Func<WorkstationInstrumentSelection, Task<TResult>> action, CancellationToken ct)
+        {
+            if (BeforeSelection is not null)
+            {
+                await BeforeSelection(ct);
+            }
+
+            return await action(Selection);
+        }
 
         public Task<RegisteredInstrument?> FindAsync(string instrumentId, CancellationToken ct) =>
-            Task.FromResult<RegisteredInstrument?>(instrumentId == Instrument.InstrumentId ? Instrument : null);
+            Task.FromResult<RegisteredInstrument?>(!RegistrationUnavailable && instrumentId == Instrument.InstrumentId ? Instrument : null);
 
         public async Task<StartAcquisitionResult> StartAcquisitionAsync(StartAcquisitionRequest request, CancellationToken ct)
         {
             Requests.Enqueue(request);
+            if (AdmissionOverride is not null)
+            {
+                return await AdmissionOverride(ct);
+            }
+
             var method = new PassiveScanMethodSnapshot(request.StartWavelengthNm, request.EndWavelengthNm,
                 request.IntervalNm, request.ScanSpeedCode, 401, "PassiveScan", 1, "test-digest");
             var now = DateTimeOffset.UtcNow;

@@ -61,6 +61,49 @@ public sealed class WorkflowDefinitionApiTests
     }
 
     [Theory]
+    [InlineData("title", "InvalidDefinition")]
+    [InlineData("nodeId", "InvalidNodeId")]
+    [InlineData("nodeTitle", "InvalidNodeParameters")]
+    [InlineData("typeVersion", "InvalidNodeParameters")]
+    [InlineData("instruction", "InvalidNodeParameters")]
+    [InlineData("edgeId", "InvalidEdgeId")]
+    [InlineData("portId", "InvalidBindingReference")]
+    public async Task DraftRejectsNullCharactersBeforePersistence(string field, string issueCode)
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return;
+        }
+
+        await using var fixture = await WorkflowApiFixture.StartAsync(connectionString);
+        using var client = fixture.CreateClient();
+        var original = await ReadDraftAsync(client);
+        var definition = StandardDefinition();
+        var node = definition["nodes"]![0]!;
+        var (target, property) = field switch
+        {
+            "title" => (definition, "title"),
+            "nodeId" => (node, "id"),
+            "nodeTitle" => (node, "title"),
+            "typeVersion" => (node, "typeVersion"),
+            "instruction" => (node["config"]!, "instruction"),
+            "edgeId" => (definition["edges"]![0]!, "id"),
+            "portId" => (definition["bindings"]![0]!["from"]!, "portId"),
+            _ => throw new ArgumentOutOfRangeException(nameof(field)),
+        };
+        target[property] = target[property]!.GetValue<string>() + "\0";
+
+        using var saved = await client.PutAsJsonAsync(DraftUrl,
+            new { expectedVersion = original["version"]!.GetValue<long>(), definition, positions = new JsonObject() });
+
+        Assert.Equal(HttpStatusCode.BadRequest, saved.StatusCode);
+        var body = (await saved.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Contains(body["issues"]!.AsArray(), issue => issue!["code"]!.GetValue<string>() == issueCode);
+        Assert.True(JsonNode.DeepEquals(original, await ReadDraftAsync(client)));
+    }
+
+    [Theory]
     [InlineData("cycle", "InvalidControlPath", "nodeId", "prepare")]
     [InlineData("disconnected", "InvalidControlPath", "nodeId", "colour")]
     [InlineData("branch", "BranchingControlPath", "edgeId", "branch")]
@@ -195,7 +238,8 @@ public sealed class WorkflowDefinitionApiTests
 
         definition["nodes"]!.AsArray().Single(node => node!["id"]!.GetValue<string>() == "scan")!["config"]!["startNm"] = 770;
         var editedVersion = await SaveAsync(client, movedVersion, definition, layout);
-        using var stalePublication = await reader.PostAsJsonAsync(RevisionsUrl, new { expectedVersion = savedVersion });
+        Assert.True(JsonNode.DeepEquals(v1, await PublishAsync(reader, savedVersion)));
+        using var stalePublication = await reader.PostAsJsonAsync(RevisionsUrl, new { expectedVersion = movedVersion });
         Assert.Equal(HttpStatusCode.Conflict, stalePublication.StatusCode);
         var v2 = await PublishAsync(client, editedVersion);
         var v2Id = v2["revisionId"]!.GetValue<Guid>();

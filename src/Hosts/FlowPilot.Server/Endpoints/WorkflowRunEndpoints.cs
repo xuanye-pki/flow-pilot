@@ -110,7 +110,12 @@ internal static class WorkflowRunEndpoints
             }
 
             return PreparationResponse(result);
-        }, ct);
+        }, ct, ReplayOrRejectTargetAsync);
+
+        async Task<IResult> ReplayOrRejectTargetAsync() =>
+            (await runs.GetRunAsync(runId, ct))?.Preparation.Receipt is not null
+                ? await ConfirmWaitAsync()
+                : TargetChanged();
 
         async Task<IResult> ConfirmWaitAsync() =>
             PreparationResponse(await runs.ConfirmPreparationAsync(runId, waitId, request.ResponseKey, name, ct));
@@ -154,12 +159,13 @@ internal static class WorkflowRunEndpoints
     }
 
     private static async Task<IResult> WithTargetAsync(string instrumentId, IServiceProvider services,
-        Func<WorkflowScanTarget, WorkflowScanCoordinator, Task<IResult>> action, CancellationToken ct)
+        Func<WorkflowScanTarget, WorkflowScanCoordinator, Task<IResult>> action, CancellationToken ct,
+        Func<Task<IResult>>? onTargetUnavailable = null)
     {
         var workstation = services.GetService<IWorkstationInstrumentService>();
         if (workstation is null)
         {
-            return TargetChanged();
+            return await OnTargetUnavailableAsync();
         }
 
         return await workstation.WithSelectionAsync<IResult>(async selection =>
@@ -167,12 +173,15 @@ internal static class WorkflowRunEndpoints
             if (selection.ActiveInstrumentId != instrumentId ||
                 await ReadTargetAsync(selection, services, ct) is not { } target)
             {
-                return TargetChanged();
+                return await OnTargetUnavailableAsync();
             }
 
             var coordinator = services.GetRequiredService<WorkflowScanCoordinator>();
             return await action(target, coordinator);
         }, ct);
+
+        Task<IResult> OnTargetUnavailableAsync() =>
+            onTargetUnavailable?.Invoke() ?? Task.FromResult(TargetChanged());
     }
 
     private static async Task<IResult> GetScanTargetAsync(IServiceProvider services, CancellationToken ct)

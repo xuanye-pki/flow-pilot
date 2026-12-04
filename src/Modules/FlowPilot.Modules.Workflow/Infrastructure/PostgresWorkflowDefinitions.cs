@@ -85,11 +85,6 @@ internal sealed class PostgresWorkflowDefinitions(string connectionString) : IWo
             SELECT version AS Version, definition::text AS Definition
             FROM definition_drafts WHERE definition_id = @DefinitionId FOR UPDATE;
             """, new { ChiantiWorkflow.DefinitionId }, transaction, cancellationToken: ct));
-        if (draft is null || draft.Version != expectedVersion)
-        {
-            return new(CurrentVersion: draft?.Version ?? ChiantiWorkflow.InitialDraft.Version);
-        }
-
         var existing = await connection.QuerySingleOrDefaultAsync<RevisionRow>(new CommandDefinition(
             "SELECT " + RevisionColumns + PlanColumn + """
                  FROM definition_revisions WHERE definition_id = @DefinitionId AND draft_version = @ExpectedVersion;
@@ -97,6 +92,11 @@ internal sealed class PostgresWorkflowDefinitions(string connectionString) : IWo
         if (existing is not null)
         {
             return new(Revision: ToRevision(existing));
+        }
+
+        if (draft is null || draft.Version != expectedVersion)
+        {
+            return new(CurrentVersion: draft?.Version ?? ChiantiWorkflow.InitialDraft.Version);
         }
 
         var (plan, issues) = WorkflowDefinitionRules.Compile(Deserialize<WorkflowDefinition>(draft.Definition));
