@@ -11,6 +11,7 @@ import {
 import type { AcquisitionRecord } from '../features/measurement/acquisitionTypes';
 import { createMockRuntime, mockTaskIds } from '../features/measurement/mockMeasurement';
 import { useAcquisitionConsole, type AcquisitionClients } from '../features/measurement/useAcquisitionConsole';
+import { createWorkflowClient } from '../features/workflows/designer/workflowClient';
 import { createWorkflowDocument } from '../features/workflows/designer/workflowDocument';
 import { createDocumentStore, type DocumentDescriptor } from '../workbench/documents';
 import type { DocumentSession } from '../workbench/sessions/useDocumentSessions';
@@ -95,7 +96,7 @@ function createWorkbenchComposition(simulationOnly: boolean, openWorkflow: boole
     };
   });
   const documents = createDocumentStore<WorkbenchDocument>(simulationOnly ? demoNavigation[0].open() : liveDocuments.measurement);
-  const workflow = createWorkflowDocument();
+  const workflow = createWorkflowDocument(simulationOnly ? undefined : createWorkflowClient());
   const workflowDesigner: WorkbenchDocument = {
     key: 'workflow-designer', title: '工作流设计器', navigationKey: 'workflow-designer',
     session: workflow.session,

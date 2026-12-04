@@ -7,14 +7,14 @@ export const nodeTypes = {
 
 type NodeConfig = {
   'manual.confirm': { instruction: string };
-  'measurement.scan': { startNm: number; endNm: number; intervalNm: number };
+  'measurement.scan': { startNm: number; endNm: number; intervalNm: number; speedCode?: number };
   'processing.colourIntensity': { pathlengthMm: number };
   'result.register': Record<string, never>;
 };
 
 export type NodeTypeId = keyof NodeConfig;
 export type WorkflowNode = {
-  [Type in NodeTypeId]: { id: string; title: string; typeId: Type; typeVersion: '1.0.0'; config: NodeConfig[Type] }
+  [Type in NodeTypeId]: { id: string; title: string; typeId: Type; typeVersion: string; config: NodeConfig[Type] }
 }[NodeTypeId];
 
 type PortId = NonNullable<(typeof nodeTypes)[NodeTypeId]['input' | 'output']>;

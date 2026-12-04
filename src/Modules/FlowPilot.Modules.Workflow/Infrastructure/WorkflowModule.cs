@@ -1,11 +1,21 @@
+using FlowPilot.Modules.Workflow.Contracts;
+using FlowPilot.Modules.Workflow.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace FlowPilot.Modules.Workflow;
 
 public static class WorkflowModule
 {
-    public static IServiceCollection AddWorkflowModule(this IServiceCollection services)
+    public static IServiceCollection AddWorkflowModule(this IServiceCollection services) => services;
+
+    public static IServiceCollection AddWorkflowDefinitions(this IServiceCollection services, string connectionString)
     {
+        var settings = new NpgsqlConnectionStringBuilder(connectionString);
+        settings.SearchPath ??= "workflow";
+        services.AddSingleton(new PostgresWorkflowDefinitions(settings.ConnectionString));
+        services.AddSingleton<IWorkflowDefinitions>(sp => sp.GetRequiredService<PostgresWorkflowDefinitions>());
+        services.AddSingleton<IWorkflowRevisions>(sp => sp.GetRequiredService<PostgresWorkflowDefinitions>());
         return services;
     }
 }

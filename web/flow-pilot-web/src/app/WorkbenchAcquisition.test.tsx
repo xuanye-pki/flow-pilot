@@ -1,7 +1,9 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { Workbench } from './Workbench';
+import type { WorkflowContent, WorkflowDraftResponse } from '../features/workflows/designer/workflowClient';
+import { chiantiDefinition } from '../features/workflows/designer/workflowSchema';
 import { createHttpApiClient, type FlowPilotApiClient } from '../features/measurement/acquisitionApi';
 import type {
   AcquisitionRealtimeClient,
@@ -1026,3 +1028,88 @@ describe('Workbench acquisition', () => {
     expect(banner).toHaveTextContent(/Verified chamber and preserved partial \.sp/);
   });
 });
+
+it('saves and reopens the live Chianti draft, locates server rejection, and keeps stale local edits', async () => {
+  const user = userEvent.setup();
+  let draft: WorkflowDraftResponse = {
+    version: 1, definition: structuredClone(chiantiDefinition),
+    positions: { scan: { x: 236, y: 0 } }, latestRevision: null,
+  };
+  const revisionId = '6fafb71f-8b04-4c76-83d7-eeefaf0137a6';
+  const invalid = {
+    code: 'InvalidWorkflowDefinition',
+    issues: [{ code: 'InvalidNodeParameters', nodeId: 'scan', message: '检查「可见光扫描」的参数。' }],
+  };
+  const scanValue = () => draft.definition.nodes.find((node) => node.typeId === 'measurement.scan')!.config.startNm;
+  const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+    const path = String(input);
+    if (path === '/api/instruments') return Response.json([]);
+    if (path.startsWith('/api/system/status')) return Response.json(makeOpenStatus());
+    if (path === '/api/workflows/chianti/draft' && !init?.method) return Response.json(draft);
+    if (path === '/api/workflows/chianti/draft' && init?.method === 'PUT') {
+      const { expectedVersion, ...content } = JSON.parse(String(init.body)) as
+        WorkflowContent & { expectedVersion: number };
+      if (expectedVersion !== draft.version) {
+        return Response.json({ code: 'WorkflowDraftVersionConflict', currentVersion: draft.version }, { status: 409 });
+      }
+      draft = { ...draft, ...content, version: draft.version + 1 };
+      return Response.json(draft);
+    }
+    if (path === '/api/workflows/chianti/validate') {
+      const definition = JSON.parse(String(init?.body)) as WorkflowContent['definition'];
+      const scan = definition.nodes.find((node) => node.typeId === 'measurement.scan');
+      return scan?.config.startNm === 120 ? Response.json(invalid, { status: 400 }) : Response.json({ issues: [] });
+    }
+    if (path === '/api/workflows/chianti/revisions') {
+      expect(JSON.parse(String(init?.body))).toEqual({ expectedVersion: draft.version });
+      if (scanValue() === 120) return Response.json(invalid, { status: 400 });
+      const revision = { revisionId, definitionId: draft.definition.definitionId, revisionNumber: 1,
+        draftVersion: draft.version, publishedAtUtc: '2026-12-04T00:00:00Z' };
+      draft = { ...draft, latestRevision: revision };
+      return Response.json(revision, { status: 201 });
+    }
+    return Response.json({ code: 'NotFound' }, { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetchImpl);
+
+  const open = async () => {
+    const workbench = render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
+    await user.click(screen.getByRole('button', { name: '打开工作流设计器' }));
+    const field = await screen.findByRole('spinbutton', { name: '起始波长 (nm)' }, { timeout: 5_000 });
+    return { field, unmount: workbench.unmount };
+  };
+  const save = async (field: HTMLElement, startNm: number, nextVersion: number) => {
+    fireEvent.change(field, { target: { value: String(startNm) } });
+    await user.click(screen.getByRole('button', { name: '保存草稿' }));
+    expect(await screen.findByText('草稿版本 ' + nextVersion)).toBeInTheDocument();
+  };
+
+  try {
+    const original = await open();
+    await save(original.field, 770, 2);
+    original.unmount();
+
+    const reopened = await open();
+    expect(reopened.field).toHaveValue(770);
+    await save(reopened.field, 120, 3);
+    await user.click(screen.getByRole('button', { name: '校验定义' }));
+    expect(await screen.findByText('检查「可见光扫描」的参数。')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '发布修订' }));
+    expect(await screen.findByText('工作流定义需要修正。')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '可见光扫描', exact: true }));
+
+    await save(screen.getByRole('spinbutton', { name: '起始波长 (nm)' }), 780, 4);
+    await user.click(screen.getByRole('button', { name: '发布修订' }));
+    expect(await screen.findByText('已发布 V1')).toHaveAttribute('title', revisionId);
+
+    draft = { ...draft, version: 5 };
+    const field = screen.getByRole('spinbutton', { name: '起始波长 (nm)' });
+    fireEvent.change(field, { target: { value: '760' } });
+    await user.click(screen.getByRole('button', { name: '保存草稿' }));
+    expect(await screen.findByText('草稿版本冲突。服务器已有版本 5，本页修改已保留。')).toBeInTheDocument();
+    expect(field).toHaveValue(760);
+    expect(scanValue()).toBe(780);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}, 15_000);
