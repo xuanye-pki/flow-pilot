@@ -3,6 +3,8 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 const webRoot = fileURLToPath(new URL('.', import.meta.url));
+// Keep the API host loopback even if the request came from the Wails virtual origin.
+const serverProxy = { target: 'http://127.0.0.1:5100', changeOrigin: true };
 
 export default defineConfig({
   root: webRoot,
@@ -20,10 +22,10 @@ export default defineConfig({
     strictPort: true,
     fs: { allow: [webRoot] },
     proxy: {
-      '/health': 'http://127.0.0.1:5100',
-      '/api': 'http://127.0.0.1:5100',
+      '/health': serverProxy,
+      '/api': serverProxy,
       '/hubs': {
-        target: 'http://127.0.0.1:5100',
+        ...serverProxy,
         ws: true,
       },
     },

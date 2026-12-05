@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-Starts the Flow Pilot development processes (Server, DeviceHost, Vite) in this console.
+Starts the Flow Pilot development stack and, optionally, its Windows desktop window.
 
 .DESCRIPTION
-Builds the solution once, then runs every process with --no-build so parallel runs do not
+Builds the .NET solution once, then runs the .NET processes with --no-build so parallel runs do not
 contend for shared build outputs. Press Ctrl+C to stop all processes gracefully; leftovers are
 force-stopped after 15 s. Supply PGPASSWORD through the environment and start PostgreSQL separately.
 
@@ -13,14 +13,21 @@ Also start the calibrated Lambda 35 simulator and point both hosts at it.
 .PARAMETER SimulatorPort
 TCP port shared by the simulator and DeviceHost. Requires -Simulator.
 
+.PARAMETER Desktop
+Also start the Wails desktop host after Vite is ready. Requires Go and WebView2 Runtime.
+
 .EXAMPLE
 .\scripts\start-develop-host.ps1 -Simulator
+
+.EXAMPLE
+.\scripts\start-develop-host.ps1 -Desktop -Simulator
 #>
 [CmdletBinding()]
 param(
     [switch]$Simulator,
     [ValidateRange(1, 65535)]
-    [int]$SimulatorPort = 7000
+    [int]$SimulatorPort = 7000,
+    [switch]$Desktop
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,9 +37,24 @@ if ($PSBoundParameters.ContainsKey('SimulatorPort') -and -not $Simulator) {
 }
 
 $root = Split-Path -Parent $PSScriptRoot
-Get-Command dotnet, pnpm.cmd -ErrorAction Stop | Out-Null
-if (-not (Test-Path (Join-Path $root 'web\flow-pilot-web\node_modules'))) {
-    throw 'Frontend dependencies are missing. Run: pnpm --dir web\flow-pilot-web install --frozen-lockfile'
+$frontendRoot = Join-Path $root 'web\flow-pilot-web'
+$frontendUrl = 'http://127.0.0.1:5173/'
+Get-Command dotnet -ErrorAction Stop | Out-Null
+$frontendCommand = Get-Command pnpm.cmd -ErrorAction SilentlyContinue
+$frontendArgs = @()
+if (-not $frontendCommand) {
+    $frontendCommand = Get-Command corepack.cmd -ErrorAction Stop
+    $frontendArgs += 'pnpm'
+}
+if (-not (Test-Path (Join-Path $frontendRoot 'node_modules'))) {
+    throw 'Frontend dependencies are missing. From web\flow-pilot-web, run: corepack pnpm install --frozen-lockfile'
+}
+if ($Desktop) {
+    $desktopCommand = Get-Command go.exe -ErrorAction Stop
+    $desktopRoot = Join-Path $frontendRoot 'desktop'
+    if (-not (Test-Path (Join-Path $desktopRoot 'go.mod'))) {
+        throw 'The Wails desktop project is missing from web\flow-pilot-web\desktop.'
+    }
 }
 
 # Environment variables override appsettings*.json; restored in finally because they live in this session.
@@ -69,17 +91,45 @@ try {
         '--', '--urls=http://127.0.0.1:5100') }
     $launches += @{ Name = 'DeviceHost'; File = 'dotnet'; Args = @(
         'run', '--no-build', '--no-launch-profile', '--project', 'src\Hosts\FlowPilot.DeviceHost') }
-    $launches += @{ Name = 'Frontend'; File = 'pnpm.cmd'; Args = @(
-        '--dir', 'web\flow-pilot-web', 'dev', '--host', '127.0.0.1', '--port', '5173', '--strictPort') }
+    $launches += @{ Name = 'Frontend'; File = $frontendCommand.Source; WorkingDirectory = $frontendRoot; Args = (
+        $frontendArgs + @('dev', '--host', '127.0.0.1', '--port', '5173', '--strictPort')) }
 
     foreach ($launch in $launches) {
-        $process = Start-Process -FilePath $launch.File -ArgumentList $launch.Args -WorkingDirectory $root `
+        $directory = if ($launch.WorkingDirectory) { $launch.WorkingDirectory } else { $root }
+        $process = Start-Process -FilePath $launch.File -ArgumentList $launch.Args -WorkingDirectory $directory `
             -NoNewWindow -PassThru
+        if ($launch.Name -eq 'Frontend') { $frontendProcess = $process }
         $processes += [pscustomobject]@{ Name = $launch.Name; Process = $process }
         Write-Host "[$($launch.Name)] started (PID $($process.Id))" -ForegroundColor Cyan
     }
 
-    Write-Host "Open http://127.0.0.1:5173 once all processes are ready. Press Ctrl+C to stop." -ForegroundColor Green
+    if ($Desktop) {
+        Write-Host '[Desktop] Waiting for Vite before opening the desktop window.' -ForegroundColor Cyan
+        $wait = [Diagnostics.Stopwatch]::StartNew()
+        $ready = $false
+        while (-not $frontendProcess.HasExited -and $wait.Elapsed.TotalSeconds -lt 30) {
+            try {
+                $response = Invoke-WebRequest -Uri $frontendUrl -UseBasicParsing -TimeoutSec 2
+                if ($response.StatusCode -eq 200) {
+                    $ready = $true
+                    break
+                }
+            } catch {
+                # Vite may not be listening yet.
+            }
+            Start-Sleep -Milliseconds 250
+        }
+        if ($ready -and -not $frontendProcess.HasExited) {
+            $desktopProcess = Start-Process -FilePath $desktopCommand.Source -ArgumentList @('run', '-mod=readonly', '.') `
+                -WorkingDirectory $desktopRoot -NoNewWindow -PassThru
+            $processes += [pscustomobject]@{ Name = 'Desktop'; Process = $desktopProcess }
+            Write-Host "[Desktop] started (PID $($desktopProcess.Id))" -ForegroundColor Cyan
+        } else {
+            Write-Warning '[Desktop] Not started: Vite did not become ready or its process exited.'
+        }
+    }
+
+    Write-Host "Browser: $frontendUrl once ready. Press Ctrl+C to stop." -ForegroundColor Green
     $reported = @{}
     while ($processes | Where-Object { -not $_.Process.HasExited }) {
         foreach ($entry in $processes | Where-Object { $_.Process.HasExited -and -not $reported[$_.Name] }) {
@@ -97,7 +147,7 @@ finally {
     }
     foreach ($entry in $processes) {
         if (-not $entry.Process.HasExited) {
-            # dotnet run and pnpm spawn child processes; stop the whole tree.
+            # The launchers can spawn child processes; stop the whole tree.
             & taskkill.exe /T /F /PID $entry.Process.Id 2>&1 | Out-Null
             Write-Warning "[$($entry.Name)] did not stop within 15 s and was force-stopped."
         }

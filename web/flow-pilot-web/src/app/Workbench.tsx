@@ -23,6 +23,7 @@ import { useDocumentSessions } from '../workbench/sessions/useDocumentSessions';
 import { colors, radii, spacing, typography } from '../shared/tokens/designTokens';
 import { createWorkbenchTheme } from './theme';
 import { liveDocuments, useWorkbenchComposition, type WorkbenchProps } from './workbenchComposition';
+import { DesktopChrome, isWailsWindow } from './DesktopChrome';
 import './workbench.css';
 
 function preference(key: string) {
@@ -41,6 +42,10 @@ export function Workbench({ simulationOnly = false, openWorkflow = false, ...cli
     useWorkbenchComposition(simulationOnly, openWorkflow, clients);
   const [dark, setDark] = useState(() => (preference('theme') ?? (openWorkflow ? 'dark' : 'light')) === 'dark');
   const [dense, setDense] = useState(() => preference('density') === 'compact');
+  const desktop = isWailsWindow(window.location);
+  const canCloseDesktop = () => documentsStore.getState().documents.every(
+    ({ session }) => !session || session.closeState() === 'clean',
+  );
   const density = dense ? 'compact' : 'standard';
   const theme = useMemo(() => createWorkbenchTheme(dark, density), [dark, density]);
   const color = dark ? colors.dark : colors.light;
@@ -78,7 +83,7 @@ export function Workbench({ simulationOnly = false, openWorkflow = false, ...cli
       '--wb-muted': theme.palette.text.secondary, '--wb-accent': theme.palette.primary.main,
       '--wb-chrome': color.chrome, '--wb-subtle': color.surfaceSubtle, '--wb-selection': color.accentSurface,
       '--wb-selection-border': color.accentBorder, '--wb-focus': color.focus,
-      '--wb-good': color.status.positive, '--wb-warning': color.status.caution, '--wb-neutral': color.status.neutral,
+      '--wb-danger': color.status.negative, '--wb-good': color.status.positive, '--wb-warning': color.status.caution, '--wb-neutral': color.status.neutral,
       '--wb-brand': colors.brand.primary, '--wb-on-brand': colors.brand.onPrimary,
       '--wb-activity': cssPixels(spacing.shell.activityBar), '--wb-navigation': cssPixels(spacing.shell.navigationWidth),
       '--wb-inspector': cssPixels(spacing.shell.inspectorWidth), '--wb-menu': cssPixels(spacing.shell.menuBar),
@@ -100,8 +105,20 @@ export function Workbench({ simulationOnly = false, openWorkflow = false, ...cli
         void active.session.save();
       }
     }}>
-      <header className="wb-top">
+      <header className="wb-top" data-desktop={desktop || undefined}>
         <div className="wb-brand"><span className="wb-mark"><ShowChartIcon fontSize="small" /></span><strong>Flow Pilot</strong><span className="wb-separator" /><span>光谱工作站</span></div>
+        {desktop && <DesktopChrome area="menu"
+          save={active.session ? async () => { await active.session?.save(); } : undefined}
+          closeDocument={() => requestClose(active)}
+          canClose={canCloseDesktop}
+          view={[
+            ...(!simulationOnly ? liveNavigation.map(({ document }) => ({
+              label: document.title, run: () => activate(document),
+            })) : []),
+            { label: workflowDesigner.title, run: () => activate(workflowDesigner) },
+            { label: '模拟工作区', run: () => activate(demoNavigation[0].open()) },
+          ]} />}
+        {desktop && <div className="wb-desktop-drag" aria-hidden="true" />}
         <div className="wb-top-actions">
           {simulationOnly && <span className="wb-pill">模拟环境</span>}
           <Button color="inherit" onClick={() => { setDense(!dense); writePreference('density', dense ? 'standard' : 'compact'); }}
@@ -109,6 +126,7 @@ export function Workbench({ simulationOnly = false, openWorkflow = false, ...cli
           <IconButton color="inherit" onClick={() => { setDark(!dark); writePreference('theme', dark ? 'light' : 'dark'); }}
             aria-label={dark ? '切换浅色主题' : '切换深色主题'}>{dark ? <LightModeOutlinedIcon /> : <DarkModeOutlinedIcon />}</IconButton>
         </div>
+        {desktop && <DesktopChrome area="controls" canClose={canCloseDesktop} />}
       </header>
       <nav className="wb-activity" aria-label="工作台活动栏">
         {!simulationOnly && liveNavigation.map(({ document, icon: Icon }) => (

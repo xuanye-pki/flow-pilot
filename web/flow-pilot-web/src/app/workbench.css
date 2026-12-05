@@ -180,3 +180,12 @@
   .wb-instrument-list .instrument-layout { grid-template-columns: minmax(0, 1fr); }
   .wb-instrument-list .instrument-editor { border-inline-start: 0; border-top: 1px solid var(--wb-rule); padding: 14px 0 0; }
 }
+
+/* In Wails only the blank caption area handles Windows drag hit testing. */
+.wb-top[data-desktop] { justify-content: flex-start; padding-inline-end: 0; gap: var(--wb-inset); app-region: no-drag; }
+.wb-desktop-drag { flex: 1; min-width: var(--wb-activity); align-self: stretch; user-select: none; app-region: drag; }
+.wb-desktop-menu, .wb-desktop-controls { display: flex; align-self: stretch; flex: none; app-region: no-drag; }
+.wb-desktop-menu .MuiButton-root { min-width: var(--wb-activity); white-space: nowrap; }
+.wb-desktop-controls .MuiIconButton-root { align-self: stretch; width: var(--wb-activity); border-radius: 0; }
+.wb-desktop-controls .MuiIconButton-root:last-child:hover { color: var(--wb-on-brand); background: var(--wb-danger); }
+.wb-desktop-controls .MuiIconButton-root svg { font-size: var(--wb-toolbar-icon); }

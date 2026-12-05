@@ -61,3 +61,16 @@ web/flow-pilot-web/
 业务工作区、工作副本和 API 契约由对应的 Feature 持有，跨 Feature 调用通过公开入口。通用 JSON 请求和 SignalR 连接位于 `infrastructure/`。职责划分和验收场景见 [结构与所有权](../../docs/architecture/13-frontend-workbench.md#结构与所有权)和[前端工作台迁移](../../docs/frontend-workbench-migration.md)。
 
 界面设计规范见 [DESIGN.md](DESIGN.md)，本地启动与验证命令见 [开发指南](../../docs/development.md)。
+
+## Windows Wails desktop development
+
+Keep the existing React/Vite development stack running on `127.0.0.1:5173` with the existing Server/DeviceHost configuration. Open a second terminal and run from the frontend directory so Corepack sees the pinned pnpm version:
+
+```powershell
+cd web/flow-pilot-web
+corepack pnpm desktop:dev
+```
+
+Go 1.26+ and Microsoft Edge WebView2 Runtime are required. The first Go build may need to download modules. The browser entry point remains unchanged. The Wails host uses the same React Workbench, Vite API proxy and SignalR endpoints. This is a development launcher, not an offline installer; keep the existing stack running while using it. Start with a simulator or a read-only status check when validating the desktop integration.
+
+The native caption supports drag, minimize, maximize/restore and close. The in-app Exit/Close actions do not close if a document reports unsaved changes; this does not add a system shutdown policy or stop a server-side acquisition.

@@ -96,9 +96,17 @@ Start PostgreSQL separately as above and supply `PGPASSWORD` through the environ
 
 # Set a custom port to enter in the simulator's instrument registration.
 .\scripts\start-develop-host.ps1 -Simulator -SimulatorPort 17000
+
+# Also open the Windows desktop window after Vite is ready.
+.\scripts\start-develop-host.ps1 -Desktop
+
+# Desktop window with simulator.
+.\scripts\start-develop-host.ps1 -Desktop -Simulator
 ```
 
-The script builds `FlowPilot.sln` once, then runs every process with `--no-build` in the current console, sets both hosts to `Development`, and binds Server to `127.0.0.1:5100` and Vite to `127.0.0.1:5173`. Use a running PostgreSQL instance and installed frontend dependencies. If execution policy blocks the script, run it with `powershell -ExecutionPolicy Bypass -File scripts\start-develop-host.ps1`.
+The script builds `FlowPilot.sln` once, then runs the .NET processes with `--no-build` in the current console, sets both hosts to `Development`, and binds Server to `127.0.0.1:5100` and Vite to `127.0.0.1:5173`. Use a running PostgreSQL instance and installed frontend dependencies. If execution policy blocks the script, run it with `powershell -ExecutionPolicy Bypass -File scripts\start-develop-host.ps1`.
+
+`-Desktop` requires Go and WebView2 Runtime. It starts Wails only after the same Vite server responds; it does not start a second frontend. If Vite exits or takes more than 30 seconds to become ready, the launcher warns and does not open Wails. Closing the desktop window does not stop the other processes. If the stack is already running, start only the desktop window using `corepack pnpm desktop:dev` from `web/flow-pilot-web`.
 
 Press **Ctrl+C once** to stop: every process in the console receives it and shuts down gracefully, and the script force-stops only process trees still running after 15 s. If one process exits on its own, the others keep running and a warning is printed. Do not force-terminate during acquisition; process exit does not prove the physical operation stopped.
 
