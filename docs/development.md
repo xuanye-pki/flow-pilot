@@ -123,7 +123,16 @@ For physical hardware, leave the simulator disabled and register the verified mo
 
 ### 4. Manual startup and simulator spectrum selection
 
-For development, start the calibrated Lambda 35 Peak behavior profile in a separate terminal:
+On Windows, start only the calibrated Lambda 35 Peak simulator from the repository root:
+
+```powershell
+.\scripts\start-simulator.ps1
+.\scripts\start-simulator.ps1 -Port 17000
+```
+
+The simulator listens on `127.0.0.1:7000` by default. It runs in the current terminal; press Ctrl+C to stop it. This script does not start Server, DeviceHost, Vite, Wails, or PostgreSQL. If using it alongside the development stack, omit `-Simulator` from the stack launch to avoid starting a second simulator.
+
+To invoke the simulator CLI directly:
 
 ```sh
 dotnet run --project tools/FlowPilot.InstrumentSimulator.Cli -- \
