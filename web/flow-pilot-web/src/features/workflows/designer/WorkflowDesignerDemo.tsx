@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { Box, Button, MenuItem, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
+import { useEffect, useRef, useState } from 'react';
+import { Alert, Box, Button, MenuItem, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import { CheckCircle2, CheckSquare2, ClipboardList, Download, FlaskConical, Plus, ScanLine } from 'lucide-react';
 import {
@@ -9,9 +9,10 @@ import {
 import '@xyflow/react/dist/style.css';
 import { useStore } from 'zustand';
 import { colors, spacing, typography } from '../../../shared/tokens/designTokens';
-import type { CanvasNode, WorkflowDocument } from './workflowDocument';
+import type { WorkflowIssue } from './workflowClient';
+import { workflowContent, type CanvasNode, type WorkflowDocument } from './workflowDocument';
 import {
-  canConnect, chiantiDefinition, nodeTypes, validateWorkflow,
+  canConnect, nodeTypes, validateWorkflow,
   type NodeTypeId, type WorkflowBinding, type WorkflowDefinition, type WorkflowNode,
 } from './workflowSchema';
 
@@ -93,6 +94,7 @@ function NodeInspector({ step, definition, onUpdate, onBind, onRemove }: {
             onChange={(event) => onUpdate({ ...step, config: { ...step.config, endNm: Number(event.target.value) } })} />
           <TextField type="number" label="波长间隔 (nm)" value={step.config.intervalNm || ''}
             onChange={(event) => onUpdate({ ...step, config: { ...step.config, intervalNm: Number(event.target.value) } })} />
+          <TextField label="扫描速度码" value={step.config.speedCode ?? 7} slotProps={{ input: { readOnly: true } }} />
         </>
       )}
       {step.typeId === 'processing.colourIntensity' && (
@@ -116,21 +118,40 @@ export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
   const { palette: { mode } } = useTheme();
   const palette = colors[mode];
   const bindingStroke = mode === 'dark' ? '#2CA6AA' : colors.series.teal;
-  const { store, session } = document;
-  const { title, nodes, edges, bindings, tab } = useStore(store);
+  const { store, session, serverBacked } = document;
+  const state = useStore(store);
+  const { title, nodes, edges, bindings, tab, loadState, busy, version, latestRevision, validation, error } = state;
   const [connectionMessage, setConnectionMessage] = useState('');
+  useEffect(() => { void document.load(); }, [document]);
+
+  if (loadState !== 'ready') {
+    return (
+      <Stack spacing={1} sx={{ p: 1.5, alignItems: 'flex-start' }}>
+        {loadState === 'error' ? (
+          <>
+            <Alert severity="error">{error}</Alert>
+            <Button variant="outlined" onClick={() => void document.load()}>重新读取草稿</Button>
+          </>
+        ) : <Typography role="status">正在读取 Chianti 草稿…</Typography>}
+      </Stack>
+    );
+  }
+
   const selected = nodes.find((node) => node.selected)?.data.step;
-  const definition: WorkflowDefinition = {
-    ...chiantiDefinition, title, bindings,
-    nodes: nodes.map((node) => node.data.step),
-    edges: edges.map(({ id, source, target }) => ({ id, source, target })),
-  };
-  const errors = validateWorkflow(definition);
+  const { definition } = workflowContent(state);
+  const definitionKey = JSON.stringify(definition);
+  const currentValidation = validation?.definitionKey === definitionKey ? validation : null;
+  const issues: WorkflowIssue[] | undefined = serverBacked
+    ? currentValidation?.issues
+    : validateWorkflow(definition).map((message) => ({ code: 'WorkflowValidation', message }));
   const definitionJson = JSON.stringify(definition, null, 2);
+  const closeState = session.closeState();
+  const canExport = serverBacked ? issues?.length === 0 : !issues?.length;
+  const published = latestRevision?.draftVersion === version;
   const canvasEdges: Edge[] = [
     ...edges.map((edge) => ({ ...edge, sourceHandle: 'control-out', targetHandle: 'control-in' })),
-    ...bindings.map(({ from, to }): Edge => ({
-      id: `binding:${from.nodeId}:${to.nodeId}`, source: from.nodeId, target: to.nodeId,
+    ...bindings.map(({ from, to }, index): Edge => ({
+      id: `binding:${from.nodeId}:${to.nodeId}:${index}`, source: from.nodeId, target: to.nodeId,
       sourceHandle: 'binding-out', targetHandle: 'binding-in', type: 'smoothstep',
       deletable: false, selectable: false, focusable: false, interactionWidth: 0,
       markerEnd: { type: MarkerType.ArrowClosed, color: bindingStroke },
@@ -141,6 +162,28 @@ export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
   function connect({ source, target }: Connection) {
     const id = crypto.randomUUID();
     store.setState(({ edges }) => canConnect(edges, source, target) ? { edges: [...edges, { id, source, target }] } : {});
+  }
+
+  function nodeLabel(id: string) {
+    return nodes.find((node) => node.id === id)?.data.step.title || id;
+  }
+
+  function issueLocation(issue: WorkflowIssue) {
+    if (issue.binding?.from && issue.binding.to) {
+      return `${nodeLabel(issue.binding.from.nodeId)} → ${nodeLabel(issue.binding.to.nodeId)} · 数据绑定`;
+    }
+    const edge = edges.find(({ id }) => id === issue.edgeId);
+    if (edge) return `${nodeLabel(edge.source)} → ${nodeLabel(edge.target)} · 控制边`;
+    return issue.nodeId ? nodeLabel(issue.nodeId) : issue.edgeId;
+  }
+
+  function locateIssue(issue: WorkflowIssue) {
+    const nodeId = issue.nodeId ?? issue.binding?.to?.nodeId;
+    store.setState(({ nodes, edges }) => ({
+      tab: 0,
+      nodes: nodes.map((node) => ({ ...node, selected: node.id === nodeId })),
+      edges: edges.map((edge) => ({ ...edge, selected: edge.id === issue.edgeId })),
+    }));
   }
 
   function removeBindings(ids: Set<string>) {
@@ -162,17 +205,23 @@ export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
         minHeight: 'var(--wb-toolbar)', gap: 0.5, flexWrap: 'wrap', px: 1.5, py: 0.5, bgcolor: 'background.paper',
         borderBottom: 1, borderColor: 'divider' }}>
         <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.75 }}>
-          <Button component="a" variant="contained" startIcon={<Download size={16} />} disabled={errors.length > 0}
-            href={errors.length === 0 ? `data:application/json;charset=utf-8,${encodeURIComponent(definitionJson)}` : undefined}
+          {serverBacked && (
+            <Button variant="contained" disabled={closeState !== 'clean' || published}
+              onClick={() => void document.publish()}>发布修订</Button>
+          )}
+          <Button variant="outlined" disabled={closeState !== 'dirty'} onClick={() => void session.save()}>保存草稿</Button>
+          <Button variant="outlined" startIcon={<CheckCircle2 size={16} />} disabled={!!busy}
+            onClick={() => void document.validate()}>{serverBacked ? '校验定义' : '校验拓扑'}</Button>
+          <Button component="a" variant={serverBacked ? 'text' : 'contained'} startIcon={<Download size={16} />} disabled={!canExport}
+            href={canExport ? `data:application/json;charset=utf-8,${encodeURIComponent(definitionJson)}` : undefined}
             download={`${definition.definitionId}.workflow.json`}>导出定义</Button>
-          <Button variant="outlined" disabled={session.closeState() === 'clean'} onClick={() => void session.save()}>保存草稿</Button>
-          <Button variant="outlined" startIcon={<CheckCircle2 size={16} />} onClick={() => store.setState({ tab: 2 })}>校验拓扑</Button>
         </Stack>
-        <Typography role="status" variant="caption" color={errors.length ? 'error.main' : 'success.main'}
-          sx={{ border: 1, borderColor: 'divider', borderRadius: 1, px: 1, py: 0.25, bgcolor: palette.surfaceSubtle }}>
-          {errors.length ? `${errors.length} 项待修正` : '定义校验通过'}
+        <Typography role="status" variant="caption" color={issues?.length ? 'error.main' : 'text.secondary'}>
+          {busy === 'save' ? '正在保存草稿…' : busy === 'validate' ? '正在校验定义…' : busy === 'publish' ? '正在发布修订…'
+            : closeState === 'dirty' ? '草稿有未保存的修改' : ''}
         </Typography>
       </Box>
+      {error && <Alert severity="error">{error}</Alert>}
 
       <Box sx={{ display: 'flex', flex: 1, minHeight: 0, flexDirection: { xs: 'column', md: 'row' } }}>
         <Box component="section" aria-label="流程画布" sx={{ flex: 1, minWidth: 0, minHeight: { xs: 420, md: 0 },
@@ -253,9 +302,20 @@ export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
             {tab === 1 && <Box component="pre" sx={{ m: 0, ...typography.code, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
               {definitionJson}
             </Box>}
-            {tab === 2 && (errors.length ? <Box component="ul" sx={{ m: 0, pl: 2.5, color: 'error.main' }}>
-              {errors.map((error, index) => <Typography component="li" key={`${index}-${error}`} sx={{ mb: 1 }}>{error}</Typography>)}
-            </Box> : <Typography color="success.main">定义校验通过。</Typography>)}
+            {tab === 2 && (!issues ? <Typography color="text.secondary">尚未校验当前定义。</Typography>
+              : issues.length > 0 ? (
+                <Box component="ul" sx={{ m: 0, pl: 2.5, color: 'error.main' }}>
+                  {issues.map((issue, index) => {
+                    const location = issueLocation(issue);
+                    return (
+                      <Box component="li" key={`${issue.code}-${index}`} sx={{ mb: 1 }}>
+                        {location && <Button size="small" onClick={() => locateIssue(issue)}>{location}</Button>}
+                        <Typography variant="body2">{issue.message}</Typography>
+                      </Box>
+                    );
+                  })}
+                </Box>
+              ) : <Typography color="success.main">定义校验通过。</Typography>)}
           </Box>
         </Box>
       </Box>
@@ -264,7 +324,16 @@ export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
         <Typography variant="caption" color={connectionMessage ? 'error.main' : 'text.secondary'} aria-live="polite">
           {connectionMessage || `${nodes.length} 个节点 · ${edges.length} 条控制边 · ${bindings.length} 个数据绑定`}
         </Typography>
-        <Typography variant="caption" color="text.secondary">Schema v1 · 会话草稿</Typography>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+          <Typography variant="caption" color="text.secondary">
+            {serverBacked ? `草稿版本 ${version}` : 'Schema v1 · 会话草稿'}
+          </Typography>
+          {latestRevision && (
+            <Typography variant="caption" color="success.main" title={latestRevision.revisionId}>
+              已发布 V{latestRevision.revisionNumber}
+            </Typography>
+          )}
+        </Stack>
       </Box>
     </Box>
   );
@@ -274,13 +343,14 @@ export function WorkflowExplorer({ document }: { document: WorkflowDocument }) {
   const { palette: { mode } } = useTheme();
   const palette = colors[mode];
   const title = useStore(document.store, (state) => state.title);
+  const ready = useStore(document.store, (state) => state.loadState === 'ready');
 
   return (
     <Box sx={{ minWidth: 0 }}>
       <h2 className="wb-explorer-heading">工作流</h2>
       <Box sx={{ p: 0.5, borderBottom: 1, borderColor: 'divider' }}>
         <Typography component="h3" variant="caption" color="text.secondary" sx={{ px: 1, py: 0.5 }}>流程定义</Typography>
-        <Button fullWidth onClick={document.showDefinition} sx={{ display: 'flex', justifyContent: 'space-between', gap: 0.5,
+        <Button fullWidth disabled={!ready} onClick={document.showDefinition} sx={{ display: 'flex', justifyContent: 'space-between', gap: 0.5,
           bgcolor: 'action.selected', border: 1, borderColor: palette.accentBorder, color: 'text.primary', px: 1 }}>
           <Typography variant="caption" noWrap>{title || '未命名工作流'}</Typography>
           <Typography variant="caption" color="warning.main" sx={{ flexShrink: 0 }}>草稿</Typography>
@@ -292,7 +362,7 @@ export function WorkflowExplorer({ document }: { document: WorkflowDocument }) {
           {(Object.keys(nodeTypes) as NodeTypeId[]).map((typeId) => {
             const Icon = icons[typeId];
             return <Button key={typeId} variant="outlined" startIcon={<Icon size={16} />} endIcon={<Plus size={14} />}
-              onClick={() => document.addNode(typeId)} aria-label={`添加${nodeTypes[typeId].title}`}
+              disabled={!ready} onClick={() => document.addNode(typeId)} aria-label={`添加${nodeTypes[typeId].title}`}
               sx={{ justifyContent: 'flex-start', bgcolor: palette.surfaceSubtle, borderColor: 'divider', px: 1,
                 '& .MuiButton-endIcon': { ml: 'auto', pl: 1 } }}>{nodeTypes[typeId].title}</Button>;
           })}

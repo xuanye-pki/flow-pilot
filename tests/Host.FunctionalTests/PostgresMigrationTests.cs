@@ -103,6 +103,7 @@ public sealed class PostgresMigrationTests : IDisposable
             "0003_s1_frozen_permit_sessions.sql",
             "0004_s1_unknown_recovery_confirmations.sql",
             "0006_instrument_registration.sql",
+            "0007_workflow_definitions.sql",
         ];
 
         // First run applies all migrations.

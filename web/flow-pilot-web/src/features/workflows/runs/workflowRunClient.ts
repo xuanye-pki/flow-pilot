@@ -1,0 +1,42 @@
+import { requireData } from '../../../infrastructure/http/apiError';
+import { createApiClient } from '../../../infrastructure/http/client';
+import type { components } from '../../../infrastructure/http/generated/schema';
+
+type Schemas = components['schemas'];
+export type WorkflowRun = Schemas['WorkflowRun'];
+export type WorkflowRunSummary = Schemas['WorkflowRunSummary'];
+export type WorkflowScanTarget = Schemas['WorkflowScanTarget'];
+export type WorkflowColourResult = Schemas['ColourIntensityCalculation'];
+
+async function dataFrom<T>(response: Promise<{ data?: T }>): Promise<T> {
+  return requireData((await response).data);
+}
+
+export function createWorkflowRunClient(http = createApiClient()) {
+  return {
+    listSamples: (signal: AbortSignal) => dataFrom(http.GET('/api/samples', { signal })),
+    createSample: (name: string) => dataFrom(http.POST('/api/samples', { body: { name } })),
+    listRevisions: (signal: AbortSignal) => dataFrom(http.GET('/api/workflows/chianti/revisions', { signal })),
+    listRuns: (signal: AbortSignal) => dataFrom(http.GET('/api/workflows/chianti/runs', { signal })),
+    start: (sampleId: string, revisionId: string) => dataFrom(http.POST('/api/workflows/chianti/runs', {
+      body: { sampleId, revisionId },
+    })),
+    get: (runId: string, signal: AbortSignal) => dataFrom(http.GET('/api/workflows/chianti/runs/{runId}', {
+      params: { path: { runId } }, signal,
+    })),
+    getResult: (runId: string, signal: AbortSignal) => dataFrom(http.GET('/api/workflows/chianti/runs/{runId}/result', {
+      params: { path: { runId } }, signal,
+    })),
+    getScanTarget: (signal: AbortSignal) => dataFrom(http.GET('/api/workflows/chianti/runs/scan-target', { signal })),
+    confirm: (runId: string, waitId: string, responseKey: string, operatorName: string, instrumentId?: string) =>
+      dataFrom(http.POST('/api/workflows/chianti/runs/{runId}/waits/{waitId}/confirm', {
+        params: { path: { runId, waitId } }, body: { responseKey, operatorName, instrumentId },
+      })),
+    beginScan: (runId: string, instrumentId: string) =>
+      dataFrom(http.POST('/api/workflows/chianti/runs/{runId}/scan', {
+        params: { path: { runId } }, body: { instrumentId },
+      })),
+  };
+}
+
+export type WorkflowRunClient = ReturnType<typeof createWorkflowRunClient>;

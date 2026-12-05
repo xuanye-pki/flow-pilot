@@ -150,6 +150,8 @@ $env:ASPNETCORE_ENVIRONMENT = "Development"
 dotnet run --project src\Hosts\FlowPilot.DeviceHost
 ```
 
+For the Chianti V1 workflow acceptance run, use `--spectrum-file "$PWD/tests/fixtures/wine-analysis/samples/chianti-1.csv"` with the calibrated simulator. Its first two columns supply wavelength and reconstructed absorbance. Set `FlowPilot__Workflows__Chianti__SimulatorSerialNumber` in the Server environment to the exact serial number registered for that simulator. The workflow records the simulation source with the selected instrument at scan admission.
+
 ### 5. Open the workbench
 
 Start Vite in another terminal:

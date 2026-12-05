@@ -41,6 +41,13 @@ public sealed class OpenApiContractTests
             AssertEndpointOperation(paths, "/api/instruments/{instrumentId}", "get", "200");
             AssertEndpointOperation(paths, "/api/instruments/selection", "put", "200");
             AssertEndpointOperation(paths, "/api/instruments/selection", "delete", "200");
+            AssertEndpointOperation(paths, "/api/workflows/chianti/draft", "get", "200");
+            AssertEndpointOperation(paths, "/api/workflows/chianti/draft", "put", "200");
+            AssertEndpointOperation(paths, "/api/workflows/chianti/validate", "post", "200");
+            AssertEndpointOperation(paths, "/api/workflows/chianti/revisions", "post", "201");
+            AssertEndpointOperation(paths, "/api/workflows/chianti/revisions", "get", "200");
+            AssertEndpointOperation(paths, "/api/workflows/chianti/revisions/latest", "get", "200");
+            AssertEndpointOperation(paths, "/api/workflows/chianti/revisions/{revisionId}", "get", "200");
 
             var spSchema = paths
                 .GetProperty("/api/acquisitions/{id}/sp")

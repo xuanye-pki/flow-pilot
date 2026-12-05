@@ -8,6 +8,7 @@ export interface ProblemDetails {
   message?: string;
   traceId?: string;
   errors?: Record<string, string[]>;
+  extensions?: Readonly<Record<string, unknown>>;
 }
 
 export class ApiError extends Error {
@@ -59,10 +60,11 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 export function readProblem(value: unknown): ProblemDetails | undefined {
   if (!isRecord(value)) return undefined;
-  const str = (key: string) => (typeof value[key] === 'string' ? value[key] : undefined);
+  const { type, title, status, detail, instance, code, message, traceId, errors: rawErrors, ...extensions } = value;
+  const str = (field: unknown) => (typeof field === 'string' ? field : undefined);
   const errors: Record<string, string[]> = Object.create(null);
-  if (isRecord(value.errors)) {
-    for (const [key, messages] of Object.entries(value.errors)) {
+  if (isRecord(rawErrors)) {
+    for (const [key, messages] of Object.entries(rawErrors)) {
       if (Array.isArray(messages) && messages.every((item) => typeof item === 'string')) {
         errors[key] = messages;
       }
@@ -70,15 +72,16 @@ export function readProblem(value: unknown): ProblemDetails | undefined {
   }
 
   return {
-    type: str('type'),
-    title: str('title'),
-    status: typeof value.status === 'number' ? value.status : undefined,
-    detail: str('detail'),
-    instance: str('instance'),
-    code: str('code'),
-    message: str('message'),
-    traceId: str('traceId'),
+    type: str(type),
+    title: str(title),
+    status: typeof status === 'number' ? status : undefined,
+    detail: str(detail),
+    instance: str(instance),
+    code: str(code),
+    message: str(message),
+    traceId: str(traceId),
     errors: Object.keys(errors).length > 0 ? errors : undefined,
+    ...(Object.keys(extensions).length > 0 ? { extensions } : {}),
   };
 }
 

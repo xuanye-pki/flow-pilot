@@ -3,6 +3,7 @@ import DeveloperBoardOutlinedIcon from '@mui/icons-material/DeveloperBoardOutlin
 import HistoryIcon from '@mui/icons-material/History';
 import SettingsInputComponentOutlinedIcon from '@mui/icons-material/SettingsInputComponentOutlined';
 import ShowChartIcon from '@mui/icons-material/ShowChart';
+import PlayCircleOutlinedIcon from '@mui/icons-material/PlayCircleOutlined';
 import { createWorkbenchQueryClient } from '../infrastructure/query/queryClient';
 import { InstrumentsWorkspace } from '../features/instruments/InstrumentsWorkspace';
 import {
@@ -11,7 +12,9 @@ import {
 import type { AcquisitionRecord } from '../features/measurement/acquisitionTypes';
 import { createMockRuntime, mockTaskIds } from '../features/measurement/mockMeasurement';
 import { useAcquisitionConsole, type AcquisitionClients } from '../features/measurement/useAcquisitionConsole';
+import { createWorkflowClient } from '../features/workflows/designer/workflowClient';
 import { createWorkflowDocument } from '../features/workflows/designer/workflowDocument';
+import { createWorkflowRunClient } from '../features/workflows/runs/workflowRunClient';
 import { createDocumentStore, type DocumentDescriptor } from '../workbench/documents';
 import type { DocumentSession } from '../workbench/sessions/useDocumentSessions';
 
@@ -19,6 +22,8 @@ const HistoryWorkspace = lazy(async () => ({ default: (await import('../features
 const MeasurementMock = lazy(async () => ({ default: (await import('../features/measurement/MeasurementMock')).MeasurementMock }));
 const WorkflowDesigner = lazy(async () => ({ default: (await import('../features/workflows/designer/WorkflowDesignerDemo')).WorkflowDesigner }));
 const WorkflowExplorer = lazy(async () => ({ default: (await import('../features/workflows/designer/WorkflowDesignerDemo')).WorkflowExplorer }));
+const WorkflowRuns = lazy(async () => ({ default: (await import('../features/workflows/runs/WorkflowRuns')).WorkflowRuns }));
+const WorkflowRunDetails = lazy(async () => ({ default: (await import('../features/workflows/runs/WorkflowRuns')).WorkflowRunDetails }));
 
 interface WorkspaceView {
   runtime: AcquisitionConsole;
@@ -97,7 +102,7 @@ function createWorkbenchComposition(simulationOnly: boolean, openWorkflow: boole
     };
   });
   const documents = createDocumentStore<WorkbenchDocument>(simulationOnly ? demoNavigation[0].open() : liveDocuments.measurement);
-  const workflow = createWorkflowDocument();
+  const workflow = createWorkflowDocument(simulationOnly ? undefined : createWorkflowClient());
   const workflowDesigner: WorkbenchDocument = {
     key: 'workflow-designer', title: '工作流设计器', navigationKey: 'workflow-designer',
     session: workflow.session,
@@ -105,7 +110,20 @@ function createWorkbenchComposition(simulationOnly: boolean, openWorkflow: boole
     renderExplorer: () => <WorkflowExplorer document={workflow} />,
   };
   if (openWorkflow) documents.getState().open(workflowDesigner);
-  return { query, documents, liveNavigation, demoNavigation, workflowDesigner };
+  const runClient = createWorkflowRunClient();
+  const workflowRuns: WorkbenchDocument = {
+    key: 'workflow-runs', title: '工作流运行', navigationKey: 'workflow-runs',
+    render: ({ openDocument }) => <WorkflowRuns client={runClient} open={(run) => openDocument({
+      key: 'workflow-run:' + run.runId,
+      title: '运行 · ' + run.sample.name,
+      navigationKey: 'workflow-runs',
+      render: () => <WorkflowRunDetails client={runClient} runId={run.runId} />,
+    })} />,
+  };
+  return {
+    query, documents, demoNavigation, workflowDesigner,
+    liveNavigation: [...liveNavigation, { document: workflowRuns, icon: PlayCircleOutlinedIcon }],
+  };
 }
 
 export type WorkbenchProps = AcquisitionClients & { simulationOnly?: boolean; openWorkflow?: boolean };

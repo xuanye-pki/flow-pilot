@@ -1,11 +1,9 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Workbench } from './Workbench';
-
-afterEach(() => {
-  sessionStorage.clear();
-});
+import type { WorkflowContent, WorkflowDraftResponse } from '../features/workflows/designer/workflowClient';
+import { chiantiDefinition } from '../features/workflows/designer/workflowSchema';
 import { createHttpApiClient, type FlowPilotApiClient } from '../features/measurement/acquisitionApi';
 import type {
   AcquisitionRealtimeClient,
@@ -15,6 +13,10 @@ import type {
 } from '../features/measurement/acquisitionRealtime';
 import type { AcquisitionRecord, AcquisitionSpectrumResult, ArtifactInfo } from '../features/measurement/acquisitionTypes';
 import type { SystemStatusResponse } from '../features/measurement/recoveryTypes';
+
+afterEach(() => {
+  sessionStorage.clear();
+});
 import { PENDING_SCAN_STORAGE_KEY } from '../features/measurement/useAcquisitionConsole';
 import { ApiError, TransportError } from '../infrastructure/http/apiError';
 
@@ -1721,3 +1723,176 @@ describe('Workbench acquisition', () => {
     });
   });
 });
+
+it('saves and reopens the live Chianti draft, locates server rejection, and keeps stale local edits', async () => {
+  const user = userEvent.setup();
+  let draft: WorkflowDraftResponse = {
+    version: 1, definition: structuredClone(chiantiDefinition),
+    positions: { scan: { x: 236, y: 0 } }, latestRevision: null,
+  };
+  const revisionId = '6fafb71f-8b04-4c76-83d7-eeefaf0137a6';
+  const invalid = {
+    code: 'InvalidWorkflowDefinition',
+    issues: [{ code: 'InvalidNodeParameters', nodeId: 'scan', message: '检查「可见光扫描」的参数。' }],
+  };
+  const scanValue = () => draft.definition.nodes.find((node) => node.typeId === 'measurement.scan')!.config.startNm;
+  const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+    const request = input as Request;
+    const path = new URL(request.url).pathname;
+    if (path === '/api/instruments') return Response.json([]);
+    if (path === '/api/system/status') return Response.json(makeOpenStatus());
+    if (path === '/api/workflows/chianti/draft' && request.method === 'GET') return Response.json(draft);
+    if (path === '/api/workflows/chianti/draft' && request.method === 'PUT') {
+      const { expectedVersion, ...content } = await request.json() as
+        WorkflowContent & { expectedVersion: number };
+      if (expectedVersion !== draft.version) {
+        return Response.json({ code: 'WorkflowDraftVersionConflict', currentVersion: draft.version }, { status: 409 });
+      }
+      draft = { ...draft, ...content, version: draft.version + 1 };
+      return Response.json(draft);
+    }
+    if (path === '/api/workflows/chianti/validate') {
+      const definition = await request.json() as WorkflowContent['definition'];
+      const scan = definition.nodes.find((node) => node.typeId === 'measurement.scan');
+      return scan?.config.startNm === 120 ? Response.json(invalid, { status: 400 }) : Response.json({ issues: [] });
+    }
+    if (path === '/api/workflows/chianti/revisions') {
+      expect(await request.json()).toEqual({ expectedVersion: draft.version });
+      if (scanValue() === 120) return Response.json(invalid, { status: 400 });
+      const revision = { revisionId, definitionId: draft.definition.definitionId, revisionNumber: 1,
+        draftVersion: draft.version, publishedAtUtc: '2026-12-04T00:00:00Z' };
+      draft = { ...draft, latestRevision: revision };
+      return Response.json(revision, { status: 201 });
+    }
+    return Response.json({ code: 'NotFound' }, { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetchImpl);
+
+  const open = async () => {
+    const workbench = render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
+    await user.click(screen.getByRole('button', { name: '打开工作流设计器' }));
+    const field = await screen.findByRole('spinbutton', { name: '起始波长 (nm)' }, { timeout: 5_000 });
+    return { field, unmount: workbench.unmount };
+  };
+  const save = async (field: HTMLElement, startNm: number, nextVersion: number) => {
+    fireEvent.change(field, { target: { value: String(startNm) } });
+    await user.click(screen.getByRole('button', { name: '保存草稿' }));
+    expect(await screen.findByText('草稿版本 ' + nextVersion)).toBeInTheDocument();
+  };
+
+  try {
+    const original = await open();
+    await save(original.field, 770, 2);
+    original.unmount();
+
+    const reopened = await open();
+    expect(reopened.field).toHaveValue(770);
+    await save(reopened.field, 120, 3);
+    await user.click(screen.getByRole('button', { name: '校验定义' }));
+    expect(await screen.findByText('检查「可见光扫描」的参数。')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '发布修订' }));
+    expect(await screen.findByText('工作流定义需要修正。')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '可见光扫描' }));
+
+    await save(screen.getByRole('spinbutton', { name: '起始波长 (nm)' }), 780, 4);
+    await user.click(screen.getByRole('button', { name: '发布修订' }));
+    expect(await screen.findByText('已发布 V1')).toHaveAttribute('title', revisionId);
+
+    draft = { ...draft, version: 5 };
+    const field = screen.getByRole('spinbutton', { name: '起始波长 (nm)' });
+    fireEvent.change(field, { target: { value: '760' } });
+    await user.click(screen.getByRole('button', { name: '保存草稿' }));
+    expect(await screen.findByText('草稿版本冲突。服务器已有版本 5，本页修改已保留。')).toBeInTheDocument();
+    expect(field).toHaveValue(760);
+    expect(scanValue()).toBe(780);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}, 15_000);
+
+it('reopens the same Chianti run in the workbench and confirms preparation for the selected revision', async () => {
+  const user = userEvent.setup();
+  const sample = { sampleId: 'e6f8f642-dd2d-4d71-a565-111111111111', name: 'Chianti 1' };
+  const revision = { revisionId: 'e6f8f642-dd2d-4d71-a565-222222222222', definitionId: 'chianti-colour-analysis',
+    revisionNumber: 1, draftVersion: 1, publishedAtUtc: '2026-12-04T00:00:00Z' };
+  const latest = { ...revision, revisionId: 'e6f8f642-dd2d-4d71-a565-333333333333', revisionNumber: 2, draftVersion: 2 };
+  const started = {
+    runId: 'e6f8f642-dd2d-4d71-a565-444444444444', sample, revision, workflowTitle: 'Chianti 单样品色强分析',
+    status: 'WaitingForPreparation', startedAtUtc: '2026-12-04T00:30:00Z',
+    currentStep: { id: 'prepare', title: '制样确认', typeId: 'manual.confirm', typeVersion: '1.0.0' },
+    preparation: { waitId: 'e6f8f642-dd2d-4d71-a565-555555555555', instruction: '清洗并装入 2 mm 比色皿。' },
+  };
+  const runsPath = '/api/workflows/chianti/runs';
+  let hasSample = false;
+  let run: typeof started | null = null;
+  const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+    const request = input as Request;
+    const path = new URL(request.url).pathname;
+    if (path === '/api/instruments') return Response.json([]);
+    if (path === '/api/system/status') return Response.json(makeOpenStatus());
+    if (path === '/api/workflows/chianti/revisions') return Response.json([latest, revision]);
+    if (path === '/api/samples') {
+      if (request.method === 'POST') {
+        expect(await request.json()).toEqual({ name: sample.name });
+        hasSample = true;
+        return Response.json(sample, { status: 201 });
+      }
+      return Response.json(hasSample ? [sample] : []);
+    }
+    if (path === runsPath) {
+      if (request.method === 'POST') {
+        expect(await request.json()).toEqual({ sampleId: sample.sampleId, revisionId: revision.revisionId });
+        run = started;
+        return Response.json(run, { status: 201 });
+      }
+      return Response.json(run ? [{ ...run, revisionNumber: run.revision.revisionNumber }] : []);
+    }
+    if (path === runsPath + '/scan-target') return Response.json({ target: null });
+    if (path === runsPath + '/' + started.runId) return Response.json(run);
+    if (path === runsPath + '/' + started.runId + '/waits/' + started.preparation.waitId + '/confirm') {
+      const body = await request.json();
+      expect(body).toEqual({ responseKey: expect.any(String), operatorName: '李明' });
+      const receipt = { ...body, runId: started.runId, waitId: started.preparation.waitId,
+        nextNodeId: 'scan', confirmedAtUtc: '2026-12-04T00:35:00Z' };
+      run = { ...started, status: 'PendingScan',
+        currentStep: { id: 'scan', title: '可见光扫描', typeId: 'measurement.scan', typeVersion: '1.0.0' },
+        preparation: { ...started.preparation, ...{ receipt } } };
+      return Response.json(receipt);
+    }
+    return Response.json({ code: 'NotFound' }, { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetchImpl);
+  const open = async () => {
+    const workbench = render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
+    await user.click(screen.getByRole('button', { name: '打开 工作流运行' }));
+    return workbench;
+  };
+  const panel = () => within(screen.getByRole('tabpanel', { name: /^(工作流运行|运行 · Chianti 1)$/ }));
+
+  try {
+    const workbench = await open();
+    await user.type(await panel().findByLabelText('新样品名称', undefined, { timeout: 5_000 }), sample.name);
+    await user.click(panel().getByRole('button', { name: '录入样品' }));
+    expect(await panel().findByRole('option', { name: /Chianti 1/ })).toBeInTheDocument();
+    await panel().findByRole('option', { name: /^V1/ });
+    await user.selectOptions(panel().getByLabelText('已发布修订'), revision.revisionId);
+    await user.click(panel().getByRole('button', { name: '启动运行' }));
+    expect(await screen.findByText(started.preparation.instruction, undefined, { timeout: 5_000 })).toBeInTheDocument();
+    expect(panel().getByText(started.runId)).toBeInTheDocument();
+    workbench.unmount();
+
+    await open();
+    await user.click(await panel().findByRole('button', { name: '打开运行 Chianti 1' }));
+    expect(await screen.findByText(started.preparation.instruction, undefined, { timeout: 5_000 })).toBeInTheDocument();
+    expect(panel().getByText(started.runId)).toBeInTheDocument();
+    await user.type(panel().getByLabelText('操作员姓名'), '李明');
+    const confirmPreparation = panel().getByRole('button', { name: '确认制样' });
+    await waitFor(() => expect(confirmPreparation).toBeEnabled());
+    await user.click(confirmPreparation);
+    expect(await panel().findByText('等待确认扫描目标')).toBeInTheDocument();
+    expect(panel().queryByRole('button', { name: '启动扫描' })).not.toBeInTheDocument();
+    expect(panel().getByText(started.runId)).toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}, 15_000);

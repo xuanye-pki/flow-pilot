@@ -1,0 +1,129 @@
+using System.Text.Json.Serialization;
+
+namespace FlowPilot.Modules.Workflow.Contracts;
+
+[JsonConverter(typeof(JsonStringEnumConverter<WorkflowRunStatus>))]
+public enum WorkflowRunStatus
+{
+    WaitingForPreparation,
+    PendingScan,
+    ScanNeedsAttention,
+    PendingCalculation,
+    CalculationNeedsAttention,
+    PendingRegistration,
+    Completed,
+}
+
+public sealed record WorkflowSampleSnapshot(Guid SampleId, string Name);
+public sealed record WorkflowPreparationWait(Guid WaitId, string Instruction, WorkflowPreparationReceipt? Receipt = null);
+
+public sealed record WorkflowPreparationReceipt(
+    Guid RunId,
+    Guid WaitId,
+    Guid ResponseKey,
+    string OperatorName,
+    DateTimeOffset ConfirmedAtUtc,
+    string NextNodeId);
+
+public enum WorkflowPreparationStatus
+{
+    Confirmed,
+    RunNotFound,
+    WaitMismatch,
+    ResponseConflict,
+}
+
+public sealed record WorkflowPreparationResult(
+    WorkflowPreparationStatus Status,
+    WorkflowPreparationReceipt? Receipt = null,
+    WorkflowScanExecution? ClaimedScan = null);
+
+[JsonConverter(typeof(JsonStringEnumConverter<WorkflowScanPhase>))]
+public enum WorkflowScanPhase
+{
+    Submitting,
+    Acquiring,
+    AwaitingArtifact,
+    NeedsAttention,
+    HandedOff,
+}
+
+public sealed record WorkflowScanTarget(string InstrumentId, string? DisplayName, string SerialNumber, bool IsSimulated);
+
+public sealed record WorkflowScanEvidence(
+    Guid AcquisitionId,
+    Guid RequestId,
+    Guid? OperationId,
+    string AcquisitionState,
+    string CoverageState,
+    int ReceivedPointCount,
+    int ExpectedPointCount,
+    Guid? ArtifactId);
+
+public sealed record WorkflowScanOutput(Guid AcquisitionId, Guid ArtifactId);
+
+public sealed record WorkflowScanExecution(
+    string IdempotencyKey,
+    WorkflowScanTarget Target,
+    WorkflowScan Parameters,
+    WorkflowScanPhase Phase,
+    DateTimeOffset ClaimedAtUtc,
+    WorkflowScanEvidence? Evidence = null,
+    WorkflowScanOutput? Output = null,
+    string? FailureCode = null,
+    string? Reason = null)
+{
+    public const string SubmissionUncertain = "SubmissionUncertain";
+    public const string SpectrumIntegrityError = "SpectrumIntegrityError";
+}
+
+public sealed record WorkflowRun(
+    Guid RunId,
+    WorkflowSampleSnapshot Sample,
+    WorkflowRevisionSummary Revision,
+    string WorkflowTitle,
+    WorkflowRunStatus Status,
+    WorkflowPlanStep CurrentStep,
+    WorkflowPreparationWait Preparation,
+    DateTimeOffset StartedAtUtc,
+    WorkflowScanExecution? Scan = null,
+    WorkflowResultExecution? Result = null);
+
+public sealed record WorkflowResultExecution(Guid? CalculationId, string? FailureCode = null, string? Reason = null);
+
+public sealed record WorkflowResultWork(
+    Guid RunId,
+    string CalculationNodeId,
+    string RegistrationNodeId,
+    double PathLengthMm,
+    WorkflowScanTarget Target,
+    WorkflowScanOutput ScanOutput,
+    WorkflowScanEvidence ScanEvidence,
+    WorkflowResultExecution? Result);
+
+public sealed record WorkflowRunSummary(
+    Guid RunId,
+    WorkflowSampleSnapshot Sample,
+    int RevisionNumber,
+    WorkflowRunStatus Status,
+    DateTimeOffset StartedAtUtc);
+
+public interface IWorkflowRuns
+{
+    Task<WorkflowRun?> StartRunAsync(WorkflowSampleSnapshot sample, Guid revisionId, CancellationToken ct = default);
+    Task<WorkflowRun?> GetRunAsync(Guid runId, CancellationToken ct = default);
+    Task<IReadOnlyList<WorkflowRunSummary>> ListRunsAsync(CancellationToken ct = default);
+    Task<WorkflowPreparationResult> ConfirmPreparationAsync(
+        Guid runId, Guid waitId, Guid responseKey, string operatorName, CancellationToken ct = default,
+        WorkflowScanTarget? target = null);
+    Task<WorkflowScanExecution?> TryClaimScanAsync(Guid runId, WorkflowScanTarget target, CancellationToken ct = default);
+    Task RejectScanSubmissionAsync(Guid runId, string idempotencyKey, string failureCode, string reason,
+        CancellationToken ct = default);
+    Task<IReadOnlyList<Guid>> ListUnsettledScanRunIdsAsync(CancellationToken ct = default);
+    Task SaveScanProgressAsync(Guid runId, WorkflowScanExecution previous, WorkflowScanExecution current,
+        CancellationToken ct = default);
+    Task<IReadOnlyList<Guid>> ListPendingResultRunIdsAsync(CancellationToken ct = default);
+    Task<WorkflowResultWork?> GetPendingResultWorkAsync(Guid runId, CancellationToken ct = default);
+    Task SaveCalculationOutcomeAsync(WorkflowResultWork work, WorkflowResultExecution result, CancellationToken ct = default);
+    Task RegisterResultAsync(WorkflowResultWork work, Guid calculationId, CancellationToken ct = default);
+}
