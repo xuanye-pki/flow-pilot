@@ -308,6 +308,113 @@ public sealed class PostgresMigrationTests : IDisposable
         Assert.Equal(PostgresErrorCodes.UniqueViolation, dupConfirmLinkEx.SqlState);
     }
 
+    [Fact]
+    public void ComputeChecksumNormalizesLineEndingsAcrossLfCrlfAndCr()
+    {
+        const string lfSql = "CREATE TABLE sample (\n    id int PRIMARY KEY\n);\n";
+        const string crlfSql = "CREATE TABLE sample (\r\n    id int PRIMARY KEY\r\n);\r\n";
+        const string crSql = "CREATE TABLE sample (\r    id int PRIMARY KEY\r);\r";
+
+        var lfChecksum = DatabaseMigrationRunner.ComputeChecksum(lfSql);
+        var crlfChecksum = DatabaseMigrationRunner.ComputeChecksum(crlfSql);
+        var crChecksum = DatabaseMigrationRunner.ComputeChecksum(crSql);
+
+        Assert.Equal(lfChecksum, crlfChecksum);
+        Assert.Equal(lfChecksum, crChecksum);
+    }
+
+    [Fact]
+    public void IsMatchingChecksumAcceptsCanonicalLfAndLegacyCrlfAndRejectsTampering()
+    {
+        const string lfSql = "ALTER TABLE demo ADD COLUMN note text;\n";
+        const string crlfSql = "ALTER TABLE demo ADD COLUMN note text;\r\n";
+        const string modifiedSql = "ALTER TABLE demo ADD COLUMN notes text;\n";
+
+        var lfChecksum = DatabaseMigrationRunner.ComputeChecksum(lfSql);
+        var legacyCrlfChecksum = DatabaseMigrationRunner.ComputeLegacyCrlfChecksum(lfSql);
+
+        Assert.NotEqual(lfChecksum, legacyCrlfChecksum);
+        Assert.True(DatabaseMigrationRunner.IsMatchingChecksum(lfChecksum, lfSql));
+        Assert.True(DatabaseMigrationRunner.IsMatchingChecksum(lfChecksum, crlfSql));
+        Assert.True(DatabaseMigrationRunner.IsMatchingChecksum(lfChecksum.ToUpperInvariant(), crlfSql));
+        Assert.True(DatabaseMigrationRunner.IsMatchingChecksum(legacyCrlfChecksum, lfSql));
+        Assert.True(DatabaseMigrationRunner.IsMatchingChecksum(legacyCrlfChecksum, crlfSql));
+        Assert.False(DatabaseMigrationRunner.IsMatchingChecksum(lfChecksum, modifiedSql));
+        Assert.False(DatabaseMigrationRunner.IsMatchingChecksum(legacyCrlfChecksum, modifiedSql));
+    }
+
+    [Fact]
+    public void EmbeddedMigration0011MatchesBothLfAndLegacyCrlfChecksums()
+    {
+        const string expectedLfChecksum = "c512b95dc624a21977b8ffd4a646f183b6d4f942ac30af85f1333d0ce81777dc";
+        const string expectedLegacyCrlfChecksum = "7af8623f6948b1b7c1e14d81f74b87559ef765a51325bfd760a989c253f5fbbf";
+
+        var names = typeof(DatabaseMigrationRunner).Assembly.GetManifestResourceNames();
+        var resource = Assert.Single(names, n => n.EndsWith(".Persistence.Migrations.0011_instrument_directory_metadata.sql", StringComparison.Ordinal));
+        using var stream = typeof(DatabaseMigrationRunner).Assembly.GetManifestResourceStream(resource)!;
+        using var reader = new StreamReader(stream);
+        var sql = reader.ReadToEnd();
+
+        Assert.Equal(expectedLfChecksum, DatabaseMigrationRunner.ComputeChecksum(sql));
+        Assert.True(DatabaseMigrationRunner.IsMatchingChecksum(expectedLfChecksum, sql));
+        Assert.True(DatabaseMigrationRunner.IsMatchingChecksum(expectedLegacyCrlfChecksum, sql));
+        Assert.False(DatabaseMigrationRunner.IsMatchingChecksum(new string('0', 64), sql));
+    }
+
+    [Fact]
+    public async Task MigrationsAcceptLegacyCrlfChecksumAndRejectTamperedChecksum()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return;
+        }
+
+        await ResetSchemasAsync(connectionString);
+
+        var serverLockOptions = new SingleInstanceLockOptions
+        {
+            LockName = SingleInstanceLockIdentity.ServerLockName,
+            LockDirectory = _tempDir,
+        };
+        using var serverLock = SingleInstanceLockFactory.Acquire(serverLockOptions, NullLogger.Instance);
+
+        await DatabaseMigrationRunner.MigrateAsync(serverLock, connectionString, NullLogger.Instance);
+
+        var names = typeof(DatabaseMigrationRunner).Assembly.GetManifestResourceNames();
+        var resource = Assert.Single(names, n => n.EndsWith(".Persistence.Migrations.0011_instrument_directory_metadata.sql", StringComparison.Ordinal));
+        using var stream = typeof(DatabaseMigrationRunner).Assembly.GetManifestResourceStream(resource)!;
+        using var reader = new StreamReader(stream);
+        var legacyCrlfChecksum = DatabaseMigrationRunner.ComputeLegacyCrlfChecksum(reader.ReadToEnd());
+
+        await using var conn = new NpgsqlConnection(connectionString);
+        await conn.OpenAsync();
+
+        await conn.ExecuteAsync(
+            """
+            UPDATE public.schema_migrations
+            SET checksum_sha256 = @Checksum
+            WHERE version = '0011_instrument_directory_metadata.sql';
+            """,
+            new { Checksum = legacyCrlfChecksum });
+
+        var legacyRun = await DatabaseMigrationRunner.MigrateAsync(serverLock, connectionString, NullLogger.Instance);
+        Assert.Empty(legacyRun.AppliedVersions);
+        Assert.Contains("0011_instrument_directory_metadata.sql", legacyRun.SkippedVersions);
+
+        await conn.ExecuteAsync(
+            """
+            UPDATE public.schema_migrations
+            SET checksum_sha256 = @Checksum
+            WHERE version = '0011_instrument_directory_metadata.sql';
+            """,
+            new { Checksum = new string('0', 64) });
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            DatabaseMigrationRunner.MigrateAsync(serverLock, connectionString, NullLogger.Instance));
+        Assert.Contains("checksum mismatch", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static async Task ResetSchemasAsync(string connectionString)
     {
         await using var conn = new NpgsqlConnection(connectionString);

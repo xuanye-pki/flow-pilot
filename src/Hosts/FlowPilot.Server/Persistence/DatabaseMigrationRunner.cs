@@ -63,7 +63,7 @@ public static class DatabaseMigrationRunner
         {
             if (existingRows.TryGetValue(script.Version, out var existingChecksum))
             {
-                if (!string.Equals(existingChecksum, script.ChecksumSha256, StringComparison.OrdinalIgnoreCase))
+                if (!IsMatchingChecksum(existingChecksum, script.Sql))
                 {
                     throw new InvalidOperationException(
                         $"Migration '{script.Version}' checksum mismatch: database recorded '{existingChecksum}', embedded script is '{script.ChecksumSha256}'.");
@@ -126,7 +126,7 @@ public static class DatabaseMigrationRunner
                 ?? throw new InvalidOperationException($"Embedded migration resource '{resourceName}' could not be opened.");
             using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
             var sql = reader.ReadToEnd();
-            var checksum = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sql)));
+            var checksum = ComputeChecksum(sql);
 
             scripts.Add(new EmbeddedMigrationScript(version, sql, checksum));
         }
@@ -134,6 +134,25 @@ public static class DatabaseMigrationRunner
         scripts.Sort(static (a, b) => StringComparer.Ordinal.Compare(a.Version, b.Version));
         return scripts;
     }
+
+    // Normalize line endings to LF so Git CRLF checkouts produce deterministic checksums,
+    // while still accepting legacy CRLF checksums already recorded in schema_migrations.
+    internal static string NormalizeLineEndings(string sql) =>
+        sql.Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace("\r", "\n", StringComparison.Ordinal);
+
+    internal static string ComputeChecksum(string sql) =>
+        ComputeRawSha256(NormalizeLineEndings(sql));
+
+    internal static string ComputeLegacyCrlfChecksum(string sql) =>
+        ComputeRawSha256(NormalizeLineEndings(sql).Replace("\n", "\r\n", StringComparison.Ordinal));
+
+    internal static bool IsMatchingChecksum(string recordedChecksum, string scriptSql) =>
+        string.Equals(recordedChecksum, ComputeChecksum(scriptSql), StringComparison.OrdinalIgnoreCase)
+        || string.Equals(recordedChecksum, ComputeLegacyCrlfChecksum(scriptSql), StringComparison.OrdinalIgnoreCase);
+
+    private static string ComputeRawSha256(string text) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
     private sealed record EmbeddedMigrationScript(string Version, string Sql, string ChecksumSha256);
 
