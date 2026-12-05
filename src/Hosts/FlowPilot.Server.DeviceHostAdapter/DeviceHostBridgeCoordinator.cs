@@ -228,7 +228,57 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
 
     private bool MatchesManagedTargetLocked() =>
         _expectedTarget is { } target && _reportedInstrumentId == target.InstrumentId &&
-        _hardwareIdentity?.SerialNumber == target.SerialNumber && _hardwareIdentity.Model == target.Model;
+        _hardwareIdentity is { } identity && identity.SerialNumber == target.SerialNumber &&
+        identity.Model == target.ProtocolModel;
+
+    public async Task<(Contracts.DeviceHardwareIdentity? Identity, string? Detail)> TestConnectionAsync(
+        string host, int port, CancellationToken ct)
+    {
+        const string unavailable = "Instrument connection test could not be confirmed over the DeviceHost control stream.";
+        ControlStreamHandle control;
+        SpectrumStreamHandle spectrum;
+        lock (_stateLock)
+        {
+            if (!ManagedSelection || _activeControl is null || _activeSpectrum is null ||
+                _expectedTarget is not null || _reportedInstrumentId is not null)
+            {
+                return (null, unavailable);
+            }
+
+            control = _activeControl;
+            spectrum = _activeSpectrum;
+        }
+
+        var correlationId = Guid.NewGuid().ToString("N");
+        try
+        {
+            var reply = await SendControlRequestAsync(control, correlationId, new ControlServerMessage
+            {
+                CorrelationId = correlationId,
+                RebuildInstrument = new RebuildInstrumentSessionRequest
+                {
+                    ProbeEndpoint = new InstrumentProbeEndpoint { Host = host, Port = port },
+                },
+            }, isUrgentStop: false, ct, requestTimeout: TimeSpan.FromSeconds(25)).ConfigureAwait(false);
+            lock (_stateLock)
+            {
+                if (!ReferenceEquals(_activeControl, control) || !ReferenceEquals(_activeSpectrum, spectrum))
+                {
+                    return (null, unavailable);
+                }
+            }
+
+            var result = reply.RebuildInstrumentResponse;
+            return result is { Succeeded: true, ProbedIdentity: { } identity }
+                ? (new(identity.SerialNumber, identity.Model, identity.FirmwareVersion, identity.HardwareVersion), null)
+                : (null, result is { HasDetail: true } ? result.Detail : unavailable);
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException or RpcException ||
+            ex is OperationCanceledException && !ct.IsCancellationRequested)
+        {
+            return (null, unavailable);
+        }
+    }
 
     public async Task<Contracts.RebuildInstrumentSessionResult> ChangeTargetAsync(
         Contracts.RegisteredInstrument? target, long authorityEpoch, bool recoverTarget, CancellationToken ct)
@@ -273,7 +323,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
             request.Target = new InstrumentConnectionTarget
             {
                 InstrumentId = target.InstrumentId, Host = target.Host!, Port = target.Port!.Value,
-                Model = target.Model, SerialNumber = target.SerialNumber,
+                Model = target.ProtocolModel!, SerialNumber = target.SerialNumber!,
             };
         }
 

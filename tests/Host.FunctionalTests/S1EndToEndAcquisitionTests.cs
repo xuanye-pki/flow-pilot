@@ -110,6 +110,9 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
                 DROP SCHEMA IF EXISTS measurement CASCADE;
                 DROP SCHEMA IF EXISTS instruments CASCADE;
                 DROP SCHEMA IF EXISTS scientific_data CASCADE;
+                DROP SCHEMA IF EXISTS scientific_processing CASCADE;
+                DROP SCHEMA IF EXISTS workflow CASCADE;
+                DROP SCHEMA IF EXISTS samples CASCADE;
                 DROP TABLE IF EXISTS public.schema_migrations;
                 """);
         }
@@ -349,7 +352,8 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         }))
         {
             var upgrade = await DatabaseMigrationRunner.MigrateAsync(migrationLock, connectionString);
-            Assert.Equal("0006_instrument_registration.sql", Assert.Single(upgrade.AppliedVersions));
+            Assert.Equal(["0006_instrument_registration.sql", "0011_instrument_directory_metadata.sql",
+                "0012_instrument_product_model.sql"], upgrade.AppliedVersions);
         }
 
         using var before = await GetInstrumentListAsync(harness.HttpClient);
@@ -357,7 +361,8 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         Assert.Equal("inst-phoenix-1", legacy.GetProperty("instrumentId").GetString());
         Assert.False(legacy.GetProperty("canConnect").GetBoolean());
 
-        var details = new { displayName = "Instrument A", host = "127.0.0.1", port = 7001 };
+        var details = new { displayName = "Instrument A", host = "127.0.0.1", port = 7001,
+            deviceSource = "simulator", tier = "mid-range", location = "Test bench", notes = "Legacy" };
         using var completed = await harness.HttpClient.PutAsJsonAsync("/api/instruments/inst-phoenix-1", details);
         completed.EnsureSuccessStatusCode();
         using var registered = await harness.HttpClient.PostAsJsonAsync("/api/instruments", new
@@ -371,6 +376,12 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         Assert.Equal(2, instruments.Count);
         Assert.Equal("inst-phoenix-1", instruments["Instrument A"].GetProperty("instrumentId").GetString());
         Assert.Equal("SIM-L35-E2E-001", instruments["Instrument A"].GetProperty("serialNumber").GetString());
+        Assert.Null(instruments["Instrument A"].GetProperty("model").GetString());
+        Assert.Equal("GA", instruments["Instrument A"].GetProperty("protocolModel").GetString());
+        Assert.Equal("simulator", instruments["Instrument A"].GetProperty("deviceSource").GetString());
+        Assert.Equal("mid-range", instruments["Instrument A"].GetProperty("tier").GetString());
+        Assert.Equal("Test bench", instruments["Instrument A"].GetProperty("location").GetString());
+        Assert.Equal("Legacy", instruments["Instrument A"].GetProperty("notes").GetString());
         Assert.Equal(7002, instruments["Instrument B"].GetProperty("port").GetInt32());
         Assert.All(instruments.Values, instrument => Assert.True(instrument.GetProperty("canConnect").GetBoolean()));
         var preserved = await harness.HttpClient.GetFromJsonAsync<AcquisitionRecord>(
@@ -381,6 +392,100 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
 
     private static async Task<JsonDocument> GetInstrumentListAsync(HttpClient client) =>
         JsonDocument.Parse(await client.GetStringAsync("/api/instruments"));
+
+    [PostgresRequiredFact]
+    public async Task InstrumentDirectoryTestsAndCompletesOfflineRegistrationWithoutSelectingIt()
+    {
+        var harness = await StartFullStackAsync(GetPostgresConnectionString()!, managedSelection: true);
+        var client = harness.HttpClient;
+        const string directory = "/api/instruments";
+        const string host = "127.0.0.1";
+        const string deviceSource = "simulator";
+        const string model = "Lambda 35 Peak";
+        var port = harness.Simulator.Port;
+        using var registered = await client.PostAsJsonAsync(directory, new
+        {
+            displayName = "Simulator", model, host, port, deviceSource,
+            location = "Test bench", notes = "Offline registration",
+        });
+        Assert.Equal(HttpStatusCode.Created, registered.StatusCode);
+        var draft = await registered.Content.ReadFromJsonAsync<RegisteredInstrument>(JsonOptions);
+        Assert.NotNull(draft);
+        Assert.Null(draft.SerialNumber);
+        Assert.Equal(model, draft.Model);
+        Assert.Null(draft.ProtocolModel);
+        Assert.Equal("mid-range", draft.Tier);
+        Assert.Null(draft.VerifiedAtUtc);
+        Assert.False(draft.CanConnect);
+        var instrumentId = draft.InstrumentId;
+        var record = $"{directory}/{instrumentId}";
+        using var cannotSelect = await SelectInstrumentAsync(client, instrumentId);
+        Assert.Equal(HttpStatusCode.Conflict, cannotSelect.StatusCode);
+
+        var target = new { host, port, deviceSource, instrumentId, model };
+        using var tested = await client.PostAsJsonAsync($"{directory}/test-connection", target);
+        Assert.True(tested.IsSuccessStatusCode, await tested.Content.ReadAsStringAsync());
+        var verification = await tested.Content.ReadFromJsonAsync<InstrumentConnectionVerification>(JsonOptions);
+        Assert.NotNull(verification);
+        Assert.Equal(model, verification.Model);
+        Assert.Equal("GA", verification.ProtocolModel);
+        Assert.Equal("SIM-L35-E2E-001", verification.SerialNumber);
+        Assert.Equal("0.4.5.18", verification.FirmwareVersion);
+        Assert.False(string.IsNullOrWhiteSpace(verification.HardwareVersion));
+        Assert.Null(harness.Simulator.State.GetActiveController());
+
+        using var mismatched = await client.PutAsJsonAsync(record, new { port = port == 65535 ? port - 1 : port + 1, verification.VerificationId });
+        Assert.Equal(HttpStatusCode.Conflict, mismatched.StatusCode);
+        using var completed = await client.PutAsJsonAsync(record, new { verification.VerificationId, notes = "" });
+        Assert.True(completed.IsSuccessStatusCode, await completed.Content.ReadAsStringAsync());
+        var verified = await completed.Content.ReadFromJsonAsync<RegisteredInstrument>(JsonOptions);
+        Assert.NotNull(verified);
+        Assert.Equal(instrumentId, verified.InstrumentId);
+        Assert.Equal(verification.SerialNumber, verified.SerialNumber);
+        Assert.Equal(model, verified.Model);
+        Assert.Equal("GA", verified.ProtocolModel);
+        Assert.NotNull(verified.VerifiedAtUtc);
+        Assert.Equal("Test bench", verified.Location);
+        Assert.Null(verified.Notes);
+        Assert.True(verified.CanConnect);
+
+        using var preferred = await client.PutAsync($"{record}/default", null);
+        var selection = await preferred.Content.ReadFromJsonAsync<WorkstationInstrumentSelection>(JsonOptions);
+        Assert.NotNull(selection);
+        Assert.Equal(instrumentId, selection.DefaultInstrumentId);
+        Assert.Null(selection.ActiveInstrumentId);
+        using var connect = await SelectInstrumentAsync(client, instrumentId);
+        Assert.True(connect.IsSuccessStatusCode, await connect.Content.ReadAsStringAsync());
+        await WaitForInstrumentAsync(client, instrumentId);
+        using var blockedTest = await client.PostAsJsonAsync($"{directory}/test-connection", target);
+        Assert.Equal(HttpStatusCode.Conflict, blockedTest.StatusCode);
+        using var blockedArchive = await client.DeleteAsync(record);
+        Assert.Equal(HttpStatusCode.Conflict, blockedArchive.StatusCode);
+
+        using var disconnect = await client.DeleteAsync($"{directory}/selection");
+        disconnect.EnsureSuccessStatusCode();
+        using var archived = await client.DeleteAsync(record);
+        Assert.Equal(HttpStatusCode.NoContent, archived.StatusCode);
+        using var list = await GetInstrumentListAsync(client);
+        Assert.Empty(list.RootElement.EnumerateArray());
+        using var after = await ReadStatusAsync(client);
+        Assert.Equal(JsonValueKind.Null, after.RootElement.GetProperty("instrumentSelection").GetProperty("defaultInstrumentId").ValueKind);
+
+        using var retested = await client.PostAsJsonAsync($"{directory}/test-connection", new { host, port, deviceSource, model });
+        retested.EnsureSuccessStatusCode();
+        var newVerification = await retested.Content.ReadFromJsonAsync<InstrumentConnectionVerification>(JsonOptions);
+        Assert.NotNull(newVerification);
+        using var registeredAfterTest = await client.PostAsJsonAsync(directory, new
+        {
+            displayName = "Simulator after testing", model, host, port, deviceSource, newVerification.VerificationId,
+        });
+        Assert.Equal(HttpStatusCode.Created, registeredAfterTest.StatusCode);
+        var restored = await registeredAfterTest.Content.ReadFromJsonAsync<RegisteredInstrument>(JsonOptions);
+        Assert.NotNull(restored);
+        Assert.Equal(instrumentId, restored.InstrumentId);
+        Assert.Equal(model, restored.Model);
+        Assert.Equal("GA", restored.ProtocolModel);
+    }
 
     [PostgresRequiredFact]
     public async Task ManagedSelectionFencesTheOldSessionWhenTheLogoutReplyIsLost()

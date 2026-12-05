@@ -761,6 +761,47 @@
             "description": "Not Found"
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "ArchiveInstrument",
+        "parameters": [
+          {
+            "name": "instrumentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/instruments/selection": {
@@ -840,6 +881,106 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/InstrumentSelectionResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/instruments/test-connection": {
+      "post": {
+        "tags": [
+          "InstrumentEndpoints"
+        ],
+        "operationId": "TestInstrumentConnection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstrumentConnectionTest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstrumentConnectionVerification"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/instruments/{instrumentId}/default": {
+      "put": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "SetDefaultInstrument",
+        "parameters": [
+          {
+            "name": "instrumentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkstationInstrumentSelection"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
                 }
               }
             }
@@ -2178,6 +2319,77 @@
           }
         }
       },
+      "InstrumentConnectionTest": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "port": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "deviceSource": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "instrumentId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "model": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "InstrumentConnectionVerification": {
+        "required": [
+          "verificationId",
+          "model",
+          "protocolModel",
+          "serialNumber",
+          "firmwareVersion",
+          "hardwareVersion"
+        ],
+        "type": "object",
+        "properties": {
+          "verificationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "model": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "protocolModel": {
+            "type": "string"
+          },
+          "serialNumber": {
+            "type": "string"
+          },
+          "firmwareVersion": {
+            "type": "string"
+          },
+          "hardwareVersion": {
+            "type": "string"
+          }
+        }
+      },
       "InstrumentRuntimeSnapshot": {
         "required": [
           "instrumentId",
@@ -2583,10 +2795,16 @@
             ]
           },
           "model": {
-            "type": "string"
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "serialNumber": {
-            "type": "string"
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "host": {
             "type": [
@@ -2603,6 +2821,50 @@
           },
           "isEnabled": {
             "type": "boolean"
+          },
+          "deviceSource": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "tier": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "location": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "notes": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "verifiedAtUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "archivedAtUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "protocolModel": {
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "canConnect": {
             "type": "boolean"
@@ -2645,6 +2907,37 @@
               "integer"
             ],
             "format": "int32"
+          },
+          "deviceSource": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "tier": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "location": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "notes": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "verificationId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
           }
         }
       },
@@ -2997,6 +3290,37 @@
               "null",
               "boolean"
             ]
+          },
+          "deviceSource": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "tier": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "location": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "notes": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "verificationId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
           }
         }
       },
@@ -3834,6 +4158,12 @@
               "null",
               "string"
             ]
+          },
+          "defaultInstrumentId": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       }
@@ -3845,6 +4175,9 @@
     },
     {
       "name": "AcquisitionEndpoints"
+    },
+    {
+      "name": "InstrumentEndpoints"
     },
     {
       "name": "WorkflowEndpoints"

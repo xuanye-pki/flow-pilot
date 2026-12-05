@@ -9,9 +9,9 @@ import CropSquareIcon from '@mui/icons-material/CropSquare';
 import FilterNoneIcon from '@mui/icons-material/FilterNone';
 import RemoveIcon from '@mui/icons-material/Remove';
 
-export function isWailsWindow(location: Pick<Location, 'search' | 'hostname'>): boolean {
-  return location.hostname === 'wails.localhost' && new URLSearchParams(location.search).get('host') === 'wails';
-}
+import { isWailsHostLocation } from '../infrastructure/http/desktopRuntime';
+
+export const isWailsWindow = isWailsHostLocation;
 
 const getWindow = async () => (await import('@wailsio/runtime')).Window;
 

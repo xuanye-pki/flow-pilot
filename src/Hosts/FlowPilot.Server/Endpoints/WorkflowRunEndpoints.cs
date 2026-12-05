@@ -197,13 +197,14 @@ internal static class WorkflowRunEndpoints
         WorkstationInstrumentSelection selection, IServiceProvider services, CancellationToken ct)
     {
         if (selection.ActiveInstrumentId is not { } id ||
-            await services.GetRequiredService<IInstrumentRegistrationService>().FindAsync(id, ct) is not { } instrument)
+            await services.GetRequiredService<IInstrumentRegistrationService>().FindAsync(id, ct)
+                is not { SerialNumber: { } serialNumber } instrument)
         {
             return null;
         }
 
         var simulatorSerial = services.GetRequiredService<IConfiguration>()["FlowPilot:Workflows:Chianti:SimulatorSerialNumber"];
-        return new(id, instrument.DisplayName, instrument.SerialNumber, instrument.SerialNumber == simulatorSerial);
+        return new(id, instrument.DisplayName, serialNumber, serialNumber == simulatorSerial);
     }
 
     private static CancellationToken ApplicationStopping(IServiceProvider services) =>

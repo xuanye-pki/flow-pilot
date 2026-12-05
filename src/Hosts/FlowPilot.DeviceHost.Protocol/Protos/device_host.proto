@@ -317,8 +317,14 @@ message RebuildInstrumentSessionRequest {
   oneof target_change {
     InstrumentConnectionTarget target = 2;
     bool release_target = 3;
+    InstrumentProbeEndpoint probe_endpoint = 5;
   }
   bool recover_target = 4;
+}
+
+message InstrumentProbeEndpoint {
+  string host = 1;
+  int32 port = 2;
 }
 
 message InstrumentConnectionTarget {
@@ -337,6 +343,7 @@ message RebuildInstrumentSessionResponse {
   InstrumentLinkState instrument_link_state = 5;
   optional string detail = 6;
   HostStatusSnapshot status_snapshot = 7;
+  HardwareIdentityInfo probed_identity = 8;
 }
 
 // ============================================================================

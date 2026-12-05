@@ -1187,6 +1187,9 @@ describe('Workbench acquisition', () => {
         }),
         register: vi.fn(async () => instruments[0]),
         update: vi.fn(async () => instruments[0]),
+        testConnection: vi.fn(),
+        setDefault: vi.fn(),
+        archive: vi.fn(),
       },
       getSystemStatus: vi.fn(async () => {
         const base = makeOpenStatus();
@@ -1231,11 +1234,8 @@ describe('Workbench acquisition', () => {
 
     render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
     await user.click(screen.getByRole('button', { name: '打开 仪器管理' }));
-    const select = await screen.findByLabelText('选择连接仪器');
-
     // Case 1: Timeout where server finished switching AND InstrumentLinkState is CONNECTED -> error clears.
-    await user.selectOptions(select, 'inst-b');
-    await user.click(screen.getByRole('button', { name: '切换仪器' }));
+    await user.click(await screen.findByRole('button', { name: '连接 Instrument B' }));
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Instrument B · SN-B' })).toBeInTheDocument();
     });
@@ -1243,8 +1243,7 @@ describe('Workbench acquisition', () => {
 
     // Case 2: Timeout where ID persisted as inst-a, but linkState is OFFLINE_RETRYING -> error stays visible.
     selectMode = 'timeout-offline';
-    await user.selectOptions(select, 'inst-a');
-    await user.click(screen.getByRole('button', { name: '切换仪器' }));
+    await user.click(screen.getByRole('button', { name: '连接 Instrument A' }));
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Instrument A · SN-A' })).toBeInTheDocument();
     });
@@ -1252,8 +1251,7 @@ describe('Workbench acquisition', () => {
 
     // Case 3: Confirmed 409 InstrumentConnectionFailed keeping inst-b -> real error MUST stay visible.
     selectMode = 'reject-409';
-    await user.selectOptions(select, 'inst-b');
-    await user.click(screen.getByRole('button', { name: '切换仪器' }));
+    await user.click(screen.getByRole('button', { name: '连接 Instrument B' }));
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent(/Instrument B failed to connect/);
     });
@@ -1676,6 +1674,9 @@ describe('Workbench acquisition', () => {
         }),
         register: vi.fn(async () => instruments[0]),
         update: vi.fn(async () => instruments[0]),
+        testConnection: vi.fn(),
+        setDefault: vi.fn(),
+        archive: vi.fn(),
       },
       getSystemStatus: vi.fn(async () => ({
         ...makeOpenStatus(),
@@ -1713,9 +1714,7 @@ describe('Workbench acquisition', () => {
 
     render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
     await user.click(screen.getByRole('button', { name: '打开 仪器管理' }));
-    const select = await screen.findByLabelText('选择连接仪器');
-    await user.selectOptions(select, 'inst-b');
-    await user.click(screen.getByRole('button', { name: '切换仪器' }));
+    await user.click(await screen.findByRole('button', { name: '连接 Instrument B' }));
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Instrument B · SN-B' })).toBeInTheDocument();
