@@ -71,6 +71,6 @@ cd web/flow-pilot-web
 corepack pnpm desktop:dev
 ```
 
-Go 1.26+ and Microsoft Edge WebView2 Runtime are required. The first Go build may need to download modules. The browser entry point remains unchanged. The Wails host uses the same React Workbench, Vite API proxy and SignalR endpoints. This is a development launcher, not an offline installer; keep the existing stack running while using it. Start with a simulator or a read-only status check when validating the desktop integration.
+Go 1.26+ and Microsoft Edge WebView2 Runtime are required. The first Go build may need to download modules. The browser entry point remains unchanged. The Wails host uses the same React Workbench, proxies `/api`, `/health`, and `/hubs` directly to the local Server (`FLOWPILOT_SERVER_URL`, default `http://127.0.0.1:5100`) with loopback `Host` rewriting, and connects SignalR directly over loopback WebSockets so `wails.localhost` DNS/Fake-IP overrides cannot break API or real-time calls. This is a development launcher, not an offline installer; keep the existing stack running while using it. Start with a simulator or a read-only status check when validating the desktop integration.
 
 The native caption supports drag, minimize, maximize/restore and close. The in-app Exit/Close actions do not close if a document reports unsaved changes; this does not add a system shutdown policy or stop a server-side acquisition.

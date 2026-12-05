@@ -5,6 +5,12 @@ import {
   LogLevel,
   type HubConnection,
 } from '@microsoft/signalr';
+import {
+  DEFAULT_DESKTOP_SERVER_ORIGIN,
+  getDesktopServerOrigin,
+  isWailsHostLocation,
+  parseLoopbackOrigin,
+} from '../http/desktopRuntime';
 
 export type SignalRConnectionState =
   | 'connecting'
@@ -12,10 +18,39 @@ export type SignalRConnectionState =
   | 'reconnecting'
   | 'disconnected';
 
+export interface SignalRTarget {
+  url: string;
+  skipNegotiation: boolean;
+}
+
+export function resolveSignalRTarget(
+  hubUrl: string,
+  location?: Pick<Location, 'search' | 'hostname'>,
+  desktopOrigin?: string | null,
+): SignalRTarget {
+  if (/^(?:https?|wss?):/i.test(hubUrl)) {
+    return { url: hubUrl, skipNegotiation: false };
+  }
+
+  const loc = location ?? (typeof window !== 'undefined' ? window.location : undefined);
+  if (loc && isWailsHostLocation(loc)) {
+    const candidate = desktopOrigin === undefined ? getDesktopServerOrigin() : desktopOrigin;
+    const origin = parseLoopbackOrigin(candidate) ?? DEFAULT_DESKTOP_SERVER_ORIGIN;
+    return {
+      url: new URL(hubUrl, origin).href,
+      skipNegotiation: true,
+    };
+  }
+
+  return { url: hubUrl, skipNegotiation: false };
+}
+
 export function createSignalRConnection(hubUrl: string) {
+  const target = resolveSignalRTarget(hubUrl);
   const connection: HubConnection = new HubConnectionBuilder()
-    .withUrl(hubUrl, {
+    .withUrl(target.url, {
       transport: HttpTransportType.WebSockets,
+      ...(target.skipNegotiation ? { skipNegotiation: true } : {}),
     })
     .withAutomaticReconnect([0, 1000, 2000, 5000, 10000])
     .configureLogging(LogLevel.Warning)
