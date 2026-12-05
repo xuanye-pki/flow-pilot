@@ -77,7 +77,7 @@ Machine-specific overrides belong beside each host's base file in `appsettings.D
 
 The local Server file can override `ConnectionStrings:FlowPilot`, `FlowPilot:Storage:RootPath` and `FlowPilot:DeviceHost:UdsSocketPath`. The local DeviceHost file can override `JournalPath`, `LocalAdminUdsPath` and the matching Server UDS path. Keep both UDS paths identical and use absolute Windows paths. Supply passwords through environment variables.
 
-Enter instrument addresses and expected hardware identities in the workbench's **仪器管理** workspace. On upgrade, use **补充登记** for an existing instrument to retain its ID and historical acquisitions. Use the same Server and DeviceHost release for the v1.2 control protocol.
+Select **Lambda 35 Peak** and enter its TCP address in the workbench's **仪器管理** workspace. Check **模拟器** when the endpoint is a simulator. Disconnect the current instrument before using **测试连接** to read the serial number. A new registration saved without a test remains unverified until its identity is read. On upgrade, use **补充登记** to retain the existing instrument ID and historical acquisitions. The default instrument is a saved preference. Use the same Server and DeviceHost release for the v1.3 control protocol.
 
 Prepare the data root with controlled NTFS permissions for the current development account. Do not grant broad write access to the UDS/Journal directories or use a network share. Applications create their child directories; permission failures must be resolved explicitly. This is a single-account development setup, not a Windows Service installation.
 

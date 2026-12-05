@@ -46,7 +46,7 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
                 new CommandDefinition(
                     """
                     INSERT INTO instruments.instruments
-                        (instrument_id, device_host_id, model, serial_number, is_enabled)
+                        (instrument_id, device_host_id, protocol_model, serial_number, is_enabled)
                     VALUES (@InstrumentId, @DeviceHostId, @Model, @SerialNumber, true)
                     ON CONFLICT (instrument_id) DO NOTHING;
                     """,

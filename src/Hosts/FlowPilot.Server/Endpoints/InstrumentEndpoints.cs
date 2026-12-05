@@ -12,8 +12,11 @@ public static class InstrumentEndpoints
             Results.Ok(await service.ListAsync(ct)))
             .WithName("ListInstruments")
             .Produces<IReadOnlyList<RegisteredInstrument>>(StatusCodes.Status200OK);
-        group.MapPost("", async (RegisterInstrument request, [FromServices] IInstrumentRegistrationService service, CancellationToken ct) =>
-            ToResponse(await service.RegisterAsync(request, ct), created: true))
+        group.MapPost("", async (RegisterInstrument request, [FromServices] IInstrumentRegistrationService service,
+            IServiceProvider sp, CancellationToken ct) =>
+            ToResponse(sp.GetService<IWorkstationInstrumentService>() is { } workstation
+                ? await workstation.RegisterAsync(request, ct)
+                : await service.RegisterAsync(request, ct), created: true))
             .WithName("RegisterInstrument")
             .Produces<RegisteredInstrument>(StatusCodes.Status201Created)
             .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status400BadRequest)
@@ -29,7 +32,8 @@ public static class InstrumentEndpoints
             .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status404NotFound)
             .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status409Conflict);
         group.MapGet("/{instrumentId}", async (string instrumentId, [FromServices] IInstrumentRegistrationService service, CancellationToken ct) =>
-            await service.FindAsync(instrumentId, ct) is { } instrument ? Results.Ok(instrument) : Results.NotFound())
+            await service.FindAsync(instrumentId, ct) is { ArchivedAtUtc: null } instrument
+                ? Results.Ok(instrument) : Results.NotFound())
             .WithName("GetInstrument")
             .Produces<RegisteredInstrument>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status404NotFound);
@@ -47,7 +51,50 @@ public static class InstrumentEndpoints
             .Produces<WorkstationInstrumentSelection>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status404NotFound)
             .Produces<InstrumentSelectionResult>(StatusCodes.Status409Conflict);
+        group.MapPost("/test-connection", TestConnectionAsync)
+            .WithName("TestInstrumentConnection")
+            .Produces<InstrumentConnectionVerification>(StatusCodes.Status200OK)
+            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status400BadRequest)
+            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status409Conflict);
+        group.MapPut("/{instrumentId}/default", async (string instrumentId, IServiceProvider sp, CancellationToken ct) =>
+        {
+            if (sp.GetService<IWorkstationInstrumentService>() is not { } workstation)
+            {
+                return Results.NotFound();
+            }
+            var result = await workstation.SetDefaultAsync(instrumentId, ct);
+            return result.Code is null ? Results.Ok(workstation.Selection) : ToError(result.Code, result.Message);
+        })
+            .WithName("SetDefaultInstrument")
+            .Produces<WorkstationInstrumentSelection>(StatusCodes.Status200OK)
+            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status404NotFound);
+        group.MapDelete("/{instrumentId}", async (string instrumentId, IServiceProvider sp, CancellationToken ct) =>
+        {
+            if (sp.GetService<IWorkstationInstrumentService>() is not { } workstation)
+            {
+                return Results.NotFound();
+            }
+            var result = await workstation.ArchiveRegistrationAsync(instrumentId, ct);
+            return result.Code is null ? Results.NoContent() : ToError(result.Code, result.Message);
+        })
+            .WithName("ArchiveInstrument")
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status409Conflict);
         return app;
+    }
+
+    private static async Task<IResult> TestConnectionAsync(
+        InstrumentConnectionTest request, IServiceProvider sp, CancellationToken ct)
+    {
+        if (sp.GetService<IWorkstationInstrumentService>() is not { } workstation)
+        {
+            return Results.NotFound();
+        }
+        var result = await workstation.TestConnectionAsync(request, ct);
+        return result.Verification is { } verification
+            ? Results.Ok(verification) : ToError(result.Code, result.Message);
     }
 
     private static async Task<IResult> SelectAsync(string? instrumentId, IServiceProvider sp, CancellationToken ct)
@@ -71,13 +118,19 @@ public static class InstrumentEndpoints
                 : Results.Ok(instrument);
         }
 
-        var error = new AcquisitionEndpoints.ApiErrorResponse(
-            result.Code ?? "InstrumentError",
-            result.Message ?? "Instrument operation failed.");
-        return result.Code switch
+        return ToError(result.Code, result.Message);
+    }
+
+    private static IResult ToError(string? code, string? message)
+    {
+        var error = new AcquisitionEndpoints.ApiErrorResponse(code ?? "InstrumentError",
+            message ?? "Instrument operation failed.");
+        return code switch
         {
             "InstrumentNotFound" => Results.NotFound(error),
-            "InstrumentAlreadyRegistered" or "DisconnectInstrumentFirst" => Results.Conflict(error),
+            "InstrumentAlreadyRegistered" or "DisconnectInstrumentFirst" or "InstrumentRecoveryPending" or
+                "InstrumentConnectionFailed" or "InstrumentIdentityMismatch" or "InstrumentVerificationExpired" or
+                "InstrumentReleaseBlocked" => Results.Conflict(error),
             _ => Results.BadRequest(error),
         };
     }

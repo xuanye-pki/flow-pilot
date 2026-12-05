@@ -414,8 +414,8 @@ public static class AcquisitionEndpoints
                 ServerPermit: serverPermit,
                 DeviceHostReadiness: deviceHostReadiness,
                 InstrumentSelection: selection,
-                CurrentInstrument: currentInstrument is null ? null :
-                    new CurrentInstrumentHttpResponse(currentInstrument.DisplayName, currentInstrument.SerialNumber)));
+                CurrentInstrument: currentInstrument is { SerialNumber: { } serialNumber } ?
+                    new CurrentInstrumentHttpResponse(currentInstrument.DisplayName, serialNumber) : null));
         })
         .WithName("GetSystemStatus")
         .Produces<SystemStatusHttpResponse>(StatusCodes.Status200OK);

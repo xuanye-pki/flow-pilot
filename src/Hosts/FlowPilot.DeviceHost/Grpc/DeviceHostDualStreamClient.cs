@@ -659,7 +659,8 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                         break;
 
                     case ControlServerMessage.PayloadOneofCase.RebuildInstrument:
-                        if (msg.RebuildInstrument.Target is not null || msg.RebuildInstrument.ReleaseTarget)
+                        if (msg.RebuildInstrument.Target is not null || msg.RebuildInstrument.ReleaseTarget ||
+                            msg.RebuildInstrument.ProbeEndpoint is not null)
                         {
                             lastTargetChange = HandleTargetChangeInOrderAsync(lastTargetChange, msg, ct);
                         }
@@ -1017,9 +1018,11 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         RebuildInstrumentSessionRequest req,
         CancellationToken ct)
     {
-        var outcome = req.Target is not null || req.ReleaseTarget
-            ? await _session.ChangeInstrumentTargetAsync(req.Target, req.RecoverTarget, ct).ConfigureAwait(false)
-            : await _session.RebuildInstrumentSessionAsync(req.Reason, ct).ConfigureAwait(false);
+        var (outcome, identity) = req.ProbeEndpoint is { } endpoint
+            ? await _session.TestConnectionAsync(endpoint, ct).ConfigureAwait(false)
+            : (req.Target is not null || req.ReleaseTarget
+                ? await _session.ChangeInstrumentTargetAsync(req.Target, req.RecoverTarget, ct).ConfigureAwait(false)
+                : await _session.RebuildInstrumentSessionAsync(req.Reason, ct).ConfigureAwait(false), null);
         var snapshot = await BuildProtoStatusSnapshotAsync(ct).ConfigureAwait(false);
 
         var resp = new RebuildInstrumentSessionResponse
@@ -1034,6 +1037,15 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         if (outcome.Detail is not null)
         {
             resp.Detail = outcome.Detail;
+        }
+
+        if (identity is not null)
+        {
+            resp.ProbedIdentity = new HardwareIdentityInfo
+            {
+                Model = identity.Model, SerialNumber = identity.SerialNumber,
+                FirmwareVersion = identity.FirmwareVersion, HardwareVersion = identity.HardwareVersion,
+            };
         }
 
         if (_controlNormalOutbound is not null)

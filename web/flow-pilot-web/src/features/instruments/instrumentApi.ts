@@ -6,6 +6,7 @@ export type RegisteredInstrument = components['schemas']['RegisteredInstrument']
 export type WorkstationInstrumentSelection = components['schemas']['WorkstationInstrumentSelection'];
 export type RegisterInstrumentPayload = components['schemas']['RegisterInstrument'];
 export type UpdateInstrumentPayload = components['schemas']['UpdateInstrument'];
+export type InstrumentConnectionVerification = components['schemas']['InstrumentConnectionVerification'];
 
 export function createInstrumentApiClient(http: ApiHttpClient) {
   return {
@@ -36,6 +37,20 @@ export function createInstrumentApiClient(http: ApiHttpClient) {
         body: details,
       });
       return requireData(data);
+    },
+    testConnection: async (details: components['schemas']['InstrumentConnectionTest']): Promise<InstrumentConnectionVerification> => {
+      const { data } = await http.POST('/api/instruments/test-connection', {
+        body: details,
+        timeoutMs: DEVICE_CONTROL_TIMEOUT_MS,
+      });
+      return requireData(data);
+    },
+    setDefault: async (instrumentId: string): Promise<WorkstationInstrumentSelection> => {
+      const { data } = await http.PUT('/api/instruments/{instrumentId}/default', { params: { path: { instrumentId } } });
+      return requireData(data);
+    },
+    archive: async (instrumentId: string): Promise<void> => {
+      await http.DELETE('/api/instruments/{instrumentId}', { params: { path: { instrumentId } } });
     },
   };
 }

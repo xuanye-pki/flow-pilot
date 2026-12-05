@@ -136,15 +136,50 @@
 .wb-controls .blocking-reasons-list { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
 .wb-controls .pending-ops-list { margin: 4px 0 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
 .wb-controls .rebuild-actions .MuiAlert-root { margin-top: 8px; }
-.wb-instrument-list, .wb-recovery { background: var(--wb-surface); }
-.wb-instrument-list .instrument-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, var(--wb-inspector)); gap: var(--wb-inset); }
-.wb-instrument-list .instrument-editor { border-inline-start: 1px solid var(--wb-rule); padding-inline-start: var(--wb-inset); }
-.wb-instrument-list .instrument-editor h3 { margin: 0 0 8px; font-size: 14px; }
-.wb-instrument-list .instrument-directory ul { list-style: none; padding: 0; margin: var(--wb-workspace-inset) 0 0; }
-.wb-instrument-list .instrument-directory li { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between;
-  padding: 2px 4px; min-height: var(--wb-control); border-top: 1px solid var(--wb-rule); }
-.wb-instrument-list .instrument-directory li:nth-child(even) { background: var(--wb-subtle); }
-.wb-instrument-list fieldset { margin: 0; min-width: 0; border: 1px solid var(--wb-rule); }
+.wb-recovery { background: var(--wb-surface); }
+.wb-instrument-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  min-height: var(--wb-toolbar); padding: 4px var(--wb-inset); background: var(--wb-surface);
+  border-bottom: 1px solid var(--wb-rule); color: var(--wb-muted); font-size: 12px; }
+.wb-instrument-content { padding: var(--wb-workspace-inset); }
+.wb-instrument-content > .MuiAlert-root { margin-bottom: var(--wb-inset); }
+.wb-instrument-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 272px), 1fr));
+  gap: var(--wb-inset); max-width: 1024px; list-style: none; margin: 0; padding: 0; }
+.wb-instrument-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: var(--wb-inset);
+  border: 1px solid var(--wb-rule); border-radius: var(--wb-radius); background: var(--wb-surface); }
+.wb-instrument-card[data-default] { border-color: var(--wb-selection-border); }
+.wb-instrument-card-head { display: flex; align-items: flex-start; gap: 8px; }
+.wb-instrument-card-icon { display: grid; place-items: center; flex: none; width: 36px; height: 36px;
+  border-radius: var(--wb-radius); background: var(--wb-subtle); color: var(--wb-muted); }
+.wb-instrument-card[data-default] .wb-instrument-card-icon { background: var(--wb-selection); color: var(--wb-accent); }
+.wb-instrument-card-title { flex: 1; min-width: 0; color: var(--wb-muted); font-size: 12px; }
+.wb-instrument-card-title h2 { margin: 0; color: var(--wb-text); font-size: 14px; line-height: 20px; font-weight: 600; }
+.wb-instrument-card-title :is(h2, span) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-instrument-card-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; color: var(--wb-muted); }
+.wb-instrument-card-status [data-tone="positive"] { color: var(--wb-good); }
+.wb-instrument-card-status [data-tone="caution"] { color: var(--wb-warning); }
+.wb-instrument-badge { border: 1px solid var(--wb-rule); border-radius: var(--wb-radius); padding: 0 4px;
+  background: var(--wb-subtle); color: var(--wb-muted); }
+.wb-instrument-badge[data-default] { border-color: var(--wb-selection-border); background: var(--wb-selection); color: var(--wb-accent); }
+.wb-instrument-card-details { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px;
+  margin: 0 0 4px; padding-top: 8px; border-top: 1px solid var(--wb-rule); font-size: 12px; }
+.wb-instrument-card-details dt, .wb-instrument-content .empty-hint { color: var(--wb-muted); }
+.wb-instrument-card-details dd { margin: 0; text-align: end; overflow-wrap: anywhere; font-family: var(--wb-mono-font); }
+.wb-instrument-card-actions { display: flex; justify-content: flex-end; margin-top: auto; padding-top: 8px;
+  border-top: 1px solid var(--wb-rule); }
+.wb-instrument-dialog-form { display: flex; flex-direction: column; min-height: 0; }
+.wb-instrument-dialog-title.MuiDialogTitle-root { display: flex; align-items: center; gap: 8px; }
+.wb-instrument-dialog-title span { flex: 1; }
+.wb-instrument-dialog-body.MuiDialogContent-root, .wb-instrument-dialog-group { display: grid; gap: 12px; }
+.wb-instrument-dialog-group + .wb-instrument-dialog-group { border-top: 1px solid var(--wb-dialog-rule); padding-top: 12px; }
+.wb-instrument-dialog-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wb-instrument-dialog-columns, .wb-instrument-dialog-connection { display: grid; gap: 8px; align-items: end; }
+.wb-instrument-dialog-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wb-instrument-dialog-connection { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.wb-instrument-dialog-actions.MuiDialogActions-root { flex-wrap: wrap; }
+.wb-instrument-dialog-actions > :first-child { margin-inline-end: auto; }
+@media (max-width: 480px) {
+  .wb-instrument-dialog-columns, .wb-instrument-dialog-connection { grid-template-columns: minmax(0, 1fr); }
+}
 
 @media (max-width: 1050px) {
   .wb-shell { grid-template-columns: var(--wb-activity) minmax(130px, 18vw) minmax(0, 1fr); }
@@ -177,8 +212,6 @@
   .wb-workspace-heading h1 { font-size: 19px; }
   .wb-workspace-heading p { font-size: 11px; }
   .wb-footer { padding: 0 9px; gap: 10px; }
-  .wb-instrument-list .instrument-layout { grid-template-columns: minmax(0, 1fr); }
-  .wb-instrument-list .instrument-editor { border-inline-start: 0; border-top: 1px solid var(--wb-rule); padding: 14px 0 0; }
 }
 
 /* In Wails only the blank caption area handles Windows drag hit testing. */

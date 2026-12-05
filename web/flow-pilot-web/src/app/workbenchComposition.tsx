@@ -65,6 +65,7 @@ export const liveDocuments = {
       selection={runtime.systemStatus?.instrumentSelection} instruments={runtime.registeredInstruments}
       instrumentLinkState={runtime.systemStatus?.deviceHostReadiness.instrumentLinkState}
       statusInstrumentId={runtime.systemStatus?.instrumentId}
+      canAcceptNewWork={runtime.systemStatus?.canAcceptNewWork}
       onInstrumentsChanged={runtime.setRegisteredInstruments} onSelectionChanged={runtime.resync} />,
   },
   history: {

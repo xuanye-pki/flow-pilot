@@ -1580,13 +1580,18 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         var target = Volatile.Read(ref _selectedTarget);
         await _transport.ConnectAsync(target?.Host ?? _options.Host, target?.Port ?? _options.Port,
             _options.ConnectTimeout, cancellationToken).ConfigureAwait(false);
+        await ExchangeControllerLoginAsync(_transport, PhoenixLoginType.Login, cancellationToken).ConfigureAwait(false);
+    }
 
+    private async Task ExchangeControllerLoginAsync(
+        PhoenixTcpTransport transport, PhoenixLoginType action, CancellationToken cancellationToken)
+    {
         var loginArgs = PhoenixPayloadCodec.EncodeLoginRequest(
-            PhoenixLoginType.Login,
+            action,
             _options.AuthKey,
             _options.ControllerUserName);
 
-        var loginExchange = await _transport.SendSingleResponseAsync(
+        var loginExchange = await transport.SendSingleResponseAsync(
             PhoenixCommandIds.UserLogin,
             loginArgs,
             _options.CommandTimeout,
@@ -1596,13 +1601,14 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             loginExchange.FinalResponse is not { ResponseType: PhoenixResponseType.Success })
         {
             var reason = loginExchange.FinalResponse?.ResponseType.ToString() ?? loginExchange.ErrorDetail ?? "Unknown";
-            throw new InvalidOperationException($"Exclusive Controller login failed: {reason}");
+            throw new InvalidOperationException($"Exclusive Controller {action} failed: {reason}");
         }
     }
 
-    private async Task VerifyHardwareIdentityAsync(CancellationToken cancellationToken)
+    private async Task<PhoenixHardwareIdentity> ReadHardwareIdentityAsync(
+        PhoenixTcpTransport transport, CancellationToken cancellationToken)
     {
-        var infoExchange = await _transport.SendSingleResponseAsync(
+        var infoExchange = await transport.SendSingleResponseAsync(
             PhoenixCommandIds.GetSysInfo,
             arguments: null,
             _options.CommandTimeout,
@@ -1621,6 +1627,13 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             throw new InvalidOperationException("GetSysInfo returned empty hardware identity.");
         }
 
+        return new PhoenixHardwareIdentity(sn, model, fw, hw);
+    }
+
+    private async Task VerifyHardwareIdentityAsync(CancellationToken cancellationToken)
+    {
+        var identity = await ReadHardwareIdentityAsync(_transport, cancellationToken).ConfigureAwait(false);
+        var (sn, model, _, _) = identity;
         var target = Volatile.Read(ref _selectedTarget);
         var expectedSerial = target?.SerialNumber ?? _options.ExpectedSerialNumber;
         var expectedModel = target?.Model ?? _options.ExpectedModel;
@@ -1647,7 +1660,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         }
 
         _hardwareIdentityMismatch = false;
-        HardwareIdentity = new PhoenixHardwareIdentity(sn, model, fw, hw);
+        HardwareIdentity = identity;
     }
 
     private async Task ConnectLoginAndVerifyAsync(CancellationToken cancellationToken)
@@ -2406,6 +2419,66 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                         CurrentInstrumentLinkState,
                         $"Instrument session rebuild could not reconnect: {ex.Message}");
                 }
+            }
+            finally
+            {
+                _serialChannel.Release();
+            }
+        }
+        finally
+        {
+            lock (_activeOpSync)
+            {
+                _rebuildingSession = false;
+            }
+        }
+    }
+
+    internal async Task<(RebuildInstrumentSessionOutcome Outcome, PhoenixHardwareIdentity? Identity)> TestConnectionAsync(
+        InstrumentProbeEndpoint endpoint, CancellationToken ct)
+    {
+        lock (_activeOpSync)
+        {
+            if (!_options.AwaitSelectedInstrument || _shuttingDown || _rebuildingSession ||
+                _selectedTarget is not null || _transport.IsConnected || ActiveOperationId is not null || Store.HasUnreconciledState)
+            {
+                return (TargetOutcome(false, false, "Disconnect the current instrument and complete pending recovery before testing."), null);
+            }
+
+            _rebuildingSession = true;
+        }
+
+        try
+        {
+            await _serialChannel.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                if (_shuttingDown)
+                {
+                    return (TargetOutcome(false, false, "DeviceHost is shutting down."), null);
+                }
+
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(20));
+                await using var probe = new PhoenixTcpTransport();
+                await probe.ConnectAsync(endpoint.Host, endpoint.Port, _options.ConnectTimeout, timeout.Token).ConfigureAwait(false);
+                await ExchangeControllerLoginAsync(probe, PhoenixLoginType.Login, timeout.Token).ConfigureAwait(false);
+                PhoenixHardwareIdentity identity;
+                try
+                {
+                    identity = await ReadHardwareIdentityAsync(probe, timeout.Token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    await ExchangeControllerLoginAsync(probe, PhoenixLoginType.Logout, timeout.Token).ConfigureAwait(false);
+                }
+
+                return (TargetOutcome(true, true, null), identity);
+            }
+            catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or InvalidOperationException or TimeoutException ||
+                ex is OperationCanceledException && !ct.IsCancellationRequested)
+            {
+                return (TargetOutcome(true, false, $"Instrument connection test failed. {ex.Message}"), null);
             }
             finally
             {

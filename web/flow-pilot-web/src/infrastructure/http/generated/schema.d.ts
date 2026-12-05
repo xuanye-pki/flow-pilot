@@ -116,8 +116,8 @@ export interface paths {
   "/api/instruments/{instrumentId}": {
     get: operations["GetInstrument"];
     put: operations["UpdateInstrument"];
+    delete: operations["ArchiveInstrument"];
     post?: never;
-    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -128,6 +128,26 @@ export interface paths {
     delete: operations["ClearInstrumentSelection"];
     get?: never;
     post?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/instruments/test-connection": {
+    post: operations["TestInstrumentConnection"];
+    get?: never;
+    put?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/instruments/{instrumentId}/default": {
+    put: operations["SetDefaultInstrument"];
+    get?: never;
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -399,6 +419,21 @@ export interface components {
       summary: string;
       nextStep: string;
     };
+    InstrumentConnectionTest: {
+      host?: null | string;
+      port?: null | number;
+      deviceSource?: null | string;
+      instrumentId?: null | string;
+      model?: null | string;
+    };
+    InstrumentConnectionVerification: {
+      verificationId: string;
+      model: null | string;
+      protocolModel: string;
+      serialNumber: string;
+      firmwareVersion: string;
+      hardwareVersion: string;
+    };
     InstrumentRuntimeSnapshot: {
       instrumentId: string;
       deviceHostId: string;
@@ -484,11 +519,18 @@ export interface components {
     RegisteredInstrument: {
       instrumentId: string;
       displayName: null | string;
-      model: string;
-      serialNumber: string;
+      model: null | string;
+      serialNumber: null | string;
       host: null | string;
       port: null | number;
       isEnabled: boolean;
+      deviceSource?: null | string;
+      tier?: null | string;
+      location?: null | string;
+      notes?: null | string;
+      verifiedAtUtc?: null | string;
+      archivedAtUtc?: null | string;
+      protocolModel?: null | string;
       canConnect?: boolean;
       hasConnectionDetails?: boolean;
     };
@@ -498,6 +540,11 @@ export interface components {
       serialNumber?: null | string;
       host?: null | string;
       port?: null | number;
+      deviceSource?: null | string;
+      tier?: null | string;
+      location?: null | string;
+      notes?: null | string;
+      verificationId?: null | string;
     };
     SampleRecord: {
       sampleId: string;
@@ -569,6 +616,11 @@ export interface components {
       host?: null | string;
       port?: null | number;
       isEnabled?: null | boolean;
+      deviceSource?: null | string;
+      tier?: null | string;
+      location?: null | string;
+      notes?: null | string;
+      verificationId?: null | string;
     };
     WorkflowBinding: {
       from: components["schemas"]["WorkflowPortReference"];
@@ -744,6 +796,7 @@ export interface components {
     WorkstationInstrumentSelection: {
       activeInstrumentId: null | string;
       lastInstrumentId: null | string;
+      defaultInstrumentId?: null | string;
     };
   };
 }
@@ -1309,6 +1362,41 @@ export interface operations {
       };
     };
   };
+  ArchiveInstrument: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        instrumentId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
   SelectInstrument: {
     parameters: {
       query?: never;
@@ -1383,6 +1471,82 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["InstrumentSelectionResult"];
+        };
+      };
+    };
+  };
+  TestInstrumentConnection: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["InstrumentConnectionTest"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["InstrumentConnectionVerification"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  SetDefaultInstrument: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        instrumentId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WorkstationInstrumentSelection"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
         };
       };
     };

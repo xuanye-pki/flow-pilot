@@ -649,7 +649,8 @@ public sealed class WorkflowRunApiTests
     private sealed class SimulatedScanBoundary :
         IWorkstationInstrumentService, IInstrumentRegistrationService, IMeasurementAcquisitionService, IManagedSpectrumStorage
     {
-        private static readonly RegisteredInstrument Instrument = new("chianti-simulator", "Chianti 仪器", "GA", "SIM-CHIANTI", "127.0.0.1", 7000, true);
+        private static readonly RegisteredInstrument Instrument = new(
+            "chianti-simulator", "Chianti 仪器", "Lambda 35 Peak", "SIM-CHIANTI", "127.0.0.1", 7000, true, ProtocolModel: "GA");
 
         public System.Collections.Concurrent.ConcurrentQueue<StartAcquisitionRequest> Requests { get; } = new();
         public volatile AcquisitionRecord? Acquisition;
@@ -788,6 +789,10 @@ public sealed class WorkflowRunApiTests
         public Task InitializeAsync(CancellationToken ct) => throw new NotSupportedException();
         public Task SynchronizeHostAsync(CancellationToken ct) => throw new NotSupportedException();
         public Task<InstrumentSelectionResult> SelectAsync(string? instrumentId, CancellationToken ct) => throw new NotSupportedException();
+        public Task<InstrumentSelectionResult> SetDefaultAsync(string instrumentId, CancellationToken ct) => throw new NotSupportedException();
+        public Task<InstrumentSelectionResult> ArchiveRegistrationAsync(string instrumentId, CancellationToken ct) => throw new NotSupportedException();
+        public Task<InstrumentConnectionTestResult> TestConnectionAsync(InstrumentConnectionTest input, CancellationToken ct) =>
+            throw new NotSupportedException();
         public Task<InstrumentRegistrationResult> UpdateRegistrationAsync(string instrumentId, UpdateInstrument input, CancellationToken ct) =>
             throw new NotSupportedException();
         public Task<IReadOnlyList<RegisteredInstrument>> ListAsync(CancellationToken ct) => throw new NotSupportedException();

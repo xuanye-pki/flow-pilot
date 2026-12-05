@@ -104,6 +104,11 @@ public sealed class PostgresMigrationTests : IDisposable
             "0004_s1_unknown_recovery_confirmations.sql",
             "0006_instrument_registration.sql",
             "0007_workflow_definitions.sql",
+            "0008_workflow_runs.sql",
+            "0009_workflow_scan_execution.sql",
+            "0010_workflow_colour_results.sql",
+            "0011_instrument_directory_metadata.sql",
+            "0012_instrument_product_model.sql",
         ];
 
         // First run applies all migrations.
@@ -182,7 +187,7 @@ public sealed class PostgresMigrationTests : IDisposable
             """
             INSERT INTO instruments.host_registrations (device_host_id, transport_mode)
             VALUES ('host-1', 'uds');
-            INSERT INTO instruments.instruments (instrument_id, device_host_id, model, serial_number)
+            INSERT INTO instruments.instruments (instrument_id, device_host_id, protocol_model, serial_number)
             VALUES ('inst-1', 'host-1', 'GA', 'SN-001');
             """);
 
@@ -312,6 +317,9 @@ public sealed class PostgresMigrationTests : IDisposable
             DROP SCHEMA IF EXISTS measurement CASCADE;
             DROP SCHEMA IF EXISTS instruments CASCADE;
             DROP SCHEMA IF EXISTS scientific_data CASCADE;
+            DROP SCHEMA IF EXISTS scientific_processing CASCADE;
+            DROP SCHEMA IF EXISTS workflow CASCADE;
+            DROP SCHEMA IF EXISTS samples CASCADE;
             DROP TABLE IF EXISTS public.schema_migrations;
             """);
     }
@@ -321,8 +329,14 @@ public sealed class PostgresMigrationTests : IDisposable
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.ExecuteAsync("""
             DROP TABLE instruments.workstation_selection;
-            ALTER TABLE instruments.instruments DROP COLUMN display_name, DROP COLUMN host, DROP COLUMN port;
-            DELETE FROM public.schema_migrations WHERE version = '0006_instrument_registration.sql';
+            ALTER TABLE instruments.instruments DROP CONSTRAINT ck_instruments_model_present,
+                DROP CONSTRAINT ck_instruments_serial_protocol, DROP COLUMN model;
+            ALTER TABLE instruments.instruments RENAME COLUMN protocol_model TO model;
+            ALTER TABLE instruments.instruments DROP COLUMN display_name, DROP COLUMN host, DROP COLUMN port,
+                ALTER COLUMN model SET NOT NULL, DROP COLUMN device_source, DROP COLUMN tier, DROP COLUMN location, DROP COLUMN notes,
+                DROP COLUMN verified_at_utc, DROP COLUMN archived_at_utc, ALTER COLUMN serial_number SET NOT NULL;
+            DELETE FROM public.schema_migrations WHERE version IN (
+                '0006_instrument_registration.sql', '0011_instrument_directory_metadata.sql', '0012_instrument_product_model.sql');
             """);
     }
 }

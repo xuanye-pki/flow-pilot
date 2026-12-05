@@ -41,6 +41,9 @@ public sealed class OpenApiContractTests
             AssertEndpointOperation(paths, "/api/instruments/{instrumentId}", "get", "200");
             AssertEndpointOperation(paths, "/api/instruments/selection", "put", "200");
             AssertEndpointOperation(paths, "/api/instruments/selection", "delete", "200");
+            AssertEndpointOperation(paths, "/api/instruments/test-connection", "post", "200");
+            AssertEndpointOperation(paths, "/api/instruments/{instrumentId}/default", "put", "200");
+            AssertEndpointOperation(paths, "/api/instruments/{instrumentId}", "delete", "204");
             AssertEndpointOperation(paths, "/api/workflows/chianti/draft", "get", "200");
             AssertEndpointOperation(paths, "/api/workflows/chianti/draft", "put", "200");
             AssertEndpointOperation(paths, "/api/workflows/chianti/validate", "post", "200");
