@@ -992,7 +992,9 @@ public static class AcquisitionEndpoints
         }
         else
         {
-            if (targetInstrumentId.Length > 0 && hostSession.SelectedInstrumentId != targetInstrumentId)
+            if ((workstation is not null || !string.IsNullOrEmpty(hostSession.SelectedInstrumentId)) &&
+                targetInstrumentId.Length > 0 &&
+                hostSession.SelectedInstrumentId != targetInstrumentId)
             {
                 blockingReasons.Add(new MethodCompatibilityIssueHttpDto(
                     "InstrumentTargetMismatch",

@@ -266,6 +266,7 @@ export function SpectrumWorkspace({ layoutId, acquisition, spectrum, live, inspe
           <span>采集状态 <strong>{acquisition ? stateLabels[acquisition.state] : '—'}</strong></span>
           <span>数据覆盖 <strong>{acquisition ? coverageLabels[acquisition.coverageState] : '—'}</strong></span>
           <span>采样点 <strong>{acquisition ? `${acquisition.receivedPointCount} / ${acquisition.expectedPointCount}` : '—'}</strong></span>
+          <span>结果单位 <strong>{spectrum?.yUnit ?? acquisition?.resultUnit ?? acquisition?.methodSnapshot.resultUnit ?? '—'}</strong></span>
         </footer>
       </section>
       {samples}

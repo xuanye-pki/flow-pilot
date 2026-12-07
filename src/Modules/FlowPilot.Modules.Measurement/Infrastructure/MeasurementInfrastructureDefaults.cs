@@ -39,6 +39,7 @@ internal sealed class NoOpAcquisitionEventPublisher : IAcquisitionEventPublisher
         int startIndex,
         IReadOnlyList<SpectrumPointDto> points,
         int totalReceivedPoints,
+        string? yUnit = null,
         CancellationToken cancellationToken = default) =>
         ValueTask.CompletedTask;
 

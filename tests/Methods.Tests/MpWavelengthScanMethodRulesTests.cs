@@ -122,17 +122,38 @@ public sealed class MpWavelengthScanMethodRulesTests
     }
 
     [Fact]
-    public void RejectsBothLampsDisabledAndPercentTransmittanceReservedForTicket72()
+    public void PercentTransmittanceMethodIsEnabledInCapabilitiesAndPassesValidationWithPercentTUnit()
+    {
+        var cap = Assert.Single(
+            MpWavelengthScanMethodRules.Capabilities.MeasurementModes,
+            m => m.Value == WavelengthScanMethodConstants.PercentTransmittanceMode);
+        Assert.True(cap.Enabled);
+        Assert.Equal("%T", cap.Unit);
+        Assert.Equal("%T", MpWavelengthScanMethodRules.ResolveResultUnit(WavelengthScanMethodConstants.PercentTransmittanceMode));
+
+        var parameters = ValidAbsorbanceParameters() with
+        {
+            MeasurementMode = WavelengthScanMethodConstants.PercentTransmittanceMode,
+        };
+        var result = MpWavelengthScanMethodRules.ValidateForPublish("透射率扫描", null, parameters);
+
+        Assert.True(result.IsValid);
+        Assert.Empty(result.Issues);
+        Assert.Equal(201, result.ExpectedPointCount);
+    }
+
+    [Fact]
+    public void RejectsBothLampsDisabledAndUnknownMeasurementModes()
     {
         var noLamp = ValidAbsorbanceParameters() with { UvLampEnabled = false, VisibleLampEnabled = false };
         var noLampResult = MpWavelengthScanMethodRules.ValidateForPublish("无灯", null, noLamp);
         Assert.False(noLampResult.IsValid);
         Assert.Contains(noLampResult.Issues, issue => issue.Field == "uvLampEnabled" && issue.Code == "NoLampEnabled");
 
-        var transmittance = ValidAbsorbanceParameters() with { MeasurementMode = "PercentTransmittance" };
-        var transResult = MpWavelengthScanMethodRules.ValidateForPublish("透射率", null, transmittance);
-        Assert.False(transResult.IsValid);
-        Assert.Contains(transResult.Issues, issue => issue.Field == "measurementMode");
+        var unknownMode = ValidAbsorbanceParameters() with { MeasurementMode = "PercentReflectance" };
+        var unknownResult = MpWavelengthScanMethodRules.ValidateForPublish("反射率", null, unknownMode);
+        Assert.False(unknownResult.IsValid);
+        Assert.Contains(unknownResult.Issues, issue => issue.Field == "measurementMode" && issue.Code == "UnsupportedMeasurementMode");
     }
 
     [Fact]

@@ -40,7 +40,7 @@ const capabilitiesFixture: Lambda35PeakCapabilities = {
   ],
   measurementModes: [
     { value: 'Absorbance', label: '吸光度 (A)', unit: 'A', enabled: true },
-    { value: 'PercentTransmittance', label: '透射率 (%T)', unit: '%T', enabled: false },
+    { value: 'PercentTransmittance', label: '透射率 (%T)', unit: '%T', enabled: true },
   ],
 };
 
@@ -424,5 +424,145 @@ describe('Method-based acquisition and device evidence UI', () => {
     const recoveryAction = within(detailSection).getByRole('button', { name: /前往状态与恢复/ });
     await user.click(recoveryAction);
     expect(await screen.findByRole('heading', { name: '状态与恢复', level: 1 })).toBeInTheDocument();
+  }, 20_000);
+
+  it('supports PercentTransmittance (%T) revision selection, live chunk preview unit, detail snapshot, and history traceability', async () => {
+    const user = userEvent.setup();
+    const baseRev = makeRevision();
+    const pctTRev: WavelengthScanMethodRevision = {
+      ...baseRev,
+      revisionId: '33333333-3333-3333-3333-333333333301',
+      methodCode: 'M-072',
+      methodName: '透射率扫描方法',
+      parameters: {
+        ...baseRev.parameters,
+        measurementMode: 'PercentTransmittance',
+      },
+      resultUnit: '%T',
+      semanticDigest: 'digest-pct-t',
+    };
+
+    const pctTAcq = makeMethodAcquisition(pctTRev, {
+      acquisitionId: '55555555-5555-5555-5555-555555555501',
+      sampleLabel: 'PctT-Sample-01',
+      measurementMode: 'PercentTransmittance',
+      resultUnit: '%T',
+      methodSnapshot: {
+        ...makeMethodAcquisition(pctTRev).methodSnapshot,
+        measurementMode: 'PercentTransmittance',
+        resultUnit: '%T',
+      },
+    });
+
+    const chunkHandlers = new Set<(e: { acquisitionId: string; startIndex: number; points: Array<{ wavelengthNm: number; signalValue: number | null }>; totalReceivedPoints: number; yUnit?: string | null }) => void>();
+    const realtime: AcquisitionRealtimeClient = {
+      ...makeRealtime(),
+      onSpectrumChunkStaged: (handler) => {
+        chunkHandlers.add(handler);
+        return () => chunkHandlers.delete(handler);
+      },
+    };
+
+    const status = makeOpenStatus();
+    const methods: MethodApiClient = {
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+      list: vi.fn(async () => []),
+      create: vi.fn(),
+      getMethod: vi.fn(),
+      saveDraft: vi.fn(),
+      validate: vi.fn(),
+      publish: vi.fn(),
+      listRevisions: vi.fn(async () => [toSummary(pctTRev)]),
+      getRevision: vi.fn(async () => pctTRev),
+    };
+
+    const apiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => status),
+      listAcquisitions: vi.fn(async () => ({ items: [pctTAcq], totalCount: 1 })),
+      getAcquisition: vi.fn(async () => pctTAcq),
+      getSpectrum: vi.fn(async () => ({
+        acquisitionId: pctTAcq.acquisitionId,
+        artifactId: pctTAcq.artifactId,
+        isPartial: false,
+        pointCount: 1,
+        xUnit: 'nm',
+        yUnit: '%T',
+        points: [{ wavelengthNm: 500, signalValue: 56.23 }],
+      })),
+      getArtifactInfo: vi.fn(async () => ({
+        artifactId: pctTAcq.artifactId!,
+        formatId: 'Pki.Matchar.DSet.IDSet2D',
+        contentSha256: 'sha-pct-t',
+        byteLength: 1024,
+        isPartial: false,
+        pointCount: 201,
+        fileName: `${pctTAcq.artifactId}.sp`,
+        downloadUrl: `/api/acquisitions/${pctTAcq.acquisitionId}/sp`,
+        createdAtUtc: '2026-12-07T08:05:10Z',
+      })),
+      startAcquisition: vi.fn(async () => pctTAcq),
+      stopAcquisition: vi.fn(async () => undefined),
+      confirmRecovery: vi.fn(async () => undefined),
+      rebuildInstrumentSession: vi.fn(),
+      checkMethodRevision: vi.fn(async () => ({
+        isCompatible: true,
+        canStartAcquisition: true,
+        targetInstrument: {
+          instrumentId: 'inst-phoenix-1',
+          displayName: 'Lambda 35 Peak #1',
+          model: 'Lambda 35 Peak',
+          protocolModel: 'GA',
+          serialNumber: 'SIM-L35-7101',
+          isEnabled: true,
+          isVerified: true,
+          instrumentLinkState: 'CONNECTED',
+          instrumentState: 'Idle',
+          canAcceptNewWork: true,
+        },
+        revision: pctTRev,
+        compatibilityIssues: [],
+        readinessBlockingReasons: [],
+      })),
+    };
+
+    render(<Workbench methods={methods} apiClient={apiClient} realtimeClient={realtime} />);
+
+    // Select %T published method -> fixed parameters show 透射率 (%T)
+    await user.click(await screen.findByRole('button', { name: '使用已发布方法' }));
+    const select = await screen.findByRole('combobox', { name: '已发布方法修订' });
+    await waitFor(() => expect(within(select).getByRole('option', { name: 'M-072 · 透射率扫描方法 · V1' })).toBeInTheDocument());
+    await user.selectOptions(select, pctTRev.revisionId);
+    expect((await screen.findAllByText('透射率 (%T)')).length).toBeGreaterThanOrEqual(1);
+
+    // Detail panel & spectrum plot & meta reflect %T
+    const detailSection = await screen.findByRole('region', { name: /PctT-Sample-01/i });
+    expect(within(detailSection).getByText('单位 %T')).toBeInTheDocument();
+    expect(within(detailSection).getByText('透射率 (%T)')).toBeInTheDocument();
+    const initialPlot = await screen.findByRole('img', { name: /光谱图/ });
+    expect(initialPlot).toHaveAttribute('aria-description', '纵轴 透射率 (%T)');
+    expect(initialPlot).toHaveAttribute('data-y-unit', '%T');
+    expect(screen.getAllByText(/结果单位/).length).toBeGreaterThanOrEqual(2);
+
+    // Live SignalR chunk with yUnit '%T' preserves %T plot unit
+    for (const h of chunkHandlers) {
+      h({
+        acquisitionId: pctTAcq.acquisitionId,
+        startIndex: 0,
+        points: [{ wavelengthNm: 500, signalValue: 56.23 }],
+        totalReceivedPoints: 1,
+        yUnit: '%T',
+      });
+    }
+    const livePlot = await screen.findByRole('img', { name: '光谱图，1 个数据点' });
+    expect(livePlot).toHaveAttribute('aria-description', '纵轴 透射率 (%T)');
+    expect(livePlot).toHaveAttribute('data-y-unit', '%T');
+
+    // History workspace displays %T unit and allows searching by %T
+    await user.click(screen.getByRole('button', { name: '打开 采集历史' }));
+    await screen.findByRole('heading', { name: '采集历史', level: 1 });
+    await waitFor(() => expect(screen.getAllByText('%T').length).toBeGreaterThanOrEqual(1));
+    const searchInput = screen.getByRole('textbox', { name: '搜索采集记录' });
+    await user.type(searchInput, '%T');
+    expect(await screen.findByRole('button', { name: 'PctT-Sample-01' })).toBeInTheDocument();
   }, 20_000);
 });

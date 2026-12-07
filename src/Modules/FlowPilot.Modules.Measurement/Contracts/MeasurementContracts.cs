@@ -202,6 +202,7 @@ public interface IAcquisitionEventPublisher
         int startIndex,
         IReadOnlyList<SpectrumPointDto> points,
         int totalReceivedPoints,
+        string? yUnit = null,
         CancellationToken cancellationToken = default);
 
     ValueTask PublishSystemStatusChangedAsync(
@@ -442,6 +443,7 @@ public interface IAcquisitionInstrumentPort
         uint fromChunkIndex,
         uint maxChunks = 64,
         uint maxBytes = 1024 * 1024,
+        string? measurementMode = null,
         CancellationToken cancellationToken = default);
 
     Task<AckSpoolRangeOutcome> AckSpoolRangeAsync(

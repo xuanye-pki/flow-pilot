@@ -67,6 +67,7 @@ internal sealed class ScientificDataAcquisitionPortAdapter(
         PublishArtifactCommand command,
         CancellationToken cancellationToken = default)
     {
+        var (yDimensionName, yUnitType) = ResolveYDimension(command.MethodSnapshot.MeasurementMode);
         var metadata = new SealSpectrumMetadata
         {
             SpectrumId = command.AcquisitionId.ToString("D"),
@@ -79,8 +80,8 @@ internal sealed class ScientificDataAcquisitionPortAdapter(
             IncludeEsChecksum = true,
             XDimensionName = "Wavelength",
             XUnitType = SpUnitType.Nanometer,
-            YDimensionName = "Absorbance",
-            YUnitType = SpUnitType.Absorbance,
+            YDimensionName = yDimensionName,
+            YUnitType = yUnitType,
             AcquisitionMetadata = new SpAcquisitionMetadata
             {
                 IsPartial = command.IsPartial,
@@ -146,7 +147,8 @@ internal sealed class ScientificDataAcquisitionPortAdapter(
 
         if (dset is null)
         {
-            return new ReadSpectrumOutcome(artifactId, artifact.IsPartial, "nm", "A", []);
+            var fallbackYUnit = ResolveSnapshotResultUnit(doc.AcquisitionMetadata?.MethodSnapshotJson);
+            return new ReadSpectrumOutcome(artifactId, artifact.IsPartial, "nm", fallbackYUnit, []);
         }
 
         var xs = dset.X.Values;
@@ -161,8 +163,8 @@ internal sealed class ScientificDataAcquisitionPortAdapter(
         return new ReadSpectrumOutcome(
             artifactId,
             artifact.IsPartial,
-            dset.X.UnitType == SpUnitType.Nanometer ? "nm" : dset.X.UnitType.ToString(),
-            dset.Y.UnitType == SpUnitType.Absorbance ? "A" : dset.Y.UnitType.ToString(),
+            MapSpUnit(dset.X.UnitType),
+            MapSpUnit(dset.Y.UnitType),
             points);
     }
 
@@ -221,5 +223,54 @@ internal sealed class ScientificDataAcquisitionPortAdapter(
             _ => string.Empty,
         };
         return $"{methodPart}: {baseSummary}{slitPart}{lampPart}";
+    }
+
+    private static (string YDimensionName, SpUnitType YUnitType) ResolveYDimension(string? measurementMode)
+    {
+        var mode = string.IsNullOrWhiteSpace(measurementMode)
+            ? PhoenixSpectrumQuantityConverter.AbsorbanceMode
+            : measurementMode;
+
+        return mode switch
+        {
+            PhoenixSpectrumQuantityConverter.AbsorbanceMode => ("Absorbance", SpUnitType.Absorbance),
+            PhoenixSpectrumQuantityConverter.PercentTransmittanceMode => ("Transmittance", SpUnitType.PercentTransmittance),
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(measurementMode),
+                measurementMode,
+                $"Unsupported measurement mode '{measurementMode}'."),
+        };
+    }
+
+    private static string MapSpUnit(SpUnitType unitType) => unitType switch
+    {
+        SpUnitType.Nanometer => "nm",
+        SpUnitType.Absorbance => "A",
+        SpUnitType.PercentTransmittance => "%T",
+        SpUnitType.PercentReflectance => "%R",
+        _ => unitType.ToString(),
+    };
+
+    private static string ResolveSnapshotResultUnit(string? methodSnapshotJson)
+    {
+        if (string.IsNullOrWhiteSpace(methodSnapshotJson))
+        {
+            return "A";
+        }
+
+        try
+        {
+            var snapshot = JsonSerializer.Deserialize<PassiveScanMethodSnapshot>(methodSnapshotJson, SnapshotJsonOptions);
+            if (!string.IsNullOrWhiteSpace(snapshot?.ResultUnit))
+            {
+                return snapshot.ResultUnit;
+            }
+
+            return snapshot?.MeasurementMode == PhoenixSpectrumQuantityConverter.PercentTransmittanceMode ? "%T" : "A";
+        }
+        catch (JsonException)
+        {
+            return "A";
+        }
     }
 }
