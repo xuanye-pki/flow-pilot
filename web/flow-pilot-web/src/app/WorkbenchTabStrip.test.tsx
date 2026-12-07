@@ -447,4 +447,44 @@ describe('WorkbenchTabStrip', () => {
     expect(store.getState().documents.map((doc) => doc.key)).toEqual(['keep', 'busy', 'dirty']);
     expect(result.current.batchNotice).toBe('已跳过正在处理中的文档：正在保存的工作流');
   });
+
+  it('updates document title and dirty state in createDocumentStore and renders dirty dot and readOnly indicator in WorkbenchTabStrip', () => {
+    const store = createDocumentStore<{ key: string; title: string; dirty?: boolean; readOnly?: boolean }>({
+      key: 'method:1',
+      title: '未命名方法',
+      dirty: false,
+    });
+
+    store.getState().updateTitle('method:1', 'UV-Vis 基准方法');
+    store.getState().setDirty('method:1', true);
+    expect(store.getState().active.title).toBe('UV-Vis 基准方法');
+    expect(store.getState().active.dirty).toBe(true);
+    expect(store.getState().documents[0].title).toBe('UV-Vis 基准方法');
+
+    render(
+      <WorkbenchTabStrip
+        documents={[
+          { key: 'method:1', title: 'UV-Vis 基准方法', dirty: true },
+          { key: 'method-revision:1', title: 'UV-Vis 基准方法 · V1', readOnly: true },
+        ]}
+        activeKey="method:1"
+        pinnedKeys={[]}
+        onActivate={vi.fn()}
+        onClose={vi.fn()}
+        onTogglePin={vi.fn()}
+        onCloseOthers={vi.fn()}
+      />,
+    );
+
+    const editableTab = screen.getByRole('tab', { name: 'UV-Vis 基准方法' });
+    const editableWrapper = editableTab.closest('.wb-tab') as HTMLElement;
+    expect(editableWrapper).toHaveAttribute('data-dirty', 'true');
+    expect(editableWrapper.querySelector('.wb-tab-dirty')).toBeInTheDocument();
+
+    const readOnlyTab = screen.getByRole('tab', { name: 'UV-Vis 基准方法 · V1' });
+    const readOnlyWrapper = readOnlyTab.closest('.wb-tab') as HTMLElement;
+    expect(readOnlyWrapper).toHaveAttribute('data-readonly', 'true');
+    expect(readOnlyWrapper.querySelector('.wb-tab-readonly')).toBeInTheDocument();
+    expect(readOnlyTab.textContent).toBe('UV-Vis 基准方法 · V1');
+  });
 });

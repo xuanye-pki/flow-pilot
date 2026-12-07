@@ -1,0 +1,430 @@
+import { createStore } from 'zustand/vanilla';
+import { ApiError } from '../../infrastructure/http/apiError';
+import type { DocumentSession } from '../../workbench/sessions/useDocumentSessions';
+import {
+  MethodCommandError,
+  type Lambda35PeakCapabilities,
+  type MethodApiClient,
+  type MethodValidationIssue,
+  type MethodValidationResult,
+  type MpWavelengthScanParameters,
+  type WavelengthScanMethodDetail,
+  type WavelengthScanMethodRevision,
+} from './methodApi';
+
+export interface MethodFormFields {
+  name: string;
+  description: string;
+  startWavelengthInput: string;
+  endWavelengthInput: string;
+  intervalInput: string;
+  scanSpeedCode: number;
+  measurementMode: string;
+  slitBandwidthNm: number;
+  uvLampEnabled: boolean;
+  visibleLampEnabled: boolean;
+  lampSwitchWavelengthInput: string;
+}
+
+export interface MethodEditorState {
+  methodId: string;
+  loadState: 'idle' | 'loading' | 'ready' | 'error';
+  loadError: string;
+  detail: WavelengthScanMethodDetail | null;
+  capabilities: Lambda35PeakCapabilities | null;
+  fields: MethodFormFields;
+  busy: 'save' | 'validate' | 'publish' | null;
+  actionError: string;
+  actionNotice: string;
+  currentValidation: MethodValidationResult | null;
+  fieldErrors: Record<string, string>;
+}
+
+const emptyFields: MethodFormFields = {
+  name: '',
+  description: '',
+  startWavelengthInput: '600',
+  endWavelengthInput: '400',
+  intervalInput: '1',
+  scanSpeedCode: 7,
+  measurementMode: 'Absorbance',
+  slitBandwidthNm: 2,
+  uvLampEnabled: true,
+  visibleLampEnabled: true,
+  lampSwitchWavelengthInput: '340',
+};
+
+function fieldsFromDetail(detail: WavelengthScanMethodDetail): MethodFormFields {
+  const p = detail.draftParameters;
+  return {
+    name: detail.name,
+    description: detail.description ?? '',
+    startWavelengthInput: String(p.startWavelengthNm),
+    endWavelengthInput: String(p.endWavelengthNm),
+    intervalInput: String(p.intervalNm),
+    scanSpeedCode: p.scanSpeedCode,
+    measurementMode: p.measurementMode,
+    slitBandwidthNm: p.slitBandwidthNm,
+    uvLampEnabled: p.uvLampEnabled,
+    visibleLampEnabled: p.visibleLampEnabled,
+    lampSwitchWavelengthInput: p.lampSwitchWavelengthNm === null || p.lampSwitchWavelengthNm === undefined
+      ? ''
+      : String(p.lampSwitchWavelengthNm),
+  };
+}
+
+function parseStrictFiniteNumber(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function parseStrictInteger(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed || !/^-?\d+$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+function parseDraftInputs(fields: MethodFormFields): {
+  name: string;
+  description: string | null;
+  parameters: MpWavelengthScanParameters | null;
+  issues: MethodValidationIssue[];
+} {
+  const issues: MethodValidationIssue[] = [];
+  const trimmedName = fields.name.trim();
+  if (!trimmedName) {
+    issues.push({ field: 'name', code: 'InvalidMethodName', message: '方法名称不能为空。' });
+  }
+
+  const start = parseStrictFiniteNumber(fields.startWavelengthInput);
+  if (start === null) {
+    issues.push({ field: 'startWavelengthNm', code: 'InvalidNumber', message: '起始波长必须为有效数值。' });
+  }
+
+  const end = parseStrictFiniteNumber(fields.endWavelengthInput);
+  if (end === null) {
+    issues.push({ field: 'endWavelengthNm', code: 'InvalidNumber', message: '结束波长必须为有效数值。' });
+  }
+
+  const interval = parseStrictFiniteNumber(fields.intervalInput);
+  if (interval === null) {
+    issues.push({ field: 'intervalNm', code: 'InvalidNumber', message: '采点间隔必须为有效数值。' });
+  }
+
+  const dualLamp = fields.uvLampEnabled && fields.visibleLampEnabled;
+  let lampSwitch: number | null = null;
+  if (fields.lampSwitchWavelengthInput.trim() !== '') {
+    const parsedSwitch = parseStrictInteger(fields.lampSwitchWavelengthInput);
+    if (parsedSwitch === null) {
+      if (dualLamp) {
+        issues.push({ field: 'lampSwitchWavelengthNm', code: 'InvalidLampSwitchWavelength', message: '灯切换波长必须为整数。' });
+      }
+    } else {
+      lampSwitch = parsedSwitch;
+    }
+  }
+
+  if (issues.length > 0 || start === null || end === null || interval === null) {
+    return {
+      name: trimmedName,
+      description: fields.description.trim() || null,
+      parameters: null,
+      issues,
+    };
+  }
+
+  return {
+    name: trimmedName,
+    description: fields.description.trim() || null,
+    parameters: {
+      startWavelengthNm: start,
+      endWavelengthNm: end,
+      intervalNm: interval,
+      scanSpeedCode: fields.scanSpeedCode,
+      measurementMode: fields.measurementMode,
+      slitBandwidthNm: fields.slitBandwidthNm,
+      uvLampEnabled: fields.uvLampEnabled,
+      visibleLampEnabled: fields.visibleLampEnabled,
+      lampSwitchWavelengthNm: lampSwitch,
+    },
+    issues: [],
+  };
+}
+
+export function isMethodDirty(detail: WavelengthScanMethodDetail | null, fields: MethodFormFields): boolean {
+  if (!detail) return false;
+  const savedFields = fieldsFromDetail(detail);
+  const normalizeNum = (raw: string) => {
+    const n = parseStrictFiniteNumber(raw);
+    return n === null ? raw.trim() : String(n);
+  };
+  const normalizeOptionalInt = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    const n = parseStrictInteger(trimmed);
+    return n === null ? trimmed : String(n);
+  };
+
+  return (
+    fields.name.trim() !== savedFields.name.trim()
+    || fields.description.trim() !== savedFields.description.trim()
+    || normalizeNum(fields.startWavelengthInput) !== normalizeNum(savedFields.startWavelengthInput)
+    || normalizeNum(fields.endWavelengthInput) !== normalizeNum(savedFields.endWavelengthInput)
+    || normalizeNum(fields.intervalInput) !== normalizeNum(savedFields.intervalInput)
+    || fields.scanSpeedCode !== savedFields.scanSpeedCode
+    || fields.measurementMode !== savedFields.measurementMode
+    || fields.slitBandwidthNm !== savedFields.slitBandwidthNm
+    || fields.uvLampEnabled !== savedFields.uvLampEnabled
+    || fields.visibleLampEnabled !== savedFields.visibleLampEnabled
+    || normalizeOptionalInt(fields.lampSwitchWavelengthInput) !== normalizeOptionalInt(savedFields.lampSwitchWavelengthInput)
+  );
+}
+
+function toFieldErrorMap(issues: readonly MethodValidationIssue[]): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const issue of issues) {
+    if (!map[issue.field]) {
+      map[issue.field] = issue.message;
+    }
+  }
+  return map;
+}
+
+export function createMethodEditorController(
+  methodId: string,
+  api: MethodApiClient,
+  onMetaChange?: (meta: { title: string; dirty: boolean }) => void,
+  onReleased?: () => void,
+) {
+  const store = createStore<MethodEditorState>()(() => ({
+    methodId,
+    loadState: 'idle',
+    loadError: '',
+    detail: null,
+    capabilities: null,
+    fields: emptyFields,
+    busy: null,
+    actionError: '',
+    actionNotice: '',
+    currentValidation: null,
+    fieldErrors: {},
+  }));
+
+  function notifyMeta() {
+    const state = store.getState();
+    if (!state.detail) return;
+    const dirty = state.loadState === 'ready' && isMethodDirty(state.detail, state.fields);
+    const title = state.fields.name.trim() || state.detail.name;
+    onMetaChange?.({ title, dirty });
+  }
+
+  async function load(force = false) {
+    const { loadState } = store.getState();
+    if (loadState === 'loading' || (!force && loadState === 'ready')) return;
+    store.setState({ loadState: 'loading', loadError: '', actionError: '' });
+    try {
+      const [detail, capabilities] = await Promise.all([
+        api.getMethod(methodId),
+        store.getState().capabilities ? Promise.resolve(store.getState().capabilities!) : api.getCapabilities(),
+      ]);
+      const fields = fieldsFromDetail(detail);
+      store.setState({
+        loadState: 'ready',
+        loadError: '',
+        detail,
+        capabilities,
+        fields,
+        currentValidation: null,
+        fieldErrors: {},
+      });
+      notifyMeta();
+    } catch (error) {
+      const message = error instanceof ApiError ? error.message : '无法加载方法详情，请确认 Server 可达后重试。';
+      store.setState({ loadState: 'error', loadError: message });
+    }
+  }
+
+  function setField<K extends keyof MethodFormFields>(key: K, value: MethodFormFields[K]) {
+    const state = store.getState();
+    if (state.loadState !== 'ready' || state.busy !== null) return;
+    const nextFields: MethodFormFields = { ...state.fields, [key]: value };
+    store.setState({
+      fields: nextFields,
+      currentValidation: null,
+      fieldErrors: {},
+      actionError: '',
+      actionNotice: '',
+    });
+    notifyMeta();
+  }
+
+  async function saveDraft(): Promise<boolean> {
+    const state = store.getState();
+    if (state.loadState !== 'ready' || !state.detail || state.busy !== null) return false;
+    const parsed = parseDraftInputs(state.fields);
+    if (!parsed.parameters) {
+      store.setState({
+        fieldErrors: toFieldErrorMap(parsed.issues),
+        actionError: parsed.issues[0]?.message ?? '请修正草稿输入后再保存。',
+      });
+      return false;
+    }
+
+    store.setState({ busy: 'save', actionError: '', actionNotice: '', fieldErrors: {} });
+    try {
+      const saved = await api.saveDraft(methodId, {
+        expectedDraftVersion: state.detail.draftVersion,
+        name: parsed.name,
+        description: parsed.description,
+        parameters: parsed.parameters,
+      });
+      store.setState({
+        detail: saved,
+        fields: fieldsFromDetail(saved),
+        actionNotice: `草稿已保存（草稿版本 ${saved.draftVersion}）。`,
+      });
+      notifyMeta();
+      return true;
+    } catch (error) {
+      if (error instanceof MethodCommandError) {
+        store.setState({
+          actionError: error.message,
+          fieldErrors: toFieldErrorMap(error.issues),
+        });
+      } else {
+        store.setState({
+          actionError: error instanceof ApiError ? error.message : '保存草稿失败，当前工作副本已保留。',
+        });
+      }
+      return false;
+    } finally {
+      store.setState({ busy: null });
+    }
+  }
+
+  async function validate(): Promise<MethodValidationResult | null> {
+    const state = store.getState();
+    if (state.loadState !== 'ready' || !state.detail || state.busy !== null) return null;
+    const parsed = parseDraftInputs(state.fields);
+    if (!parsed.parameters) {
+      const result: MethodValidationResult = {
+        isValid: false,
+        expectedPointCount: null,
+        effectiveLampSwitchWavelengthNm: null,
+        issues: parsed.issues,
+      };
+      store.setState({
+        currentValidation: result,
+        fieldErrors: toFieldErrorMap(parsed.issues),
+        actionError: '',
+        actionNotice: '',
+      });
+      return result;
+    }
+
+    store.setState({ busy: 'validate', actionError: '', actionNotice: '' });
+    try {
+      const result = await api.validate(methodId, {
+        name: parsed.name,
+        description: parsed.description,
+        parameters: parsed.parameters,
+      });
+      store.setState({
+        currentValidation: result,
+        fieldErrors: toFieldErrorMap(result.issues),
+      });
+      return result;
+    } catch (error) {
+      store.setState({
+        actionError: error instanceof ApiError ? error.message : '无法执行参数校验，请检查 Server 连接。',
+      });
+      return null;
+    } finally {
+      store.setState({ busy: null });
+    }
+  }
+
+  async function publish(): Promise<WavelengthScanMethodRevision | null> {
+    const state = store.getState();
+    if (state.loadState !== 'ready' || !state.detail || state.busy !== null) return null;
+    if (isMethodDirty(state.detail, state.fields)) {
+      store.setState({ actionError: '存在未保存的草稿更改，请先保存草稿后再执行显式发布。' });
+      return null;
+    }
+
+    store.setState({ busy: 'publish', actionError: '', actionNotice: '', fieldErrors: {} });
+    try {
+      const revision = await api.publish(methodId, state.detail.draftVersion);
+      const refreshed = await api.getMethod(methodId);
+      store.setState({
+        detail: refreshed,
+        fields: fieldsFromDetail(refreshed),
+        currentValidation: {
+          isValid: true,
+          expectedPointCount: revision.expectedPointCount,
+          effectiveLampSwitchWavelengthNm: revision.effectiveLampSwitchWavelengthNm,
+          issues: [],
+        },
+        fieldErrors: {},
+        actionNotice: `已发布版本 V${revision.revisionNumber}。`,
+      });
+      notifyMeta();
+      return revision;
+    } catch (error) {
+      if (error instanceof MethodCommandError) {
+        store.setState({
+          actionError: error.message,
+          fieldErrors: toFieldErrorMap(error.issues),
+          currentValidation: error.issues.length > 0
+            ? {
+                isValid: false,
+                expectedPointCount: null,
+                effectiveLampSwitchWavelengthNm: null,
+                issues: error.issues,
+              }
+            : store.getState().currentValidation,
+        });
+      } else {
+        store.setState({
+          actionError: error instanceof ApiError ? error.message : '发布失败，请核对版本历史确认结果。',
+        });
+      }
+      return null;
+    } finally {
+      store.setState({ busy: null });
+    }
+  }
+
+  const session: DocumentSession = {
+    commitPendingEdit: () => undefined,
+    closeState: () => {
+      const state = store.getState();
+      if (state.busy !== null || state.loadState === 'loading') return 'saving';
+      return state.loadState === 'ready' && isMethodDirty(state.detail, state.fields) ? 'dirty' : 'clean';
+    },
+    save: () => {
+      const state = store.getState();
+      if (state.loadState !== 'ready' || !state.detail) return Promise.resolve(false);
+      if (!isMethodDirty(state.detail, state.fields)) return Promise.resolve(true);
+      return saveDraft();
+    },
+    release: () => {
+      onReleased?.();
+    },
+  };
+
+  return {
+    store,
+    session,
+    load,
+    setField,
+    saveDraft,
+    validate,
+    publish,
+  };
+}
+
+export type MethodEditorController = ReturnType<typeof createMethodEditorController>;

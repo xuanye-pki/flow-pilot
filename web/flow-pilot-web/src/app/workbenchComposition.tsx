@@ -1,5 +1,6 @@
 import { lazy, useCallback, useEffect, useState, type ReactNode } from 'react';
 import DeveloperBoardOutlinedIcon from '@mui/icons-material/DeveloperBoardOutlined';
+import FolderOpenOutlinedIcon from '@mui/icons-material/FolderOpenOutlined';
 import HistoryIcon from '@mui/icons-material/History';
 import SettingsInputComponentOutlinedIcon from '@mui/icons-material/SettingsInputComponentOutlined';
 import ShowChartIcon from '@mui/icons-material/ShowChart';
@@ -12,6 +13,11 @@ import {
 import type { AcquisitionRecord } from '../features/measurement/acquisitionTypes';
 import { createMockRuntime, mockTaskIds } from '../features/measurement/mockMeasurement';
 import { useAcquisitionConsole, type AcquisitionClients } from '../features/measurement/useAcquisitionConsole';
+import { createMethodApiClient, type MethodApiClient, type WavelengthScanMethodRevisionSummary } from '../features/methods/methodApi';
+import { createMethodEditorController } from '../features/methods/methodEditorStore';
+import { MethodEditorWorkspace } from '../features/methods/MethodEditorWorkspace';
+import { MethodLibraryWorkspace } from '../features/methods/MethodLibraryWorkspace';
+import { MethodRevisionDocument } from '../features/methods/MethodRevisionDocument';
 import { createWorkflowClient } from '../features/workflows/designer/workflowClient';
 import { createWorkflowDocument } from '../features/workflows/designer/workflowDocument';
 import { createWorkflowRunClient } from '../features/workflows/runs/workflowRunClient';
@@ -85,7 +91,11 @@ const liveNavigation = [
   { document: liveDocuments.recovery, icon: SettingsInputComponentOutlinedIcon },
 ];
 
-function createWorkbenchComposition(simulationOnly: boolean, openWorkflow: boolean) {
+function createWorkbenchComposition(
+  simulationOnly: boolean,
+  openWorkflow: boolean,
+  methodApiClient?: MethodApiClient,
+) {
   const query = createWorkbenchQueryClient();
   const demo = createMockRuntime(query);
   const demoNavigation = mockTaskIds.map((taskId) => {
@@ -103,6 +113,73 @@ function createWorkbenchComposition(simulationOnly: boolean, openWorkflow: boole
     };
   });
   const documents = createDocumentStore<WorkbenchDocument>(simulationOnly ? demoNavigation[0].open() : liveDocuments.measurement);
+  const methodsClient = methodApiClient ?? createMethodApiClient();
+
+  function openRevision(revision: WavelengthScanMethodRevisionSummary) {
+    const key = `method-revision:${revision.revisionId}`;
+    const existing = documents.getState().documents.find((doc) => doc.key === key);
+    if (existing) {
+      documents.getState().open(existing);
+      return;
+    }
+    documents.getState().open({
+      key,
+      title: `${revision.methodName} · V${revision.revisionNumber}`,
+      navigationKey: 'methods',
+      readOnly: true,
+      render: () => <MethodRevisionDocument revisionId={revision.revisionId} api={methodsClient} />,
+    });
+  }
+
+  function openMethod(method: { methodId: string; name: string }) {
+    const key = `method:${method.methodId}`;
+    const existing = documents.getState().documents.find((doc) => doc.key === key);
+    if (existing) {
+      documents.getState().open(existing);
+      return;
+    }
+    const controller = createMethodEditorController(
+      method.methodId,
+      methodsClient,
+      ({ title, dirty }) => {
+        documents.getState().updateTitle(key, title);
+        documents.getState().setDirty(key, dirty);
+      },
+    );
+    documents.getState().open({
+      key,
+      title: method.name,
+      navigationKey: 'methods',
+      dirty: false,
+      session: controller.session,
+      render: ({ runtime }) => (
+        <MethodEditorWorkspace
+          controller={controller}
+          instrumentReadiness={{
+            serverReachable: runtime.serverReachable,
+            canAcceptNewWork: runtime.systemStatus?.canAcceptNewWork,
+            linkState: runtime.systemStatus?.deviceHostReadiness.instrumentLinkState,
+            canExecuteNewScan: runtime.systemStatus?.deviceHostReadiness.canExecuteNewScan,
+          }}
+          onOpenRevision={openRevision}
+        />
+      ),
+    });
+  }
+
+  const methodsLibrary: WorkbenchDocument = {
+    key: 'methods',
+    title: '方法库',
+    navigationKey: 'methods',
+    render: ({ dense }) => (
+      <MethodLibraryWorkspace
+        api={methodsClient}
+        dense={dense}
+        onOpenMethod={openMethod}
+      />
+    ),
+  };
+
   const workflow = createWorkflowDocument(simulationOnly ? undefined : createWorkflowClient());
   const workflowDesigner: WorkbenchDocument = {
     key: 'workflow-designer', title: '工作流设计器', navigationKey: 'workflow-designer',
@@ -123,14 +200,29 @@ function createWorkbenchComposition(simulationOnly: boolean, openWorkflow: boole
   };
   return {
     query, documents, demoNavigation, workflowDesigner,
-    liveNavigation: [...liveNavigation, { document: workflowRuns, icon: PlayCircleOutlinedIcon }],
+    liveNavigation: [
+      liveNavigation[0],
+      liveNavigation[1],
+      { document: methodsLibrary, icon: FolderOpenOutlinedIcon },
+      liveNavigation[2],
+      liveNavigation[3],
+      { document: workflowRuns, icon: PlayCircleOutlinedIcon },
+    ],
   };
 }
 
-export type WorkbenchProps = AcquisitionClients & { simulationOnly?: boolean; openWorkflow?: boolean };
+export type WorkbenchProps = AcquisitionClients & {
+  methods?: MethodApiClient;
+  simulationOnly?: boolean;
+  openWorkflow?: boolean;
+};
 
-export function useWorkbenchComposition(simulationOnly: boolean, openWorkflow: boolean, clients: AcquisitionClients) {
-  const [composition] = useState(() => createWorkbenchComposition(simulationOnly, openWorkflow));
+export function useWorkbenchComposition(
+  simulationOnly: boolean,
+  openWorkflow: boolean,
+  clients: AcquisitionClients & { methods?: MethodApiClient },
+) {
+  const [composition] = useState(() => createWorkbenchComposition(simulationOnly, openWorkflow, clients.methods));
   const runtime = useAcquisitionConsole(clients, { enabled: !simulationOnly });
   const { api, setRegisteredInstruments } = runtime;
 
