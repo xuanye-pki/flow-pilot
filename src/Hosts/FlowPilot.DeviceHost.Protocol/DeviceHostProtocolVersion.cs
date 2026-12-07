@@ -5,5 +5,5 @@ namespace FlowPilot.DeviceHost.Protocol;
 /// </summary>
 public static class DeviceHostProtocolVersion
 {
-    public const string Current = "v1.3";
+    public const string Current = "v1.4";
 }

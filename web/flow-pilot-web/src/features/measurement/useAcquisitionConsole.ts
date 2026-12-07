@@ -516,7 +516,7 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
         isPartial: true,
         pointCount: 0,
         xUnit: 'nm',
-        yUnit: 'A',
+        yUnit: created.resultUnit || 'A',
         points: [],
       });
       setArtifactInfo(null);

@@ -37,7 +37,8 @@ public sealed record CommandFaultRule(
     PhoenixResponseType? OverrideResponse = null,
     bool DropSilently = false,
     bool DisconnectAfterAck = false,
-    int RemainingCount = 1);
+    int RemainingCount = 1,
+    byte[]? OverridePayload = null);
 
 public sealed record AutoSamplerFaultRule(
     string? ErrorResponse = null,

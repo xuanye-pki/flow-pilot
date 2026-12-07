@@ -96,6 +96,16 @@ internal sealed class InstrumentAcquisitionPortAdapter(
     {
         try
         {
+            OpticalSetupCommandParameters? opticalSetup = command.SlitPositionIndex.HasValue
+                ? new OpticalSetupCommandParameters(
+                    SlitPositionIndex: command.SlitPositionIndex.Value,
+                    SlitBandwidthNm: command.SlitBandwidthNm ?? 2.0,
+                    UvLampEnabled: command.UvLampEnabled ?? true,
+                    VisibleLampEnabled: command.VisibleLampEnabled ?? true,
+                    LampSwitchWavelengthNm: command.LampSwitchWavelengthNm,
+                    MeasurementMode: command.MeasurementMode ?? "Absorbance")
+                : null;
+
             var result = await deviceHostGateway.DispatchPassiveScanAsync(
                 new PassiveScanCommandRequest(
                     OperationId: command.OperationId.ToString("D"),
@@ -109,7 +119,8 @@ internal sealed class InstrumentAcquisitionPortAdapter(
                     ScanSpeedCode: command.ScanSpeedCode,
                     ExpectedConnectionSessionId: command.ExpectedConnectionSessionId ?? string.Empty,
                     ExpectedAccessSessionId: command.ExpectedAccessSessionId ?? string.Empty,
-                    AuthorityEpoch: command.AuthorityEpoch),
+                    AuthorityEpoch: command.AuthorityEpoch,
+                    OpticalSetup: opticalSetup),
                 cancellationToken).ConfigureAwait(false);
 
             var status = result.Status switch
@@ -193,6 +204,26 @@ internal sealed class InstrumentAcquisitionPortAdapter(
                 operationId.ToString("D"),
                 cancellationToken).ConfigureAwait(false);
 
+            var deviceEvidence = result.OpticalEvidence is { } ev
+                ? new OpticalVerificationEvidence(
+                    ev.Stage,
+                    ev.BlockingReason,
+                    ev.SlitApplied,
+                    ev.VerifiedSlitPositionIndex,
+                    ev.VerifiedSlitBandwidthNm,
+                    ev.LampsApplied,
+                    ev.VerifiedUvLampEnabled,
+                    ev.VerifiedVisibleLampEnabled,
+                    ev.LampSwitchApplied,
+                    ev.VerifiedLampSwitchWavelengthNm,
+                    ev.SpeedApplied,
+                    ev.VerifiedScanSpeedCode,
+                    ev.ReadinessVerified,
+                    ev.BaselineOrReferenceVerified,
+                    ev.UnverifiedFields,
+                    ev.ObservedAtUtc)
+                : null;
+
             return new QueryInstrumentOperationOutcome(
                 Reachable: true,
                 Found: result.Found,
@@ -203,7 +234,8 @@ internal sealed class InstrumentAcquisitionPortAdapter(
                 UnackedChunkCount: result.UnackedChunkCount,
                 EvidenceGap: result.EvidenceGap,
                 Detail: result.Detail,
-                RequiresRecoveryConfirmation: result.RequiresRecoveryConfirmation);
+                RequiresRecoveryConfirmation: result.RequiresRecoveryConfirmation,
+                DeviceEvidence: deviceEvidence);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

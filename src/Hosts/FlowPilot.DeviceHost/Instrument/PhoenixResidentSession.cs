@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Text.Json;
 using FlowPilot.DeviceHost.Protocol;
 using FlowPilot.DeviceHost.Protocol.V1;
 using FlowPilot.DeviceHost.Storage;
@@ -67,6 +68,32 @@ public sealed record FrozenScanPermit(
     string AccessSessionId,
     long AuthorityEpoch);
 
+public sealed record OpticalSetupOptions(
+    int SlitPositionIndex,
+    double SlitBandwidthNm,
+    bool UvLampEnabled,
+    bool VisibleLampEnabled,
+    int? LampSwitchWavelengthNm,
+    string MeasurementMode);
+
+public sealed record OpticalVerificationEvidenceSnapshot(
+    string Stage,
+    string? BlockingReason,
+    bool SlitApplied,
+    int? VerifiedSlitPositionIndex,
+    double? VerifiedSlitBandwidthNm,
+    bool LampsApplied,
+    bool? VerifiedUvLampEnabled,
+    bool? VerifiedVisibleLampEnabled,
+    bool LampSwitchApplied,
+    int? VerifiedLampSwitchWavelengthNm,
+    bool SpeedApplied,
+    uint? VerifiedScanSpeedCode,
+    bool ReadinessVerified,
+    bool BaselineOrReferenceVerified,
+    IReadOnlyList<string> UnverifiedFields,
+    DateTimeOffset? ObservedAtUtc);
+
 public sealed record PassiveScanDispatchCommand(
     string OperationId,
     string DeviceCommandId,
@@ -79,7 +106,8 @@ public sealed record PassiveScanDispatchCommand(
     double IntervalNm,
     PhoenixScanSpeed ScanSpeed,
     string? ExpectedConnectionSessionId = null,
-    FrozenScanPermit? FrozenPermit = null);
+    FrozenScanPermit? FrozenPermit = null,
+    OpticalSetupOptions? OpticalSetup = null);
 
 public sealed record PassiveScanDispatchOutcome(
     PreInvokeJournalOutcome JournalOutcome,
@@ -126,6 +154,8 @@ public sealed record RebuildInstrumentSessionOutcome(
 /// </summary>
 public sealed class PhoenixResidentSession : IAsyncDisposable
 {
+    private static readonly JsonSerializerOptions EvidenceJsonOptions = new(JsonSerializerDefaults.Web);
+
     private readonly RuntimeGateState? _runtimeGateState;
     private readonly PhoenixConnectionOptions _options;
     private readonly PhoenixTcpTransport _transport = new();
@@ -1600,8 +1630,9 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         if (!loginExchange.Succeeded ||
             loginExchange.FinalResponse is not { ResponseType: PhoenixResponseType.Success })
         {
+            var actionLabel = action == PhoenixLoginType.Login ? "login" : "logout";
             var reason = loginExchange.FinalResponse?.ResponseType.ToString() ?? loginExchange.ErrorDetail ?? "Unknown";
-            throw new InvalidOperationException($"Exclusive Controller {action} failed: {reason}");
+            throw new InvalidOperationException($"Exclusive Controller {actionLabel} failed: {reason}");
         }
     }
 
@@ -1902,6 +1933,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         var emptyReads = 0;
         DateTimeOffset? lastSpaceCheckUtc = null;
         var shouldStartReconnect = false;
+        OpticalVerificationEvidenceSnapshot? verifiedOpticalEvidence = null;
 
         try
         {
@@ -1923,7 +1955,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 await Journal.TransitionOperationStateAsync(
                     command.OperationId, JournalExecutionState.InFlight).ConfigureAwait(false);
 
-                // Authoritative post-InFlight linearization check: zero awaits remain before writing SetScanSpeed to _transport.
+                // Authoritative post-InFlight linearization check: zero awaits remain before writing to _transport.
                 if (!TryEnterPhysicalInvokeWindow(command, out var postInFlightDisconnected, out var postInFlightDetail))
                 {
                     await Journal.TransitionOperationStateAsync(
@@ -1935,37 +1967,51 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                     return;
                 }
 
-                var speedExchange = await _transport.SendSingleResponseAsync(
-                    PhoenixCommandIds.SetScanSpeed,
-                    [(byte)command.ScanSpeed],
-                    _options.CommandTimeout).ConfigureAwait(false);
-
-                if (!speedExchange.Succeeded || speedExchange.FinalResponse?.ResponseType != PhoenixResponseType.Success)
+                if (command.OpticalSetup is { } opticalSetup)
                 {
-                    if (speedExchange.TimedOut && IsConnected)
+                    var setupResult = await ExecuteOpticalSetupAndReadinessAsync(command, opticalSetup).ConfigureAwait(false);
+                    if (!setupResult.Succeeded)
                     {
-                        _pollingTimeoutHold = true;
-                        _canAcceptNewOrdinaryWork = false;
-                        NotifyStatusSnapshotChanged();
+                        shouldStartReconnect = setupResult.ShouldStartReconnect;
+                        return;
                     }
 
-                    if (speedExchange.Disconnected || !IsConnected)
-                    {
-                        _canAcceptNewOrdinaryWork = false;
-                        await Journal.MarkRequiresRecoveryConfirmationAsync(
-                            "Instrument TCP disconnected during SetScanSpeed.",
-                            CancellationToken.None).ConfigureAwait(false);
-                        HostEventEmitted?.Invoke("InstrumentDisconnected", command.OperationId, nextPointIndex, speedExchange.ErrorDetail);
-                        shouldStartReconnect = true;
-                    }
+                    verifiedOpticalEvidence = setupResult.Evidence;
+                }
+                else
+                {
+                    var speedExchange = await _transport.SendSingleResponseAsync(
+                        PhoenixCommandIds.SetScanSpeed,
+                        [(byte)command.ScanSpeed],
+                        _options.CommandTimeout).ConfigureAwait(false);
 
-                    var unknownOutcome = speedExchange.TimedOut || speedExchange.Disconnected;
-                    await Journal.TransitionOperationStateAsync(
-                        command.OperationId,
-                        unknownOutcome ? JournalExecutionState.Unknown : JournalExecutionState.Failed,
-                        detail: $"SetScanSpeed failed: {speedExchange.ErrorDetail ?? speedExchange.FinalResponse?.ResponseType.ToString()}",
-                        requiresRecoveryConfirmation: unknownOutcome).ConfigureAwait(false);
-                    return;
+                    if (!speedExchange.Succeeded || speedExchange.FinalResponse?.ResponseType != PhoenixResponseType.Success)
+                    {
+                        if (speedExchange.TimedOut && IsConnected)
+                        {
+                            _pollingTimeoutHold = true;
+                            _canAcceptNewOrdinaryWork = false;
+                            NotifyStatusSnapshotChanged();
+                        }
+
+                        if (speedExchange.Disconnected || !IsConnected)
+                        {
+                            _canAcceptNewOrdinaryWork = false;
+                            await Journal.MarkRequiresRecoveryConfirmationAsync(
+                                "Instrument TCP disconnected during SetScanSpeed.",
+                                CancellationToken.None).ConfigureAwait(false);
+                            HostEventEmitted?.Invoke("InstrumentDisconnected", command.OperationId, nextPointIndex, speedExchange.ErrorDetail);
+                            shouldStartReconnect = true;
+                        }
+
+                        var unknownOutcome = speedExchange.TimedOut || speedExchange.Disconnected;
+                        await Journal.TransitionOperationStateAsync(
+                            command.OperationId,
+                            unknownOutcome ? JournalExecutionState.Unknown : JournalExecutionState.Failed,
+                            detail: $"SetScanSpeed failed: {speedExchange.ErrorDetail ?? speedExchange.FinalResponse?.ResponseType.ToString()}",
+                            requiresRecoveryConfirmation: unknownOutcome).ConfigureAwait(false);
+                        return;
+                    }
                 }
 
                 var scanArgs = PhoenixPayloadCodec.EncodeScanRangeRequest(
@@ -2094,9 +2140,23 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                         }
 
                         ReleaseActiveOperation(command.OperationId);
-                        await Journal.TransitionOperationStateAsync(
+                        string? completedEvidenceJson = null;
+                        if (verifiedOpticalEvidence is not null)
+                        {
+                            completedEvidenceJson = JsonSerializer.Serialize(
+                                verifiedOpticalEvidence with
+                                {
+                                    Stage = "Completed",
+                                    BlockingReason = null,
+                                    ObservedAtUtc = _timeProvider.GetUtcNow(),
+                                },
+                                EvidenceJsonOptions);
+                        }
+
+                        await Journal.TransitionOperationStateWithEvidenceAsync(
                             command.OperationId,
                             JournalExecutionState.Completed,
+                            completedEvidenceJson,
                             observedPoints: nextPointIndex).ConfigureAwait(false);
                         HostEventEmitted?.Invoke("ScanCompleted", command.OperationId, nextPointIndex, null);
                         completedInsideSerialChannel = true;
@@ -2889,6 +2949,407 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         }
 
         return (int)Math.Min(estimated, 100_000.0);
+    }
+
+    private sealed record OpticalSetupOutcome(
+        bool Succeeded,
+        bool ShouldStartReconnect,
+        OpticalVerificationEvidenceSnapshot? Evidence);
+
+    private async Task<OpticalSetupOutcome> ExecuteOpticalSetupAndReadinessAsync(
+        PassiveScanDispatchCommand command,
+        OpticalSetupOptions optical)
+    {
+        var stage = "ReadinessCheck";
+        bool readinessVerified = false;
+        bool baselineOrReferenceVerified = false;
+        bool slitApplied = false;
+        int? verifiedSlitPositionIndex = null;
+        double? verifiedSlitBandwidthNm = null;
+        bool lampsApplied = false;
+        bool? verifiedUvLampEnabled = null;
+        bool? verifiedVisibleLampEnabled = null;
+        bool lampSwitchApplied = false;
+        int? verifiedLampSwitchWavelengthNm = null;
+        bool speedApplied = false;
+        uint? verifiedScanSpeedCode = null;
+        var unverifiedFields = new List<string>();
+
+        OpticalVerificationEvidenceSnapshot BuildEvidence(string? blockingReason) => new(
+            Stage: stage,
+            BlockingReason: blockingReason,
+            SlitApplied: slitApplied,
+            VerifiedSlitPositionIndex: verifiedSlitPositionIndex,
+            VerifiedSlitBandwidthNm: verifiedSlitBandwidthNm,
+            LampsApplied: lampsApplied,
+            VerifiedUvLampEnabled: verifiedUvLampEnabled,
+            VerifiedVisibleLampEnabled: verifiedVisibleLampEnabled,
+            LampSwitchApplied: lampSwitchApplied,
+            VerifiedLampSwitchWavelengthNm: verifiedLampSwitchWavelengthNm,
+            SpeedApplied: speedApplied,
+            VerifiedScanSpeedCode: verifiedScanSpeedCode,
+            ReadinessVerified: readinessVerified,
+            BaselineOrReferenceVerified: baselineOrReferenceVerified,
+            UnverifiedFields: unverifiedFields.Distinct(StringComparer.Ordinal).ToArray(),
+            ObservedAtUtc: _timeProvider.GetUtcNow());
+
+        async Task<OpticalSetupOutcome> FailExchangeAsync(
+            PhoenixWireExchange exchange,
+            string stepName,
+            string? explicitReason = null)
+        {
+            var shouldReconnect = false;
+            if (exchange.TimedOut && IsConnected)
+            {
+                _pollingTimeoutHold = true;
+                _canAcceptNewOrdinaryWork = false;
+                NotifyStatusSnapshotChanged();
+            }
+
+            if (exchange.Disconnected || !IsConnected)
+            {
+                _canAcceptNewOrdinaryWork = false;
+                await Journal.MarkRequiresRecoveryConfirmationAsync(
+                    $"Instrument TCP disconnected during {stepName}.",
+                    CancellationToken.None).ConfigureAwait(false);
+                HostEventEmitted?.Invoke("InstrumentDisconnected", command.OperationId, 0, exchange.ErrorDetail);
+                shouldReconnect = true;
+            }
+
+            var unknownOutcome = exchange.TimedOut || exchange.Disconnected;
+            var reason = explicitReason ??
+                $"{stepName} failed: {exchange.ErrorDetail ?? exchange.FinalResponse?.ResponseType.ToString() ?? "NoResponse"}";
+            var evidence = BuildEvidence(reason);
+            await Journal.TransitionOperationStateWithEvidenceAsync(
+                command.OperationId,
+                unknownOutcome ? JournalExecutionState.Unknown : JournalExecutionState.Failed,
+                JsonSerializer.Serialize(evidence, EvidenceJsonOptions),
+                detail: reason,
+                requiresRecoveryConfirmation: unknownOutcome).ConfigureAwait(false);
+            return new OpticalSetupOutcome(false, shouldReconnect, evidence);
+        }
+
+        async Task<OpticalSetupOutcome> FailValidationAsync(string reason)
+        {
+            var evidence = BuildEvidence(reason);
+            await Journal.TransitionOperationStateWithEvidenceAsync(
+                command.OperationId,
+                JournalExecutionState.Failed,
+                JsonSerializer.Serialize(evidence, EvidenceJsonOptions),
+                detail: reason).ConfigureAwait(false);
+            return new OpticalSetupOutcome(false, false, evidence);
+        }
+
+        // 1. Readiness & baseline/reference verification (Idle + Calibration + Dark/Reference signal).
+        var sysStateEx = await _transport.SendSingleResponseAsync(
+            PhoenixCommandIds.GetSysState,
+            arguments: null,
+            _options.CommandTimeout).ConfigureAwait(false);
+        if (!sysStateEx.Succeeded || sysStateEx.FinalResponse is not { ResponseType: PhoenixResponseType.Success, Data.Length: >= 5 })
+        {
+            return await FailExchangeAsync(sysStateEx, "GetSysState").ConfigureAwait(false);
+        }
+
+        var observedSysState = (PhoenixSystemState)sysStateEx.FinalResponse.Data[0];
+        var observedErrorCode = BinaryPrimitives.ReadUInt32LittleEndian(sysStateEx.FinalResponse.Data.AsSpan(1, 4));
+        _lastObservedState = observedSysState;
+        _lastObservedErrorCode = observedErrorCode;
+        if (observedSysState != PhoenixSystemState.Idle || observedErrorCode != 0)
+        {
+            return await FailValidationAsync($"仪器当前不处于就绪空闲状态（状态={observedSysState}，错误码={observedErrorCode}）。").ConfigureAwait(false);
+        }
+
+        var calEx = await _transport.SendSingleResponseAsync(
+            PhoenixCommandIds.GetPowerOnCalibrationState,
+            arguments: null,
+            _options.CommandTimeout).ConfigureAwait(false);
+        if (!calEx.Succeeded || calEx.FinalResponse is not { ResponseType: PhoenixResponseType.Success, Data.Length: >= 1 })
+        {
+            return await FailExchangeAsync(calEx, "GetPowerOnCalibrationState").ConfigureAwait(false);
+        }
+
+        if (calEx.FinalResponse.Data[0] == 0)
+        {
+            return await FailValidationAsync("仪器开机校准未完成（GetPowerOnCalibrationState=0），无法应用光学设置并开始扫描。").ConfigureAwait(false);
+        }
+
+        var darkEx = await _transport.SendSingleResponseAsync(
+            PhoenixCommandIds.GetDarkSignal,
+            arguments: null,
+            _options.CommandTimeout).ConfigureAwait(false);
+        if (!darkEx.Succeeded || darkEx.FinalResponse is not { ResponseType: PhoenixResponseType.Success, Data.Length: >= 1 })
+        {
+            return await FailExchangeAsync(darkEx, "GetDarkSignal").ConfigureAwait(false);
+        }
+
+        var refEx = await _transport.SendSingleResponseAsync(
+            PhoenixCommandIds.ReadPoint,
+            arguments: null,
+            _options.CommandTimeout).ConfigureAwait(false);
+        if (!refEx.Succeeded || refEx.FinalResponse is not { ResponseType: PhoenixResponseType.Success, Data.Length: >= 8 })
+        {
+            return await FailExchangeAsync(refEx, "ReadPoint").ConfigureAwait(false);
+        }
+
+        var (sampleAdc, referenceAdc) = PhoenixPayloadCodec.DecodePointPair(refEx.FinalResponse.Data);
+        if (referenceAdc <= 0 || sampleAdc <= 0)
+        {
+            return await FailValidationAsync($"参比/暗电流基线能量检查未通过（SampleADC={sampleAdc}, ReferenceADC={referenceAdc}）。").ConfigureAwait(false);
+        }
+
+        readinessVerified = true;
+        baselineOrReferenceVerified = true;
+        await Journal.UpdateOperationOpticalEvidenceAsync(
+            command.OperationId,
+            JsonSerializer.Serialize(BuildEvidence(null), EvidenceJsonOptions)).ConfigureAwait(false);
+
+        // 2. Apply optical settings: slit -> lamps -> (optional) lamp switch -> scan speed.
+        stage = "SlitSetup";
+        if (optical.SlitPositionIndex is < 0 or > 3)
+        {
+            return await FailValidationAsync($"不支持的狭缝位置索引：{optical.SlitPositionIndex}。").ConfigureAwait(false);
+        }
+
+        var slitEx = await _transport.SendMultiResponseAsync(
+            PhoenixCommandIds.MoveSlitsPositionIndex,
+            [(byte)optical.SlitPositionIndex],
+            _options.CommandTimeout).ConfigureAwait(false);
+        if (!slitEx.Succeeded || slitEx.FinalResponse?.ResponseType != PhoenixResponseType.Success)
+        {
+            return await FailExchangeAsync(slitEx, "MoveSlitsPositionIndex").ConfigureAwait(false);
+        }
+
+        slitApplied = true;
+        await Journal.UpdateOperationOpticalEvidenceAsync(
+            command.OperationId,
+            JsonSerializer.Serialize(BuildEvidence(null), EvidenceJsonOptions)).ConfigureAwait(false);
+
+        stage = "LampSetup";
+        if (!optical.UvLampEnabled && !optical.VisibleLampEnabled)
+        {
+            return await FailValidationAsync("UV 灯与可见光灯至少需启用一个。").ConfigureAwait(false);
+        }
+
+        byte targetMask = 0x03;
+        byte opsMask = 0x00;
+        if (optical.UvLampEnabled) opsMask |= 0x01;
+        if (optical.VisibleLampEnabled) opsMask |= 0x02;
+
+        var lampEx = await _transport.SendMultiResponseAsync(
+            PhoenixCommandIds.LampControl,
+            [targetMask, opsMask],
+            _options.CommandTimeout).ConfigureAwait(false);
+        if (!lampEx.Succeeded || lampEx.FinalResponse?.ResponseType != PhoenixResponseType.Success)
+        {
+            return await FailExchangeAsync(lampEx, "LampControl").ConfigureAwait(false);
+        }
+
+        lampsApplied = true;
+        await Journal.UpdateOperationOpticalEvidenceAsync(
+            command.OperationId,
+            JsonSerializer.Serialize(BuildEvidence(null), EvidenceJsonOptions)).ConfigureAwait(false);
+
+        var isDualLamp = optical.UvLampEnabled && optical.VisibleLampEnabled;
+        if (isDualLamp)
+        {
+            stage = "LampSwitchSetup";
+            if (optical.LampSwitchWavelengthNm is not { } switchNm)
+            {
+                return await FailValidationAsync("双灯模式下缺少有效的灯切换波长。").ConfigureAwait(false);
+            }
+
+            var switchEx = await _transport.SendMultiResponseAsync(
+                PhoenixCommandIds.SetLampChangePoint,
+                PhoenixPayloadCodec.EncodeInt32(switchNm),
+                _options.CommandTimeout).ConfigureAwait(false);
+            if (!switchEx.Succeeded || switchEx.FinalResponse?.ResponseType != PhoenixResponseType.Success)
+            {
+                return await FailExchangeAsync(switchEx, "SetLampChangePoint").ConfigureAwait(false);
+            }
+
+            lampSwitchApplied = true;
+            await Journal.UpdateOperationOpticalEvidenceAsync(
+                command.OperationId,
+                JsonSerializer.Serialize(BuildEvidence(null), EvidenceJsonOptions)).ConfigureAwait(false);
+        }
+
+        stage = "SpeedSetup";
+        var speedEx = await _transport.SendSingleResponseAsync(
+            PhoenixCommandIds.SetScanSpeed,
+            [(byte)command.ScanSpeed],
+            _options.CommandTimeout).ConfigureAwait(false);
+        if (!speedEx.Succeeded || speedEx.FinalResponse?.ResponseType != PhoenixResponseType.Success)
+        {
+            return await FailExchangeAsync(speedEx, "SetScanSpeed").ConfigureAwait(false);
+        }
+
+        speedApplied = true;
+        await Journal.UpdateOperationOpticalEvidenceAsync(
+            command.OperationId,
+            JsonSerializer.Serialize(BuildEvidence(null), EvidenceJsonOptions)).ConfigureAwait(false);
+
+        // 3. Readback verification.
+        stage = "ReadbackVerification";
+
+        var entIdxEx = await _transport.SendSingleResponseAsync(
+            PhoenixCommandIds.ReadPositionIndex,
+            [(byte)PhoenixMotorType.EntranceSlit],
+            _options.CommandTimeout).ConfigureAwait(false);
+        if (entIdxEx.TimedOut || entIdxEx.Disconnected)
+        {
+            return await FailExchangeAsync(entIdxEx, "ReadPositionIndex(EntranceSlit)").ConfigureAwait(false);
+        }
+
+        var exitIdxEx = await _transport.SendSingleResponseAsync(
+            PhoenixCommandIds.ReadPositionIndex,
+            [(byte)PhoenixMotorType.ExitSlit],
+            _options.CommandTimeout).ConfigureAwait(false);
+        if (exitIdxEx.TimedOut || exitIdxEx.Disconnected)
+        {
+            return await FailExchangeAsync(exitIdxEx, "ReadPositionIndex(ExitSlit)").ConfigureAwait(false);
+        }
+
+        var entStepsEx = await _transport.SendSingleResponseAsync(
+            PhoenixCommandIds.GetMotorCurrentSteps,
+            [(byte)PhoenixMotorType.EntranceSlit],
+            _options.CommandTimeout).ConfigureAwait(false);
+        if (entStepsEx.TimedOut || entStepsEx.Disconnected)
+        {
+            return await FailExchangeAsync(entStepsEx, "GetMotorCurrentSteps(EntranceSlit)").ConfigureAwait(false);
+        }
+
+        var exitStepsEx = await _transport.SendSingleResponseAsync(
+            PhoenixCommandIds.GetMotorCurrentSteps,
+            [(byte)PhoenixMotorType.ExitSlit],
+            _options.CommandTimeout).ConfigureAwait(false);
+        if (exitStepsEx.TimedOut || exitStepsEx.Disconnected)
+        {
+            return await FailExchangeAsync(exitStepsEx, "GetMotorCurrentSteps(ExitSlit)").ConfigureAwait(false);
+        }
+
+        if (!entIdxEx.Succeeded || entIdxEx.FinalResponse?.ResponseType != PhoenixResponseType.Success ||
+            !exitIdxEx.Succeeded || exitIdxEx.FinalResponse?.ResponseType != PhoenixResponseType.Success ||
+            !entStepsEx.Succeeded || entStepsEx.FinalResponse is not { ResponseType: PhoenixResponseType.Success, Data.Length: >= 4 } ||
+            !exitStepsEx.Succeeded || exitStepsEx.FinalResponse is not { ResponseType: PhoenixResponseType.Success, Data.Length: >= 4 })
+        {
+            unverifiedFields.Add("slitPositionIndex");
+            unverifiedFields.Add("slitBandwidthNm");
+            return await FailValidationAsync("狭缝位置回读失败，无法核实实际狭缝带宽。").ConfigureAwait(false);
+        }
+
+        var entTable = PhoenixPayloadCodec.DecodeInt32List(entIdxEx.FinalResponse.Data);
+        var exitTable = PhoenixPayloadCodec.DecodeInt32List(exitIdxEx.FinalResponse.Data);
+        var entStep = BinaryPrimitives.ReadInt32LittleEndian(entStepsEx.FinalResponse.Data);
+        var exitStep = BinaryPrimitives.ReadInt32LittleEndian(exitStepsEx.FinalResponse.Data);
+        var entPosIdx = entTable.IndexOf(entStep);
+        var exitPosIdx = exitTable.IndexOf(exitStep);
+
+        if (entPosIdx < 0 || exitPosIdx < 0 || entPosIdx != exitPosIdx)
+        {
+            unverifiedFields.Add("slitPositionIndex");
+            unverifiedFields.Add("slitBandwidthNm");
+            return await FailValidationAsync($"狭缝回读步数与档位表不一致（入口={entPosIdx}，出口={exitPosIdx}）。").ConfigureAwait(false);
+        }
+
+        verifiedSlitPositionIndex = entPosIdx;
+        verifiedSlitBandwidthNm = entPosIdx switch
+        {
+            0 => 0.5,
+            1 => 1.0,
+            2 => 2.0,
+            3 => 4.0,
+            _ => null,
+        };
+        if (verifiedSlitBandwidthNm is null)
+        {
+            unverifiedFields.Add("slitBandwidthNm");
+        }
+
+        if (entPosIdx != optical.SlitPositionIndex)
+        {
+            return await FailValidationAsync(
+                $"狭缝带宽回读核验不符：请求索引 {optical.SlitPositionIndex} ({optical.SlitBandwidthNm:0.#} nm)，实际回读索引 {entPosIdx}。").ConfigureAwait(false);
+        }
+
+        var lampReadEx = await _transport.SendSingleResponseAsync(
+            PhoenixCommandIds.GetLampState,
+            arguments: null,
+            _options.CommandTimeout).ConfigureAwait(false);
+        if (lampReadEx.TimedOut || lampReadEx.Disconnected)
+        {
+            return await FailExchangeAsync(lampReadEx, "GetLampState").ConfigureAwait(false);
+        }
+
+        if (!lampReadEx.Succeeded || lampReadEx.FinalResponse is not { ResponseType: PhoenixResponseType.Success, Data.Length: >= 1 })
+        {
+            unverifiedFields.Add("uvLampEnabled");
+            unverifiedFields.Add("visibleLampEnabled");
+            return await FailValidationAsync("光源状态回读失败，无法核实 UV/可见光灯状态。").ConfigureAwait(false);
+        }
+
+        var lampMask = lampReadEx.FinalResponse.Data[0];
+        verifiedUvLampEnabled = (lampMask & 0x01) != 0;
+        verifiedVisibleLampEnabled = (lampMask & 0x02) != 0;
+        if (verifiedUvLampEnabled != optical.UvLampEnabled || verifiedVisibleLampEnabled != optical.VisibleLampEnabled)
+        {
+            return await FailValidationAsync(
+                $"光源状态回读核验不符：请求 UV={optical.UvLampEnabled}/Vis={optical.VisibleLampEnabled}，实际 UV={verifiedUvLampEnabled}/Vis={verifiedVisibleLampEnabled}。").ConfigureAwait(false);
+        }
+
+        if (isDualLamp)
+        {
+            var switchReadEx = await _transport.SendSingleResponseAsync(
+                PhoenixCommandIds.GetLampChangePoint,
+                arguments: null,
+                _options.CommandTimeout).ConfigureAwait(false);
+            if (switchReadEx.TimedOut || switchReadEx.Disconnected)
+            {
+                return await FailExchangeAsync(switchReadEx, "GetLampChangePoint").ConfigureAwait(false);
+            }
+
+            if (!switchReadEx.Succeeded || switchReadEx.FinalResponse is not { ResponseType: PhoenixResponseType.Success, Data.Length: >= 4 })
+            {
+                unverifiedFields.Add("lampSwitchWavelengthNm");
+                return await FailValidationAsync("灯切换波长回读失败，无法核实双灯切换点。").ConfigureAwait(false);
+            }
+
+            verifiedLampSwitchWavelengthNm = BinaryPrimitives.ReadInt32LittleEndian(switchReadEx.FinalResponse.Data);
+            if (verifiedLampSwitchWavelengthNm != optical.LampSwitchWavelengthNm)
+            {
+                return await FailValidationAsync(
+                    $"灯切换波长回读核验不符：请求 {optical.LampSwitchWavelengthNm} nm，实际 {verifiedLampSwitchWavelengthNm} nm。").ConfigureAwait(false);
+            }
+        }
+
+        var speedReadEx = await _transport.SendSingleResponseAsync(
+            PhoenixCommandIds.GetScanSpeed,
+            arguments: null,
+            _options.CommandTimeout).ConfigureAwait(false);
+        if (speedReadEx.TimedOut || speedReadEx.Disconnected)
+        {
+            return await FailExchangeAsync(speedReadEx, "GetScanSpeed").ConfigureAwait(false);
+        }
+
+        if (!speedReadEx.Succeeded || speedReadEx.FinalResponse is not { ResponseType: PhoenixResponseType.Success, Data.Length: >= 1 })
+        {
+            unverifiedFields.Add("scanSpeedCode");
+            return await FailValidationAsync("扫描速度回读失败，无法核实当前扫描速度码。").ConfigureAwait(false);
+        }
+
+        verifiedScanSpeedCode = speedReadEx.FinalResponse.Data[0];
+        if (verifiedScanSpeedCode != (uint)command.ScanSpeed)
+        {
+            return await FailValidationAsync(
+                $"扫描速度回读核验不符：请求速度码 {(uint)command.ScanSpeed}，实际速度码 {verifiedScanSpeedCode}。").ConfigureAwait(false);
+        }
+
+        stage = "ScanExecution";
+        var verifiedEvidence = BuildEvidence(null);
+        await Journal.UpdateOperationOpticalEvidenceAsync(
+            command.OperationId,
+            JsonSerializer.Serialize(verifiedEvidence, EvidenceJsonOptions)).ConfigureAwait(false);
+
+        return new OpticalSetupOutcome(true, false, verifiedEvidence);
     }
 
     private void ReleaseActiveOperation(string operationId)

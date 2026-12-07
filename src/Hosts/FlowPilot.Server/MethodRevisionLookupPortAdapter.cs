@@ -17,13 +17,32 @@ internal sealed class MethodRevisionLookupPortAdapter(IWavelengthScanMethods met
         var revision = await methods.GetRevisionAsync(revisionId, cancellationToken).ConfigureAwait(false);
         if (revision is not null)
         {
+            var capabilities = methods.GetLambda35PeakCapabilities();
+            var slitIndex = capabilities.Slits
+                .FirstOrDefault(s => Math.Abs(s.BandwidthNm - revision.Parameters.SlitBandwidthNm) < 1e-9)?
+                .ProtocolPositionIndex ?? -1;
+
             return new MethodRevisionLookupOutcome(
-                MethodRevisionLookupStatus.Published,
-                revision.RevisionId,
-                revision.MethodId,
-                revision.MethodCode,
-                revision.MethodName,
-                revision.RevisionNumber);
+                Status: MethodRevisionLookupStatus.Published,
+                RevisionId: revision.RevisionId,
+                MethodId: revision.MethodId,
+                MethodCode: revision.MethodCode,
+                MethodName: revision.MethodName,
+                RevisionNumber: revision.RevisionNumber,
+                StartWavelengthNm: revision.Parameters.StartWavelengthNm,
+                EndWavelengthNm: revision.Parameters.EndWavelengthNm,
+                IntervalNm: revision.Parameters.IntervalNm,
+                ScanSpeedCode: checked((uint)revision.Parameters.ScanSpeedCode),
+                ScanSpeedNmPerMin: revision.ScanSpeedNmPerMin,
+                MeasurementMode: revision.Parameters.MeasurementMode,
+                ResultUnit: revision.ResultUnit,
+                SlitBandwidthNm: revision.Parameters.SlitBandwidthNm,
+                SlitPositionIndex: slitIndex,
+                UvLampEnabled: revision.Parameters.UvLampEnabled,
+                VisibleLampEnabled: revision.Parameters.VisibleLampEnabled,
+                LampSwitchWavelengthNm: revision.Parameters.LampSwitchWavelengthNm,
+                EffectiveLampSwitchWavelengthNm: revision.EffectiveLampSwitchWavelengthNm,
+                ExpectedPointCount: revision.ExpectedPointCount);
         }
 
         var draftMethod = await methods.GetMethodAsync(revisionId, cancellationToken).ConfigureAwait(false);

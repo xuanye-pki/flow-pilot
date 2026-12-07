@@ -406,6 +406,14 @@ export interface components {
       createdAtUtc: string;
       updatedAtUtc: string;
       recoveryConfirmation?: null | components["schemas"]["RecoveryConfirmationInfo"];
+      methodId?: null | string;
+      methodCode?: null | string;
+      methodName?: null | string;
+      methodRevisionId?: null | string;
+      methodRevisionNumber?: null | number;
+      measurementMode?: string;
+      resultUnit?: string;
+      deviceEvidence?: null | components["schemas"]["OpticalVerificationEvidence"];
     };
     AcquisitionSpectrumHttpResponse: {
       acquisitionId: string;
@@ -648,6 +656,24 @@ export interface components {
       visibleLampEnabled: boolean;
       lampSwitchWavelengthNm: null | number;
     };
+    OpticalVerificationEvidence: {
+      stage: string;
+      blockingReason: null | string;
+      slitApplied: boolean;
+      verifiedSlitPositionIndex: null | number;
+      verifiedSlitBandwidthNm: null | number;
+      lampsApplied: boolean;
+      verifiedUvLampEnabled: null | boolean;
+      verifiedVisibleLampEnabled: null | boolean;
+      lampSwitchApplied: boolean;
+      verifiedLampSwitchWavelengthNm: null | number;
+      speedApplied: boolean;
+      verifiedScanSpeedCode: null | number;
+      readinessVerified: boolean;
+      baselineOrReferenceVerified: boolean;
+      unverifiedFields: string[];
+      observedAtUtc: null | string;
+    };
     PassiveScanMethodSnapshot: {
       startWavelengthNm: number;
       endWavelengthNm: number;
@@ -657,6 +683,21 @@ export interface components {
       actionType: string;
       actionVersion: number;
       semanticDigest: string;
+      sourceKind?: string;
+      methodId?: null | string;
+      methodCode?: null | string;
+      methodName?: null | string;
+      methodRevisionId?: null | string;
+      methodRevisionNumber?: null | number;
+      scanSpeedNmPerMin?: null | number;
+      measurementMode?: string;
+      resultUnit?: string;
+      slitBandwidthNm?: null | number;
+      slitPositionIndex?: null | number;
+      uvLampEnabled?: null | boolean;
+      visibleLampEnabled?: null | boolean;
+      lampSwitchWavelengthNm?: null | number;
+      effectiveLampSwitchWavelengthNm?: null | number;
     };
     PendingConfirmationOperationHttpDto: {
       operationId: string;

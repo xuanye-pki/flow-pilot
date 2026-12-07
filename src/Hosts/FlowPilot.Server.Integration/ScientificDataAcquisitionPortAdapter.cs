@@ -91,8 +91,7 @@ internal sealed class ScientificDataAcquisitionPortAdapter(
                 AcquisitionId = command.AcquisitionId.ToString("D"),
                 OperationId = command.OperationId.ToString("D"),
                 MethodSnapshotJson = JsonSerializer.Serialize(command.MethodSnapshot, SnapshotJsonOptions),
-                MethodSnapshotSummary =
-                    $"{command.MethodSnapshot.StartWavelengthNm:G}-{command.MethodSnapshot.EndWavelengthNm:G} nm, step {command.MethodSnapshot.IntervalNm:G} nm, speed code {command.MethodSnapshot.ScanSpeedCode}",
+                MethodSnapshotSummary = BuildMethodSnapshotSummary(command.MethodSnapshot),
                 AcquiredAtUtc = command.AcquiredAtUtc,
             },
         };
@@ -198,5 +197,29 @@ internal sealed class ScientificDataAcquisitionPortAdapter(
             $"{artifact.ArtifactId:D}.sp",
             artifact.ContentSha256,
             content);
+    }
+
+    private static string BuildMethodSnapshotSummary(PassiveScanMethodSnapshot snapshot)
+    {
+        var baseSummary =
+            $"{snapshot.StartWavelengthNm:G}-{snapshot.EndWavelengthNm:G} nm, step {snapshot.IntervalNm:G} nm, speed code {snapshot.ScanSpeedCode}, mode {snapshot.MeasurementMode} ({snapshot.ResultUnit})";
+
+        if (snapshot.MethodRevisionId is null)
+        {
+            return baseSummary;
+        }
+
+        var methodPart = !string.IsNullOrWhiteSpace(snapshot.MethodCode)
+            ? $"{snapshot.MethodCode} V{snapshot.MethodRevisionNumber}"
+            : $"V{snapshot.MethodRevisionNumber}";
+        var slitPart = snapshot.SlitBandwidthNm.HasValue ? $", slit {snapshot.SlitBandwidthNm:G} nm" : string.Empty;
+        var lampPart = (snapshot.UvLampEnabled, snapshot.VisibleLampEnabled) switch
+        {
+            (true, true) => $", UV+Vis (switch {snapshot.EffectiveLampSwitchWavelengthNm} nm)",
+            (true, false) => ", UV only",
+            (false, true) => ", Vis only",
+            _ => string.Empty,
+        };
+        return $"{methodPart}: {baseSummary}{slitPart}{lampPart}";
     }
 }

@@ -9,7 +9,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Group, Panel, Separator, useDefaultLayout, usePanelRef } from 'react-resizable-panels';
 import { ApiError } from '../../infrastructure/http/apiError';
 import { spacing } from '../../shared/tokens/designTokens';
-import { AcquisitionDetailPanel } from './AcquisitionDetailPanel';
+import { AcquisitionDetailPanel, type MethodRevisionLinkRef } from './AcquisitionDetailPanel';
 import { PassiveScanPanel, type ScanParameterSource } from './PassiveScanPanel';
 import { StatusGateBar } from './StatusGateBar';
 import { acquisitionQueryKeys, createAcquisitionQueries } from './acquisitionQueries';
@@ -44,7 +44,8 @@ function InstrumentLabel(runtime: AcquisitionConsole) {
 export interface MeasurementWorkspaceProps {
   runtime: AcquisitionConsole;
   listMethodRevisions?: () => Promise<PublishedMethodRevisionSummary[]>;
-  onOpenMethodRevision?: (revision: PublishedMethodRevisionSummary) => void;
+  onOpenMethodRevision?: (revision: MethodRevisionLinkRef) => void;
+  onOpenRecovery?: () => void;
 }
 
 function buildFallbackTargetInstrument(runtime: AcquisitionConsole): MethodCheckTargetInstrument | null {
@@ -71,6 +72,7 @@ export function MeasurementWorkspace({
   runtime,
   listMethodRevisions,
   onOpenMethodRevision,
+  onOpenRecovery,
 }: MeasurementWorkspaceProps) {
   const { activeAcquisition, selectedDetail, spectrum, systemStatus, serverReachable } = runtime;
   const displayed = activeAcquisition ?? selectedDetail;
@@ -215,7 +217,9 @@ export function MeasurementWorkspace({
         onOpenMethodRevision={onOpenMethodRevision}
         canStartInMethodMode={canStartInMethodMode} />
         {displayed && <AcquisitionDetailPanel acquisition={displayed}
-          artifactInfo={runtime.artifactInfo?.artifactId === displayed.artifactId ? runtime.artifactInfo : null} />}
+          artifactInfo={runtime.artifactInfo?.artifactId === displayed.artifactId ? runtime.artifactInfo : null}
+          onOpenMethodRevision={onOpenMethodRevision}
+          onOpenRecovery={onOpenRecovery} />}
       </div>} />
   </div>;
 }
@@ -274,7 +278,17 @@ export function SpectrumWorkspace({ layoutId, acquisition, spectrum, live, inspe
   </Group>;
 }
 
-export function AcquisitionWorkspace({ acquisitionId, runtime }: { acquisitionId: string; runtime: AcquisitionConsole }) {
+export function AcquisitionWorkspace({
+  acquisitionId,
+  runtime,
+  onOpenMethodRevision,
+  onOpenRecovery,
+}: {
+  acquisitionId: string;
+  runtime: AcquisitionConsole;
+  onOpenMethodRevision?: (revision: MethodRevisionLinkRef) => void;
+  onOpenRecovery?: () => void;
+}) {
   const queryClient = useQueryClient();
   const latestVersion = runtime.acquisitions.find((row) => row.acquisitionId === acquisitionId)?.version;
   const queries = createAcquisitionQueries(runtime.api);
@@ -298,7 +312,9 @@ export function AcquisitionWorkspace({ acquisitionId, runtime }: { acquisitionId
     <SpectrumWorkspace layoutId="acquisition" acquisition={record} spectrum={spectrum.data ?? null}
       inspector={<div className="wb-controls"><AcquisitionDetailPanel acquisition={record}
         artifactInfo={artifact.data ?? null}
-        instrumentLabel={instrument ? `${instrument.displayName ?? instrument.model} · ${instrument.serialNumber}` : undefined} />
+        instrumentLabel={instrument ? `${instrument.displayName ?? instrument.model} · ${instrument.serialNumber}` : undefined}
+        onOpenMethodRevision={onOpenMethodRevision}
+        onOpenRecovery={onOpenRecovery} />
       </div>} />
   </div>;
 }

@@ -112,6 +112,7 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
                 DROP SCHEMA IF EXISTS scientific_data CASCADE;
                 DROP SCHEMA IF EXISTS scientific_processing CASCADE;
                 DROP SCHEMA IF EXISTS workflow CASCADE;
+                DROP SCHEMA IF EXISTS methods CASCADE;
                 DROP SCHEMA IF EXISTS samples CASCADE;
                 DROP TABLE IF EXISTS public.schema_migrations;
                 """);
