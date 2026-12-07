@@ -37,6 +37,11 @@ public sealed record WavelengthScanMethodRevisionSummary(
     string AcquisitionType,
     int RevisionNumber,
     long DraftVersion,
+    MpWavelengthScanParameters Parameters,
+    int? EffectiveLampSwitchWavelengthNm,
+    int ExpectedPointCount,
+    double ScanSpeedNmPerMin,
+    string ResultUnit,
     DateTimeOffset PublishedAtUtc);
 
 public sealed record WavelengthScanMethodSummary(
@@ -79,6 +84,8 @@ public sealed record WavelengthScanMethodRevision(
     MpWavelengthScanParameters Parameters,
     int? EffectiveLampSwitchWavelengthNm,
     int ExpectedPointCount,
+    double ScanSpeedNmPerMin,
+    string ResultUnit,
     string SemanticDigest,
     DateTimeOffset PublishedAtUtc);
 

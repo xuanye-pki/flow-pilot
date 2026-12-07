@@ -197,6 +197,8 @@ function createFakeMethodServer(initialMethods: WavelengthScanMethodDetail[] = [
         parameters: structuredClone(existing.draftParameters),
         effectiveLampSwitchWavelengthNm: validation.effectiveLampSwitchWavelengthNm,
         expectedPointCount: validation.expectedPointCount ?? 201,
+        scanSpeedNmPerMin: capabilitiesFixture.speeds.find((s) => s.code === existing.draftParameters.scanSpeedCode)?.speedNmPerMin ?? 480,
+        resultUnit: existing.draftParameters.measurementMode === 'Absorbance' ? 'A' : '%T',
         semanticDigest: `digest-${revNum}`,
         publishedAtUtc: `2026-12-07T08:1${revNum}:00Z`,
       };
@@ -209,6 +211,11 @@ function createFakeMethodServer(initialMethods: WavelengthScanMethodDetail[] = [
         acquisitionType: rev.acquisitionType,
         revisionNumber: rev.revisionNumber,
         draftVersion: rev.draftVersion,
+        parameters: rev.parameters,
+        effectiveLampSwitchWavelengthNm: rev.effectiveLampSwitchWavelengthNm,
+        expectedPointCount: rev.expectedPointCount,
+        scanSpeedNmPerMin: capabilitiesFixture.speeds.find((s) => s.code === rev.parameters.scanSpeedCode)?.speedNmPerMin ?? 480,
+        resultUnit: rev.parameters.measurementMode === 'Absorbance' ? 'A' : '%T',
         publishedAtUtc: rev.publishedAtUtc,
       };
       methods.set(methodId, {

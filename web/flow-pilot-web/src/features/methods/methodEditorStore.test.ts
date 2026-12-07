@@ -92,6 +92,8 @@ describe('methodEditorStore', () => {
       parameters: detail.draftParameters,
       effectiveLampSwitchWavelengthNm: 340,
       expectedPointCount: 201,
+      scanSpeedNmPerMin: 480,
+      resultUnit: 'A',
       semanticDigest: 'digest',
       publishedAtUtc: '2026-12-07T08:10:00Z',
     }));

@@ -23,6 +23,16 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/acquisitions/method-check": {
+    get: operations["CheckMethodRevisionForAcquisition"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/acquisitions/by-idempotency-key": {
     get: operations["GetAcquisitionByIdempotencyKey"];
     put?: never;
@@ -371,6 +381,14 @@ export interface components {
       items: components["schemas"]["AcquisitionRecord"][];
       totalCount: number;
     };
+    AcquisitionMethodCheckHttpResponse: {
+      isCompatible: boolean;
+      canStartAcquisition: boolean;
+      targetInstrument: components["schemas"]["MethodCheckTargetInstrumentHttpDto"];
+      revision: components["schemas"]["WavelengthScanMethodRevision"];
+      compatibilityIssues: components["schemas"]["MethodCompatibilityIssueHttpDto"][];
+      readinessBlockingReasons: components["schemas"]["MethodCompatibilityIssueHttpDto"][];
+    };
     AcquisitionRecord: {
       acquisitionId: string;
       requestId: string;
@@ -582,6 +600,23 @@ export interface components {
       resultingRuntimeVersion: number;
       confirmedAtUtc: string;
     };
+    MethodCheckTargetInstrumentHttpDto: {
+      instrumentId: null | string;
+      displayName: null | string;
+      model: null | string;
+      protocolModel: null | string;
+      serialNumber: null | string;
+      isEnabled: boolean;
+      isVerified: boolean;
+      instrumentLinkState: string;
+      instrumentState: string;
+      canAcceptNewWork: boolean;
+    };
+    MethodCompatibilityIssueHttpDto: {
+      code: string;
+      message: string;
+      field?: null | string;
+    };
     MethodDraftConflict: {
       code: string;
       currentDraftVersion: number;
@@ -750,6 +785,7 @@ export interface components {
       intervalNm: number;
       scanSpeedCode?: null | number;
       sampleLabel?: null | string;
+      methodRevisionId?: null | string;
     };
     StartWorkflowRunRequest: {
       sampleId: string;
@@ -814,6 +850,8 @@ export interface components {
       parameters: components["schemas"]["MpWavelengthScanParameters"];
       effectiveLampSwitchWavelengthNm: null | number;
       expectedPointCount: number;
+      scanSpeedNmPerMin: number;
+      resultUnit: string;
       semanticDigest: string;
       publishedAtUtc: string;
     };
@@ -825,6 +863,11 @@ export interface components {
       acquisitionType: string;
       revisionNumber: number;
       draftVersion: number;
+      parameters: components["schemas"]["MpWavelengthScanParameters"];
+      effectiveLampSwitchWavelengthNm: null | number;
+      expectedPointCount: number;
+      scanSpeedNmPerMin: number;
+      resultUnit: string;
       publishedAtUtc: string;
     };
     WavelengthScanMethodSummary: {
@@ -1079,6 +1122,14 @@ export interface operations {
           "application/json": components["schemas"]["ApiErrorResponse"];
         };
       };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
       409: {
         headers: {
           [name: string]: unknown;
@@ -1129,6 +1180,52 @@ export interface operations {
         };
       };
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  CheckMethodRevisionForAcquisition: {
+    parameters: {
+      query: {
+        methodRevisionId: string;
+        instrumentId?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AcquisitionMethodCheckHttpResponse"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      404: {
         headers: {
           [name: string]: unknown;
         };
