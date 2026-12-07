@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
 using System.Threading.Channels;
 using FlowPilot.DeviceHost.Instrument;
 using FlowPilot.DeviceHost.Protocol;
@@ -44,6 +46,8 @@ public sealed class DeviceHostPermanentRejectionException(RejectCode rejectCode,
 /// </summary>
 public sealed class DeviceHostDualStreamClient : IAsyncDisposable
 {
+    private static readonly JsonSerializerOptions EvidenceJsonOptions = new(JsonSerializerDefaults.Web);
+
     private readonly DeviceHostClientTransportOptions _transportOptions;
     private readonly PhoenixResidentSession _session;
 
@@ -850,6 +854,15 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                 req.ExpectedConnectionSessionId,
                 req.ExpectedAccessSessionId,
                 req.AuthorityEpoch);
+            var opticalSetup = req.PassiveScan.OpticalSetup is { } opt
+                ? new OpticalSetupOptions(
+                    opt.SlitPositionIndex,
+                    opt.SlitBandwidthNm,
+                    opt.UvLampEnabled,
+                    opt.VisibleLampEnabled,
+                    opt.HasLampSwitchWavelengthNm ? opt.LampSwitchWavelengthNm : null,
+                    opt.MeasurementMode)
+                : null;
             var outcome = await _session.DispatchPassiveScanAsync(
                 new PassiveScanDispatchCommand(
                     req.OperationId,
@@ -863,7 +876,8 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                     req.PassiveScan.IntervalNm,
                     (PhoenixScanSpeed)req.PassiveScan.ScanSpeedCode,
                     ExpectedConnectionSessionId: req.ExpectedConnectionSessionId,
-                    FrozenPermit: frozenPermit),
+                    FrozenPermit: frozenPermit,
+                    OpticalSetup: opticalSetup),
                 ct).ConfigureAwait(false);
 
             detail = outcome.Detail;
@@ -954,6 +968,34 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             if (record.Detail is not null)
             {
                 resp.Detail = record.Detail;
+            }
+
+            if (!string.IsNullOrWhiteSpace(record.OpticalEvidenceJson))
+            {
+                var ev = JsonSerializer.Deserialize<OpticalVerificationEvidenceSnapshot>(record.OpticalEvidenceJson, EvidenceJsonOptions);
+                if (ev is not null)
+                {
+                    var protoEv = new OpticalVerificationEvidence
+                    {
+                        Stage = ev.Stage,
+                        SlitApplied = ev.SlitApplied,
+                        LampsApplied = ev.LampsApplied,
+                        LampSwitchApplied = ev.LampSwitchApplied,
+                        SpeedApplied = ev.SpeedApplied,
+                        ReadinessVerified = ev.ReadinessVerified,
+                        BaselineOrReferenceVerified = ev.BaselineOrReferenceVerified,
+                    };
+                    if (ev.BlockingReason is not null) protoEv.BlockingReason = ev.BlockingReason;
+                    if (ev.VerifiedSlitPositionIndex.HasValue) protoEv.VerifiedSlitPositionIndex = ev.VerifiedSlitPositionIndex.Value;
+                    if (ev.VerifiedSlitBandwidthNm.HasValue) protoEv.VerifiedSlitBandwidthNm = ev.VerifiedSlitBandwidthNm.Value;
+                    if (ev.VerifiedUvLampEnabled.HasValue) protoEv.VerifiedUvLampEnabled = ev.VerifiedUvLampEnabled.Value;
+                    if (ev.VerifiedVisibleLampEnabled.HasValue) protoEv.VerifiedVisibleLampEnabled = ev.VerifiedVisibleLampEnabled.Value;
+                    if (ev.VerifiedLampSwitchWavelengthNm.HasValue) protoEv.VerifiedLampSwitchWavelengthNm = ev.VerifiedLampSwitchWavelengthNm.Value;
+                    if (ev.VerifiedScanSpeedCode.HasValue) protoEv.VerifiedScanSpeedCode = ev.VerifiedScanSpeedCode.Value;
+                    if (ev.ObservedAtUtc.HasValue) protoEv.ObservedAtUtc = ev.ObservedAtUtc.Value.ToString("O", CultureInfo.InvariantCulture);
+                    if (ev.UnverifiedFields is { Count: > 0 }) protoEv.UnverifiedFields.AddRange(ev.UnverifiedFields);
+                    resp.OpticalEvidence = protoEv;
+                }
             }
         }
 

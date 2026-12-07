@@ -10,10 +10,11 @@ import { InstrumentsWorkspace } from '../features/instruments/InstrumentsWorkspa
 import {
   AcquisitionWorkspace, acquisitionTitle, MeasurementWorkspace, RecoveryWorkspace, type AcquisitionConsole,
 } from '../features/measurement/AcquisitionWorkspaces';
+import type { MethodRevisionLinkRef } from '../features/measurement/AcquisitionDetailPanel';
 import type { AcquisitionRecord } from '../features/measurement/acquisitionTypes';
 import { createMockRuntime, mockTaskIds } from '../features/measurement/mockMeasurement';
 import { useAcquisitionConsole, type AcquisitionClients } from '../features/measurement/useAcquisitionConsole';
-import { createMethodApiClient, type MethodApiClient, type WavelengthScanMethodRevisionSummary } from '../features/methods/methodApi';
+import { createMethodApiClient, type MethodApiClient } from '../features/methods/methodApi';
 import { createMethodEditorController } from '../features/methods/methodEditorStore';
 import { MethodEditorWorkspace } from '../features/methods/MethodEditorWorkspace';
 import { MethodLibraryWorkspace } from '../features/methods/MethodLibraryWorkspace';
@@ -46,17 +47,41 @@ interface WorkbenchDocument extends DocumentDescriptor {
   session?: DocumentSession;
 }
 
-function acquisitionDocument(row: AcquisitionRecord): WorkbenchDocument {
+function acquisitionDocument(
+  row: AcquisitionRecord,
+  onOpenMethodRevision?: (revision: MethodRevisionLinkRef) => void,
+  onOpenRecovery?: () => void,
+): WorkbenchDocument {
   return {
     key: `acquisition:${row.acquisitionId}`,
     title: acquisitionTitle(row),
     navigationKey: 'history',
-    render: ({ runtime }) => <AcquisitionWorkspace runtime={runtime} acquisitionId={row.acquisitionId} />,
+    render: ({ runtime }) => (
+      <AcquisitionWorkspace
+        runtime={runtime}
+        acquisitionId={row.acquisitionId}
+        onOpenMethodRevision={onOpenMethodRevision}
+        onOpenRecovery={onOpenRecovery}
+      />
+    ),
   };
 }
 
-function HistoryDocument({ runtime, openDocument, dense, visible }: WorkspaceView) {
-  const openAcquisition = useCallback((row: AcquisitionRecord) => openDocument(acquisitionDocument(row)), [openDocument]);
+function HistoryDocument({
+  runtime,
+  openDocument,
+  dense,
+  visible,
+  onOpenMethodRevision,
+  onOpenRecovery,
+}: WorkspaceView & {
+  onOpenMethodRevision?: (revision: MethodRevisionLinkRef) => void;
+  onOpenRecovery?: () => void;
+}) {
+  const openAcquisition = useCallback(
+    (row: AcquisitionRecord) => openDocument(acquisitionDocument(row, onOpenMethodRevision, onOpenRecovery)),
+    [openDocument, onOpenMethodRevision, onOpenRecovery],
+  );
   return <HistoryWorkspace runtime={runtime} open={openAcquisition} dense={dense} visible={visible} />;
 }
 
@@ -114,7 +139,7 @@ function createWorkbenchComposition(
   });
   const methodsClient = methodApiClient ?? createMethodApiClient();
 
-  function openRevision(revision: WavelengthScanMethodRevisionSummary) {
+  function openRevision(revision: MethodRevisionLinkRef) {
     const key = `method-revision:${revision.revisionId}`;
     const existing = documents.getState().documents.find((doc) => doc.key === key);
     if (existing) {
@@ -130,6 +155,10 @@ function createWorkbenchComposition(
     });
   }
 
+  function openRecovery() {
+    documents.getState().open(liveDocuments.recovery);
+  }
+
   const measurementDocument: WorkbenchDocument = {
     key: 'measurement',
     title: '独立测量',
@@ -139,6 +168,20 @@ function createWorkbenchComposition(
         runtime={runtime}
         listMethodRevisions={methodsClient.listRevisions}
         onOpenMethodRevision={openRevision}
+        onOpenRecovery={openRecovery}
+      />
+    ),
+  };
+
+  const historyDocument: WorkbenchDocument = {
+    key: 'history',
+    title: '采集历史',
+    navigationKey: 'history',
+    render: (view) => (
+      <HistoryDocument
+        {...view}
+        onOpenMethodRevision={openRevision}
+        onOpenRecovery={openRecovery}
       />
     ),
   };
@@ -218,7 +261,7 @@ function createWorkbenchComposition(
     query, documents, demoNavigation, workflowDesigner,
     liveNavigation: [
       { document: measurementDocument, icon: ShowChartIcon },
-      liveNavigation[1],
+      { document: historyDocument, icon: HistoryIcon },
       { document: methodsLibrary, icon: FolderOpenOutlinedIcon },
       liveNavigation[2],
       liveNavigation[3],

@@ -176,6 +176,32 @@ public enum DeviceStopStatus
     Failed = 6,
 }
 
+public sealed record OpticalSetupCommandParameters(
+    int SlitPositionIndex,
+    double SlitBandwidthNm,
+    bool UvLampEnabled,
+    bool VisibleLampEnabled,
+    int? LampSwitchWavelengthNm,
+    string MeasurementMode);
+
+public sealed record DeviceOpticalVerificationEvidence(
+    string Stage,
+    string? BlockingReason,
+    bool SlitApplied,
+    int? VerifiedSlitPositionIndex,
+    double? VerifiedSlitBandwidthNm,
+    bool LampsApplied,
+    bool? VerifiedUvLampEnabled,
+    bool? VerifiedVisibleLampEnabled,
+    bool LampSwitchApplied,
+    int? VerifiedLampSwitchWavelengthNm,
+    bool SpeedApplied,
+    uint? VerifiedScanSpeedCode,
+    bool ReadinessVerified,
+    bool BaselineOrReferenceVerified,
+    IReadOnlyList<string> UnverifiedFields,
+    DateTimeOffset? ObservedAtUtc);
+
 public sealed record PassiveScanCommandRequest(
     string OperationId,
     string DeviceCommandId,
@@ -188,7 +214,8 @@ public sealed record PassiveScanCommandRequest(
     uint ScanSpeedCode,
     string? ExpectedConnectionSessionId = null,
     string? ExpectedAccessSessionId = null,
-    long? AuthorityEpoch = null);
+    long? AuthorityEpoch = null,
+    OpticalSetupCommandParameters? OpticalSetup = null);
 
 public sealed record DeviceCommandDispatchResult(
     string OperationId,
@@ -226,7 +253,8 @@ public sealed record DeviceOperationQueryResult(
     uint UnackedChunkCount,
     bool EvidenceGap,
     string? Detail,
-    bool RequiresRecoveryConfirmation = false);
+    bool RequiresRecoveryConfirmation = false,
+    DeviceOpticalVerificationEvidence? OpticalEvidence = null);
 
 public sealed record DeviceSpoolChunk(
     string OperationId,

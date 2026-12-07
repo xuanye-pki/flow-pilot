@@ -72,6 +72,7 @@ export function isTerminalAcquisitionState(state: AcquisitionStateName): boolean
 }
 
 export type PassiveScanMethodSnapshot = components['schemas']['PassiveScanMethodSnapshot'];
+export type OpticalVerificationEvidence = components['schemas']['OpticalVerificationEvidence'];
 export type RecoveryConfirmationInfo = components['schemas']['RecoveryConfirmationInfo'];
 export type RawAcquisitionRecord = components['schemas']['AcquisitionRecord'];
 

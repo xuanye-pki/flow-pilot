@@ -2296,6 +2296,57 @@
                 "$ref": "#/components/schemas/RecoveryConfirmationInfo"
               }
             ]
+          },
+          "methodId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "methodCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "methodName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "methodRevisionId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "methodRevisionNumber": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "measurementMode": {
+            "type": "string",
+            "default": "Absorbance"
+          },
+          "resultUnit": {
+            "type": "string",
+            "default": "A"
+          },
+          "deviceEvidence": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OpticalVerificationEvidence"
+              }
+            ]
           }
         }
       },
@@ -3444,6 +3495,109 @@
           }
         }
       },
+      "OpticalVerificationEvidence": {
+        "required": [
+          "stage",
+          "blockingReason",
+          "slitApplied",
+          "verifiedSlitPositionIndex",
+          "verifiedSlitBandwidthNm",
+          "lampsApplied",
+          "verifiedUvLampEnabled",
+          "verifiedVisibleLampEnabled",
+          "lampSwitchApplied",
+          "verifiedLampSwitchWavelengthNm",
+          "speedApplied",
+          "verifiedScanSpeedCode",
+          "readinessVerified",
+          "baselineOrReferenceVerified",
+          "unverifiedFields",
+          "observedAtUtc"
+        ],
+        "type": "object",
+        "properties": {
+          "stage": {
+            "type": "string"
+          },
+          "blockingReason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "slitApplied": {
+            "type": "boolean"
+          },
+          "verifiedSlitPositionIndex": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "verifiedSlitBandwidthNm": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "lampsApplied": {
+            "type": "boolean"
+          },
+          "verifiedUvLampEnabled": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "verifiedVisibleLampEnabled": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "lampSwitchApplied": {
+            "type": "boolean"
+          },
+          "verifiedLampSwitchWavelengthNm": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "speedApplied": {
+            "type": "boolean"
+          },
+          "verifiedScanSpeedCode": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "uint32"
+          },
+          "readinessVerified": {
+            "type": "boolean"
+          },
+          "baselineOrReferenceVerified": {
+            "type": "boolean"
+          },
+          "unverifiedFields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "observedAtUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "PassiveScanMethodSnapshot": {
         "required": [
           "startWavelengthNm",
@@ -3486,6 +3640,98 @@
           },
           "semanticDigest": {
             "type": "string"
+          },
+          "sourceKind": {
+            "type": "string",
+            "default": "Manual"
+          },
+          "methodId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "methodCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "methodName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "methodRevisionId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "methodRevisionNumber": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "scanSpeedNmPerMin": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "measurementMode": {
+            "type": "string",
+            "default": "Absorbance"
+          },
+          "resultUnit": {
+            "type": "string",
+            "default": "A"
+          },
+          "slitBandwidthNm": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "slitPositionIndex": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "uvLampEnabled": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "visibleLampEnabled": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "lampSwitchWavelengthNm": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "effectiveLampSwitchWavelengthNm": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         }
       },

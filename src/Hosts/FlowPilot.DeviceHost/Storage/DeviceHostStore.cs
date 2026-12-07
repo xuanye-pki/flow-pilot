@@ -39,7 +39,8 @@ public sealed record CommandJournalRecord(
     string? Detail,
     DateTimeOffset CreatedUtc,
     DateTimeOffset UpdatedUtc,
-    bool RequiresRecoveryConfirmation = false);
+    bool RequiresRecoveryConfirmation = false,
+    string? OpticalEvidenceJson = null);
 
 public sealed record PreInvokeJournalResult(
     PreInvokeJournalOutcome Outcome,
@@ -394,9 +395,28 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
         return result;
     }
 
-    public async Task TransitionOperationStateAsync(
+    public Task TransitionOperationStateAsync(
         string operationId,
         JournalExecutionState newState,
+        uint? observedPoints = null,
+        bool? evidenceGap = null,
+        string? detail = null,
+        CancellationToken cancellationToken = default,
+        bool? requiresRecoveryConfirmation = null)
+        => TransitionOperationStateWithEvidenceAsync(
+            operationId,
+            newState,
+            opticalEvidenceJson: null,
+            observedPoints,
+            evidenceGap,
+            detail,
+            cancellationToken,
+            requiresRecoveryConfirmation);
+
+    public async Task TransitionOperationStateWithEvidenceAsync(
+        string operationId,
+        JournalExecutionState newState,
+        string? opticalEvidenceJson,
         uint? observedPoints = null,
         bool? evidenceGap = null,
         string? detail = null,
@@ -435,6 +455,7 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
                     observed_points = COALESCE($points, observed_points),
                     evidence_gap = COALESCE($gap, evidence_gap),
                     detail = COALESCE($detail, detail),
+                    optical_evidence_json = COALESCE($opticalEvidenceJson, optical_evidence_json),
                     requires_recovery_confirmation = CASE
                         WHEN $markRecovery = 1 THEN 1
                         ELSE requires_recovery_confirmation
@@ -446,6 +467,7 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
             cmd.Parameters.AddWithValue("$points", observedPoints.HasValue ? (object)(long)observedPoints.Value : DBNull.Value);
             cmd.Parameters.AddWithValue("$gap", evidenceGap.HasValue ? (object)(evidenceGap.Value ? 1 : 0) : DBNull.Value);
             cmd.Parameters.AddWithValue("$detail", detail is not null ? (object)detail : DBNull.Value);
+            cmd.Parameters.AddWithValue("$opticalEvidenceJson", opticalEvidenceJson is not null ? (object)opticalEvidenceJson : DBNull.Value);
             cmd.Parameters.AddWithValue("$markRecovery", markRecovery ? 1 : 0);
             cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
             cmd.Parameters.AddWithValue("$opId", operationId);
@@ -469,6 +491,38 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
         }
     }
 
+    public async Task UpdateOperationOpticalEvidenceAsync(
+        string operationId,
+        string opticalEvidenceJson,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(operationId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(opticalEvidenceJson);
+
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            using var tx = _connection.BeginTransaction();
+            await using var cmd = _connection.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                UPDATE command_journal
+                SET optical_evidence_json = $opticalEvidenceJson,
+                    updated_utc = $now
+                WHERE operation_id = $opId;
+                """;
+            cmd.Parameters.AddWithValue("$opticalEvidenceJson", opticalEvidenceJson);
+            cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+            cmd.Parameters.AddWithValue("$opId", operationId);
+            await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            tx.Commit();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public async Task<CommandJournalRecord?> GetOperationAsync(
         string operationId,
         CancellationToken cancellationToken = default)
@@ -482,7 +536,7 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
             cmd.CommandText = """
                 SELECT device_command_id, operation_id, action_type, action_version, semantic_digest,
                        host_generation, connection_generation, state, observed_points, evidence_gap,
-                       detail, created_utc, updated_utc, requires_recovery_confirmation
+                       detail, created_utc, updated_utc, requires_recovery_confirmation, optical_evidence_json
                 FROM command_journal
                 WHERE operation_id = $opId
                 ORDER BY created_utc DESC
@@ -516,7 +570,7 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
             cmd.CommandText = """
                 SELECT device_command_id, operation_id, action_type, action_version, semantic_digest,
                        host_generation, connection_generation, state, observed_points, evidence_gap,
-                       detail, created_utc, updated_utc, requires_recovery_confirmation
+                       detail, created_utc, updated_utc, requires_recovery_confirmation, optical_evidence_json
                 FROM command_journal
                 WHERE device_command_id = $cmdId
                 LIMIT 1;
@@ -1233,7 +1287,8 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
                 detail TEXT NULL,
                 created_utc TEXT NOT NULL,
                 updated_utc TEXT NOT NULL,
-                requires_recovery_confirmation INTEGER NOT NULL DEFAULT 0
+                requires_recovery_confirmation INTEGER NOT NULL DEFAULT 0,
+                optical_evidence_json TEXT NULL
             );
 
             CREATE INDEX IF NOT EXISTS ix_command_journal_operation_id
@@ -1288,6 +1343,7 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
             """, cancellationToken, tx).ConfigureAwait(false);
 
         var hasRequiresRecoveryColumn = false;
+        var hasOpticalEvidenceColumn = false;
         await using (var pragmaCmd = _connection.CreateCommand())
         {
             pragmaCmd.Transaction = tx;
@@ -1295,10 +1351,14 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
             await using var reader = await pragmaCmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                if (string.Equals(reader.GetString(1), "requires_recovery_confirmation", StringComparison.OrdinalIgnoreCase))
+                var colName = reader.GetString(1);
+                if (string.Equals(colName, "requires_recovery_confirmation", StringComparison.OrdinalIgnoreCase))
                 {
                     hasRequiresRecoveryColumn = true;
-                    break;
+                }
+                else if (string.Equals(colName, "optical_evidence_json", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasOpticalEvidenceColumn = true;
                 }
             }
         }
@@ -1308,6 +1368,15 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
             await ExecuteNonQueryAsync(
                 _connection,
                 "ALTER TABLE command_journal ADD COLUMN requires_recovery_confirmation INTEGER NOT NULL DEFAULT 0;",
+                cancellationToken,
+                tx).ConfigureAwait(false);
+        }
+
+        if (!hasOpticalEvidenceColumn)
+        {
+            await ExecuteNonQueryAsync(
+                _connection,
+                "ALTER TABLE command_journal ADD COLUMN optical_evidence_json TEXT NULL;",
                 cancellationToken,
                 tx).ConfigureAwait(false);
         }
@@ -1465,7 +1534,7 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
         cmd.CommandText = """
             SELECT device_command_id, operation_id, action_type, action_version, semantic_digest,
                    host_generation, connection_generation, state, observed_points, evidence_gap,
-                   detail, created_utc, updated_utc, requires_recovery_confirmation
+                   detail, created_utc, updated_utc, requires_recovery_confirmation, optical_evidence_json
             FROM command_journal
             WHERE device_command_id = $cmdId;
             """;
@@ -1510,7 +1579,8 @@ public sealed class DeviceHostStore : ICommandJournal, ISpoolStore, IAsyncDispos
             Detail: reader.IsDBNull(10) ? null : reader.GetString(10),
             CreatedUtc: DateTimeOffset.Parse(reader.GetString(11), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
             UpdatedUtc: DateTimeOffset.Parse(reader.GetString(12), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
-            RequiresRecoveryConfirmation: reader.GetInt32(13) != 0);
+            RequiresRecoveryConfirmation: reader.GetInt32(13) != 0,
+            OpticalEvidenceJson: reader.IsDBNull(14) ? null : reader.GetString(14));
 
     private static async Task ExecuteNonQueryAsync(
         SqliteConnection connection,

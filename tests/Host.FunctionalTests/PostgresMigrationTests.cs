@@ -110,6 +110,7 @@ public sealed class PostgresMigrationTests : IDisposable
             "0011_instrument_directory_metadata.sql",
             "0012_instrument_product_model.sql",
             "0013_wavelength_scan_methods.sql",
+            "0014_acquisition_method_and_evidence.sql",
         ];
 
         // First run applies all migrations.
