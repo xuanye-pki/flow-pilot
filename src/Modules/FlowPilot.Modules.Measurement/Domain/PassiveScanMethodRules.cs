@@ -110,6 +110,12 @@ internal static class PassiveScanMethodRules
     public static double ResolveSpeedNmPerMin(uint scanSpeedCode) =>
         SpeedSpecs.TryGetValue(scanSpeedCode, out var spec) ? spec.SpeedNmPerMin : 0.0;
 
+    public static string ResolveResultUnit(string? measurementMode) => measurementMode switch
+    {
+        "PercentTransmittance" => "%T",
+        _ => "A",
+    };
+
     public static string? ValidateMethodRevision(MethodRevisionLookupOutcome revision)
     {
         if (revision.RevisionId is null || revision.RevisionId == Guid.Empty)
@@ -117,9 +123,9 @@ internal static class PassiveScanMethodRules
             return "未找到已发布的方法修订。";
         }
 
-        if (!string.Equals(revision.MeasurementMode, "Absorbance", StringComparison.Ordinal))
+        if (revision.MeasurementMode is not ("Absorbance" or "PercentTransmittance"))
         {
-            return $"当前版本仅支持吸光度 (Absorbance / A) 测量模式，不支持 '{revision.MeasurementMode}'。";
+            return $"当前版本仅支持吸光度 (Absorbance / A) 或透射率 (PercentTransmittance / %T) 测量模式，不支持 '{revision.MeasurementMode}'。";
         }
 
         if (revision.SlitPositionIndex is < 0 or > 3)
@@ -241,7 +247,7 @@ internal static class PassiveScanMethodRules
             MethodRevisionNumber: revision.RevisionNumber,
             ScanSpeedNmPerMin: revision.ScanSpeedNmPerMin > 0 ? revision.ScanSpeedNmPerMin : ResolveSpeedNmPerMin(revision.ScanSpeedCode),
             MeasurementMode: revision.MeasurementMode,
-            ResultUnit: string.IsNullOrWhiteSpace(revision.ResultUnit) ? "A" : revision.ResultUnit,
+            ResultUnit: string.IsNullOrWhiteSpace(revision.ResultUnit) ? ResolveResultUnit(revision.MeasurementMode) : revision.ResultUnit,
             SlitBandwidthNm: revision.SlitBandwidthNm,
             SlitPositionIndex: revision.SlitPositionIndex,
             UvLampEnabled: revision.UvLampEnabled,

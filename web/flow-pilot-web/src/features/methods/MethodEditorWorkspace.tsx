@@ -490,13 +490,13 @@ export function MethodEditorWorkspace({
                       value={fields.measurementMode}
                       onChange={(e) => controller.setField('measurementMode', e.target.value)}
                       error={Boolean(fieldErrors.measurementMode)}
-                      helperText={fieldErrors.measurementMode ?? '当前支持吸光度 (A)；透射率 (%T) 将在后续切片启用'}
+                      helperText={fieldErrors.measurementMode ?? '选择测量量值：吸光度 (A) 或透射率 (%T)'}
                       slotProps={{ select: { inputRef: setFieldRef('measurementMode') } }}
                       sx={{ flex: 1 }}
                     >
                       {capabilities.measurementModes.map((mode) => (
                         <MenuItem key={mode.value} value={mode.value} disabled={!mode.enabled}>
-                          {mode.enabled ? mode.label : `${mode.label}（待后续启用）`}
+                          {mode.enabled ? mode.label : `${mode.label}（暂不可用）`}
                         </MenuItem>
                       ))}
                     </TextField>
@@ -662,7 +662,7 @@ export function MethodEditorWorkspace({
                   波长：{detail.draftParameters.startWavelengthNm} → {detail.draftParameters.endWavelengthNm} nm · 间隔 {detail.draftParameters.intervalNm} nm
                 </Typography>
                 <Typography variant="body2" sx={{ ...typography.code }}>
-                  速度：{selectedSpeed?.label ?? detail.draftParameters.scanSpeedCode} · 狭缝：{detail.draftParameters.slitBandwidthNm} nm · 模式：{detail.draftParameters.measurementMode === 'Absorbance' ? '吸光度 (A)' : detail.draftParameters.measurementMode}
+                  速度：{selectedSpeed?.label ?? detail.draftParameters.scanSpeedCode} · 狭缝：{detail.draftParameters.slitBandwidthNm} nm · 模式：{capabilities.measurementModes.find((m) => m.value === detail.draftParameters.measurementMode)?.label ?? (detail.draftParameters.measurementMode === 'PercentTransmittance' ? '透射率 (%T)' : detail.draftParameters.measurementMode === 'Absorbance' ? '吸光度 (A)' : detail.draftParameters.measurementMode)}
                 </Typography>
                 <Typography variant="body2">
                   光源：{detail.draftParameters.uvLampEnabled ? 'UV 开' : 'UV 关'} / {detail.draftParameters.visibleLampEnabled ? '可见光 开' : '可见光 关'}

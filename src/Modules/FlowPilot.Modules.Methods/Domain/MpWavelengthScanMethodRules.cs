@@ -45,7 +45,7 @@ internal static class MpWavelengthScanMethodRules
     private static readonly Lambda35PeakMeasurementModeCapability[] ModeTable =
     [
         new(WavelengthScanMethodConstants.AbsorbanceMode, "吸光度 (A)", "A", true),
-        new(WavelengthScanMethodConstants.PercentTransmittanceMode, "透射率 (%T)", "%T", false),
+        new(WavelengthScanMethodConstants.PercentTransmittanceMode, "透射率 (%T)", "%T", true),
     ];
 
     public static Lambda35PeakCapabilities Capabilities { get; } = new(
@@ -192,12 +192,17 @@ internal static class MpWavelengthScanMethodRules
         {
             issues.Add(new MethodValidationIssue("measurementMode", "InvalidCharacters", "测量模式包含非法空字符。"));
         }
-        else if (!string.Equals(parameters.MeasurementMode, WavelengthScanMethodConstants.AbsorbanceMode, StringComparison.Ordinal))
+        else
         {
-            var message = string.Equals(parameters.MeasurementMode, WavelengthScanMethodConstants.PercentTransmittanceMode, StringComparison.Ordinal)
-                ? "当前版本仅启用吸光度 (Absorbance) 模式，透射率 (%T) 将在后续切片启用。"
-                : "测量模式必须为吸光度 (Absorbance)。";
-            issues.Add(new MethodValidationIssue("measurementMode", "UnsupportedMeasurementMode", message));
+            var modeCapability = ModeTable.FirstOrDefault(m =>
+                string.Equals(m.Value, parameters.MeasurementMode, StringComparison.Ordinal));
+            if (modeCapability is null || !modeCapability.Enabled)
+            {
+                issues.Add(new MethodValidationIssue(
+                    "measurementMode",
+                    "UnsupportedMeasurementMode",
+                    "测量模式必须为吸光度 (Absorbance) 或透射率 (PercentTransmittance)。"));
+            }
         }
 
         if (!double.IsFinite(parameters.SlitBandwidthNm) ||

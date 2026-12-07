@@ -42,7 +42,7 @@ const capabilitiesFixture: Lambda35PeakCapabilities = {
   ],
   measurementModes: [
     { value: 'Absorbance', label: '吸光度 (A)', unit: 'A', enabled: true },
-    { value: 'PercentTransmittance', label: '透射率 (%T)', unit: '%T', enabled: false },
+    { value: 'PercentTransmittance', label: '透射率 (%T)', unit: '%T', enabled: true },
   ],
 };
 
@@ -877,5 +877,46 @@ describe('Method Library and Editor Workspaces', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitFor(() => expect(within(activePanel()).getByRole('button', { name: '发布' })).toHaveFocus());
     expect(within(activePanel()).getByRole('button', { name: '查看冲突详情' })).toBeInTheDocument();
+  }, 20_000);
+
+  it('allows selecting, saving, validating, and publishing a PercentTransmittance (%T) method revision', async () => {
+    const user = userEvent.setup();
+    const { api, methods } = createFakeMethodServer();
+
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+
+    const activity = within(screen.getByRole('navigation', { name: '工作台活动栏' }));
+    await user.click(activity.getByRole('button', { name: '打开 方法库' }));
+    await user.click(await screen.findByRole('button', { name: '新建方法' }));
+
+    const activePanel = () => screen.getByRole('tabpanel');
+    await within(activePanel()).findByRole('textbox', { name: '方法名称' });
+
+    await user.click(within(activePanel()).getByRole('button', { name: '采集' }));
+    const modeSelect = within(activePanel()).getByRole('combobox', { name: '测量模式' });
+    await user.click(modeSelect);
+    const pctTOption = await screen.findByRole('option', { name: '透射率 (%T)' });
+    expect(pctTOption).not.toHaveAttribute('aria-disabled', 'true');
+    await user.click(pctTOption);
+
+    await user.click(within(activePanel()).getByRole('button', { name: '保存草稿' }));
+    await waitFor(() => {
+      expect(methods.get('method-1')?.draftParameters.measurementMode).toBe('PercentTransmittance');
+    });
+
+    await user.click(within(activePanel()).getByRole('button', { name: '发布' }));
+    const confirmDialog = await screen.findByRole('dialog', { name: '确认发布方法修订' });
+    expect(within(confirmDialog).getByText(/透射率 \(%T\)/)).toBeInTheDocument();
+    await user.click(within(confirmDialog).getByRole('button', { name: '确认发布' }));
+
+    await waitFor(() => {
+      expect(methods.get('method-1')?.latestPublishedRevision?.resultUnit).toBe('%T');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    await user.click(within(activePanel()).getByRole('button', { name: '版本历史' }));
+    await user.click(await within(activePanel()).findByRole('button', { name: '查看 V1 只读修订' }));
+    const revPanel = screen.getByRole('tabpanel');
+    expect(await within(revPanel).findByText('透射率 (%T)')).toBeInTheDocument();
   }, 20_000);
 });

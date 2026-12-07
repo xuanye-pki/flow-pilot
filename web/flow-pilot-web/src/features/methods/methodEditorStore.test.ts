@@ -34,7 +34,7 @@ const capabilitiesFixture: Lambda35PeakCapabilities = {
   ],
   measurementModes: [
     { value: 'Absorbance', label: '吸光度 (A)', unit: 'A', enabled: true },
-    { value: 'PercentTransmittance', label: '透射率 (%T)', unit: '%T', enabled: false },
+    { value: 'PercentTransmittance', label: '透射率 (%T)', unit: '%T', enabled: true },
   ],
 };
 

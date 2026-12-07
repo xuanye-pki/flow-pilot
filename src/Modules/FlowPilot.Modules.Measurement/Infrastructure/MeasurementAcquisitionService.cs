@@ -537,7 +537,9 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         if (acq.OperationId is not null)
         {
             var staged = await _scientificDataPort.ReadStagedSpectrumPointsAsync(acq.OperationId.Value, PrimaryStreamId, cancellationToken).ConfigureAwait(false);
-            var unit = string.IsNullOrWhiteSpace(acq.ResultUnit) ? "A" : acq.ResultUnit;
+            var unit = string.IsNullOrWhiteSpace(acq.ResultUnit)
+                ? PassiveScanMethodRules.ResolveResultUnit(acq.MeasurementMode)
+                : acq.ResultUnit;
             return new AcquisitionSpectrumResult(
                 acq.AcquisitionId,
                 ArtifactId: null,
@@ -548,7 +550,9 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                 Points: staged);
         }
 
-        var fallbackUnit = string.IsNullOrWhiteSpace(acq.ResultUnit) ? "A" : acq.ResultUnit;
+        var fallbackUnit = string.IsNullOrWhiteSpace(acq.ResultUnit)
+            ? PassiveScanMethodRules.ResolveResultUnit(acq.MeasurementMode)
+            : acq.ResultUnit;
         return new AcquisitionSpectrumResult(acq.AcquisitionId, null, true, 0, "nm", fallbackUnit, []);
     }
 
@@ -830,7 +834,8 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                 nextFromChunk,
                 maxChunks: 64,
                 maxBytes: 1024 * 1024,
-                cancellationToken).ConfigureAwait(false);
+                measurementMode: acq.MeasurementMode,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
 
             if (!batch.Reachable)
             {
@@ -880,11 +885,15 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                     receivedPoints = candidateTotal;
                 }
 
+                var previewYUnit = string.IsNullOrWhiteSpace(acq.ResultUnit)
+                    ? PassiveScanMethodRules.ResolveResultUnit(acq.MeasurementMode)
+                    : acq.ResultUnit;
                 await _eventPublisher.PublishSpectrumChunkStagedAsync(
                     acq.AcquisitionId,
                     checked((int)chunk.StartPointIndex),
                     chunk.Points,
                     receivedPoints,
+                    previewYUnit,
                     cancellationToken).ConfigureAwait(false);
             }
 

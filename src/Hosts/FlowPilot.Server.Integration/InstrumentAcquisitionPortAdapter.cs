@@ -262,6 +262,7 @@ internal sealed class InstrumentAcquisitionPortAdapter(
         uint fromChunkIndex,
         uint maxChunks = 64,
         uint maxBytes = 1024 * 1024,
+        string? measurementMode = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -278,7 +279,7 @@ internal sealed class InstrumentAcquisitionPortAdapter(
             foreach (var chunk in batch.Chunks)
             {
                 VerifyChunkDigest(chunk.Payload, chunk.ChunkDigest, operationId, chunk.StreamId, chunk.ChunkIndex);
-                var points = DecodeRawPhoenixPoints(chunk.Payload, (int)chunk.PointCount);
+                var points = DecodeRawPhoenixPoints(chunk.Payload, (int)chunk.PointCount, measurementMode);
                 decoded.Add(new DecodedSpoolChunk(
                     chunk.StreamId,
                     chunk.ChunkIndex,
@@ -576,7 +577,10 @@ internal sealed class InstrumentAcquisitionPortAdapter(
     /// preserving the exact discrete instrument wavelength coordinate without snapping to any uniform grid.
     /// Validates exact byte length (expectedPointCount * 12) and never silently fabricates 0.0 for non-positive ADC values.
     /// </summary>
-    internal static IReadOnlyList<SpectrumPointDto> DecodeRawPhoenixPoints(byte[] payload, int expectedPointCount)
+    internal static IReadOnlyList<SpectrumPointDto> DecodeRawPhoenixPoints(
+        byte[] payload,
+        int expectedPointCount,
+        string? measurementMode = null)
     {
         ArgumentNullException.ThrowIfNull(payload);
         if (expectedPointCount < 0)
@@ -602,12 +606,10 @@ internal sealed class InstrumentAcquisitionPortAdapter(
             var sampleAdc = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(offset + 4, 4));
             var referenceAdc = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(offset + 8, 4));
 
-            // Never fabricate 0.0 when ADC is non-positive; preserve honest IEEE-754 NaN.
-            var absorbance = sampleAdc > 0 && referenceAdc > 0
-                ? -Math.Log10((double)sampleAdc / referenceAdc)
-                : double.NaN;
+            // Never fabricate 0.0 for invalid ADC pairs; preserve honest IEEE-754 NaN.
+            var signalValue = PhoenixSpectrumQuantityConverter.ConvertAdcPair(sampleAdc, referenceAdc, measurementMode);
 
-            points[i] = new SpectrumPointDto(wavelengthNm, absorbance);
+            points[i] = new SpectrumPointDto(wavelengthNm, signalValue);
         }
 
         return points;

@@ -22,6 +22,7 @@ export interface SpectrumChunkStagedHubEvent {
   startIndex: number;
   points: SpectrumPoint[];
   totalReceivedPoints: number;
+  yUnit?: string | null;
 }
 
 export interface SystemStatusChangedHubEvent {

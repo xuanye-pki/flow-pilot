@@ -48,7 +48,7 @@ function formatStage(stage: string): string {
 }
 
 function formatMeasurementMode(mode?: string, unit?: string): string {
-  const effectiveUnit = unit || 'A';
+  const effectiveUnit = unit || (mode === 'PercentTransmittance' ? '%T' : 'A');
   if (!mode || mode === 'Absorbance') return `吸光度 (${effectiveUnit})`;
   if (mode === 'PercentTransmittance') return `透射率 (${effectiveUnit})`;
   return `${mode} (${effectiveUnit})`;
@@ -98,8 +98,8 @@ export function AcquisitionDetailPanel({
   const methodCode = acquisition.methodCode ?? snap.methodCode ?? null;
   const methodName = acquisition.methodName ?? snap.methodName ?? null;
   const isPublishedMethod = Boolean(methodRevisionId) || snap.sourceKind === 'PublishedMethod';
-  const resultUnit = acquisition.resultUnit ?? snap.resultUnit ?? 'A';
   const measurementMode = acquisition.measurementMode ?? snap.measurementMode ?? 'Absorbance';
+  const resultUnit = acquisition.resultUnit ?? snap.resultUnit ?? (measurementMode === 'PercentTransmittance' ? '%T' : 'A');
   const ev = acquisition.deviceEvidence ?? null;
   const unverifiedSet = new Set(ev?.unverifiedFields ?? []);
   const isSingleLamp =

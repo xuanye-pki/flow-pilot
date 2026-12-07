@@ -416,4 +416,88 @@ public sealed class PhoenixOpticalSetupTests : IAsyncDisposable
         Assert.True(evidence.SlitApplied);
         Assert.False(evidence.LampsApplied);
     }
+
+    [Fact]
+    public async Task PercentTransmittanceOpticalSetupVerifiesReadinessAppliesOpticsAndCompletesScan()
+    {
+        var sim = StartSimulator(out var faults, calibrated: true);
+        var dbPath = Path.Combine(_tempDir, "pct-t-optics.db");
+        using var heldLock = AcquireTempLock(dbPath);
+        await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = sim.Port,
+            ExpectedSerialNumber = "SIM-L35-OPT-001",
+            ExpectedModel = "GA",
+            CommandTimeout = TimeSpan.FromSeconds(3),
+            PollInterval = TimeSpan.FromMilliseconds(10),
+        });
+        await session.ApplyServerGateUpdateAsync(true, "Open");
+
+        var opId = Guid.NewGuid().ToString("D");
+        var cmd = BuildCommand(
+            opId,
+            startNm: 600,
+            endNm: 590,
+            intervalNm: 2,
+            speed: PhoenixScanSpeed.Speed300,
+            optical: new OpticalSetupOptions(
+                SlitPositionIndex: 1,
+                SlitBandwidthNm: 1.0,
+                UvLampEnabled: false,
+                VisibleLampEnabled: true,
+                LampSwitchWavelengthNm: null,
+                MeasurementMode: "PercentTransmittance"));
+
+        var outcome = await session.DispatchPassiveScanAsync(cmd);
+        Assert.Equal(PreInvokeJournalOutcome.Journaled, outcome.JournalOutcome);
+        await outcome.CompletionTask!;
+
+        var record = await session.Store.GetOperationAsync(opId);
+        Assert.NotNull(record);
+        Assert.Equal(JournalExecutionState.Completed, record.State);
+        Assert.Equal(1, faults.ObservedPassiveScanCommands);
+
+        var evidence = JsonSerializer.Deserialize<OpticalVerificationEvidenceSnapshot>(record.OpticalEvidenceJson!, JsonOptions)!;
+        Assert.True(evidence.ReadinessVerified);
+        Assert.True(evidence.BaselineOrReferenceVerified);
+        Assert.True(evidence.SlitApplied);
+        Assert.True(evidence.LampsApplied);
+        Assert.True(evidence.SpeedApplied);
+        Assert.Empty(evidence.UnverifiedFields);
+    }
+
+    [Fact]
+    public async Task UnsupportedMeasurementModeFailsReadinessBeforeScanPassiveAndPreservesEvidence()
+    {
+        var sim = StartSimulator(out var faults, calibrated: true);
+        var dbPath = Path.Combine(_tempDir, "unsupported-mode.db");
+        using var heldLock = AcquireTempLock(dbPath);
+        await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = sim.Port,
+            ExpectedSerialNumber = "SIM-L35-OPT-001",
+            ExpectedModel = "GA",
+            CommandTimeout = TimeSpan.FromSeconds(3),
+        });
+        await session.ApplyServerGateUpdateAsync(true, "Open");
+
+        var opId = Guid.NewGuid().ToString("D");
+        var cmd = BuildCommand(opId, 600, 500, 1, PhoenixScanSpeed.Speed480,
+            new OpticalSetupOptions(2, 2.0, true, true, 340, "PercentReflectance"));
+
+        var outcome = await session.DispatchPassiveScanAsync(cmd);
+        await outcome.CompletionTask!;
+
+        var record = await session.Store.GetOperationAsync(opId);
+        Assert.NotNull(record);
+        Assert.Equal(JournalExecutionState.Failed, record.State);
+        Assert.Equal(0, faults.ObservedPassiveScanCommands);
+
+        var evidence = JsonSerializer.Deserialize<OpticalVerificationEvidenceSnapshot>(record.OpticalEvidenceJson!, JsonOptions)!;
+        Assert.Equal("ReadinessCheck", evidence.Stage);
+        Assert.False(evidence.ReadinessVerified);
+        Assert.Contains("PercentReflectance", evidence.BlockingReason);
+    }
 }

@@ -56,6 +56,7 @@ public sealed class SignalRAcquisitionEventPublisher(
         int startIndex,
         IReadOnlyList<SpectrumPointDto> points,
         int totalReceivedPoints,
+        string? yUnit = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(points);
@@ -73,7 +74,8 @@ public sealed class SignalRAcquisitionEventPublisher(
             AcquisitionId: acquisitionId,
             StartIndex: startIndex,
             Points: jsonPoints,
-            TotalReceivedPoints: totalReceivedPoints);
+            TotalReceivedPoints: totalReceivedPoints,
+            YUnit: yUnit);
 
         var group = AcquisitionHubGroups.ForAcquisition(acquisitionId);
 

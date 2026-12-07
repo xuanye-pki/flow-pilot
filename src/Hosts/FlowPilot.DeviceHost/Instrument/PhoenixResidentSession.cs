@@ -3040,7 +3040,12 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             return new OpticalSetupOutcome(false, false, evidence);
         }
 
-        // 1. Readiness & baseline/reference verification (Idle + Calibration + Dark/Reference signal).
+        // 1. Readiness & baseline/reference verification (Supported Mode + Idle + Calibration + Dark/Reference signal).
+        if (optical.MeasurementMode is not ("Absorbance" or "PercentTransmittance"))
+        {
+            return await FailValidationAsync($"不支持的测量模式：{optical.MeasurementMode}。").ConfigureAwait(false);
+        }
+
         var sysStateEx = await _transport.SendSingleResponseAsync(
             PhoenixCommandIds.GetSysState,
             arguments: null,

@@ -968,6 +968,135 @@ public sealed class MethodAcquisitionEndToEndTests : IAsyncLifetime
         Assert.Equal("A", loadedLegacy.ResultUnit);
     }
 
+    [PostgresRequiredFact]
+    public async Task PercentTransmittanceMethodPublishesAcquiresPersistsHistoryAndSealsPercentTSpArtifact()
+    {
+        var connectionString = GetPostgresConnectionString()!;
+        var harness = await StartFullStackAsync(connectionString, calibrated: true);
+
+        // 1. Capabilities endpoint reports PercentTransmittance enabled with unit %T.
+        var caps = (await harness.HttpClient.GetFromJsonAsync<JsonObject>("/api/methods/capabilities/lambda35-peak"))!;
+        var pctTMode = Assert.Single(
+            caps["measurementModes"]!.AsArray(),
+            m => m!["value"]!.GetValue<string>() == "PercentTransmittance")!;
+        Assert.True(pctTMode["enabled"]!.GetValue<bool>());
+        Assert.Equal("%T", pctTMode["unit"]!.GetValue<string>());
+
+        // 2. Create & publish a %T method revision (dual-lamp, 420 -> 400 nm @ 2 nm, slit 2.0 nm).
+        using var createResp = await harness.HttpClient.PostAsJsonAsync("/api/methods", new
+        {
+            name = "透射率端到端方法",
+            description = "%T E2E 验证",
+            parameters = new
+            {
+                startWavelengthNm = 420.0,
+                endWavelengthNm = 400.0,
+                intervalNm = 2.0,
+                scanSpeedCode = 6,
+                measurementMode = "PercentTransmittance",
+                slitBandwidthNm = 2.0,
+                uvLampEnabled = true,
+                visibleLampEnabled = true,
+                lampSwitchWavelengthNm = 340,
+            },
+        });
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var methodObj = (await createResp.Content.ReadFromJsonAsync<JsonObject>())!;
+        var methodId = methodObj["methodId"]!.GetValue<Guid>();
+        var methodCode = methodObj["methodCode"]!.GetValue<string>();
+
+        using var pubResp = await harness.HttpClient.PostAsJsonAsync(
+            $"/api/methods/{methodId}/revisions",
+            new { expectedDraftVersion = 1L });
+        Assert.Equal(HttpStatusCode.Created, pubResp.StatusCode);
+        var revision = (await pubResp.Content.ReadFromJsonAsync<JsonObject>())!;
+        var revId = revision["revisionId"]!.GetValue<Guid>();
+        Assert.Equal("%T", revision["resultUnit"]!.GetValue<string>());
+
+        // 3. Method compatibility & readiness check succeeds for %T revision.
+        var checkObj = (await harness.HttpClient.GetFromJsonAsync<JsonObject>(
+            $"/api/acquisitions/method-check?methodRevisionId={revId:D}&instrumentId=inst-phoenix-1"))!;
+        Assert.True(checkObj["isCompatible"]!.GetValue<bool>());
+        Assert.True(checkObj["canStartAcquisition"]!.GetValue<bool>());
+        Assert.Equal("%T", checkObj["revision"]!["resultUnit"]!.GetValue<string>());
+
+        // 4. Start acquisition referencing the %T revision against Phoenix Simulator (default flat 0.25 A -> ~56.234 %T).
+        using var startResp = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = "pct-t-e2e-1",
+            instrumentId = "inst-phoenix-1",
+            startWavelengthNm = 420.0,
+            endWavelengthNm = 400.0,
+            intervalNm = 2.0,
+            scanSpeedCode = 6u,
+            sampleLabel = "PctT-Sample-01",
+            methodRevisionId = revId,
+        });
+        Assert.Equal(HttpStatusCode.Accepted, startResp.StatusCode);
+        var accepted = (await startResp.Content.ReadFromJsonAsync<AcquisitionRecord>(JsonOptions))!;
+
+        var settled = await WaitForTerminalAcquisitionAsync(harness.HttpClient, accepted.AcquisitionId);
+        Assert.Equal(AcquisitionState.Completed, settled.State);
+        Assert.Equal(SpectrumCoverageState.Full, settled.CoverageState);
+        Assert.Equal(11, settled.ExpectedPointCount);
+        Assert.Equal(11, settled.ReceivedPointCount);
+        Assert.Equal(methodId, settled.MethodId);
+        Assert.Equal(methodCode, settled.MethodCode);
+        Assert.Equal("透射率端到端方法", settled.MethodName);
+        Assert.Equal(revId, settled.MethodRevisionId);
+        Assert.Equal(1, settled.MethodRevisionNumber);
+        Assert.Equal("PercentTransmittance", settled.MeasurementMode);
+        Assert.Equal("%T", settled.ResultUnit);
+        Assert.Equal("PercentTransmittance", settled.MethodSnapshot.MeasurementMode);
+        Assert.Equal("%T", settled.MethodSnapshot.ResultUnit);
+        Assert.NotNull(settled.DeviceEvidence);
+        Assert.True(settled.DeviceEvidence.ReadinessVerified);
+        Assert.True(settled.DeviceEvidence.BaselineOrReferenceVerified);
+        Assert.True(settled.DeviceEvidence.SlitApplied);
+        Assert.True(settled.DeviceEvidence.LampsApplied);
+        Assert.True(settled.DeviceEvidence.SpeedApplied);
+
+        // 5. History endpoint retains %T mode and unit traceability.
+        var history = (await harness.HttpClient.GetFromJsonAsync<AcquisitionListResult>("/api/acquisitions?limit=20&offset=0", JsonOptions))!;
+        var listed = Assert.Single(history.Items, item => item.AcquisitionId == settled.AcquisitionId);
+        Assert.Equal("PercentTransmittance", listed.MeasurementMode);
+        Assert.Equal("%T", listed.ResultUnit);
+        Assert.Equal(revId, listed.MethodRevisionId);
+
+        // 6. HTTP spectrum endpoint returns yUnit == "%T" and accurate %T values (100 * 10^-0.25 = 56.23413...).
+        var spectrum = (await harness.HttpClient.GetFromJsonAsync<JsonObject>(
+            $"/api/acquisitions/{settled.AcquisitionId:D}/spectrum"))!;
+        Assert.Equal("nm", spectrum["xUnit"]!.GetValue<string>());
+        Assert.Equal("%T", spectrum["yUnit"]!.GetValue<string>());
+        var points = spectrum["points"]!.AsArray();
+        Assert.Equal(11, points.Count);
+        var expectedPctT = 100.0 * Math.Pow(10.0, -0.25);
+        foreach (var pt in points)
+        {
+            var val = pt!["signalValue"]!.GetValue<double>();
+            Assert.InRange(val, expectedPctT - 1.0, expectedPctT + 1.0);
+        }
+
+        // 7. Downloaded .sp file decodes with SpUnitType.PercentTransmittance and exact matching values.
+        var spBytes = await harness.HttpClient.GetByteArrayAsync($"/api/acquisitions/{settled.AcquisitionId:D}/sp");
+        var decodedSp = harness.SpCodec.Decode(spBytes);
+        var yDim = decodedSp.DSets[SpDSetNames.Spectrum].Y;
+        Assert.Equal("Transmittance", yDim.Name);
+        Assert.Equal(SpUnitType.PercentTransmittance, yDim.UnitType);
+        Assert.Equal(11, yDim.Values.Length);
+        for (var i = 0; i < points.Count; i++)
+        {
+            Assert.Equal(points[i]!["signalValue"]!.GetValue<double>(), yDim.Values[i], precision: 9);
+        }
+
+        var spSnapshot = JsonSerializer.Deserialize<PassiveScanMethodSnapshot>(
+            decodedSp.AcquisitionMetadata!.MethodSnapshotJson!,
+            JsonOptions)!;
+        Assert.Equal("PercentTransmittance", spSnapshot.MeasurementMode);
+        Assert.Equal("%T", spSnapshot.ResultUnit);
+        Assert.Equal(revId, spSnapshot.MethodRevisionId);
+    }
+
     private static int GetFreeTcpPort()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
