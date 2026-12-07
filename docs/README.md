@@ -1,8 +1,8 @@
 # Flow Pilot 文档
 
-从首发实施基线开始，再按当前任务查阅专题。架构文档记录设计与验收要求。[项目 README](../README.md)介绍项目与当前能力，[开发指南](development.md)提供本地启动与验证命令。
+先读 [MVP 目标与范围报告](product/Flow_Pilot_MVP_Goals_and_Scope_V1.0.md) 确认交付范围和实施检查点，再用 [MVP 快速检查表](product/Flow_Pilot_MVP_Quick_Checklist_V1.0.md) 登记验收证据。
 
-工作流优先的实施顺序、红酒 POC 和后续切片安排见 [MVP 实现路线图](mvp-roadmap.md)。
+[项目 README](../README.md)介绍工作站，[开发指南](development.md)提供本地启动与验证命令。
 
 前端工作台的产品交互与状态语义见[前端工作台设计](frontend-workbench-design.md)，视觉 Token 和组件呈现见[前端设计系统](../web/flow-pilot-web/DESIGN.md)，当前功能入口和验收场景见[前端工作台迁移](frontend-workbench-migration.md)。
 
@@ -12,25 +12,23 @@
 docs/
 ├── README.md                       # 文档入口
 ├── development.md                  # 开发环境、启动与验证
-├── mvp-roadmap.md                  # MVP 实施顺序与阶段退出条件
+├── product/                        # MVP 范围、交付检查点与验收检查表
 ├── frontend-workbench-design.md     # 工作台交互、导航与状态语义
 ├── frontend-workbench-migration.md  # 工作台切片、迁移范围与验收
 ├── agents/                         # 工程技能配置
-├── architecture/                   # 首发基线与架构专题
+├── architecture/                   # DP-01 实施基线、发布验证与架构专题
 │   ├── figures/                    # 正文引用的 SVG 插图
 │   └── diagrams/                   # 可编辑的 draw.io 源图
 ├── concepts/                       # 产品概念说明
-├── verification/                   # 切片手动验证步骤与验收记录模板
 └── references/
     └── wine-analysis/              # 葡萄酒分析参考资料
 ```
 
 ## 推荐阅读顺序
 
-1. [首发实施基线](architecture/00-first-release-baseline.md)：首发范围、机制选择、事务边界与恢复要求。
-2. [系统与模块架构](architecture/01-system-and-modules.md)：业务所有权、程序装配与模块协作。
-3. [验证、部署与发布架构](architecture/04-verification-and-release.md)：S0–S6 切片、验收门禁与启用证据。
-4. 按下表进入当前任务相关的专题。专题中的扩展方案不自动成为首发前置要求。
+1. 阅读 [MVP 目标与范围报告](product/Flow_Pilot_MVP_Goals_and_Scope_V1.0.md) 和 [MVP 快速检查表](product/Flow_Pilot_MVP_Quick_Checklist_V1.0.md)。
+2. 在 [验证、部署与发布架构](architecture/04-verification-and-release.md) 查找故障断言和路径启用证据。
+3. 按任务查阅 [DP-01 实施基线](architecture/00-first-release-baseline.md)、[系统与模块架构](architecture/01-system-and-modules.md) 及下列专题。DP-01 的切片编号用于追溯对应实施与验收记录。
 
 ## 架构专题
 
@@ -51,11 +49,12 @@ docs/
 ## 概念说明与图源
 
 - [UV-Vis 可配置工作流图解](concepts/uvvis_workflow_explained_visual.html)：产品概念和操作场景说明，不代表功能已实现或客户场景已验证。
-- [业务架构 draw.io 源图](architecture/diagrams/uvvis_business_architechture_diagram.drawio)：可编辑的业务架构参考图；首发实施范围以架构基线为准。
+- [业务架构 draw.io 源图](architecture/diagrams/uvvis_business_architechture_diagram.drawio)提供可编辑的架构参考。
 
 ## 手动验证与验收
 
-- [S1 手动验证与验收指引](verification/s1-manual-acceptance.md)：独立采集、部分谱、断连与重启恢复，以及目标存储和 Windows 平台门禁；包含证据记录模板。
+- [MVP 故障验证](architecture/04-verification-and-release.md#mvp-故障验证)列出适用性判断和新增场景的故障断言。
+- [DP-01 独立采集现场门禁](architecture/04-verification-and-release.md#dp-01-独立采集现场门禁)收录独立采集、部分谱、断连与重启恢复的实测要求。
 
 ## 外部参考资料
 
