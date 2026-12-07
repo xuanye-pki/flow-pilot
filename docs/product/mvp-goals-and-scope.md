@@ -4,7 +4,7 @@ version: '1.0'
 status: Active
 language: zh-CN
 document_type: Product MVP Scope Baseline
-companion: Flow_Pilot_MVP_Quick_Checklist_V1.0.md
+companion: mvp-quick-checklist.md
 ---
 
 # Flow Pilot — MVP 目标与范围报告 V1.0
@@ -31,7 +31,7 @@ companion: Flow_Pilot_MVP_Quick_Checklist_V1.0.md
 | 后端 | .NET / C# 模块化单体；DeviceHost 独立进程 |
 | 业务边界 | 8 个业务 BC + EXT-01 既有 Product Security |
 | 验收依据 | 真实业务场景、科学验证、架构测试及故障注入证据 |
-| 配套文件 | [MVP 快速检查表](Flow_Pilot_MVP_Quick_Checklist_V1.0.md) |
+| 配套文件 | [MVP 快速检查表](mvp-quick-checklist.md) |
 
 **效力说明。** 本报告维护产品范围、实施切片和发布要求。[DP-01 实施基线](../architecture/00-first-release-baseline.md)用于追溯既有机制和证据。[已接受的架构决策](../architecture/11-decision-catalog.md)和[领域不变量](../architecture/12-invariants.md)适用于相关路径。`Must` 为首版交付范围，`Should` 为后续增强，`Later` 为暂缓实施，`Conditional` 仅在对应业务需要且适用门禁通过时启用。节点数量、具体算法、格式和产品模式等未决细节在 §12 跟踪。
 

@@ -2,7 +2,7 @@
 
 ## 状态与适用范围
 
-本篇记录 DP-01 的实施范围、事务边界、设备交接和恢复设计。当前产品 MVP 的范围、交付切片和门禁以 [MVP 目标与范围报告](../product/Flow_Pilot_MVP_Goals_and_Scope_V1.0.md) 和 [MVP 快速检查表](../product/Flow_Pilot_MVP_Quick_Checklist_V1.0.md) 为入口。本文的“首发”和 S0～S6 均指 DP-01。扩展到新场景时，沿用已接受的 ADR 和不变量，并按实际路径复验适用的设计保证。
+本篇记录 DP-01 的实施范围、事务边界、设备交接和恢复设计。当前产品 MVP 的范围、交付切片和门禁以 [MVP 目标与范围报告](../product/mvp-goals-and-scope.md) 和 [MVP 快速检查表](../product/mvp-quick-checklist.md) 为入口。本文的“首发”和 S0～S6 均指 DP-01。扩展到新场景时，沿用已接受的 ADR 和不变量，并按实际路径复验适用的设计保证。
 
 [ADR-0004](../adr/0004-s0-real-hardware-verification-lambda35-peak.md) 已登记特定型号和固件的 S0 真机窗口结果。DP-01 S1 的产品通信、耐久交接及恢复需要各自的验收证据。具体字段、接口与存储实现随纵向切片细化。
 

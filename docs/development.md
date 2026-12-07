@@ -234,7 +234,7 @@ bash scripts/check.sh
 
 The script builds .NET, runs .NET tests, type-checks/builds the web client, runs Vitest, and checks synthetic wine-analysis fixtures. S1 PostgreSQL-dependent tests require `FLOWPILOT_TEST_POSTGRES`; a run without it does not establish database or end-to-end coverage. Automated tests cover simulator acquisition, protocol/storage behavior, recovery and module boundaries; they do not prove physical-device behavior, target-storage durability or production readiness.
 
-For physical-device and target-platform acceptance, use the [DP-01 acquisition acceptance criteria](architecture/04-verification-and-release.md#dp-01-独立采集现场门禁). Record applicable evidence in the [MVP acceptance checklist](product/Flow_Pilot_MVP_Quick_Checklist_V1.0.md).
+For physical-device and target-platform acceptance, use the [DP-01 acquisition acceptance criteria](architecture/04-verification-and-release.md#dp-01-独立采集现场门禁). Record applicable evidence in the [MVP acceptance checklist](product/mvp-quick-checklist.md).
 
 ## Implementation entry points
 

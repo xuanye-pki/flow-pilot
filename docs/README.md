@@ -1,6 +1,6 @@
 # Flow Pilot 文档
 
-先读 [MVP 目标与范围报告](product/Flow_Pilot_MVP_Goals_and_Scope_V1.0.md) 确认交付范围和实施检查点，再用 [MVP 快速检查表](product/Flow_Pilot_MVP_Quick_Checklist_V1.0.md) 登记验收证据。
+先读 [MVP 目标与范围报告](product/mvp-goals-and-scope.md) 确认交付范围和实施检查点，再用 [MVP 快速检查表](product/mvp-quick-checklist.md) 登记验收证据。
 
 [项目 README](../README.md)介绍工作站，[开发指南](development.md)提供本地启动与验证命令。
 
@@ -26,7 +26,7 @@ docs/
 
 ## 推荐阅读顺序
 
-1. 阅读 [MVP 目标与范围报告](product/Flow_Pilot_MVP_Goals_and_Scope_V1.0.md) 和 [MVP 快速检查表](product/Flow_Pilot_MVP_Quick_Checklist_V1.0.md)。
+1. 阅读 [MVP 目标与范围报告](product/mvp-goals-and-scope.md) 和 [MVP 快速检查表](product/mvp-quick-checklist.md)。
 2. 在 [验证、部署与发布架构](architecture/04-verification-and-release.md) 查找故障断言和路径启用证据。
 3. 按任务查阅 [DP-01 实施基线](architecture/00-first-release-baseline.md)、[系统与模块架构](architecture/01-system-and-modules.md) 及下列专题。DP-01 的切片编号用于追溯对应实施与验收记录。
 

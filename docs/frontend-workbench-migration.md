@@ -15,7 +15,7 @@
 
 ## MVP 目标目录
 
-工作区范围以 [MVP 目标与范围报告](product/Flow_Pilot_MVP_Goals_and_Scope_V1.0.md#6-前端产品范围)为准，验收证据登记到 [MVP 快速检查表](product/Flow_Pilot_MVP_Quick_Checklist_V1.0.md#4-前端工作台)。目录遵循 [UI-01 的所有权边界](architecture/13-frontend-workbench.md#结构与所有权)。尚未承载代码的叶子目录通过空的 `.gitkeeper` 纳入版本控制。随对应切片加入首个实现文件时移除占位文件。
+工作区范围以 [MVP 目标与范围报告](product/mvp-goals-and-scope.md#6-前端产品范围)为准，验收证据登记到 [MVP 快速检查表](product/mvp-quick-checklist.md#4-前端工作台)。目录遵循 [UI-01 的所有权边界](architecture/13-frontend-workbench.md#结构与所有权)。尚未承载代码的叶子目录通过空的 `.gitkeeper` 纳入版本控制。随对应切片加入首个实现文件时移除占位文件。
 
 ```text
 web/flow-pilot-web/

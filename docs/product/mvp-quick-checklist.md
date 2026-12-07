@@ -3,12 +3,12 @@ title: Flow Pilot — MVP 快速检查表
 version: '1.0'
 status: Active
 language: zh-CN
-companion: Flow_Pilot_MVP_Goals_and_Scope_V1.0.md
+companion: mvp-goals-and-scope.md
 ---
 
 # Flow Pilot — MVP 快速检查表 V1.0
 
-> 配套报告为 [MVP 目标与范围报告](Flow_Pilot_MVP_Goals_and_Scope_V1.0.md)。
+> 配套报告为 [MVP 目标与范围报告](mvp-goals-and-scope.md)。
 >
 > 用于范围确认、阶段评审和发布验收。未勾选表示此处尚未登记验收证据。
 
