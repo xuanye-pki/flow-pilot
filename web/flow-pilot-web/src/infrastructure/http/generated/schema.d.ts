@@ -203,6 +203,86 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/methods/capabilities/lambda35-peak": {
+    get: operations["GetLambda35PeakMethodCapabilities"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/methods": {
+    get: operations["ListMethods"];
+    post: operations["CreateMethod"];
+    put?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/methods/{methodId}": {
+    get: operations["GetMethod"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/methods/{methodId}/draft": {
+    put: operations["SaveMethodDraft"];
+    get?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/methods/{methodId}/validate": {
+    post: operations["ValidateMethodDraft"];
+    get?: never;
+    put?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/methods/{methodId}/revisions": {
+    post: operations["PublishMethodRevision"];
+    get?: never;
+    put?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/methods/revisions": {
+    get: operations["ListMethodRevisions"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/methods/revisions/{revisionId}": {
+    get: operations["GetMethodRevision"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/samples": {
     get: operations["ListSamples"];
     post: operations["CreateSample"];
@@ -382,6 +462,11 @@ export interface components {
     CreateSampleRequest: {
       name: null | string;
     };
+    CreateWavelengthScanMethodRequest: {
+      name?: null | string;
+      description?: null | string;
+      parameters?: null | components["schemas"]["MpWavelengthScanParameters"];
+    };
     CurrentInstrumentHttpResponse: {
       displayName: null | string;
       serialNumber: string;
@@ -455,12 +540,78 @@ export interface components {
       operationId?: null | string;
     };
     JsonElement: unknown;
+    Lambda35PeakCapabilities: {
+      targetModel: string;
+      acquisitionType: string;
+      minWavelengthNm: number;
+      maxWavelengthNm: number;
+      wavelengthMaxDecimals: number;
+      minIntervalNm: number;
+      maxIntervalNm: number;
+      intervalMaxDecimals: number;
+      maxExpectedPointCount: number;
+      minLampSwitchWavelengthNm: number;
+      maxLampSwitchWavelengthNm: number;
+      defaultLampSwitchWavelengthNm: number;
+      speeds: components["schemas"]["Lambda35PeakSpeedCapability"][];
+      slits: components["schemas"]["Lambda35PeakSlitCapability"][];
+      measurementModes: components["schemas"]["Lambda35PeakMeasurementModeCapability"][];
+    };
+    Lambda35PeakMeasurementModeCapability: {
+      value: string;
+      label: string;
+      unit: string;
+      enabled: boolean;
+    };
+    Lambda35PeakSlitCapability: {
+      bandwidthNm: number;
+      protocolPositionIndex: number;
+      label: string;
+    };
+    Lambda35PeakSpeedCapability: {
+      code: number;
+      speedNmPerMin: number;
+      minIntervalNm: number;
+      maxIntervalNm: number;
+      label: string;
+    };
     LatestConfirmationHttpDto: {
       confirmationId: string;
       operatorName: string;
       reason: string;
       resultingRuntimeVersion: number;
       confirmedAtUtc: string;
+    };
+    MethodDraftConflict: {
+      code: string;
+      currentDraftVersion: number;
+      currentDraft: components["schemas"]["WavelengthScanMethodDetail"];
+    };
+    MethodValidationError: {
+      code: string;
+      issues: components["schemas"]["MethodValidationIssue"][];
+    };
+    MethodValidationIssue: {
+      field: string;
+      code: string;
+      message: string;
+    };
+    MethodValidationResult: {
+      isValid: boolean;
+      expectedPointCount: null | number;
+      effectiveLampSwitchWavelengthNm: null | number;
+      issues: components["schemas"]["MethodValidationIssue"][];
+    };
+    MpWavelengthScanParameters: {
+      startWavelengthNm: number;
+      endWavelengthNm: number;
+      intervalNm: number;
+      scanSpeedCode: number;
+      measurementMode: string;
+      slitBandwidthNm: number;
+      uvLampEnabled: boolean;
+      visibleLampEnabled: boolean;
+      lampSwitchWavelengthNm: null | number;
     };
     PassiveScanMethodSnapshot: {
       startWavelengthNm: number;
@@ -494,6 +645,9 @@ export interface components {
       status?: null | number;
       detail?: null | string;
       instance?: null | string;
+    };
+    PublishWavelengthScanMethodRequest: {
+      expectedDraftVersion: number;
     };
     PublishWorkflowRequest: {
       expectedVersion: number;
@@ -549,6 +703,12 @@ export interface components {
     SampleRecord: {
       sampleId: string;
       name: string;
+    };
+    SaveWavelengthScanMethodDraftRequest: {
+      expectedDraftVersion: number;
+      name: string;
+      description: null | string;
+      parameters: components["schemas"]["MpWavelengthScanParameters"];
     };
     SaveWorkflowDraft: {
       expectedVersion: number;
@@ -621,6 +781,64 @@ export interface components {
       location?: null | string;
       notes?: null | string;
       verificationId?: null | string;
+    };
+    ValidateWavelengthScanMethodRequest: {
+      name: string;
+      description: null | string;
+      parameters: components["schemas"]["MpWavelengthScanParameters"];
+    };
+    WavelengthScanMethodDetail: {
+      methodId: string;
+      methodCode: string;
+      name: string;
+      description: null | string;
+      acquisitionType: string;
+      draftVersion: number;
+      draftParameters: components["schemas"]["MpWavelengthScanParameters"];
+      effectiveLampSwitchWavelengthNm: null | number;
+      hasUnpublishedChanges: boolean;
+      latestPublishedRevision: null | components["schemas"]["WavelengthScanMethodRevisionSummary"];
+      revisions: components["schemas"]["WavelengthScanMethodRevisionSummary"][];
+      createdAtUtc: string;
+      updatedAtUtc: string;
+    };
+    WavelengthScanMethodRevision: {
+      revisionId: string;
+      methodId: string;
+      methodCode: string;
+      methodName: string;
+      methodDescription: null | string;
+      acquisitionType: string;
+      revisionNumber: number;
+      draftVersion: number;
+      parameters: components["schemas"]["MpWavelengthScanParameters"];
+      effectiveLampSwitchWavelengthNm: null | number;
+      expectedPointCount: number;
+      semanticDigest: string;
+      publishedAtUtc: string;
+    };
+    WavelengthScanMethodRevisionSummary: {
+      revisionId: string;
+      methodId: string;
+      methodCode: string;
+      methodName: string;
+      acquisitionType: string;
+      revisionNumber: number;
+      draftVersion: number;
+      publishedAtUtc: string;
+    };
+    WavelengthScanMethodSummary: {
+      methodId: string;
+      methodCode: string;
+      name: string;
+      description: null | string;
+      acquisitionType: string;
+      draftVersion: number;
+      latestPublishedRevisionNumber: null | number;
+      latestPublishedRevisionId: null | string;
+      latestPublishedAtUtc: null | string;
+      hasUnpublishedChanges: boolean;
+      updatedAtUtc: string;
     };
     WorkflowBinding: {
       from: components["schemas"]["WorkflowPortReference"];
@@ -1742,6 +1960,285 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["WorkflowRevision"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  GetLambda35PeakMethodCapabilities: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Lambda35PeakCapabilities"];
+        };
+      };
+    };
+  };
+  ListMethods: {
+    parameters: {
+      query?: {
+        query?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WavelengthScanMethodSummary"][];
+        };
+      };
+    };
+  };
+  CreateMethod: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": null | components["schemas"]["CreateWavelengthScanMethodRequest"];
+      };
+    };
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WavelengthScanMethodDetail"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MethodValidationError"];
+        };
+      };
+    };
+  };
+  GetMethod: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        methodId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WavelengthScanMethodDetail"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  SaveMethodDraft: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        methodId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SaveWavelengthScanMethodDraftRequest"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WavelengthScanMethodDetail"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MethodValidationError"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MethodDraftConflict"];
+        };
+      };
+    };
+  };
+  ValidateMethodDraft: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        methodId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": null | components["schemas"]["ValidateWavelengthScanMethodRequest"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MethodValidationResult"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  PublishMethodRevision: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        methodId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PublishWavelengthScanMethodRequest"];
+      };
+    };
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WavelengthScanMethodRevision"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MethodValidationError"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MethodDraftConflict"];
+        };
+      };
+    };
+  };
+  ListMethodRevisions: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WavelengthScanMethodRevisionSummary"][];
+        };
+      };
+    };
+  };
+  GetMethodRevision: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        revisionId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WavelengthScanMethodRevision"];
         };
       };
       404: {

@@ -1,0 +1,352 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using Dapper;
+using FlowPilot.Modules.Methods;
+using FlowPilot.Server.Endpoints;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+
+namespace FlowPilot.Tests.Host;
+
+[Collection("Postgres")]
+public sealed class MethodApiTests
+{
+    private const string MethodsUrl = "/api/methods";
+    private const string RevisionsUrl = "/api/methods/revisions";
+    private const string CapabilitiesUrl = "/api/methods/capabilities/lambda35-peak";
+
+    [Fact]
+    public async Task CapabilitiesEndpointReturnsLambda35PeakSpeedsSlitsAndBounds()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return;
+        }
+
+        await using var fixture = await MethodApiFixture.StartAsync(connectionString);
+        using var client = fixture.CreateClient();
+
+        var caps = (await client.GetFromJsonAsync<JsonObject>(CapabilitiesUrl))!;
+        Assert.Equal("Lambda 35 Peak", caps["targetModel"]!.GetValue<string>());
+        Assert.Equal("MpWavelengthScan", caps["acquisitionType"]!.GetValue<string>());
+        Assert.Equal(11, caps["speeds"]!.AsArray().Count);
+        Assert.Equal(4, caps["slits"]!.AsArray().Count);
+        Assert.Equal(340, caps["defaultLampSwitchWavelengthNm"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task CreateListSearchSaveDraftAndRejectStaleAndInvalidDrafts()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return;
+        }
+
+        await using var fixture = await MethodApiFixture.StartAsync(connectionString);
+        using var clientA = fixture.CreateClient();
+        using var clientB = fixture.CreateClient();
+
+        var emptyList = (await clientA.GetFromJsonAsync<JsonArray>(MethodsUrl))!;
+        Assert.Empty(emptyList);
+
+        using var create1Resp = await clientA.PostAsJsonAsync(MethodsUrl, new { name = "吸光度基准方法", description = "标准双灯扫描" });
+        Assert.Equal(HttpStatusCode.Created, create1Resp.StatusCode);
+        var method1 = (await create1Resp.Content.ReadFromJsonAsync<JsonObject>())!;
+        var method1Id = method1["methodId"]!.GetValue<Guid>();
+        var method1Code = method1["methodCode"]!.GetValue<string>();
+        Assert.Equal("M-001", method1Code);
+        Assert.Equal(1L, method1["draftVersion"]!.GetValue<long>());
+        Assert.True(method1["hasUnpublishedChanges"]!.GetValue<bool>());
+
+        using var create2Resp = await clientA.PostAsJsonAsync(MethodsUrl, new { name = "快速紫外筛选" });
+        Assert.Equal(HttpStatusCode.Created, create2Resp.StatusCode);
+        var method2 = (await create2Resp.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("M-002", method2["methodCode"]!.GetValue<string>());
+
+        var byName = (await clientA.GetFromJsonAsync<JsonArray>($"{MethodsUrl}?query={Uri.EscapeDataString("紫外")}"))!;
+        var matchedByName = Assert.Single(byName)!;
+        Assert.Equal("M-002", matchedByName["methodCode"]!.GetValue<string>());
+
+        var byCode = (await clientA.GetFromJsonAsync<JsonArray>($"{MethodsUrl}?query=m-001"))!;
+        var matchedByCode = Assert.Single(byCode)!;
+        Assert.Equal(method1Id, matchedByCode["methodId"]!.GetValue<Guid>());
+
+        // Save updated draft (clientA) and verify reopen.
+        var updatedParams = ValidParameters();
+        updatedParams["startWavelengthNm"] = 780;
+        updatedParams["endWavelengthNm"] = 220;
+        updatedParams["intervalNm"] = 0.5;
+        updatedParams["scanSpeedCode"] = 6;
+        updatedParams["slitBandwidthNm"] = 1.0;
+
+        using var saveResp = await clientA.PutAsJsonAsync($"{MethodsUrl}/{method1Id}/draft", new
+        {
+            expectedDraftVersion = 1L,
+            name = "吸光度基准方法-已编辑",
+            description = "更新说明",
+            parameters = updatedParams,
+        });
+        Assert.Equal(HttpStatusCode.OK, saveResp.StatusCode);
+        var saved = (await saveResp.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal(2L, saved["draftVersion"]!.GetValue<long>());
+        Assert.Equal("吸光度基准方法-已编辑", saved["name"]!.GetValue<string>());
+
+        // Stale save from clientB returns 409 with full currentDraft.
+        using var staleResp = await clientB.PutAsJsonAsync($"{MethodsUrl}/{method1Id}/draft", new
+        {
+            expectedDraftVersion = 1L,
+            name = "过时覆盖",
+            description = "不应成功",
+            parameters = ValidParameters(),
+        });
+        Assert.Equal(HttpStatusCode.Conflict, staleResp.StatusCode);
+        var conflict = (await staleResp.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("MethodDraftVersionConflict", conflict["code"]!.GetValue<string>());
+        Assert.Equal(2L, conflict["currentDraftVersion"]!.GetValue<long>());
+        Assert.Equal("吸光度基准方法-已编辑", conflict["currentDraft"]!["name"]!.GetValue<string>());
+
+        // Null character rejected with 400 and does not mutate stored draft.
+        using var nullResp = await clientA.PutAsJsonAsync($"{MethodsUrl}/{method1Id}/draft", new
+        {
+            expectedDraftVersion = 2L,
+            name = "Bad\0Name",
+            description = "x",
+            parameters = updatedParams,
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, nullResp.StatusCode);
+
+        var reopened = (await clientB.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{method1Id}"))!;
+        Assert.Equal(2L, reopened["draftVersion"]!.GetValue<long>());
+        Assert.Equal("吸光度基准方法-已编辑", reopened["name"]!.GetValue<string>());
+        Assert.Equal(780, reopened["draftParameters"]!["startWavelengthNm"]!.GetValue<double>());
+    }
+
+    [Fact]
+    public async Task ValidationReportsFieldLevelIssuesAndSingleLampSwitchPointInactiveState()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return;
+        }
+
+        await using var fixture = await MethodApiFixture.StartAsync(connectionString);
+        using var client = fixture.CreateClient();
+
+        using var createResp = await client.PostAsJsonAsync(MethodsUrl, new { name = "校验测试方法" });
+        var created = (await createResp.Content.ReadFromJsonAsync<JsonObject>())!;
+        var methodId = created["methodId"]!.GetValue<Guid>();
+
+        // Validate unsaved payload with speed-interval mismatch + unmapped slit + bad switch point.
+        var badParams = ValidParameters();
+        badParams["scanSpeedCode"] = 8; // 960 nm/min requires >= 0.4
+        badParams["intervalNm"] = 0.2;
+        badParams["slitBandwidthNm"] = 1.5;
+        badParams["lampSwitchWavelengthNm"] = 270;
+
+        using var badValResp = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/validate", new
+        {
+            name = "校验测试方法",
+            description = (string?)null,
+            parameters = badParams,
+        });
+        Assert.Equal(HttpStatusCode.OK, badValResp.StatusCode);
+        var badVal = (await badValResp.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.False(badVal["isValid"]!.GetValue<bool>());
+        var fields = badVal["issues"]!.AsArray().Select(i => i!["field"]!.GetValue<string>()).ToArray();
+        Assert.Contains("intervalNm", fields);
+        Assert.Contains("slitBandwidthNm", fields);
+        Assert.Contains("lampSwitchWavelengthNm", fields);
+
+        // Single-lamp mode clears effectiveLampSwitchWavelengthNm and does not block.
+        var singleLamp = ValidParameters();
+        singleLamp["uvLampEnabled"] = false;
+        singleLamp["visibleLampEnabled"] = true;
+        singleLamp["lampSwitchWavelengthNm"] = 200;
+
+        using var singleResp = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/validate", new
+        {
+            name = "单灯验证",
+            description = (string?)null,
+            parameters = singleLamp,
+        });
+        Assert.Equal(HttpStatusCode.OK, singleResp.StatusCode);
+        var singleVal = (await singleResp.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.True(singleVal["isValid"]!.GetValue<bool>());
+        Assert.Null(singleVal["effectiveLampSwitchWavelengthNm"]);
+
+        // Empty-body validate checks saved draft.
+        using var savedValResp = await client.PostAsync($"{MethodsUrl}/{methodId}/validate", null);
+        Assert.Equal(HttpStatusCode.OK, savedValResp.StatusCode);
+        var savedVal = (await savedValResp.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.True(savedVal["isValid"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task ExplicitPublishProducesImmutableV1AndV2AndRejectsStaleOrInvalidPublish()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return;
+        }
+
+        await using var fixture = await MethodApiFixture.StartAsync(connectionString);
+        using var client = fixture.CreateClient();
+
+        using var createResp = await client.PostAsJsonAsync(MethodsUrl, new { name = "可发布方法", description = "V1 说明" });
+        var created = (await createResp.Content.ReadFromJsonAsync<JsonObject>())!;
+        var methodId = created["methodId"]!.GetValue<Guid>();
+
+        // Publish V1 at draftVersion 1.
+        using var pub1Resp = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 1L });
+        Assert.Equal(HttpStatusCode.Created, pub1Resp.StatusCode);
+        var v1 = (await pub1Resp.Content.ReadFromJsonAsync<JsonObject>())!;
+        var v1Id = v1["revisionId"]!.GetValue<Guid>();
+        Assert.Equal(1, v1["revisionNumber"]!.GetValue<int>());
+        Assert.Equal("可发布方法", v1["methodName"]!.GetValue<string>());
+        Assert.Equal(600, v1["parameters"]!["startWavelengthNm"]!.GetValue<double>());
+
+        // Idempotent publish retry for same draftVersion 1 returns V1.
+        using var pub1Retry = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 1L });
+        Assert.Equal(HttpStatusCode.Created, pub1Retry.StatusCode);
+        var v1Retry = (await pub1Retry.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal(v1Id, v1Retry["revisionId"]!.GetValue<Guid>());
+
+        // Save an invalid draft at draftVersion 2 (both lamps off) -> Publish fails with 400.
+        var invalidParams = ValidParameters();
+        invalidParams["uvLampEnabled"] = false;
+        invalidParams["visibleLampEnabled"] = false;
+        using var saveInvalid = await client.PutAsJsonAsync($"{MethodsUrl}/{methodId}/draft", new
+        {
+            expectedDraftVersion = 1L,
+            name = "可发布方法-无效草稿",
+            description = "无灯",
+            parameters = invalidParams,
+        });
+        Assert.Equal(HttpStatusCode.OK, saveInvalid.StatusCode);
+
+        using var invalidPub = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 2L });
+        Assert.Equal(HttpStatusCode.BadRequest, invalidPub.StatusCode);
+
+        // Save valid draft at draftVersion 3.
+        var v2Params = ValidParameters();
+        v2Params["startWavelengthNm"] = 700;
+        v2Params["endWavelengthNm"] = 300;
+        v2Params["slitBandwidthNm"] = 4.0;
+        v2Params["uvLampEnabled"] = false;
+        v2Params["visibleLampEnabled"] = true;
+        using var saveV2 = await client.PutAsJsonAsync($"{MethodsUrl}/{methodId}/draft", new
+        {
+            expectedDraftVersion = 2L,
+            name = "可发布方法-V2",
+            description = "单灯 V2",
+            parameters = v2Params,
+        });
+        Assert.Equal(HttpStatusCode.OK, saveV2.StatusCode);
+
+        // Stale publish for unpublished draftVersion 2 returns 409 Conflict with currentDraft.
+        using var stalePub = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 2L });
+        Assert.Equal(HttpStatusCode.Conflict, stalePub.StatusCode);
+        var conflict = (await stalePub.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal(3L, conflict["currentDraftVersion"]!.GetValue<long>());
+
+        // Publish V2 at draftVersion 3.
+        using var pub2Resp = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 3L });
+        Assert.Equal(HttpStatusCode.Created, pub2Resp.StatusCode);
+        var v2 = (await pub2Resp.Content.ReadFromJsonAsync<JsonObject>())!;
+        var v2Id = v2["revisionId"]!.GetValue<Guid>();
+        Assert.Equal(2, v2["revisionNumber"]!.GetValue<int>());
+        Assert.Null(v2["effectiveLampSwitchWavelengthNm"]);
+
+        // Readback V1 remains completely unchanged!
+        var readV1 = (await client.GetFromJsonAsync<JsonObject>($"{RevisionsUrl}/{v1Id}"))!;
+        Assert.True(JsonNode.DeepEquals(v1, readV1));
+        Assert.Equal("可发布方法", readV1["methodName"]!.GetValue<string>());
+        Assert.Equal(600, readV1["parameters"]!["startWavelengthNm"]!.GetValue<double>());
+
+        var allRevisions = (await client.GetFromJsonAsync<JsonArray>(RevisionsUrl))!;
+        Assert.Equal([v2Id, v1Id], allRevisions.Select(r => r!["revisionId"]!.GetValue<Guid>()));
+
+        var detail = (await client.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{methodId}"))!;
+        Assert.False(detail["hasUnpublishedChanges"]!.GetValue<bool>());
+        Assert.Equal(2, detail["revisions"]!.AsArray().Count);
+    }
+
+    private static JsonObject ValidParameters() => new()
+    {
+        ["startWavelengthNm"] = 600,
+        ["endWavelengthNm"] = 400,
+        ["intervalNm"] = 1.0,
+        ["scanSpeedCode"] = 7,
+        ["measurementMode"] = "Absorbance",
+        ["slitBandwidthNm"] = 2.0,
+        ["uvLampEnabled"] = true,
+        ["visibleLampEnabled"] = true,
+        ["lampSwitchWavelengthNm"] = 340,
+    };
+
+    private sealed class MethodApiFixture : IAsyncDisposable
+    {
+        private readonly string _schema = "methods_test_" + Guid.NewGuid().ToString("N");
+        private readonly string _connectionString;
+        private readonly WebApplication _app;
+
+        private MethodApiFixture(string connectionString)
+        {
+            _connectionString = connectionString;
+            var settings = new NpgsqlConnectionStringBuilder(connectionString) { SearchPath = _schema, Pooling = false };
+            var builder = WebApplication.CreateBuilder();
+            builder.WebHost.UseTestServer();
+            builder.Logging.ClearProviders();
+            builder.Services.AddMethodsModule();
+            builder.Services.AddMethodsPersistence(settings.ConnectionString);
+            _app = builder.Build();
+            _app.MapMethodApi();
+        }
+
+        public HttpClient CreateClient() => _app.GetTestClient();
+
+        public static async Task<MethodApiFixture> StartAsync(string connectionString)
+        {
+            var fixture = new MethodApiFixture(connectionString);
+            try
+            {
+                var assembly = typeof(MethodEndpoints).Assembly;
+                var migration = Assert.Single(assembly.GetManifestResourceNames(),
+                    name => name.EndsWith(".Persistence.Migrations.0013_wavelength_scan_methods.sql", StringComparison.Ordinal));
+                using var stream = assembly.GetManifestResourceStream(migration)!;
+                using var reader = new StreamReader(stream);
+                var sql = (await reader.ReadToEndAsync())
+                    .Replace("EXISTS methods;", $"EXISTS {fixture._schema};", StringComparison.Ordinal)
+                    .Replace("methods.", fixture._schema + ".", StringComparison.Ordinal);
+                await fixture.ExecuteAsync(sql);
+                await fixture._app.StartAsync();
+                return fixture;
+            }
+            catch
+            {
+                await fixture.DisposeAsync();
+                throw;
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _app.DisposeAsync();
+            await ExecuteAsync($"DROP SCHEMA IF EXISTS {_schema} CASCADE;");
+        }
+
+        private async Task ExecuteAsync(string sql)
+        {
+            await using var connection = new NpgsqlConnection(_connectionString);
+            await connection.OpenAsync();
+            await connection.ExecuteAsync(sql);
+        }
+    }
+}

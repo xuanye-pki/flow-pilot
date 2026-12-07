@@ -4,6 +4,7 @@ using FlowPilot.Modules.Instruments;
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement;
 using FlowPilot.Modules.Measurement.Contracts;
+using FlowPilot.Modules.Methods;
 using FlowPilot.Modules.Samples;
 using FlowPilot.Modules.ScientificData;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
@@ -103,6 +104,7 @@ using (singleInstanceLock)
     builder.Services.AddSignalR();
     builder.Services.AddSingleton<IAcquisitionEventPublisher, SignalRAcquisitionEventPublisher>();
     builder.Services.AddMeasurementModule();
+    builder.Services.AddMethodsModule();
     builder.Services.AddScientificDataModule();
     builder.Services.AddServerDeviceHostAdapter(preRegisteredHost);
 
@@ -127,6 +129,7 @@ using (singleInstanceLock)
     {
         builder.Services.AddServerIntegration();
         builder.Services.AddWorkflowDefinitions(storageOptions.ConnectionString);
+        builder.Services.AddMethodsPersistence(storageOptions.ConnectionString);
         builder.Services.AddSamplesPersistence(storageOptions.ConnectionString);
         builder.Services.AddSingleton<WorkflowScanCoordinator>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<WorkflowScanCoordinator>());
@@ -208,6 +211,7 @@ using (singleInstanceLock)
     {
         app.MapInstrumentApi();
         app.MapWorkflowApi();
+        app.MapMethodApi();
         app.MapSamplesApi();
         app.MapWorkflowRunApi();
     }
