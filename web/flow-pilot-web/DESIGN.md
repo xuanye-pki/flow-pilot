@@ -362,7 +362,7 @@ components:
 
 YAML 维护设计 Token，正文说明应用场景。品牌主色见 [UI-01 决策](../../docs/architecture/13-frontend-workbench.md#ui-01-决策)。其余具体 Token、尺寸、动效和文案用作实施候选，验收后再冻结。
 
-导航、布局行为、命令入口和状态语义见[工作台交互](../../docs/frontend-workbench-design.md)，会话、命令路由和数据权威见[前端工作台架构](../../docs/architecture/13-frontend-workbench.md)，原型、生产启用和验证范围见[工作台迁移](../../docs/frontend-workbench-migration.md)。
+导航、布局行为、命令入口和状态语义见[工作台交互](../../docs/architecture/13-frontend-workbench.md#导航与工作区)，会话、命令路由和数据权威见[前端工作台架构](../../docs/architecture/13-frontend-workbench.md)，候选验收场景见[前端验收参考](../../docs/architecture/04-verification-and-release.md#前端候选验收场景)。
 
 ## Colors
 
@@ -384,7 +384,7 @@ Canvas、Surface、Text、Border、Accent、Caution 和前三个科学系列色�
 
 ### Semantic status palette
 
-按主题使用 `status-*` Token。Neutral 用于中性信息，Information 用于进展和提示，Positive 用于已确认的成功或通过，Caution 用于等待和需关注事项，Negative 用于明确的失败或负面判定，Critical 用于已确认的重大风险或阻断。状态同时使用图标、文字和语义色。紫色保留给交互强调。具体状态维度、证据和提示位置见[状态与恢复](../../docs/frontend-workbench-design.md#状态与恢复)。
+按主题使用 `status-*` Token。Neutral 用于中性信息，Information 用于进展和提示，Positive 用于已确认的成功或通过，Caution 用于等待和需关注事项，Negative 用于明确的失败或负面判定，Critical 用于已确认的重大风险或阻断。状态同时使用图标、文字和语义色。紫色保留给交互强调。具体状态维度、证据和提示位置见[状态与恢复](../../docs/architecture/13-frontend-workbench.md#状态与恢复)。
 
 ### Scientific series palette
 
@@ -408,7 +408,7 @@ WCAG 2.2 AA 为验收目标。普通文字至少 4.5:1，大字号文字至少 3
 
 ### Application shell
 
-外壳流式占满可用视口，必要时在局部区域滚动。下图说明颜色和分隔应用于哪些区域。面板优先级和工作区布局见[导航与工作区](../../docs/frontend-workbench-design.md#导航与工作区)。
+外壳流式占满可用视口，必要时在局部区域滚动。下图说明颜色和分隔应用于哪些区域。面板优先级和工作区布局见[导航与工作区](../../docs/architecture/13-frontend-workbench.md#导航与工作区)。
 
 ```text
 ┌─────────────────────────────────────────────────────────────────┐
@@ -489,7 +489,7 @@ WCAG 2.2 AA 为验收目标。普通文字至少 4.5:1，大字号文字至少 3
 | Dialog                | Save / Discard / Cancel 等明确后果，焦点约束及恢复；不拦截无关长期任务      |
 | Status indicator      | Icon + label + semantic tone；共享组件不硬编码各 BC 枚举                    |
 
-命令的位置、焦点与禁用原因见[命令的呈现](../../docs/frontend-workbench-design.md#命令的呈现)。
+命令的位置、焦点与禁用原因见[命令的呈现](../../docs/architecture/13-frontend-workbench.md#命令的呈现)。
 
 ### Document tabs
 
@@ -515,6 +515,6 @@ WCAG 2.2 AA 为验收目标。普通文字至少 4.5:1，大字号文字至少 3
 
 - 用紧凑的中性面板、标题和分隔线，把主要面积留给数据、图形和操作。避免展示型大区块、装饰渐变和层层嵌套的卡片。
 - 为状态、选择、焦点、只读和错误提供非颜色线索。共享状态控件按专业显示模型渲染。
-- 修改 Token 时同步适配层，按[候选验收场景](../../docs/frontend-workbench-migration.md#候选验收场景)记录浏览器实测结果。
+- 修改 Token 时同步适配层，按[候选验收场景](../../docs/architecture/04-verification-and-release.md#前端候选验收场景)记录浏览器实测结果。
 
 文件结构采用 [Google DESIGN.md alpha 格式](https://github.com/google-labs-code/design.md/blob/main/docs/spec.md)。

@@ -91,6 +91,8 @@ companion: mvp-goals-and-scope.md
 
 ## 4. 前端工作台
 
+[前端候选验收场景](../architecture/04-verification-and-release.md#前端候选验收场景)按切片记录实际证据。
+
 - [ ] UI-01～03：Home 基础入口、Workflow Designer、Workflow Monitor。
 - [ ] UI-04～06：Measurement、Method Editor、Sample Table。
 - [ ] UI-07～10：Scientific Analysis、Data Explorer、Report Viewer、Instrument。

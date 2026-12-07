@@ -4,7 +4,7 @@
 
 [项目 README](../README.md)介绍工作站，[开发指南](development.md)提供本地启动与验证命令。
 
-前端工作台的产品交互与状态语义见[前端工作台设计](frontend-workbench-design.md)，视觉 Token 和组件呈现见[前端设计系统](../web/flow-pilot-web/DESIGN.md)，当前功能入口和验收场景见[前端工作台迁移](frontend-workbench-migration.md)。
+前端交互与状态语义见[前端工作台架构](architecture/13-frontend-workbench.md)，视觉 Token 和组件呈现见[前端设计系统](../web/flow-pilot-web/DESIGN.md)，候选验收场景见[验证与发布](architecture/04-verification-and-release.md#前端候选验收场景)。
 
 ## 目录用途
 
@@ -13,8 +13,6 @@ docs/
 ├── README.md                       # 文档入口
 ├── development.md                  # 开发环境、启动与验证
 ├── product/                        # MVP 范围、交付检查点与验收检查表
-├── frontend-workbench-design.md     # 工作台交互、导航与状态语义
-├── frontend-workbench-migration.md  # 工作台切片、迁移范围与验收
 ├── agents/                         # 工程技能配置
 ├── architecture/                   # DP-01 实施基线、发布验证与架构专题
 │   ├── figures/                    # 正文引用的 SVG 插图

@@ -388,7 +388,7 @@ flowchart LR
     UI -. 真实 API 与安全门禁 .-> M3
 ```
 
-前端基础设施及 Mock Workspace 可以从 S0/S1 并行启动，参见[前端工作台迁移](../frontend-workbench-migration.md)。各专业路径的安全、事务、恢复及数据保护随真实功能同步实现。真实 SDK 和生产数据各自提供验收证据。
+前端基础设施及 Mock Workspace 可以从 S0/S1 并行启动，候选验收场景见[前端验收参考](../architecture/04-verification-and-release.md#前端候选验收场景)。各专业路径的安全、事务、恢复及数据保护随真实功能同步实现。真实 SDK 和生产数据各自提供验收证据。
 
 ## 10. MVP Definition of Done
 
