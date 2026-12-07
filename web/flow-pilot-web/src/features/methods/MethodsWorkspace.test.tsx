@@ -586,6 +586,17 @@ describe('Method Library and Editor Workspaces', () => {
 
   it('displays field-level version conflict diff and handles cancel-keep, confirmed reload, and save-as-new-draft with focus restoration', async () => {
     const user = userEvent.setup();
+    const v1Parameters: MpWavelengthScanParameters = {
+      startWavelengthNm: 600,
+      endWavelengthNm: 400,
+      intervalNm: 1,
+      scanSpeedCode: 7,
+      measurementMode: 'Absorbance',
+      slitBandwidthNm: 2,
+      uvLampEnabled: true,
+      visibleLampEnabled: true,
+      lampSwitchWavelengthNm: 340,
+    };
     const v1Summary = {
       revisionId: 'rev-1',
       methodId: 'm1',
@@ -594,6 +605,11 @@ describe('Method Library and Editor Workspaces', () => {
       acquisitionType: 'MpWavelengthScan',
       revisionNumber: 1,
       draftVersion: 1,
+      parameters: structuredClone(v1Parameters),
+      effectiveLampSwitchWavelengthNm: 340,
+      expectedPointCount: 201,
+      scanSpeedNmPerMin: 480,
+      resultUnit: 'A',
       publishedAtUtc: '2026-12-07T08:05:00Z',
     };
     const m1: WavelengthScanMethodDetail = {
@@ -603,17 +619,7 @@ describe('Method Library and Editor Workspaces', () => {
       description: '初始说明',
       acquisitionType: 'MpWavelengthScan',
       draftVersion: 1,
-      draftParameters: {
-        startWavelengthNm: 600,
-        endWavelengthNm: 400,
-        intervalNm: 1,
-        scanSpeedCode: 7,
-        measurementMode: 'Absorbance',
-        slitBandwidthNm: 2,
-        uvLampEnabled: true,
-        visibleLampEnabled: true,
-        lampSwitchWavelengthNm: 340,
-      },
+      draftParameters: v1Parameters,
       effectiveLampSwitchWavelengthNm: 340,
       hasUnpublishedChanges: false,
       latestPublishedRevision: v1Summary,
@@ -626,9 +632,7 @@ describe('Method Library and Editor Workspaces', () => {
     revisions.set('rev-1', {
       ...v1Summary,
       methodDescription: '初始说明',
-      parameters: structuredClone(m1.draftParameters),
-      effectiveLampSwitchWavelengthNm: 340,
-      expectedPointCount: 201,
+      parameters: structuredClone(v1Parameters),
       semanticDigest: 'digest-1',
     });
 
