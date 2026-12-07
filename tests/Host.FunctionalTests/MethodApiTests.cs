@@ -278,6 +278,117 @@ public sealed class MethodApiTests
         Assert.Equal(2, detail["revisions"]!.AsArray().Count);
     }
 
+    [Fact]
+    public async Task ConcurrentSessionsConflictOnSaveAndPublishAndSaveAsNewDraftPreservesOriginal()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return;
+        }
+
+        await using var fixture = await MethodApiFixture.StartAsync(connectionString);
+        using var sessionA = fixture.CreateClient();
+        using var sessionB = fixture.CreateClient();
+
+        using var createResp = await sessionA.PostAsJsonAsync(MethodsUrl, new
+        {
+            name = "双会话竞争基准方法",
+            description = "初始基准说明",
+            parameters = ValidParameters(),
+        });
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var created = (await createResp.Content.ReadFromJsonAsync<JsonObject>())!;
+        var methodId = created["methodId"]!.GetValue<Guid>();
+        var baseVersion = created["draftVersion"]!.GetValue<long>();
+        Assert.Equal(1L, baseVersion);
+
+        // Session A publishes V1 at draftVersion 1, then saves draftVersion 2.
+        using var pub1Resp = await sessionA.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 1L });
+        Assert.Equal(HttpStatusCode.Created, pub1Resp.StatusCode);
+        var v1 = (await pub1Resp.Content.ReadFromJsonAsync<JsonObject>())!;
+        var v1Id = v1["revisionId"]!.GetValue<Guid>();
+
+        var sessionAParams = ValidParameters();
+        sessionAParams["startWavelengthNm"] = 750;
+        sessionAParams["scanSpeedCode"] = 8;
+        sessionAParams["intervalNm"] = 0.5;
+        using var saveAResp = await sessionA.PutAsJsonAsync($"{MethodsUrl}/{methodId}/draft", new
+        {
+            expectedDraftVersion = 1L,
+            name = "双会话竞争基准方法-A更新",
+            description = "会话 A 已更新至草稿 2",
+            parameters = sessionAParams,
+        });
+        Assert.Equal(HttpStatusCode.OK, saveAResp.StatusCode);
+        var savedA = (await saveAResp.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal(2L, savedA["draftVersion"]!.GetValue<long>());
+
+        // Session B (still at base draftVersion 1) attempts stale save -> 409 with full currentDraft snapshot.
+        var sessionBParams = ValidParameters();
+        sessionBParams["startWavelengthNm"] = 800;
+        sessionBParams["slitBandwidthNm"] = 4.0;
+        using var staleSaveResp = await sessionB.PutAsJsonAsync($"{MethodsUrl}/{methodId}/draft", new
+        {
+            expectedDraftVersion = 1L,
+            name = "双会话竞争基准方法-B工作副本",
+            description = "会话 B 修改",
+            parameters = sessionBParams,
+        });
+        Assert.Equal(HttpStatusCode.Conflict, staleSaveResp.StatusCode);
+        var saveConflict = (await staleSaveResp.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("MethodDraftVersionConflict", saveConflict["code"]!.GetValue<string>());
+        Assert.Equal(2L, saveConflict["currentDraftVersion"]!.GetValue<long>());
+        var saveCurrentDraft = saveConflict["currentDraft"]!.AsObject();
+        Assert.Equal(methodId, saveCurrentDraft["methodId"]!.GetValue<Guid>());
+        Assert.Equal("M-001", saveCurrentDraft["methodCode"]!.GetValue<string>());
+        Assert.Equal("双会话竞争基准方法-A更新", saveCurrentDraft["name"]!.GetValue<string>());
+        Assert.Equal("会话 A 已更新至草稿 2", saveCurrentDraft["description"]!.GetValue<string>());
+        Assert.Equal(2L, saveCurrentDraft["draftVersion"]!.GetValue<long>());
+        Assert.Equal(1, saveCurrentDraft["latestPublishedRevision"]!["revisionNumber"]!.GetValue<int>());
+        Assert.Equal(750, saveCurrentDraft["draftParameters"]!["startWavelengthNm"]!.GetValue<double>());
+        Assert.False(string.IsNullOrWhiteSpace(saveCurrentDraft["updatedAtUtc"]!.GetValue<string>()));
+
+        // Session B (still at base draftVersion 1) attempts stale publish -> 409 with full currentDraft snapshot.
+        using var stalePublishResp = await sessionB.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new
+        {
+            expectedDraftVersion = 1L,
+        });
+        Assert.Equal(HttpStatusCode.Conflict, stalePublishResp.StatusCode);
+        var pubConflict = (await stalePublishResp.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("MethodDraftVersionConflict", pubConflict["code"]!.GetValue<string>());
+        Assert.Equal(2L, pubConflict["currentDraftVersion"]!.GetValue<long>());
+        Assert.Equal(750, pubConflict["currentDraft"]!["draftParameters"]!["startWavelengthNm"]!.GetValue<double>());
+
+        // Session B resolves conflict via "Save as new draft" -> independent M-002 with working copy.
+        using var saveAsNewResp = await sessionB.PostAsJsonAsync(MethodsUrl, new
+        {
+            name = "双会话竞争基准方法-B工作副本",
+            description = "会话 B 修改",
+            parameters = sessionBParams,
+        });
+        Assert.Equal(HttpStatusCode.Created, saveAsNewResp.StatusCode);
+        var newDraft = (await saveAsNewResp.Content.ReadFromJsonAsync<JsonObject>())!;
+        var newMethodId = newDraft["methodId"]!.GetValue<Guid>();
+        Assert.NotEqual(methodId, newMethodId);
+        Assert.Equal("M-002", newDraft["methodCode"]!.GetValue<string>());
+        Assert.Equal(1L, newDraft["draftVersion"]!.GetValue<long>());
+        Assert.Null(newDraft["latestPublishedRevision"]);
+        Assert.Equal(800, newDraft["draftParameters"]!["startWavelengthNm"]!.GetValue<double>());
+        Assert.Equal(4.0, newDraft["draftParameters"]!["slitBandwidthNm"]!.GetValue<double>());
+
+        // Verify original M-001 draft and published V1 remain completely intact.
+        var originalAfter = (await sessionA.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{methodId}"))!;
+        Assert.Equal(2L, originalAfter["draftVersion"]!.GetValue<long>());
+        Assert.Equal("双会话竞争基准方法-A更新", originalAfter["name"]!.GetValue<string>());
+        Assert.Equal(750, originalAfter["draftParameters"]!["startWavelengthNm"]!.GetValue<double>());
+        var readV1 = (await sessionA.GetFromJsonAsync<JsonObject>($"{RevisionsUrl}/{v1Id}"))!;
+        Assert.Equal(600, readV1["parameters"]!["startWavelengthNm"]!.GetValue<double>());
+
+        var listAfter = (await sessionB.GetFromJsonAsync<JsonArray>(MethodsUrl))!;
+        Assert.Equal(2, listAfter.Count);
+    }
+
     private static JsonObject ValidParameters() => new()
     {
         ["startWavelengthNm"] = 600,

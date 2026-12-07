@@ -25,6 +25,7 @@ import { typography } from '../../shared/tokens/designTokens';
 import type { WavelengthScanMethodRevisionSummary } from './methodApi';
 import { isMethodDirty, type MethodEditorController } from './methodEditorStore';
 import { methodsListKey } from './MethodLibraryWorkspace';
+import { MethodVersionConflictDialog } from './MethodVersionConflictDialog';
 
 type EditorSection = 'general' | 'acquisition' | 'history';
 
@@ -40,19 +41,27 @@ export interface MethodInstrumentReadiness {
 export interface MethodEditorWorkspaceProps {
   controller: MethodEditorController;
   instrumentReadiness: MethodInstrumentReadiness;
+  visible?: boolean;
   onOpenRevision: (revision: WavelengthScanMethodRevisionSummary) => void;
+  onOpenMethod?: (method: { methodId: string; name: string }) => void;
 }
 
 export function MethodEditorWorkspace({
   controller,
   instrumentReadiness,
+  visible = true,
   onOpenRevision,
+  onOpenMethod,
 }: MethodEditorWorkspaceProps) {
   const queryClient = useQueryClient();
   const state = useStore(controller.store);
   const [section, setSection] = useState<EditorSection>('general');
   const [confirmPublishOpen, setConfirmPublishOpen] = useState(false);
 
+  const saveButtonRef = useRef<HTMLButtonElement | null>(null);
+  const publishButtonRef = useRef<HTMLButtonElement | null>(null);
+  const conflictTriggerKindRef = useRef<'save' | 'publish'>('save');
+  const pendingFocusKindRef = useRef<'restoreTrigger' | 'afterReload' | null>(null);
   const fieldRefs = useRef<Record<string, HTMLElement | null>>({});
   const setFieldRef = (field: string) => (el: HTMLElement | null) => {
     fieldRefs.current[field] = el;
@@ -83,7 +92,19 @@ export function MethodEditorWorkspace({
     );
   }
 
-  const { detail, capabilities, fields, busy, actionError, actionNotice, currentValidation, fieldErrors } = state;
+  const {
+    detail,
+    capabilities,
+    fields,
+    busy,
+    actionError,
+    actionNotice,
+    currentValidation,
+    fieldErrors,
+    conflict,
+    conflictDialogOpen,
+    conflictActionError,
+  } = state;
   const dirty = isMethodDirty(detail, fields);
   const dualLamp = fields.uvLampEnabled && fields.visibleLampEnabled;
   const selectedSpeed = capabilities.speeds.find((s) => s.code === fields.scanSpeedCode);
@@ -101,6 +122,7 @@ export function MethodEditorWorkspace({
   }
 
   async function handleSave() {
+    conflictTriggerKindRef.current = 'save';
     const ok = await controller.saveDraft();
     if (ok) {
       void queryClient.invalidateQueries({ queryKey: methodsListKey });
@@ -108,10 +130,61 @@ export function MethodEditorWorkspace({
   }
 
   async function handleConfirmPublish() {
+    conflictTriggerKindRef.current = 'publish';
     const published = await controller.publish();
     setConfirmPublishOpen(false);
     if (published) {
       void queryClient.invalidateQueries({ queryKey: methodsListKey });
+    }
+  }
+
+  function handleCancelConflict() {
+    pendingFocusKindRef.current = 'restoreTrigger';
+    controller.dismissConflictDialog();
+  }
+
+  async function handleConfirmReload() {
+    pendingFocusKindRef.current = 'afterReload';
+    const ok = await controller.reloadFromServer();
+    if (!ok) {
+      pendingFocusKindRef.current = null;
+      return;
+    }
+    void queryClient.invalidateQueries({ queryKey: methodsListKey });
+  }
+
+  async function handleSaveAsNewDraft() {
+    pendingFocusKindRef.current = null;
+    const created = await controller.saveAsNewDraft();
+    if (!created) return;
+    await queryClient.invalidateQueries({ queryKey: methodsListKey });
+    onOpenMethod?.({ methodId: created.methodId, name: created.name });
+  }
+
+  function handleConflictDialogExited() {
+    const kind = pendingFocusKindRef.current;
+    pendingFocusKindRef.current = null;
+    if (kind === 'restoreTrigger') {
+      const preferred = conflictTriggerKindRef.current === 'publish'
+        ? publishButtonRef.current
+        : saveButtonRef.current;
+      if (preferred && !preferred.disabled) {
+        preferred.focus();
+        return;
+      }
+      if (saveButtonRef.current && !saveButtonRef.current.disabled) {
+        saveButtonRef.current.focus();
+        return;
+      }
+      if (publishButtonRef.current && !publishButtonRef.current.disabled) {
+        publishButtonRef.current.focus();
+        return;
+      }
+      document.getElementById(`tab-method:${state.methodId}`)?.focus();
+    } else if (kind === 'afterReload') {
+      if (publishButtonRef.current && !publishButtonRef.current.disabled) {
+        publishButtonRef.current.focus();
+      }
     }
   }
 
@@ -144,6 +217,7 @@ export function MethodEditorWorkspace({
         </div>
         <div className="wb-command-bar">
           <Button
+            ref={saveButtonRef}
             variant="outlined"
             disabled={busy !== null || !dirty}
             onClick={() => void handleSave()}
@@ -158,6 +232,7 @@ export function MethodEditorWorkspace({
             {busy === 'validate' ? '校验中…' : '校验'}
           </Button>
           <Button
+            ref={publishButtonRef}
             variant="contained"
             disabled={busy !== null || dirty}
             onClick={() => setConfirmPublishOpen(true)}
@@ -229,6 +304,18 @@ export function MethodEditorWorkspace({
               </Alert>
             )}
 
+            {conflict && !conflictDialogOpen && (
+              <Alert
+                severity="warning"
+                action={
+                  <Button color="inherit" size="small" onClick={() => controller.reopenConflictDialog()}>
+                    查看冲突详情
+                  </Button>
+                }
+              >
+                服务端已存在更新草稿版本（v{conflict.serverDraft.draftVersion}），您的工作副本已保留。
+              </Alert>
+            )}
             {actionError && <Alert severity="error">{actionError}</Alert>}
             {actionNotice && <Alert severity="success" role="status">{actionNotice}</Alert>}
 
@@ -599,6 +686,19 @@ export function MethodEditorWorkspace({
           </Button>
         </DialogActions>
       </Dialog>
+
+      <MethodVersionConflictDialog
+        open={visible && conflictDialogOpen}
+        conflict={conflict}
+        workingFields={fields}
+        capabilities={capabilities}
+        busy={busy}
+        actionError={conflictActionError}
+        onCancelAndKeep={handleCancelConflict}
+        onConfirmReload={() => void handleConfirmReload()}
+        onSaveAsNewDraft={() => void handleSaveAsNewDraft()}
+        onExited={handleConflictDialogExited}
+      />
     </Box>
   );
 }

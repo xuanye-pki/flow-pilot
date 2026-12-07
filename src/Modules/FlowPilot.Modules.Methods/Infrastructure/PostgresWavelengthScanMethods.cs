@@ -259,6 +259,14 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
             return new PublishWavelengthScanMethodResult(NotFound: true);
         }
 
+        if (methodRow.DraftVersion != request.ExpectedDraftVersion)
+        {
+            var revisions = await ListMethodRevisionSummariesAsync(connection, transaction, methodId, ct);
+            var currentMethod = ToDetail(methodRow, revisions);
+            await transaction.CommitAsync(ct);
+            return new PublishWavelengthScanMethodResult(CurrentMethod: currentMethod);
+        }
+
         var existingRevision = await connection.QuerySingleOrDefaultAsync<RevisionRow>(new CommandDefinition($"""
             SELECT {RevisionFullColumns}
             FROM wavelength_scan_method_revisions
@@ -270,14 +278,6 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
         {
             await transaction.CommitAsync(ct);
             return new PublishWavelengthScanMethodResult(Revision: ToRevision(existingRevision));
-        }
-
-        if (methodRow.DraftVersion != request.ExpectedDraftVersion)
-        {
-            var revisions = await ListMethodRevisionSummariesAsync(connection, transaction, methodId, ct);
-            var currentMethod = ToDetail(methodRow, revisions);
-            await transaction.CommitAsync(ct);
-            return new PublishWavelengthScanMethodResult(CurrentMethod: currentMethod);
         }
 
         var draftParams = Deserialize<MpWavelengthScanParameters>(methodRow.DraftParametersJson);
