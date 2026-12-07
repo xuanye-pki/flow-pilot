@@ -145,3 +145,14 @@ it('captures a demo save after the active cell editor has committed', async () =
   expect(await save).toBe(true);
   expect(store.getState().base).toMatchObject({ revision: 2, draft: { from: '700' } });
 });
+
+it('renders the brand logo image instead of an icon fallback in the workbench header', async () => {
+  render(<Workbench simulationOnly />);
+  await screen.findByRole('button', { name: '执行测量' }, { timeout: 5_000 });
+  const mark = document.querySelector('.wb-mark');
+  expect(mark).not.toBeNull();
+  const logo = mark?.querySelector('img');
+  expect(logo).not.toBeNull();
+  expect(logo?.getAttribute('src')).toBeTruthy();
+  expect(mark?.querySelector('svg')).toBeNull();
+});

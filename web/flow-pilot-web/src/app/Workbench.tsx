@@ -15,8 +15,8 @@ import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
 import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
 import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
 import ScienceOutlinedIcon from '@mui/icons-material/ScienceOutlined';
-import ShowChartIcon from '@mui/icons-material/ShowChart';
 import WarningAmberOutlinedIcon from '@mui/icons-material/WarningAmberOutlined';
+import brandLogoUrl from '../assets/brand-logo.png';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { useStore } from 'zustand';
 import { useDocumentSessions } from '../workbench/sessions/useDocumentSessions';
@@ -107,7 +107,7 @@ export function Workbench({ simulationOnly = false, openWorkflow = false, ...cli
       }
     }}>
       <header className="wb-top" data-desktop={desktop || undefined}>
-        <div className="wb-brand"><span className="wb-mark"><ShowChartIcon fontSize="small" /></span><strong>Flow Pilot</strong><span className="wb-separator" /><span>光谱工作站</span></div>
+        <div className="wb-brand"><span className="wb-mark"><img src={brandLogoUrl} alt="" aria-hidden="true" /></span><strong>Flow Pilot</strong><span className="wb-separator" /><span>光谱工作站</span></div>
         {desktop && <DesktopChrome area="menu"
           save={active.session ? async () => { await active.session?.save(); } : undefined}
           closeDocument={() => requestClose(active)}

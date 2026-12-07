@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -22,6 +23,9 @@ const (
 	serverURLEnv       = "FLOWPILOT_SERVER_URL"
 	desktopConfigPath  = "/__flowpilot_desktop__/config.json"
 )
+
+//go:embed appicon.png
+var appIcon []byte
 
 type desktopRuntimeConfig struct {
 	ServerOrigin string `json:"serverOrigin"`
@@ -147,6 +151,7 @@ func main() {
 	app := application.New(application.Options{
 		Name:        "Flow Pilot",
 		Description: "Flow Pilot scientific workbench",
+		Icon:        appIcon,
 		Assets: application.AssetOptions{
 			Handler:    application.AssetFileServerFS(os.DirFS("../dist")),
 			Middleware: newDesktopMiddleware(serverURL),
