@@ -9,7 +9,9 @@ import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import IconButton from '@mui/material/IconButton';
 import Snackbar from '@mui/material/Snackbar';
+import Stack from '@mui/material/Stack';
 import Tooltip from '@mui/material/Tooltip';
+import Typography from '@mui/material/Typography';
 import { ThemeProvider } from '@mui/material/styles';
 import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
 import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
@@ -193,13 +195,36 @@ export function Workbench({ simulationOnly = false, openWorkflow = false, ...cli
             {systemStatus?.canAcceptNewWork && serverReachable ? '允许新采集' : '新采集受限'}</button>
         </>}
       </footer>
-      <Dialog open={closeTarget !== null} onClose={cancelClose} fullWidth maxWidth={false}
+      <Dialog open={closeTarget !== null} onClose={() => { if (!savingOnClose) cancelClose(); }} fullWidth maxWidth={false}
+        aria-labelledby="dirty-close-dialog-title"
         slotProps={{ paper: { sx: { maxWidth: 480, border: `1px solid ${color.borderStrong}` } } }}>
-        <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+        <DialogTitle id="dirty-close-dialog-title" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <WarningAmberOutlinedIcon color="warning" fontSize="small" />
           保存 {closeTarget?.title} 的草稿？
         </DialogTitle>
-        <DialogContent>此文档有未保存的更改。</DialogContent>
+        <DialogContent>
+          <Stack spacing={1.5}>
+            <Typography variant="body2">
+              目标文档 <strong>{closeTarget?.title}</strong> 有未保存的更改。
+            </Typography>
+            <Box
+              sx={{
+                p: 1.5,
+                bgcolor: 'var(--wb-subtle)',
+                border: '1px solid var(--wb-rule)',
+                borderRadius: '2px',
+              }}
+            >
+              <Typography variant="caption" component="div" sx={{ fontWeight: 600, mb: 0.5 }}>
+                操作后果说明
+              </Typography>
+              <Box component="ul" sx={{ m: 0, pl: 2.25, color: 'text.secondary', typography: 'body2' }}>
+                <li>保存草稿仅保存当前编辑草稿，不会触发发布版本或启动仪器采集。</li>
+                <li>关闭标签页不会停止正在进行的仪器采集或工作流实例。</li>
+              </Box>
+            </Box>
+          </Stack>
+        </DialogContent>
         <DialogActions>
           <Button sx={{ marginInlineEnd: 'auto' }} disabled={savingOnClose} onClick={cancelClose}>取消关闭</Button>
           <Button variant="outlined" color="error" disabled={savingOnClose} onClick={() => void finishClose(false)}>放弃更改</Button>

@@ -152,9 +152,10 @@ function createWorkbenchComposition(
       navigationKey: 'methods',
       dirty: false,
       session: controller.session,
-      render: ({ runtime }) => (
+      render: ({ runtime, visible }) => (
         <MethodEditorWorkspace
           controller={controller}
+          visible={visible}
           instrumentReadiness={{
             serverReachable: runtime.serverReachable,
             canAcceptNewWork: runtime.systemStatus?.canAcceptNewWork,
@@ -162,6 +163,7 @@ function createWorkbenchComposition(
             canExecuteNewScan: runtime.systemStatus?.deviceHostReadiness.canExecuteNewScan,
           }}
           onOpenRevision={openRevision}
+          onOpenMethod={openMethod}
         />
       ),
     });

@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import type {
-  Lambda35PeakCapabilities,
-  MethodValidationResult,
-  WavelengthScanMethodDetail,
-  WavelengthScanMethodRevision,
+import {
+  MethodCommandError,
+  type Lambda35PeakCapabilities,
+  type MethodApiClient,
+  type MethodValidationResult,
+  type WavelengthScanMethodDetail,
+  type WavelengthScanMethodRevision,
 } from './methodApi';
 import { createMethodEditorController } from './methodEditorStore';
 
@@ -136,5 +138,130 @@ describe('methodEditorStore', () => {
     expect(await p2).toBe(false);
     expect(controller.session.closeState()).toBe('clean');
     expect(onMetaChange).toHaveBeenLastCalledWith({ title: '标准吸光度扫描', dirty: false });
+  });
+
+  it('preserves newer edits made after submit when a late save succeeds', async () => {
+    const detail = makeMethodDetail();
+    let resolveSave!: (value: WavelengthScanMethodDetail) => void;
+    const saveDraft = vi.fn(() => new Promise<WavelengthScanMethodDetail>((resolve) => {
+      resolveSave = resolve;
+    }));
+    const api: MethodApiClient = {
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+      list: vi.fn(),
+      create: vi.fn(),
+      getMethod: vi.fn(async () => detail),
+      saveDraft,
+      validate: vi.fn(),
+      publish: vi.fn(),
+      listRevisions: vi.fn(),
+      getRevision: vi.fn(),
+    };
+    const controller = createMethodEditorController('method-1', api);
+    await controller.load();
+
+    controller.setField('startWavelengthInput', '700');
+    const savePromise = controller.saveDraft();
+    expect(saveDraft).toHaveBeenCalledWith('method-1', expect.objectContaining({
+      expectedDraftVersion: 1,
+      parameters: expect.objectContaining({ startWavelengthNm: 700 }),
+    }));
+
+    // User continues editing while save is in flight.
+    controller.setField('startWavelengthInput', '760');
+
+    resolveSave(makeMethodDetail({
+      draftVersion: 2,
+      draftParameters: { ...detail.draftParameters, startWavelengthNm: 700 },
+    }));
+
+    expect(await savePromise).toBe(true);
+    expect(controller.store.getState().detail?.draftVersion).toBe(2);
+    expect(controller.store.getState().fields.startWavelengthInput).toBe('760');
+    expect(controller.session.closeState()).toBe('dirty');
+  });
+
+  it('captures 409 conflict snapshot on save or publish and supports dismiss, reload, and save-as-new-draft', async () => {
+    const localBase = makeMethodDetail({ draftVersion: 1 });
+    const serverLatest = makeMethodDetail({
+      draftVersion: 2,
+      name: '服务端已更新名称',
+      draftParameters: { ...localBase.draftParameters, endWavelengthNm: 350 },
+    });
+    const createdNew = makeMethodDetail({
+      methodId: 'method-2',
+      methodCode: 'M-002',
+      name: '本地修改名称（副本）',
+      draftVersion: 1,
+      draftParameters: { ...localBase.draftParameters, startWavelengthNm: 720 },
+    });
+
+    const api: MethodApiClient = {
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+      list: vi.fn(),
+      create: vi.fn(async () => createdNew),
+      getMethod: vi.fn()
+        .mockResolvedValueOnce(localBase)
+        .mockResolvedValueOnce(serverLatest),
+      saveDraft: vi.fn(async () => {
+        throw new MethodCommandError(409, 'MethodDraftVersionConflict', '版本冲突', [], 2, serverLatest);
+      }),
+      validate: vi.fn(),
+      publish: vi.fn(async () => {
+        throw new MethodCommandError(409, 'MethodDraftVersionConflict', '发布冲突', [], 2, serverLatest);
+      }),
+      listRevisions: vi.fn(),
+      getRevision: vi.fn(),
+    };
+
+    const controller = createMethodEditorController('method-1', api);
+    await controller.load();
+
+    controller.setField('name', '本地修改名称');
+    controller.setField('startWavelengthInput', '720');
+
+    expect(await controller.saveDraft()).toBe(false);
+    const conflictState = controller.store.getState();
+    expect(conflictState.conflict).toMatchObject({
+      operation: 'save',
+      methodId: 'method-1',
+      submittedDraftVersion: 1,
+      localBase: expect.objectContaining({ draftVersion: 1 }),
+      serverDraft: expect.objectContaining({ draftVersion: 2, name: '服务端已更新名称' }),
+    });
+    expect(conflictState.conflictDialogOpen).toBe(true);
+    expect(conflictState.fields.startWavelengthInput).toBe('720');
+    expect(controller.session.closeState()).toBe('dirty');
+
+    // Dismiss preserves working copy and dirty state.
+    controller.dismissConflictDialog();
+    expect(controller.store.getState().conflictDialogOpen).toBe(false);
+    expect(controller.store.getState().fields.startWavelengthInput).toBe('720');
+    expect(controller.session.closeState()).toBe('dirty');
+
+    // Reopen conflict dialog and save as new draft.
+    controller.reopenConflictDialog();
+    expect(controller.store.getState().conflictDialogOpen).toBe(true);
+
+    const savedAsNew = await controller.saveAsNewDraft();
+    expect(savedAsNew?.methodCode).toBe('M-002');
+    expect(api.create).toHaveBeenCalledWith({
+      name: '本地修改名称（副本）',
+      description: '初始说明',
+      parameters: expect.objectContaining({ startWavelengthNm: 720 }),
+    });
+    expect(controller.store.getState().conflict).toBeNull();
+    expect(controller.store.getState().detail?.draftVersion).toBe(2);
+    expect(controller.session.closeState()).toBe('clean');
+
+    // Reload from server also resets dirty state and conflict.
+    controller.setField('startWavelengthInput', '810');
+    expect(await controller.saveDraft()).toBe(false);
+    expect(controller.store.getState().conflictDialogOpen).toBe(true);
+    expect(await controller.reloadFromServer()).toBe(true);
+    expect(controller.store.getState().conflict).toBeNull();
+    expect(controller.store.getState().conflictDialogOpen).toBe(false);
+    expect(controller.store.getState().fields.endWavelengthInput).toBe('350');
+    expect(controller.session.closeState()).toBe('clean');
   });
 });

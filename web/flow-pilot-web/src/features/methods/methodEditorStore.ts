@@ -26,6 +26,14 @@ export interface MethodFormFields {
   lampSwitchWavelengthInput: string;
 }
 
+export interface MethodVersionConflict {
+  operation: 'save' | 'publish';
+  methodId: string;
+  submittedDraftVersion: number;
+  localBase: WavelengthScanMethodDetail;
+  serverDraft: WavelengthScanMethodDetail;
+}
+
 export interface MethodEditorState {
   methodId: string;
   loadState: 'idle' | 'loading' | 'ready' | 'error';
@@ -33,11 +41,15 @@ export interface MethodEditorState {
   detail: WavelengthScanMethodDetail | null;
   capabilities: Lambda35PeakCapabilities | null;
   fields: MethodFormFields;
-  busy: 'save' | 'validate' | 'publish' | null;
+  editSeq: number;
+  busy: 'save' | 'validate' | 'publish' | 'reload' | 'saveAsNew' | null;
   actionError: string;
   actionNotice: string;
   currentValidation: MethodValidationResult | null;
   fieldErrors: Record<string, string>;
+  conflict: MethodVersionConflict | null;
+  conflictDialogOpen: boolean;
+  conflictActionError: string;
 }
 
 const emptyFields: MethodFormFields = {
@@ -54,7 +66,7 @@ const emptyFields: MethodFormFields = {
   lampSwitchWavelengthInput: '340',
 };
 
-function fieldsFromDetail(detail: WavelengthScanMethodDetail): MethodFormFields {
+export function fieldsFromDetail(detail: WavelengthScanMethodDetail): MethodFormFields {
   const p = detail.draftParameters;
   return {
     name: detail.name,
@@ -193,6 +205,16 @@ function toFieldErrorMap(issues: readonly MethodValidationIssue[]): Record<strin
   return map;
 }
 
+function buildCopyDraftName(baseName: string): string {
+  const trimmed = baseName.trim() || '新建波长扫描方法';
+  const suffix = '（副本）';
+  if (trimmed.endsWith(suffix)) {
+    return trimmed.slice(0, 200);
+  }
+  const maxBaseLength = 200 - suffix.length;
+  return `${trimmed.slice(0, maxBaseLength)}${suffix}`;
+}
+
 export function createMethodEditorController(
   methodId: string,
   api: MethodApiClient,
@@ -206,11 +228,15 @@ export function createMethodEditorController(
     detail: null,
     capabilities: null,
     fields: emptyFields,
+    editSeq: 0,
     busy: null,
     actionError: '',
     actionNotice: '',
     currentValidation: null,
     fieldErrors: {},
+    conflict: null,
+    conflictDialogOpen: false,
+    conflictActionError: '',
   }));
 
   function notifyMeta() {
@@ -231,15 +257,19 @@ export function createMethodEditorController(
         store.getState().capabilities ? Promise.resolve(store.getState().capabilities!) : api.getCapabilities(),
       ]);
       const fields = fieldsFromDetail(detail);
-      store.setState({
+      store.setState((prev) => ({
         loadState: 'ready',
         loadError: '',
         detail,
         capabilities,
         fields,
+        editSeq: prev.editSeq + 1,
         currentValidation: null,
         fieldErrors: {},
-      });
+        conflict: null,
+        conflictDialogOpen: false,
+        conflictActionError: '',
+      }));
       notifyMeta();
     } catch (error) {
       const message = error instanceof ApiError ? error.message : '无法加载方法详情，请确认 Server 可达后重试。';
@@ -249,15 +279,17 @@ export function createMethodEditorController(
 
   function setField<K extends keyof MethodFormFields>(key: K, value: MethodFormFields[K]) {
     const state = store.getState();
-    if (state.loadState !== 'ready' || state.busy !== null) return;
+    if (state.loadState !== 'ready') return;
     const nextFields: MethodFormFields = { ...state.fields, [key]: value };
-    store.setState({
+    store.setState((prev) => ({
       fields: nextFields,
+      editSeq: prev.editSeq + 1,
       currentValidation: null,
       fieldErrors: {},
       actionError: '',
       actionNotice: '',
-    });
+      conflictActionError: '',
+    }));
     notifyMeta();
   }
 
@@ -273,32 +305,67 @@ export function createMethodEditorController(
       return false;
     }
 
-    store.setState({ busy: 'save', actionError: '', actionNotice: '', fieldErrors: {} });
+    // Capture target, base version, and edit sequence at submit time for isolation across tab switches/concurrent edits.
+    const submittedDetail = state.detail;
+    const submittedDraftVersion = submittedDetail.draftVersion;
+    const submittedEditSeq = state.editSeq;
+
+    store.setState({
+      busy: 'save',
+      actionError: '',
+      actionNotice: '',
+      fieldErrors: {},
+      conflictActionError: '',
+    });
     try {
       const saved = await api.saveDraft(methodId, {
-        expectedDraftVersion: state.detail.draftVersion,
+        expectedDraftVersion: submittedDraftVersion,
         name: parsed.name,
         description: parsed.description,
         parameters: parsed.parameters,
       });
-      store.setState({
+      if (store.getState().methodId !== methodId) return false;
+      const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
+      store.setState((prev) => ({
         detail: saved,
-        fields: fieldsFromDetail(saved),
-        actionNotice: `草稿已保存（草稿版本 ${saved.draftVersion}）。`,
-      });
+        fields: hasNewerEdits ? prev.fields : fieldsFromDetail(saved),
+        conflict: null,
+        conflictDialogOpen: false,
+        conflictActionError: '',
+        fieldErrors: hasNewerEdits ? prev.fieldErrors : {},
+        actionNotice: hasNewerEdits
+          ? `已保存提交时的草稿（草稿版本 ${saved.draftVersion}），当前工作副本仍包含后续未保存修改。`
+          : `草稿已保存（草稿版本 ${saved.draftVersion}）。`,
+      }));
       notifyMeta();
       return true;
     } catch (error) {
-      if (error instanceof MethodCommandError) {
+      if (store.getState().methodId !== methodId) return false;
+      const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
+      if (error instanceof MethodCommandError && error.status === 409 && error.currentDraft) {
         store.setState({
           actionError: error.message,
-          fieldErrors: toFieldErrorMap(error.issues),
+          conflict: {
+            operation: 'save',
+            methodId,
+            submittedDraftVersion,
+            localBase: submittedDetail,
+            serverDraft: error.currentDraft,
+          },
+          conflictDialogOpen: true,
+          conflictActionError: '',
         });
+      } else if (error instanceof MethodCommandError) {
+        store.setState((prev) => ({
+          actionError: error.message,
+          fieldErrors: hasNewerEdits ? prev.fieldErrors : toFieldErrorMap(error.issues),
+        }));
       } else {
         store.setState({
           actionError: error instanceof ApiError ? error.message : '保存草稿失败，当前工作副本已保留。',
         });
       }
+      notifyMeta();
       return false;
     } finally {
       store.setState({ busy: null });
@@ -325,6 +392,7 @@ export function createMethodEditorController(
       return result;
     }
 
+    const submittedEditSeq = state.editSeq;
     store.setState({ busy: 'validate', actionError: '', actionNotice: '' });
     try {
       const result = await api.validate(methodId, {
@@ -332,10 +400,12 @@ export function createMethodEditorController(
         description: parsed.description,
         parameters: parsed.parameters,
       });
-      store.setState({
-        currentValidation: result,
-        fieldErrors: toFieldErrorMap(result.issues),
-      });
+      if (store.getState().editSeq === submittedEditSeq) {
+        store.setState({
+          currentValidation: result,
+          fieldErrors: toFieldErrorMap(result.issues),
+        });
+      }
       return result;
     } catch (error) {
       store.setState({
@@ -355,43 +425,166 @@ export function createMethodEditorController(
       return null;
     }
 
-    store.setState({ busy: 'publish', actionError: '', actionNotice: '', fieldErrors: {} });
+    const submittedDetail = state.detail;
+    const submittedDraftVersion = submittedDetail.draftVersion;
+    const submittedEditSeq = state.editSeq;
+
+    store.setState({
+      busy: 'publish',
+      actionError: '',
+      actionNotice: '',
+      fieldErrors: {},
+      conflictActionError: '',
+    });
     try {
-      const revision = await api.publish(methodId, state.detail.draftVersion);
+      const revision = await api.publish(methodId, submittedDraftVersion);
       const refreshed = await api.getMethod(methodId);
-      store.setState({
+      if (store.getState().methodId !== methodId) return revision;
+      const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
+      store.setState((prev) => ({
         detail: refreshed,
-        fields: fieldsFromDetail(refreshed),
-        currentValidation: {
-          isValid: true,
-          expectedPointCount: revision.expectedPointCount,
-          effectiveLampSwitchWavelengthNm: revision.effectiveLampSwitchWavelengthNm,
-          issues: [],
-        },
-        fieldErrors: {},
-        actionNotice: `已发布版本 V${revision.revisionNumber}。`,
-      });
+        fields: hasNewerEdits ? prev.fields : fieldsFromDetail(refreshed),
+        currentValidation: hasNewerEdits
+          ? prev.currentValidation
+          : {
+              isValid: true,
+              expectedPointCount: revision.expectedPointCount,
+              effectiveLampSwitchWavelengthNm: revision.effectiveLampSwitchWavelengthNm,
+              issues: [],
+            },
+        fieldErrors: hasNewerEdits ? prev.fieldErrors : {},
+        conflict: null,
+        conflictDialogOpen: false,
+        conflictActionError: '',
+        actionNotice: hasNewerEdits
+          ? `已发布版本 V${revision.revisionNumber}，当前工作副本仍包含后续未保存修改。`
+          : `已发布版本 V${revision.revisionNumber}。`,
+      }));
       notifyMeta();
       return revision;
     } catch (error) {
-      if (error instanceof MethodCommandError) {
+      if (store.getState().methodId !== methodId) return null;
+      const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
+      if (error instanceof MethodCommandError && error.status === 409 && error.currentDraft) {
         store.setState({
           actionError: error.message,
-          fieldErrors: toFieldErrorMap(error.issues),
-          currentValidation: error.issues.length > 0
+          conflict: {
+            operation: 'publish',
+            methodId,
+            submittedDraftVersion,
+            localBase: submittedDetail,
+            serverDraft: error.currentDraft,
+          },
+          conflictDialogOpen: true,
+          conflictActionError: '',
+        });
+      } else if (error instanceof MethodCommandError) {
+        store.setState((prev) => ({
+          actionError: error.message,
+          fieldErrors: hasNewerEdits ? prev.fieldErrors : toFieldErrorMap(error.issues),
+          currentValidation: !hasNewerEdits && error.issues.length > 0
             ? {
                 isValid: false,
                 expectedPointCount: null,
                 effectiveLampSwitchWavelengthNm: null,
                 issues: error.issues,
               }
-            : store.getState().currentValidation,
-        });
+            : prev.currentValidation,
+        }));
       } else {
         store.setState({
           actionError: error instanceof ApiError ? error.message : '发布失败，请核对版本历史确认结果。',
         });
       }
+      notifyMeta();
+      return null;
+    } finally {
+      store.setState({ busy: null });
+    }
+  }
+
+  function dismissConflictDialog() {
+    store.setState({ conflictDialogOpen: false, conflictActionError: '' });
+  }
+
+  function reopenConflictDialog() {
+    if (store.getState().conflict) {
+      store.setState({ conflictDialogOpen: true, conflictActionError: '' });
+    }
+  }
+
+  async function reloadFromServer(): Promise<boolean> {
+    const state = store.getState();
+    if (state.loadState !== 'ready' || state.busy !== null) return false;
+    store.setState({ busy: 'reload', conflictActionError: '', actionError: '' });
+    try {
+      const latest = await api.getMethod(methodId);
+      store.setState((prev) => ({
+        detail: latest,
+        fields: fieldsFromDetail(latest),
+        editSeq: prev.editSeq + 1,
+        currentValidation: null,
+        fieldErrors: {},
+        conflict: null,
+        conflictDialogOpen: false,
+        conflictActionError: '',
+        actionError: '',
+        actionNotice: `已重载服务端草稿版本 ${latest.draftVersion}。`,
+      }));
+      notifyMeta();
+      return true;
+    } catch (error) {
+      store.setState({
+        conflictActionError: error instanceof ApiError ? error.message : '无法重载服务端版本，请确认 Server 可达后重试。',
+      });
+      return false;
+    } finally {
+      store.setState({ busy: null });
+    }
+  }
+
+  async function saveAsNewDraft(customName?: string): Promise<WavelengthScanMethodDetail | null> {
+    const state = store.getState();
+    if (state.loadState !== 'ready' || !state.detail || state.busy !== null) return null;
+    const parsed = parseDraftInputs(state.fields);
+    if (!parsed.parameters) {
+      store.setState({
+        fieldErrors: toFieldErrorMap(parsed.issues),
+        conflictActionError: parsed.issues[0]?.message ?? '当前工作副本存在无效输入，请先修正后再另存为新草稿。',
+      });
+      return null;
+    }
+
+    const newName = customName?.trim() ? customName.trim().slice(0, 200) : buildCopyDraftName(parsed.name);
+    const submittedEditSeq = state.editSeq;
+    const serverSnapshot = state.conflict?.serverDraft ?? state.detail;
+
+    store.setState({ busy: 'saveAsNew', conflictActionError: '', actionError: '' });
+    try {
+      const created = await api.create({
+        name: newName,
+        description: parsed.description,
+        parameters: parsed.parameters,
+      });
+      const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
+      store.setState((prev) => ({
+        detail: serverSnapshot,
+        fields: hasNewerEdits ? prev.fields : fieldsFromDetail(serverSnapshot),
+        editSeq: prev.editSeq + 1,
+        currentValidation: null,
+        fieldErrors: {},
+        conflict: null,
+        conflictDialogOpen: false,
+        conflictActionError: '',
+        actionError: '',
+        actionNotice: `已将冲突的工作副本另存为独立草稿「${created.name}」（${created.methodCode}）。`,
+      }));
+      notifyMeta();
+      return created;
+    } catch (error) {
+      store.setState({
+        conflictActionError: error instanceof ApiError ? error.message : '另存为新草稿失败，当前工作副本已保留。',
+      });
       return null;
     } finally {
       store.setState({ busy: null });
@@ -424,6 +617,10 @@ export function createMethodEditorController(
     saveDraft,
     validate,
     publish,
+    dismissConflictDialog,
+    reopenConflictDialog,
+    reloadFromServer,
+    saveAsNewDraft,
   };
 }
 

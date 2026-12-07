@@ -5,14 +5,15 @@ import { Workbench } from '../../app/Workbench';
 import type { FlowPilotApiClient } from '../measurement/acquisitionApi';
 import type { AcquisitionRealtimeClient } from '../measurement/acquisitionRealtime';
 import type { SystemStatusResponse } from '../measurement/recoveryTypes';
-import type {
-  Lambda35PeakCapabilities,
-  MethodApiClient,
-  MethodValidationResult,
-  MpWavelengthScanParameters,
-  WavelengthScanMethodDetail,
-  WavelengthScanMethodRevision,
-  WavelengthScanMethodSummary,
+import {
+  MethodCommandError,
+  type Lambda35PeakCapabilities,
+  type MethodApiClient,
+  type MethodValidationResult,
+  type MpWavelengthScanParameters,
+  type WavelengthScanMethodDetail,
+  type WavelengthScanMethodRevision,
+  type WavelengthScanMethodSummary,
 } from './methodApi';
 
 const capabilitiesFixture: Lambda35PeakCapabilities = {
@@ -47,6 +48,7 @@ const capabilitiesFixture: Lambda35PeakCapabilities = {
 
 function createFakeMethodServer(initialMethods: WavelengthScanMethodDetail[] = []): {
   api: MethodApiClient;
+  methods: Map<string, WavelengthScanMethodDetail>;
   revisions: Map<string, WavelengthScanMethodRevision>;
 } {
   const methods = new Map<string, WavelengthScanMethodDetail>();
@@ -143,6 +145,16 @@ function createFakeMethodServer(initialMethods: WavelengthScanMethodDetail[] = [
     }),
     saveDraft: vi.fn(async (methodId, payload) => {
       const existing = methods.get(methodId)!;
+      if (existing.draftVersion !== payload.expectedDraftVersion) {
+        throw new MethodCommandError(
+          409,
+          'MethodDraftVersionConflict',
+          `草稿版本已过期（服务器当前草稿版本 ${existing.draftVersion}）。当前编辑已保留，请先核对服务器版本或重新打开后再操作。`,
+          [],
+          existing.draftVersion,
+          structuredClone(existing),
+        );
+      }
       const updated: WavelengthScanMethodDetail = {
         ...existing,
         name: payload.name,
@@ -161,6 +173,16 @@ function createFakeMethodServer(initialMethods: WavelengthScanMethodDetail[] = [
     validate: vi.fn(async (_methodId, payload) => validateParams(payload.name, payload.parameters)),
     publish: vi.fn(async (methodId, expectedDraftVersion) => {
       const existing = methods.get(methodId)!;
+      if (existing.draftVersion !== expectedDraftVersion) {
+        throw new MethodCommandError(
+          409,
+          'MethodDraftVersionConflict',
+          `草稿版本已过期（服务器当前草稿版本 ${existing.draftVersion}）。当前编辑已保留，请先核对服务器版本或重新打开后再操作。`,
+          [],
+          existing.draftVersion,
+          structuredClone(existing),
+        );
+      }
       const validation = validateParams(existing.name, existing.draftParameters);
       const revNum = existing.revisions.length + 1;
       const rev: WavelengthScanMethodRevision = {
@@ -201,7 +223,7 @@ function createFakeMethodServer(initialMethods: WavelengthScanMethodDetail[] = [
     getRevision: vi.fn(async (revisionId) => structuredClone(revisions.get(revisionId)!)),
   };
 
-  return { api, revisions };
+  return { api, methods, revisions };
 }
 
 function createStubAcquisitionClients(): { apiClient: FlowPilotApiClient; realtimeClient: AcquisitionRealtimeClient } {
@@ -466,5 +488,383 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(within(activePanel()).getByRole('button', { name: '查看 V1 只读修订' }));
     expect(await within(activePanel()).findByText(/只读修订/)).toBeInTheDocument();
     expect(within(activePanel()).getByText('750 nm')).toBeInTheDocument();
+  }, 20_000);
+
+  it('guards dirty method close with consequence notice, keeps tab open on save failure or conflict, and supports discard/cancel', async () => {
+    const user = userEvent.setup();
+    const m1: WavelengthScanMethodDetail = {
+      methodId: 'm1',
+      methodCode: 'M-001',
+      name: '方法甲',
+      description: '初始说明',
+      acquisitionType: 'MpWavelengthScan',
+      draftVersion: 1,
+      draftParameters: {
+        startWavelengthNm: 600,
+        endWavelengthNm: 400,
+        intervalNm: 1,
+        scanSpeedCode: 7,
+        measurementMode: 'Absorbance',
+        slitBandwidthNm: 2,
+        uvLampEnabled: true,
+        visibleLampEnabled: true,
+        lampSwitchWavelengthNm: 340,
+      },
+      effectiveLampSwitchWavelengthNm: 340,
+      hasUnpublishedChanges: true,
+      latestPublishedRevision: null,
+      revisions: [],
+      createdAtUtc: '2026-12-07T08:00:00Z',
+      updatedAtUtc: '2026-12-07T08:00:00Z',
+    };
+
+    const { api, methods } = createFakeMethodServer([m1]);
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+
+    const activity = within(screen.getByRole('navigation', { name: '工作台活动栏' }));
+    await user.click(activity.getByRole('button', { name: '打开 方法库' }));
+    const activePanel = () => screen.getByRole('tabpanel');
+
+    await user.click(await within(activePanel()).findByRole('button', { name: '打开 方法甲' }));
+    await within(activePanel()).findByDisplayValue('方法甲');
+    await user.click(within(activePanel()).getByRole('button', { name: '采集' }));
+    fireEvent.change(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' }), { target: { value: '750' } });
+
+    // Close dirty tab -> notice visible -> Cancel restores focus and preserves edit
+    const closeBtn = screen.getByRole('button', { name: '关闭 方法甲' });
+    await user.click(closeBtn);
+    const dirtyDialog = await screen.findByRole('dialog');
+    expect(within(dirtyDialog).getByText(/保存草稿仅保存当前编辑草稿，不会触发发布版本或启动仪器采集/)).toBeInTheDocument();
+    expect(within(dirtyDialog).getByText(/关闭标签页不会停止正在进行的仪器采集或工作流实例/)).toBeInTheDocument();
+    await user.click(within(dirtyDialog).getByRole('button', { name: '取消关闭' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: '关闭 方法甲' })).toHaveFocus());
+    expect(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' })).toHaveValue('750');
+
+    // Close dirty tab with validation/network save failure -> tab remains open and dirty with error
+    fireEvent.change(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' }), { target: { value: 'not-a-number' } });
+    await user.click(screen.getByRole('button', { name: '关闭 方法甲' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '保存并关闭' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByRole('tab', { name: '方法甲' })).toBeInTheDocument();
+    const startFieldAfterError = within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' });
+    expect(startFieldAfterError).toHaveValue('not-a-number');
+    expect(startFieldAfterError).toHaveAccessibleDescription(/起始波长必须为有效数值/);
+
+    // Fix number, then simulate concurrent update on server so Save & Close hits 409 conflict
+    fireEvent.change(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' }), { target: { value: '780' } });
+    methods.set('m1', {
+      ...m1,
+      draftVersion: 2,
+      name: '方法甲-服务端更新',
+      draftParameters: { ...m1.draftParameters, endWavelengthNm: 320 },
+    });
+
+    await user.click(screen.getByRole('button', { name: '关闭 方法甲' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '保存并关闭' }));
+
+    // Tab stays open & dirty, Version Conflict Dialog opens automatically
+    const conflictDialog = await screen.findByRole('dialog', { name: /保存冲突/ });
+    expect(screen.getByRole('tab', { name: '方法甲', hidden: true })).toBeInTheDocument();
+    expect(within(conflictDialog).getByText('服务端最新 (v2)')).toBeInTheDocument();
+    await user.click(within(conflictDialog).getByRole('button', { name: '取消并保留' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByRole('tab', { name: '方法甲' })).toBeInTheDocument();
+
+    // Discard changes closes tab without saving
+    await user.click(screen.getByRole('button', { name: '关闭 方法甲' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '放弃更改' }));
+    await waitFor(() => expect(screen.queryByRole('tab', { name: '方法甲' })).not.toBeInTheDocument());
+  }, 20_000);
+
+  it('displays field-level version conflict diff and handles cancel-keep, confirmed reload, and save-as-new-draft with focus restoration', async () => {
+    const user = userEvent.setup();
+    const v1Summary = {
+      revisionId: 'rev-1',
+      methodId: 'm1',
+      methodCode: 'M-001',
+      methodName: '基准方法',
+      acquisitionType: 'MpWavelengthScan',
+      revisionNumber: 1,
+      draftVersion: 1,
+      publishedAtUtc: '2026-12-07T08:05:00Z',
+    };
+    const m1: WavelengthScanMethodDetail = {
+      methodId: 'm1',
+      methodCode: 'M-001',
+      name: '基准方法',
+      description: '初始说明',
+      acquisitionType: 'MpWavelengthScan',
+      draftVersion: 1,
+      draftParameters: {
+        startWavelengthNm: 600,
+        endWavelengthNm: 400,
+        intervalNm: 1,
+        scanSpeedCode: 7,
+        measurementMode: 'Absorbance',
+        slitBandwidthNm: 2,
+        uvLampEnabled: true,
+        visibleLampEnabled: true,
+        lampSwitchWavelengthNm: 340,
+      },
+      effectiveLampSwitchWavelengthNm: 340,
+      hasUnpublishedChanges: false,
+      latestPublishedRevision: v1Summary,
+      revisions: [v1Summary],
+      createdAtUtc: '2026-12-07T08:00:00Z',
+      updatedAtUtc: '2026-12-07T08:05:00Z',
+    };
+
+    const { api, methods, revisions } = createFakeMethodServer([m1]);
+    revisions.set('rev-1', {
+      ...v1Summary,
+      methodDescription: '初始说明',
+      parameters: structuredClone(m1.draftParameters),
+      effectiveLampSwitchWavelengthNm: 340,
+      expectedPointCount: 201,
+      semanticDigest: 'digest-1',
+    });
+
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+
+    const activity = within(screen.getByRole('navigation', { name: '工作台活动栏' }));
+    await user.click(activity.getByRole('button', { name: '打开 方法库' }));
+    const activePanel = () => screen.getByRole('tabpanel');
+
+    await user.click(await within(activePanel()).findByRole('button', { name: '打开 基准方法' }));
+    await within(activePanel()).findByDisplayValue('基准方法');
+
+    // Local working copy edits
+    await user.click(within(activePanel()).getByRole('button', { name: '采集' }));
+    fireEvent.change(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' }), { target: { value: '750' } });
+
+    // Simulate Session A saving v2 on server
+    methods.set('m1', {
+      ...m1,
+      draftVersion: 2,
+      name: '基准方法-服务端V2草稿',
+      description: '服务端修改说明',
+      hasUnpublishedChanges: true,
+      draftParameters: {
+        ...m1.draftParameters,
+        endWavelengthNm: 350,
+        slitBandwidthNm: 4,
+      },
+    });
+
+    // Save triggers 409 Conflict Dialog
+    const saveBtn = within(activePanel()).getByRole('button', { name: '保存草稿' });
+    await user.click(saveBtn);
+
+    const dialog = await screen.findByRole('dialog', { name: /保存冲突/ });
+    const diffTable = within(dialog).getByRole('table', { name: '版本冲突字段对比' });
+    expect(within(diffTable).getByText('方法名称')).toBeInTheDocument();
+    expect(within(diffTable).getByText('方法说明')).toBeInTheDocument();
+    expect(within(diffTable).getByText('起始波长')).toBeInTheDocument();
+    expect(within(diffTable).getByText('结束波长')).toBeInTheDocument();
+    expect(within(diffTable).getByText('采点间隔')).toBeInTheDocument();
+    expect(within(diffTable).getByText('扫描速度')).toBeInTheDocument();
+    expect(within(diffTable).getByText('测量模式')).toBeInTheDocument();
+    expect(within(diffTable).getByText('狭缝带宽')).toBeInTheDocument();
+    expect(within(diffTable).getByText('UV 灯')).toBeInTheDocument();
+    expect(within(diffTable).getByText('可见光灯')).toBeInTheDocument();
+    expect(within(diffTable).getByText('灯切换波长')).toBeInTheDocument();
+    expect(within(diffTable).getByText('750 nm')).toBeInTheDocument();
+    expect(within(diffTable).getByText('350 nm')).toBeInTheDocument();
+    expect(within(diffTable).getByText('基准方法-服务端V2草稿')).toBeInTheDocument();
+
+    // 1) Cancel & keep -> closes dialog, restores focus to Save button, preserves working copy
+    await user.click(within(dialog).getByRole('button', { name: '取消并保留' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(within(activePanel()).getByRole('button', { name: '保存草稿' })).toHaveFocus());
+    expect(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' })).toHaveValue('750');
+
+    // Reopen conflict dialog -> 2) Save as new draft creates M-002 and keeps M-001 + V1 intact
+    await user.click(within(activePanel()).getByRole('button', { name: '保存草稿' }));
+    const dialogForSaveAs = await screen.findByRole('dialog', { name: /保存冲突/ });
+    await user.click(within(dialogForSaveAs).getByRole('button', { name: '另存为新草稿' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    // New tab opened for M-002 with working copy 750 nm
+    await within(activePanel()).findByText('M-002');
+    await user.click(within(activePanel()).getByRole('button', { name: '采集' }));
+    expect(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' })).toHaveValue('750');
+
+    // Method Library lists M-002 and M-001 (with V1 intact)
+    await user.click(screen.getByRole('tab', { name: '方法库' }));
+    const libTable = await within(activePanel()).findByRole('table', { name: '方法库列表' });
+    expect(within(libTable).getByText('M-002')).toBeInTheDocument();
+    expect(within(libTable).getByText('M-001')).toBeInTheDocument();
+
+    // 3) Confirmed reload on M-001 requires explicit second confirmation before overwriting
+    await user.click(screen.getByRole('tab', { name: '基准方法-服务端V2草稿' }));
+    await user.click(within(activePanel()).getByRole('button', { name: '采集' }));
+    fireEvent.change(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' }), { target: { value: '790' } });
+    methods.set('m1', {
+      ...methods.get('m1')!,
+      draftVersion: 3,
+      draftParameters: { ...m1.draftParameters, startWavelengthNm: 680, endWavelengthNm: 350 },
+    });
+
+    await user.click(within(activePanel()).getByRole('button', { name: '保存草稿' }));
+    const dialogForReload = await screen.findByRole('dialog', { name: /保存冲突/ });
+    await user.click(within(dialogForReload).getByRole('button', { name: '重载服务端版本' }));
+    expect(within(dialogForReload).getByText(/确认放弃当前工作副本/)).toBeInTheDocument();
+    await user.click(within(dialogForReload).getByRole('button', { name: '确认重载服务端版本' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' })).toHaveValue('680');
+    expect(within(activePanel()).getByRole('button', { name: '保存草稿' })).toBeDisabled();
+  }, 25_000);
+
+  it('isolates in-flight save settlement when switching tabs and preserves subsequent edits', async () => {
+    const user = userEvent.setup();
+    const m1: WavelengthScanMethodDetail = {
+      methodId: 'm1',
+      methodCode: 'M-001',
+      name: '方法甲',
+      description: null,
+      acquisitionType: 'MpWavelengthScan',
+      draftVersion: 1,
+      draftParameters: {
+        startWavelengthNm: 600,
+        endWavelengthNm: 400,
+        intervalNm: 1,
+        scanSpeedCode: 7,
+        measurementMode: 'Absorbance',
+        slitBandwidthNm: 2,
+        uvLampEnabled: true,
+        visibleLampEnabled: true,
+        lampSwitchWavelengthNm: 340,
+      },
+      effectiveLampSwitchWavelengthNm: 340,
+      hasUnpublishedChanges: true,
+      latestPublishedRevision: null,
+      revisions: [],
+      createdAtUtc: '2026-12-07T08:00:00Z',
+      updatedAtUtc: '2026-12-07T08:00:00Z',
+    };
+    const m2: WavelengthScanMethodDetail = {
+      ...m1,
+      methodId: 'm2',
+      methodCode: 'M-002',
+      name: '方法乙',
+    };
+
+    const { api, methods } = createFakeMethodServer([m1, m2]);
+    let rejectDeferredSave!: (err: Error) => void;
+    const baseSave = api.saveDraft;
+    api.saveDraft = vi.fn((id, payload) => {
+      if (id === 'm1') {
+        return new Promise<WavelengthScanMethodDetail>((_resolve, reject) => {
+          rejectDeferredSave = reject;
+        });
+      }
+      return baseSave(id, payload);
+    });
+
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+    const activity = within(screen.getByRole('navigation', { name: '工作台活动栏' }));
+    await user.click(activity.getByRole('button', { name: '打开 方法库' }));
+    const activePanel = () => screen.getByRole('tabpanel');
+
+    await user.click(await within(activePanel()).findByRole('button', { name: '打开 方法甲' }));
+    await within(activePanel()).findByDisplayValue('方法甲');
+    await user.click(screen.getByRole('tab', { name: '方法库' }));
+    await user.click(within(activePanel()).getByRole('button', { name: '打开 方法乙' }));
+    await within(activePanel()).findByDisplayValue('方法乙');
+
+    // Switch to Method 1, edit, submit save (in flight), make a subsequent edit, then switch to Method 2
+    await user.click(screen.getByRole('tab', { name: '方法甲' }));
+    await user.click(within(activePanel()).getByRole('button', { name: '采集' }));
+    fireEvent.change(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' }), { target: { value: '710' } });
+    await user.click(within(activePanel()).getByRole('button', { name: '保存草稿' }));
+    fireEvent.change(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' }), { target: { value: '735' } });
+
+    await user.click(screen.getByRole('tab', { name: '方法乙' }));
+    await user.click(within(activePanel()).getByRole('button', { name: '采集' }));
+    expect(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' })).toHaveValue('600');
+
+    // Settle Method 1 with 409 conflict while Method 2 is active -> MUST NOT open modal over Method 2 or corrupt Method 2
+    const serverV2 = {
+      ...m1,
+      draftVersion: 2,
+      draftParameters: { ...m1.draftParameters, endWavelengthNm: 360 },
+    };
+    methods.set('m1', serverV2);
+    rejectDeferredSave(new MethodCommandError(409, 'MethodDraftVersionConflict', '版本冲突', [], 2, serverV2));
+
+    await waitFor(() => expect(screen.getByRole('tab', { name: '方法乙' })).toHaveAttribute('aria-selected', 'true'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' })).toHaveValue('600');
+
+    // Switch back to Method 1 -> conflict dialog opens for Method 1 and subsequent edit 735 nm is preserved
+    await user.click(screen.getByRole('tab', { name: '方法甲' }));
+    const conflictDialog = await screen.findByRole('dialog', { name: /保存冲突/ });
+    expect(within(conflictDialog).getByText('735 nm')).toBeInTheDocument();
+    await user.click(within(conflictDialog).getByRole('button', { name: '取消并保留' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' })).toHaveValue('735');
+  }, 20_000);
+
+  it('handles publish 409 conflict, renders cleanly in dark mode, and restores focus to Publish button on Escape', async () => {
+    const user = userEvent.setup();
+    const m1: WavelengthScanMethodDetail = {
+      methodId: 'm1',
+      methodCode: 'M-001',
+      name: '发布冲突方法',
+      description: '基准说明',
+      acquisitionType: 'MpWavelengthScan',
+      draftVersion: 1,
+      draftParameters: {
+        startWavelengthNm: 600,
+        endWavelengthNm: 400,
+        intervalNm: 1,
+        scanSpeedCode: 7,
+        measurementMode: 'Absorbance',
+        slitBandwidthNm: 2,
+        uvLampEnabled: true,
+        visibleLampEnabled: true,
+        lampSwitchWavelengthNm: 340,
+      },
+      effectiveLampSwitchWavelengthNm: 340,
+      hasUnpublishedChanges: true,
+      latestPublishedRevision: null,
+      revisions: [],
+      createdAtUtc: '2026-12-07T08:00:00Z',
+      updatedAtUtc: '2026-12-07T08:00:00Z',
+    };
+
+    const { api, methods } = createFakeMethodServer([m1]);
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+
+    // Toggle dark theme before triggering conflict
+    await user.click(screen.getByRole('button', { name: '切换深色主题' }));
+
+    const activity = within(screen.getByRole('navigation', { name: '工作台活动栏' }));
+    await user.click(activity.getByRole('button', { name: '打开 方法库' }));
+    const activePanel = () => screen.getByRole('tabpanel');
+
+    await user.click(await within(activePanel()).findByRole('button', { name: '打开 发布冲突方法' }));
+    await within(activePanel()).findByDisplayValue('发布冲突方法');
+
+    // Simulate Session A saving v2 while Session B is still clean on v1
+    methods.set('m1', {
+      ...m1,
+      draftVersion: 2,
+      draftParameters: { ...m1.draftParameters, startWavelengthNm: 640 },
+    });
+
+    await user.click(within(activePanel()).getByRole('button', { name: '发布' }));
+    const confirmDialog = await screen.findByRole('dialog', { name: '确认发布方法修订' });
+    await user.click(within(confirmDialog).getByRole('button', { name: '确认发布' }));
+
+    const conflictDialog = await screen.findByRole('dialog', { name: /发布冲突/ });
+    expect(within(conflictDialog).getByText('640 nm')).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(within(activePanel()).getByRole('button', { name: '发布' })).toHaveFocus());
+    expect(within(activePanel()).getByRole('button', { name: '查看冲突详情' })).toBeInTheDocument();
   }, 20_000);
 });
