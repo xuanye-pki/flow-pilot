@@ -3,6 +3,7 @@ using System.Text.Json;
 using FlowPilot.HostRuntime;
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement.Contracts;
+using FlowPilot.Modules.Methods.Contracts;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
 using FlowPilot.Server.Hubs;
 using Microsoft.AspNetCore.Mvc;
@@ -54,12 +55,37 @@ public static class AcquisitionEndpoints
         .WithName("StartAcquisition")
         .Produces<AcquisitionRecord>(StatusCodes.Status202Accepted)
         .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
+        .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
         .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict)
         .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         static async Task<IResult> StartAcquisitionAsync(
             StartAcquisitionHttpRequest body, IServiceProvider sp, CancellationToken ct)
         {
+            if (body.MethodRevisionId is { } methodRevisionId && methodRevisionId != Guid.Empty)
+            {
+                var methods = sp.GetService<IWavelengthScanMethods>();
+                if (methods is not null)
+                {
+                    var revision = await methods.GetRevisionAsync(methodRevisionId, ct).ConfigureAwait(false);
+                    if (revision is not null)
+                    {
+                        var check = await EvaluateMethodRevisionCheckAsync(
+                            revision,
+                            body.InstrumentId,
+                            methods,
+                            sp,
+                            ct).ConfigureAwait(false);
+                        if (!check.IsCompatible)
+                        {
+                            var reason = check.CompatibilityIssues.FirstOrDefault()?.Message
+                                ?? "所选方法修订与当前仪器或配置不兼容。";
+                            return Results.BadRequest(new ApiErrorResponse("MethodIncompatible", reason));
+                        }
+                    }
+                }
+            }
+
             var service = sp.GetRequiredService<IMeasurementAcquisitionService>();
             var result = await service.StartAcquisitionAsync(
                 new StartAcquisitionRequest(
@@ -69,15 +95,18 @@ public static class AcquisitionEndpoints
                     EndWavelengthNm: body.EndWavelengthNm,
                     IntervalNm: body.IntervalNm,
                     ScanSpeedCode: body.ScanSpeedCode ?? 7u,
-                    SampleLabel: body.SampleLabel),
+                    SampleLabel: body.SampleLabel,
+                    MethodRevisionId: body.MethodRevisionId),
                 ct).ConfigureAwait(false);
 
             return result.Status switch
             {
                 StartAcquisitionStatus.Accepted or StartAcquisitionStatus.IdempotentReplay =>
                     Results.Accepted($"/api/acquisitions/{result.Acquisition!.AcquisitionId:D}", result.Acquisition),
-                StartAcquisitionStatus.InvalidParameters =>
+                StartAcquisitionStatus.InvalidParameters or StartAcquisitionStatus.MethodRevisionNotPublished =>
                     Results.BadRequest(new ApiErrorResponse(result.Status.ToString(), result.ErrorMessage ?? "Invalid scan parameters.")),
+                StartAcquisitionStatus.MethodRevisionNotFound =>
+                    Results.NotFound(new ApiErrorResponse(result.Status.ToString(), result.ErrorMessage ?? "Method revision not found.")),
                 _ =>
                     Results.Conflict(new ApiErrorResponse(result.Status.ToString(), result.ErrorMessage ?? "Acquisition rejected.")),
             };
@@ -105,6 +134,41 @@ public static class AcquisitionEndpoints
         .Produces<StopAcquisitionHttpResponse>(StatusCodes.Status200OK)
         .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
         .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict)
+        .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        acquisitions.MapGet("/method-check", async (
+            [Required] Guid methodRevisionId,
+            string? instrumentId,
+            IServiceProvider sp,
+            CancellationToken ct) =>
+        {
+            var methods = sp.GetService<IWavelengthScanMethods>();
+            if (methods is null)
+            {
+                return PersistenceNotConfiguredResult();
+            }
+
+            if (methodRevisionId == Guid.Empty)
+            {
+                return Results.NotFound(new ApiErrorResponse("MethodRevisionNotFound", "未找到已发布的方法修订。"));
+            }
+
+            var revision = await methods.GetRevisionAsync(methodRevisionId, ct).ConfigureAwait(false);
+            if (revision is null)
+            {
+                var draft = await methods.GetMethodAsync(methodRevisionId, ct).ConfigureAwait(false);
+                return draft is not null
+                    ? Results.BadRequest(new ApiErrorResponse("MethodRevisionNotPublished", "指定标识对应尚未发布的方法草稿，仅已发布修订可用于独立测量核对。"))
+                    : Results.NotFound(new ApiErrorResponse("MethodRevisionNotFound", "未找到已发布的方法修订。"));
+            }
+
+            var response = await EvaluateMethodRevisionCheckAsync(revision, instrumentId, methods, sp, ct).ConfigureAwait(false);
+            return Results.Ok(response);
+        })
+        .WithName("CheckMethodRevisionForAcquisition")
+        .Produces<AcquisitionMethodCheckHttpResponse>(StatusCodes.Status200OK)
+        .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
+        .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
         .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         acquisitions.MapGet(string.Empty, async (
@@ -671,6 +735,7 @@ public static class AcquisitionEndpoints
         [Required] public double IntervalNm { get; init; }
         public uint? ScanSpeedCode { get; init; }
         public string? SampleLabel { get; init; }
+        public Guid? MethodRevisionId { get; init; }
     }
 
     internal sealed record StopAcquisitionHttpRequest
@@ -804,6 +869,307 @@ public static class AcquisitionEndpoints
         string FileName,
         string DownloadUrl,
         DateTimeOffset CreatedAtUtc);
+
+    internal sealed record MethodCompatibilityIssueHttpDto(
+        string Code,
+        string Message,
+        string? Field = null);
+
+    internal sealed record MethodCheckTargetInstrumentHttpDto(
+        string? InstrumentId,
+        string? DisplayName,
+        string? Model,
+        string? ProtocolModel,
+        string? SerialNumber,
+        bool IsEnabled,
+        bool IsVerified,
+        string InstrumentLinkState,
+        string InstrumentState,
+        bool CanAcceptNewWork);
+
+    internal sealed record AcquisitionMethodCheckHttpResponse(
+        bool IsCompatible,
+        bool CanStartAcquisition,
+        MethodCheckTargetInstrumentHttpDto TargetInstrument,
+        WavelengthScanMethodRevision Revision,
+        IReadOnlyList<MethodCompatibilityIssueHttpDto> CompatibilityIssues,
+        IReadOnlyList<MethodCompatibilityIssueHttpDto> ReadinessBlockingReasons);
+
+    private static async Task<AcquisitionMethodCheckHttpResponse> EvaluateMethodRevisionCheckAsync(
+        WavelengthScanMethodRevision revision,
+        string? requestedInstrumentId,
+        IWavelengthScanMethods methods,
+        IServiceProvider sp,
+        CancellationToken ct)
+    {
+        var workstation = sp.GetService<IWorkstationInstrumentService>();
+        var options = sp.GetService<InstrumentsPersistenceOptions>();
+        var registrationService = sp.GetService<IInstrumentRegistrationService>();
+        var runtimeService = sp.GetService<IInstrumentRuntimeService>();
+        var deviceHostGateway = sp.GetService<IDeviceHostGateway>();
+        var processGate = sp.GetService<RuntimeGateState>();
+        var scientificDataPort = sp.GetService<IAcquisitionScientificDataPort>();
+
+        var targetInstrumentId = !string.IsNullOrWhiteSpace(requestedInstrumentId)
+            ? requestedInstrumentId.Trim()
+            : workstation is not null
+                ? workstation.Selection.ActiveInstrumentId ?? string.Empty
+                : options?.DefaultInstrumentId ?? "inst-phoenix-1";
+
+        RegisteredInstrument? registered = null;
+        if (registrationService is not null && targetInstrumentId.Length > 0)
+        {
+            registered = await registrationService.FindAsync(targetInstrumentId, ct).ConfigureAwait(false);
+        }
+
+        InstrumentRuntimeSnapshot? runtime = null;
+        if (runtimeService is not null && targetInstrumentId.Length > 0)
+        {
+            runtime = await runtimeService.GetRuntimeAsync(targetInstrumentId, ct).ConfigureAwait(false);
+        }
+
+        var hostSession = deviceHostGateway?.GetSessionSnapshot();
+        var procGate = processGate?.GetSnapshot();
+        var publicationReadiness = scientificDataPort is null
+            ? new ArtifactPublicationReadiness(IsReady: true)
+            : await scientificDataPort.GetArtifactPublicationReadinessAsync(ct).ConfigureAwait(false);
+
+        var capabilities = methods.GetLambda35PeakCapabilities();
+        var compatibilityIssues = new List<MethodCompatibilityIssueHttpDto>();
+        var blockingReasons = new List<MethodCompatibilityIssueHttpDto>();
+
+        if (string.IsNullOrEmpty(targetInstrumentId) || registered is null || registered.ArchivedAtUtc is not null)
+        {
+            compatibilityIssues.Add(new MethodCompatibilityIssueHttpDto(
+                "InstrumentNotSelected",
+                "尚未选定或登记可用的目标仪器，请先在仪器管理中选定仪器。"));
+        }
+        else
+        {
+            if (!registered.IsEnabled)
+            {
+                compatibilityIssues.Add(new MethodCompatibilityIssueHttpDto(
+                    "InstrumentDisabled",
+                    $"目标仪器「{registered.DisplayName ?? registered.InstrumentId}」当前已停用。"));
+            }
+
+            if (string.IsNullOrWhiteSpace(registered.SerialNumber) || string.IsNullOrWhiteSpace(registered.ProtocolModel))
+            {
+                compatibilityIssues.Add(new MethodCompatibilityIssueHttpDto(
+                    "InstrumentIdentityUnverified",
+                    "目标仪器尚未完成型号与序列号连接核验，请先在仪器管理中测试连接。"));
+            }
+            else if (!IsLambda35CompatibleInstrument(registered, hostSession, targetInstrumentId, capabilities.TargetModel, out var incompatibleModel))
+            {
+                compatibilityIssues.Add(new MethodCompatibilityIssueHttpDto(
+                    "InstrumentModelIncompatible",
+                    $"目标仪器型号（{incompatibleModel}）与方法目标机型（{capabilities.TargetModel}）不兼容。"));
+            }
+        }
+
+        EvaluateMethodConfigurationCompatibility(revision, capabilities, compatibilityIssues);
+
+        if (workstation is not null &&
+            (string.IsNullOrEmpty(targetInstrumentId) || workstation.Selection.ActiveInstrumentId != targetInstrumentId))
+        {
+            blockingReasons.Add(new MethodCompatibilityIssueHttpDto(
+                "InstrumentNotSelected",
+                "请先在仪器管理中选中并连接目标仪器。"));
+        }
+
+        if (!publicationReadiness.IsReady)
+        {
+            blockingReasons.Add(new MethodCompatibilityIssueHttpDto(
+                "StoragePublicationBlocked",
+                publicationReadiness.Reason ?? "正式数据存储发布条件未就绪。"));
+        }
+
+        if (hostSession is null || !hostSession.ControlStreamConnected || !hostSession.SpectrumStreamConnected)
+        {
+            blockingReasons.Add(new MethodCompatibilityIssueHttpDto(
+                "DeviceHostDisconnected",
+                "DeviceHost 通信未连接，当前无法开始扫描。"));
+        }
+        else
+        {
+            if (targetInstrumentId.Length > 0 && hostSession.SelectedInstrumentId != targetInstrumentId)
+            {
+                blockingReasons.Add(new MethodCompatibilityIssueHttpDto(
+                    "InstrumentTargetMismatch",
+                    "DeviceHost 当前连接的仪器与目标仪器不一致。"));
+            }
+
+            if (hostSession.InstrumentLinkState != InstrumentLinkState.Connected)
+            {
+                blockingReasons.Add(new MethodCompatibilityIssueHttpDto(
+                    "InstrumentNotConnected",
+                    $"仪器链路状态为 {HostStatusCodeFormatter.ToWireCode(hostSession.InstrumentLinkState)}，尚未就绪。"));
+            }
+
+            if (!string.Equals(hostSession.InstrumentState, "Idle", StringComparison.OrdinalIgnoreCase))
+            {
+                blockingReasons.Add(new MethodCompatibilityIssueHttpDto(
+                    "InstrumentNotIdle",
+                    $"仪器当前状态为 {hostSession.InstrumentState}，需处于 Idle 状态才可开始扫描。"));
+            }
+
+            if (!hostSession.CanExecuteNewScan && hostSession.BlockingReasons is { Count: > 0 })
+            {
+                foreach (var reason in hostSession.BlockingReasons)
+                {
+                    var code = HostStatusCodeFormatter.ToWireCode(reason.Code);
+                    if (!blockingReasons.Any(b => string.Equals(b.Code, code, StringComparison.Ordinal)))
+                    {
+                        blockingReasons.Add(new MethodCompatibilityIssueHttpDto(code, reason.Summary));
+                    }
+                }
+            }
+        }
+
+        if (runtime?.RequiresOperatorConfirmation == true ||
+            procGate?.RequiresOperatorConfirmation == true ||
+            runtime?.HasUnknownOperation == true)
+        {
+            blockingReasons.Add(new MethodCompatibilityIssueHttpDto(
+                "RecoveryConfirmationRequired",
+                "存在待人工核对确认的操作，请先前往「状态与恢复」完成确认。"));
+        }
+
+        if (runtime is null || !runtime.CanAcceptNewWork || procGate is { CanAcceptNewWork: false })
+        {
+            blockingReasons.Add(new MethodCompatibilityIssueHttpDto(
+                "ServerGateClosed",
+                runtime?.GateReason ?? procGate?.CommunicationGateReason ?? "服务端采集准入闸门未打开。"));
+        }
+
+        var targetVerified = workstation is null ||
+            (targetInstrumentId.Length > 0 && hostSession?.SelectedInstrumentId == targetInstrumentId);
+        var serverPermitOpen = targetVerified && publicationReadiness.IsReady &&
+            (procGate?.CanAcceptNewWork ?? true) &&
+            (hostSession?.CanAcceptNewOrdinaryWork ?? false) &&
+            (runtime?.CanAcceptNewWork ?? false);
+        var hostCanExecute = targetVerified &&
+            hostSession is { ControlStreamConnected: true, SpectrumStreamConnected: true, CanExecuteNewScan: true };
+        var isCompatible = compatibilityIssues.Count == 0;
+        var canStart = isCompatible && blockingReasons.Count == 0 && serverPermitOpen && hostCanExecute;
+
+        var targetDto = new MethodCheckTargetInstrumentHttpDto(
+            InstrumentId: targetInstrumentId.Length > 0 ? targetInstrumentId : null,
+            DisplayName: registered?.DisplayName,
+            Model: registered?.Model ?? capabilities.TargetModel,
+            ProtocolModel: registered?.ProtocolModel,
+            SerialNumber: registered?.SerialNumber,
+            IsEnabled: registered?.IsEnabled ?? false,
+            IsVerified: registered?.VerifiedAtUtc is not null,
+            InstrumentLinkState: hostSession is not null
+                ? HostStatusCodeFormatter.ToWireCode(hostSession.InstrumentLinkState)
+                : "NOT_SELECTED",
+            InstrumentState: hostSession?.InstrumentState ?? "Unknown",
+            CanAcceptNewWork: serverPermitOpen && hostCanExecute);
+
+        return new AcquisitionMethodCheckHttpResponse(
+            IsCompatible: isCompatible,
+            CanStartAcquisition: canStart,
+            TargetInstrument: targetDto,
+            Revision: revision,
+            CompatibilityIssues: compatibilityIssues,
+            ReadinessBlockingReasons: blockingReasons);
+    }
+
+    private static bool IsLambda35CompatibleInstrument(
+        RegisteredInstrument registered,
+        DeviceHostSessionSnapshot? hostSession,
+        string targetInstrumentId,
+        string targetModel,
+        out string incompatibleModel)
+    {
+        var modelOk = registered.Model is null ||
+            string.Equals(registered.Model, targetModel, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(registered.Model, "Phoenix", StringComparison.OrdinalIgnoreCase);
+        var protocolOk = registered.ProtocolModel is null ||
+            string.Equals(registered.ProtocolModel, "GA", StringComparison.OrdinalIgnoreCase);
+
+        if (!modelOk || !protocolOk)
+        {
+            incompatibleModel = registered.Model ?? registered.ProtocolModel ?? "未知型号";
+            return false;
+        }
+
+        if (hostSession is not null &&
+            hostSession.SelectedInstrumentId == targetInstrumentId &&
+            hostSession.HardwareIdentity is { } hw &&
+            !string.Equals(hw.Model, "GA", StringComparison.OrdinalIgnoreCase))
+        {
+            incompatibleModel = hw.Model;
+            return false;
+        }
+
+        incompatibleModel = string.Empty;
+        return true;
+    }
+
+    private static void EvaluateMethodConfigurationCompatibility(
+        WavelengthScanMethodRevision revision,
+        Lambda35PeakCapabilities capabilities,
+        List<MethodCompatibilityIssueHttpDto> issues)
+    {
+        if (!string.Equals(revision.AcquisitionType, capabilities.AcquisitionType, StringComparison.Ordinal))
+        {
+            issues.Add(new MethodCompatibilityIssueHttpDto(
+                "UnsupportedAcquisitionType",
+                $"方法采集类型（{revision.AcquisitionType}）与当前工作区支持的 {capabilities.AcquisitionType} 不匹配。"));
+        }
+
+        var p = revision.Parameters;
+        var modeCap = capabilities.MeasurementModes.FirstOrDefault(m =>
+            string.Equals(m.Value, p.MeasurementMode, StringComparison.Ordinal));
+        if (modeCap is null || !modeCap.Enabled)
+        {
+            issues.Add(new MethodCompatibilityIssueHttpDto(
+                "UnsupportedMeasurementMode",
+                modeCap is not null
+                    ? $"当前仪器能力尚未启用 {modeCap.Label} 测量模式。"
+                    : $"不支持的测量模式：{p.MeasurementMode}。",
+                "measurementMode"));
+        }
+
+        if (!capabilities.Slits.Any(s => Math.Abs(s.BandwidthNm - p.SlitBandwidthNm) < 1e-9))
+        {
+            issues.Add(new MethodCompatibilityIssueHttpDto(
+                "UnsupportedSlitBandwidth",
+                $"{capabilities.TargetModel} 仅支持 0.5、1.0、2.0 或 4.0 nm 狭缝带宽，不支持 {p.SlitBandwidthNm} nm。",
+                "slitBandwidthNm"));
+        }
+
+        var speedCap = capabilities.Speeds.FirstOrDefault(s => s.Code == p.ScanSpeedCode);
+        if (speedCap is null ||
+            p.IntervalNm + 1e-9 < speedCap.MinIntervalNm ||
+            p.IntervalNm - 1e-9 > speedCap.MaxIntervalNm)
+        {
+            issues.Add(new MethodCompatibilityIssueHttpDto(
+                "UnsupportedSpeedInterval",
+                "扫描速度或采点间隔超出当前仪器支持范围。",
+                "intervalNm"));
+        }
+
+        if (!p.UvLampEnabled && !p.VisibleLampEnabled)
+        {
+            issues.Add(new MethodCompatibilityIssueHttpDto(
+                "NoLampEnabled",
+                "UV 灯与可见光灯至少需启用一个。",
+                "uvLampEnabled"));
+        }
+        else if (p.UvLampEnabled && p.VisibleLampEnabled &&
+            (p.LampSwitchWavelengthNm is not { } switchNm ||
+             switchNm < capabilities.MinLampSwitchWavelengthNm ||
+             switchNm > capabilities.MaxLampSwitchWavelengthNm))
+        {
+            issues.Add(new MethodCompatibilityIssueHttpDto(
+                "InvalidLampSwitchWavelength",
+                $"双灯模式下，灯切换波长必须在 {capabilities.MinLampSwitchWavelengthNm} 至 {capabilities.MaxLampSwitchWavelengthNm} nm 之间。",
+                "lampSwitchWavelengthNm"));
+        }
+    }
 
     internal sealed record AcquisitionSpectrumHttpResponse(
         Guid AcquisitionId,

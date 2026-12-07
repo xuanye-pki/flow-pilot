@@ -81,6 +81,12 @@ internal static class MpWavelengthScanMethodRules
             ? parameters.LampSwitchWavelengthNm
             : null;
 
+    public static double ResolveSpeedNmPerMin(int scanSpeedCode) =>
+        SpeedTable.FirstOrDefault(s => s.Code == scanSpeedCode)?.SpeedNmPerMin ?? 0.0;
+
+    public static string ResolveResultUnit(string? measurementMode) =>
+        ModeTable.FirstOrDefault(m => string.Equals(m.Value, measurementMode, StringComparison.Ordinal))?.Unit ?? string.Empty;
+
     public static int ResolveSlitPositionIndex(double slitBandwidthNm)
     {
         if (double.IsFinite(slitBandwidthNm))

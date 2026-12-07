@@ -20,6 +20,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
     private readonly IAcquisitionScientificDataPort _scientificDataPort;
     private readonly ISignalDispatcher _signalDispatcher;
     private readonly IAcquisitionEventPublisher _eventPublisher;
+    private readonly IMethodRevisionLookupPort? _methodRevisionLookup;
     private readonly ILogger<MeasurementAcquisitionService> _logger;
 
     public MeasurementAcquisitionService(
@@ -29,7 +30,8 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         IAcquisitionScientificDataPort scientificDataPort,
         ISignalDispatcher signalDispatcher,
         IAcquisitionEventPublisher? eventPublisher = null,
-        ILogger<MeasurementAcquisitionService>? logger = null)
+        ILogger<MeasurementAcquisitionService>? logger = null,
+        IMethodRevisionLookupPort? methodRevisionLookup = null)
     {
         _persistenceOptions = persistenceOptions ?? throw new ArgumentNullException(nameof(persistenceOptions));
         _advancementOptions = advancementOptions ?? throw new ArgumentNullException(nameof(advancementOptions));
@@ -38,6 +40,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         _signalDispatcher = signalDispatcher ?? throw new ArgumentNullException(nameof(signalDispatcher));
         _eventPublisher = eventPublisher ?? NoOpAcquisitionEventPublisher.Instance;
         _logger = logger ?? NullLogger<MeasurementAcquisitionService>.Instance;
+        _methodRevisionLookup = methodRevisionLookup;
     }
 
     public async Task<StartAcquisitionResult> StartAcquisitionAsync(
@@ -45,6 +48,40 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+
+        if (request.MethodRevisionId is { } methodRevisionId)
+        {
+            if (methodRevisionId == Guid.Empty)
+            {
+                return new StartAcquisitionResult(
+                    StartAcquisitionStatus.MethodRevisionNotFound,
+                    null,
+                    "未找到已发布的方法修订。");
+            }
+
+            if (_methodRevisionLookup is not null)
+            {
+                var lookup = await _methodRevisionLookup
+                    .LookupRevisionAsync(methodRevisionId, cancellationToken)
+                    .ConfigureAwait(false);
+
+                if (lookup.Status == MethodRevisionLookupStatus.DraftOnly)
+                {
+                    return new StartAcquisitionResult(
+                        StartAcquisitionStatus.MethodRevisionNotPublished,
+                        null,
+                        "指定标识对应尚未发布的方法草稿，仅已发布修订可用于采集。");
+                }
+
+                if (lookup.Status != MethodRevisionLookupStatus.Published)
+                {
+                    return new StartAcquisitionResult(
+                        StartAcquisitionStatus.MethodRevisionNotFound,
+                        null,
+                        "未找到已发布的方法修订。");
+                }
+            }
+        }
 
         var idempotencyKey = string.IsNullOrWhiteSpace(request.IdempotencyKey)
             ? Guid.NewGuid().ToString("N")

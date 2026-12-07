@@ -42,6 +42,16 @@
               }
             }
           },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
           "409": {
             "description": "Conflict",
             "content": {
@@ -167,6 +177,74 @@
           },
           "409": {
             "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/acquisitions/method-check": {
+      "get": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "CheckMethodRevisionForAcquisition",
+        "parameters": [
+          {
+            "name": "methodRevisionId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "instrumentId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcquisitionMethodCheckHttpResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
             "content": {
               "application/json": {
                 "schema": {
@@ -2086,6 +2164,43 @@
           }
         }
       },
+      "AcquisitionMethodCheckHttpResponse": {
+        "required": [
+          "isCompatible",
+          "canStartAcquisition",
+          "targetInstrument",
+          "revision",
+          "compatibilityIssues",
+          "readinessBlockingReasons"
+        ],
+        "type": "object",
+        "properties": {
+          "isCompatible": {
+            "type": "boolean"
+          },
+          "canStartAcquisition": {
+            "type": "boolean"
+          },
+          "targetInstrument": {
+            "$ref": "#/components/schemas/MethodCheckTargetInstrumentHttpDto"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/WavelengthScanMethodRevision"
+          },
+          "compatibilityIssues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MethodCompatibilityIssueHttpDto"
+            }
+          },
+          "readinessBlockingReasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MethodCompatibilityIssueHttpDto"
+            }
+          }
+        }
+      },
       "AcquisitionRecord": {
         "required": [
           "acquisitionId",
@@ -3103,6 +3218,89 @@
           }
         }
       },
+      "MethodCheckTargetInstrumentHttpDto": {
+        "required": [
+          "instrumentId",
+          "displayName",
+          "model",
+          "protocolModel",
+          "serialNumber",
+          "isEnabled",
+          "isVerified",
+          "instrumentLinkState",
+          "instrumentState",
+          "canAcceptNewWork"
+        ],
+        "type": "object",
+        "properties": {
+          "instrumentId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "displayName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "model": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "protocolModel": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "serialNumber": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "isEnabled": {
+            "type": "boolean"
+          },
+          "isVerified": {
+            "type": "boolean"
+          },
+          "instrumentLinkState": {
+            "type": "string"
+          },
+          "instrumentState": {
+            "type": "string"
+          },
+          "canAcceptNewWork": {
+            "type": "boolean"
+          }
+        }
+      },
+      "MethodCompatibilityIssueHttpDto": {
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "field": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "MethodDraftConflict": {
         "required": [
           "code",
@@ -3930,6 +4128,13 @@
               "null",
               "string"
             ]
+          },
+          "methodRevisionId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
           }
         }
       },
@@ -4209,6 +4414,8 @@
           "parameters",
           "effectiveLampSwitchWavelengthNm",
           "expectedPointCount",
+          "scanSpeedNmPerMin",
+          "resultUnit",
           "semanticDigest",
           "publishedAtUtc"
         ],
@@ -4259,6 +4466,13 @@
             "type": "integer",
             "format": "int32"
           },
+          "scanSpeedNmPerMin": {
+            "type": "number",
+            "format": "double"
+          },
+          "resultUnit": {
+            "type": "string"
+          },
           "semanticDigest": {
             "type": "string"
           },
@@ -4277,6 +4491,11 @@
           "acquisitionType",
           "revisionNumber",
           "draftVersion",
+          "parameters",
+          "effectiveLampSwitchWavelengthNm",
+          "expectedPointCount",
+          "scanSpeedNmPerMin",
+          "resultUnit",
           "publishedAtUtc"
         ],
         "type": "object",
@@ -4305,6 +4524,27 @@
           "draftVersion": {
             "type": "integer",
             "format": "int64"
+          },
+          "parameters": {
+            "$ref": "#/components/schemas/MpWavelengthScanParameters"
+          },
+          "effectiveLampSwitchWavelengthNm": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "expectedPointCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "scanSpeedNmPerMin": {
+            "type": "number",
+            "format": "double"
+          },
+          "resultUnit": {
+            "type": "string"
           },
           "publishedAtUtc": {
             "type": "string",

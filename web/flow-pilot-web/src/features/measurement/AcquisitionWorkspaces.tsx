@@ -1,17 +1,25 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
+import Typography from '@mui/material/Typography';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import StopOutlinedIcon from '@mui/icons-material/StopOutlined';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Group, Panel, Separator, useDefaultLayout, usePanelRef } from 'react-resizable-panels';
+import { ApiError } from '../../infrastructure/http/apiError';
 import { spacing } from '../../shared/tokens/designTokens';
 import { AcquisitionDetailPanel } from './AcquisitionDetailPanel';
-import { PassiveScanPanel } from './PassiveScanPanel';
+import { PassiveScanPanel, type ScanParameterSource } from './PassiveScanPanel';
 import { StatusGateBar } from './StatusGateBar';
 import { acquisitionQueryKeys, createAcquisitionQueries } from './acquisitionQueries';
-import type { AcquisitionRecord, AcquisitionSpectrumResult, SpectrumPoint } from './acquisitionTypes';
+import type {
+  AcquisitionRecord,
+  AcquisitionSpectrumResult,
+  MethodCheckTargetInstrument,
+  PublishedMethodRevisionSummary,
+  SpectrumPoint,
+} from './acquisitionTypes';
 import type { useAcquisitionConsole } from './useAcquisitionConsole';
 import type { SpectrumViewport } from './SpectrumPlot';
 
@@ -33,25 +41,141 @@ function InstrumentLabel(runtime: AcquisitionConsole) {
   return current ? `${current.displayName ?? current.serialNumber} · ${current.serialNumber}` : undefined;
 }
 
-export function MeasurementWorkspace({ runtime }: { runtime: AcquisitionConsole }) {
+export interface MeasurementWorkspaceProps {
+  runtime: AcquisitionConsole;
+  listMethodRevisions?: () => Promise<PublishedMethodRevisionSummary[]>;
+  onOpenMethodRevision?: (revision: PublishedMethodRevisionSummary) => void;
+}
+
+function buildFallbackTargetInstrument(runtime: AcquisitionConsole): MethodCheckTargetInstrument | null {
+  const status = runtime.systemStatus;
+  if (!status) return null;
+  const reg = Array.isArray(runtime.registeredInstruments)
+    ? runtime.registeredInstruments.find((item) => item.instrumentId === status.instrumentId)
+    : undefined;
+  return {
+    instrumentId: status.instrumentId,
+    displayName: status.currentInstrument?.displayName ?? reg?.displayName ?? status.instrumentId,
+    model: reg?.model ?? null,
+    protocolModel: reg?.protocolModel ?? status.deviceHostReadiness.hardwareIdentity?.model ?? null,
+    serialNumber: status.currentInstrument?.serialNumber ?? reg?.serialNumber ?? status.deviceHostReadiness.hardwareIdentity?.serialNumber ?? null,
+    isEnabled: reg?.isEnabled ?? true,
+    isVerified: Boolean(reg?.verifiedAtUtc ?? status.deviceHostReadiness.hardwareIdentity),
+    instrumentLinkState: status.deviceHostReadiness.instrumentLinkState,
+    instrumentState: status.deviceHostReadiness.instrumentState,
+    canAcceptNewWork: Boolean(status.canAcceptNewWork && runtime.serverReachable),
+  };
+}
+
+export function MeasurementWorkspace({
+  runtime,
+  listMethodRevisions,
+  onOpenMethodRevision,
+}: MeasurementWorkspaceProps) {
   const { activeAcquisition, selectedDetail, spectrum, systemStatus, serverReachable } = runtime;
   const displayed = activeAcquisition ?? selectedDetail;
   const shownSpectrum = spectrum?.acquisitionId === displayed?.acquisitionId ? spectrum : null;
   const permitted = Boolean(systemStatus?.canAcceptNewWork && serverReachable);
 
+  const [parameterSource, setParameterSource] = useState<ScanParameterSource>('manual');
+  const [selectedRevisionId, setSelectedRevisionId] = useState<string>('');
+  const [pinnedRevision, setPinnedRevision] = useState<PublishedMethodRevisionSummary | null>(null);
+
+  const revisionsQuery = useQuery({
+    queryKey: ['measurement', 'method-revisions'],
+    queryFn: () => listMethodRevisions!(),
+    enabled: Boolean(listMethodRevisions) && parameterSource === 'method',
+    retry: false,
+  });
+
+  const revisions = revisionsQuery.data ?? [];
+  const selectedRevision =
+    (selectedRevisionId ? revisions.find((r) => r.revisionId === selectedRevisionId) : undefined) ??
+    (pinnedRevision?.revisionId === selectedRevisionId ? pinnedRevision : null);
+
+  const newerRevision = selectedRevision
+    ? revisions
+        .filter((r) => r.methodId === selectedRevision.methodId && r.revisionNumber > selectedRevision.revisionNumber)
+        .sort((a, b) => b.revisionNumber - a.revisionNumber)[0] ?? null
+    : null;
+
+  const targetInstrumentId = systemStatus?.instrumentId;
+  const hasServerCheck = Boolean(runtime.api.checkMethodRevision);
+  const methodCheckQuery = useQuery({
+    queryKey: ['measurement', 'method-check', selectedRevisionId, targetInstrumentId ?? ''],
+    queryFn: () => runtime.api.checkMethodRevision!(selectedRevisionId, targetInstrumentId),
+    enabled: hasServerCheck && parameterSource === 'method' && selectedRevisionId.length > 0,
+    retry: false,
+  });
+
+  const methodCheckResult = methodCheckQuery.data ?? null;
+  const methodCheckError = methodCheckQuery.error
+    ? methodCheckQuery.error instanceof ApiError
+      ? `${methodCheckQuery.error.code}: ${methodCheckQuery.error.message}`
+      : methodCheckQuery.error.message
+    : null;
+
+  const canStartInMethodMode = Boolean(
+    selectedRevision &&
+      permitted &&
+      !methodCheckQuery.isFetching &&
+      !methodCheckError &&
+      (hasServerCheck ? methodCheckResult?.isCompatible && methodCheckResult?.canStartAcquisition : true),
+  );
+
+  const startDisabled =
+    !permitted ||
+    runtime.starting ||
+    Boolean(activeAcquisition) ||
+    Boolean(runtime.pendingUnknownScan) ||
+    (parameterSource === 'method' && !canStartInMethodMode);
+
+  let startBlockedReason: string | null = null;
+  if (startDisabled && !runtime.starting && !activeAcquisition) {
+    if (runtime.pendingUnknownScan) {
+      startBlockedReason = '存在待核对的扫描请求，请先核对原请求状态。';
+    } else if (parameterSource === 'method') {
+      if (!selectedRevisionId || !selectedRevision) {
+        startBlockedReason = '请先选择一个已发布的方法修订。';
+      } else if (methodCheckQuery.isFetching) {
+        startBlockedReason = '正在核对方法修订兼容性与仪器状态…';
+      } else if (methodCheckError) {
+        startBlockedReason = methodCheckError;
+      } else if (methodCheckResult && !methodCheckResult.isCompatible) {
+        startBlockedReason = methodCheckResult.compatibilityIssues[0]?.message ?? '所选方法修订与当前仪器不兼容。';
+      } else if (methodCheckResult && !methodCheckResult.canStartAcquisition) {
+        startBlockedReason = methodCheckResult.readinessBlockingReasons[0]?.message ?? '当前仪器或门禁尚未就绪。';
+      } else if (!permitted) {
+        startBlockedReason = systemStatus?.serverPermit.gateReason ?? '当前仪器或服务端准入未就绪。';
+      }
+    } else if (!permitted) {
+      startBlockedReason =
+        systemStatus?.deviceHostReadiness.blockingReasons[0]?.summary ??
+        systemStatus?.serverPermit.gateReason ??
+        (serverReachable ? '当前仪器或服务端准入未就绪。' : 'Server 连接不可用。');
+    }
+  }
+
   return <div className="wb-workspace">
     <header className="wb-workspace-heading">
       <div><h1>独立测量</h1><p>波长扫描 <span aria-hidden="true">/</span> Passive Scan</p></div>
-      <div className="wb-command-bar" role="group" aria-label="测量命令">
-        <Button variant="contained" type="submit" form="workbench-scan" startIcon={<PlayArrowIcon />}
-          disabled={!permitted || runtime.starting || Boolean(activeAcquisition) || Boolean(runtime.pendingUnknownScan)}>
-          {runtime.starting ? '正在受理' : '开始扫描'}
-        </Button>
-        <Button variant="outlined" color="error" startIcon={<StopOutlinedIcon />}
-          disabled={!activeAcquisition || runtime.stopping}
-          onClick={() => { if (activeAcquisition) void runtime.handleStopScan(activeAcquisition.acquisitionId); }}>
-          {runtime.stopping ? '正在停止' : '停止扫描'}
-        </Button>
+      <div className="wb-command-group">
+        <div className="wb-command-bar" role="group" aria-label="测量命令">
+          <Button variant="contained" type="submit" form="workbench-scan" startIcon={<PlayArrowIcon />}
+            disabled={startDisabled}>
+            {runtime.starting ? '正在受理' : '开始扫描'}
+          </Button>
+          <Button variant="outlined" color="error" startIcon={<StopOutlinedIcon />}
+            disabled={!activeAcquisition || runtime.stopping}
+            onClick={() => { if (activeAcquisition) void runtime.handleStopScan(activeAcquisition.acquisitionId); }}>
+            {runtime.stopping ? '正在停止' : '停止扫描'}
+          </Button>
+        </div>
+        {startBlockedReason && (
+          <Typography variant="caption" color="warning.main" className="wb-command-blocked">
+            开始受阻：{startBlockedReason}
+          </Typography>
+        )}
       </div>
     </header>
     <SpectrumWorkspace layoutId="measurement" acquisition={displayed} spectrum={shownSpectrum}
@@ -65,7 +189,31 @@ export function MeasurementWorkspace({ runtime }: { runtime: AcquisitionConsole 
         onReconcilePendingScan={runtime.handleReconcilePendingScan}
         onRetryPendingScan={runtime.handleRetryPendingScan}
         actionError={runtime.actionError} actionNotice={runtime.actionNotice}
-        onStartScan={runtime.handleStartScan} />
+        onStartScan={runtime.handleStartScan}
+        parameterSource={parameterSource}
+        onParameterSourceChange={listMethodRevisions ? setParameterSource : undefined}
+        methodRevisions={revisions}
+        loadingMethodRevisions={revisionsQuery.isFetching}
+        methodRevisionsError={revisionsQuery.error instanceof Error ? revisionsQuery.error.message : null}
+        selectedRevisionId={selectedRevisionId}
+        selectedRevision={selectedRevision}
+        newerRevisionNumber={newerRevision?.revisionNumber ?? null}
+        methodCheckResult={methodCheckResult}
+        checkingMethod={methodCheckQuery.isFetching}
+        methodCheckError={methodCheckError}
+        fallbackTargetInstrument={buildFallbackTargetInstrument(runtime)}
+        onSelectRevision={(nextId) => {
+          setSelectedRevisionId(nextId);
+          setPinnedRevision(revisions.find((r) => r.revisionId === nextId) ?? null);
+        }}
+        onRefreshMethodRevisions={() => {
+          void revisionsQuery.refetch();
+          if (selectedRevisionId && hasServerCheck) {
+            void methodCheckQuery.refetch();
+          }
+        }}
+        onOpenMethodRevision={onOpenMethodRevision}
+        canStartInMethodMode={canStartInMethodMode} />
         {displayed && <AcquisitionDetailPanel acquisition={displayed}
           artifactInfo={runtime.artifactInfo?.artifactId === displayed.artifactId ? runtime.artifactInfo : null} />}
       </div>} />

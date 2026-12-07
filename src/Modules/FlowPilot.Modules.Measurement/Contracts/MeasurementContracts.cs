@@ -57,7 +57,8 @@ public sealed record StartAcquisitionRequest(
     double EndWavelengthNm,
     double IntervalNm,
     uint ScanSpeedCode = 7,
-    string? SampleLabel = null);
+    string? SampleLabel = null,
+    Guid? MethodRevisionId = null);
 
 public sealed record RecoveryConfirmationInfo(
     Guid ConfirmationId,
@@ -93,6 +94,8 @@ public enum StartAcquisitionStatus
     UnknownOperationBlocking = 5,
     IdempotencyConflict = 6,
     InstrumentNotFound = 7,
+    MethodRevisionNotFound = 8,
+    MethodRevisionNotPublished = 9,
 }
 
 public sealed record StartAcquisitionResult(
@@ -499,5 +502,27 @@ public interface IAcquisitionScientificDataPort
 
     Task<ArtifactDownloadResult?> ReadArtifactBytesAsync(
         Guid artifactId,
+        CancellationToken cancellationToken = default);
+}
+
+public enum MethodRevisionLookupStatus
+{
+    Published = 0,
+    DraftOnly = 1,
+    NotFound = 2,
+}
+
+public sealed record MethodRevisionLookupOutcome(
+    MethodRevisionLookupStatus Status,
+    Guid? RevisionId = null,
+    Guid? MethodId = null,
+    string? MethodCode = null,
+    string? MethodName = null,
+    int? RevisionNumber = null);
+
+public interface IMethodRevisionLookupPort
+{
+    Task<MethodRevisionLookupOutcome> LookupRevisionAsync(
+        Guid revisionId,
         CancellationToken cancellationToken = default);
 }

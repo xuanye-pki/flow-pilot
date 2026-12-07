@@ -112,7 +112,6 @@ function createWorkbenchComposition(
       }),
     };
   });
-  const documents = createDocumentStore<WorkbenchDocument>(simulationOnly ? demoNavigation[0].open() : liveDocuments.measurement);
   const methodsClient = methodApiClient ?? createMethodApiClient();
 
   function openRevision(revision: WavelengthScanMethodRevisionSummary) {
@@ -130,6 +129,21 @@ function createWorkbenchComposition(
       render: () => <MethodRevisionDocument revisionId={revision.revisionId} api={methodsClient} />,
     });
   }
+
+  const measurementDocument: WorkbenchDocument = {
+    key: 'measurement',
+    title: '独立测量',
+    navigationKey: 'measurement',
+    render: ({ runtime }) => (
+      <MeasurementWorkspace
+        runtime={runtime}
+        listMethodRevisions={methodsClient.listRevisions}
+        onOpenMethodRevision={openRevision}
+      />
+    ),
+  };
+
+  const documents = createDocumentStore<WorkbenchDocument>(simulationOnly ? demoNavigation[0].open() : measurementDocument);
 
   function openMethod(method: { methodId: string; name: string }) {
     const key = `method:${method.methodId}`;
@@ -201,7 +215,7 @@ function createWorkbenchComposition(
   return {
     query, documents, demoNavigation, workflowDesigner,
     liveNavigation: [
-      liveNavigation[0],
+      { document: measurementDocument, icon: ShowChartIcon },
       liveNavigation[1],
       { document: methodsLibrary, icon: FolderOpenOutlinedIcon },
       liveNavigation[2],

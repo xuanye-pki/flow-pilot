@@ -26,6 +26,7 @@ public sealed class OpenApiContractTests
             var paths = root.GetProperty("paths");
             AssertEndpointOperation(paths, "/api/acquisitions", "post", "202");
             AssertEndpointOperation(paths, "/api/acquisitions", "get", "200");
+            AssertEndpointOperation(paths, "/api/acquisitions/method-check", "get", "200");
             AssertEndpointOperation(paths, "/api/acquisitions/by-idempotency-key", "get", "200");
             AssertEndpointOperation(paths, "/api/acquisitions/{id}/stop", "post", "200");
             AssertEndpointOperation(paths, "/api/acquisitions/{id}", "get", "200");

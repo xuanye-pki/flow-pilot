@@ -32,6 +32,9 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
         acquisition_type AS AcquisitionType,
         revision_number AS RevisionNumber,
         draft_version AS DraftVersion,
+        parameters::text AS ParametersJson,
+        effective_lamp_switch_wavelength_nm AS EffectiveLampSwitchWavelengthNm,
+        expected_point_count AS ExpectedPointCount,
         published_at_utc AS PublishedAtUtc
         """;
 
@@ -436,8 +439,10 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
             UpdatedAtUtc: ToUtcOffset(row.UpdatedAtUtc));
     }
 
-    private static WavelengthScanMethodRevisionSummary ToRevisionSummary(RevisionSummaryRow row) =>
-        new(
+    private static WavelengthScanMethodRevisionSummary ToRevisionSummary(RevisionSummaryRow row)
+    {
+        var parameters = Deserialize<MpWavelengthScanParameters>(row.ParametersJson);
+        return new(
             RevisionId: row.RevisionId,
             MethodId: row.MethodId,
             MethodCode: row.MethodCode,
@@ -445,10 +450,18 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
             AcquisitionType: row.AcquisitionType,
             RevisionNumber: row.RevisionNumber,
             DraftVersion: row.DraftVersion,
+            Parameters: parameters,
+            EffectiveLampSwitchWavelengthNm: row.EffectiveLampSwitchWavelengthNm,
+            ExpectedPointCount: row.ExpectedPointCount,
+            ScanSpeedNmPerMin: MpWavelengthScanMethodRules.ResolveSpeedNmPerMin(parameters.ScanSpeedCode),
+            ResultUnit: MpWavelengthScanMethodRules.ResolveResultUnit(parameters.MeasurementMode),
             PublishedAtUtc: ToUtcOffset(row.PublishedAtUtc));
+    }
 
-    private static WavelengthScanMethodRevision ToRevision(RevisionRow row) =>
-        new(
+    private static WavelengthScanMethodRevision ToRevision(RevisionRow row)
+    {
+        var parameters = Deserialize<MpWavelengthScanParameters>(row.ParametersJson);
+        return new(
             RevisionId: row.RevisionId,
             MethodId: row.MethodId,
             MethodCode: row.MethodCode,
@@ -457,11 +470,14 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
             AcquisitionType: row.AcquisitionType,
             RevisionNumber: row.RevisionNumber,
             DraftVersion: row.DraftVersion,
-            Parameters: Deserialize<MpWavelengthScanParameters>(row.ParametersJson),
+            Parameters: parameters,
             EffectiveLampSwitchWavelengthNm: row.EffectiveLampSwitchWavelengthNm,
             ExpectedPointCount: row.ExpectedPointCount,
+            ScanSpeedNmPerMin: MpWavelengthScanMethodRules.ResolveSpeedNmPerMin(parameters.ScanSpeedCode),
+            ResultUnit: MpWavelengthScanMethodRules.ResolveResultUnit(parameters.MeasurementMode),
             SemanticDigest: row.SemanticDigest,
             PublishedAtUtc: ToUtcOffset(row.PublishedAtUtc));
+    }
 
     private static DateTimeOffset ToUtcOffset(DateTime dt) =>
         new(DateTime.SpecifyKind(dt, DateTimeKind.Utc));
@@ -495,6 +511,9 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
         public string AcquisitionType { get; init; } = "";
         public int RevisionNumber { get; init; }
         public long DraftVersion { get; init; }
+        public string ParametersJson { get; init; } = "";
+        public int? EffectiveLampSwitchWavelengthNm { get; init; }
+        public int ExpectedPointCount { get; init; }
         public DateTime PublishedAtUtc { get; init; }
     }
 
