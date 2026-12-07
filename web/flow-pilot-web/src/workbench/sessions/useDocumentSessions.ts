@@ -9,15 +9,26 @@ export interface DocumentSession {
 }
 
 interface SessionDocument extends DocumentDescriptor {
+  title?: string;
   session?: DocumentSession;
 }
+
+interface PendingCloseBatch {
+  keys: string[];
+  keepKey: string | null;
+  skippedBusy: string[];
+}
+
+const emptyBatch: PendingCloseBatch = { keys: [], keepKey: null, skippedBusy: [] };
 
 export function useDocumentSessions<TDocument extends SessionDocument>(
   store: ReturnType<typeof createDocumentStore<TDocument>>,
 ) {
   const [closeTarget, setCloseTarget] = useState<TDocument | null>(null);
   const [savingOnClose, setSavingOnClose] = useState(false);
+  const [batchNotice, setBatchNotice] = useState<string | null>(null);
   const closing = useRef(false);
+  const pendingBatch = useRef<PendingCloseBatch>(emptyBatch);
 
   const activate = useCallback((document: TDocument) => {
     const { active, open } = store.getState();
@@ -26,8 +37,68 @@ export function useDocumentSessions<TDocument extends SessionDocument>(
     else open(document);
   }, [store]);
 
+  const clearBatchNotice = useCallback(() => setBatchNotice(null), []);
+
+  function flushSkippedNotice(skippedBusy: readonly string[]) {
+    if (skippedBusy.length > 0) {
+      setBatchNotice(`已跳过正在处理中的文档：${skippedBusy.join('、')}`);
+    }
+  }
+
+  async function switchToDocument(key: string) {
+    const { documents, active } = store.getState();
+    const target = documents.find((item) => item.key === key);
+    if (!target || active.key === target.key) return;
+    await active.session?.commitPendingEdit();
+    const latest = store.getState().documents.find((item) => item.key === key);
+    if (latest) store.getState().open(latest);
+  }
+
+  async function processCloseQueue(keys: string[], keepKey: string | null, initialSkippedBusy: string[] = []) {
+    closing.current = true;
+    const skippedBusy = [...initialSkippedBusy];
+    try {
+      for (let index = 0; index < keys.length; index += 1) {
+        const key = keys[index];
+        const { documents, pinnedKeys } = store.getState();
+        if (pinnedKeys.includes(key)) continue;
+        const document = documents.find((item) => item.key === key);
+        if (!document) continue;
+
+        const { session } = document;
+        if (!session) {
+          store.getState().close(document.key);
+          continue;
+        }
+        await session.commitPendingEdit();
+        switch (session.closeState()) {
+          case 'saving':
+            skippedBusy.push(document.title ?? document.key);
+            continue;
+          case 'dirty':
+            pendingBatch.current = { keys: keys.slice(index + 1), keepKey, skippedBusy };
+            await switchToDocument(document.key);
+            setCloseTarget(document);
+            return;
+          case 'clean':
+            session.release();
+            store.getState().close(document.key);
+        }
+      }
+      pendingBatch.current = emptyBatch;
+      if (keepKey) {
+        await switchToDocument(keepKey);
+      }
+      flushSkippedNotice(skippedBusy);
+    } finally {
+      closing.current = false;
+    }
+  }
+
   async function requestClose(document: TDocument) {
     if (closing.current || closeTarget) return;
+    pendingBatch.current = emptyBatch;
+    setBatchNotice(null);
     const { session } = document;
     if (!session) {
       store.getState().close(document.key);
@@ -38,7 +109,9 @@ export function useDocumentSessions<TDocument extends SessionDocument>(
     try {
       await session.commitPendingEdit();
       switch (session.closeState()) {
-        case 'saving': return;
+        case 'saving':
+          setBatchNotice(`无法关闭正在处理中的文档：${document.title ?? document.key}`);
+          return;
         case 'dirty': setCloseTarget(document); return;
         case 'clean':
           session.release();
@@ -54,23 +127,56 @@ export function useDocumentSessions<TDocument extends SessionDocument>(
     if (!closeTarget || !session || closing.current) return;
     closing.current = true;
     setSavingOnClose(true);
+    let nextBatch: PendingCloseBatch = emptyBatch;
     try {
       if (save && !await session.save()) {
+        flushSkippedNotice(pendingBatch.current.skippedBusy);
+        pendingBatch.current = emptyBatch;
         activate(closeTarget);
         return;
       }
       session.release();
       store.getState().close(closeTarget.key);
+      nextBatch = pendingBatch.current;
+      pendingBatch.current = emptyBatch;
     } finally {
       closing.current = false;
       setCloseTarget(null);
       setSavingOnClose(false);
     }
+    if (nextBatch.keepKey !== null || nextBatch.keys.length > 0 || nextBatch.skippedBusy.length > 0) {
+      await processCloseQueue(nextBatch.keys, nextBatch.keepKey, nextBatch.skippedBusy);
+    }
   }
 
   function cancelClose() {
-    if (!closing.current) setCloseTarget(null);
+    if (!closing.current) {
+      flushSkippedNotice(pendingBatch.current.skippedBusy);
+      pendingBatch.current = emptyBatch;
+      setCloseTarget(null);
+    }
   }
 
-  return { activate, requestClose, closeTarget, savingOnClose, finishClose, cancelClose };
+  async function requestCloseOthers(keepKey: string) {
+    if (closing.current || closeTarget) return;
+    setBatchNotice(null);
+    const { documents, pinnedKeys } = store.getState();
+    const candidateKeys = documents
+      .filter((document) => document.key !== keepKey && !pinnedKeys.includes(document.key))
+      .map((document) => document.key);
+    if (candidateKeys.length === 0) return;
+    await processCloseQueue(candidateKeys, keepKey);
+  }
+
+  return {
+    activate,
+    requestClose,
+    requestCloseOthers,
+    closeTarget,
+    savingOnClose,
+    finishClose,
+    cancelClose,
+    batchNotice,
+    clearBatchNotice,
+  };
 }

@@ -119,6 +119,15 @@ export const spacing = {
     comfortable: { control: 36, gridRow: 36, gridHeader: 36, treeRow: 34, menuItem: 36, panelHeader: 34, formGap: 12, icon: 18 },
   },
   icons: { activity: 22, toolbar: 16, tab: 14 },
+  documentTab: {
+    minWidth: 96,
+    maxWidth: 216,
+    pinnedMaxWidth: 156,
+    scrollButtonWidth: 26,
+    fadeWidth: 18,
+    menuButtonHeight: 26,
+    iconButtonSize: 24,
+  },
   chart: { line: 1.5, selectedLine: 2.5, gridLine: 1, marker: 4 },
 } as const;
 

@@ -1,4 +1,5 @@
-import { Activity, Suspense, useMemo, useState, type KeyboardEvent } from 'react';
+import { Activity, Suspense, useMemo, useState } from 'react';
+import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import CssBaseline from '@mui/material/CssBaseline';
@@ -7,11 +8,10 @@ import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import IconButton from '@mui/material/IconButton';
+import Snackbar from '@mui/material/Snackbar';
 import Tooltip from '@mui/material/Tooltip';
 import { ThemeProvider } from '@mui/material/styles';
 import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
-import AssessmentOutlinedIcon from '@mui/icons-material/AssessmentOutlined';
-import CloseIcon from '@mui/icons-material/Close';
 import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
 import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
 import ScienceOutlinedIcon from '@mui/icons-material/ScienceOutlined';
@@ -24,6 +24,7 @@ import { colors, radii, spacing, typography } from '../shared/tokens/designToken
 import { createWorkbenchTheme } from './theme';
 import { liveDocuments, useWorkbenchComposition, type WorkbenchProps } from './workbenchComposition';
 import { DesktopChrome, isWailsWindow } from './DesktopChrome';
+import { WorkbenchTabStrip } from './WorkbenchTabStrip';
 import './workbench.css';
 
 function preference(key: string) {
@@ -52,7 +53,12 @@ export function Workbench({ simulationOnly = false, openWorkflow = false, ...cli
   const sizes = spacing.density[density];
   const documents = useStore(documentsStore, (state) => state.documents);
   const active = useStore(documentsStore, (state) => state.active);
-  const { activate, requestClose, closeTarget, savingOnClose, finishClose, cancelClose } = useDocumentSessions(documentsStore);
+  const pinnedKeys = useStore(documentsStore, (state) => state.pinnedKeys);
+  const togglePin = useStore(documentsStore, (state) => state.togglePin);
+  const {
+    activate, requestClose, requestCloseOthers, closeTarget, savingOnClose, finishClose, cancelClose,
+    batchNotice, clearBatchNotice,
+  } = useDocumentSessions(documentsStore);
   const { systemStatus, serverReachable, statusError, realtimeState } = runtime;
   const status = systemStatus?.deviceHostReadiness;
   const current = systemStatus?.currentInstrument;
@@ -61,25 +67,11 @@ export function Workbench({ simulationOnly = false, openWorkflow = false, ...cli
   const renderExplorer = active.renderExplorer;
   const showSidebar = Boolean(renderExplorer) || (demoActive && demoNavigation.length > 1);
 
-  function handleTabKeys(event: KeyboardEvent<HTMLButtonElement>, index: number) {
-    const nextIndex = {
-      ArrowLeft: (index + documents.length - 1) % documents.length,
-      ArrowRight: (index + 1) % documents.length,
-      Home: 0,
-      End: documents.length - 1,
-    }[event.key];
-    if (nextIndex === undefined) return;
-    event.preventDefault();
-    const next = documents[nextIndex];
-    activate(next);
-    event.currentTarget.ownerDocument.getElementById(`tab-${next.key}`)?.focus();
-  }
-
   return <ThemeProvider theme={theme}><QueryClientProvider client={query}>
     <CssBaseline enableColorScheme />
     <Box className="wb-shell" data-density={density} lang="zh-CN" sx={{
       '--wb-bg': theme.palette.background.default, '--wb-surface': theme.palette.background.paper,
-      '--wb-rule': theme.palette.divider, '--wb-text': theme.palette.text.primary,
+      '--wb-rule': theme.palette.divider, '--wb-rule-strong': color.borderStrong, '--wb-text': theme.palette.text.primary,
       '--wb-muted': theme.palette.text.secondary, '--wb-accent': theme.palette.primary.main,
       '--wb-chrome': color.chrome, '--wb-subtle': color.surfaceSubtle, '--wb-selection': color.accentSurface,
       '--wb-selection-border': color.accentBorder, '--wb-focus': color.focus,
@@ -98,6 +90,15 @@ export function Workbench({ simulationOnly = false, openWorkflow = false, ...cli
       '--wb-focus-ring': cssPixels(spacing.focusRing), '--wb-focus-offset': cssPixels(spacing.focusOffset),
       '--wb-activity-icon': cssPixels(spacing.icons.activity), '--wb-toolbar-icon': cssPixels(spacing.icons.toolbar),
       '--wb-tab-icon': cssPixels(spacing.icons.tab), '--wb-mono-font': typography.code.fontFamily,
+      '--wb-space-xs': cssPixels(spacing.xs), '--wb-space-sm': cssPixels(spacing.sm),
+      '--wb-label-sm-size': cssPixels(typography.labelSm.fontSize),
+      '--wb-tab-min': cssPixels(spacing.documentTab.minWidth),
+      '--wb-tab-max': cssPixels(spacing.documentTab.maxWidth),
+      '--wb-tab-pinned-max': cssPixels(spacing.documentTab.pinnedMaxWidth),
+      '--wb-tab-scroll-btn': cssPixels(spacing.documentTab.scrollButtonWidth),
+      '--wb-tab-fade': cssPixels(spacing.documentTab.fadeWidth),
+      '--wb-tab-menu-btn': cssPixels(spacing.documentTab.menuButtonHeight),
+      '--wb-tab-action': cssPixels(spacing.documentTab.iconButtonSize),
       colorScheme: theme.palette.mode,
     }} onKeyDown={(event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && active.session) {
@@ -158,19 +159,15 @@ export function Workbench({ simulationOnly = false, openWorkflow = false, ...cli
         )}
       </aside>}
       <main className="wb-sheet">
-        <div className="wb-tabs" role="tablist" aria-label="工作台文档">
-          {documents.map((document, index) => {
-            const { key, title } = document;
-            const selected = key === active.key;
-            return <div className="wb-tab" data-selected={selected} key={key}>
-              <button type="button" id={`tab-${key}`} role="tab" aria-selected={selected} aria-controls={`panel-${key}`}
-                tabIndex={selected ? 0 : -1} onClick={() => activate(document)} onKeyDown={(event) => handleTabKeys(event, index)}>
-                <AssessmentOutlinedIcon fontSize="inherit" />{title}
-              </button>
-              <IconButton aria-label={`关闭 ${title}`} onClick={() => void requestClose(document)}><CloseIcon fontSize="inherit" /></IconButton>
-            </div>;
-          })}
-        </div>
+        <WorkbenchTabStrip
+          documents={documents}
+          activeKey={active.key}
+          pinnedKeys={pinnedKeys}
+          onActivate={activate}
+          onClose={(document) => void requestClose(document)}
+          onTogglePin={togglePin}
+          onCloseOthers={(keepKey) => void requestCloseOthers(keepKey)}
+        />
         {documents.map((document) => {
           const { key } = document;
           const visible = key === active.key;
@@ -209,6 +206,14 @@ export function Workbench({ simulationOnly = false, openWorkflow = false, ...cli
           <Button disabled={savingOnClose} variant="contained" onClick={() => void finishClose(true)}>保存并关闭</Button>
         </DialogActions>
       </Dialog>
+      <Snackbar
+        open={Boolean(batchNotice)}
+        autoHideDuration={5000}
+        onClose={clearBatchNotice}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+      >
+        <Alert severity="info" onClose={clearBatchNotice}>{batchNotice}</Alert>
+      </Snackbar>
     </Box>
   </QueryClientProvider></ThemeProvider>;
 }
