@@ -304,7 +304,8 @@ public sealed record DispatchInstrumentScanCommand(
     bool? UvLampEnabled = null,
     bool? VisibleLampEnabled = null,
     int? LampSwitchWavelengthNm = null,
-    string? MeasurementMode = null);
+    string? MeasurementMode = null,
+    string? SampleLabel = null);
 
 public sealed record DispatchInstrumentScanOutcome(
     PortDispatchStatus Status,

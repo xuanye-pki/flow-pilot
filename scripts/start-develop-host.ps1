@@ -9,6 +9,8 @@ force-stopped after 15 s. Supply PGPASSWORD through the environment and start Po
 
 .PARAMETER Simulator
 Also start the calibrated Lambda 35 simulator and point both hosts at it.
+The simulator loads sample spectra from tests\fixtures\simulator\samples, and DeviceHost forwards the
+measurement sample name so a matching sample spectrum is used.
 
 .PARAMETER SimulatorPort
 TCP port shared by the simulator and DeviceHost. Requires -Simulator.
@@ -62,6 +64,10 @@ $devEnvironment = [ordered]@{
     DOTNET_ENVIRONMENT     = 'Development'
     ASPNETCORE_ENVIRONMENT = 'Development'
 }
+if ($Simulator) {
+    # DeviceHost forwards the measurement sample name so the simulator can select a sample spectrum.
+    $devEnvironment['FlowPilot__Instrument__SendSimulatorScanSampleName'] = 'true'
+}
 
 $processes = @()
 $savedEnvironment = @{}
@@ -84,7 +90,8 @@ try {
     if ($Simulator) {
         $launches += @{ Name = 'Simulator'; File = 'dotnet'; Args = @(
             'run', '--no-build', '--no-launch-profile', '--project', 'tools\FlowPilot.InstrumentSimulator.Cli',
-            '--', '--bind', '127.0.0.1', '--port', "$SimulatorPort", '--profile', 'lambda35-0.4.5.18', '--pre-calibrated') }
+            '--', '--bind', '127.0.0.1', '--port', "$SimulatorPort", '--profile', 'lambda35-0.4.5.18', '--pre-calibrated',
+            '--sample-spectra-dir', 'tests\fixtures\simulator\samples') }
     }
     $launches += @{ Name = 'Server'; File = 'dotnet'; Args = @(
         'run', '--no-build', '--no-launch-profile', '--project', 'src\Hosts\FlowPilot.Server',

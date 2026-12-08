@@ -749,7 +749,8 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                     acq.MethodSnapshot.UvLampEnabled,
                     acq.MethodSnapshot.VisibleLampEnabled,
                     acq.MethodSnapshot.EffectiveLampSwitchWavelengthNm,
-                    acq.MethodSnapshot.MeasurementMode),
+                    acq.MethodSnapshot.MeasurementMode,
+                    acq.SampleLabel),
                 cancellationToken).ConfigureAwait(false);
 
             if (dispatch.Status == PortDispatchStatus.TransientCommunicationError)

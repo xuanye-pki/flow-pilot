@@ -5,5 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Integrations/InstrumentSdk/FlowPilot.Integrations.PhoenixProtocol/FlowPilot.Integrations.PhoenixProtocol.csproj" />
+    <!-- Sample spectrum .sp files are decoded with the ScientificData public codec contract. -->
+    <ProjectReference Include="../../src/Modules/FlowPilot.Modules.ScientificData/FlowPilot.Modules.ScientificData.csproj" />
   </ItemGroup>
 </Project>

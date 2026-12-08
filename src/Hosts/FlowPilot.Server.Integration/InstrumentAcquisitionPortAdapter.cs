@@ -112,7 +112,8 @@ internal sealed class InstrumentAcquisitionPortAdapter(
                     ExpectedConnectionSessionId: command.ExpectedConnectionSessionId ?? string.Empty,
                     ExpectedAccessSessionId: command.ExpectedAccessSessionId ?? string.Empty,
                     AuthorityEpoch: command.AuthorityEpoch,
-                    OpticalSetup: opticalSetup),
+                    OpticalSetup: opticalSetup,
+                    SampleLabel: command.SampleLabel),
                 cancellationToken).ConfigureAwait(false);
 
             var status = result.Status switch

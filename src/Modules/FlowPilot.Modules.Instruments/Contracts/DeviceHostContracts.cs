@@ -215,7 +215,8 @@ public sealed record PassiveScanCommandRequest(
     string? ExpectedConnectionSessionId = null,
     string? ExpectedAccessSessionId = null,
     long? AuthorityEpoch = null,
-    OpticalSetupCommandParameters? OpticalSetup = null);
+    OpticalSetupCommandParameters? OpticalSetup = null,
+    string? SampleLabel = null);
 
 public sealed record DeviceCommandDispatchResult(
     string OperationId,

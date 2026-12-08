@@ -171,6 +171,7 @@ public sealed class PhoenixVirtualInstrument : IAsyncDisposable
                     }
 
                     _sessions.TryRemove(session.ConnectionId, out _);
+                    State.SetPendingScanSampleName(session.ConnectionId, null);
                     await State.CancelAllCommandsForConnectionAsync(session.ConnectionId).ConfigureAwait(false);
                     State.ReleaseControllerIfOwned(session.ConnectionId);
                     _dispatcher.OnSessionDisconnected(session);

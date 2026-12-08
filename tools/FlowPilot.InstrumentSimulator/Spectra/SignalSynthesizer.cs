@@ -14,12 +14,14 @@ public sealed class SignalSynthesizer
     private const double AxisTolerance = 1e-3;
 
     private readonly SignalJitterMode _jitterMode;
+    private readonly int _randomSeed;
     private readonly Random _random;
     private readonly Lock _randomLock = new();
 
     public SignalSynthesizer(SignalJitterMode jitterMode, int randomSeed)
     {
         _jitterMode = jitterMode;
+        _randomSeed = randomSeed;
         _random = new Random(randomSeed);
     }
 
@@ -166,7 +168,7 @@ public sealed class SignalSynthesizer
 
     private (int SampleAdc, int ReferenceAdc) EvaluateAdcAt(SourceSpectrum spectrum, double targetX)
     {
-        var (yPrimary, yRef) = Interpolate(spectrum, targetX);
+        var (yPrimary, yRef) = Evaluate(spectrum, targetX);
         return spectrum.QuantityKind switch
         {
             SpectrumQuantityKind.Absorbance => (
@@ -180,6 +182,71 @@ public sealed class SignalSynthesizer
                 (int)Math.Round(yRef ?? yPrimary)),
             _ => throw new NotSupportedException($"Unsupported quantity kind: {spectrum.QuantityKind}"),
         };
+    }
+
+    private (double Primary, double? Reference) Evaluate(SourceSpectrum spectrum, double targetX)
+    {
+        var axis = spectrum.AxisAscending;
+        var outsideRange = targetX < axis[0] - AxisTolerance || targetX > axis[^1] + AxisTolerance;
+        if (!outsideRange
+            || spectrum.OutOfRangeMode != SpectrumOutOfRangeMode.ExtrapolateTrendWithNoise
+            || spectrum.AxisKind != SpectrumAxisKind.WavelengthNm)
+        {
+            return Interpolate(spectrum, targetX);
+        }
+
+        var refs = spectrum.ReferenceValues;
+        double? edgeReference = refs is null ? null : (targetX < axis[0] ? refs[0] : refs[^1]);
+        return (ExtrapolateTrend(spectrum, targetX), edgeReference);
+    }
+
+    /// <summary>
+    /// Continues the edge trend precomputed by <see cref="SourceSpectrum"/>, adds reproducible noise, and bounds
+    /// the result so long extrapolations cannot run away.
+    /// </summary>
+    private double ExtrapolateTrend(SourceSpectrum spectrum, double targetX)
+    {
+        var trend = (targetX < spectrum.AxisAscending[0] ? spectrum.LowEdge : spectrum.HighEdge)
+            ?? throw new InvalidOperationException($"Spectrum '{spectrum.Name}' has no extrapolation trend.");
+        var minValue = spectrum.ValueMin!.Value;
+        var maxValue = spectrum.ValueMax!.Value;
+
+        var signed = DeterministicUnitNoise(spectrum.Name, targetX);
+        var value = trend.EdgeY + (trend.Slope * (targetX - trend.EdgeX)) + (signed * trend.NoiseAmplitude);
+        var margin = Math.Max(maxValue - minValue, trend.NoiseAmplitude * 10.0);
+        value = Math.Clamp(value, minValue - margin, maxValue + margin);
+        return spectrum.QuantityKind switch
+        {
+            // Measured %T may slightly exceed 100 from noise; never cap below the file's own maximum.
+            SpectrumQuantityKind.PercentTransmittance => Math.Clamp(value, 0.0, Math.Max(100.0, maxValue)),
+            SpectrumQuantityKind.RawAdc => Math.Max(0.0, value),
+            _ => value,
+        };
+    }
+
+    /// <summary>
+    /// Returns pseudo-random noise in [-1, 1) derived only from the seed, spectrum name and wavelength, so repeated
+    /// scans reproduce the same extrapolated values and the shared jitter random sequence is never consumed.
+    /// </summary>
+    private double DeterministicUnitNoise(string spectrumName, double wavelengthNm)
+    {
+        var hash = 14695981039346656037UL;
+        foreach (var ch in spectrumName.ToUpperInvariant())
+        {
+            hash = (hash ^ ch) * 1099511628211UL;
+        }
+
+        var wavelengthKey = (ulong)(long)Math.Round(wavelengthNm * 1000.0);
+        var mixed = SplitMix64(hash ^ SplitMix64((ulong)(uint)_randomSeed ^ SplitMix64(wavelengthKey)));
+        return ((mixed >> 11) * (1.0 / (1UL << 53)) * 2.0) - 1.0;
+    }
+
+    private static ulong SplitMix64(ulong value)
+    {
+        value += 0x9E3779B97F4A7C15UL;
+        value = (value ^ (value >> 30)) * 0xBF58476D1CE4E5B9UL;
+        value = (value ^ (value >> 27)) * 0x94D049BB133111EBUL;
+        return value ^ (value >> 31);
     }
 
     private static (double Primary, double? Reference) Interpolate(SourceSpectrum spectrum, double targetX)

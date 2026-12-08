@@ -9,6 +9,7 @@ using FlowPilot.Integrations.PhoenixProtocol;
 using FlowPilot.InstrumentSimulator.Configuration;
 using FlowPilot.InstrumentSimulator.Faults;
 using FlowPilot.InstrumentSimulator.Phoenix;
+using FlowPilot.InstrumentSimulator.Spectra;
 
 namespace FlowPilot.Tests.DeviceHost;
 
@@ -372,6 +373,84 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
         Assert.True((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
         var elig = await session.EvaluateExecutionEligibilityAsync();
         Assert.True(elig.CanExecuteNewScan);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PassiveScanForwardsSampleLabelToSimulatorOnlyWhenEnabled(bool enabled)
+    {
+        var opts = new PhoenixInstrumentOptions { Port = 0, SerialNumber = "SIM-L35-001", Model = "GA" };
+        opts.ApplyHardwareProfile(SimulatorHardwareProfile.Lambda35Peak_0_4_5_18);
+        var spectra = new InMemorySpectrumSource();
+        spectra.Register("chianti-1", InMemorySpectrumSource.CreateFlatAbsorbance("chianti-1", 190, 1100, 1, 0.8));
+        var sim = new PhoenixVirtualInstrument(opts, spectra);
+        var received = new System.Collections.Concurrent.ConcurrentQueue<PhoenixCommandId>();
+        sim.CommandReceived += received.Enqueue;
+        sim.Start();
+        _disposables.Add(sim);
+
+        var dbPath = Path.Combine(_tempDir, $"sample-label-{enabled}.db");
+        using var heldLock = AcquireTempLock(dbPath);
+        var options = new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = sim.Port,
+            CommandTimeout = TimeSpan.FromSeconds(3),
+            IdleObservationInterval = TimeSpan.FromSeconds(30),
+            SendSimulatorScanSampleName = enabled,
+        };
+
+        await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options);
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 200, 205, 1, (uint)PhoenixScanSpeed.Speed480);
+        var scan = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-sample-label", "cmd-sample-label", "PassiveScan", "v1", digest,
+            session.Store.HostGeneration, 200, 205, 1, PhoenixScanSpeed.Speed480, SampleLabel: " chianti-1 "));
+        Assert.Equal(PreInvokeJournalOutcome.Journaled, scan.JournalOutcome);
+        await scan.CompletionTask!;
+
+        Assert.Equal(enabled, received.Contains(new PhoenixCommandId(0xFE, 0x01)));
+        Assert.Equal(enabled, sim.State.LastScanSpectrumName == "chianti-1");
+        Assert.Equal(JournalExecutionState.Completed, (await session.Journal.GetOperationAsync("op-sample-label"))?.State);
+    }
+
+    [Fact]
+    public async Task SimulatorSampleSelectionTimeoutHoldsLinkAndSkipsScanStart()
+    {
+        var opts = new PhoenixInstrumentOptions { Port = 0, SerialNumber = "SIM-L35-001", Model = "GA" };
+        opts.ApplyHardwareProfile(SimulatorHardwareProfile.Lambda35Peak_0_4_5_18);
+        var faults = new SimulatorFaultController();
+        var sim = new PhoenixVirtualInstrument(opts, faults: faults);
+        var received = new System.Collections.Concurrent.ConcurrentQueue<PhoenixCommandId>();
+        sim.CommandReceived += received.Enqueue;
+        sim.Start();
+        _disposables.Add(sim);
+
+        var dbPath = Path.Combine(_tempDir, "sample-label-timeout.db");
+        using var heldLock = AcquireTempLock(dbPath);
+        var options = new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = sim.Port,
+            CommandTimeout = TimeSpan.FromMilliseconds(500),
+            IdleObservationInterval = TimeSpan.FromSeconds(30),
+            SendSimulatorScanSampleName = true,
+        };
+
+        await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, options);
+        received.Clear();
+        faults.InjectCommandFault(new PhoenixCommandId(0xFE, 0x01), new CommandFaultRule(DropSilently: true, RemainingCount: 1));
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 200, 205, 1, (uint)PhoenixScanSpeed.Speed480);
+        var scan = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-sample-timeout", "cmd-sample-timeout", "PassiveScan", "v1", digest,
+            session.Store.HostGeneration, 200, 205, 1, PhoenixScanSpeed.Speed480, SampleLabel: "chianti-1"));
+        Assert.Equal(PreInvokeJournalOutcome.Journaled, scan.JournalOutcome);
+        await scan.CompletionTask!;
+
+        Assert.Equal(InstrumentLinkState.PollingTimeoutHold, session.CurrentInstrumentLinkState);
+        Assert.Equal(JournalExecutionState.NotExecuted, (await session.Journal.GetOperationAsync("op-sample-timeout"))?.State);
+        Assert.DoesNotContain(PhoenixCommandIds.ScanPassive, received);
+        Assert.DoesNotContain(PhoenixCommandIds.SetScanSpeed, received);
     }
 
     [Fact]

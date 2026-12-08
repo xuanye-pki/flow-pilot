@@ -205,6 +205,8 @@ message PassiveScanParameters {
   double interval_nm = 3;
   uint32 scan_speed_code = 4;
   optional OpticalSetupParameters optical_setup = 5;
+  // Operator sample label. Not part of the semantic digest; DeviceHost forwards it only to the development simulator.
+  optional string sample_label = 6;
 }
 
 message DispatchCommandRequest {

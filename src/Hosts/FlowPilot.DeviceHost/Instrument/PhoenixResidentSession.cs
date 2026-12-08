@@ -34,6 +34,13 @@ public sealed class PhoenixConnectionOptions
     public string ControllerUserName { get; set; } = "flowpilot-devicehost";
     public string? ExpectedSerialNumber { get; set; }
     public string? ExpectedModel { get; set; }
+
+    /// <summary>
+    /// Development only: before each passive scan, sends the simulator-only sample selection command (0xFE/0x01)
+    /// with the operator sample label. Real instruments do not implement command group 0xFE; never enable it for them.
+    /// </summary>
+    public bool SendSimulatorScanSampleName { get; set; }
+
     public TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(5);
     public TimeSpan CommandTimeout { get; set; } = TimeSpan.FromSeconds(5);
     public TimeSpan StopTimeout { get; set; } = TimeSpan.FromSeconds(3);
@@ -107,7 +114,8 @@ public sealed record PassiveScanDispatchCommand(
     PhoenixScanSpeed ScanSpeed,
     string? ExpectedConnectionSessionId = null,
     FrozenScanPermit? FrozenPermit = null,
-    OpticalSetupOptions? OpticalSetup = null);
+    OpticalSetupOptions? OpticalSetup = null,
+    string? SampleLabel = null);
 
 public sealed record PassiveScanDispatchOutcome(
     PreInvokeJournalOutcome JournalOutcome,
@@ -1926,6 +1934,26 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
     private sealed class HardwareIdentityMismatchException(string message) : InvalidOperationException(message);
 
+    private static readonly PhoenixCommandId SimulatorSetScanSampleName = new(0xFE, 0x01);
+    private const int SimulatorMaxSampleNameBytes = 255;
+
+    /// <summary>
+    /// Selects the simulator sample spectrum for the next scan. An empty name clears the previous selection.
+    /// The command only selects simulated data, so a rejection response is ignored and the scan continues.
+    /// </summary>
+    private async Task<PhoenixWireExchange> SendSimulatorScanSampleNameAsync(string? sampleLabel)
+    {
+        var name = sampleLabel?.Trim() ?? string.Empty;
+        var payload = System.Text.Encoding.UTF8.GetBytes(name);
+        if (payload.Length > SimulatorMaxSampleNameBytes)
+        {
+            payload = [];
+        }
+
+        return await _transport.SendSingleResponseAsync(SimulatorSetScanSampleName, payload, _options.CommandTimeout)
+            .ConfigureAwait(false);
+    }
+
     private async Task RunPassiveScanLoopAsync(PassiveScanDispatchCommand command)
     {
         uint nextPointIndex = 0;
@@ -1965,6 +1993,38 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                         cancellationToken: CancellationToken.None).ConfigureAwait(false);
                     shouldStartReconnect = postInFlightDisconnected;
                     return;
+                }
+
+                if (_options.SendSimulatorScanSampleName)
+                {
+                    var sampleExchange = await SendSimulatorScanSampleNameAsync(command.SampleLabel).ConfigureAwait(false);
+                    if (!sampleExchange.Succeeded || !IsConnected)
+                    {
+                        // No physical command has been sent for this operation yet, so its outcome is certain.
+                        // A timed-out exchange may still answer late; the polling hold forces a session rebuild
+                        // before any further command can read from this connection. A response code other than
+                        // Success only means no sample spectrum was selected, so the scan continues.
+                        if (sampleExchange.TimedOut && IsConnected)
+                        {
+                            _pollingTimeoutHold = true;
+                            _canAcceptNewOrdinaryWork = false;
+                            NotifyStatusSnapshotChanged();
+                        }
+
+                        if (sampleExchange.Disconnected || !IsConnected)
+                        {
+                            _canAcceptNewOrdinaryWork = false;
+                            HostEventEmitted?.Invoke("InstrumentDisconnected", command.OperationId, nextPointIndex, sampleExchange.ErrorDetail);
+                            shouldStartReconnect = true;
+                        }
+
+                        await Journal.TransitionOperationStateAsync(
+                            command.OperationId,
+                            JournalExecutionState.NotExecuted,
+                            detail: $"Simulator scan sample selection failed before scan start: {sampleExchange.ErrorDetail ?? "disconnected"}",
+                            cancellationToken: CancellationToken.None).ConfigureAwait(false);
+                        return;
+                    }
                 }
 
                 if (command.OpticalSetup is { } opticalSetup)

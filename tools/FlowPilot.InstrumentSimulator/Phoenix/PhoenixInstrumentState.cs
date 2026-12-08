@@ -56,6 +56,8 @@ public sealed class PhoenixInstrumentState
     private readonly Dictionary<byte, string> _cellSampleOverrides = new();
     private readonly List<SampleRegistration> _registeredSamples = [];
     private string? _activeSampleOverride;
+    private readonly Dictionary<string, string> _pendingScanSampleNames = new(StringComparer.Ordinal);
+    private string? _lastScanSpectrumName;
 
     public PhoenixInstrumentState(PhoenixInstrumentOptions options)
     {
@@ -160,6 +162,8 @@ public sealed class PhoenixInstrumentState
 
             _registeredSamples.Clear();
             _activeSampleOverride = null;
+            _pendingScanSampleNames.Clear();
+            _lastScanSpectrumName = null;
         }
 
         foreach (var handle in activeHandles)
@@ -1011,6 +1015,54 @@ public sealed class PhoenixInstrumentState
         lock (_lock)
         {
             _activeSampleOverride = sampleName;
+        }
+    }
+
+    /// <summary>
+    /// Sets or clears (null) the sample spectrum selected by the simulator-only command for the next scan started
+    /// on <paramref name="connectionId"/>. The selection is single-use and never affects other connections.
+    /// </summary>
+    public void SetPendingScanSampleName(string connectionId, string? sampleName)
+    {
+        lock (_lock)
+        {
+            if (string.IsNullOrWhiteSpace(sampleName))
+            {
+                _pendingScanSampleNames.Remove(connectionId);
+            }
+            else
+            {
+                _pendingScanSampleNames[connectionId] = sampleName;
+            }
+        }
+    }
+
+    /// <summary>Returns and clears the pending selection so it applies to exactly one scan.</summary>
+    public string? TakePendingScanSampleName(string connectionId)
+    {
+        lock (_lock)
+        {
+            return _pendingScanSampleNames.Remove(connectionId, out var name) ? name : null;
+        }
+    }
+
+    /// <summary>Name of the source spectrum used by the most recently started scan, for diagnostics and tests.</summary>
+    public string? LastScanSpectrumName
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _lastScanSpectrumName;
+            }
+        }
+    }
+
+    public void RecordScanSpectrum(string spectrumName)
+    {
+        lock (_lock)
+        {
+            _lastScanSpectrumName = spectrumName;
         }
     }
 
