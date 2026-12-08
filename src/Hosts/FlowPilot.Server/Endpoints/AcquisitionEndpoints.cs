@@ -352,7 +352,8 @@ public static class AcquisitionEndpoints
 
             var serverPermit = new ServerPermitHttpResponse(
                 CanAcceptNewWork: serverPermitOpen,
-                PersistenceConfigured: runtime is not null,
+                // A missing runtime snapshot (e.g. no instrument selected) is not missing persistence.
+                PersistenceConfigured: runtimeService is not null,
                 GateState: !publicationReadiness.IsReady
                     ? "BlockedStoragePublication"
                     : runtime?.GateState ?? (runtimeService is null ? "PersistenceNotConfigured" : "Unavailable"),

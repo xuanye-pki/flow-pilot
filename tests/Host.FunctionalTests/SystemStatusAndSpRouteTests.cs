@@ -217,6 +217,17 @@ public sealed class SystemStatusAndSpRouteTests : IAsyncLifetime
             Assert.Equal("INSTRUMENT_RECONNECTING", reasons[0].GetProperty("code").GetString());
         }
 
+        // 2b. Persistence registered but no runtime snapshot for the instrument -> blocked as Unavailable, not "persistence not configured".
+        runtimeService.Runtime = null;
+        using (var doc = JsonDocument.Parse(await client.GetStringAsync("/api/system/status")))
+        {
+            var permit = doc.RootElement.GetProperty("serverPermit");
+            Assert.True(permit.GetProperty("persistenceConfigured").GetBoolean());
+            Assert.False(permit.GetProperty("canAcceptNewWork").GetBoolean());
+            Assert.Equal("Unavailable", permit.GetProperty("gateState").GetString());
+        }
+        runtimeService.Runtime = runtime;
+
         // 3. .sp route standardized solely on /api/acquisitions/{id}/sp; legacy /artifact returns 404.
         var spResp = await client.GetAsync($"/api/acquisitions/{acqId:D}/sp");
         Assert.Equal(HttpStatusCode.OK, spResp.StatusCode);
