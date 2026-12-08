@@ -64,6 +64,7 @@ function createFakeMethodServer(initialMethods: WavelengthScanMethodDetail[] = [
     name: m.name,
     description: m.description,
     acquisitionType: m.acquisitionType,
+    methodType: m.methodType,
     draftVersion: m.draftVersion,
     latestPublishedRevisionNumber: m.latestPublishedRevision?.revisionNumber ?? null,
     latestPublishedRevisionId: m.latestPublishedRevision?.revisionId ?? null,
@@ -116,6 +117,7 @@ function createFakeMethodServer(initialMethods: WavelengthScanMethodDetail[] = [
         name: payload?.name ?? '新建波长扫描方法',
         description: payload?.description ?? null,
         acquisitionType: 'MpWavelengthScan',
+        methodType: payload?.methodType ?? 'Scan',
         draftVersion: 1,
         draftParameters: payload?.parameters ?? {
           startWavelengthNm: 600,
@@ -192,6 +194,7 @@ function createFakeMethodServer(initialMethods: WavelengthScanMethodDetail[] = [
         methodName: existing.name,
         methodDescription: existing.description,
         acquisitionType: existing.acquisitionType,
+        methodType: existing.methodType,
         revisionNumber: revNum,
         draftVersion: expectedDraftVersion,
         parameters: structuredClone(existing.draftParameters),
@@ -209,6 +212,7 @@ function createFakeMethodServer(initialMethods: WavelengthScanMethodDetail[] = [
         methodCode: rev.methodCode,
         methodName: rev.methodName,
         acquisitionType: rev.acquisitionType,
+        methodType: rev.methodType,
         revisionNumber: rev.revisionNumber,
         draftVersion: rev.draftVersion,
         parameters: rev.parameters,
@@ -326,15 +330,44 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(screen.getByRole('button', { name: '重试' }));
 
     // Empty library
-    expect(await screen.findByText(/方法库暂无方法/)).toBeInTheDocument();
+    expect(await screen.findByText(/暂无方法/)).toBeInTheDocument();
 
-    // Create two methods
+    // Closing the dialog must not create a draft.
     await user.click(screen.getByRole('button', { name: '新建方法' }));
-    await screen.findByRole('textbox', { name: '方法名称' });
+    let dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    expect(dialog.getAllByRole('radio')).toHaveLength(5);
+    expect(dialog.queryByLabelText('仪器型号')).not.toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: '创建并打开编辑器' })).toBeDisabled();
+    await user.click(dialog.getByRole('button', { name: '取消' }));
+    expect(api.create).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: '新建方法' }));
+    dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    await user.click(dialog.getByRole('radio', { name: 'Scanning quant' }));
+    await user.type(dialog.getByRole('textbox', { name: '方法名称' }), '定量方法');
+    await user.click(dialog.getByRole('button', { name: '创建并打开编辑器' }));
+
+    await screen.findByRole('heading', { name: /定量方法.*M-001/ });
+    const editor = within(screen.getByRole('tabpanel'));
+    const methodType = await editor.findByRole('textbox', { name: '方法类型' });
+    expect(methodType).toHaveValue('Scanning quant');
+    expect(methodType).toHaveAttribute('readonly');
+    expect(editor.getByRole('textbox', { name: '仪器型号' })).toHaveValue('Lambda 35 Peak');
+    expect(editor.getByRole('textbox', { name: '仪器型号' })).toHaveAttribute('readonly');
+    expect(api.create).toHaveBeenCalledWith({ name: '定量方法', methodType: 'ScanningQuant' });
+    await user.click(editor.getByRole('button', { name: '采集' }));
+    expect(editor.getByRole('heading', { name: 'Scanning quant · 采集参数' })).toBeInTheDocument();
+    expect(editor.getByRole('textbox', { name: '起始波长 (nm)' })).toBeInTheDocument();
 
     // Switch back to Method Library tab and create second method
     await user.click(screen.getByRole('tab', { name: '方法库' }));
+    expect(within(await screen.findByRole('table', { name: '方法库列表' })).getByText('Scanning quant')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '新建方法' }));
+    dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    expect(dialog.getByRole('radio', { name: 'Scan' })).toBeChecked();
+    await user.type(dialog.getByRole('textbox', { name: '方法名称' }), '波长扫描');
+    await user.click(dialog.getByRole('button', { name: '创建并打开编辑器' }));
+    await screen.findByRole('heading', { name: /波长扫描.*M-002/ });
 
     // Search by code and no-match
     await user.click(screen.getByRole('tab', { name: '方法库' }));
@@ -478,12 +511,16 @@ describe('Method Library and Editor Workspaces', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await within(activePanel()).findByText(/已发布版本 V1/);
 
-    // Already-published unchanged draft MUST disable Publish and explain why
+    // Already-published unchanged draft MUST disable Publish and show concise published status
     expect(within(activePanel()).getByRole('button', { name: '发布' })).toBeDisabled();
-    expect(within(activePanel()).getByText(/当前草稿已发布为 V1，修改并保存草稿后可发布新版本/)).toBeInTheDocument();
+    expect(within(activePanel()).getByText(/最新已发布 V1/)).toBeInTheDocument();
+    expect(within(activePanel()).queryByText(/编辑方法名称与可选说明/)).not.toBeInTheDocument();
 
     // Edit to single-lamp mode + 700 nm -> save -> publish V2
     await user.click(within(activePanel()).getByRole('button', { name: '采集' }));
+    expect(within(activePanel()).queryByText(/选择测量量值/)).not.toBeInTheDocument();
+    expect(within(activePanel()).queryByText(/Phoenix 速度码对应的物理扫描速度/)).not.toBeInTheDocument();
+    expect(within(activePanel()).queryByText(/Lambda 35 Peak 支持/)).not.toBeInTheDocument();
     await user.click(within(activePanel()).getByRole('checkbox', { name: 'UV 灯（氘灯）' }));
     fireEvent.change(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' }), { target: { value: '700' } });
     await user.click(within(activePanel()).getByRole('button', { name: '保存草稿' }));
@@ -893,9 +930,13 @@ describe('Method Library and Editor Workspaces', () => {
     const activity = within(screen.getByRole('navigation', { name: '工作台活动栏' }));
     await user.click(activity.getByRole('button', { name: '打开 方法库' }));
     await user.click(await screen.findByRole('button', { name: '新建方法' }));
+    const createDialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    await user.click(createDialog.getByRole('radio', { name: 'Wavelength program' }));
+    await user.type(createDialog.getByRole('textbox', { name: '方法名称' }), '透射率方法');
+    await user.click(createDialog.getByRole('button', { name: '创建并打开编辑器' }));
 
     const activePanel = () => screen.getByRole('tabpanel');
-    await within(activePanel()).findByRole('textbox', { name: '方法名称' });
+    await screen.findByRole('heading', { name: /透射率方法.*M-001/ });
 
     await user.click(within(activePanel()).getByRole('button', { name: '采集' }));
     const modeSelect = within(activePanel()).getByRole('combobox', { name: '测量模式' });
@@ -923,5 +964,6 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(await within(activePanel()).findByRole('button', { name: '查看 V1 只读修订' }));
     const revPanel = screen.getByRole('tabpanel');
     expect(await within(revPanel).findByText('透射率 (%T)')).toBeInTheDocument();
+    expect(within(revPanel).getByText(/Wavelength program · Lambda 35 Peak/)).toBeInTheDocument();
   }, 20_000);
 });

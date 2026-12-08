@@ -492,6 +492,7 @@ export interface components {
       name?: null | string;
       description?: null | string;
       parameters?: null | components["schemas"]["MpWavelengthScanParameters"];
+      methodType?: null | string;
     };
     CurrentInstrumentHttpResponse: {
       displayName: null | string;
@@ -878,6 +879,7 @@ export interface components {
       revisions: components["schemas"]["WavelengthScanMethodRevisionSummary"][];
       createdAtUtc: string;
       updatedAtUtc: string;
+      methodType?: string;
     };
     WavelengthScanMethodRevision: {
       revisionId: string;
@@ -895,6 +897,7 @@ export interface components {
       resultUnit: string;
       semanticDigest: string;
       publishedAtUtc: string;
+      methodType?: string;
     };
     WavelengthScanMethodRevisionSummary: {
       revisionId: string;
@@ -910,6 +913,7 @@ export interface components {
       scanSpeedNmPerMin: number;
       resultUnit: string;
       publishedAtUtc: string;
+      methodType?: string;
     };
     WavelengthScanMethodSummary: {
       methodId: string;
@@ -923,6 +927,7 @@ export interface components {
       latestPublishedAtUtc: null | string;
       hasUnpublishedChanges: boolean;
       updatedAtUtc: string;
+      methodType?: string;
     };
     WorkflowBinding: {
       from: components["schemas"]["WorkflowPortReference"];

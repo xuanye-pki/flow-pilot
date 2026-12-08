@@ -12,6 +12,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ApiError } from '../../infrastructure/http/apiError';
 import { typography } from '../../shared/tokens/designTokens';
 import type { MethodApiClient } from './methodApi';
+import { methodTypeLabel } from './methodTypes';
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
 
@@ -92,7 +93,7 @@ export function MethodRevisionDocument({ revisionId, api }: MethodRevisionDocume
             <Chip size="small" variant="outlined" label="只读修订" />
           </h1>
           <p>
-            MP 波长扫描（Lambda 35 Peak）
+            {methodTypeLabel(revision.methodType)} · {capQuery.data?.targetModel ?? 'Lambda 35 Peak'}
             <span>·</span>
             发布时间：{dateFormat.format(new Date(revision.publishedAtUtc))}
             <span>·</span>

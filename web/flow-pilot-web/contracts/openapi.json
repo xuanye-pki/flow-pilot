@@ -2722,6 +2722,12 @@
                 "$ref": "#/components/schemas/MpWavelengthScanParameters"
               }
             ]
+          },
+          "methodType": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -4644,6 +4650,10 @@
           "updatedAtUtc": {
             "type": "string",
             "format": "date-time"
+          },
+          "methodType": {
+            "type": "string",
+            "default": "Scan"
           }
         }
       },
@@ -4725,6 +4735,10 @@
           "publishedAtUtc": {
             "type": "string",
             "format": "date-time"
+          },
+          "methodType": {
+            "type": "string",
+            "default": "Scan"
           }
         }
       },
@@ -4795,6 +4809,10 @@
           "publishedAtUtc": {
             "type": "string",
             "format": "date-time"
+          },
+          "methodType": {
+            "type": "string",
+            "default": "Scan"
           }
         }
       },
@@ -4864,6 +4882,10 @@
           "updatedAtUtc": {
             "type": "string",
             "format": "date-time"
+          },
+          "methodType": {
+            "type": "string",
+            "default": "Scan"
           }
         }
       },

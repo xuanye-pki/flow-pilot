@@ -356,14 +356,17 @@ public sealed class MethodRevisionSelectionApiTests
             try
             {
                 var assembly = typeof(MethodEndpoints).Assembly;
-                var migration = Assert.Single(assembly.GetManifestResourceNames(),
-                    name => name.EndsWith(".Persistence.Migrations.0013_wavelength_scan_methods.sql", StringComparison.Ordinal));
-                using var stream = assembly.GetManifestResourceStream(migration)!;
-                using var reader = new StreamReader(stream);
-                var sql = (await reader.ReadToEndAsync())
-                    .Replace("EXISTS methods;", $"EXISTS {fixture._schema};", StringComparison.Ordinal)
-                    .Replace("methods.", fixture._schema + ".", StringComparison.Ordinal);
-                await fixture.ExecuteAsync(sql);
+                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql" })
+                {
+                    var migration = Assert.Single(assembly.GetManifestResourceNames(),
+                        name => name.EndsWith($".Persistence.Migrations.{file}", StringComparison.Ordinal));
+                    using var stream = assembly.GetManifestResourceStream(migration)!;
+                    using var reader = new StreamReader(stream);
+                    var sql = (await reader.ReadToEndAsync())
+                        .Replace("EXISTS methods;", $"EXISTS {fixture._schema};", StringComparison.Ordinal)
+                        .Replace("methods.", fixture._schema + ".", StringComparison.Ordinal);
+                    await fixture.ExecuteAsync(sql);
+                }
                 await fixture._app.StartAsync();
                 return fixture;
             }

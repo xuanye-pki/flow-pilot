@@ -3,6 +3,7 @@ namespace FlowPilot.Modules.Methods.Contracts;
 public static class WavelengthScanMethodConstants
 {
     public const string MpAcquisitionType = "MpWavelengthScan";
+    public const string DefaultMethodType = "Scan";
     public const string AbsorbanceMode = "Absorbance";
     public const string PercentTransmittanceMode = "PercentTransmittance";
 }
@@ -42,7 +43,8 @@ public sealed record WavelengthScanMethodRevisionSummary(
     int ExpectedPointCount,
     double ScanSpeedNmPerMin,
     string ResultUnit,
-    DateTimeOffset PublishedAtUtc);
+    DateTimeOffset PublishedAtUtc,
+    string MethodType = WavelengthScanMethodConstants.DefaultMethodType);
 
 public sealed record WavelengthScanMethodSummary(
     Guid MethodId,
@@ -55,7 +57,8 @@ public sealed record WavelengthScanMethodSummary(
     Guid? LatestPublishedRevisionId,
     DateTimeOffset? LatestPublishedAtUtc,
     bool HasUnpublishedChanges,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    string MethodType = WavelengthScanMethodConstants.DefaultMethodType);
 
 public sealed record WavelengthScanMethodDetail(
     Guid MethodId,
@@ -70,7 +73,8 @@ public sealed record WavelengthScanMethodDetail(
     WavelengthScanMethodRevisionSummary? LatestPublishedRevision,
     IReadOnlyList<WavelengthScanMethodRevisionSummary> Revisions,
     DateTimeOffset CreatedAtUtc,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    string MethodType = WavelengthScanMethodConstants.DefaultMethodType);
 
 public sealed record WavelengthScanMethodRevision(
     Guid RevisionId,
@@ -87,12 +91,14 @@ public sealed record WavelengthScanMethodRevision(
     double ScanSpeedNmPerMin,
     string ResultUnit,
     string SemanticDigest,
-    DateTimeOffset PublishedAtUtc);
+    DateTimeOffset PublishedAtUtc,
+    string MethodType = WavelengthScanMethodConstants.DefaultMethodType);
 
 public sealed record CreateWavelengthScanMethodRequest(
     string? Name = null,
     string? Description = null,
-    MpWavelengthScanParameters? Parameters = null);
+    MpWavelengthScanParameters? Parameters = null,
+    string? MethodType = null);
 
 public sealed record SaveWavelengthScanMethodDraftRequest(
     long ExpectedDraftVersion,

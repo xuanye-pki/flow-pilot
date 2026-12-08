@@ -184,16 +184,18 @@ describe('methodEditorStore', () => {
   });
 
   it('captures 409 conflict snapshot on save or publish and supports dismiss, reload, and save-as-new-draft', async () => {
-    const localBase = makeMethodDetail({ draftVersion: 1 });
+    const localBase = makeMethodDetail({ draftVersion: 1, methodType: 'Timedrive' });
     const serverLatest = makeMethodDetail({
       draftVersion: 2,
       name: '服务端已更新名称',
+      methodType: localBase.methodType,
       draftParameters: { ...localBase.draftParameters, endWavelengthNm: 350 },
     });
     const createdNew = makeMethodDetail({
       methodId: 'method-2',
       methodCode: 'M-002',
       name: '本地修改名称（副本）',
+      methodType: localBase.methodType,
       draftVersion: 1,
       draftParameters: { ...localBase.draftParameters, startWavelengthNm: 720 },
     });
@@ -251,6 +253,7 @@ describe('methodEditorStore', () => {
       name: '本地修改名称（副本）',
       description: '初始说明',
       parameters: expect.objectContaining({ startWavelengthNm: 720 }),
+      methodType: 'Timedrive',
     });
     expect(controller.store.getState().conflict).toBeNull();
     expect(controller.store.getState().detail?.draftVersion).toBe(2);

@@ -14,16 +14,14 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import AddOutlinedIcon from '@mui/icons-material/AddOutlined';
 import SearchOutlinedIcon from '@mui/icons-material/SearchOutlined';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../infrastructure/http/apiError';
 import { typography } from '../../shared/tokens/designTokens';
 import type { MethodApiClient, WavelengthScanMethodSummary } from './methodApi';
+import { methodTypeLabel } from './methodTypes';
+import { NewMethodDialog } from './NewMethodDialog';
 
 export const methodsListKey = ['methods', 'list'] as const;
-
-const acquisitionTypeLabels: Record<string, string> = {
-  MpWavelengthScan: 'MP 波长扫描',
-};
 
 function draftStatusSummary(row: WavelengthScanMethodSummary): {
   label: string;
@@ -47,7 +45,7 @@ export interface MethodLibraryWorkspaceProps {
 export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod }: MethodLibraryWorkspaceProps) {
   const queryClient = useQueryClient();
   const [searchText, setSearchText] = useState('');
-  const [createError, setCreateError] = useState('');
+  const [createOpen, setCreateOpen] = useState(false);
 
   const trimmedQuery = searchText.trim();
   const listQuery = useQuery({
@@ -56,38 +54,18 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod }: Met
     staleTime: 0,
   });
 
-  const createMethod = useMutation({
-    mutationFn: () => api.create({}),
-    onMutate: () => setCreateError(''),
-    onSuccess: (created) => {
-      void queryClient.invalidateQueries({ queryKey: methodsListKey });
-      onOpenMethod({ methodId: created.methodId, name: created.name });
-    },
-    onError: (error) => {
-      setCreateError(error instanceof ApiError ? error.message : '无法创建波长扫描方法草稿，请重试。');
-    },
-  });
-
   const rows = listQuery.data ?? [];
   const hasSearch = trimmedQuery.length > 0;
 
   return (
     <Box className="wb-workspace">
       <header className="wb-workspace-heading">
-        <div>
-          <h1>方法库</h1>
-          <p>
-            管理与发布波长扫描方法草稿
-            <span>·</span>
-            支持按名称或方法标识检索
-          </p>
-        </div>
+        <h1>方法库</h1>
         <div className="wb-command-bar">
           <Button
             variant="contained"
             startIcon={<AddOutlinedIcon />}
-            disabled={createMethod.isPending}
-            onClick={() => createMethod.mutate()}
+            onClick={() => setCreateOpen(true)}
           >
             新建方法
           </Button>
@@ -119,7 +97,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod }: Met
           placeholder="按名称或标识（如 M-001）搜索…"
           value={searchText}
           onChange={(e) => setSearchText(e.target.value)}
-          sx={{ minWidth: 280 }}
+          sx={{ width: '100%', maxWidth: 320 }}
           slotProps={{
             input: {
               startAdornment: <SearchOutlinedIcon fontSize="small" sx={{ mr: 0.75, color: 'text.secondary' }} />,
@@ -133,8 +111,6 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod }: Met
 
       <Box sx={{ flex: 1, p: 'var(--wb-workspace-inset)', overflow: 'auto' }}>
         <Stack spacing={1.5}>
-          {createError && <Alert severity="error">{createError}</Alert>}
-
           {listQuery.isPending && (
             <Typography role="status" color="text.secondary">
               正在加载方法库…
@@ -156,7 +132,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod }: Met
 
           {listQuery.isSuccess && rows.length === 0 && !hasSearch && (
             <Alert severity="info">
-              方法库暂无方法。点击“新建方法”创建 MP 波长扫描草稿。
+              暂无方法。点击“新建方法”创建草稿。
             </Alert>
           )}
 
@@ -185,7 +161,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod }: Met
                 <TableHead>
                   <TableRow>
                     <TableCell>方法名称</TableCell>
-                    <TableCell>采集类型</TableCell>
+                    <TableCell>方法类型</TableCell>
                     <TableCell>最新发布版本</TableCell>
                     <TableCell>草稿状态</TableCell>
                     <TableCell align="right">操作</TableCell>
@@ -210,7 +186,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod }: Met
                           </Stack>
                         </TableCell>
                         <TableCell>
-                          {acquisitionTypeLabels[row.acquisitionType] ?? row.acquisitionType}
+                          {methodTypeLabel(row.methodType)}
                         </TableCell>
                         <TableCell sx={{ ...typography.code }}>
                           {row.latestPublishedRevisionNumber !== null && row.latestPublishedRevisionNumber !== undefined
@@ -244,6 +220,13 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod }: Met
           )}
         </Stack>
       </Box>
+      {createOpen && (
+        <NewMethodDialog api={api} onClose={() => setCreateOpen(false)} onCreated={(created) => {
+          setCreateOpen(false);
+          void queryClient.invalidateQueries({ queryKey: methodsListKey });
+          onOpenMethod({ methodId: created.methodId, name: created.name });
+        }} />
+      )}
     </Box>
   );
 }

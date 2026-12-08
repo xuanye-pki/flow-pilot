@@ -565,6 +565,7 @@ export function createMethodEditorController(
         name: newName,
         description: parsed.description,
         parameters: parsed.parameters,
+        methodType: state.detail.methodType,
       });
       const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
       store.setState((prev) => ({

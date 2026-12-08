@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -26,6 +27,7 @@ import { typography } from '../../shared/tokens/designTokens';
 import type { WavelengthScanMethodRevisionSummary } from './methodApi';
 import { isMethodDirty, type MethodEditorController } from './methodEditorStore';
 import { methodsListKey } from './MethodLibraryWorkspace';
+import { methodTypeLabel } from './methodTypes';
 import { MethodVersionConflictDialog } from './MethodVersionConflictDialog';
 
 type EditorSection = 'general' | 'acquisition' | 'history';
@@ -107,15 +109,16 @@ export function MethodEditorWorkspace({
     conflictActionError,
   } = state;
   const dirty = isMethodDirty(detail, fields);
+  const methodType = methodTypeLabel(detail.methodType);
   const latestPublishedRevNumber = detail.latestPublishedRevision?.revisionNumber ?? null;
   const alreadyPublishedUnchanged = !dirty && !detail.hasUnpublishedChanges && latestPublishedRevNumber !== null;
   const dualLamp = fields.uvLampEnabled && fields.visibleLampEnabled;
   const selectedSpeed = capabilities.speeds.find((s) => s.code === fields.scanSpeedCode);
   const nextRevisionNumber = (latestPublishedRevNumber ?? 0) + 1;
   const publishDisabledReason = dirty
-    ? '当前存在未保存的草稿更改，请先保存草稿后再发布'
+    ? '请先保存草稿'
     : alreadyPublishedUnchanged
-      ? `当前草稿已发布为 V${latestPublishedRevNumber}，修改并保存草稿后可发布新版本`
+      ? `当前草稿已发布为 V${latestPublishedRevNumber}`
       : '';
 
   function focusField(field: string) {
@@ -197,24 +200,25 @@ export function MethodEditorWorkspace({
   }
 
   const instrumentSummary = !instrumentReadiness.serverReachable
-    ? 'Server 连接状态待核对（与参数校验独立）'
+    ? 'Server 待连接'
     : !instrumentReadiness.linkState
-      ? '尚未获取仪器准备状态（与参数校验独立）'
+      ? '未获取'
       : instrumentReadiness.canExecuteNewScan && instrumentReadiness.canAcceptNewWork
-        ? `仪器就绪（${instrumentReadiness.linkState}）· 仅反映当前连接状态，方法参数独立保存与发布`
-        : `仪器当前不可执行新扫描（${instrumentReadiness.linkState}）· 不影响离线编辑、校验或发布方法`;
+        ? `就绪（${instrumentReadiness.linkState}）`
+        : `不可执行新扫描（${instrumentReadiness.linkState}）`;
 
   return (
     <Box className="wb-workspace">
       <header className="wb-workspace-heading">
         <div>
-          <h1>
+          <Box component="h1" sx={{ flexWrap: 'wrap', overflowWrap: 'anywhere' }}>
             {detail.name}
             <Chip size="small" label={detail.methodCode} sx={{ ...typography.code }} />
+            <Chip size="small" icon={<LockOutlinedIcon />} label={methodType} variant="outlined" />
             {dirty && <Chip size="small" color="warning" variant="outlined" label="未保存更改" />}
-          </h1>
+          </Box>
           <p>
-            目标：Lambda 35 Peak · MP 波长扫描
+            {capabilities.targetModel}
             <span>·</span>
             草稿版本 {detail.draftVersion}
             <span>·</span>
@@ -260,26 +264,29 @@ export function MethodEditorWorkspace({
         </div>
       </header>
 
-      <Box sx={{ flex: 1, display: 'flex', minHeight: 0 }}>
+      <Box sx={{ flex: 1, display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, minHeight: 0 }}>
         <Box
           component="nav"
           aria-label="方法配置分区"
           sx={{
-            width: 200,
+            width: { xs: 'auto', sm: 184 },
             flex: 'none',
-            borderInlineEnd: '1px solid var(--wb-rule)',
-            bgcolor: 'background.paper',
+            borderInlineEnd: { sm: '1px solid var(--wb-rule)' },
+            borderBottom: { xs: '1px solid var(--wb-rule)', sm: 'none' },
+            bgcolor: 'var(--wb-subtle)',
             p: 1,
             display: 'flex',
-            flexDirection: 'column',
+            flexDirection: { xs: 'row', sm: 'column' },
+            flexWrap: 'wrap',
             gap: 0.5,
           }}
         >
-          <Typography variant="caption" color="text.secondary" sx={{ px: 1, py: 0.5 }}>
+          <Typography variant="caption" color="text.secondary" sx={{ px: 1, py: 0.5, display: { xs: 'none', sm: 'block' } }}>
             方法配置
           </Typography>
           <Button
             variant={section === 'general' ? 'outlined' : 'text'}
+            aria-current={section === 'general' ? 'true' : undefined}
             color={section === 'general' ? 'primary' : 'inherit'}
             sx={{ justifyContent: 'flex-start' }}
             onClick={() => setSection('general')}
@@ -288,18 +295,20 @@ export function MethodEditorWorkspace({
           </Button>
           <Button
             variant={section === 'acquisition' ? 'outlined' : 'text'}
+            aria-current={section === 'acquisition' ? 'true' : undefined}
             color={section === 'acquisition' ? 'primary' : 'inherit'}
             sx={{ justifyContent: 'flex-start' }}
             onClick={() => setSection('acquisition')}
           >
             采集
           </Button>
-          <Divider sx={{ my: 0.75 }} />
-          <Typography variant="caption" color="text.secondary" sx={{ px: 1, py: 0.5 }}>
+          <Divider sx={{ my: 0.75, display: { xs: 'none', sm: 'block' } }} />
+          <Typography variant="caption" color="text.secondary" sx={{ px: 1, py: 0.5, display: { xs: 'none', sm: 'block' } }}>
             修订管理
           </Typography>
           <Button
             variant={section === 'history' ? 'outlined' : 'text'}
+            aria-current={section === 'history' ? 'true' : undefined}
             color={section === 'history' ? 'primary' : 'inherit'}
             sx={{ justifyContent: 'flex-start' }}
             onClick={() => setSection('history')}
@@ -310,18 +319,6 @@ export function MethodEditorWorkspace({
 
         <Box sx={{ flex: 1, overflow: 'auto', p: 'var(--wb-workspace-inset)', bgcolor: 'background.paper' }}>
           <Stack spacing={2} sx={{ maxWidth: 720 }}>
-            {dirty && (
-              <Alert severity="info">
-                当前存在未保存的草稿更改；请先点击“保存草稿”后再执行“发布”。
-              </Alert>
-            )}
-
-            {alreadyPublishedUnchanged && (
-              <Alert severity="info">
-                当前草稿已发布为 V{latestPublishedRevNumber}，修改并保存草稿后可发布新版本。
-              </Alert>
-            )}
-
             {conflict && !conflictDialogOpen && (
               <Alert
                 severity="warning"
@@ -340,7 +337,7 @@ export function MethodEditorWorkspace({
             {/* Draft validation status (independent of instrument readiness) */}
             {currentValidation === null ? (
               <Alert severity="info">
-                方法参数校验状态：待校验（编辑后需重新点击“校验”）。
+                参数校验：待校验
               </Alert>
             ) : currentValidation.isValid ? (
               <Alert severity="success">
@@ -388,31 +385,26 @@ export function MethodEditorWorkspace({
 
             {section === 'general' && (
               <Stack spacing={2}>
-                <Box>
-                  <Typography variant="h2">常规信息</Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    编辑方法名称与可选说明。
-                  </Typography>
-                </Box>
+                <Typography variant="h2">常规信息</Typography>
                 <TextField
                   label="方法名称"
                   required
                   value={fields.name}
                   onChange={(e) => controller.setField('name', e.target.value)}
                   error={Boolean(fieldErrors.name)}
-                  helperText={fieldErrors.name ?? '1 至 200 个字符'}
+                  helperText={fieldErrors.name}
                   slotProps={{ htmlInput: { ref: setFieldRef('name') } }}
                 />
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
                   <TextField
-                    label="方法标识"
-                    value={detail.methodCode}
+                    label="仪器型号"
+                    value={capabilities.targetModel}
                     slotProps={{ input: { readOnly: true } }}
                     sx={{ flex: 1 }}
                   />
                   <TextField
-                    label="采集类型"
-                    value="MP 波长扫描"
+                    label="方法类型"
+                    value={methodType}
                     slotProps={{ input: { readOnly: true } }}
                     sx={{ flex: 1 }}
                   />
@@ -424,7 +416,7 @@ export function MethodEditorWorkspace({
                   value={fields.description}
                   onChange={(e) => controller.setField('description', e.target.value)}
                   error={Boolean(fieldErrors.description)}
-                  helperText={fieldErrors.description ?? '记录方法用途、参比或注意事项（最多 1000 字符）'}
+                  helperText={fieldErrors.description}
                   slotProps={{ htmlInput: { ref: setFieldRef('description') } }}
                 />
               </Stack>
@@ -432,12 +424,7 @@ export function MethodEditorWorkspace({
 
             {section === 'acquisition' && (
               <Stack spacing={2.5}>
-                <Box>
-                  <Typography variant="h2">MP 波长扫描采集参数（9 项）</Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    依据 Lambda 35 Peak 协议能力与光学约束配置波长、速度、量值与光源条件。
-                  </Typography>
-                </Box>
+                <Typography variant="h2">{methodType} · 采集参数</Typography>
 
                 <Stack spacing={1.5}>
                   <Typography variant="h3">波长与采样</Typography>
@@ -447,7 +434,7 @@ export function MethodEditorWorkspace({
                       value={fields.startWavelengthInput}
                       onChange={(e) => controller.setField('startWavelengthInput', e.target.value)}
                       error={Boolean(fieldErrors.startWavelengthNm)}
-                      helperText={fieldErrors.startWavelengthNm ?? `${capabilities.minWavelengthNm}–${capabilities.maxWavelengthNm} nm，最多两位小数`}
+                      helperText={fieldErrors.startWavelengthNm}
                       slotProps={{ htmlInput: { ref: setFieldRef('startWavelengthNm') } }}
                       sx={{ flex: 1 }}
                     />
@@ -456,7 +443,7 @@ export function MethodEditorWorkspace({
                       value={fields.endWavelengthInput}
                       onChange={(e) => controller.setField('endWavelengthInput', e.target.value)}
                       error={Boolean(fieldErrors.endWavelengthNm)}
-                      helperText={fieldErrors.endWavelengthNm ?? '不能与起始波长相同'}
+                      helperText={fieldErrors.endWavelengthNm}
                       slotProps={{ htmlInput: { ref: setFieldRef('endWavelengthNm') } }}
                       sx={{ flex: 1 }}
                     />
@@ -469,7 +456,7 @@ export function MethodEditorWorkspace({
                       value={String(fields.scanSpeedCode)}
                       onChange={(e) => controller.setField('scanSpeedCode', Number(e.target.value))}
                       error={Boolean(fieldErrors.scanSpeedCode)}
-                      helperText={fieldErrors.scanSpeedCode ?? 'Phoenix 速度码对应的物理扫描速度'}
+                      helperText={fieldErrors.scanSpeedCode}
                       slotProps={{ select: { native: true }, htmlInput: { ref: setFieldRef('scanSpeedCode') } }}
                       sx={{ flex: 1 }}
                     >
@@ -488,8 +475,8 @@ export function MethodEditorWorkspace({
                       helperText={
                         fieldErrors.intervalNm
                         ?? (selectedSpeed
-                          ? `当前速度有效范围：${selectedSpeed.minIntervalNm}–${selectedSpeed.maxIntervalNm} nm（最多两位小数）`
-                          : `${capabilities.minIntervalNm}–${capabilities.maxIntervalNm} nm`)
+                          ? `${selectedSpeed.minIntervalNm}–${selectedSpeed.maxIntervalNm} nm`
+                          : undefined)
                       }
                       slotProps={{ htmlInput: { ref: setFieldRef('intervalNm') } }}
                       sx={{ flex: 1 }}
@@ -508,7 +495,7 @@ export function MethodEditorWorkspace({
                       value={fields.measurementMode}
                       onChange={(e) => controller.setField('measurementMode', e.target.value)}
                       error={Boolean(fieldErrors.measurementMode)}
-                      helperText={fieldErrors.measurementMode ?? '选择测量量值：吸光度 (A) 或透射率 (%T)'}
+                      helperText={fieldErrors.measurementMode}
                       slotProps={{ select: { inputRef: setFieldRef('measurementMode') } }}
                       sx={{ flex: 1 }}
                     >
@@ -525,7 +512,7 @@ export function MethodEditorWorkspace({
                       value={String(fields.slitBandwidthNm)}
                       onChange={(e) => controller.setField('slitBandwidthNm', Number(e.target.value))}
                       error={Boolean(fieldErrors.slitBandwidthNm)}
-                      helperText={fieldErrors.slitBandwidthNm ?? 'Lambda 35 Peak 支持 0.5 / 1.0 / 2.0 / 4.0 nm'}
+                      helperText={fieldErrors.slitBandwidthNm}
                       slotProps={{ select: { native: true }, htmlInput: { ref: setFieldRef('slitBandwidthNm') } }}
                       sx={{ flex: 1 }}
                     >
@@ -578,9 +565,8 @@ export function MethodEditorWorkspace({
                     error={dualLamp && Boolean(fieldErrors.lampSwitchWavelengthNm)}
                     helperText={
                       !dualLamp
-                        ? '单灯模式下当前不生效（仅双灯同时启用时校验并应用 280–450 nm）'
+                        ? '单灯模式下当前不生效'
                         : fieldErrors.lampSwitchWavelengthNm
-                          ?? `双灯模式有效范围：${capabilities.minLampSwitchWavelengthNm}–${capabilities.maxLampSwitchWavelengthNm} nm（默认 ${capabilities.defaultLampSwitchWavelengthNm} nm）`
                     }
                     slotProps={{ htmlInput: { ref: setFieldRef('lampSwitchWavelengthNm') } }}
                     sx={{ maxWidth: 340 }}
@@ -591,16 +577,11 @@ export function MethodEditorWorkspace({
 
             {section === 'history' && (
               <Stack spacing={1.5}>
-                <Box>
-                  <Typography variant="h2">版本历史</Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    已发布修订不可变。打开任意历史版本将以只读文档查看该版本的冻结参数。
-                  </Typography>
-                </Box>
+                <Typography variant="h2">版本历史</Typography>
 
                 {detail.revisions.length === 0 ? (
                   <Alert severity="info">
-                    尚未发布任何正式修订。保存草稿并通过校验后可显式发布 V1。
+                    暂无已发布修订。
                   </Alert>
                 ) : (
                   <Table
@@ -658,9 +639,6 @@ export function MethodEditorWorkspace({
         <DialogTitle>确认发布方法修订</DialogTitle>
         <DialogContent>
           <Stack spacing={1.5}>
-            <Typography variant="body2">
-              即将把当前已保存的草稿发布为不可变的正式修订：
-            </Typography>
             <Box
               sx={{
                 p: 1.5,
@@ -691,7 +669,7 @@ export function MethodEditorWorkspace({
               </Stack>
             </Box>
             <Typography variant="body2" color="text.secondary">
-              发布时 Server 将再次核对草稿基准版本并执行完整参数校验；已发布的版本一经生成不可修改。
+              已发布修订不可修改。
             </Typography>
           </Stack>
         </DialogContent>

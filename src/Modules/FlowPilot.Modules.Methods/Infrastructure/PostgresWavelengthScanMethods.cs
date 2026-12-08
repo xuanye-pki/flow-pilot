@@ -14,6 +14,7 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
         name AS Name,
         description AS Description,
         acquisition_type AS AcquisitionType,
+        method_type AS MethodType,
         draft_version AS DraftVersion,
         draft_parameters::text AS DraftParametersJson,
         latest_published_revision_id AS LatestPublishedRevisionId,
@@ -30,6 +31,7 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
         method_code AS MethodCode,
         method_name AS MethodName,
         acquisition_type AS AcquisitionType,
+        method_type AS MethodType,
         revision_number AS RevisionNumber,
         draft_version AS DraftVersion,
         parameters::text AS ParametersJson,
@@ -45,6 +47,7 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
         method_name AS MethodName,
         method_description AS MethodDescription,
         acquisition_type AS AcquisitionType,
+        method_type AS MethodType,
         revision_number AS RevisionNumber,
         draft_version AS DraftVersion,
         parameters::text AS ParametersJson,
@@ -103,6 +106,12 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
 
     public async Task<CreateWavelengthScanMethodResult> CreateAsync(CreateWavelengthScanMethodRequest request, CancellationToken ct = default)
     {
+        var methodType = request.MethodType ?? WavelengthScanMethodConstants.DefaultMethodType;
+        if (methodType is not (WavelengthScanMethodConstants.DefaultMethodType or "ScanningQuant" or "Timedrive" or "WavelengthQuant" or "WavelengthProgram"))
+        {
+            return new CreateWavelengthScanMethodResult(Issues: [new("methodType", "InvalidMethodType", "方法类型无效。")]);
+        }
+
         var name = string.IsNullOrWhiteSpace(request.Name) ? "新建波长扫描方法" : request.Name.Trim();
         var description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
         var parameters = request.Parameters ?? MpWavelengthScanMethodRules.DefaultParameters;
@@ -129,6 +138,7 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
                 method_id,
                 method_code,
                 acquisition_type,
+                method_type,
                 name,
                 description,
                 draft_version,
@@ -138,6 +148,7 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
                 @MethodId,
                 @MethodCode,
                 @AcquisitionType,
+                @MethodType,
                 @Name,
                 @Description,
                 1,
@@ -149,6 +160,7 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
             MethodId = methodId,
             MethodCode = methodCode,
             AcquisitionType = WavelengthScanMethodConstants.MpAcquisitionType,
+            MethodType = methodType,
             Name = name,
             Description = description,
             DraftParametersJson = JsonSerializer.Serialize(parameters, JsonOptions),
@@ -316,6 +328,7 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
                 method_name,
                 method_description,
                 acquisition_type,
+                method_type,
                 revision_number,
                 draft_version,
                 parameters,
@@ -330,6 +343,7 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
                 @MethodName,
                 @MethodDescription,
                 @AcquisitionType,
+                @MethodType,
                 COALESCE(MAX(revision_number), 0) + 1,
                 @DraftVersion,
                 CAST(@ParametersJson AS jsonb),
@@ -347,6 +361,7 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
             MethodName = methodRow.Name,
             MethodDescription = methodRow.Description,
             AcquisitionType = methodRow.AcquisitionType,
+            methodRow.MethodType,
             DraftVersion = methodRow.DraftVersion,
             ParametersJson = JsonSerializer.Serialize(draftParams, JsonOptions),
             EffectiveSwitchNm = effectiveSwitch,
@@ -424,7 +439,8 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
             LatestPublishedRevisionId: row.LatestPublishedRevisionId,
             LatestPublishedAtUtc: row.LatestPublishedAtUtc is { } dt ? ToUtcOffset(dt) : null,
             HasUnpublishedChanges: row.LatestPublishedRevisionId is null || row.LatestPublishedDraftVersion != row.DraftVersion,
-            UpdatedAtUtc: ToUtcOffset(row.UpdatedAtUtc));
+            UpdatedAtUtc: ToUtcOffset(row.UpdatedAtUtc),
+            MethodType: row.MethodType);
 
     private static WavelengthScanMethodDetail ToDetail(
         MethodRow row,
@@ -445,7 +461,8 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
             LatestPublishedRevision: latestSummary,
             Revisions: revisions,
             CreatedAtUtc: ToUtcOffset(row.CreatedAtUtc),
-            UpdatedAtUtc: ToUtcOffset(row.UpdatedAtUtc));
+            UpdatedAtUtc: ToUtcOffset(row.UpdatedAtUtc),
+            MethodType: row.MethodType);
     }
 
     private static WavelengthScanMethodRevisionSummary ToRevisionSummary(RevisionSummaryRow row)
@@ -464,7 +481,8 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
             ExpectedPointCount: row.ExpectedPointCount,
             ScanSpeedNmPerMin: MpWavelengthScanMethodRules.ResolveSpeedNmPerMin(parameters.ScanSpeedCode),
             ResultUnit: MpWavelengthScanMethodRules.ResolveResultUnit(parameters.MeasurementMode),
-            PublishedAtUtc: ToUtcOffset(row.PublishedAtUtc));
+            PublishedAtUtc: ToUtcOffset(row.PublishedAtUtc),
+            MethodType: row.MethodType);
     }
 
     private static WavelengthScanMethodRevision ToRevision(RevisionRow row)
@@ -485,7 +503,8 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
             ScanSpeedNmPerMin: MpWavelengthScanMethodRules.ResolveSpeedNmPerMin(parameters.ScanSpeedCode),
             ResultUnit: MpWavelengthScanMethodRules.ResolveResultUnit(parameters.MeasurementMode),
             SemanticDigest: row.SemanticDigest,
-            PublishedAtUtc: ToUtcOffset(row.PublishedAtUtc));
+            PublishedAtUtc: ToUtcOffset(row.PublishedAtUtc),
+            MethodType: row.MethodType);
     }
 
     private static DateTimeOffset ToUtcOffset(DateTime dt) =>
@@ -501,6 +520,7 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
         public string Name { get; init; } = "";
         public string? Description { get; init; }
         public string AcquisitionType { get; init; } = "";
+        public string MethodType { get; init; } = "";
         public long DraftVersion { get; init; }
         public string DraftParametersJson { get; init; } = "";
         public Guid? LatestPublishedRevisionId { get; init; }
@@ -518,6 +538,7 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
         public string MethodCode { get; init; } = "";
         public string MethodName { get; init; } = "";
         public string AcquisitionType { get; init; } = "";
+        public string MethodType { get; init; } = "";
         public int RevisionNumber { get; init; }
         public long DraftVersion { get; init; }
         public string ParametersJson { get; init; } = "";
@@ -534,6 +555,7 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
         public string MethodName { get; init; } = "";
         public string? MethodDescription { get; init; }
         public string AcquisitionType { get; init; } = "";
+        public string MethodType { get; init; } = "";
         public int RevisionNumber { get; init; }
         public long DraftVersion { get; init; }
         public string ParametersJson { get; init; } = "";

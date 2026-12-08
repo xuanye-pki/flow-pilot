@@ -61,6 +61,7 @@ public sealed class MethodApiTests
         var method1Code = method1["methodCode"]!.GetValue<string>();
         Assert.Equal("M-001", method1Code);
         Assert.Equal(1L, method1["draftVersion"]!.GetValue<long>());
+        Assert.Equal("Scan", method1["methodType"]!.GetValue<string>());
         Assert.True(method1["hasUnpublishedChanges"]!.GetValue<bool>());
 
         using var create2Resp = await clientA.PostAsJsonAsync(MethodsUrl, new { name = "快速紫外筛选" });
@@ -71,6 +72,11 @@ public sealed class MethodApiTests
         var byName = (await clientA.GetFromJsonAsync<JsonArray>($"{MethodsUrl}?query={Uri.EscapeDataString("紫外")}"))!;
         var matchedByName = Assert.Single(byName)!;
         Assert.Equal("M-002", matchedByName["methodCode"]!.GetValue<string>());
+
+        using var invalidType = await clientA.PostAsJsonAsync(MethodsUrl, new { methodType = "Unknown" });
+        Assert.Equal(HttpStatusCode.BadRequest, invalidType.StatusCode);
+        var rejectedType = (await invalidType.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("InvalidMethodType", rejectedType["issues"]![0]!["code"]!.GetValue<string>());
 
         var byCode = (await clientA.GetFromJsonAsync<JsonArray>($"{MethodsUrl}?query=m-001"))!;
         var matchedByCode = Assert.Single(byCode)!;
@@ -199,9 +205,11 @@ public sealed class MethodApiTests
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
 
-        using var createResp = await client.PostAsJsonAsync(MethodsUrl, new { name = "可发布方法", description = "V1 说明" });
+        using var createResp = await client.PostAsJsonAsync(MethodsUrl, new { name = "可发布方法", description = "V1 说明", methodType = "ScanningQuant" });
         var created = (await createResp.Content.ReadFromJsonAsync<JsonObject>())!;
         var methodId = created["methodId"]!.GetValue<Guid>();
+        Assert.Equal("ScanningQuant", created["methodType"]!.GetValue<string>());
+        Assert.Equal("MpWavelengthScan", created["acquisitionType"]!.GetValue<string>());
 
         // Publish V1 at draftVersion 1.
         using var pub1Resp = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 1L });
@@ -210,6 +218,7 @@ public sealed class MethodApiTests
         var v1Id = v1["revisionId"]!.GetValue<Guid>();
         Assert.Equal(1, v1["revisionNumber"]!.GetValue<int>());
         Assert.Equal("可发布方法", v1["methodName"]!.GetValue<string>());
+        Assert.Equal("ScanningQuant", v1["methodType"]!.GetValue<string>());
         Assert.Equal(600, v1["parameters"]!["startWavelengthNm"]!.GetValue<double>());
 
         // Idempotent publish retry for same draftVersion 1 returns V1.
@@ -247,6 +256,7 @@ public sealed class MethodApiTests
             name = "可发布方法-V2",
             description = "单灯 V2",
             parameters = v2Params,
+            methodType = "Timedrive",
         });
         Assert.Equal(HttpStatusCode.OK, saveV2.StatusCode);
 
@@ -262,6 +272,7 @@ public sealed class MethodApiTests
         var v2 = (await pub2Resp.Content.ReadFromJsonAsync<JsonObject>())!;
         var v2Id = v2["revisionId"]!.GetValue<Guid>();
         Assert.Equal(2, v2["revisionNumber"]!.GetValue<int>());
+        Assert.Equal("ScanningQuant", v2["methodType"]!.GetValue<string>());
         Assert.Null(v2["effectiveLampSwitchWavelengthNm"]);
 
         // Readback V1 remains completely unchanged!
@@ -272,8 +283,10 @@ public sealed class MethodApiTests
 
         var allRevisions = (await client.GetFromJsonAsync<JsonArray>(RevisionsUrl))!;
         Assert.Equal([v2Id, v1Id], allRevisions.Select(r => r!["revisionId"]!.GetValue<Guid>()));
+        Assert.All(allRevisions, r => Assert.Equal("ScanningQuant", r!["methodType"]!.GetValue<string>()));
 
         var detail = (await client.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{methodId}"))!;
+        Assert.Equal("ScanningQuant", detail["methodType"]!.GetValue<string>());
         Assert.False(detail["hasUnpublishedChanges"]!.GetValue<bool>());
         Assert.Equal(2, detail["revisions"]!.AsArray().Count);
     }
@@ -429,14 +442,17 @@ public sealed class MethodApiTests
             try
             {
                 var assembly = typeof(MethodEndpoints).Assembly;
-                var migration = Assert.Single(assembly.GetManifestResourceNames(),
-                    name => name.EndsWith(".Persistence.Migrations.0013_wavelength_scan_methods.sql", StringComparison.Ordinal));
-                using var stream = assembly.GetManifestResourceStream(migration)!;
-                using var reader = new StreamReader(stream);
-                var sql = (await reader.ReadToEndAsync())
-                    .Replace("EXISTS methods;", $"EXISTS {fixture._schema};", StringComparison.Ordinal)
-                    .Replace("methods.", fixture._schema + ".", StringComparison.Ordinal);
-                await fixture.ExecuteAsync(sql);
+                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql" })
+                {
+                    var migration = Assert.Single(assembly.GetManifestResourceNames(),
+                        name => name.EndsWith($".Persistence.Migrations.{file}", StringComparison.Ordinal));
+                    using var stream = assembly.GetManifestResourceStream(migration)!;
+                    using var reader = new StreamReader(stream);
+                    var sql = (await reader.ReadToEndAsync())
+                        .Replace("EXISTS methods;", $"EXISTS {fixture._schema};", StringComparison.Ordinal)
+                        .Replace("methods.", fixture._schema + ".", StringComparison.Ordinal);
+                    await fixture.ExecuteAsync(sql);
+                }
                 await fixture._app.StartAsync();
                 return fixture;
             }
