@@ -1,6 +1,7 @@
 using System.Text.Json;
 using FlowPilot.DeviceHost.Instrument;
 using FlowPilot.DeviceHost.Protocol;
+using FlowPilot.DeviceHost.Protocol.V1;
 using FlowPilot.DeviceHost.Storage;
 using FlowPilot.HostRuntime;
 using FlowPilot.Integrations.PhoenixProtocol;
@@ -580,5 +581,72 @@ public sealed class PhoenixOpticalSetupTests : IAsyncDisposable
         var absEvidence = JsonSerializer.Deserialize<OpticalVerificationEvidenceSnapshot>(absRecord.OpticalEvidenceJson!, JsonOptions)!;
         Assert.False(absEvidence.BaselineOrReferenceVerified);
         Assert.Equal("BaselineVerification", absEvidence.Stage);
+    }
+
+    [Fact]
+    public async Task StatusSnapshotChangedAfterPassiveScanCompletionReportsCanExecuteNewScan()
+    {
+        var sim = StartSimulator(out _, calibrated: true);
+        var dbPath = Path.Combine(_tempDir, "status-snapshot-completion.db");
+        using var heldLock = AcquireTempLock(dbPath);
+        await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = sim.Port,
+            ExpectedSerialNumber = "SIM-L35-OPT-001",
+            ExpectedModel = "GA",
+            CommandTimeout = TimeSpan.FromSeconds(3),
+            PollInterval = TimeSpan.FromMilliseconds(10),
+            IdleObservationInterval = TimeSpan.FromMinutes(1),
+        });
+        await session.ApplyServerGateUpdateAsync(true, "Open");
+
+        var observedSnapshots = new List<(string? ActiveOperationId, HostExecutionEligibilityResult Eligibility)>();
+        var sync = new object();
+        session.StatusSnapshotChanged += () =>
+        {
+            var activeOpId = session.ActiveOperationId;
+            var eligibility = session.EvaluateExecutionEligibilityAsync().GetAwaiter().GetResult();
+            lock (sync)
+            {
+                observedSnapshots.Add((activeOpId, eligibility));
+            }
+        };
+
+        var opId = Guid.NewGuid().ToString("D");
+        var cmd = BuildCommand(
+            opId,
+            startNm: 600,
+            endNm: 594,
+            intervalNm: 2,
+            speed: PhoenixScanSpeed.Speed300,
+            optical: new OpticalSetupOptions(1, 1.0, false, true, null, "Absorbance"));
+
+        var outcome = await session.DispatchPassiveScanAsync(cmd);
+        Assert.Equal(PreInvokeJournalOutcome.Journaled, outcome.JournalOutcome);
+        await outcome.CompletionTask!;
+
+        var record = await session.Store.GetOperationAsync(opId);
+        Assert.NotNull(record);
+        Assert.Equal(JournalExecutionState.Completed, record.State);
+
+        List<(string? ActiveOperationId, HostExecutionEligibilityResult Eligibility)> snapshots;
+        lock (sync)
+        {
+            snapshots = [.. observedSnapshots];
+        }
+
+        Assert.True(snapshots.Count >= 2, $"Expected at least dispatch and completion snapshots, observed {snapshots.Count}.");
+        Assert.Equal(opId, snapshots[0].ActiveOperationId);
+        Assert.False(snapshots[0].Eligibility.CanExecuteNewScan);
+
+        var finalSnapshot = snapshots[^1];
+        Assert.Null(finalSnapshot.ActiveOperationId);
+        Assert.True(
+            finalSnapshot.Eligibility.CanExecuteNewScan,
+            $"Expected final StatusSnapshotChanged after scan completion to allow new scan, but got blocking reasons: [{string.Join(", ", finalSnapshot.Eligibility.BlockingReasons.Select(r => $"{r.Code}: {r.Summary}"))}]");
+        Assert.DoesNotContain(
+            finalSnapshot.Eligibility.BlockingReasons,
+            r => r.Code == HostBlockingReasonCode.ActiveOperationInProgress);
     }
 }

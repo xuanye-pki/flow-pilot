@@ -1437,9 +1437,9 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 _serialChannel.Release();
             }
 
-            if (stopIssued)
+            if (stopIssued || stopJournalResult.Outcome == PreInvokeJournalOutcome.Journaled)
             {
-                // The scan can release its active slot before Stop finishes observing the instrument.
+                // The scan can release its active slot before Stop finishes settling or observing the instrument.
                 NotifyStatusSnapshotChanged();
             }
 
@@ -2139,7 +2139,6 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                             }
                         }
 
-                        ReleaseActiveOperation(command.OperationId);
                         string? completedEvidenceJson = null;
                         if (verifiedOpticalEvidence is not null)
                         {
@@ -2158,6 +2157,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                             JournalExecutionState.Completed,
                             completedEvidenceJson,
                             observedPoints: nextPointIndex).ConfigureAwait(false);
+                        ReleaseActiveOperation(command.OperationId);
                         HostEventEmitted?.Invoke("ScanCompleted", command.OperationId, nextPointIndex, null);
                         completedInsideSerialChannel = true;
                     }
