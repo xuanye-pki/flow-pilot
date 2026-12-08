@@ -11,3 +11,13 @@ Read `DESIGN.md` before creating or modifying any frontend UI.
 - Maintain scientific integrity and backend authority.
 - Do not introduce generic SaaS dashboard patterns or unauthorized design systems.
 - Do not promote proposed design values to accepted architecture decisions without explicit approval.
+
+## UI/UX Rules — Minimal Interface Copy
+
+- Prefer self-explanatory controls, clear labels, and logical layouts over explanatory text.
+- Do not add subtitles, descriptions, helper text, or instructional content unless necessary.
+- Never repeat information already conveyed by labels, controls, values, or visual states.
+- Use concise, actionable wording and progressive disclosure for additional information.
+- Preserve essential constraints, validation, safety warnings, and accessibility.
+
+**Default principle:** If removing text does not reduce usability, remove it.
