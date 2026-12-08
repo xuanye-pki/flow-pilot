@@ -1,5 +1,6 @@
 import { createStore } from 'zustand/vanilla';
 import { ApiError } from '../../infrastructure/http/apiError';
+import { parseNumberDraft } from '../../shared/ui/inputs/numberDraft';
 import type { DocumentSession } from '../../workbench/sessions/useDocumentSessions';
 import {
   MethodCommandError,
@@ -86,16 +87,12 @@ export function fieldsFromDetail(detail: WavelengthScanMethodDetail): MethodForm
 }
 
 function parseStrictFiniteNumber(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const parsed = Number(trimmed);
-  return Number.isFinite(parsed) ? parsed : null;
+  return parseNumberDraft(raw, { allowScientificNotation: true }).status === 'valid' ? Number(raw) : null;
 }
 
 function parseStrictInteger(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!trimmed || !/^-?\d+$/.test(trimmed)) return null;
-  const parsed = Number(trimmed);
+  if (parseNumberDraft(raw, { integer: true }).status !== 'valid') return null;
+  const parsed = Number(raw);
   return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
@@ -128,7 +125,7 @@ function parseDraftInputs(fields: MethodFormFields): {
 
   const dualLamp = fields.uvLampEnabled && fields.visibleLampEnabled;
   let lampSwitch: number | null = null;
-  if (fields.lampSwitchWavelengthInput.trim() !== '') {
+  if (fields.lampSwitchWavelengthInput !== '') {
     const parsedSwitch = parseStrictInteger(fields.lampSwitchWavelengthInput);
     if (parsedSwitch === null) {
       if (dualLamp) {
@@ -169,29 +166,20 @@ function parseDraftInputs(fields: MethodFormFields): {
 export function isMethodDirty(detail: WavelengthScanMethodDetail | null, fields: MethodFormFields): boolean {
   if (!detail) return false;
   const savedFields = fieldsFromDetail(detail);
-  const normalizeNum = (raw: string) => {
-    const n = parseStrictFiniteNumber(raw);
-    return n === null ? raw.trim() : String(n);
-  };
-  const normalizeOptionalInt = (raw: string) => {
-    const trimmed = raw.trim();
-    if (!trimmed) return '';
-    const n = parseStrictInteger(trimmed);
-    return n === null ? trimmed : String(n);
-  };
 
   return (
     fields.name.trim() !== savedFields.name.trim()
     || fields.description.trim() !== savedFields.description.trim()
-    || normalizeNum(fields.startWavelengthInput) !== normalizeNum(savedFields.startWavelengthInput)
-    || normalizeNum(fields.endWavelengthInput) !== normalizeNum(savedFields.endWavelengthInput)
-    || normalizeNum(fields.intervalInput) !== normalizeNum(savedFields.intervalInput)
+    || (parseStrictFiniteNumber(fields.startWavelengthInput) ?? fields.startWavelengthInput) !== detail.draftParameters.startWavelengthNm
+    || (parseStrictFiniteNumber(fields.endWavelengthInput) ?? fields.endWavelengthInput) !== detail.draftParameters.endWavelengthNm
+    || (parseStrictFiniteNumber(fields.intervalInput) ?? fields.intervalInput) !== detail.draftParameters.intervalNm
     || fields.scanSpeedCode !== savedFields.scanSpeedCode
     || fields.measurementMode !== savedFields.measurementMode
     || fields.slitBandwidthNm !== savedFields.slitBandwidthNm
     || fields.uvLampEnabled !== savedFields.uvLampEnabled
     || fields.visibleLampEnabled !== savedFields.visibleLampEnabled
-    || normalizeOptionalInt(fields.lampSwitchWavelengthInput) !== normalizeOptionalInt(savedFields.lampSwitchWavelengthInput)
+    || (parseStrictInteger(fields.lampSwitchWavelengthInput) ?? fields.lampSwitchWavelengthInput)
+      !== (detail.draftParameters.lampSwitchWavelengthNm ?? '')
   );
 }
 

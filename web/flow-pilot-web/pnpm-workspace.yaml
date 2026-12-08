@@ -1,0 +1,3 @@
+allowBuilds:
+  # Storybook uses esbuild's prebuilt optional platform package.
+  esbuild: false

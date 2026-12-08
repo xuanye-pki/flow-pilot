@@ -11,7 +11,6 @@ import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import Divider from '@mui/material/Divider';
 import FormControlLabel from '@mui/material/FormControlLabel';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -24,6 +23,12 @@ import Typography from '@mui/material/Typography';
 import { useQueryClient } from '@tanstack/react-query';
 import { useStore } from 'zustand';
 import { typography } from '../../shared/tokens/designTokens';
+import { FormField, FormGrid, FormSection } from '../../shared/ui/forms/FormLayout';
+import { formControlSx } from '../../shared/ui/forms/formStyles';
+import { ValidationSummary } from '../../shared/ui/forms/ValidationSummary';
+import { IntegerInput, NumberInput } from '../../shared/ui/inputs/NumberInput';
+import { ReadOnlyField } from '../../shared/ui/inputs/ReadOnlyField';
+import { SearchSelect } from '../../shared/ui/inputs/SearchSelect';
 import type { WavelengthScanMethodRevisionSummary } from './methodApi';
 import { isMethodDirty, type MethodEditorController } from './methodEditorStore';
 import { methodsListKey } from './MethodLibraryWorkspace';
@@ -33,6 +38,10 @@ import { MethodVersionConflictDialog } from './MethodVersionConflictDialog';
 type EditorSection = 'general' | 'acquisition' | 'history';
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
+
+function fieldSection(field: string) {
+  return field === 'name' || field === 'description' ? 'general' : 'acquisition';
+}
 
 export interface MethodInstrumentReadiness {
   serverReachable: boolean;
@@ -66,6 +75,7 @@ export function MethodEditorWorkspace({
   const conflictTriggerKindRef = useRef<'save' | 'publish'>('save');
   const pendingFocusKindRef = useRef<'restoreTrigger' | 'afterReload' | null>(null);
   const fieldRefs = useRef<Record<string, HTMLElement | null>>({});
+  const pendingFieldFocus = useRef<string | null>(null);
   const setFieldRef = (field: string) => (el: HTMLElement | null) => {
     fieldRefs.current[field] = el;
   };
@@ -73,6 +83,14 @@ export function MethodEditorWorkspace({
   useEffect(() => {
     void controller.load();
   }, [controller]);
+
+  useEffect(() => {
+    const field = pendingFieldFocus.current;
+    if (visible && field !== null) {
+      pendingFieldFocus.current = null;
+      fieldRefs.current[field]?.focus();
+    }
+  }, [section, visible]);
 
   if (state.loadState === 'idle' || state.loadState === 'loading') {
     return (
@@ -122,14 +140,17 @@ export function MethodEditorWorkspace({
       : '';
 
   function focusField(field: string) {
-    if (field === 'name' || field === 'description') {
-      setSection('general');
-    } else {
-      setSection('acquisition');
-    }
-    setTimeout(() => {
+    const nextSection = fieldSection(field);
+    if (nextSection === section) {
       fieldRefs.current[field]?.focus();
-    }, 0);
+    } else {
+      pendingFieldFocus.current = field;
+      setSection(nextSection);
+    }
+  }
+
+  function fieldFeedback(field: string) {
+    return { error: Boolean(fieldErrors[field]), helperText: fieldErrors[field] };
   }
 
   async function handleSave() {
@@ -347,25 +368,14 @@ export function MethodEditorWorkspace({
                   : ' · 单灯模式下切换点未生效'}
               </Alert>
             ) : (
-              <Alert severity="error">
-                <Stack spacing={0.5}>
-                  <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                    参数校验未通过（{currentValidation.issues.length} 项需修正）：
-                  </Typography>
-                  {currentValidation.issues.map((issue, idx) => (
-                    <Box key={`${issue.field}-${idx}`}>
-                      <Button
-                        size="small"
-                        color="inherit"
-                        sx={{ textAlign: 'left', justifyContent: 'flex-start', p: 0, textDecoration: 'underline' }}
-                        onClick={() => focusField(issue.field)}
-                      >
-                        {issue.message}
-                      </Button>
-                    </Box>
-                  ))}
-                </Stack>
-              </Alert>
+              <Stack spacing={0.5}>
+                <Typography variant="body2" color="error">
+                  参数校验未通过（{currentValidation.issues.length} 项需修正）
+                </Typography>
+                <ValidationSummary issues={currentValidation.issues.map(({ field, message }) => ({
+                  path: field, sectionId: fieldSection(field), message, severity: 'error',
+                }))} onLocate={({ path }) => focusField(path)} />
+              </Stack>
             )}
 
             {/* Instrument readiness status (explicitly separated) */}
@@ -384,195 +394,95 @@ export function MethodEditorWorkspace({
             </Box>
 
             {section === 'general' && (
-              <Stack spacing={2}>
-                <Typography variant="h2">常规信息</Typography>
-                <TextField
-                  label="方法名称"
-                  required
-                  value={fields.name}
-                  onChange={(e) => controller.setField('name', e.target.value)}
-                  error={Boolean(fieldErrors.name)}
-                  helperText={fieldErrors.name}
-                  slotProps={{ htmlInput: { ref: setFieldRef('name') } }}
-                />
-                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-                  <TextField
-                    label="仪器型号"
-                    value={capabilities.targetModel}
-                    slotProps={{ input: { readOnly: true } }}
-                    sx={{ flex: 1 }}
-                  />
-                  <TextField
-                    label="方法类型"
-                    value={methodType}
-                    slotProps={{ input: { readOnly: true } }}
-                    sx={{ flex: 1 }}
-                  />
-                </Stack>
-                <TextField
-                  label="方法说明（可选）"
-                  multiline
-                  minRows={3}
-                  value={fields.description}
-                  onChange={(e) => controller.setField('description', e.target.value)}
-                  error={Boolean(fieldErrors.description)}
-                  helperText={fieldErrors.description}
-                  slotProps={{ htmlInput: { ref: setFieldRef('description') } }}
-                />
-              </Stack>
+              <FormSection title="常规信息">
+                <FormGrid columns={1}>
+                  <FormField label="方法名称" required {...fieldFeedback('name')}>
+                    {({ id, ...attributes }) => (
+                      <TextField id={id} required fullWidth value={fields.name} error={Boolean(fieldErrors.name)}
+                        inputRef={setFieldRef('name')} slotProps={{ htmlInput: attributes }} sx={formControlSx}
+                        onChange={(event) => controller.setField('name', event.target.value)} />
+                    )}
+                  </FormField>
+                  <FormGrid>
+                    <ReadOnlyField label="仪器型号" value={capabilities.targetModel} />
+                    <ReadOnlyField label="方法类型" value={methodType} />
+                  </FormGrid>
+                  <FormField label="方法说明（可选）" {...fieldFeedback('description')}>
+                    {({ id, ...attributes }) => (
+                      <TextField id={id} multiline minRows={3} fullWidth value={fields.description} error={Boolean(fieldErrors.description)}
+                        inputRef={setFieldRef('description')} slotProps={{ htmlInput: attributes }}
+                        onChange={(event) => controller.setField('description', event.target.value)} />
+                    )}
+                  </FormField>
+                </FormGrid>
+              </FormSection>
             )}
 
             {section === 'acquisition' && (
-              <Stack spacing={2.5}>
-                <Typography variant="h2">{methodType} · 采集参数</Typography>
-
-                <Stack spacing={1.5}>
-                  <Typography variant="h3">波长与采样</Typography>
-                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-                    <TextField
-                      label="起始波长 (nm)"
-                      value={fields.startWavelengthInput}
-                      onChange={(e) => controller.setField('startWavelengthInput', e.target.value)}
-                      error={Boolean(fieldErrors.startWavelengthNm)}
-                      helperText={fieldErrors.startWavelengthNm}
-                      slotProps={{ htmlInput: { ref: setFieldRef('startWavelengthNm') } }}
-                      sx={{ flex: 1 }}
-                    />
-                    <TextField
-                      label="结束波长 (nm)"
-                      value={fields.endWavelengthInput}
-                      onChange={(e) => controller.setField('endWavelengthInput', e.target.value)}
-                      error={Boolean(fieldErrors.endWavelengthNm)}
-                      helperText={fieldErrors.endWavelengthNm}
-                      slotProps={{ htmlInput: { ref: setFieldRef('endWavelengthNm') } }}
-                      sx={{ flex: 1 }}
-                    />
+              <FormSection title={`${methodType} · 采集参数`}>
+                <Stack spacing={2}>
+                  <Stack spacing={1.5}>
+                    <Typography variant="h3">波长与采样</Typography>
+                    <FormGrid>
+                      <NumberInput label="起始波长 (nm)" required allowScientificNotation value={fields.startWavelengthInput}
+                        inputRef={setFieldRef('startWavelengthNm')} {...fieldFeedback('startWavelengthNm')}
+                        onChange={(value) => controller.setField('startWavelengthInput', value)} />
+                      <NumberInput label="结束波长 (nm)" required allowScientificNotation value={fields.endWavelengthInput}
+                        inputRef={setFieldRef('endWavelengthNm')} {...fieldFeedback('endWavelengthNm')}
+                        onChange={(value) => controller.setField('endWavelengthInput', value)} />
+                      <SearchSelect label="扫描速度 (nm/min)" required clearable={false} value={String(fields.scanSpeedCode)}
+                        inputRef={setFieldRef('scanSpeedCode')} {...fieldFeedback('scanSpeedCode')}
+                        options={capabilities.speeds.map(({ code, label }) => ({ value: String(code), label }))}
+                        onChange={(value) => { if (value !== null) controller.setField('scanSpeedCode', Number(value)); }} />
+                      <NumberInput label="采点间隔 (nm)" required allowScientificNotation value={fields.intervalInput}
+                        inputRef={setFieldRef('intervalNm')} {...fieldFeedback('intervalNm')}
+                        helperText={fieldErrors.intervalNm ?? (selectedSpeed ? `${selectedSpeed.minIntervalNm}–${selectedSpeed.maxIntervalNm} nm` : undefined)}
+                        onChange={(value) => controller.setField('intervalInput', value)} />
+                    </FormGrid>
                   </Stack>
 
-                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-                    <TextField
-                      select
-                      label="扫描速度 (nm/min)"
-                      value={String(fields.scanSpeedCode)}
-                      onChange={(e) => controller.setField('scanSpeedCode', Number(e.target.value))}
-                      error={Boolean(fieldErrors.scanSpeedCode)}
-                      helperText={fieldErrors.scanSpeedCode}
-                      slotProps={{ select: { native: true }, htmlInput: { ref: setFieldRef('scanSpeedCode') } }}
-                      sx={{ flex: 1 }}
-                    >
-                      {capabilities.speeds.map((opt) => (
-                        <option key={opt.code} value={String(opt.code)}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </TextField>
+                  <Divider />
 
-                    <TextField
-                      label="采点间隔 (nm)"
-                      value={fields.intervalInput}
-                      onChange={(e) => controller.setField('intervalInput', e.target.value)}
-                      error={Boolean(fieldErrors.intervalNm)}
-                      helperText={
-                        fieldErrors.intervalNm
-                        ?? (selectedSpeed
-                          ? `${selectedSpeed.minIntervalNm}–${selectedSpeed.maxIntervalNm} nm`
-                          : undefined)
-                      }
-                      slotProps={{ htmlInput: { ref: setFieldRef('intervalNm') } }}
-                      sx={{ flex: 1 }}
-                    />
+                  <Stack spacing={1.5}>
+                    <Typography variant="h3">光学与量值</Typography>
+                    <FormGrid>
+                      <SearchSelect label="测量模式" required clearable={false} value={fields.measurementMode}
+                        inputRef={setFieldRef('measurementMode')} {...fieldFeedback('measurementMode')}
+                        options={capabilities.measurementModes.map(({ value, label, enabled }) => ({
+                          value, label, disabled: !enabled, disabledReason: enabled ? undefined : '暂不可用',
+                        }))} onChange={(value) => { if (value !== null) controller.setField('measurementMode', value); }} />
+                      <SearchSelect label="狭缝带宽 (nm)" required clearable={false} value={String(fields.slitBandwidthNm)}
+                        inputRef={setFieldRef('slitBandwidthNm')} {...fieldFeedback('slitBandwidthNm')}
+                        options={capabilities.slits.map(({ bandwidthNm, label }) => ({ value: String(bandwidthNm), label }))}
+                        onChange={(value) => { if (value !== null) controller.setField('slitBandwidthNm', Number(value)); }} />
+                    </FormGrid>
                   </Stack>
-                </Stack>
 
-                <Divider />
+                  <Divider />
 
-                <Stack spacing={1.5}>
-                  <Typography variant="h3">光学与量值</Typography>
-                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-                    <TextField
-                      select
-                      label="测量模式"
-                      value={fields.measurementMode}
-                      onChange={(e) => controller.setField('measurementMode', e.target.value)}
-                      error={Boolean(fieldErrors.measurementMode)}
-                      helperText={fieldErrors.measurementMode}
-                      slotProps={{ select: { inputRef: setFieldRef('measurementMode') } }}
-                      sx={{ flex: 1 }}
-                    >
-                      {capabilities.measurementModes.map((mode) => (
-                        <MenuItem key={mode.value} value={mode.value} disabled={!mode.enabled}>
-                          {mode.enabled ? mode.label : `${mode.label}（暂不可用）`}
-                        </MenuItem>
-                      ))}
-                    </TextField>
-
-                    <TextField
-                      select
-                      label="狭缝带宽 (nm)"
-                      value={String(fields.slitBandwidthNm)}
-                      onChange={(e) => controller.setField('slitBandwidthNm', Number(e.target.value))}
-                      error={Boolean(fieldErrors.slitBandwidthNm)}
-                      helperText={fieldErrors.slitBandwidthNm}
-                      slotProps={{ select: { native: true }, htmlInput: { ref: setFieldRef('slitBandwidthNm') } }}
-                      sx={{ flex: 1 }}
-                    >
-                      {capabilities.slits.map((slit) => (
-                        <option key={slit.bandwidthNm} value={String(slit.bandwidthNm)}>
-                          {slit.label}
-                        </option>
-                      ))}
-                    </TextField>
+                  <Stack spacing={1.5}>
+                    <Typography variant="h3">光源与灯切换</Typography>
+                    <FormGrid>
+                      <FormField {...fieldFeedback('uvLampEnabled')}>
+                        {(attributes) => <FormControlLabel label="UV 灯（氘灯）" control={
+                          <Checkbox checked={fields.uvLampEnabled} slotProps={{ input: { ...attributes, ref: setFieldRef('uvLampEnabled') } }}
+                            onChange={(_, checked) => controller.setField('uvLampEnabled', checked)} />
+                        } />}
+                      </FormField>
+                      <FormField {...fieldFeedback('visibleLampEnabled')}>
+                        {(attributes) => <FormControlLabel label="可见光灯（钨灯）" control={
+                          <Checkbox checked={fields.visibleLampEnabled} slotProps={{ input: { ...attributes, ref: setFieldRef('visibleLampEnabled') } }}
+                            onChange={(_, checked) => controller.setField('visibleLampEnabled', checked)} />
+                        } />}
+                      </FormField>
+                      <IntegerInput label="灯切换波长 (nm)" value={fields.lampSwitchWavelengthInput} disabled={!dualLamp}
+                        inputRef={setFieldRef('lampSwitchWavelengthNm')} error={dualLamp && Boolean(fieldErrors.lampSwitchWavelengthNm)}
+                        helperText={dualLamp ? fieldErrors.lampSwitchWavelengthNm : '单灯模式下当前不生效'}
+                        onChange={(value) => controller.setField('lampSwitchWavelengthInput', value)} />
+                    </FormGrid>
                   </Stack>
                 </Stack>
-
-                <Divider />
-
-                <Stack spacing={1.5}>
-                  <Typography variant="h3">光源与灯切换</Typography>
-                  <Stack direction="row" spacing={3} sx={{ flexWrap: 'wrap' }}>
-                    <FormControlLabel
-                      control={
-                        <Checkbox
-                          checked={fields.uvLampEnabled}
-                          onChange={(e) => controller.setField('uvLampEnabled', e.target.checked)}
-                          slotProps={{ input: { ref: setFieldRef('uvLampEnabled') } }}
-                        />
-                      }
-                      label="UV 灯（氘灯）"
-                    />
-                    <FormControlLabel
-                      control={
-                        <Checkbox
-                          checked={fields.visibleLampEnabled}
-                          onChange={(e) => controller.setField('visibleLampEnabled', e.target.checked)}
-                          slotProps={{ input: { ref: setFieldRef('visibleLampEnabled') } }}
-                        />
-                      }
-                      label="可见光灯（钨灯）"
-                    />
-                  </Stack>
-                  {fieldErrors.uvLampEnabled && (
-                    <Typography variant="body2" color="error">
-                      {fieldErrors.uvLampEnabled}
-                    </Typography>
-                  )}
-
-                  <TextField
-                    label="灯切换波长 (nm)"
-                    value={fields.lampSwitchWavelengthInput}
-                    onChange={(e) => controller.setField('lampSwitchWavelengthInput', e.target.value)}
-                    disabled={!dualLamp}
-                    error={dualLamp && Boolean(fieldErrors.lampSwitchWavelengthNm)}
-                    helperText={
-                      !dualLamp
-                        ? '单灯模式下当前不生效'
-                        : fieldErrors.lampSwitchWavelengthNm
-                    }
-                    slotProps={{ htmlInput: { ref: setFieldRef('lampSwitchWavelengthNm') } }}
-                    sx={{ maxWidth: 340 }}
-                  />
-                </Stack>
-              </Stack>
+              </FormSection>
             )}
 
             {section === 'history' && (

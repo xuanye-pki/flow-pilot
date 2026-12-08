@@ -448,7 +448,8 @@ describe('Method Library and Editor Workspaces', () => {
     expect(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' })).toHaveValue('750');
 
     // Speed-interval mismatch -> validate -> field error; then edit invalidates validation
-    fireEvent.change(within(activePanel()).getByRole('combobox', { name: '扫描速度 (nm/min)' }), { target: { value: '8' } });
+    await user.click(within(activePanel()).getByRole('combobox', { name: '扫描速度 (nm/min)' }));
+    await user.click(screen.getByRole('option', { name: '8 · 960 nm/min' }));
     fireEvent.change(within(activePanel()).getByRole('textbox', { name: '采点间隔 (nm)' }), { target: { value: '0.2' } });
     await user.click(within(activePanel()).getByRole('button', { name: '校验' }));
     const intervalField = within(activePanel()).getByRole('textbox', { name: '采点间隔 (nm)' });
@@ -458,12 +459,23 @@ describe('Method Library and Editor Workspaces', () => {
     });
     expect(within(activePanel()).getByText(/实际设备准备：/)).toBeInTheDocument();
 
-    fireEvent.change(intervalField, { target: { value: '0.5' } });
-    await waitFor(() => expect(intervalField).toHaveAttribute('aria-invalid', 'false'));
+    await user.click(within(activePanel()).getByRole('button', { name: '常规' }));
+    expect(within(activePanel()).getByRole('textbox', { name: '仪器型号' })).toHaveAttribute('readonly');
+    await user.click(within(activePanel()).getByRole('button', { name: /在 960 nm\/min 速度下/ }));
+    const focusedInterval = within(activePanel()).getByRole('textbox', { name: '采点间隔 (nm)' });
+    expect(focusedInterval).toHaveFocus();
+    fireEvent.change(focusedInterval, { target: { value: '0.5' } });
+    expect(focusedInterval).toHaveAttribute('aria-invalid', 'false');
 
-    // Single-lamp mode clears switch point and shows inactive message
-    await user.click(within(activePanel()).getByRole('checkbox', { name: 'UV 灯（氘灯）' }));
-    expect(within(activePanel()).getByText(/单灯模式下当前不生效/)).toBeInTheDocument();
+    const lampSwitch = within(activePanel()).getByRole('textbox', { name: '灯切换波长 (nm)' });
+    const uvLamp = within(activePanel()).getByRole('checkbox', { name: 'UV 灯（氘灯）' });
+    fireEvent.change(lampSwitch, { target: { value: '350' } });
+    await user.click(uvLamp);
+    expect(lampSwitch).toBeDisabled();
+    expect(lampSwitch).toHaveAccessibleDescription('单灯模式下当前不生效');
+    await user.click(uvLamp);
+    expect(lampSwitch).toBeEnabled();
+    expect(lampSwitch).toHaveValue('350');
   }, 20_000);
 
   it('publishes V1 and V2 explicitly and opens immutable V1 from version history', async () => {
@@ -591,17 +603,17 @@ describe('Method Library and Editor Workspaces', () => {
     expect(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' })).toHaveValue('750');
 
     // Close dirty tab with validation/network save failure -> tab remains open and dirty with error
-    fireEvent.change(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' }), { target: { value: 'not-a-number' } });
+    fireEvent.change(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' }), { target: { value: '0x258' } });
     await user.click(screen.getByRole('button', { name: '关闭 方法甲' }));
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '保存并关闭' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.getByRole('tab', { name: '方法甲' })).toBeInTheDocument();
     const startFieldAfterError = within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' });
-    expect(startFieldAfterError).toHaveValue('not-a-number');
+    expect(startFieldAfterError).toHaveValue('0x258');
     expect(startFieldAfterError).toHaveAccessibleDescription(/起始波长必须为有效数值/);
 
     // Fix number, then simulate concurrent update on server so Save & Close hits 409 conflict
-    fireEvent.change(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' }), { target: { value: '780' } });
+    fireEvent.change(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' }), { target: { value: '7.8e2' } });
     methods.set('m1', {
       ...m1,
       draftVersion: 2,
