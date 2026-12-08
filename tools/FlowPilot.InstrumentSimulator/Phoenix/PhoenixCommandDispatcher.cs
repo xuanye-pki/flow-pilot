@@ -18,6 +18,7 @@ internal sealed class PhoenixCommandDispatcher
     private const int PassiveBackpressureWaitMs = 10;
     private const uint MinTimeScanIntervalMs = 50;
     private const string SharedPassiveBufferKey = "instrument-passive-buffer";
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private readonly PhoenixInstrumentState _state;
     private readonly PhoenixInstrumentOptions _options;
@@ -660,6 +661,12 @@ internal sealed class PhoenixCommandDispatcher
             return;
         }
 
+        if (id == SimulatorCommandIds.SetScanSampleName)
+        {
+            HandleSetScanSampleName(session, requestFrame, argsMemory.Span, interference);
+            return;
+        }
+
         // Linear Cell Changer commands (0x80..0x83)
         if (await TryHandleLinearAccessoryAsync(session, requestFrame, id, argsMemory, interference, cancellationToken).ConfigureAwait(false))
         {
@@ -860,6 +867,36 @@ internal sealed class PhoenixCommandDispatcher
         SendSingleResponse(session, requestFrame, PhoenixResponseType.Success, default, interference);
     }
 
+    private void HandleSetScanSampleName(
+        PhoenixConnectionSession session,
+        PhoenixFrame requestFrame,
+        ReadOnlySpan<byte> args,
+        FrameInterferenceRule? interference)
+    {
+        string sampleName;
+        try
+        {
+            sampleName = StrictUtf8.GetString(args).Trim();
+        }
+        catch (DecoderFallbackException)
+        {
+            SendSingleResponse(session, requestFrame, PhoenixResponseType.InvalidParameter, default, interference);
+            return;
+        }
+
+        if (args.Length > SimulatorCommandIds.MaxSampleNameBytes || sampleName.Any(char.IsControl))
+        {
+            SendSingleResponse(session, requestFrame, PhoenixResponseType.InvalidParameter, default, interference);
+            return;
+        }
+
+        var matched = sampleName.Length > 0 && _spectrumSource.TryGetSpectrum(sampleName, out _);
+        // Only a matching name is kept; otherwise the next scan falls back to the normal sample resolution.
+        _state.SetPendingScanSampleName(session.ConnectionId, matched ? sampleName : null);
+        byte[] payload = [matched ? (byte)1 : (byte)0];
+        SendSingleResponse(session, requestFrame, PhoenixResponseType.Success, payload, interference);
+    }
+
     private void HandleReadPoint(
         PhoenixConnectionSession session,
         PhoenixFrame requestFrame,
@@ -979,7 +1016,8 @@ internal sealed class PhoenixCommandDispatcher
             var points = GenerateActiveWavelengthPoints(
                 startCenti / (decimal)PhoenixPayloadCodec.WavelengthScaleFactor,
                 endCenti / (decimal)PhoenixPayloadCodec.WavelengthScaleFactor,
-                intervalCenti / (decimal)PhoenixPayloadCodec.WavelengthScaleFactor);
+                intervalCenti / (decimal)PhoenixPayloadCodec.WavelengthScaleFactor,
+                ResolveScanSpectrum(session));
             await StreamBatchesAsync(
                 session,
                 requestFrame,
@@ -1026,7 +1064,7 @@ internal sealed class PhoenixCommandDispatcher
             var startWl = startCenti / (decimal)PhoenixPayloadCodec.WavelengthScaleFactor;
             var endWl = endCenti / (decimal)PhoenixPayloadCodec.WavelengthScaleFactor;
             var interval = intervalCenti / (decimal)PhoenixPayloadCodec.WavelengthScaleFactor;
-            var points = GenerateActiveWavelengthPoints(startWl, endWl, interval);
+            var points = GenerateActiveWavelengthPoints(startWl, endWl, interval, ResolveScanSpectrum(session));
             var batchDelay = CalculateScanBatchDelay((float)startWl, (float)endWl, points.Count);
             await StreamBatchesAsync(
                 session,
@@ -1081,7 +1119,7 @@ internal sealed class PhoenixCommandDispatcher
 
         try
         {
-            var spectrum = ResolveActiveSpectrum();
+            var spectrum = ResolveScanSpectrum(session);
             var wl = _state.GetGratingWavelength(PhoenixGratingMotorType.Grating);
             var rawPoints = _synthesizer.GenerateTimeScanPoints(spectrum, intervalMs, wl);
             var (sampleDark, refDark) = _state.GetFastDarkParam();
@@ -1137,7 +1175,7 @@ internal sealed class PhoenixCommandDispatcher
                 var startWl = startCenti / (decimal)PhoenixPayloadCodec.WavelengthScaleFactor;
                 var endWl = endCenti / (decimal)PhoenixPayloadCodec.WavelengthScaleFactor;
                 var interval = intervalCenti / (decimal)PhoenixPayloadCodec.WavelengthScaleFactor;
-                var points = GenerateActiveWavelengthPoints(startWl, endWl, interval);
+                var points = GenerateActiveWavelengthPoints(startWl, endWl, interval, ResolveScanSpectrum(session));
                 var pointDelay = CalculatePassivePointDelay((float)startWl, (float)endWl, points.Count);
 
                 return async (sessionKey, generation) =>
@@ -1195,7 +1233,7 @@ internal sealed class PhoenixCommandDispatcher
             PassiveScanKind.Time,
             token =>
             {
-                var spectrum = ResolveActiveSpectrum();
+                var spectrum = ResolveScanSpectrum(session);
                 var wl = _state.GetGratingWavelength(PhoenixGratingMotorType.Grating);
                 var templatePoints = _synthesizer.GenerateTimeScanPoints(spectrum, intervalMs, wl);
                 if (templatePoints.Count == 0)
@@ -1412,9 +1450,12 @@ internal sealed class PhoenixCommandDispatcher
         }
     }
 
-    private List<WavelengthPoint> GenerateActiveWavelengthPoints(decimal startWl, decimal endWl, decimal interval)
+    private List<WavelengthPoint> GenerateActiveWavelengthPoints(
+        decimal startWl,
+        decimal endWl,
+        decimal interval,
+        SourceSpectrum spectrum)
     {
-        var spectrum = ResolveActiveSpectrum();
         var (sampleDark, refDark) = _state.GetFastDarkParam();
         return _synthesizer.GenerateWavelengthScan(
             spectrum,
@@ -1425,6 +1466,20 @@ internal sealed class PhoenixCommandDispatcher
             sampleDark,
             refDark,
             _state.GetAutoZeroMode());
+    }
+
+    /// <summary>
+    /// Resolves the spectrum for a scan that has been accepted, consuming the connection's single-use
+    /// simulator sample selection so later scans and ReadPoint use the normal sample resolution again.
+    /// </summary>
+    private SourceSpectrum ResolveScanSpectrum(PhoenixConnectionSession session)
+    {
+        var selected = _state.TakePendingScanSampleName(session.ConnectionId);
+        var spectrum = selected is not null && _spectrumSource.TryGetSpectrum(selected, out var sample)
+            ? sample
+            : ResolveActiveSpectrum();
+        _state.RecordScanSpectrum(spectrum.Name);
+        return spectrum;
     }
 
     private SourceSpectrum ResolveActiveSpectrum()
@@ -1596,6 +1651,7 @@ internal sealed class PhoenixCommandDispatcher
         || id == PhoenixCommandIds.SetAccessoryForceForward
         || id == PhoenixCommandIds.GetAccessoryForceForward
         || id == PhoenixCommandIds.InitSample
+        || id == SimulatorCommandIds.SetScanSampleName
         || id == PhoenixCommandIds.LinearAccessoryMotorReset
         || id == PhoenixCommandIds.LinearAccessoryMotorAbsMove
         || id == PhoenixCommandIds.LinearAccessoryMotorRelMove

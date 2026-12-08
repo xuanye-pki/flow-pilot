@@ -877,7 +877,8 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                     (PhoenixScanSpeed)req.PassiveScan.ScanSpeedCode,
                     ExpectedConnectionSessionId: req.ExpectedConnectionSessionId,
                     FrozenPermit: frozenPermit,
-                    OpticalSetup: opticalSetup),
+                    OpticalSetup: opticalSetup,
+                    SampleLabel: req.PassiveScan.HasSampleLabel ? req.PassiveScan.SampleLabel : null),
                 ct).ConfigureAwait(false);
 
             detail = outcome.Detail;

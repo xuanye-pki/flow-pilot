@@ -75,7 +75,8 @@ public sealed class InMemorySpectrumSource : ISpectrumSource
         SpectrumAxisKind axisKind = SpectrumAxisKind.WavelengthNm,
         SpectrumQuantityKind quantityKind = SpectrumQuantityKind.Absorbance,
         int xColumn = 0,
-        int yColumn = 1)
+        int yColumn = 1,
+        SpectrumOutOfRangeMode outOfRangeMode = SpectrumOutOfRangeMode.ClampToEdge)
     {
         var lines = File.ReadAllLines(filePath);
         var axis = new List<double>();
@@ -104,6 +105,6 @@ public sealed class InMemorySpectrumSource : ISpectrumSource
         }
 
         var resolvedName = sampleName ?? Path.GetFileNameWithoutExtension(filePath);
-        return new SourceSpectrum(resolvedName, axisKind, quantityKind, axis, values);
+        return new SourceSpectrum(resolvedName, axisKind, quantityKind, axis, values, outOfRangeMode: outOfRangeMode);
     }
 }

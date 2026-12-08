@@ -54,6 +54,11 @@ public static class Program
             Console.WriteLine($"Legacy AutoSampler listening on {workstation.AutoSampler.Endpoint}");
         }
 
+        if (cliOptions.SampleSpectraDirectory is not null)
+        {
+            Console.WriteLine($"Sample spectra directory: {Path.GetFullPath(cliOptions.SampleSpectraDirectory)}");
+        }
+
         try
         {
             await Task.Delay(Timeout.Infinite, shutdownCts.Token).ConfigureAwait(false);
@@ -88,7 +93,7 @@ public sealed class CliArguments
     public bool ClearPassiveBufferOnDisconnect { get; private set; } = true;
     public SignalJitterMode JitterMode { get; private set; } = SignalJitterMode.None;
     public int RandomSeed { get; private set; } = 42;
-    public string? FixturesDirectory { get; private set; }
+    public string? SampleSpectraDirectory { get; private set; }
     public string? SpectrumFilePath { get; private set; }
     public string? StateFilePath { get; private set; }
 
@@ -100,12 +105,11 @@ public sealed class CliArguments
             spectrumSource.SetDefault(InMemorySpectrumSource.LoadFromCsv(SpectrumFilePath));
         }
 
-        if (!string.IsNullOrWhiteSpace(FixturesDirectory) && Directory.Exists(FixturesDirectory))
+        if (SampleSpectraDirectory is not null)
         {
-            foreach (var csvFile in Directory.EnumerateFiles(FixturesDirectory, "*.csv"))
+            foreach (var (sampleName, spectrum) in SampleSpectrumLibrary.LoadDirectory(SampleSpectraDirectory))
             {
-                var spectrum = InMemorySpectrumSource.LoadFromCsv(csvFile);
-                spectrumSource.Register(spectrum.Name, spectrum);
+                spectrumSource.Register(sampleName, spectrum);
             }
         }
 
@@ -217,8 +221,13 @@ public sealed class CliArguments
                     result.RandomSeed = int.Parse(next, System.Globalization.CultureInfo.InvariantCulture);
                     i++;
                     break;
-                case "--fixtures-dir" when next is not null:
-                    result.FixturesDirectory = next;
+                case "--sample-spectra-dir" or "--fixtures-dir":
+                    if (string.IsNullOrWhiteSpace(next) || next.StartsWith("--", StringComparison.Ordinal))
+                    {
+                        throw new ArgumentException($"{arg} requires a directory path.");
+                    }
+
+                    result.SampleSpectraDirectory = next;
                     i++;
                     break;
                 case "--spectrum-file":
@@ -258,7 +267,8 @@ public sealed class CliArguments
               --keep-passive-buffer-on-disconnect         Retain passive scan buffer across TCP disconnect (Branch B simulation)
               --jitter <mode>                             Signal jitter: None | Relative | Absolute (default: None)
               --seed <int>                                Random seed for deterministic jitter (default: 42)
-              --fixtures-dir <dir>                        Directory of CSV spectra to register by filename
+              --sample-spectra-dir <dir>                  Directory of sample spectra (.csv, .sp) keyed by unique file name without extension;
+                                                          select one per scan with simulator command 0xFE/0x01 (alias: --fixtures-dir)
               --spectrum-file <path>                      CSV used as the default scan spectrum (otherwise flat 0.25 A)
               --state-file <path>                         Optional JSON snapshot file loaded on startup and saved on graceful shutdown
               -h, --help                                  Show this help message

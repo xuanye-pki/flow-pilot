@@ -1135,6 +1135,11 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
             IntervalNm = request.IntervalNm,
             ScanSpeedCode = request.ScanSpeedCode,
         };
+        if (!string.IsNullOrWhiteSpace(request.SampleLabel))
+        {
+            passiveScan.SampleLabel = request.SampleLabel;
+        }
+
         if (request.OpticalSetup is { } opt)
         {
             var protoOpt = new OpticalSetupParameters

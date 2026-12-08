@@ -11,6 +11,7 @@ using FlowPilot.Integrations.PhoenixProtocol;
 using FlowPilot.InstrumentSimulator.Configuration;
 using FlowPilot.InstrumentSimulator.Faults;
 using FlowPilot.InstrumentSimulator.Phoenix;
+using FlowPilot.InstrumentSimulator.Spectra;
 using Contracts = FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Server.DeviceHostAdapter;
@@ -102,7 +103,8 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         Assert.True(coordinator.TryReopenAcceptanceAfterReconciliation(snapshot, snapshot.AuthorityEpoch));
     }
 
-    private async Task<PhoenixResidentSession> StartPhoenixSessionAsync(int simPort, string dbName)
+    private async Task<PhoenixResidentSession> StartPhoenixSessionAsync(
+        int simPort, string dbName, bool sendSimulatorScanSampleName = false)
     {
         var dbPath = Path.Combine(_tempDir, dbName);
         var heldLock = SingleInstanceLockFactory.Acquire(new SingleInstanceLockOptions
@@ -121,6 +123,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
                 Port = simPort,
                 CommandTimeout = TimeSpan.FromSeconds(5),
                 StopTimeout = TimeSpan.FromSeconds(3),
+                SendSimulatorScanSampleName = sendSimulatorScanSampleName,
             });
         _asyncDisposables.Add(session);
         return session;
@@ -536,6 +539,34 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
             });
             await call.ResponseStream.MoveNext(CancellationToken.None);
         });
+    }
+
+    [Fact]
+    public async Task DispatchedSampleLabelReachesSimulatorThroughGrpc()
+    {
+        var sim = StartSimulator(out _);
+        ((InMemorySpectrumSource)sim.SpectrumSource).Register(
+            "chianti-1", InMemorySpectrumSource.CreateFlatAbsorbance("chianti-1", 190, 1100, 1, 0.8));
+        var session = await StartPhoenixSessionAsync(sim.Port, "sample-label.db", sendSimulatorScanSampleName: true);
+        var udsSocketPath = Path.Combine(_tempDir, "sample-label.sock");
+        var (_, coordinator) = await StartGrpcServerAsync(
+            new DeviceHostServerTransportOptions { Transport = "uds", UdsSocketPath = udsSocketPath },
+            new DeviceHostRegistration("host-1"));
+        var client = new DeviceHostDualStreamClient(
+            new DeviceHostClientTransportOptions { DeviceHostId = "host-1", Transport = "uds", UdsSocketPath = udsSocketPath },
+            session);
+        _asyncDisposables.Add(client);
+        await client.ConnectAsync();
+
+        var snap = coordinator.GetSessionSnapshot();
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 200, 205, 1, (uint)PhoenixScanSpeed.Speed480);
+        var dispatch = await coordinator.DispatchPassiveScanAsync(new PassiveScanCommandRequest(
+            "op-sample-label", "cmd-sample-label", "PassiveScan", "v1", digest, 200, 205, 1, (uint)PhoenixScanSpeed.Speed480,
+            snap.ConnectionSessionId, snap.AccessSessionId, snap.AuthorityEpoch, SampleLabel: "chianti-1"));
+        Assert.Equal(DeviceCommandStatus.Accepted, dispatch.Status);
+
+        await WaitUntilOperationSettledAsync(coordinator, "op-sample-label");
+        Assert.Equal("chianti-1", sim.State.LastScanSpectrumName);
     }
 
     [Fact]

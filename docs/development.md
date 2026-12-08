@@ -147,7 +147,25 @@ dotnet run --project tools/FlowPilot.InstrumentSimulator.Cli -- \
   --spectrum-file "$PWD/tests/fixtures/wine-analysis/samples/pinot-nero.csv"
 ```
 
-This repository fixture is synthetic absorbance data covering 380–780 nm, suitable for the console's default 600→400 nm scan. It is not a real-device reference. `--fixtures-dir` only registers named spectra; it does not select the default spectrum. The Web sample label does not select an instrument spectrum. Use a new acquisition after changing the simulator source; existing spectra remain historical facts.
+This repository fixture is synthetic absorbance data covering 380–780 nm, suitable for the console's default 600→400 nm scan. It is not a real-device reference. Unless DeviceHost forwards sample names (see [Sample spectra directory](#sample-spectra-directory)), the Web sample label does not select an instrument spectrum. Use a new acquisition after changing the simulator source; existing spectra remain historical facts.
+
+#### Sample spectra directory
+
+To serve different spectra per sample, pass a sample spectra directory at startup:
+
+```sh
+dotnet run --project tools/FlowPilot.InstrumentSimulator.Cli -- \
+  --profile lambda35-0.4.5.18 --pre-calibrated \
+  --sample-spectra-dir "$PWD/tests/fixtures/simulator/samples"
+```
+
+On Windows, `.\scripts\start-simulator.ps1` and `.\scripts\start-develop-host.ps1 -Simulator` load `tests\fixtures\simulator\samples` by default. With `start-simulator.ps1`, use `-SampleSpectraDir <dir>` to select another directory, or `-SampleSpectraDir ''` to disable sample spectra. `--fixtures-dir` is an alias for the CLI option.
+
+- The simulator reads top-level `.csv` files (first column wavelength in nm, second column absorbance) and Flow Pilot `.sp` files (`Spectrum` DSet; X in nm or cm⁻¹, Y in A or %T). It ignores other files. Add formats by implementing `ISampleSpectrumFileReader`.
+- The sample name is the file name without its extension, matched case-insensitively. Names must be unique across formats: `wine.csv` and `wine.sp` together stop startup with an error. A missing directory or an unreadable file also stops startup.
+- Select a sample with the simulator-only command `0xFE/0x01` (`SimulatorCommandIds.SetScanSampleName`) before starting a scan. The payload is the UTF-8 sample name, at most 255 bytes; an empty payload clears the selection. The command requires login and is rejected with `SystemBusy` during a scan, so the selection binds at the next scan start. The response data byte is `1` when a matching file exists and `0` otherwise. A name without a matching file is not an error and is not kept: the scan uses the normal sample resolution (cell changer, autosampler or registered sample, then the default spectrum). A matched selection applies only to the next wavelength or time scan started on the same connection; `ReadPoint`, later scans and other connections are unaffected. Disconnecting or rebooting the simulator also clears it. Real instruments do not implement command group `0xFE`.
+- To select samples from the Web measurement form, DeviceHost must forward the acquisition sample label. Set `FlowPilot:Instrument:SendSimulatorScanSampleName=true` (environment variable `FlowPilot__Instrument__SendSimulatorScanSampleName=true`) in the `Development` environment; `.\scripts\start-develop-host.ps1 -Simulator` sets it. Before each scan, DeviceHost then sends `0xFE/0x01` with the sample label, or an empty name when the acquisition has none. If this command times out or the connection drops, DeviceHost marks the operation `NotExecuted` before any scan command is sent; a timeout also enters the polling-timeout hold, which requires a session rebuild. A non-`Success` response only means no sample spectrum is selected, and the scan continues. DeviceHost ignores the setting outside `Development`. Never enable it against a real instrument. The label is not part of the scan's semantic digest.
+- Within the file's wavelength range, the simulator interpolates the file values. Outside that range, it continues the linear trend of the nearest 10 edge points and adds pseudo-random variation derived from `--seed`, the sample name and the wavelength. The same wavelength therefore yields the same value on every scan, and the variation does not consume the `--jitter` random sequence. The result stays within the file's value range widened by its span; extrapolated %T is also limited to 0 through the larger of 100 % and the file's maximum. These extrapolated points are synthetic.
 
 For physical validation, omit the simulator and use the hardware configuration described in [step 3](#3-launch-the-development-processes). The S0 verified hardware is Lambda 35 Peak, protocol model `GA`, firmware `0.4.5.18`, instrument TCP port `7000`. Close other instrument clients, including UV-Touch and S0Probe, before DeviceHost takes control. Confirm calibration and safe instrument conditions before scanning. Simulator results do not establish real-device guarantees.
 
