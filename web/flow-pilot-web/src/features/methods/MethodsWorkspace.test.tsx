@@ -347,14 +347,22 @@ describe('Method Library and Editor Workspaces', () => {
     await user.type(dialog.getByRole('textbox', { name: '方法名称' }), '定量方法');
     await user.click(dialog.getByRole('button', { name: '创建并打开编辑器' }));
 
-    await screen.findByRole('heading', { name: /定量方法.*M-001/ });
+    await screen.findByRole('heading', { name: /定量方法/ });
     const editor = within(screen.getByRole('tabpanel'));
     const methodType = await editor.findByRole('textbox', { name: '方法类型' });
+    // The method is persisted only on the first draft save.
+    expect(api.create).not.toHaveBeenCalled();
+    expect(editor.queryByText('M-001')).not.toBeInTheDocument();
+    expect(editor.getByRole('button', { name: '校验' })).toBeDisabled();
     expect(methodType).toHaveValue('Scanning quant');
     expect(methodType).toHaveAttribute('readonly');
     expect(editor.getByRole('textbox', { name: '仪器型号' })).toHaveValue('Lambda 35 Peak');
     expect(editor.getByRole('textbox', { name: '仪器型号' })).toHaveAttribute('readonly');
-    expect(api.create).toHaveBeenCalledWith({ name: '定量方法', methodType: 'ScanningQuant' });
+    await user.click(editor.getByRole('button', { name: '保存草稿' }));
+    await screen.findByRole('heading', { name: /定量方法.*M-001/ });
+    expect(api.create).toHaveBeenCalledTimes(1);
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ name: '定量方法', methodType: 'ScanningQuant' }));
+    expect(editor.getByRole('button', { name: '校验' })).toBeEnabled();
     await user.click(editor.getByRole('button', { name: '采集' }));
     expect(editor.getByRole('heading', { name: 'Scanning quant · 采集参数' })).toBeInTheDocument();
     expect(editor.getByRole('textbox', { name: '起始波长 (nm)' })).toBeInTheDocument();
@@ -367,7 +375,13 @@ describe('Method Library and Editor Workspaces', () => {
     expect(dialog.getByRole('radio', { name: 'Scan' })).toBeChecked();
     await user.type(dialog.getByRole('textbox', { name: '方法名称' }), '波长扫描');
     await user.click(dialog.getByRole('button', { name: '创建并打开编辑器' }));
+    await user.click(within(screen.getByRole('tabpanel')).getByRole('button', { name: '保存草稿' }));
     await screen.findByRole('heading', { name: /波长扫描.*M-002/ });
+
+    // Reopening a method saved from a new tab focuses that tab instead of duplicating it.
+    await user.click(screen.getByRole('tab', { name: '方法库' }));
+    await user.click(await screen.findByRole('button', { name: /打开.*定量方法/ }));
+    expect(screen.getAllByRole('tab', { name: /定量方法/ })).toHaveLength(1);
 
     // Search by code and no-match
     await user.click(screen.getByRole('tab', { name: '方法库' }));
@@ -948,7 +962,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(createDialog.getByRole('button', { name: '创建并打开编辑器' }));
 
     const activePanel = () => screen.getByRole('tabpanel');
-    await screen.findByRole('heading', { name: /透射率方法.*M-001/ });
+    await screen.findByRole('heading', { name: /透射率方法/ });
 
     await user.click(within(activePanel()).getByRole('button', { name: '采集' }));
     const modeSelect = within(activePanel()).getByRole('combobox', { name: '测量模式' });

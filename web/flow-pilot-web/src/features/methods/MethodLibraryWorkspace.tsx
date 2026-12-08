@@ -14,11 +14,12 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import AddOutlinedIcon from '@mui/icons-material/AddOutlined';
 import SearchOutlinedIcon from '@mui/icons-material/SearchOutlined';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { ApiError } from '../../infrastructure/http/apiError';
 import { typography } from '../../shared/tokens/designTokens';
 import type { MethodApiClient, WavelengthScanMethodSummary } from './methodApi';
 import { methodTypeLabel } from './methodTypes';
+import type { NewMethodDraft } from './methodEditorStore';
 import { NewMethodDialog } from './NewMethodDialog';
 
 export const methodsListKey = ['methods', 'list'] as const;
@@ -40,10 +41,10 @@ export interface MethodLibraryWorkspaceProps {
   api: MethodApiClient;
   dense?: boolean;
   onOpenMethod: (method: { methodId: string; name: string }) => void;
+  onNewMethod: (draft: NewMethodDraft) => void;
 }
 
-export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod }: MethodLibraryWorkspaceProps) {
-  const queryClient = useQueryClient();
+export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNewMethod }: MethodLibraryWorkspaceProps) {
   const [searchText, setSearchText] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -221,10 +222,9 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod }: Met
         </Stack>
       </Box>
       {createOpen && (
-        <NewMethodDialog api={api} onClose={() => setCreateOpen(false)} onCreated={(created) => {
+        <NewMethodDialog onClose={() => setCreateOpen(false)} onCreate={(draft) => {
           setCreateOpen(false);
-          void queryClient.invalidateQueries({ queryKey: methodsListKey });
-          onOpenMethod({ methodId: created.methodId, name: created.name });
+          onNewMethod(draft);
         }} />
       )}
     </Box>

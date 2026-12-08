@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
@@ -15,24 +14,18 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import CloseOutlinedIcon from '@mui/icons-material/CloseOutlined';
 import NoteAddOutlinedIcon from '@mui/icons-material/NoteAddOutlined';
-import { useMutation } from '@tanstack/react-query';
-import { ApiError } from '../../infrastructure/http/apiError';
-import { MethodCommandError, type MethodApiClient, type WavelengthScanMethodDetail } from './methodApi';
+import type { NewMethodDraft } from './methodEditorStore';
 import { methodTypeLabels } from './methodTypes';
 
 interface NewMethodDialogProps {
-  api: MethodApiClient;
   onClose: () => void;
-  onCreated: (method: WavelengthScanMethodDetail) => void;
+  onCreate: (draft: NewMethodDraft) => void;
 }
 
-export function NewMethodDialog({ api, onClose, onCreated }: NewMethodDialogProps) {
+// Nothing is persisted here; the method is created on its first draft save.
+export function NewMethodDialog({ onClose, onCreate }: NewMethodDialogProps) {
   const [methodType, setMethodType] = useState('Scan');
   const [name, setName] = useState('');
-  const create = useMutation({
-    mutationFn: () => api.create({ methodType, name: name.trim() }),
-    onSuccess: onCreated,
-  });
 
   return (
     <Dialog
@@ -40,23 +33,23 @@ export function NewMethodDialog({ api, onClose, onCreated }: NewMethodDialogProp
       fullWidth
       maxWidth="xs"
       aria-labelledby="new-method-title"
-      onClose={create.isPending ? undefined : onClose}
+      onClose={onClose}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!create.isPending && name.trim()) create.mutate();
+        if (name.trim()) onCreate({ methodType, name: name.trim() });
       }}
       slotProps={{ paper: { component: 'form' } }}
     >
       <DialogTitle aria-labelledby="new-method-title" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
         <NoteAddOutlinedIcon fontSize="small" color="primary" />
         <span id="new-method-title">新建方法</span>
-        <IconButton size="small" aria-label="关闭新建方法" onClick={onClose} disabled={create.isPending} sx={{ ml: 'auto' }}>
+        <IconButton size="small" aria-label="关闭新建方法" onClick={onClose} sx={{ ml: 'auto' }}>
           <CloseOutlinedIcon fontSize="small" />
         </IconButton>
       </DialogTitle>
       <DialogContent dividers>
         <Stack spacing={2}>
-          <FormControl disabled={create.isPending}>
+          <FormControl>
             <FormLabel id="new-method-type-label">方法类型</FormLabel>
             <RadioGroup aria-labelledby="new-method-type-label" value={methodType} onChange={(_, value) => setMethodType(value)}
               sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 0.5, mt: 0.5 }}>
@@ -75,21 +68,14 @@ export function NewMethodDialog({ api, onClose, onCreated }: NewMethodDialogProp
               ))}
             </RadioGroup>
           </FormControl>
-          <TextField label="方法名称" name="name" autoFocus required fullWidth disabled={create.isPending}
+          <TextField label="方法名称" name="name" autoFocus required fullWidth
             value={name} onChange={(event) => setName(event.target.value)} slotProps={{ htmlInput: { maxLength: 200 } }} />
-          {create.isError && (
-            <Alert severity="error">
-              {create.error instanceof ApiError || create.error instanceof MethodCommandError
-                ? create.error.message
-                : '无法创建方法草稿，请重试。'}
-            </Alert>
-          )}
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} disabled={create.isPending}>取消</Button>
-        <Button variant="contained" type="submit" disabled={create.isPending || !name.trim()}>
-          {create.isPending ? '创建中…' : '创建并打开编辑器'}
+        <Button onClick={onClose}>取消</Button>
+        <Button variant="contained" type="submit" disabled={!name.trim()}>
+          创建并打开编辑器
         </Button>
       </DialogActions>
     </Dialog>

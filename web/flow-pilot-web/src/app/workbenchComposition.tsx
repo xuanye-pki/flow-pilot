@@ -15,7 +15,7 @@ import type { AcquisitionRecord } from '../features/measurement/acquisitionTypes
 import { createMockRuntime, mockTaskIds } from '../features/measurement/mockMeasurement';
 import { useAcquisitionConsole, type AcquisitionClients } from '../features/measurement/useAcquisitionConsole';
 import { createMethodApiClient, type MethodApiClient } from '../features/methods/methodApi';
-import { createMethodEditorController } from '../features/methods/methodEditorStore';
+import { createMethodEditorController, type NewMethodDraft } from '../features/methods/methodEditorStore';
 import { MethodEditorWorkspace } from '../features/methods/MethodEditorWorkspace';
 import { MethodLibraryWorkspace } from '../features/methods/MethodLibraryWorkspace';
 import { MethodRevisionDocument } from '../features/methods/MethodRevisionDocument';
@@ -188,24 +188,39 @@ function createWorkbenchComposition(
 
   const documents = createDocumentStore<WorkbenchDocument>(simulationOnly ? demoNavigation[0].open() : measurementDocument);
 
+  // Tabs opened for new methods keep their key after the first save; map methodId back to that tab.
+  const persistedMethodKeys = new Map<string, string>();
+  let newMethodSeq = 0;
+
   function openMethod(method: { methodId: string; name: string }) {
-    const key = `method:${method.methodId}`;
-    const existing = documents.getState().documents.find((doc) => doc.key === key);
+    const keys = [`method:${method.methodId}`, persistedMethodKeys.get(method.methodId)];
+    const existing = documents.getState().documents.find((doc) => keys.includes(doc.key));
     if (existing) {
       documents.getState().open(existing);
       return;
     }
+    openMethodEditor(`method:${method.methodId}`, method.name, method.methodId);
+  }
+
+  function openNewMethod(draft: NewMethodDraft) {
+    newMethodSeq += 1;
+    openMethodEditor(`method:new-${newMethodSeq}`, draft.name, draft);
+  }
+
+  function openMethodEditor(key: string, title: string, target: string | NewMethodDraft) {
     const controller = createMethodEditorController(
-      method.methodId,
+      target,
       methodsClient,
       ({ title, dirty }) => {
         documents.getState().updateTitle(key, title);
         documents.getState().setDirty(key, dirty);
       },
+      undefined,
+      (saved) => persistedMethodKeys.set(saved.methodId, key),
     );
     documents.getState().open({
       key,
-      title: method.name,
+      title,
       navigationKey: 'methods',
       dirty: false,
       session: controller.session,
@@ -235,6 +250,7 @@ function createWorkbenchComposition(
         api={methodsClient}
         dense={dense}
         onOpenMethod={openMethod}
+        onNewMethod={openNewMethod}
       />
     ),
   };

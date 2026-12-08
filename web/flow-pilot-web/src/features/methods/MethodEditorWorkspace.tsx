@@ -30,7 +30,7 @@ import { IntegerInput, NumberInput } from '../../shared/ui/inputs/NumberInput';
 import { ReadOnlyField } from '../../shared/ui/inputs/ReadOnlyField';
 import { SearchSelect } from '../../shared/ui/inputs/SearchSelect';
 import type { WavelengthScanMethodRevisionSummary } from './methodApi';
-import { isMethodDirty, type MethodEditorController } from './methodEditorStore';
+import { isMethodDirty, isUnsavedMethod, type MethodEditorController } from './methodEditorStore';
 import { methodsListKey } from './MethodLibraryWorkspace';
 import { methodTypeLabel } from './methodTypes';
 import { MethodVersionConflictDialog } from './MethodVersionConflictDialog';
@@ -127,6 +127,7 @@ export function MethodEditorWorkspace({
     conflictActionError,
   } = state;
   const dirty = isMethodDirty(detail, fields);
+  const unsaved = isUnsavedMethod(detail);
   const methodType = methodTypeLabel(detail.methodType);
   const latestPublishedRevNumber = detail.latestPublishedRevision?.revisionNumber ?? null;
   const alreadyPublishedUnchanged = !dirty && !detail.hasUnpublishedChanges && latestPublishedRevNumber !== null;
@@ -234,15 +235,19 @@ export function MethodEditorWorkspace({
         <div>
           <Box component="h1" sx={{ flexWrap: 'wrap', overflowWrap: 'anywhere' }}>
             {detail.name}
-            <Chip size="small" label={detail.methodCode} sx={{ ...typography.code }} />
+            {!unsaved && <Chip size="small" label={detail.methodCode} sx={{ ...typography.code }} />}
             <Chip size="small" icon={<LockOutlinedIcon />} label={methodType} variant="outlined" />
             {dirty && <Chip size="small" color="warning" variant="outlined" label="未保存更改" />}
           </Box>
           <p>
             {capabilities.targetModel}
             <span>·</span>
-            草稿版本 {detail.draftVersion}
-            <span>·</span>
+            {!unsaved && (
+              <>
+                草稿版本 {detail.draftVersion}
+                <span>·</span>
+              </>
+            )}
             {detail.latestPublishedRevision
               ? `最新已发布 V${detail.latestPublishedRevision.revisionNumber}`
               : '尚未发布正式版本'}
@@ -257,13 +262,17 @@ export function MethodEditorWorkspace({
           >
             {busy === 'save' ? '保存中…' : '保存草稿'}
           </Button>
-          <Button
-            variant="outlined"
-            disabled={busy !== null}
-            onClick={() => void controller.validate()}
-          >
-            {busy === 'validate' ? '校验中…' : '校验'}
-          </Button>
+          <Tooltip title={unsaved ? '请先保存草稿' : ''}>
+            <span>
+              <Button
+                variant="outlined"
+                disabled={busy !== null || unsaved}
+                onClick={() => void controller.validate()}
+              >
+                {busy === 'validate' ? '校验中…' : '校验'}
+              </Button>
+            </span>
+          </Tooltip>
           <Tooltip title={publishDisabledReason}>
             <span>
               <Button

@@ -53,6 +53,45 @@ export interface MethodEditorState {
   conflictActionError: string;
 }
 
+export interface NewMethodDraft {
+  methodType: string;
+  name: string;
+}
+
+// Mirrors the server's MpWavelengthScanMethodRules.DefaultParameters for drafts not yet persisted.
+const defaultParameters: MpWavelengthScanParameters = {
+  startWavelengthNm: 600,
+  endWavelengthNm: 400,
+  intervalNm: 1,
+  scanSpeedCode: 7,
+  measurementMode: 'Absorbance',
+  slitBandwidthNm: 2,
+  uvLampEnabled: true,
+  visibleLampEnabled: true,
+  lampSwitchWavelengthNm: 340,
+};
+
+function unsavedDetail(draft: NewMethodDraft, capabilities: Lambda35PeakCapabilities): WavelengthScanMethodDetail {
+  return {
+    methodId: '',
+    methodCode: '',
+    name: draft.name,
+    description: null,
+    acquisitionType: capabilities.acquisitionType,
+    methodType: draft.methodType,
+    draftVersion: 0,
+    draftParameters: defaultParameters,
+    effectiveLampSwitchWavelengthNm: null,
+    hasUnpublishedChanges: true,
+    latestPublishedRevision: null,
+    revisions: [],
+    createdAtUtc: '',
+    updatedAtUtc: '',
+  };
+}
+
+export const isUnsavedMethod = (detail: WavelengthScanMethodDetail) => detail.methodId === '';
+
 const emptyFields: MethodFormFields = {
   name: '',
   description: '',
@@ -165,6 +204,8 @@ function parseDraftInputs(fields: MethodFormFields): {
 
 export function isMethodDirty(detail: WavelengthScanMethodDetail | null, fields: MethodFormFields): boolean {
   if (!detail) return false;
+  // A new method exists only locally until its first save.
+  if (isUnsavedMethod(detail)) return true;
   const savedFields = fieldsFromDetail(detail);
 
   return (
@@ -204,11 +245,13 @@ function buildCopyDraftName(baseName: string): string {
 }
 
 export function createMethodEditorController(
-  methodId: string,
+  target: string | NewMethodDraft,
   api: MethodApiClient,
   onMetaChange?: (meta: { title: string; dirty: boolean }) => void,
   onReleased?: () => void,
+  onPersisted?: (detail: WavelengthScanMethodDetail) => void,
 ) {
+  let methodId = typeof target === 'string' ? target : '';
   const store = createStore<MethodEditorState>()(() => ({
     methodId,
     loadState: 'idle',
@@ -240,10 +283,11 @@ export function createMethodEditorController(
     if (loadState === 'loading' || (!force && loadState === 'ready')) return;
     store.setState({ loadState: 'loading', loadError: '', actionError: '' });
     try {
-      const [detail, capabilities] = await Promise.all([
-        api.getMethod(methodId),
+      const [loaded, capabilities] = await Promise.all([
+        methodId ? api.getMethod(methodId) : Promise.resolve(null),
         store.getState().capabilities ? Promise.resolve(store.getState().capabilities!) : api.getCapabilities(),
       ]);
+      const detail = loaded ?? unsavedDetail(target as NewMethodDraft, capabilities);
       const fields = fieldsFromDetail(detail);
       store.setState((prev) => ({
         loadState: 'ready',
@@ -306,12 +350,24 @@ export function createMethodEditorController(
       conflictActionError: '',
     });
     try {
-      const saved = await api.saveDraft(methodId, {
-        expectedDraftVersion: submittedDraftVersion,
-        name: parsed.name,
-        description: parsed.description,
-        parameters: parsed.parameters,
-      });
+      const saved = isUnsavedMethod(submittedDetail)
+        ? await api.create({
+            methodType: submittedDetail.methodType,
+            name: parsed.name,
+            description: parsed.description,
+            parameters: parsed.parameters,
+          })
+        : await api.saveDraft(methodId, {
+            expectedDraftVersion: submittedDraftVersion,
+            name: parsed.name,
+            description: parsed.description,
+            parameters: parsed.parameters,
+          });
+      if (!methodId) {
+        methodId = saved.methodId;
+        store.setState({ methodId });
+        onPersisted?.(saved);
+      }
       if (store.getState().methodId !== methodId) return false;
       const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
       store.setState((prev) => ({
@@ -362,7 +418,8 @@ export function createMethodEditorController(
 
   async function validate(): Promise<MethodValidationResult | null> {
     const state = store.getState();
-    if (state.loadState !== 'ready' || !state.detail || state.busy !== null) return null;
+    // Server validation is scoped to an existing method.
+    if (state.loadState !== 'ready' || !state.detail || isUnsavedMethod(state.detail) || state.busy !== null) return null;
     const parsed = parseDraftInputs(state.fields);
     if (!parsed.parameters) {
       const result: MethodValidationResult = {
