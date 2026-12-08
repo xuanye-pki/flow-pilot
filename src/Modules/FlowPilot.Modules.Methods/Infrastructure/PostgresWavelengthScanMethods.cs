@@ -58,6 +58,15 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
 
     public Lambda35PeakCapabilities GetLambda35PeakCapabilities() => MpWavelengthScanMethodRules.Capabilities;
 
+    public MethodValidationResult ValidateDraft(ValidateWavelengthScanMethodRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return MpWavelengthScanMethodRules.ValidateForPublish(request.Name, request.Description, request.Parameters);
+    }
+
+    public bool TryResolveSlitPositionIndex(double slitBandwidthNm, out int positionIndex) =>
+        MpWavelengthScanMethodRules.TryResolveSlitPositionIndex(slitBandwidthNm, out positionIndex);
+
     public async Task<IReadOnlyList<WavelengthScanMethodSummary>> ListAsync(string? query = null, CancellationToken ct = default)
     {
         await using var connection = new NpgsqlConnection(connectionString);

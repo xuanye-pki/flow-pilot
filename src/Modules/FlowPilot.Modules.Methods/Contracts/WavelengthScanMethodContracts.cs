@@ -161,6 +161,8 @@ public sealed record Lambda35PeakCapabilities(
 public interface IWavelengthScanMethods
 {
     Lambda35PeakCapabilities GetLambda35PeakCapabilities();
+    MethodValidationResult ValidateDraft(ValidateWavelengthScanMethodRequest request);
+    bool TryResolveSlitPositionIndex(double slitBandwidthNm, out int positionIndex);
     Task<IReadOnlyList<WavelengthScanMethodSummary>> ListAsync(string? query = null, CancellationToken ct = default);
     Task<CreateWavelengthScanMethodResult> CreateAsync(CreateWavelengthScanMethodRequest request, CancellationToken ct = default);
     Task<WavelengthScanMethodDetail?> GetMethodAsync(Guid methodId, CancellationToken ct = default);

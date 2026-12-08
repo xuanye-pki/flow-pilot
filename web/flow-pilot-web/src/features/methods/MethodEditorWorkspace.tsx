@@ -18,6 +18,7 @@ import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
+import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { useQueryClient } from '@tanstack/react-query';
 import { useStore } from 'zustand';
@@ -106,9 +107,16 @@ export function MethodEditorWorkspace({
     conflictActionError,
   } = state;
   const dirty = isMethodDirty(detail, fields);
+  const latestPublishedRevNumber = detail.latestPublishedRevision?.revisionNumber ?? null;
+  const alreadyPublishedUnchanged = !dirty && !detail.hasUnpublishedChanges && latestPublishedRevNumber !== null;
   const dualLamp = fields.uvLampEnabled && fields.visibleLampEnabled;
   const selectedSpeed = capabilities.speeds.find((s) => s.code === fields.scanSpeedCode);
-  const nextRevisionNumber = (detail.latestPublishedRevision?.revisionNumber ?? 0) + 1;
+  const nextRevisionNumber = (latestPublishedRevNumber ?? 0) + 1;
+  const publishDisabledReason = dirty
+    ? '当前存在未保存的草稿更改，请先保存草稿后再发布'
+    : alreadyPublishedUnchanged
+      ? `当前草稿已发布为 V${latestPublishedRevNumber}，修改并保存草稿后可发布新版本`
+      : '';
 
   function focusField(field: string) {
     if (field === 'name' || field === 'description') {
@@ -231,14 +239,18 @@ export function MethodEditorWorkspace({
           >
             {busy === 'validate' ? '校验中…' : '校验'}
           </Button>
-          <Button
-            ref={publishButtonRef}
-            variant="contained"
-            disabled={busy !== null || dirty}
-            onClick={() => setConfirmPublishOpen(true)}
-          >
-            {busy === 'publish' ? '发布中…' : '发布'}
-          </Button>
+          <Tooltip title={publishDisabledReason}>
+            <span>
+              <Button
+                ref={publishButtonRef}
+                variant="contained"
+                disabled={busy !== null || dirty || alreadyPublishedUnchanged}
+                onClick={() => setConfirmPublishOpen(true)}
+              >
+                {busy === 'publish' ? '发布中…' : '发布'}
+              </Button>
+            </span>
+          </Tooltip>
           <Button
             variant="outlined"
             onClick={() => setSection('history')}
@@ -301,6 +313,12 @@ export function MethodEditorWorkspace({
             {dirty && (
               <Alert severity="info">
                 当前存在未保存的草稿更改；请先点击“保存草稿”后再执行“发布”。
+              </Alert>
+            )}
+
+            {alreadyPublishedUnchanged && (
+              <Alert severity="info">
+                当前草稿已发布为 V{latestPublishedRevNumber}，修改并保存草稿后可发布新版本。
               </Alert>
             )}
 

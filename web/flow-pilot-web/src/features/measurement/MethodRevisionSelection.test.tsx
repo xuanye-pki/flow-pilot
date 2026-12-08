@@ -442,4 +442,81 @@ describe('Measurement method revision selection', () => {
     });
     expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
   }, 20_000);
+
+  it('re-fetches method-check automatically and unblocks start when systemStatus transitions from blocked to ready', async () => {
+    const user = userEvent.setup();
+    const v1 = makeV1Revision();
+    let currentStatus = makeOpenStatus();
+    currentStatus.canAcceptNewWork = false;
+    currentStatus.serverPermit.canAcceptNewWork = false;
+    currentStatus.serverPermit.gateState = 'BlockedReconciling';
+    currentStatus.deviceHostReadiness.instrumentLinkState = 'OFFLINE_RETRYING';
+    currentStatus.deviceHostReadiness.instrumentState = 'Unknown';
+    currentStatus.deviceHostReadiness.canExecuteNewScan = false;
+
+    const statusHandlers = new Set<Parameters<AcquisitionRealtimeClient['onSystemStatusChanged']>[0]>();
+    const realtime: AcquisitionRealtimeClient = {
+      ...makeRealtime(),
+      onSystemStatusChanged: (handler) => {
+        statusHandlers.add(handler);
+        return () => statusHandlers.delete(handler);
+      },
+    };
+
+    const { apiClient, methods, checkMethodRevision } = createClients({
+      revisions: [v1],
+      status: currentStatus,
+      checkOverride: (rev) => ({
+        isCompatible: true,
+        canStartAcquisition: currentStatus.canAcceptNewWork,
+        targetInstrument: {
+          instrumentId: currentStatus.instrumentId,
+          displayName: 'Lambda 35 Peak #1',
+          model: 'Lambda 35 Peak',
+          protocolModel: 'GA',
+          serialNumber: 'SIM-L35-7001',
+          isEnabled: true,
+          isVerified: true,
+          instrumentLinkState: currentStatus.deviceHostReadiness.instrumentLinkState,
+          instrumentState: currentStatus.deviceHostReadiness.instrumentState,
+          canAcceptNewWork: currentStatus.canAcceptNewWork,
+        },
+        revision: rev,
+        compatibilityIssues: [],
+        readinessBlockingReasons: currentStatus.canAcceptNewWork
+          ? []
+          : [{ code: 'DeviceHostDisconnected', message: 'DeviceHost 通信未连接，当前无法开始扫描。', field: null }],
+      }),
+    });
+    apiClient.getSystemStatus = vi.fn(async () => currentStatus);
+
+    render(<Workbench methods={methods} apiClient={apiClient} realtimeClient={realtime} />);
+
+    await user.click(await screen.findByRole('button', { name: '使用已发布方法' }));
+    const select = await screen.findByRole('combobox', { name: '已发布方法修订' });
+    await waitFor(() => expect(within(select).getByRole('option', { name: 'M-001 · 标准吸光度扫描 · V1' })).toBeInTheDocument());
+    await user.selectOptions(select, v1.revisionId);
+
+    await waitFor(() => {
+      expect(screen.getByText(/开始受阻：DeviceHost 通信未连接/)).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
+    const initialCalls = checkMethodRevision.mock.calls.length;
+
+    // Transition live systemStatus to ready and push SystemStatusChanged realtime notification
+    currentStatus = makeOpenStatus();
+    for (const h of statusHandlers) {
+      h({
+        instrumentId: 'inst-phoenix-1',
+        gateState: 'Open',
+        reason: null,
+        timestampUtc: '2026-12-08T00:15:00Z',
+      });
+    }
+
+    await waitFor(() => {
+      expect(checkMethodRevision.mock.calls.length).toBeGreaterThan(initialCalls);
+      expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled();
+    });
+  }, 20_000);
 });

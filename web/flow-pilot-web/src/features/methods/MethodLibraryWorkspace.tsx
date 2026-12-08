@@ -107,7 +107,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod }: Met
           alignItems: 'center',
           justifyContent: 'space-between',
           flexWrap: 'wrap',
-          gap: 'var(--wb-sm, 8px)',
+          gap: 'var(--wb-space-sm)',
           px: 'var(--wb-inset)',
           py: 'var(--wb-space-sm)',
           bgcolor: 'background.paper',

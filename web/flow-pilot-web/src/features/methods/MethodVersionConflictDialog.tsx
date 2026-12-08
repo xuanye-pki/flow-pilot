@@ -275,7 +275,7 @@ export function MethodVersionConflictDialog({
                             variant="outlined"
                             color={row.serverChanged && row.workingChanged ? 'error' : row.serverChanged ? 'warning' : 'primary'}
                             label={row.serverChanged && row.workingChanged ? '双向差异' : row.serverChanged ? '服务端变更' : '本地修改'}
-                            sx={{ height: 18, fontSize: '11px' }}
+                            sx={{ height: 22, fontSize: 12 }}
                           />
                         )}
                       </Stack>

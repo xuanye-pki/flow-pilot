@@ -110,11 +110,31 @@ internal static class PassiveScanMethodRules
     public static double ResolveSpeedNmPerMin(uint scanSpeedCode) =>
         SpeedSpecs.TryGetValue(scanSpeedCode, out var spec) ? spec.SpeedNmPerMin : 0.0;
 
-    public static string ResolveResultUnit(string? measurementMode) => measurementMode switch
+    public static string ResolveResultUnit(string? measurementMode, string? sourceKind = null)
     {
-        "PercentTransmittance" => "%T",
-        _ => "A",
-    };
+        if (string.IsNullOrWhiteSpace(measurementMode))
+        {
+            if (string.Equals(sourceKind, "Manual", StringComparison.Ordinal))
+            {
+                return "A";
+            }
+
+            throw new ArgumentOutOfRangeException(
+                nameof(measurementMode),
+                measurementMode,
+                "MeasurementMode is required to resolve result unit.");
+        }
+
+        return measurementMode switch
+        {
+            "Absorbance" => "A",
+            "PercentTransmittance" => "%T",
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(measurementMode),
+                measurementMode,
+                $"Unsupported measurement mode '{measurementMode}'."),
+        };
+    }
 
     public static string? ValidateMethodRevision(MethodRevisionLookupOutcome revision)
     {
@@ -247,7 +267,9 @@ internal static class PassiveScanMethodRules
             MethodRevisionNumber: revision.RevisionNumber,
             ScanSpeedNmPerMin: revision.ScanSpeedNmPerMin > 0 ? revision.ScanSpeedNmPerMin : ResolveSpeedNmPerMin(revision.ScanSpeedCode),
             MeasurementMode: revision.MeasurementMode,
-            ResultUnit: string.IsNullOrWhiteSpace(revision.ResultUnit) ? ResolveResultUnit(revision.MeasurementMode) : revision.ResultUnit,
+            ResultUnit: string.IsNullOrWhiteSpace(revision.ResultUnit)
+                ? ResolveResultUnit(revision.MeasurementMode, sourceKind: "PublishedMethod")
+                : revision.ResultUnit,
             SlitBandwidthNm: revision.SlitBandwidthNm,
             SlitPositionIndex: revision.SlitPositionIndex,
             UvLampEnabled: revision.UvLampEnabled,

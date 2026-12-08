@@ -565,4 +565,90 @@ describe('Method-based acquisition and device evidence UI', () => {
     await user.type(searchInput, '%T');
     expect(await screen.findByRole('button', { name: 'PctT-Sample-01' })).toBeInTheDocument();
   }, 20_000);
+
+  it('preserves raw unknown measurement mode without coercing to A, displays — when absent, and uses Chinese outcome label', async () => {
+    const user = userEvent.setup();
+    const rev = makeRevision();
+    const unknownModeAcq = makeMethodAcquisition(rev, {
+      acquisitionId: '66666666-6666-6666-6666-666666666601',
+      sampleLabel: 'UnknownMode-Sample-01',
+      state: 'Failed',
+      coverageState: 'None',
+      receivedPointCount: 0,
+      artifactId: null,
+      failureReason: '未知测量模式未受支持',
+      measurementMode: 'PercentReflectance',
+      resultUnit: undefined,
+      methodSnapshot: {
+        ...makeMethodAcquisition(rev).methodSnapshot,
+        measurementMode: 'PercentReflectance',
+        resultUnit: undefined,
+      },
+      deviceEvidence: null,
+    });
+
+    const absentModeAcq: AcquisitionRecord = {
+      acquisitionId: '66666666-6666-6666-6666-666666666602',
+      requestId: '33333333-3333-3333-3333-333333333398',
+      instrumentId: 'inst-phoenix-1',
+      operationId: null,
+      sampleLabel: 'AbsentMode-Sample-02',
+      methodSnapshot: {
+        startWavelengthNm: 600,
+        endWavelengthNm: 400,
+        intervalNm: 1,
+        scanSpeedCode: 7,
+        expectedPointCount: 201,
+        actionType: 'PassiveScan',
+        actionVersion: 1,
+        semanticDigest: 'absent-digest',
+      },
+      coverageState: 'Full',
+      receivedPointCount: 201,
+      expectedPointCount: 201,
+      artifactId: null,
+      state: 'Completed',
+      failureReason: null,
+      version: 1,
+      createdAtUtc: '2026-12-06T09:00:00Z',
+      updatedAtUtc: '2026-12-06T09:01:00Z',
+    };
+
+    const apiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => makeOpenStatus()),
+      listAcquisitions: vi.fn(async () => ({ items: [unknownModeAcq, absentModeAcq], totalCount: 2 })),
+      getAcquisition: vi.fn(async (id) => (id === absentModeAcq.acquisitionId ? absentModeAcq : unknownModeAcq)),
+      getSpectrum: vi.fn(async (id) => ({
+        acquisitionId: id,
+        artifactId: null,
+        isPartial: true,
+        pointCount: 0,
+        xUnit: 'nm',
+        yUnit: '',
+        points: [],
+      })),
+      getArtifactInfo: vi.fn(async () => null),
+      startAcquisition: vi.fn(),
+      stopAcquisition: vi.fn(),
+      confirmRecovery: vi.fn(),
+      rebuildInstrumentSession: vi.fn(),
+    };
+
+    render(<Workbench apiClient={apiClient} realtimeClient={makeRealtime()} />);
+
+    const detailSection = await screen.findByRole('region', { name: /UnknownMode-Sample-01/i });
+    expect(within(detailSection).getByText(/结果说明：/)).toBeInTheDocument();
+    expect(within(detailSection).queryByText(/Outcome Detail:/)).not.toBeInTheDocument();
+    expect(within(detailSection).getByText('PercentReflectance')).toBeInTheDocument();
+    expect(within(detailSection).getByText('单位 PercentReflectance')).toBeInTheDocument();
+    expect(within(detailSection).queryByText('单位 A')).not.toBeInTheDocument();
+
+    // History table shows raw server code for unknown mode and '—' for absent mode/unit (never coerces to 'A')
+    await user.click(screen.getByRole('button', { name: '打开 采集历史' }));
+    await screen.findByRole('heading', { name: '采集历史', level: 1 });
+    await waitFor(() => {
+      expect(screen.getByText('PercentReflectance')).toBeInTheDocument();
+      expect(screen.queryByText(/^A$/)).not.toBeInTheDocument();
+    });
+  }, 20_000);
 });

@@ -103,10 +103,28 @@ export function MeasurementWorkspace({
 
   const targetInstrumentId = systemStatus?.instrumentId;
   const hasServerCheck = Boolean(runtime.api.checkMethodRevision);
+  const readinessKey = systemStatus
+    ? [
+        serverReachable ? '1' : '0',
+        systemStatus.canAcceptNewWork ? '1' : '0',
+        systemStatus.instrumentId,
+        systemStatus.currentInstrument?.serialNumber ?? '',
+        systemStatus.serverPermit.gateState,
+        systemStatus.serverPermit.requiresOperatorConfirmation ? '1' : '0',
+        systemStatus.serverPermit.hasUnknownOperation ? '1' : '0',
+        systemStatus.deviceHostReadiness.instrumentLinkState,
+        systemStatus.deviceHostReadiness.instrumentState,
+        systemStatus.deviceHostReadiness.canExecuteNewScan ? '1' : '0',
+        systemStatus.deviceHostReadiness.controlStreamConnected ? '1' : '0',
+        systemStatus.deviceHostReadiness.spectrumStreamConnected ? '1' : '0',
+        systemStatus.deviceHostReadiness.blockingReasons.map((r) => r.code).join(','),
+      ].join('|')
+    : `offline|${serverReachable ? '1' : '0'}`;
   const methodCheckQuery = useQuery({
-    queryKey: ['measurement', 'method-check', selectedRevisionId, targetInstrumentId ?? ''],
+    queryKey: ['measurement', 'method-check', selectedRevisionId, targetInstrumentId ?? '', readinessKey],
     queryFn: () => runtime.api.checkMethodRevision!(selectedRevisionId, targetInstrumentId),
     enabled: hasServerCheck && parameterSource === 'method' && selectedRevisionId.length > 0,
+    staleTime: 0,
     retry: false,
   });
 

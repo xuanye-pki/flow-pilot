@@ -62,7 +62,18 @@ public static class AcquisitionEndpoints
         static async Task<IResult> StartAcquisitionAsync(
             StartAcquisitionHttpRequest body, IServiceProvider sp, CancellationToken ct)
         {
-            if (body.MethodRevisionId is { } methodRevisionId && methodRevisionId != Guid.Empty)
+            var service = sp.GetRequiredService<IMeasurementAcquisitionService>();
+            var normalizedIdempotencyKey = string.IsNullOrWhiteSpace(body.IdempotencyKey)
+                ? null
+                : body.IdempotencyKey.Trim();
+
+            var existingByKey = normalizedIdempotencyKey is not null
+                ? await service.GetAcquisitionByIdempotencyKeyAsync(normalizedIdempotencyKey, ct).ConfigureAwait(false)
+                : null;
+
+            if (existingByKey is null &&
+                body.MethodRevisionId is { } methodRevisionId &&
+                methodRevisionId != Guid.Empty)
             {
                 var methods = sp.GetService<IWavelengthScanMethods>();
                 if (methods is not null)
@@ -86,10 +97,9 @@ public static class AcquisitionEndpoints
                 }
             }
 
-            var service = sp.GetRequiredService<IMeasurementAcquisitionService>();
             var result = await service.StartAcquisitionAsync(
                 new StartAcquisitionRequest(
-                    IdempotencyKey: body.IdempotencyKey ?? Guid.NewGuid().ToString("N"),
+                    IdempotencyKey: normalizedIdempotencyKey ?? Guid.NewGuid().ToString("N"),
                     InstrumentId: body.InstrumentId,
                     StartWavelengthNm: body.StartWavelengthNm,
                     EndWavelengthNm: body.EndWavelengthNm,
@@ -967,7 +977,7 @@ public static class AcquisitionEndpoints
             }
         }
 
-        EvaluateMethodConfigurationCompatibility(revision, capabilities, compatibilityIssues);
+        EvaluateMethodConfigurationCompatibility(revision, capabilities, methods, compatibilityIssues);
 
         if (workstation is not null &&
             (string.IsNullOrEmpty(targetInstrumentId) || workstation.Selection.ActiveInstrumentId != targetInstrumentId))
@@ -1113,6 +1123,7 @@ public static class AcquisitionEndpoints
     private static void EvaluateMethodConfigurationCompatibility(
         WavelengthScanMethodRevision revision,
         Lambda35PeakCapabilities capabilities,
+        IWavelengthScanMethods methods,
         List<MethodCompatibilityIssueHttpDto> issues)
     {
         if (!string.Equals(revision.AcquisitionType, capabilities.AcquisitionType, StringComparison.Ordinal))
@@ -1122,54 +1133,13 @@ public static class AcquisitionEndpoints
                 $"方法采集类型（{revision.AcquisitionType}）与当前工作区支持的 {capabilities.AcquisitionType} 不匹配。"));
         }
 
-        var p = revision.Parameters;
-        var modeCap = capabilities.MeasurementModes.FirstOrDefault(m =>
-            string.Equals(m.Value, p.MeasurementMode, StringComparison.Ordinal));
-        if (modeCap is null || !modeCap.Enabled)
+        var validation = methods.ValidateDraft(new ValidateWavelengthScanMethodRequest(
+            revision.MethodName,
+            revision.MethodDescription,
+            revision.Parameters));
+        foreach (var issue in validation.Issues)
         {
-            issues.Add(new MethodCompatibilityIssueHttpDto(
-                "UnsupportedMeasurementMode",
-                modeCap is not null
-                    ? $"当前仪器能力尚未启用 {modeCap.Label} 测量模式。"
-                    : $"不支持的测量模式：{p.MeasurementMode}。",
-                "measurementMode"));
-        }
-
-        if (!capabilities.Slits.Any(s => Math.Abs(s.BandwidthNm - p.SlitBandwidthNm) < 1e-9))
-        {
-            issues.Add(new MethodCompatibilityIssueHttpDto(
-                "UnsupportedSlitBandwidth",
-                $"{capabilities.TargetModel} 仅支持 0.5、1.0、2.0 或 4.0 nm 狭缝带宽，不支持 {p.SlitBandwidthNm} nm。",
-                "slitBandwidthNm"));
-        }
-
-        var speedCap = capabilities.Speeds.FirstOrDefault(s => s.Code == p.ScanSpeedCode);
-        if (speedCap is null ||
-            p.IntervalNm + 1e-9 < speedCap.MinIntervalNm ||
-            p.IntervalNm - 1e-9 > speedCap.MaxIntervalNm)
-        {
-            issues.Add(new MethodCompatibilityIssueHttpDto(
-                "UnsupportedSpeedInterval",
-                "扫描速度或采点间隔超出当前仪器支持范围。",
-                "intervalNm"));
-        }
-
-        if (!p.UvLampEnabled && !p.VisibleLampEnabled)
-        {
-            issues.Add(new MethodCompatibilityIssueHttpDto(
-                "NoLampEnabled",
-                "UV 灯与可见光灯至少需启用一个。",
-                "uvLampEnabled"));
-        }
-        else if (p.UvLampEnabled && p.VisibleLampEnabled &&
-            (p.LampSwitchWavelengthNm is not { } switchNm ||
-             switchNm < capabilities.MinLampSwitchWavelengthNm ||
-             switchNm > capabilities.MaxLampSwitchWavelengthNm))
-        {
-            issues.Add(new MethodCompatibilityIssueHttpDto(
-                "InvalidLampSwitchWavelength",
-                $"双灯模式下，灯切换波长必须在 {capabilities.MinLampSwitchWavelengthNm} 至 {capabilities.MaxLampSwitchWavelengthNm} nm 之间。",
-                "lampSwitchWavelengthNm"));
+            issues.Add(new MethodCompatibilityIssueHttpDto(issue.Code, issue.Message, issue.Field));
         }
     }
 

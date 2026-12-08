@@ -3040,10 +3040,31 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             return new OpticalSetupOutcome(false, false, evidence);
         }
 
-        // 1. Readiness & baseline/reference verification (Supported Mode + Idle + Calibration + Dark/Reference signal).
+        // 1. Pre-apply readiness & parameter bounds checks (before mutating hardware).
         if (optical.MeasurementMode is not ("Absorbance" or "PercentTransmittance"))
         {
             return await FailValidationAsync($"不支持的测量模式：{optical.MeasurementMode}。").ConfigureAwait(false);
+        }
+
+        if (optical.SlitPositionIndex is < 0 or > 3)
+        {
+            return await FailValidationAsync($"不支持的狭缝位置索引：{optical.SlitPositionIndex}。").ConfigureAwait(false);
+        }
+
+        if (!optical.UvLampEnabled && !optical.VisibleLampEnabled)
+        {
+            return await FailValidationAsync("UV 灯与可见光灯至少需启用一个。").ConfigureAwait(false);
+        }
+
+        var isDualLamp = optical.UvLampEnabled && optical.VisibleLampEnabled;
+        if (isDualLamp && (optical.LampSwitchWavelengthNm is not { } preCheckSwitchNm || preCheckSwitchNm < 280 || preCheckSwitchNm > 450))
+        {
+            return await FailValidationAsync("双灯模式下缺少有效的灯切换波长（280 至 450 nm）。").ConfigureAwait(false);
+        }
+
+        if ((uint)command.ScanSpeed > 10u)
+        {
+            return await FailValidationAsync($"不支持的扫描速度码：{(uint)command.ScanSpeed}。").ConfigureAwait(false);
         }
 
         var sysStateEx = await _transport.SendSingleResponseAsync(
@@ -3078,43 +3099,13 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             return await FailValidationAsync("仪器开机校准未完成（GetPowerOnCalibrationState=0），无法应用光学设置并开始扫描。").ConfigureAwait(false);
         }
 
-        var darkEx = await _transport.SendSingleResponseAsync(
-            PhoenixCommandIds.GetDarkSignal,
-            arguments: null,
-            _options.CommandTimeout).ConfigureAwait(false);
-        if (!darkEx.Succeeded || darkEx.FinalResponse is not { ResponseType: PhoenixResponseType.Success, Data.Length: >= 1 })
-        {
-            return await FailExchangeAsync(darkEx, "GetDarkSignal").ConfigureAwait(false);
-        }
-
-        var refEx = await _transport.SendSingleResponseAsync(
-            PhoenixCommandIds.ReadPoint,
-            arguments: null,
-            _options.CommandTimeout).ConfigureAwait(false);
-        if (!refEx.Succeeded || refEx.FinalResponse is not { ResponseType: PhoenixResponseType.Success, Data.Length: >= 8 })
-        {
-            return await FailExchangeAsync(refEx, "ReadPoint").ConfigureAwait(false);
-        }
-
-        var (sampleAdc, referenceAdc) = PhoenixPayloadCodec.DecodePointPair(refEx.FinalResponse.Data);
-        if (referenceAdc <= 0 || sampleAdc <= 0)
-        {
-            return await FailValidationAsync($"参比/暗电流基线能量检查未通过（SampleADC={sampleAdc}, ReferenceADC={referenceAdc}）。").ConfigureAwait(false);
-        }
-
         readinessVerified = true;
-        baselineOrReferenceVerified = true;
         await Journal.UpdateOperationOpticalEvidenceAsync(
             command.OperationId,
             JsonSerializer.Serialize(BuildEvidence(null), EvidenceJsonOptions)).ConfigureAwait(false);
 
         // 2. Apply optical settings: slit -> lamps -> (optional) lamp switch -> scan speed.
         stage = "SlitSetup";
-        if (optical.SlitPositionIndex is < 0 or > 3)
-        {
-            return await FailValidationAsync($"不支持的狭缝位置索引：{optical.SlitPositionIndex}。").ConfigureAwait(false);
-        }
-
         var slitEx = await _transport.SendMultiResponseAsync(
             PhoenixCommandIds.MoveSlitsPositionIndex,
             [(byte)optical.SlitPositionIndex],
@@ -3130,11 +3121,6 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             JsonSerializer.Serialize(BuildEvidence(null), EvidenceJsonOptions)).ConfigureAwait(false);
 
         stage = "LampSetup";
-        if (!optical.UvLampEnabled && !optical.VisibleLampEnabled)
-        {
-            return await FailValidationAsync("UV 灯与可见光灯至少需启用一个。").ConfigureAwait(false);
-        }
-
         byte targetMask = 0x03;
         byte opsMask = 0x00;
         if (optical.UvLampEnabled) opsMask |= 0x01;
@@ -3154,15 +3140,10 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             command.OperationId,
             JsonSerializer.Serialize(BuildEvidence(null), EvidenceJsonOptions)).ConfigureAwait(false);
 
-        var isDualLamp = optical.UvLampEnabled && optical.VisibleLampEnabled;
         if (isDualLamp)
         {
             stage = "LampSwitchSetup";
-            if (optical.LampSwitchWavelengthNm is not { } switchNm)
-            {
-                return await FailValidationAsync("双灯模式下缺少有效的灯切换波长。").ConfigureAwait(false);
-            }
-
+            var switchNm = optical.LampSwitchWavelengthNm!.Value;
             var switchEx = await _transport.SendMultiResponseAsync(
                 PhoenixCommandIds.SetLampChangePoint,
                 PhoenixPayloadCodec.EncodeInt32(switchNm),
@@ -3348,6 +3329,40 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 $"扫描速度回读核验不符：请求速度码 {(uint)command.ScanSpeed}，实际速度码 {verifiedScanSpeedCode}。").ConfigureAwait(false);
         }
 
+        await Journal.UpdateOperationOpticalEvidenceAsync(
+            command.OperationId,
+            JsonSerializer.Serialize(BuildEvidence(null), EvidenceJsonOptions)).ConfigureAwait(false);
+
+        // 4. Baseline/reference verification under the applied optical conditions before ScanPassive.
+        stage = "BaselineVerification";
+        var darkEx = await _transport.SendSingleResponseAsync(
+            PhoenixCommandIds.GetDarkSignal,
+            arguments: null,
+            _options.CommandTimeout).ConfigureAwait(false);
+        if (!darkEx.Succeeded || darkEx.FinalResponse is not { ResponseType: PhoenixResponseType.Success, Data.Length: >= 1 })
+        {
+            return await FailExchangeAsync(darkEx, "GetDarkSignal").ConfigureAwait(false);
+        }
+
+        var refEx = await _transport.SendSingleResponseAsync(
+            PhoenixCommandIds.ReadPoint,
+            arguments: null,
+            _options.CommandTimeout).ConfigureAwait(false);
+        if (!refEx.Succeeded || refEx.FinalResponse is not { ResponseType: PhoenixResponseType.Success, Data.Length: >= 8 })
+        {
+            return await FailExchangeAsync(refEx, "ReadPoint").ConfigureAwait(false);
+        }
+
+        var (sampleAdc, referenceAdc) = PhoenixPayloadCodec.DecodePointPair(refEx.FinalResponse.Data);
+        var adcValid = optical.MeasurementMode == "PercentTransmittance"
+            ? sampleAdc >= 0 && referenceAdc > 0
+            : sampleAdc > 0 && referenceAdc > 0;
+        if (!adcValid)
+        {
+            return await FailValidationAsync($"参比/暗电流基线能量检查未通过（SampleADC={sampleAdc}, ReferenceADC={referenceAdc}）。").ConfigureAwait(false);
+        }
+
+        baselineOrReferenceVerified = true;
         stage = "ScanExecution";
         var verifiedEvidence = BuildEvidence(null);
         await Journal.UpdateOperationOpticalEvidenceAsync(

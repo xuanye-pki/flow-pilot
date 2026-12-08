@@ -17,10 +17,9 @@ internal sealed class MethodRevisionLookupPortAdapter(IWavelengthScanMethods met
         var revision = await methods.GetRevisionAsync(revisionId, cancellationToken).ConfigureAwait(false);
         if (revision is not null)
         {
-            var capabilities = methods.GetLambda35PeakCapabilities();
-            var slitIndex = capabilities.Slits
-                .FirstOrDefault(s => Math.Abs(s.BandwidthNm - revision.Parameters.SlitBandwidthNm) < 1e-9)?
-                .ProtocolPositionIndex ?? -1;
+            var slitIndex = methods.TryResolveSlitPositionIndex(revision.Parameters.SlitBandwidthNm, out var resolvedSlitIndex)
+                ? resolvedSlitIndex
+                : -1;
 
             return new MethodRevisionLookupOutcome(
                 Status: MethodRevisionLookupStatus.Published,

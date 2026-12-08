@@ -12,6 +12,17 @@ import { useWorkbenchGrid } from './gridTheme';
 const modules = [ClientSideRowModelModule];
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
 
+function resolveHistoryResultUnit(row?: AcquisitionRecord | null): string {
+  if (!row) return '—';
+  const explicitUnit = row.resultUnit || row.methodSnapshot.resultUnit;
+  if (explicitUnit) return explicitUnit;
+  const mode = row.measurementMode || row.methodSnapshot.measurementMode;
+  if (!mode) return '—';
+  if (mode === 'Absorbance') return 'A';
+  if (mode === 'PercentTransmittance') return '%T';
+  return mode;
+}
+
 export function HistoryWorkspace({ runtime, open, dense, visible }: {
   runtime: AcquisitionConsole; open: (row: AcquisitionRecord) => void; dense: boolean; visible: boolean;
 }) {
@@ -38,7 +49,7 @@ export function HistoryWorkspace({ runtime, open, dense, visible }: {
       } },
     { headerName: '状态', flex: 0.7, minWidth: 96, valueGetter: ({ data }) => data ? stateLabels[data.state] : '—' },
     { headerName: '数据覆盖', flex: 0.75, minWidth: 100, valueGetter: ({ data }) => data ? coverageLabels[data.coverageState] : '—' },
-    { headerName: '结果单位', flex: 0.6, minWidth: 84, valueGetter: ({ data }) => data ? (data.resultUnit ?? data.methodSnapshot.resultUnit ?? (data.measurementMode === 'PercentTransmittance' ? '%T' : 'A')) : '—' },
+    { headerName: '结果单位', flex: 0.6, minWidth: 84, valueGetter: ({ data }) => resolveHistoryResultUnit(data) },
     { headerName: '仪器 ID', field: 'instrumentId', flex: 0.95, minWidth: 130 },
     { headerName: '创建时间', field: 'createdAtUtc', flex: 1, minWidth: 155,
       valueFormatter: ({ value }) => value ? dateFormat.format(new Date(value)) : '—' },

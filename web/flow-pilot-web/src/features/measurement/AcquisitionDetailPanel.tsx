@@ -23,12 +23,13 @@ const stateColor: Partial<Record<AcquisitionRecord['state'], ChipProps['color']>
 };
 
 const STAGE_LABELS: Record<string, string> = {
-  ReadinessCheck: '就绪与基线检查',
+  ReadinessCheck: '仪器就绪检查',
   SlitSetup: '狭缝设置',
   LampSetup: '光源设置',
   LampSwitchSetup: '灯切换波长设置',
   SpeedSetup: '扫描速度设置',
   ReadbackVerification: '回读核验',
+  BaselineVerification: '参比与基线核验',
   ScanExecution: '扫描执行',
   Completed: '已完成',
 };
@@ -47,11 +48,20 @@ function formatStage(stage: string): string {
   return label ? `${label} (${stage})` : stage;
 }
 
-function formatMeasurementMode(mode?: string, unit?: string): string {
-  const effectiveUnit = unit || (mode === 'PercentTransmittance' ? '%T' : 'A');
-  if (!mode || mode === 'Absorbance') return `吸光度 (${effectiveUnit})`;
-  if (mode === 'PercentTransmittance') return `透射率 (${effectiveUnit})`;
-  return `${mode} (${effectiveUnit})`;
+function resolveDisplayResultUnit(mode?: string | null, unit?: string | null): string | null {
+  if (unit) return unit;
+  if (mode === 'Absorbance') return 'A';
+  if (mode === 'PercentTransmittance') return '%T';
+  return mode ?? null;
+}
+
+function formatMeasurementMode(mode?: string | null, unit?: string | null): string {
+  if (!mode && !unit) return '—';
+  const effectiveUnit = resolveDisplayResultUnit(mode, unit);
+  if (mode === 'Absorbance') return `吸光度 (${effectiveUnit ?? 'A'})`;
+  if (mode === 'PercentTransmittance') return `透射率 (${effectiveUnit ?? '%T'})`;
+  if (mode && unit && unit !== mode) return `${mode} (${unit})`;
+  return mode ?? unit ?? '—';
 }
 
 export interface MethodRevisionLinkRef {
@@ -98,8 +108,8 @@ export function AcquisitionDetailPanel({
   const methodCode = acquisition.methodCode ?? snap.methodCode ?? null;
   const methodName = acquisition.methodName ?? snap.methodName ?? null;
   const isPublishedMethod = Boolean(methodRevisionId) || snap.sourceKind === 'PublishedMethod';
-  const measurementMode = acquisition.measurementMode ?? snap.measurementMode ?? 'Absorbance';
-  const resultUnit = acquisition.resultUnit ?? snap.resultUnit ?? (measurementMode === 'PercentTransmittance' ? '%T' : 'A');
+  const measurementMode = acquisition.measurementMode ?? snap.measurementMode ?? null;
+  const resultUnit = resolveDisplayResultUnit(measurementMode, acquisition.resultUnit ?? snap.resultUnit ?? null);
   const ev = acquisition.deviceEvidence ?? null;
   const unverifiedSet = new Set(ev?.unverifiedFields ?? []);
   const isSingleLamp =
@@ -122,7 +132,7 @@ export function AcquisitionDetailPanel({
           <Chip size="small" label={acquisition.state} color={stateColor[acquisition.state]} />
           <Chip size="small" variant="outlined"
             label={`${acquisition.coverageState} (${acquisition.receivedPointCount}/${acquisition.expectedPointCount} pts)`} />
-          <Chip size="small" variant="outlined" label={`单位 ${resultUnit}`} />
+          <Chip size="small" variant="outlined" label={`单位 ${resultUnit ?? '—'}`} />
         </div>
       </div>
 
@@ -177,7 +187,7 @@ export function AcquisitionDetailPanel({
             )}
             {(ev?.blockingReason || acquisition.failureReason) && (
               <div>
-                <strong>Outcome Detail:</strong> {ev?.blockingReason ?? acquisition.failureReason}
+                <strong>结果说明：</strong> {ev?.blockingReason ?? acquisition.failureReason}
               </div>
             )}
             {acquisition.operationId && (

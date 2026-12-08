@@ -1097,6 +1097,301 @@ public sealed class MethodAcquisitionEndToEndTests : IAsyncLifetime
         Assert.Equal(revId, spSnapshot.MethodRevisionId);
     }
 
+    [PostgresRequiredFact]
+    public async Task IdempotentReplayAndConflictSurviveInstrumentIncompatibilityAfterOriginalAdmission()
+    {
+        var connectionString = GetPostgresConnectionString()!;
+        var harness = await StartFullStackAsync(connectionString, calibrated: true);
+
+        var rev1 = await CreateAndPublishMethodAsync(harness.HttpClient, "幂等重放方法V1", new
+        {
+            startWavelengthNm = 540.0,
+            endWavelengthNm = 520.0,
+            intervalNm = 2.0,
+            scanSpeedCode = 7,
+            measurementMode = "Absorbance",
+            slitBandwidthNm = 2.0,
+            uvLampEnabled = false,
+            visibleLampEnabled = true,
+            lampSwitchWavelengthNm = 340,
+        });
+
+        var rev2 = await CreateAndPublishMethodAsync(harness.HttpClient, "幂等冲突方法V2", new
+        {
+            startWavelengthNm = 560.0,
+            endWavelengthNm = 520.0,
+            intervalNm = 2.0,
+            scanSpeedCode = 7,
+            measurementMode = "Absorbance",
+            slitBandwidthNm = 1.0,
+            uvLampEnabled = false,
+            visibleLampEnabled = true,
+            lampSwitchWavelengthNm = 340,
+        });
+
+        const string idemKey = "idem-after-incompat-1";
+        using var initialResp = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = idemKey,
+            instrumentId = "inst-phoenix-1",
+            startWavelengthNm = 540.0,
+            endWavelengthNm = 520.0,
+            intervalNm = 2.0,
+            scanSpeedCode = 7u,
+            methodRevisionId = rev1,
+        });
+        Assert.Equal(HttpStatusCode.Accepted, initialResp.StatusCode);
+        var original = (await initialResp.Content.ReadFromJsonAsync<AcquisitionRecord>(JsonOptions))!;
+        var settled = await WaitForTerminalAcquisitionAsync(harness.HttpClient, original.AcquisitionId);
+        Assert.Equal(AcquisitionState.Completed, settled.State);
+
+        // Mutate instrument registration so method-check now reports incompatible (disabled + model changed).
+        await using (var conn = new NpgsqlConnection(connectionString))
+        {
+            await conn.OpenAsync();
+            await conn.ExecuteAsync(
+                """
+                UPDATE instruments.instruments
+                SET is_enabled = false, model = 'OtherSpectro'
+                WHERE instrument_id = 'inst-phoenix-1';
+                """);
+        }
+
+        // 1. Retrying SAME IdempotencyKey + SAME rev1 MUST still return 202 IdempotentReplay!
+        using var replayResp = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = idemKey,
+            instrumentId = "inst-phoenix-1",
+            startWavelengthNm = 540.0,
+            endWavelengthNm = 520.0,
+            intervalNm = 2.0,
+            scanSpeedCode = 7u,
+            methodRevisionId = rev1,
+        });
+        Assert.Equal(HttpStatusCode.Accepted, replayResp.StatusCode);
+        var replayed = (await replayResp.Content.ReadFromJsonAsync<AcquisitionRecord>(JsonOptions))!;
+        Assert.Equal(original.AcquisitionId, replayed.AcquisitionId);
+
+        // 2. Rebinding SAME IdempotencyKey to DIFFERENT rev2 MUST return 409 IdempotencyConflict (NOT 400 MethodIncompatible)!
+        using var conflictResp = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = idemKey,
+            instrumentId = "inst-phoenix-1",
+            startWavelengthNm = 560.0,
+            endWavelengthNm = 520.0,
+            intervalNm = 2.0,
+            scanSpeedCode = 7u,
+            methodRevisionId = rev2,
+        });
+        Assert.Equal(HttpStatusCode.Conflict, conflictResp.StatusCode);
+        var conflictErr = (await conflictResp.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("IdempotencyConflict", conflictErr["code"]!.GetValue<string>());
+
+        // 3. Brand-new IdempotencyKey while instrument is incompatible MUST still be rejected with 400 MethodIncompatible.
+        using var freshIncompatResp = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
+        {
+            idempotencyKey = "idem-fresh-incompat-2",
+            instrumentId = "inst-phoenix-1",
+            startWavelengthNm = 560.0,
+            endWavelengthNm = 520.0,
+            intervalNm = 2.0,
+            scanSpeedCode = 7u,
+            methodRevisionId = rev2,
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, freshIncompatResp.StatusCode);
+        var incompatErr = (await freshIncompatResp.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("MethodIncompatible", incompatErr["code"]!.GetValue<string>());
+        Assert.Equal(1, harness.Faults.ObservedPassiveScanCommands);
+    }
+
+    [PostgresRequiredFact]
+    public async Task AdvancePendingAcquisitionsPublishesLivePreparationStagesWithoutDuplicates()
+    {
+        var connectionString = GetPostgresConnectionString()!;
+        await ResetAndMigrateAsync(connectionString, Path.Combine(_tempDir, "stage-push-lock"));
+
+        var observedStages = new List<string>();
+        var recorder = new RecordingAcquisitionEventPublisher(observedStages);
+        var stagedPort = new StagedEvidenceInstrumentPort();
+        var sciPort = new NoOpScientificDataPort();
+
+        var services = new ServiceCollection();
+        services.AddSingleton<IAcquisitionInstrumentPort>(stagedPort);
+        services.AddSingleton<IAcquisitionScientificDataPort>(sciPort);
+        services.AddSingleton<IAcquisitionEventPublisher>(recorder);
+        services.AddMeasurementRuntime(
+            new MeasurementPersistenceOptions
+            {
+                ConnectionString = connectionString,
+                DefaultInstrumentId = "inst-phoenix-1",
+            },
+            new MeasurementAdvancementOptions
+            {
+                EnableBackgroundWorker = false,
+            });
+        await using var sp = services.BuildServiceProvider();
+        var acqService = sp.GetRequiredService<IMeasurementAcquisitionService>();
+
+        var start = await acqService.StartAcquisitionAsync(new StartAcquisitionRequest(
+            IdempotencyKey: "stage-push-idem-1",
+            InstrumentId: "inst-phoenix-1",
+            StartWavelengthNm: 600,
+            EndWavelengthNm: 590,
+            IntervalNm: 2,
+            ScanSpeedCode: 7));
+        Assert.Equal(StartAcquisitionStatus.Accepted, start.Status);
+
+        // Armed -> Running
+        await acqService.AdvancePendingAcquisitionsOnceAsync();
+        observedStages.Clear();
+
+        var t0 = DateTimeOffset.UtcNow;
+        var evReadiness = new OpticalVerificationEvidence(
+            "ReadinessCheck", null, false, null, null, false, null, null, false, null, false, null, true, false, [], t0);
+        var evReadinessClone = new OpticalVerificationEvidence(
+            "ReadinessCheck", null, false, null, null, false, null, null, false, null, false, null, true, false, [], t0.AddMilliseconds(5));
+        var evSlit = evReadiness with { Stage = "SlitSetup", SlitApplied = true, ObservedAtUtc = t0.AddMilliseconds(10) };
+        var evLamp = evSlit with { Stage = "LampSetup", LampsApplied = true, ObservedAtUtc = t0.AddMilliseconds(20) };
+        var evReadback = evLamp with
+        {
+            Stage = "ReadbackVerification",
+            VerifiedSlitPositionIndex = 2,
+            VerifiedSlitBandwidthNm = 2.0,
+            VerifiedUvLampEnabled = true,
+            VerifiedVisibleLampEnabled = true,
+            ObservedAtUtc = t0.AddMilliseconds(30),
+        };
+
+        stagedPort.EnqueueEvidence(evReadiness);
+        stagedPort.EnqueueEvidence(evReadinessClone); // semantically unchanged -> must NOT push duplicate
+        stagedPort.EnqueueEvidence(evSlit);
+        stagedPort.EnqueueEvidence(evLamp);
+        stagedPort.EnqueueEvidence(evReadback);
+
+        for (var i = 0; i < 5; i++)
+        {
+            await acqService.AdvancePendingAcquisitionsOnceAsync();
+        }
+
+        Assert.Equal(["ReadinessCheck", "SlitSetup", "LampSetup", "ReadbackVerification"], observedStages);
+    }
+
+    private sealed class RecordingAcquisitionEventPublisher(List<string> stages) : IAcquisitionEventPublisher
+    {
+        public ValueTask PublishAcquisitionUpdatedAsync(AcquisitionRecord acquisition, CancellationToken cancellationToken = default)
+        {
+            if (acquisition.DeviceEvidence?.Stage is { } stage)
+            {
+                stages.Add(stage);
+            }
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask PublishSpectrumChunkStagedAsync(Guid acquisitionId, int startIndex, IReadOnlyList<SpectrumPointDto> points, int totalReceivedPoints, string? yUnit = null, CancellationToken cancellationToken = default)
+            => ValueTask.CompletedTask;
+
+        public ValueTask PublishSystemStatusChangedAsync(string instrumentId, string gateState, string? reason, CancellationToken cancellationToken = default)
+            => ValueTask.CompletedTask;
+    }
+
+    private sealed class StagedEvidenceInstrumentPort : IAcquisitionInstrumentPort
+    {
+        private readonly Queue<OpticalVerificationEvidence> _evidenceQueue = new();
+        private OpticalVerificationEvidence? _lastEvidence;
+        private PortOperationExecutionState _state = PortOperationExecutionState.Armed;
+        private Guid _operationId;
+
+        public void EnqueueEvidence(OpticalVerificationEvidence evidence) => _evidenceQueue.Enqueue(evidence);
+
+        public string? GetReconciliationInstrumentId(string defaultInstrumentId) => null;
+
+        public Task<ArmInstrumentOperationOutcome> TryArmOperationInTransactionAsync(System.Data.Common.DbConnection connection, System.Data.Common.DbTransaction transaction, ArmInstrumentOperationCommand command, CancellationToken cancellationToken = default)
+        {
+            _operationId = command.OperationId;
+            _state = PortOperationExecutionState.Armed;
+            return Task.FromResult(new ArmInstrumentOperationOutcome(PortArmStatus.Armed, 1, 1));
+        }
+
+        public Task<InstrumentOperationEvidence?> GetOperationEvidenceAsync(Guid operationId, CancellationToken cancellationToken = default)
+            => Task.FromResult<InstrumentOperationEvidence?>(new InstrumentOperationEvidence(
+                operationId, "inst-phoenix-1", Guid.NewGuid(), 1, 1, 1, _state, 1, null, "cs-1", "as-1"));
+
+        public Task<DispatchInstrumentScanOutcome> DispatchScanAsync(DispatchInstrumentScanCommand command, CancellationToken cancellationToken = default)
+        {
+            _state = PortOperationExecutionState.Running;
+            return Task.FromResult(new DispatchInstrumentScanOutcome(PortDispatchStatus.Accepted, 1, 1));
+        }
+
+        public Task<StopInstrumentScanOutcome> DispatchStopAsync(StopInstrumentScanCommand command, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<QueryInstrumentOperationOutcome> QueryOperationAsync(Guid operationId, CancellationToken cancellationToken = default)
+        {
+            if (_state == PortOperationExecutionState.Armed)
+            {
+                return Task.FromResult(new QueryInstrumentOperationOutcome(true, false, PortOperationExecutionState.Armed, 1, 1, 0, 0, false, null));
+            }
+
+            if (_evidenceQueue.Count > 0)
+            {
+                _lastEvidence = _evidenceQueue.Dequeue();
+            }
+
+            return Task.FromResult(new QueryInstrumentOperationOutcome(
+                Reachable: true,
+                Found: true,
+                ExecutionState: PortOperationExecutionState.Running,
+                HostGeneration: 1,
+                ConnectionGeneration: 1,
+                ObservedPoints: 0,
+                UnackedChunkCount: 0,
+                EvidenceGap: false,
+                Detail: null,
+                DeviceEvidence: _lastEvidence));
+        }
+
+        public Task<FetchSpoolBatchOutcome> FetchSpoolChunksAsync(Guid operationId, string streamId, uint fromChunkIndex, uint maxChunks = 64, uint maxBytes = 1048576, string? measurementMode = null, CancellationToken cancellationToken = default)
+            => Task.FromResult(new FetchSpoolBatchOutcome(true, [], false, 0));
+
+        public Task<AckSpoolRangeOutcome> AckSpoolRangeAsync(Guid operationId, string streamId, uint fromChunkIndex, uint toChunkIndexInclusive, CancellationToken cancellationToken = default)
+            => Task.FromResult(new AckSpoolRangeOutcome(true, 0));
+
+        public Task<AdvanceInstrumentOperationOutcome> AdvanceOperationStateAsync(AdvanceInstrumentOperationCommand command, CancellationToken cancellationToken = default)
+        {
+            _state = command.TargetState;
+            return Task.FromResult(new AdvanceInstrumentOperationOutcome(true));
+        }
+
+        public Task<bool> ReleaseActiveOperationSlotAsync(string instrumentId, Guid operationId, CancellationToken cancellationToken = default)
+            => Task.FromResult(true);
+
+        public Task<IReadOnlyDictionary<Guid, RecoveryConfirmationInfo>> GetRecoveryConfirmationsByOperationIdsAsync(IReadOnlyList<Guid> operationIds, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyDictionary<Guid, RecoveryConfirmationInfo>>(new Dictionary<Guid, RecoveryConfirmationInfo>());
+
+        public Task<ReconciliationCompletionOutcome> TryCompleteReconciliationAsync(string instrumentId, bool hasPendingAcquisitions, CancellationToken cancellationToken = default)
+            => Task.FromResult(new ReconciliationCompletionOutcome(false, null, null));
+    }
+
+    private sealed class NoOpScientificDataPort : IAcquisitionScientificDataPort
+    {
+        public Task<ArtifactPublicationReadiness> GetArtifactPublicationReadinessAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(new ArtifactPublicationReadiness(true));
+        public Task EnsureCommitOperationAsync(Guid commitOperationId, Guid operationId, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+        public Task<StageChunkOutcome> StageChunkAsync(StageChunkCommand command, CancellationToken cancellationToken = default)
+            => Task.FromResult(new StageChunkOutcome(true, false, command.Points.Count));
+        public Task<PublishArtifactOutcome> SealAndPublishAsync(PublishArtifactCommand command, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task CloseFailedAsync(Guid commitOperationId, string reason, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+        public Task<ReadSpectrumOutcome?> ReadArtifactSpectrumAsync(Guid artifactId, CancellationToken cancellationToken = default)
+            => Task.FromResult<ReadSpectrumOutcome?>(null);
+        public Task<IReadOnlyList<SpectrumPointDto>> ReadStagedSpectrumPointsAsync(Guid commitOperationId, string streamId, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<SpectrumPointDto>>([]);
+        public Task<ArtifactDownloadResult?> ReadArtifactBytesAsync(Guid artifactId, CancellationToken cancellationToken = default)
+            => Task.FromResult<ArtifactDownloadResult?>(null);
+    }
+
     private static int GetFreeTcpPort()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);

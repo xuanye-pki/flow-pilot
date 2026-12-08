@@ -478,12 +478,17 @@ describe('Method Library and Editor Workspaces', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await within(activePanel()).findByText(/已发布版本 V1/);
 
+    // Already-published unchanged draft MUST disable Publish and explain why
+    expect(within(activePanel()).getByRole('button', { name: '发布' })).toBeDisabled();
+    expect(within(activePanel()).getByText(/当前草稿已发布为 V1，修改并保存草稿后可发布新版本/)).toBeInTheDocument();
+
     // Edit to single-lamp mode + 700 nm -> save -> publish V2
     await user.click(within(activePanel()).getByRole('button', { name: '采集' }));
     await user.click(within(activePanel()).getByRole('checkbox', { name: 'UV 灯（氘灯）' }));
     fireEvent.change(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' }), { target: { value: '700' } });
     await user.click(within(activePanel()).getByRole('button', { name: '保存草稿' }));
     await within(activePanel()).findByText(/草稿已保存/);
+    expect(within(activePanel()).getByRole('button', { name: '发布' })).toBeEnabled();
     await user.click(within(activePanel()).getByRole('button', { name: '发布' }));
     const dialog2 = await screen.findByRole('dialog', { name: '确认发布方法修订' });
     await user.click(within(dialog2).getByRole('button', { name: '确认发布' }));

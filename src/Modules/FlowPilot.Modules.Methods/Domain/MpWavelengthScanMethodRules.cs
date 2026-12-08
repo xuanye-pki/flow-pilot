@@ -87,7 +87,7 @@ internal static class MpWavelengthScanMethodRules
     public static string ResolveResultUnit(string? measurementMode) =>
         ModeTable.FirstOrDefault(m => string.Equals(m.Value, measurementMode, StringComparison.Ordinal))?.Unit ?? string.Empty;
 
-    public static int ResolveSlitPositionIndex(double slitBandwidthNm)
+    public static bool TryResolveSlitPositionIndex(double slitBandwidthNm, out int positionIndex)
     {
         if (double.IsFinite(slitBandwidthNm))
         {
@@ -95,9 +95,21 @@ internal static class MpWavelengthScanMethodRules
             {
                 if (Math.Abs(slit.BandwidthNm - slitBandwidthNm) < 1e-9)
                 {
-                    return slit.ProtocolPositionIndex;
+                    positionIndex = slit.ProtocolPositionIndex;
+                    return true;
                 }
             }
+        }
+
+        positionIndex = -1;
+        return false;
+    }
+
+    public static int ResolveSlitPositionIndex(double slitBandwidthNm)
+    {
+        if (TryResolveSlitPositionIndex(slitBandwidthNm, out var positionIndex))
+        {
+            return positionIndex;
         }
 
         throw new ArgumentOutOfRangeException(
@@ -205,8 +217,7 @@ internal static class MpWavelengthScanMethodRules
             }
         }
 
-        if (!double.IsFinite(parameters.SlitBandwidthNm) ||
-            !SlitTable.Any(s => Math.Abs(s.BandwidthNm - parameters.SlitBandwidthNm) < 1e-9))
+        if (!TryResolveSlitPositionIndex(parameters.SlitBandwidthNm, out _))
         {
             issues.Add(new MethodValidationIssue(
                 "slitBandwidthNm",

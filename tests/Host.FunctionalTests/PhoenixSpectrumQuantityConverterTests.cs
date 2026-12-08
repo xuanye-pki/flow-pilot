@@ -180,6 +180,70 @@ public sealed class PhoenixSpectrumQuantityConverterTests
         Assert.Equal(50.0, readBack.Points[0].SignalValue, precision: 6);
     }
 
+    [Fact]
+    public async Task DispatchScanAsyncThrowsExplicitlyWhenOpticalSetupFieldsAreIncomplete()
+    {
+        var gateway = new CapturingDispatchGateway();
+        var adapter = new InstrumentAcquisitionPortAdapter(new StubRuntimeService(), gateway);
+
+        var incompleteCommand = new DispatchInstrumentScanCommand(
+            OperationId: Guid.NewGuid(),
+            DeviceCommandId: Guid.NewGuid(),
+            ActionType: "PassiveScan",
+            ActionVersion: 1,
+            SemanticDigest: "digest-incomplete",
+            StartWavelengthNm: 600,
+            EndWavelengthNm: 400,
+            IntervalNm: 1,
+            ScanSpeedCode: 7,
+            SlitPositionIndex: 2,
+            SlitBandwidthNm: null,
+            UvLampEnabled: null,
+            VisibleLampEnabled: null,
+            LampSwitchWavelengthNm: null,
+            MeasurementMode: null);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => adapter.DispatchScanAsync(incompleteCommand));
+        Assert.Equal(0, gateway.DispatchCallCount);
+
+        var dualLampMissingSwitch = incompleteCommand with
+        {
+            SlitBandwidthNm = 2.0,
+            UvLampEnabled = true,
+            VisibleLampEnabled = true,
+            LampSwitchWavelengthNm = null,
+            MeasurementMode = "Absorbance",
+        };
+        await Assert.ThrowsAsync<ArgumentException>(() => adapter.DispatchScanAsync(dualLampMissingSwitch));
+        Assert.Equal(0, gateway.DispatchCallCount);
+    }
+
+    [Fact]
+    public async Task ReadArtifactSpectrumAsyncDoesNotSilentlyCoerceCorruptOrUnknownSnapshotToAbsorbance()
+    {
+        var adapterWithCorruptJson = new ScientificDataAcquisitionPortAdapter(
+            new EmptyDSetStorage(methodSnapshotJson: "{not-valid-json"),
+            new ReadyFilePublisher());
+        await Assert.ThrowsAnyAsync<Exception>(() => adapterWithCorruptJson.ReadArtifactSpectrumAsync(Guid.NewGuid()));
+
+        var unknownModeSnapshotJson = System.Text.Json.JsonSerializer.Serialize(new PassiveScanMethodSnapshot(
+            StartWavelengthNm: 600,
+            EndWavelengthNm: 400,
+            IntervalNm: 1,
+            ScanSpeedCode: 7,
+            ExpectedPointCount: 201,
+            ActionType: "PassiveScan",
+            ActionVersion: 1,
+            SemanticDigest: "digest",
+            SourceKind: "PublishedMethod",
+            MeasurementMode: "PercentReflectance",
+            ResultUnit: ""));
+        var adapterWithUnknownMode = new ScientificDataAcquisitionPortAdapter(
+            new EmptyDSetStorage(methodSnapshotJson: unknownModeSnapshotJson),
+            new ReadyFilePublisher());
+        await Assert.ThrowsAnyAsync<Exception>(() => adapterWithUnknownMode.ReadArtifactSpectrumAsync(Guid.NewGuid()));
+    }
+
     private static byte[] EncodeRawPoints(params (float WavelengthNm, int SampleAdc, int ReferenceAdc)[] points)
     {
         var buffer = new byte[points.Length * 12];
@@ -282,6 +346,73 @@ public sealed class PhoenixSpectrumQuantityConverterTests
         public Task<DeviceSpoolAckResult> AckSpoolRangeAsync(string operationId, string streamId, uint fromChunkIndex, uint toChunkIndexInclusive, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public void MarkReconciliationRequired(string reason) => throw new NotSupportedException();
         public Task<RebuildInstrumentSessionResult> RebuildInstrumentSessionAsync(string? reason = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
+    private sealed class CapturingDispatchGateway : IDeviceHostGateway
+    {
+        public int DispatchCallCount { get; private set; }
+        public PassiveScanCommandRequest? LastRequest { get; private set; }
+        public DeviceHostSessionSnapshot GetSessionSnapshot() => throw new NotSupportedException();
+        public Task<DeviceHostLiveSessionState> QueryHostSessionStateAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DeviceCommandDispatchResult> DispatchPassiveScanAsync(PassiveScanCommandRequest request, CancellationToken cancellationToken = default)
+        {
+            DispatchCallCount++;
+            LastRequest = request;
+            return Task.FromResult(new DeviceCommandDispatchResult(
+                request.OperationId,
+                request.DeviceCommandId,
+                DeviceCommandStatus.Accepted,
+                HostGeneration: 1,
+                ConnectionGeneration: 1,
+                ExecutionState: DeviceOperationState.InFlight,
+                ObservedPoints: 0,
+                Detail: "ok"));
+        }
+        public Task<DeviceStopResult> DispatchStopAsync(DeviceStopRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DeviceOperationQueryResult> QueryOperationAsync(string operationId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DeviceSpoolBatchResult> FetchSpoolChunksAsync(string operationId, string streamId, uint fromChunkIndex, uint maxChunks = 64, uint maxBytes = 1048576, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<DeviceSpoolAckResult> AckSpoolRangeAsync(string operationId, string streamId, uint fromChunkIndex, uint toChunkIndexInclusive, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public void MarkReconciliationRequired(string reason) => throw new NotSupportedException();
+        public Task<RebuildInstrumentSessionResult> RebuildInstrumentSessionAsync(string? reason = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
+    private sealed class EmptyDSetStorage(string? methodSnapshotJson) : IManagedSpectrumStorage
+    {
+        public Task<ArtifactRecord?> GetArtifactAsync(Guid artifactId, CancellationToken cancellationToken = default)
+            => Task.FromResult<ArtifactRecord?>(new ArtifactRecord(
+                artifactId,
+                Guid.NewGuid(),
+                ManagedStorageOptions.DefaultArtifactFormatId,
+                "empty.sp",
+                "sha",
+                128,
+                true,
+                0,
+                DateTimeOffset.UtcNow));
+
+        public Task<SpSpectrumDocument> ReadArtifactSpectrumAsync(Guid artifactId, SpDecodeOptions? options = null, CancellationToken cancellationToken = default)
+            => Task.FromResult(new SpSpectrumDocument
+            {
+                Id = artifactId.ToString("D"),
+                Alias = "empty",
+                Technique = SpTechnique.UV,
+                AcquisitionMetadata = new SpAcquisitionMetadata
+                {
+                    MethodSnapshotJson = methodSnapshotJson,
+                },
+                DSets = new Dictionary<string, SpDSet2D>(),
+            });
+
+        public Task<CommitOperationSnapshot> EnsureCommitOperationAsync(BeginCommitOperationRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<ChunkReceiveResult> ReceiveChunkAsync(ReceiveSpectrumChunkRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<SealAndPublishResult> SealAndPublishAsync(SealAndPublishRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<CommitOperationSnapshot?> GetCommitOperationAsync(Guid commitOperationId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<ArtifactRecord?> GetArtifactByCommitOperationAsync(Guid commitOperationId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<(ArtifactRecord Artifact, byte[] Content)?> ReadArtifactBytesAsync(Guid artifactId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<IReadOnlyList<SpectrumChunkPoint>> ReadStagedSpectrumPointsAsync(Guid commitOperationId, string streamId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<CloseFailedResult> CloseFailedAsync(CloseFailedRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<ReconciliationSummary> ReconcilePendingOperationsAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<StagingCleanupResult> CleanupStagingAsync(StagingCleanupRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     private sealed class StubRuntimeService : IInstrumentRuntimeService

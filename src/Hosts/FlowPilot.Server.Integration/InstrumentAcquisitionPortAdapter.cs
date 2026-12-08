@@ -94,18 +94,10 @@ internal sealed class InstrumentAcquisitionPortAdapter(
         DispatchInstrumentScanCommand command,
         CancellationToken cancellationToken = default)
     {
+        var opticalSetup = BuildOpticalSetupParameters(command);
+
         try
         {
-            OpticalSetupCommandParameters? opticalSetup = command.SlitPositionIndex.HasValue
-                ? new OpticalSetupCommandParameters(
-                    SlitPositionIndex: command.SlitPositionIndex.Value,
-                    SlitBandwidthNm: command.SlitBandwidthNm ?? 2.0,
-                    UvLampEnabled: command.UvLampEnabled ?? true,
-                    VisibleLampEnabled: command.VisibleLampEnabled ?? true,
-                    LampSwitchWavelengthNm: command.LampSwitchWavelengthNm,
-                    MeasurementMode: command.MeasurementMode ?? "Absorbance")
-                : null;
-
             var result = await deviceHostGateway.DispatchPassiveScanAsync(
                 new PassiveScanCommandRequest(
                     OperationId: command.OperationId.ToString("D"),
@@ -152,6 +144,59 @@ internal sealed class InstrumentAcquisitionPortAdapter(
                 ConnectionGeneration: 0,
                 Detail: ex.Message);
         }
+    }
+
+    private static OpticalSetupCommandParameters? BuildOpticalSetupParameters(DispatchInstrumentScanCommand command)
+    {
+        var hasAnyOpticalField =
+            command.SlitPositionIndex.HasValue ||
+            command.SlitBandwidthNm.HasValue ||
+            command.UvLampEnabled.HasValue ||
+            command.VisibleLampEnabled.HasValue ||
+            command.LampSwitchWavelengthNm.HasValue;
+
+        if (!hasAnyOpticalField)
+        {
+            return null;
+        }
+
+        if (command.SlitPositionIndex is not { } slitPositionIndex)
+        {
+            throw new ArgumentException("Optical setup requires an explicit SlitPositionIndex.", nameof(command));
+        }
+
+        if (command.SlitBandwidthNm is not { } slitBandwidthNm || !double.IsFinite(slitBandwidthNm))
+        {
+            throw new ArgumentException("Optical setup requires an explicit finite SlitBandwidthNm.", nameof(command));
+        }
+
+        if (command.UvLampEnabled is not { } uvLampEnabled)
+        {
+            throw new ArgumentException("Optical setup requires an explicit UvLampEnabled flag.", nameof(command));
+        }
+
+        if (command.VisibleLampEnabled is not { } visibleLampEnabled)
+        {
+            throw new ArgumentException("Optical setup requires an explicit VisibleLampEnabled flag.", nameof(command));
+        }
+
+        if (uvLampEnabled && visibleLampEnabled && command.LampSwitchWavelengthNm is null)
+        {
+            throw new ArgumentException("Dual-lamp optical setup requires an explicit LampSwitchWavelengthNm.", nameof(command));
+        }
+
+        if (string.IsNullOrWhiteSpace(command.MeasurementMode))
+        {
+            throw new ArgumentException("Optical setup requires an explicit MeasurementMode.", nameof(command));
+        }
+
+        return new OpticalSetupCommandParameters(
+            SlitPositionIndex: slitPositionIndex,
+            SlitBandwidthNm: slitBandwidthNm,
+            UvLampEnabled: uvLampEnabled,
+            VisibleLampEnabled: visibleLampEnabled,
+            LampSwitchWavelengthNm: command.LampSwitchWavelengthNm,
+            MeasurementMode: command.MeasurementMode);
     }
 
     public async Task<StopInstrumentScanOutcome> DispatchStopAsync(

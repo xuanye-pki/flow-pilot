@@ -67,7 +67,9 @@ internal sealed class ScientificDataAcquisitionPortAdapter(
         PublishArtifactCommand command,
         CancellationToken cancellationToken = default)
     {
-        var (yDimensionName, yUnitType) = ResolveYDimension(command.MethodSnapshot.MeasurementMode);
+        var (yDimensionName, yUnitType) = ResolveYDimension(
+            command.MethodSnapshot.MeasurementMode,
+            command.MethodSnapshot.SourceKind);
         var metadata = new SealSpectrumMetadata
         {
             SpectrumId = command.AcquisitionId.ToString("D"),
@@ -225,13 +227,22 @@ internal sealed class ScientificDataAcquisitionPortAdapter(
         return $"{methodPart}: {baseSummary}{slitPart}{lampPart}";
     }
 
-    private static (string YDimensionName, SpUnitType YUnitType) ResolveYDimension(string? measurementMode)
+    private static (string YDimensionName, SpUnitType YUnitType) ResolveYDimension(string? measurementMode, string? sourceKind)
     {
-        var mode = string.IsNullOrWhiteSpace(measurementMode)
-            ? PhoenixSpectrumQuantityConverter.AbsorbanceMode
-            : measurementMode;
+        if (string.IsNullOrWhiteSpace(measurementMode))
+        {
+            if (string.Equals(sourceKind, "Manual", StringComparison.Ordinal))
+            {
+                return ("Absorbance", SpUnitType.Absorbance);
+            }
 
-        return mode switch
+            throw new ArgumentOutOfRangeException(
+                nameof(measurementMode),
+                measurementMode,
+                "MeasurementMode is required to seal formal spectrum artifact.");
+        }
+
+        return measurementMode switch
         {
             PhoenixSpectrumQuantityConverter.AbsorbanceMode => ("Absorbance", SpUnitType.Absorbance),
             PhoenixSpectrumQuantityConverter.PercentTransmittanceMode => ("Transmittance", SpUnitType.PercentTransmittance),
@@ -255,22 +266,35 @@ internal sealed class ScientificDataAcquisitionPortAdapter(
     {
         if (string.IsNullOrWhiteSpace(methodSnapshotJson))
         {
-            return "A";
+            throw new InvalidDataException("Artifact spectrum dataset is missing and method snapshot metadata is absent.");
         }
 
-        try
+        var snapshot = JsonSerializer.Deserialize<PassiveScanMethodSnapshot>(methodSnapshotJson, SnapshotJsonOptions)
+            ?? throw new InvalidDataException("Artifact method snapshot JSON deserialized to null.");
+
+        if (!string.IsNullOrWhiteSpace(snapshot.ResultUnit))
         {
-            var snapshot = JsonSerializer.Deserialize<PassiveScanMethodSnapshot>(methodSnapshotJson, SnapshotJsonOptions);
-            if (!string.IsNullOrWhiteSpace(snapshot?.ResultUnit))
+            return snapshot.ResultUnit;
+        }
+
+        if (string.IsNullOrWhiteSpace(snapshot.MeasurementMode))
+        {
+            if (string.Equals(snapshot.SourceKind, "Manual", StringComparison.Ordinal))
             {
-                return snapshot.ResultUnit;
+                return "A";
             }
 
-            return snapshot?.MeasurementMode == PhoenixSpectrumQuantityConverter.PercentTransmittanceMode ? "%T" : "A";
+            throw new InvalidDataException("Artifact method snapshot is missing both ResultUnit and MeasurementMode.");
         }
-        catch (JsonException)
+
+        return snapshot.MeasurementMode switch
         {
-            return "A";
-        }
+            PhoenixSpectrumQuantityConverter.AbsorbanceMode => "A",
+            PhoenixSpectrumQuantityConverter.PercentTransmittanceMode => "%T",
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(methodSnapshotJson),
+                snapshot.MeasurementMode,
+                $"Unsupported measurement mode '{snapshot.MeasurementMode}' in artifact method snapshot."),
+        };
     }
 }

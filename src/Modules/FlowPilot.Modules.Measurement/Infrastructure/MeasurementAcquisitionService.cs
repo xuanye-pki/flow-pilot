@@ -538,7 +538,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         {
             var staged = await _scientificDataPort.ReadStagedSpectrumPointsAsync(acq.OperationId.Value, PrimaryStreamId, cancellationToken).ConfigureAwait(false);
             var unit = string.IsNullOrWhiteSpace(acq.ResultUnit)
-                ? PassiveScanMethodRules.ResolveResultUnit(acq.MeasurementMode)
+                ? PassiveScanMethodRules.ResolveResultUnit(acq.MeasurementMode, acq.MethodSnapshot.SourceKind)
                 : acq.ResultUnit;
             return new AcquisitionSpectrumResult(
                 acq.AcquisitionId,
@@ -551,7 +551,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         }
 
         var fallbackUnit = string.IsNullOrWhiteSpace(acq.ResultUnit)
-            ? PassiveScanMethodRules.ResolveResultUnit(acq.MeasurementMode)
+            ? PassiveScanMethodRules.ResolveResultUnit(acq.MeasurementMode, acq.MethodSnapshot.SourceKind)
             : acq.ResultUnit;
         return new AcquisitionSpectrumResult(acq.AcquisitionId, null, true, 0, "nm", fallbackUnit, []);
     }
@@ -816,7 +816,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
             return;
         }
 
-        if (query.DeviceEvidence is not null && !Equals(query.DeviceEvidence, acq.DeviceEvidence))
+        if (query.DeviceEvidence is not null && !AreOpticalEvidenceEquivalent(acq.DeviceEvidence, query.DeviceEvidence))
         {
             acq = await UpdateAcquisitionDeviceEvidenceAsync(acq, query.DeviceEvidence, cancellationToken).ConfigureAwait(false);
         }
@@ -886,7 +886,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                 }
 
                 var previewYUnit = string.IsNullOrWhiteSpace(acq.ResultUnit)
-                    ? PassiveScanMethodRules.ResolveResultUnit(acq.MeasurementMode)
+                    ? PassiveScanMethodRules.ResolveResultUnit(acq.MeasurementMode, acq.MethodSnapshot.SourceKind)
                     : acq.ResultUnit;
                 await _eventPublisher.PublishSpectrumChunkStagedAsync(
                     acq.AcquisitionId,
@@ -974,7 +974,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
             if (latestHostQuery.Reachable &&
                 latestHostQuery.Found &&
                 latestHostQuery.DeviceEvidence is not null &&
-                !Equals(latestHostQuery.DeviceEvidence, acq.DeviceEvidence))
+                !AreOpticalEvidenceEquivalent(acq.DeviceEvidence, latestHostQuery.DeviceEvidence))
             {
                 acq = await UpdateAcquisitionDeviceEvidenceAsync(acq, latestHostQuery.DeviceEvidence, cancellationToken).ConfigureAwait(false);
             }
@@ -1060,13 +1060,18 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         OpticalVerificationEvidence deviceEvidence,
         CancellationToken cancellationToken)
     {
+        if (AreOpticalEvidenceEquivalent(acq.DeviceEvidence, deviceEvidence))
+        {
+            return acq;
+        }
+
         var evidenceJson = JsonSerializer.Serialize(deviceEvidence, JsonOptions);
         await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var tx = await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             await SetSynchronousCommitOnAsync(conn, tx, cancellationToken).ConfigureAwait(false);
-            await conn.ExecuteAsync(
+            var rowsAffected = await conn.ExecuteAsync(
                 new CommandDefinition(
                     """
                     UPDATE measurement.acquisitions
@@ -1087,6 +1092,12 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
 
             var updated = await LoadAcquisitionByIdAsync(conn, tx, acq.AcquisitionId, cancellationToken).ConfigureAwait(false);
             await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+
+            if (rowsAffected > 0 && updated is not null)
+            {
+                await _eventPublisher.PublishAcquisitionUpdatedAsync(updated, cancellationToken).ConfigureAwait(false);
+            }
+
             return updated ?? acq;
         }
         catch
@@ -1094,6 +1105,37 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
             await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
             throw;
         }
+    }
+
+    private static bool AreOpticalEvidenceEquivalent(
+        OpticalVerificationEvidence? left,
+        OpticalVerificationEvidence? right)
+    {
+        if (ReferenceEquals(left, right))
+        {
+            return true;
+        }
+
+        if (left is null || right is null)
+        {
+            return false;
+        }
+
+        return string.Equals(left.Stage, right.Stage, StringComparison.Ordinal) &&
+               string.Equals(left.BlockingReason, right.BlockingReason, StringComparison.Ordinal) &&
+               left.SlitApplied == right.SlitApplied &&
+               left.VerifiedSlitPositionIndex == right.VerifiedSlitPositionIndex &&
+               Nullable.Equals(left.VerifiedSlitBandwidthNm, right.VerifiedSlitBandwidthNm) &&
+               left.LampsApplied == right.LampsApplied &&
+               left.VerifiedUvLampEnabled == right.VerifiedUvLampEnabled &&
+               left.VerifiedVisibleLampEnabled == right.VerifiedVisibleLampEnabled &&
+               left.LampSwitchApplied == right.LampSwitchApplied &&
+               left.VerifiedLampSwitchWavelengthNm == right.VerifiedLampSwitchWavelengthNm &&
+               left.SpeedApplied == right.SpeedApplied &&
+               left.VerifiedScanSpeedCode == right.VerifiedScanSpeedCode &&
+               left.ReadinessVerified == right.ReadinessVerified &&
+               left.BaselineOrReferenceVerified == right.BaselineOrReferenceVerified &&
+               (left.UnverifiedFields ?? []).SequenceEqual(right.UnverifiedFields ?? [], StringComparer.Ordinal);
     }
 
     private async Task<AcquisitionRecord> UpdateAcquisitionProgressAsync(
@@ -1453,21 +1495,24 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         var snapshot = JsonSerializer.Deserialize<PassiveScanMethodSnapshot>(row.MethodSnapshotJson, JsonOptions)
             ?? throw new InvalidOperationException($"Invalid method_snapshot_json for acquisition '{row.AcquisitionId:D}'.");
 
+        var sourceKind = string.IsNullOrWhiteSpace(snapshot.SourceKind)
+            ? (row.MethodRevisionId.HasValue ? "PublishedMethod" : "Manual")
+            : snapshot.SourceKind;
         var measurementMode = !string.IsNullOrWhiteSpace(row.MeasurementMode)
             ? row.MeasurementMode
             : !string.IsNullOrWhiteSpace(snapshot.MeasurementMode)
                 ? snapshot.MeasurementMode
-                : "Absorbance";
+                : string.Equals(sourceKind, "Manual", StringComparison.Ordinal)
+                    ? "Absorbance"
+                    : throw new InvalidDataException($"Acquisition '{row.AcquisitionId:D}' is missing MeasurementMode.");
         var resultUnit = !string.IsNullOrWhiteSpace(row.ResultUnit)
             ? row.ResultUnit
             : !string.IsNullOrWhiteSpace(snapshot.ResultUnit)
                 ? snapshot.ResultUnit
-                : "A";
+                : PassiveScanMethodRules.ResolveResultUnit(measurementMode, sourceKind);
         var normalizedSnapshot = snapshot with
         {
-            SourceKind = string.IsNullOrWhiteSpace(snapshot.SourceKind)
-                ? (row.MethodRevisionId.HasValue ? "PublishedMethod" : "Manual")
-                : snapshot.SourceKind,
+            SourceKind = sourceKind,
             ScanSpeedNmPerMin = snapshot.ScanSpeedNmPerMin ?? PassiveScanMethodRules.ResolveSpeedNmPerMin(snapshot.ScanSpeedCode),
             MeasurementMode = measurementMode,
             ResultUnit = resultUnit,

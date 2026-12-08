@@ -259,9 +259,21 @@ public sealed class PhoenixOpticalSetupTests : IAsyncDisposable
 
         lock (commandsObserved)
         {
+            var calIdx = commandsObserved.IndexOf(PhoenixCommandIds.GetPowerOnCalibrationState);
+            var slitIdx = commandsObserved.IndexOf(PhoenixCommandIds.MoveSlitsPositionIndex);
+            var lampIdx = commandsObserved.IndexOf(PhoenixCommandIds.LampControl);
             var switchIdx = commandsObserved.IndexOf(PhoenixCommandIds.SetLampChangePoint);
+            var speedIdx = commandsObserved.IndexOf(PhoenixCommandIds.SetScanSpeed);
+            var readSpeedIdx = commandsObserved.IndexOf(PhoenixCommandIds.GetScanSpeed);
+            var darkIdx = commandsObserved.IndexOf(PhoenixCommandIds.GetDarkSignal);
+            var readPointIdx = commandsObserved.IndexOf(PhoenixCommandIds.ReadPoint);
             var scanIdx = commandsObserved.IndexOf(PhoenixCommandIds.ScanPassive);
-            Assert.True(switchIdx >= 0 && scanIdx > switchIdx, "SetLampChangePoint must execute before ScanPassive.");
+
+            Assert.True(calIdx >= 0 && slitIdx > calIdx, "Calibration readiness check must precede MoveSlitsPositionIndex.");
+            Assert.True(lampIdx > slitIdx && switchIdx > lampIdx && speedIdx > switchIdx, "Optical setup must apply slit -> lamps -> lamp switch -> scan speed.");
+            Assert.True(readSpeedIdx > speedIdx, "Readback verification must follow optical setup.");
+            Assert.True(darkIdx > readSpeedIdx && readPointIdx > darkIdx, "Baseline/reference verification (GetDarkSignal + ReadPoint) must execute after optical setup & readback.");
+            Assert.True(scanIdx > readPointIdx, "Baseline/reference verification must complete before ScanPassive.");
         }
     }
 
@@ -499,5 +511,74 @@ public sealed class PhoenixOpticalSetupTests : IAsyncDisposable
         Assert.Equal("ReadinessCheck", evidence.Stage);
         Assert.False(evidence.ReadinessVerified);
         Assert.Contains("PercentReflectance", evidence.BlockingReason);
+    }
+
+    [Fact]
+    public async Task PercentTransmittanceAcceptsZeroSampleAdcWhileAbsorbanceRejectsZeroSampleAdc()
+    {
+        var sim = StartSimulator(out var faults, calibrated: true);
+        var zeroSamplePayload = new byte[8];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(zeroSamplePayload.AsSpan(0, 4), 0);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(zeroSamplePayload.AsSpan(4, 4), 100_000);
+        faults.InjectCommandFault(PhoenixCommandIds.ReadPoint, new CommandFaultRule(
+            OverrideResponse: PhoenixResponseType.Success,
+            OverridePayload: zeroSamplePayload));
+
+        var dbPath = Path.Combine(_tempDir, "zero-sample-adc.db");
+        using var heldLock = AcquireTempLock(dbPath);
+        await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = sim.Port,
+            ExpectedSerialNumber = "SIM-L35-OPT-001",
+            ExpectedModel = "GA",
+            CommandTimeout = TimeSpan.FromSeconds(3),
+            PollInterval = TimeSpan.FromMilliseconds(10),
+        });
+        await session.ApplyServerGateUpdateAsync(true, "Open");
+
+        // 1. PercentTransmittance accepts sampleAdc == 0 && referenceAdc > 0 (0%T)
+        var pctOpId = Guid.NewGuid().ToString("D");
+        var pctCmd = BuildCommand(
+            pctOpId,
+            startNm: 600,
+            endNm: 594,
+            intervalNm: 2,
+            speed: PhoenixScanSpeed.Speed300,
+            optical: new OpticalSetupOptions(1, 1.0, false, true, null, "PercentTransmittance"));
+        var pctOutcome = await session.DispatchPassiveScanAsync(pctCmd);
+        Assert.Equal(PreInvokeJournalOutcome.Journaled, pctOutcome.JournalOutcome);
+        await pctOutcome.CompletionTask!;
+
+        var pctRecord = await session.Store.GetOperationAsync(pctOpId);
+        Assert.NotNull(pctRecord);
+        Assert.Equal(JournalExecutionState.Completed, pctRecord.State);
+        Assert.Equal(1, faults.ObservedPassiveScanCommands);
+        var pctEvidence = JsonSerializer.Deserialize<OpticalVerificationEvidenceSnapshot>(pctRecord.OpticalEvidenceJson!, JsonOptions)!;
+        Assert.True(pctEvidence.BaselineOrReferenceVerified);
+
+        // 2. Absorbance rejects sampleAdc == 0 before ScanPassive
+        faults.InjectCommandFault(PhoenixCommandIds.ReadPoint, new CommandFaultRule(
+            OverrideResponse: PhoenixResponseType.Success,
+            OverridePayload: zeroSamplePayload));
+        var absOpId = Guid.NewGuid().ToString("D");
+        var absCmd = BuildCommand(
+            absOpId,
+            startNm: 600,
+            endNm: 594,
+            intervalNm: 2,
+            speed: PhoenixScanSpeed.Speed300,
+            optical: new OpticalSetupOptions(1, 1.0, false, true, null, "Absorbance"));
+        var absOutcome = await session.DispatchPassiveScanAsync(absCmd);
+        Assert.Equal(PreInvokeJournalOutcome.Journaled, absOutcome.JournalOutcome);
+        await absOutcome.CompletionTask!;
+
+        var absRecord = await session.Store.GetOperationAsync(absOpId);
+        Assert.NotNull(absRecord);
+        Assert.Equal(JournalExecutionState.Failed, absRecord.State);
+        Assert.Equal(1, faults.ObservedPassiveScanCommands);
+        var absEvidence = JsonSerializer.Deserialize<OpticalVerificationEvidenceSnapshot>(absRecord.OpticalEvidenceJson!, JsonOptions)!;
+        Assert.False(absEvidence.BaselineOrReferenceVerified);
+        Assert.Equal("BaselineVerification", absEvidence.Stage);
     }
 }
