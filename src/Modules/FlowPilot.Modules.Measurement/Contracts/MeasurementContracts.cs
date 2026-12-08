@@ -40,6 +40,24 @@ public sealed record MeasurementAdvancementOptions
     public bool EnableBackgroundWorker { get; init; } = true;
 }
 
+public sealed record OpticalVerificationEvidence(
+    string Stage,
+    string? BlockingReason,
+    bool SlitApplied,
+    int? VerifiedSlitPositionIndex,
+    double? VerifiedSlitBandwidthNm,
+    bool LampsApplied,
+    bool? VerifiedUvLampEnabled,
+    bool? VerifiedVisibleLampEnabled,
+    bool LampSwitchApplied,
+    int? VerifiedLampSwitchWavelengthNm,
+    bool SpeedApplied,
+    uint? VerifiedScanSpeedCode,
+    bool ReadinessVerified,
+    bool BaselineOrReferenceVerified,
+    IReadOnlyList<string> UnverifiedFields,
+    DateTimeOffset? ObservedAtUtc);
+
 public sealed record PassiveScanMethodSnapshot(
     double StartWavelengthNm,
     double EndWavelengthNm,
@@ -48,7 +66,22 @@ public sealed record PassiveScanMethodSnapshot(
     int ExpectedPointCount,
     string ActionType,
     int ActionVersion,
-    string SemanticDigest);
+    string SemanticDigest,
+    string SourceKind = "Manual",
+    Guid? MethodId = null,
+    string? MethodCode = null,
+    string? MethodName = null,
+    Guid? MethodRevisionId = null,
+    int? MethodRevisionNumber = null,
+    double? ScanSpeedNmPerMin = null,
+    string MeasurementMode = "Absorbance",
+    string ResultUnit = "A",
+    double? SlitBandwidthNm = null,
+    int? SlitPositionIndex = null,
+    bool? UvLampEnabled = null,
+    bool? VisibleLampEnabled = null,
+    int? LampSwitchWavelengthNm = null,
+    int? EffectiveLampSwitchWavelengthNm = null);
 
 public sealed record StartAcquisitionRequest(
     string IdempotencyKey,
@@ -57,7 +90,8 @@ public sealed record StartAcquisitionRequest(
     double EndWavelengthNm,
     double IntervalNm,
     uint ScanSpeedCode = 7,
-    string? SampleLabel = null);
+    string? SampleLabel = null,
+    Guid? MethodRevisionId = null);
 
 public sealed record RecoveryConfirmationInfo(
     Guid ConfirmationId,
@@ -81,7 +115,15 @@ public sealed record AcquisitionRecord(
     long Version,
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset UpdatedAtUtc,
-    RecoveryConfirmationInfo? RecoveryConfirmation = null);
+    RecoveryConfirmationInfo? RecoveryConfirmation = null,
+    Guid? MethodId = null,
+    string? MethodCode = null,
+    string? MethodName = null,
+    Guid? MethodRevisionId = null,
+    int? MethodRevisionNumber = null,
+    string MeasurementMode = "Absorbance",
+    string ResultUnit = "A",
+    OpticalVerificationEvidence? DeviceEvidence = null);
 
 public enum StartAcquisitionStatus
 {
@@ -93,6 +135,8 @@ public enum StartAcquisitionStatus
     UnknownOperationBlocking = 5,
     IdempotencyConflict = 6,
     InstrumentNotFound = 7,
+    MethodRevisionNotFound = 8,
+    MethodRevisionNotPublished = 9,
 }
 
 public sealed record StartAcquisitionResult(
@@ -158,6 +202,7 @@ public interface IAcquisitionEventPublisher
         int startIndex,
         IReadOnlyList<SpectrumPointDto> points,
         int totalReceivedPoints,
+        string? yUnit = null,
         CancellationToken cancellationToken = default);
 
     ValueTask PublishSystemStatusChangedAsync(
@@ -253,7 +298,13 @@ public sealed record DispatchInstrumentScanCommand(
     uint ScanSpeedCode,
     string? ExpectedConnectionSessionId = null,
     string? ExpectedAccessSessionId = null,
-    long AuthorityEpoch = 0);
+    long AuthorityEpoch = 0,
+    int? SlitPositionIndex = null,
+    double? SlitBandwidthNm = null,
+    bool? UvLampEnabled = null,
+    bool? VisibleLampEnabled = null,
+    int? LampSwitchWavelengthNm = null,
+    string? MeasurementMode = null);
 
 public sealed record DispatchInstrumentScanOutcome(
     PortDispatchStatus Status,
@@ -305,7 +356,8 @@ public sealed record QueryInstrumentOperationOutcome(
     uint UnackedChunkCount,
     bool EvidenceGap,
     string? Detail = null,
-    bool RequiresRecoveryConfirmation = false);
+    bool RequiresRecoveryConfirmation = false,
+    OpticalVerificationEvidence? DeviceEvidence = null);
 
 public sealed record InstrumentOperationEvidence(
     Guid OperationId,
@@ -391,6 +443,7 @@ public interface IAcquisitionInstrumentPort
         uint fromChunkIndex,
         uint maxChunks = 64,
         uint maxBytes = 1024 * 1024,
+        string? measurementMode = null,
         CancellationToken cancellationToken = default);
 
     Task<AckSpoolRangeOutcome> AckSpoolRangeAsync(
@@ -499,5 +552,41 @@ public interface IAcquisitionScientificDataPort
 
     Task<ArtifactDownloadResult?> ReadArtifactBytesAsync(
         Guid artifactId,
+        CancellationToken cancellationToken = default);
+}
+
+public enum MethodRevisionLookupStatus
+{
+    Published = 0,
+    DraftOnly = 1,
+    NotFound = 2,
+}
+
+public sealed record MethodRevisionLookupOutcome(
+    MethodRevisionLookupStatus Status,
+    Guid? RevisionId = null,
+    Guid? MethodId = null,
+    string? MethodCode = null,
+    string? MethodName = null,
+    int? RevisionNumber = null,
+    double StartWavelengthNm = 0,
+    double EndWavelengthNm = 0,
+    double IntervalNm = 0,
+    uint ScanSpeedCode = 7,
+    double ScanSpeedNmPerMin = 0,
+    string MeasurementMode = "Absorbance",
+    string ResultUnit = "A",
+    double SlitBandwidthNm = 2.0,
+    int SlitPositionIndex = 2,
+    bool UvLampEnabled = true,
+    bool VisibleLampEnabled = true,
+    int? LampSwitchWavelengthNm = null,
+    int? EffectiveLampSwitchWavelengthNm = null,
+    int ExpectedPointCount = 0);
+
+public interface IMethodRevisionLookupPort
+{
+    Task<MethodRevisionLookupOutcome> LookupRevisionAsync(
+        Guid revisionId,
         CancellationToken cancellationToken = default);
 }

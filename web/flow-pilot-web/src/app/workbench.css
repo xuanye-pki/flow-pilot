@@ -63,6 +63,8 @@
   padding: 0 6px 0 0; text-align: left; }
 .wb-tab [role='tab']:focus-visible { outline-offset: calc(-1 * var(--wb-focus-offset)); }
 .wb-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.wb-tab-dirty { width: 6px; height: 6px; border-radius: 50%; background: var(--wb-warning); flex: none; }
+.wb-tab-readonly { color: var(--wb-muted); }
 .wb-tab svg { flex: none; font-size: var(--wb-tab-icon); }
 .wb-tab .MuiIconButton-root { width: var(--wb-tab-action, 24px); height: var(--wb-tab-action, 24px); flex: none; }
 .wb-tabbar-end { display: flex; align-items: center; flex: none; border-inline-start: 1px solid var(--wb-rule); padding: 0 var(--wb-space-xs, 4px); }
@@ -80,8 +82,10 @@
 .wb-workspace-heading h1 { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 600; line-height: 28px; }
 .wb-workspace-heading p { color: var(--wb-muted); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
 .wb-workspace-heading p span { color: var(--wb-rule); margin-inline: 2px; }
+.wb-command-group { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .wb-command-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .wb-command-bar button { white-space: nowrap; }
+.wb-command-blocked { text-align: end; overflow-wrap: anywhere; }
 .wb-pill { display: inline-flex; align-items: center; border: 1px solid var(--wb-rule); border-radius: var(--wb-radius);
   padding: 0 4px; font-size: 12px; line-height: 16px; color: var(--wb-muted); font-weight: 500; white-space: nowrap; }
 .wb-mono { font-family: var(--wb-mono-font); font-size: 12px; }

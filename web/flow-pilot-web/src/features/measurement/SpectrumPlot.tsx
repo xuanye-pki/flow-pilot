@@ -28,6 +28,127 @@ export function spectrumDisplaySeries(points: readonly SpectrumPoint[], stepNm?:
   return series;
 }
 
+export function formatSpectrumYAxisLabel(yUnit?: string): string {
+  if (yUnit === '%T') return '透射率 (%T)';
+  if (yUnit === 'A') return '吸光度 (A)';
+  return yUnit ? `信号 (${yUnit})` : '信号';
+}
+
+function formatSpectrumQuantityName(yUnit?: string): string {
+  if (yUnit === '%T') return '透射率';
+  if (yUnit === 'A') return '吸光度';
+  return '信号';
+}
+
+export function formatSpectrumTooltip(params: unknown, xUnit: string, yUnit: string): string {
+  const first = Array.isArray(params) ? params[0] : params;
+  if (!first || typeof first !== 'object' || !('value' in first)) {
+    return '';
+  }
+  const value = (first as { value?: unknown }).value;
+  if (!Array.isArray(value) || value.length < 2) {
+    return '';
+  }
+  const [rawX, rawY] = value;
+  const xText = typeof rawX === 'number' && Number.isFinite(rawX) ? `${rawX} ${xUnit}` : '—';
+  const quantity = formatSpectrumQuantityName(yUnit);
+  const yText = typeof rawY === 'number' && Number.isFinite(rawY)
+    ? (yUnit ? `${rawY} ${yUnit}` : String(rawY))
+    : '—';
+  return `${xText}<br/>${quantity}: ${yText}`;
+}
+
+export interface SpectrumPlotColors {
+  textSecondary: string;
+  borderStrong: string;
+  border: string;
+  surface: string;
+  onSurface: string;
+  accentSurface: string;
+}
+
+export interface SpectrumPlotOptionInput {
+  color: SpectrumPlotColors;
+  dataColor: string;
+  series: [number, number | null][];
+  xUnit: string;
+  yUnit: string;
+  zoomStart: number;
+  zoomEnd: number;
+}
+
+export function buildSpectrumPlotOption({
+  color,
+  dataColor,
+  series,
+  xUnit,
+  yUnit,
+  zoomStart,
+  zoomEnd,
+}: SpectrumPlotOptionInput) {
+  const axisText = { color: color.textSecondary, fontFamily: typography.chartLabel.fontFamily, fontSize: typography.chartLabel.fontSize };
+  const axisLine = { lineStyle: { color: color.borderStrong } };
+  const splitLine = { lineStyle: { color: color.border, width: spacing.chart.gridLine } };
+
+  return {
+    animation: false,
+    grid: { left: 62, right: 24, top: 28, bottom: 67 },
+    tooltip: {
+      trigger: 'axis' as const,
+      axisPointer: { type: 'line' as const },
+      confine: true,
+      backgroundColor: color.surface,
+      borderColor: color.borderStrong,
+      textStyle: { color: color.onSurface },
+      formatter: (params: unknown) => formatSpectrumTooltip(params, xUnit, yUnit),
+    },
+    xAxis: {
+      type: 'value' as const,
+      name: `波长 (${xUnit})`,
+      nameLocation: 'middle' as const,
+      nameGap: 29,
+      nameTextStyle: axisText,
+      axisLabel: axisText,
+      axisLine,
+      splitLine,
+      min: series.length ? ('dataMin' as const) : 380,
+      max: series.length ? ('dataMax' as const) : 780,
+    },
+    yAxis: {
+      type: 'value' as const,
+      name: formatSpectrumYAxisLabel(yUnit),
+      nameTextStyle: axisText,
+      axisLabel: axisText,
+      axisLine: { ...axisLine, show: true },
+      splitLine,
+    },
+    dataZoom: [
+      { type: 'inside' as const, start: zoomStart, end: zoomEnd, filterMode: 'none' as const },
+      {
+        type: 'slider' as const,
+        start: zoomStart,
+        end: zoomEnd,
+        filterMode: 'none' as const,
+        height: 15,
+        bottom: 5,
+        showDetail: false,
+        brushSelect: false,
+        borderColor: color.border,
+        fillerColor: color.accentSurface,
+      },
+    ],
+    series: [{
+      type: 'line' as const,
+      data: series,
+      connectNulls: false,
+      showSymbol: series.length === 1,
+      symbolSize: spacing.chart.marker,
+      lineStyle: { width: spacing.chart.selectedLine, color: dataColor },
+      itemStyle: { color: dataColor },
+    }],
+  };
+}
+
 export interface SpectrumViewport { start: number; end: number }
 
 interface SpectrumPlotProps {
@@ -76,41 +197,30 @@ export function SpectrumPlot({ points, xUnit = 'nm', yUnit = 'A', stepNm, viewpo
   const dataColor = spectrumColors[theme.palette.mode];
   const zoomStart = viewport?.start ?? 0;
   const zoomEnd = viewport?.end ?? 100;
+  const yAxisLabel = formatSpectrumYAxisLabel(yUnit);
 
   useEffect(() => {
-    const axisText = { color: color.textSecondary, fontFamily: typography.chartLabel.fontFamily, fontSize: typography.chartLabel.fontSize };
-    const axisLine = { lineStyle: { color: color.borderStrong } };
-    const splitLine = { lineStyle: { color: color.border, width: spacing.chart.gridLine } };
-    chart.current?.setOption({
-      animation: false,
-      grid: { left: 62, right: 24, top: 28, bottom: 67 },
-      tooltip: {
-        trigger: 'axis', axisPointer: { type: 'line' }, confine: true,
-        backgroundColor: color.surface, borderColor: color.borderStrong, textStyle: { color: color.onSurface },
-      },
-      xAxis: {
-        type: 'value', name: `波长 (${xUnit})`, nameLocation: 'middle', nameGap: 29,
-        nameTextStyle: axisText, axisLabel: axisText, axisLine,
-        splitLine, min: series.length ? 'dataMin' : 380, max: series.length ? 'dataMax' : 780,
-      },
-      yAxis: {
-        type: 'value', name: `信号 (${yUnit})`, nameTextStyle: axisText,
-        axisLabel: axisText, axisLine: { ...axisLine, show: true }, splitLine,
-      },
-      dataZoom: [
-        { type: 'inside', start: zoomStart, end: zoomEnd, filterMode: 'none' },
-        { type: 'slider', start: zoomStart, end: zoomEnd, filterMode: 'none', height: 15, bottom: 5,
-          showDetail: false, brushSelect: false, borderColor: color.border, fillerColor: color.accentSurface },
-      ],
-      series: [{ type: 'line', data: series, connectNulls: false, showSymbol: series.length === 1,
-        symbolSize: spacing.chart.marker,
-        lineStyle: { width: spacing.chart.selectedLine, color: dataColor }, itemStyle: { color: dataColor } }],
-    });
+    chart.current?.setOption(buildSpectrumPlotOption({
+      color,
+      dataColor,
+      series,
+      xUnit,
+      yUnit,
+      zoomStart,
+      zoomEnd,
+    }));
   }, [color, dataColor, series, xUnit, yUnit, zoomStart, zoomEnd]);
 
   return (
     <div className="wb-plot-frame">
-      <div ref={canvas} className="wb-plot" aria-label={`光谱图，${points.length} 个数据点`} role="img" />
+      <div
+        ref={canvas}
+        className="wb-plot"
+        aria-label={`光谱图，${points.length} 个数据点`}
+        aria-description={`纵轴 ${yAxisLabel}`}
+        data-y-unit={yUnit}
+        role="img"
+      />
       {points.length === 0 && <p className="wb-plot-empty">暂无光谱数据</p>}
     </div>
   );

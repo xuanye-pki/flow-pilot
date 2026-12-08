@@ -86,7 +86,7 @@ internal sealed class PhoenixCommandDispatcher
 
             if (fault.OverrideResponse is { } forcedCode)
             {
-                SendSingleResponse(session, requestFrame, forcedCode, default, interference);
+                SendSingleResponse(session, requestFrame, forcedCode, fault.OverridePayload ?? default, interference);
                 return;
             }
         }
@@ -420,7 +420,7 @@ internal sealed class PhoenixCommandDispatcher
 
         if (id == PhoenixCommandIds.MoveSlitsPositionIndex)
         {
-            if (argsMemory.Length < 1)
+            if (argsMemory.Length < 1 || argsMemory.Span[0] >= 5)
             {
                 SendSingleResponse(session, requestFrame, PhoenixResponseType.InvalidParameter, default, interference);
                 return;

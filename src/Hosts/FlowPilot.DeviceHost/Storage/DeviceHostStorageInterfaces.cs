@@ -61,6 +61,23 @@ public interface ICommandJournal
         CancellationToken cancellationToken = default,
         bool? requiresRecoveryConfirmation = null);
 
+    Task TransitionOperationStateWithEvidenceAsync(
+        string operationId,
+        JournalExecutionState newState,
+        string? opticalEvidenceJson,
+        uint? observedPoints = null,
+        bool? evidenceGap = null,
+        string? detail = null,
+        CancellationToken cancellationToken = default,
+        bool? requiresRecoveryConfirmation = null) =>
+        TransitionOperationStateAsync(
+            operationId, newState, observedPoints, evidenceGap, detail, cancellationToken, requiresRecoveryConfirmation);
+
+    Task UpdateOperationOpticalEvidenceAsync(
+        string operationId,
+        string opticalEvidenceJson,
+        CancellationToken cancellationToken = default) => Task.CompletedTask;
+
     Task<CommandJournalRecord?> GetOperationAsync(
         string operationId,
         CancellationToken cancellationToken = default);
@@ -200,6 +217,23 @@ public sealed class NoOpCommandJournalDecorator(ICommandJournal inner) : IComman
         CancellationToken cancellationToken = default,
         bool? requiresRecoveryConfirmation = null)
         => _inner.TransitionOperationStateAsync(operationId, newState, observedPoints, evidenceGap, detail, cancellationToken, requiresRecoveryConfirmation);
+
+    public Task TransitionOperationStateWithEvidenceAsync(
+        string operationId,
+        JournalExecutionState newState,
+        string? opticalEvidenceJson,
+        uint? observedPoints = null,
+        bool? evidenceGap = null,
+        string? detail = null,
+        CancellationToken cancellationToken = default,
+        bool? requiresRecoveryConfirmation = null)
+        => _inner.TransitionOperationStateWithEvidenceAsync(operationId, newState, opticalEvidenceJson, observedPoints, evidenceGap, detail, cancellationToken, requiresRecoveryConfirmation);
+
+    public Task UpdateOperationOpticalEvidenceAsync(
+        string operationId,
+        string opticalEvidenceJson,
+        CancellationToken cancellationToken = default)
+        => _inner.UpdateOperationOpticalEvidenceAsync(operationId, opticalEvidenceJson, cancellationToken);
 
     public Task<CommandJournalRecord?> GetOperationAsync(string operationId, CancellationToken cancellationToken = default)
         => _inner.GetOperationAsync(operationId, cancellationToken);

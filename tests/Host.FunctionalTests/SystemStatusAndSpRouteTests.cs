@@ -473,7 +473,7 @@ public sealed class SystemStatusAndSpRouteTests : IAsyncLifetime
     {
         public List<(string InstrumentId, string GateState, string? Reason)> StatusEvents { get; } = [];
         public ValueTask PublishAcquisitionUpdatedAsync(AcquisitionRecord acquisition, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
-        public ValueTask PublishSpectrumChunkStagedAsync(Guid acquisitionId, int startIndex, IReadOnlyList<SpectrumPointDto> points, int totalReceivedPoints, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
+        public ValueTask PublishSpectrumChunkStagedAsync(Guid acquisitionId, int startIndex, IReadOnlyList<SpectrumPointDto> points, int totalReceivedPoints, string? yUnit = null, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
         public ValueTask PublishSystemStatusChangedAsync(string instrumentId, string gateState, string? reason, CancellationToken cancellationToken = default)
         {
             StatusEvents.Add((instrumentId, gateState, reason));

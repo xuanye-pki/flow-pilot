@@ -190,11 +190,21 @@ message ControlWelcome {
   optional string last_confirmed_at_utc = 13;
 }
 
+message OpticalSetupParameters {
+  int32 slit_position_index = 1;
+  double slit_bandwidth_nm = 2;
+  bool uv_lamp_enabled = 3;
+  bool visible_lamp_enabled = 4;
+  optional int32 lamp_switch_wavelength_nm = 5;
+  string measurement_mode = 6;
+}
+
 message PassiveScanParameters {
   double start_wavelength_nm = 1;
   double end_wavelength_nm = 2;
   double interval_nm = 3;
   uint32 scan_speed_code = 4;
+  optional OpticalSetupParameters optical_setup = 5;
 }
 
 message DispatchCommandRequest {
@@ -247,6 +257,25 @@ message QueryOperationRequest {
   string operation_id = 1;
 }
 
+message OpticalVerificationEvidence {
+  string stage = 1;
+  optional string blocking_reason = 2;
+  bool slit_applied = 3;
+  optional int32 verified_slit_position_index = 4;
+  optional double verified_slit_bandwidth_nm = 5;
+  bool lamps_applied = 6;
+  optional bool verified_uv_lamp_enabled = 7;
+  optional bool verified_visible_lamp_enabled = 8;
+  bool lamp_switch_applied = 9;
+  optional int32 verified_lamp_switch_wavelength_nm = 10;
+  bool speed_applied = 11;
+  optional uint32 verified_scan_speed_code = 12;
+  bool readiness_verified = 13;
+  bool baseline_or_reference_verified = 14;
+  repeated string unverified_fields = 15;
+  optional string observed_at_utc = 16;
+}
+
 message OperationQueryResponse {
   string operation_id = 1;
   bool found = 2;
@@ -260,6 +289,7 @@ message OperationQueryResponse {
   bool evidence_gap = 10;
   optional string detail = 11;
   bool requires_recovery_confirmation = 12;
+  optional OpticalVerificationEvidence optical_evidence = 13;
 }
 
 message GetSessionStateRequest {

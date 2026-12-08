@@ -94,6 +94,8 @@ internal sealed class InstrumentAcquisitionPortAdapter(
         DispatchInstrumentScanCommand command,
         CancellationToken cancellationToken = default)
     {
+        var opticalSetup = BuildOpticalSetupParameters(command);
+
         try
         {
             var result = await deviceHostGateway.DispatchPassiveScanAsync(
@@ -109,7 +111,8 @@ internal sealed class InstrumentAcquisitionPortAdapter(
                     ScanSpeedCode: command.ScanSpeedCode,
                     ExpectedConnectionSessionId: command.ExpectedConnectionSessionId ?? string.Empty,
                     ExpectedAccessSessionId: command.ExpectedAccessSessionId ?? string.Empty,
-                    AuthorityEpoch: command.AuthorityEpoch),
+                    AuthorityEpoch: command.AuthorityEpoch,
+                    OpticalSetup: opticalSetup),
                 cancellationToken).ConfigureAwait(false);
 
             var status = result.Status switch
@@ -141,6 +144,59 @@ internal sealed class InstrumentAcquisitionPortAdapter(
                 ConnectionGeneration: 0,
                 Detail: ex.Message);
         }
+    }
+
+    private static OpticalSetupCommandParameters? BuildOpticalSetupParameters(DispatchInstrumentScanCommand command)
+    {
+        var hasAnyOpticalField =
+            command.SlitPositionIndex.HasValue ||
+            command.SlitBandwidthNm.HasValue ||
+            command.UvLampEnabled.HasValue ||
+            command.VisibleLampEnabled.HasValue ||
+            command.LampSwitchWavelengthNm.HasValue;
+
+        if (!hasAnyOpticalField)
+        {
+            return null;
+        }
+
+        if (command.SlitPositionIndex is not { } slitPositionIndex)
+        {
+            throw new ArgumentException("Optical setup requires an explicit SlitPositionIndex.", nameof(command));
+        }
+
+        if (command.SlitBandwidthNm is not { } slitBandwidthNm || !double.IsFinite(slitBandwidthNm))
+        {
+            throw new ArgumentException("Optical setup requires an explicit finite SlitBandwidthNm.", nameof(command));
+        }
+
+        if (command.UvLampEnabled is not { } uvLampEnabled)
+        {
+            throw new ArgumentException("Optical setup requires an explicit UvLampEnabled flag.", nameof(command));
+        }
+
+        if (command.VisibleLampEnabled is not { } visibleLampEnabled)
+        {
+            throw new ArgumentException("Optical setup requires an explicit VisibleLampEnabled flag.", nameof(command));
+        }
+
+        if (uvLampEnabled && visibleLampEnabled && command.LampSwitchWavelengthNm is null)
+        {
+            throw new ArgumentException("Dual-lamp optical setup requires an explicit LampSwitchWavelengthNm.", nameof(command));
+        }
+
+        if (string.IsNullOrWhiteSpace(command.MeasurementMode))
+        {
+            throw new ArgumentException("Optical setup requires an explicit MeasurementMode.", nameof(command));
+        }
+
+        return new OpticalSetupCommandParameters(
+            SlitPositionIndex: slitPositionIndex,
+            SlitBandwidthNm: slitBandwidthNm,
+            UvLampEnabled: uvLampEnabled,
+            VisibleLampEnabled: visibleLampEnabled,
+            LampSwitchWavelengthNm: command.LampSwitchWavelengthNm,
+            MeasurementMode: command.MeasurementMode);
     }
 
     public async Task<StopInstrumentScanOutcome> DispatchStopAsync(
@@ -193,6 +249,26 @@ internal sealed class InstrumentAcquisitionPortAdapter(
                 operationId.ToString("D"),
                 cancellationToken).ConfigureAwait(false);
 
+            var deviceEvidence = result.OpticalEvidence is { } ev
+                ? new OpticalVerificationEvidence(
+                    ev.Stage,
+                    ev.BlockingReason,
+                    ev.SlitApplied,
+                    ev.VerifiedSlitPositionIndex,
+                    ev.VerifiedSlitBandwidthNm,
+                    ev.LampsApplied,
+                    ev.VerifiedUvLampEnabled,
+                    ev.VerifiedVisibleLampEnabled,
+                    ev.LampSwitchApplied,
+                    ev.VerifiedLampSwitchWavelengthNm,
+                    ev.SpeedApplied,
+                    ev.VerifiedScanSpeedCode,
+                    ev.ReadinessVerified,
+                    ev.BaselineOrReferenceVerified,
+                    ev.UnverifiedFields,
+                    ev.ObservedAtUtc)
+                : null;
+
             return new QueryInstrumentOperationOutcome(
                 Reachable: true,
                 Found: result.Found,
@@ -203,7 +279,8 @@ internal sealed class InstrumentAcquisitionPortAdapter(
                 UnackedChunkCount: result.UnackedChunkCount,
                 EvidenceGap: result.EvidenceGap,
                 Detail: result.Detail,
-                RequiresRecoveryConfirmation: result.RequiresRecoveryConfirmation);
+                RequiresRecoveryConfirmation: result.RequiresRecoveryConfirmation,
+                DeviceEvidence: deviceEvidence);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -230,6 +307,7 @@ internal sealed class InstrumentAcquisitionPortAdapter(
         uint fromChunkIndex,
         uint maxChunks = 64,
         uint maxBytes = 1024 * 1024,
+        string? measurementMode = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -246,7 +324,7 @@ internal sealed class InstrumentAcquisitionPortAdapter(
             foreach (var chunk in batch.Chunks)
             {
                 VerifyChunkDigest(chunk.Payload, chunk.ChunkDigest, operationId, chunk.StreamId, chunk.ChunkIndex);
-                var points = DecodeRawPhoenixPoints(chunk.Payload, (int)chunk.PointCount);
+                var points = DecodeRawPhoenixPoints(chunk.Payload, (int)chunk.PointCount, measurementMode);
                 decoded.Add(new DecodedSpoolChunk(
                     chunk.StreamId,
                     chunk.ChunkIndex,
@@ -544,7 +622,10 @@ internal sealed class InstrumentAcquisitionPortAdapter(
     /// preserving the exact discrete instrument wavelength coordinate without snapping to any uniform grid.
     /// Validates exact byte length (expectedPointCount * 12) and never silently fabricates 0.0 for non-positive ADC values.
     /// </summary>
-    internal static IReadOnlyList<SpectrumPointDto> DecodeRawPhoenixPoints(byte[] payload, int expectedPointCount)
+    internal static IReadOnlyList<SpectrumPointDto> DecodeRawPhoenixPoints(
+        byte[] payload,
+        int expectedPointCount,
+        string? measurementMode = null)
     {
         ArgumentNullException.ThrowIfNull(payload);
         if (expectedPointCount < 0)
@@ -570,12 +651,10 @@ internal sealed class InstrumentAcquisitionPortAdapter(
             var sampleAdc = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(offset + 4, 4));
             var referenceAdc = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(offset + 8, 4));
 
-            // Never fabricate 0.0 when ADC is non-positive; preserve honest IEEE-754 NaN.
-            var absorbance = sampleAdc > 0 && referenceAdc > 0
-                ? -Math.Log10((double)sampleAdc / referenceAdc)
-                : double.NaN;
+            // Never fabricate 0.0 for invalid ADC pairs; preserve honest IEEE-754 NaN.
+            var signalValue = PhoenixSpectrumQuantityConverter.ConvertAdcPair(sampleAdc, referenceAdc, measurementMode);
 
-            points[i] = new SpectrumPointDto(wavelengthNm, absorbance);
+            points[i] = new SpectrumPointDto(wavelengthNm, signalValue);
         }
 
         return points;

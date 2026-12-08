@@ -109,6 +109,9 @@ public sealed class PostgresMigrationTests : IDisposable
             "0010_workflow_colour_results.sql",
             "0011_instrument_directory_metadata.sql",
             "0012_instrument_product_model.sql",
+            "0013_wavelength_scan_methods.sql",
+            "0014_acquisition_method_and_evidence.sql",
+            "0015_wavelength_scan_method_type.sql",
         ];
 
         // First run applies all migrations.
@@ -426,6 +429,7 @@ public sealed class PostgresMigrationTests : IDisposable
             DROP SCHEMA IF EXISTS scientific_data CASCADE;
             DROP SCHEMA IF EXISTS scientific_processing CASCADE;
             DROP SCHEMA IF EXISTS workflow CASCADE;
+            DROP SCHEMA IF EXISTS methods CASCADE;
             DROP SCHEMA IF EXISTS samples CASCADE;
             DROP TABLE IF EXISTS public.schema_migrations;
             """);

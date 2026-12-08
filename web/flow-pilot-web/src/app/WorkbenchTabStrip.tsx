@@ -15,6 +15,7 @@ import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import CloseIcon from '@mui/icons-material/Close';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
+import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import PushPinIcon from '@mui/icons-material/PushPin';
 import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
 import { spacing } from '../shared/tokens/designTokens';
@@ -22,6 +23,8 @@ import { spacing } from '../shared/tokens/designTokens';
 export interface TabStripDocument {
   readonly key: string;
   readonly title: string;
+  readonly dirty?: boolean;
+  readonly readOnly?: boolean;
 }
 
 export interface WorkbenchTabStripProps<TDocument extends TabStripDocument> {
@@ -225,10 +228,17 @@ export function WorkbenchTabStrip<TDocument extends TabStripDocument>({
   }
 
   function renderTab(document: TDocument, index: number, pinned: boolean) {
-    const { key, title } = document;
+    const { key, title, dirty, readOnly } = document;
     const selected = key === activeKey;
     return (
-      <div className="wb-tab" data-selected={selected} data-pinned={pinned} key={key}>
+      <div
+        className="wb-tab"
+        data-selected={selected}
+        data-pinned={pinned}
+        data-dirty={dirty || undefined}
+        data-readonly={readOnly || undefined}
+        key={key}
+      >
         <button
           type="button"
           id={`tab-${key}`}
@@ -236,13 +246,18 @@ export function WorkbenchTabStrip<TDocument extends TabStripDocument>({
           aria-selected={selected}
           aria-controls={`panel-${key}`}
           tabIndex={selected ? 0 : -1}
-          title={title}
+          title={readOnly ? `${title}（只读）` : dirty ? `${title}（未保存修改）` : title}
           onClick={() => onActivate(document)}
           onKeyDown={(event) => handleTabKeys(event, index)}
           onContextMenu={(event) => openContextMenu(event, document)}
         >
-          <AssessmentOutlinedIcon fontSize="inherit" />
+          {readOnly ? (
+            <LockOutlinedIcon className="wb-tab-readonly" fontSize="inherit" aria-hidden="true" />
+          ) : (
+            <AssessmentOutlinedIcon fontSize="inherit" />
+          )}
           <span className="wb-tab-label">{title}</span>
+          {dirty && <span className="wb-tab-dirty" aria-hidden="true" title="未保存修改" />}
         </button>
         {pinned ? (
           <IconButton

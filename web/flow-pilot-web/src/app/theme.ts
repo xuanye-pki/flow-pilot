@@ -15,6 +15,7 @@ export function createWorkbenchTheme(dark: boolean, density: keyof typeof spacin
   const inputTypography = density === 'compact' ? typography.bodySm : typography.bodyMd;
 
   return createTheme({
+    formDensity: density,
     palette: {
       mode,
       primary: { main: color.accent, contrastText: color.onAccent },

@@ -16,12 +16,15 @@
     "check": "node ./scripts/generate-openapi-types.mjs --check && tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json",
     "build": "pnpm check && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "storybook": "storybook dev --host 127.0.0.1 --port 6006",
+    "storybook:build": "storybook build --output-dir artifacts/storybook"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
     "@fontsource-variable/noto-sans-sc": "^5.3.1",
+    "@hookform/resolvers": "7.0.12",
     "@microsoft/signalr": "^11.0.0",
     "@mui/icons-material": "^9.6.0",
     "@mui/material": "^9.6.0",
@@ -35,10 +38,13 @@
     "openapi-fetch": "^0.17.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "react-hook-form": "7.93.0",
     "react-resizable-panels": "^4.27.0",
+    "zod": "4.6.7",
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@storybook/react-vite": "11.0.2",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.13",
@@ -47,6 +53,7 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
     "jsdom": "^31.0.1",
+    "storybook": "11.0.2",
     "typescript": "7.0.2",
     "vite": "8.3.8",
     "vitest": "^5.1.1"

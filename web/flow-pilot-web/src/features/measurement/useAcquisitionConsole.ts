@@ -343,13 +343,15 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
           existingPoints[evt.startIndex + i] = evt.points[i];
         }
         const compacted = existingPoints.filter((p): p is NonNullable<typeof p> => Boolean(p));
+        const selectedAcq = acquisitionsRef.current.find((a) => a.acquisitionId === evt.acquisitionId);
+        const fallbackUnit = selectedAcq?.resultUnit ?? selectedAcq?.methodSnapshot.resultUnit ?? 'A';
         return {
           acquisitionId: evt.acquisitionId,
           artifactId: prev?.artifactId ?? null,
           isPartial: true,
           pointCount: Math.max(evt.totalReceivedPoints, compacted.length),
           xUnit: prev?.xUnit ?? 'nm',
-          yUnit: prev?.yUnit ?? 'A',
+          yUnit: evt.yUnit ?? prev?.yUnit ?? fallbackUnit,
           points: compacted,
         };
       });
@@ -516,7 +518,7 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
         isPartial: true,
         pointCount: 0,
         xUnit: 'nm',
-        yUnit: 'A',
+        yUnit: created.resultUnit || (created.measurementMode === 'PercentTransmittance' ? '%T' : 'A'),
         points: [],
       });
       setArtifactInfo(null);

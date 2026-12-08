@@ -26,6 +26,7 @@ public sealed class OpenApiContractTests
             var paths = root.GetProperty("paths");
             AssertEndpointOperation(paths, "/api/acquisitions", "post", "202");
             AssertEndpointOperation(paths, "/api/acquisitions", "get", "200");
+            AssertEndpointOperation(paths, "/api/acquisitions/method-check", "get", "200");
             AssertEndpointOperation(paths, "/api/acquisitions/by-idempotency-key", "get", "200");
             AssertEndpointOperation(paths, "/api/acquisitions/{id}/stop", "post", "200");
             AssertEndpointOperation(paths, "/api/acquisitions/{id}", "get", "200");
@@ -51,6 +52,15 @@ public sealed class OpenApiContractTests
             AssertEndpointOperation(paths, "/api/workflows/chianti/revisions", "get", "200");
             AssertEndpointOperation(paths, "/api/workflows/chianti/revisions/latest", "get", "200");
             AssertEndpointOperation(paths, "/api/workflows/chianti/revisions/{revisionId}", "get", "200");
+            AssertEndpointOperation(paths, "/api/methods/capabilities/lambda35-peak", "get", "200");
+            AssertEndpointOperation(paths, "/api/methods", "get", "200");
+            AssertEndpointOperation(paths, "/api/methods", "post", "201");
+            AssertEndpointOperation(paths, "/api/methods/{methodId}", "get", "200");
+            AssertEndpointOperation(paths, "/api/methods/{methodId}/draft", "put", "200");
+            AssertEndpointOperation(paths, "/api/methods/{methodId}/validate", "post", "200");
+            AssertEndpointOperation(paths, "/api/methods/{methodId}/revisions", "post", "201");
+            AssertEndpointOperation(paths, "/api/methods/revisions", "get", "200");
+            AssertEndpointOperation(paths, "/api/methods/revisions/{revisionId}", "get", "200");
 
             var spSchema = paths
                 .GetProperty("/api/acquisitions/{id}/sp")

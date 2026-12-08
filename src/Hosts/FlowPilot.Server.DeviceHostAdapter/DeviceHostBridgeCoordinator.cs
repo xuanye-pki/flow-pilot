@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading.Channels;
 using FlowPilot.DeviceHost.Protocol;
@@ -1127,6 +1128,31 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
             hostSessionId = _boundHostSessionId ?? string.Empty;
         }
 
+        var passiveScan = new PassiveScanParameters
+        {
+            StartWavelengthNm = request.StartWavelengthNm,
+            EndWavelengthNm = request.EndWavelengthNm,
+            IntervalNm = request.IntervalNm,
+            ScanSpeedCode = request.ScanSpeedCode,
+        };
+        if (request.OpticalSetup is { } opt)
+        {
+            var protoOpt = new OpticalSetupParameters
+            {
+                SlitPositionIndex = opt.SlitPositionIndex,
+                SlitBandwidthNm = opt.SlitBandwidthNm,
+                UvLampEnabled = opt.UvLampEnabled,
+                VisibleLampEnabled = opt.VisibleLampEnabled,
+                MeasurementMode = opt.MeasurementMode,
+            };
+            if (opt.LampSwitchWavelengthNm.HasValue)
+            {
+                protoOpt.LampSwitchWavelengthNm = opt.LampSwitchWavelengthNm.Value;
+            }
+
+            passiveScan.OpticalSetup = protoOpt;
+        }
+
         var correlationId = Guid.NewGuid().ToString("N");
         var message = new ControlServerMessage
         {
@@ -1144,13 +1170,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
                 ExpectedAccessGeneration = 0,
                 ExpectedAccessSessionId = request.ExpectedAccessSessionId ?? string.Empty,
                 AuthorityEpoch = request.AuthorityEpoch ?? 0,
-                PassiveScan = new PassiveScanParameters
-                {
-                    StartWavelengthNm = request.StartWavelengthNm,
-                    EndWavelengthNm = request.EndWavelengthNm,
-                    IntervalNm = request.IntervalNm,
-                    ScanSpeedCode = request.ScanSpeedCode,
-                },
+                PassiveScan = passiveScan,
             },
         };
 
@@ -1240,6 +1260,32 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
 
         var reply = await SendControlRequestAsync(control, correlationId, message, isUrgentStop: false, cancellationToken).ConfigureAwait(false);
         var resp = reply.QueryResponse;
+        Contracts.DeviceOpticalVerificationEvidence? opticalEvidence = null;
+        if (resp.OpticalEvidence is { } ev)
+        {
+            DateTimeOffset? observedAt = ev.HasObservedAtUtc &&
+                DateTimeOffset.TryParse(ev.ObservedAtUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedTs)
+                ? parsedTs
+                : null;
+            opticalEvidence = new Contracts.DeviceOpticalVerificationEvidence(
+                Stage: ev.Stage,
+                BlockingReason: ev.HasBlockingReason ? ev.BlockingReason : null,
+                SlitApplied: ev.SlitApplied,
+                VerifiedSlitPositionIndex: ev.HasVerifiedSlitPositionIndex ? ev.VerifiedSlitPositionIndex : null,
+                VerifiedSlitBandwidthNm: ev.HasVerifiedSlitBandwidthNm ? ev.VerifiedSlitBandwidthNm : null,
+                LampsApplied: ev.LampsApplied,
+                VerifiedUvLampEnabled: ev.HasVerifiedUvLampEnabled ? ev.VerifiedUvLampEnabled : null,
+                VerifiedVisibleLampEnabled: ev.HasVerifiedVisibleLampEnabled ? ev.VerifiedVisibleLampEnabled : null,
+                LampSwitchApplied: ev.LampSwitchApplied,
+                VerifiedLampSwitchWavelengthNm: ev.HasVerifiedLampSwitchWavelengthNm ? ev.VerifiedLampSwitchWavelengthNm : null,
+                SpeedApplied: ev.SpeedApplied,
+                VerifiedScanSpeedCode: ev.HasVerifiedScanSpeedCode ? ev.VerifiedScanSpeedCode : null,
+                ReadinessVerified: ev.ReadinessVerified,
+                BaselineOrReferenceVerified: ev.BaselineOrReferenceVerified,
+                UnverifiedFields: [.. ev.UnverifiedFields],
+                ObservedAtUtc: observedAt);
+        }
+
         return new Contracts.DeviceOperationQueryResult(
             resp.OperationId,
             resp.Found,
@@ -1252,7 +1298,8 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
             resp.UnackedChunkCount,
             resp.EvidenceGap,
             resp.HasDetail ? resp.Detail : null,
-            resp.RequiresRecoveryConfirmation);
+            resp.RequiresRecoveryConfirmation,
+            opticalEvidence);
     }
 
     public async Task<Contracts.DeviceSpoolBatchResult> FetchSpoolChunksAsync(

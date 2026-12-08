@@ -9,6 +9,7 @@ import {
   normalizeAcquisitionState,
   normalizeCoverageState,
   type AcquisitionListResult,
+  type AcquisitionMethodCheckResult,
   type AcquisitionRecord,
   type AcquisitionSpectrumResult,
   type ArtifactInfo,
@@ -32,6 +33,7 @@ export interface FlowPilotApiClient {
   getSpectrum(id: string): Promise<AcquisitionSpectrumResult>;
   getArtifactInfo(id: string): Promise<ArtifactInfo | null>;
   startAcquisition(payload: StartAcquisitionPayload): Promise<AcquisitionRecord>;
+  checkMethodRevision?(methodRevisionId: string, instrumentId?: string): Promise<AcquisitionMethodCheckResult>;
   stopAcquisition(id: string, reason?: string): Promise<void>;
   rebuildInstrumentSession(payload?: RebuildInstrumentSessionPayload): Promise<RebuildInstrumentSessionResult>;
 }
@@ -120,6 +122,21 @@ export function createHttpApiClient(clientOrFetch?: ApiHttpClient | typeof fetch
     async startAcquisition(payload: StartAcquisitionPayload): Promise<AcquisitionRecord> {
       const { data } = await http.POST('/api/acquisitions', { body: payload });
       return mapAcquisitionRecord(requireData(data));
+    },
+
+    async checkMethodRevision(
+      methodRevisionId: string,
+      instrumentId?: string,
+    ): Promise<AcquisitionMethodCheckResult> {
+      const { data } = await http.GET('/api/acquisitions/method-check', {
+        params: {
+          query: {
+            methodRevisionId,
+            ...(instrumentId ? { instrumentId } : {}),
+          },
+        },
+      });
+      return requireData(data);
     },
 
     async stopAcquisition(id: string, reason?: string): Promise<void> {

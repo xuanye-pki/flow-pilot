@@ -67,6 +67,9 @@ internal sealed class ScientificDataAcquisitionPortAdapter(
         PublishArtifactCommand command,
         CancellationToken cancellationToken = default)
     {
+        var (yDimensionName, yUnitType) = ResolveYDimension(
+            command.MethodSnapshot.MeasurementMode,
+            command.MethodSnapshot.SourceKind);
         var metadata = new SealSpectrumMetadata
         {
             SpectrumId = command.AcquisitionId.ToString("D"),
@@ -79,8 +82,8 @@ internal sealed class ScientificDataAcquisitionPortAdapter(
             IncludeEsChecksum = true,
             XDimensionName = "Wavelength",
             XUnitType = SpUnitType.Nanometer,
-            YDimensionName = "Absorbance",
-            YUnitType = SpUnitType.Absorbance,
+            YDimensionName = yDimensionName,
+            YUnitType = yUnitType,
             AcquisitionMetadata = new SpAcquisitionMetadata
             {
                 IsPartial = command.IsPartial,
@@ -91,8 +94,7 @@ internal sealed class ScientificDataAcquisitionPortAdapter(
                 AcquisitionId = command.AcquisitionId.ToString("D"),
                 OperationId = command.OperationId.ToString("D"),
                 MethodSnapshotJson = JsonSerializer.Serialize(command.MethodSnapshot, SnapshotJsonOptions),
-                MethodSnapshotSummary =
-                    $"{command.MethodSnapshot.StartWavelengthNm:G}-{command.MethodSnapshot.EndWavelengthNm:G} nm, step {command.MethodSnapshot.IntervalNm:G} nm, speed code {command.MethodSnapshot.ScanSpeedCode}",
+                MethodSnapshotSummary = BuildMethodSnapshotSummary(command.MethodSnapshot),
                 AcquiredAtUtc = command.AcquiredAtUtc,
             },
         };
@@ -147,7 +149,8 @@ internal sealed class ScientificDataAcquisitionPortAdapter(
 
         if (dset is null)
         {
-            return new ReadSpectrumOutcome(artifactId, artifact.IsPartial, "nm", "A", []);
+            var fallbackYUnit = ResolveSnapshotResultUnit(doc.AcquisitionMetadata?.MethodSnapshotJson);
+            return new ReadSpectrumOutcome(artifactId, artifact.IsPartial, "nm", fallbackYUnit, []);
         }
 
         var xs = dset.X.Values;
@@ -162,8 +165,8 @@ internal sealed class ScientificDataAcquisitionPortAdapter(
         return new ReadSpectrumOutcome(
             artifactId,
             artifact.IsPartial,
-            dset.X.UnitType == SpUnitType.Nanometer ? "nm" : dset.X.UnitType.ToString(),
-            dset.Y.UnitType == SpUnitType.Absorbance ? "A" : dset.Y.UnitType.ToString(),
+            MapSpUnit(dset.X.UnitType),
+            MapSpUnit(dset.Y.UnitType),
             points);
     }
 
@@ -198,5 +201,100 @@ internal sealed class ScientificDataAcquisitionPortAdapter(
             $"{artifact.ArtifactId:D}.sp",
             artifact.ContentSha256,
             content);
+    }
+
+    private static string BuildMethodSnapshotSummary(PassiveScanMethodSnapshot snapshot)
+    {
+        var baseSummary =
+            $"{snapshot.StartWavelengthNm:G}-{snapshot.EndWavelengthNm:G} nm, step {snapshot.IntervalNm:G} nm, speed code {snapshot.ScanSpeedCode}, mode {snapshot.MeasurementMode} ({snapshot.ResultUnit})";
+
+        if (snapshot.MethodRevisionId is null)
+        {
+            return baseSummary;
+        }
+
+        var methodPart = !string.IsNullOrWhiteSpace(snapshot.MethodCode)
+            ? $"{snapshot.MethodCode} V{snapshot.MethodRevisionNumber}"
+            : $"V{snapshot.MethodRevisionNumber}";
+        var slitPart = snapshot.SlitBandwidthNm.HasValue ? $", slit {snapshot.SlitBandwidthNm:G} nm" : string.Empty;
+        var lampPart = (snapshot.UvLampEnabled, snapshot.VisibleLampEnabled) switch
+        {
+            (true, true) => $", UV+Vis (switch {snapshot.EffectiveLampSwitchWavelengthNm} nm)",
+            (true, false) => ", UV only",
+            (false, true) => ", Vis only",
+            _ => string.Empty,
+        };
+        return $"{methodPart}: {baseSummary}{slitPart}{lampPart}";
+    }
+
+    private static (string YDimensionName, SpUnitType YUnitType) ResolveYDimension(string? measurementMode, string? sourceKind)
+    {
+        if (string.IsNullOrWhiteSpace(measurementMode))
+        {
+            if (string.Equals(sourceKind, "Manual", StringComparison.Ordinal))
+            {
+                return ("Absorbance", SpUnitType.Absorbance);
+            }
+
+            throw new ArgumentOutOfRangeException(
+                nameof(measurementMode),
+                measurementMode,
+                "MeasurementMode is required to seal formal spectrum artifact.");
+        }
+
+        return measurementMode switch
+        {
+            PhoenixSpectrumQuantityConverter.AbsorbanceMode => ("Absorbance", SpUnitType.Absorbance),
+            PhoenixSpectrumQuantityConverter.PercentTransmittanceMode => ("Transmittance", SpUnitType.PercentTransmittance),
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(measurementMode),
+                measurementMode,
+                $"Unsupported measurement mode '{measurementMode}'."),
+        };
+    }
+
+    private static string MapSpUnit(SpUnitType unitType) => unitType switch
+    {
+        SpUnitType.Nanometer => "nm",
+        SpUnitType.Absorbance => "A",
+        SpUnitType.PercentTransmittance => "%T",
+        SpUnitType.PercentReflectance => "%R",
+        _ => unitType.ToString(),
+    };
+
+    private static string ResolveSnapshotResultUnit(string? methodSnapshotJson)
+    {
+        if (string.IsNullOrWhiteSpace(methodSnapshotJson))
+        {
+            throw new InvalidDataException("Artifact spectrum dataset is missing and method snapshot metadata is absent.");
+        }
+
+        var snapshot = JsonSerializer.Deserialize<PassiveScanMethodSnapshot>(methodSnapshotJson, SnapshotJsonOptions)
+            ?? throw new InvalidDataException("Artifact method snapshot JSON deserialized to null.");
+
+        if (!string.IsNullOrWhiteSpace(snapshot.ResultUnit))
+        {
+            return snapshot.ResultUnit;
+        }
+
+        if (string.IsNullOrWhiteSpace(snapshot.MeasurementMode))
+        {
+            if (string.Equals(snapshot.SourceKind, "Manual", StringComparison.Ordinal))
+            {
+                return "A";
+            }
+
+            throw new InvalidDataException("Artifact method snapshot is missing both ResultUnit and MeasurementMode.");
+        }
+
+        return snapshot.MeasurementMode switch
+        {
+            PhoenixSpectrumQuantityConverter.AbsorbanceMode => "A",
+            PhoenixSpectrumQuantityConverter.PercentTransmittanceMode => "%T",
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(methodSnapshotJson),
+                snapshot.MeasurementMode,
+                $"Unsupported measurement mode '{snapshot.MeasurementMode}' in artifact method snapshot."),
+        };
     }
 }

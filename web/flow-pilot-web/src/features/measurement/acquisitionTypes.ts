@@ -72,6 +72,7 @@ export function isTerminalAcquisitionState(state: AcquisitionStateName): boolean
 }
 
 export type PassiveScanMethodSnapshot = components['schemas']['PassiveScanMethodSnapshot'];
+export type OpticalVerificationEvidence = components['schemas']['OpticalVerificationEvidence'];
 export type RecoveryConfirmationInfo = components['schemas']['RecoveryConfirmationInfo'];
 export type RawAcquisitionRecord = components['schemas']['AcquisitionRecord'];
 
@@ -89,3 +90,8 @@ export type SpectrumPoint = components['schemas']['SpectrumPointJsonDto'];
 export type AcquisitionSpectrumResult = components['schemas']['AcquisitionSpectrumHttpResponse'];
 export type ArtifactInfo = components['schemas']['ArtifactInfoHttpResponse'];
 export type StartAcquisitionPayload = components['schemas']['StartAcquisitionHttpRequest'];
+export type PublishedMethodRevisionSummary = components['schemas']['WavelengthScanMethodRevisionSummary'];
+export type PublishedMethodRevision = components['schemas']['WavelengthScanMethodRevision'];
+export type MethodCompatibilityIssue = components['schemas']['MethodCompatibilityIssueHttpDto'];
+export type MethodCheckTargetInstrument = components['schemas']['MethodCheckTargetInstrumentHttpDto'];
+export type AcquisitionMethodCheckResult = components['schemas']['AcquisitionMethodCheckHttpResponse'];

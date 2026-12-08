@@ -12,6 +12,17 @@ import { useWorkbenchGrid } from './gridTheme';
 const modules = [ClientSideRowModelModule];
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
 
+function resolveHistoryResultUnit(row?: AcquisitionRecord | null): string {
+  if (!row) return '—';
+  const explicitUnit = row.resultUnit || row.methodSnapshot.resultUnit;
+  if (explicitUnit) return explicitUnit;
+  const mode = row.measurementMode || row.methodSnapshot.measurementMode;
+  if (!mode) return '—';
+  if (mode === 'Absorbance') return 'A';
+  if (mode === 'PercentTransmittance') return '%T';
+  return mode;
+}
+
 export function HistoryWorkspace({ runtime, open, dense, visible }: {
   runtime: AcquisitionConsole; open: (row: AcquisitionRecord) => void; dense: boolean; visible: boolean;
 }) {
@@ -19,16 +30,28 @@ export function HistoryWorkspace({ runtime, open, dense, visible }: {
   const gridTheme = useWorkbenchGrid(dense);
   const needle = search.trim().toLowerCase();
   const rows = useMemo(() => runtime.acquisitions.filter((row) =>
-    `${row.sampleLabel ?? ''} ${row.acquisitionId} ${row.instrumentId}`.toLowerCase().includes(needle),
+    `${row.sampleLabel ?? ''} ${row.acquisitionId} ${row.instrumentId} ${row.methodCode ?? ''} ${row.methodName ?? ''} ${row.methodRevisionId ?? ''} ${row.measurementMode ?? ''} ${row.resultUnit ?? ''}`
+      .toLowerCase()
+      .includes(needle),
   ), [runtime.acquisitions, needle]);
   const columns = useMemo<ColDef<AcquisitionRecord>[]>(() => [
-    { headerName: '样品', flex: 1.3, minWidth: 150, valueGetter: ({ data }) => data ? acquisitionTitle(data) : '',
+    { headerName: '样品', flex: 1.2, minWidth: 140, valueGetter: ({ data }) => data ? acquisitionTitle(data) : '',
       cellRenderer: ({ data }: ICellRendererParams<AcquisitionRecord>) => data &&
         <button type="button" className="wb-cell-link" onClick={() => open(data)}>{acquisitionTitle(data)}</button> },
-    { headerName: '状态', flex: 0.7, minWidth: 100, valueGetter: ({ data }) => data ? stateLabels[data.state] : '—' },
-    { headerName: '数据覆盖', flex: 0.8, minWidth: 110, valueGetter: ({ data }) => data ? coverageLabels[data.coverageState] : '—' },
-    { headerName: '仪器 ID', field: 'instrumentId', flex: 1, minWidth: 140 },
-    { headerName: '创建时间', field: 'createdAtUtc', flex: 1, minWidth: 160,
+    { headerName: '来源 / 方法', flex: 1.2, minWidth: 140,
+      valueGetter: ({ data }) => {
+        if (!data) return '—';
+        const revId = data.methodRevisionId ?? data.methodSnapshot.methodRevisionId;
+        if (!revId) return '手动输入';
+        const name = data.methodName ?? data.methodSnapshot.methodName ?? '已发布方法';
+        const revNum = data.methodRevisionNumber ?? data.methodSnapshot.methodRevisionNumber;
+        return revNum ? `${name} · V${revNum}` : name;
+      } },
+    { headerName: '状态', flex: 0.7, minWidth: 96, valueGetter: ({ data }) => data ? stateLabels[data.state] : '—' },
+    { headerName: '数据覆盖', flex: 0.75, minWidth: 100, valueGetter: ({ data }) => data ? coverageLabels[data.coverageState] : '—' },
+    { headerName: '结果单位', flex: 0.6, minWidth: 84, valueGetter: ({ data }) => resolveHistoryResultUnit(data) },
+    { headerName: '仪器 ID', field: 'instrumentId', flex: 0.95, minWidth: 130 },
+    { headerName: '创建时间', field: 'createdAtUtc', flex: 1, minWidth: 155,
       valueFormatter: ({ value }) => value ? dateFormat.format(new Date(value)) : '—' },
     { headerName: '打开', width: 78, sortable: false,
       cellRenderer: ({ data }: ICellRendererParams<AcquisitionRecord>) => data &&

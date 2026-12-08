@@ -42,7 +42,8 @@ public sealed record SpectrumChunkStagedHubEvent(
     Guid AcquisitionId,
     int StartIndex,
     IReadOnlyList<SpectrumPointJsonDto> Points,
-    int TotalReceivedPoints);
+    int TotalReceivedPoints,
+    string? YUnit = null);
 
 public sealed record SystemStatusChangedHubEvent(
     string InstrumentId,

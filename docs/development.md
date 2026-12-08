@@ -234,6 +234,14 @@ bash scripts/check.sh
 
 The script builds .NET, runs .NET tests, type-checks/builds the web client, runs Vitest, and checks synthetic wine-analysis fixtures. S1 PostgreSQL-dependent tests require `FLOWPILOT_TEST_POSTGRES`; a run without it does not establish database or end-to-end coverage. Automated tests cover simulator acquisition, protocol/storage behavior, recovery and module boundaries; they do not prove physical-device behavior, target-storage durability or production readiness.
 
+### Form controls
+
+Run `pnpm --dir web/flow-pilot-web storybook` and open [Storybook](http://127.0.0.1:6006). The gallery includes field states, Light/Dark and Standard/Compact. The new-method stories use an in-page demonstration registry and draft editor.
+
+The reusable entry points are [form layout](../web/flow-pilot-web/src/shared/ui/forms/index.ts), [inputs](../web/flow-pilot-web/src/shared/ui/inputs/index.ts), [React Hook Form adapters](../web/flow-pilot-web/src/shared/ui/form-adapters/rhf/index.ts), and [scientific controls](../web/flow-pilot-web/src/shared/scientific-ui/index.ts). Keep numeric drafts as strings through UI validation. At the API boundary, convert according to the target contract. Provide a conversion function for the allowed unit set when consumers can change units.
+
+Run `pnpm --dir web/flow-pilot-web storybook:build` to generate the static site in `web/flow-pilot-web/artifacts/storybook`.
+
 For physical-device and target-platform acceptance, use the [DP-01 acquisition acceptance criteria](architecture/04-verification-and-release.md#dp-01-独立采集现场门禁). Record applicable evidence in the [MVP acceptance checklist](product/mvp-quick-checklist.md).
 
 ## Implementation entry points

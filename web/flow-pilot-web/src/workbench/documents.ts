@@ -2,6 +2,9 @@ import { createStore } from 'zustand/vanilla';
 
 export interface DocumentDescriptor {
   readonly key: string;
+  readonly title?: string;
+  readonly dirty?: boolean;
+  readonly readOnly?: boolean;
 }
 
 interface DocumentState<TDocument extends DocumentDescriptor> {
@@ -11,6 +14,28 @@ interface DocumentState<TDocument extends DocumentDescriptor> {
   open(document: TDocument): void;
   close(key: string): void;
   togglePin(key: string): void;
+  updateTitle(key: string, title: string): void;
+  setDirty(key: string, dirty: boolean): void;
+}
+
+function patchDocument<TDocument extends DocumentDescriptor>(
+  documents: TDocument[],
+  active: TDocument,
+  key: string,
+  patch: Partial<Pick<DocumentDescriptor, 'title' | 'dirty'>>,
+): Partial<DocumentState<TDocument>> {
+  const index = documents.findIndex((item) => item.key === key);
+  if (index < 0) return {};
+  const target = documents[index];
+  const nextTitle = patch.title !== undefined ? patch.title : target.title;
+  const nextDirty = patch.dirty !== undefined ? patch.dirty : target.dirty;
+  if (nextTitle === target.title && nextDirty === target.dirty) return {};
+  const updated = { ...target, ...patch } as TDocument;
+  const nextDocs = documents.map((item, i) => (i === index ? updated : item));
+  return {
+    documents: nextDocs,
+    active: active.key === key ? updated : active,
+  };
 }
 
 export function createDocumentStore<TDocument extends DocumentDescriptor>(initial: TDocument) {
@@ -41,5 +66,9 @@ export function createDocumentStore<TDocument extends DocumentDescriptor>(initia
           : [...pinnedKeys, key],
       };
     }),
+    updateTitle: (key, title) => set(({ documents, active }) =>
+      patchDocument(documents, active, key, { title })),
+    setDirty: (key, dirty) => set(({ documents, active }) =>
+      patchDocument(documents, active, key, { dirty })),
   }));
 }
