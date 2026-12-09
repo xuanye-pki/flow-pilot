@@ -8,8 +8,7 @@ import '@fontsource-variable/noto-sans-sc/wght.css';
 
 import { initializeDesktopRuntime } from './infrastructure/http/desktopRuntime';
 
-const demo = new URLSearchParams(location.search).get('demo');
-const openWorkflow = demo === 'workflow';
+const offlineWorkflow = new URLSearchParams(location.search).get('demo') === 'workflow';
 const [{ Workbench }] = await Promise.all([
   import('./app/Workbench'),
   initializeDesktopRuntime(),
@@ -17,6 +16,6 @@ const [{ Workbench }] = await Promise.all([
 
 createRoot(root).render(
   <StrictMode>
-    <Workbench simulationOnly={demo === '1' || openWorkflow} openWorkflow={openWorkflow} />
+    <Workbench offlineWorkflow={offlineWorkflow} />
   </StrictMode>,
 );

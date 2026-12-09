@@ -12,7 +12,6 @@ import {
 } from '../features/measurement/AcquisitionWorkspaces';
 import type { MethodRevisionLinkRef } from '../features/measurement/AcquisitionDetailPanel';
 import type { AcquisitionRecord } from '../features/measurement/acquisitionTypes';
-import { createMockRuntime, mockTaskIds } from '../features/measurement/mockMeasurement';
 import { useAcquisitionConsole, type AcquisitionClients } from '../features/measurement/useAcquisitionConsole';
 import { createMethodApiClient, type MethodApiClient } from '../features/methods/methodApi';
 import { createMethodEditorController, type NewMethodDraft } from '../features/methods/methodEditorStore';
@@ -26,7 +25,6 @@ import { createDocumentStore, type DocumentDescriptor } from '../workbench/docum
 import type { DocumentSession } from '../workbench/sessions/useDocumentSessions';
 
 const HistoryWorkspace = lazy(async () => ({ default: (await import('../features/measurement/HistoryWorkspace')).HistoryWorkspace }));
-const MeasurementMock = lazy(async () => ({ default: (await import('../features/measurement/MeasurementMock')).MeasurementMock }));
 const WorkflowDesigner = lazy(async () => ({ default: (await import('../features/workflows/designer/WorkflowDesignerDemo')).WorkflowDesigner }));
 const WorkflowExplorer = lazy(async () => ({ default: (await import('../features/workflows/designer/WorkflowDesignerDemo')).WorkflowExplorer }));
 const WorkflowRuns = lazy(async () => ({ default: (await import('../features/workflows/runs/WorkflowRuns')).WorkflowRuns }));
@@ -117,26 +115,10 @@ const liveNavigation = [
 ];
 
 function createWorkbenchComposition(
-  simulationOnly: boolean,
-  openWorkflow: boolean,
+  offlineWorkflow: boolean,
   methodApiClient?: MethodApiClient,
 ) {
   const query = createWorkbenchQueryClient();
-  const demo = createMockRuntime(query);
-  const demoNavigation = mockTaskIds.map((taskId) => {
-    const key = `mock:${taskId}`;
-    return {
-      key,
-      title: taskId,
-      open: (): WorkbenchDocument => ({
-        key,
-        title: taskId,
-        navigationKey: key,
-        session: demo.openDocumentSession(taskId),
-        render: ({ dense, visible }) => <MeasurementMock runtime={demo} taskId={taskId} dense={dense} visible={visible} />,
-      }),
-    };
-  });
   const methodsClient = methodApiClient ?? createMethodApiClient();
 
   function openRevision(revision: MethodRevisionLinkRef) {
@@ -186,7 +168,14 @@ function createWorkbenchComposition(
     ),
   };
 
-  const documents = createDocumentStore<WorkbenchDocument>(simulationOnly ? demoNavigation[0].open() : measurementDocument);
+  const workflow = createWorkflowDocument(offlineWorkflow ? undefined : createWorkflowClient());
+  const workflowDesigner: WorkbenchDocument = {
+    key: 'workflow-designer', title: '工作流设计器', navigationKey: 'workflow-designer',
+    session: workflow.session,
+    render: () => <WorkflowDesigner document={workflow} />,
+    renderExplorer: () => <WorkflowExplorer document={workflow} />,
+  };
+  const documents = createDocumentStore<WorkbenchDocument>(offlineWorkflow ? workflowDesigner : measurementDocument);
 
   // Tabs opened for new methods keep their key after the first save; map methodId back to that tab.
   const persistedMethodKeys = new Map<string, string>();
@@ -255,14 +244,6 @@ function createWorkbenchComposition(
     ),
   };
 
-  const workflow = createWorkflowDocument(simulationOnly ? undefined : createWorkflowClient());
-  const workflowDesigner: WorkbenchDocument = {
-    key: 'workflow-designer', title: '工作流设计器', navigationKey: 'workflow-designer',
-    session: workflow.session,
-    render: () => <WorkflowDesigner document={workflow} />,
-    renderExplorer: () => <WorkflowExplorer document={workflow} />,
-  };
-  if (openWorkflow) documents.getState().open(workflowDesigner);
   const runClient = createWorkflowRunClient();
   const workflowRuns: WorkbenchDocument = {
     key: 'workflow-runs', title: '工作流运行', navigationKey: 'workflow-runs',
@@ -274,7 +255,7 @@ function createWorkbenchComposition(
     })} />,
   };
   return {
-    query, documents, demoNavigation, workflowDesigner,
+    query, documents, workflowDesigner,
     liveNavigation: [
       { document: measurementDocument, icon: ShowChartIcon },
       { document: historyDocument, icon: HistoryIcon },
@@ -288,27 +269,25 @@ function createWorkbenchComposition(
 
 export type WorkbenchProps = AcquisitionClients & {
   methods?: MethodApiClient;
-  simulationOnly?: boolean;
-  openWorkflow?: boolean;
+  offlineWorkflow?: boolean;
 };
 
 export function useWorkbenchComposition(
-  simulationOnly: boolean,
-  openWorkflow: boolean,
+  offlineWorkflow: boolean,
   clients: AcquisitionClients & { methods?: MethodApiClient },
 ) {
-  const [composition] = useState(() => createWorkbenchComposition(simulationOnly, openWorkflow, clients.methods));
-  const runtime = useAcquisitionConsole(clients, { enabled: !simulationOnly });
+  const [composition] = useState(() => createWorkbenchComposition(offlineWorkflow, clients.methods));
+  const runtime = useAcquisitionConsole(clients, { enabled: !offlineWorkflow });
   const { api, setRegisteredInstruments } = runtime;
 
   useEffect(() => {
-    if (simulationOnly || !api.instruments) return;
+    if (offlineWorkflow || !api.instruments) return;
     let disposed = false;
     void api.instruments.list().then((items) => { if (!disposed) setRegisteredInstruments(items); }).catch(() => {
       // The instrument workspace reports the GET error when the user opens it.
     });
     return () => { disposed = true; };
-  }, [api, setRegisteredInstruments, simulationOnly]);
+  }, [api, setRegisteredInstruments, offlineWorkflow]);
 
   return { ...composition, runtime };
 }

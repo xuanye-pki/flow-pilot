@@ -242,30 +242,28 @@ export function MeasurementWorkspace({
   </div>;
 }
 
-export function SpectrumWorkspace({ layoutId, acquisition, spectrum, live, inspector, samples }: {
+export function SpectrumWorkspace({ layoutId, acquisition, spectrum, live, inspector }: {
   layoutId: string;
   acquisition: AcquisitionRecord | null;
   spectrum: AcquisitionSpectrumResult | null;
   live?: boolean;
   inspector: React.ReactNode;
-  samples?: React.ReactNode;
 }) {
   const [viewport, setViewport] = useState<SpectrumViewport>({ start: 0, end: 100 });
   const [showInspector, setShowInspector] = useState(true);
   const narrow = useMediaQuery('(max-width: 740px)');
   const inspectorSize = narrow ? '28%' : spacing.shell.inspectorWidth;
-  const verticalPrimaryMin = samples ? 280 + spacing.shell.bottomPanelHeight : 190;
   const panel = usePanelRef();
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({ id: `flow-pilot-${layoutId}-${narrow ? 'vertical' : 'horizontal'}-v1` });
 
   return <Group className="wb-spectra-group" orientation={narrow ? 'vertical' : 'horizontal'}
     defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}>
-    <Panel id="spectrum" minSize={narrow ? verticalPrimaryMin : 260} className="wb-primary-panel">
+    <Panel id="spectrum" minSize={narrow ? 190 : 260} className="wb-primary-panel">
       <section className="wb-spectrum-panel" aria-label="光谱">
         <div className="wb-section-head">
           <div><h2>光谱图</h2><p>{acquisition ? acquisitionTitle(acquisition) : '等待采集'}</p></div>
           <div className="wb-inline">
-            {acquisition && <span className="wb-pill">{live ? '实时预览' : acquisition.methodSnapshot.actionType === 'Mock' ? '模拟谱' : '采集记录'}</span>}
+            {acquisition && <span className="wb-pill">{live ? '实时预览' : '采集记录'}</span>}
             <Button size="small" onClick={() => setViewport({ start: 0, end: 100 })}>重置缩放</Button>
             <Button size="small" aria-expanded={showInspector} onClick={() => {
               if (panel.current?.isCollapsed()) panel.current.expand();
@@ -287,7 +285,6 @@ export function SpectrumWorkspace({ layoutId, acquisition, spectrum, live, inspe
           <span>结果单位 <strong>{spectrum?.yUnit ?? acquisition?.resultUnit ?? acquisition?.methodSnapshot.resultUnit ?? '—'}</strong></span>
         </footer>
       </section>
-      {samples}
     </Panel>
     <Separator className="wb-splitter" aria-label="调整谱图和检查器空间" />
     <Panel id="inspector" panelRef={panel} collapsible minSize={narrow ? '145px' : '230px'}

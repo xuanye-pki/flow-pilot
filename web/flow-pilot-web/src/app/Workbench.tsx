@@ -16,7 +16,6 @@ import { ThemeProvider } from '@mui/material/styles';
 import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
 import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
 import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
-import ScienceOutlinedIcon from '@mui/icons-material/ScienceOutlined';
 import WarningAmberOutlinedIcon from '@mui/icons-material/WarningAmberOutlined';
 import brandLogoUrl from '../assets/brand-logo.png';
 import { QueryClientProvider } from '@tanstack/react-query';
@@ -40,10 +39,10 @@ function writePreference(key: string, value: string) {
 const signalLabels = { connecting: '连接中', connected: '已连接', reconnecting: '正在重连', disconnected: '已断开' };
 const cssPixels = (value: number) => `${value}px`;
 
-export function Workbench({ simulationOnly = false, openWorkflow = false, ...clients }: WorkbenchProps) {
-  const { query, documents: documentsStore, liveNavigation, demoNavigation, workflowDesigner, runtime } =
-    useWorkbenchComposition(simulationOnly, openWorkflow, clients);
-  const [dark, setDark] = useState(() => (preference('theme') ?? (openWorkflow ? 'dark' : 'light')) === 'dark');
+export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProps) {
+  const { query, documents: documentsStore, liveNavigation, workflowDesigner, runtime } =
+    useWorkbenchComposition(offlineWorkflow, clients);
+  const [dark, setDark] = useState(() => (preference('theme') ?? (offlineWorkflow ? 'dark' : 'light')) === 'dark');
   const [dense, setDense] = useState(() => preference('density') === 'compact');
   const desktop = isWailsWindow(window.location);
   const canCloseDesktop = () => documentsStore.getState().documents.every(
@@ -64,10 +63,8 @@ export function Workbench({ simulationOnly = false, openWorkflow = false, ...cli
   const { systemStatus, serverReachable, statusError, realtimeState } = runtime;
   const status = systemStatus?.deviceHostReadiness;
   const current = systemStatus?.currentInstrument;
-  const demoActive = demoNavigation.some(({ key }) => key === active.navigationKey);
   const workflowActive = active.navigationKey === workflowDesigner.navigationKey;
   const renderExplorer = active.renderExplorer;
-  const showSidebar = Boolean(renderExplorer) || (demoActive && demoNavigation.length > 1);
 
   return <ThemeProvider theme={theme}><QueryClientProvider client={query}>
     <CssBaseline enableColorScheme />
@@ -84,9 +81,7 @@ export function Workbench({ simulationOnly = false, openWorkflow = false, ...cli
       '--wb-tabs': cssPixels(spacing.shell.documentTabStrip), '--wb-toolbar': cssPixels(spacing.shell.workspaceToolbar),
       '--wb-status': cssPixels(spacing.shell.statusBar), '--wb-splitter': cssPixels(spacing.shell.splitterLine),
       '--wb-hit-area': cssPixels(spacing.shell.splitterHitArea), '--wb-control': cssPixels(sizes.control),
-      '--wb-panel-header': cssPixels(sizes.panelHeader), '--wb-tree-row': cssPixels(sizes.treeRow),
-      '--wb-form-gap': cssPixels(sizes.formGap), '--wb-grid-header': cssPixels(sizes.gridHeader),
-      '--wb-grid-row': cssPixels(sizes.gridRow), '--wb-bottom-panel': cssPixels(spacing.shell.bottomPanelHeight),
+      '--wb-panel-header': cssPixels(sizes.panelHeader), '--wb-form-gap': cssPixels(sizes.formGap),
       '--wb-inset': cssPixels(spacing.panelPadding), '--wb-workspace-inset': cssPixels(spacing.workspacePadding),
       '--wb-radius': cssPixels(radii.sm),
       '--wb-focus-ring': cssPixels(spacing.focusRing), '--wb-focus-offset': cssPixels(spacing.focusOffset),
@@ -115,15 +110,14 @@ export function Workbench({ simulationOnly = false, openWorkflow = false, ...cli
           closeDocument={() => requestClose(active)}
           canClose={canCloseDesktop}
           view={[
-            ...(!simulationOnly ? liveNavigation.map(({ document }) => ({
+            ...(!offlineWorkflow ? liveNavigation.map(({ document }) => ({
               label: document.title, run: () => activate(document),
             })) : []),
             { label: workflowDesigner.title, run: () => activate(workflowDesigner) },
-            { label: '模拟工作区', run: () => activate(demoNavigation[0].open()) },
           ]} />}
         {desktop && <div className="wb-desktop-drag" aria-hidden="true" />}
         <div className="wb-top-actions">
-          {simulationOnly && <span className="wb-pill">模拟环境</span>}
+          {offlineWorkflow && <span className="wb-pill">模拟环境</span>}
           <Button color="inherit" onClick={() => { setDense(!dense); writePreference('density', dense ? 'standard' : 'compact'); }}
             aria-pressed={dense}>{dense ? '紧凑密度' : '标准密度'}</Button>
           <IconButton color="inherit" onClick={() => { setDark(!dark); writePreference('theme', dark ? 'light' : 'dark'); }}
@@ -132,7 +126,7 @@ export function Workbench({ simulationOnly = false, openWorkflow = false, ...cli
         {desktop && <DesktopChrome area="controls" canClose={canCloseDesktop} />}
       </header>
       <nav className="wb-activity" aria-label="工作台活动栏">
-        {!simulationOnly && liveNavigation.map(({ document, icon: Icon }) => (
+        {!offlineWorkflow && liveNavigation.map(({ document, icon: Icon }) => (
           <Tooltip key={document.key} title={document.title} placement="right" disableInteractive>
             <IconButton aria-label={`打开 ${document.title}`} aria-pressed={active.navigationKey === document.navigationKey}
               onClick={() => activate(document)}><Icon /></IconButton>
@@ -142,23 +136,9 @@ export function Workbench({ simulationOnly = false, openWorkflow = false, ...cli
           <IconButton aria-label={`打开${workflowDesigner.title}`} aria-pressed={workflowActive}
             onClick={() => activate(workflowDesigner)}><AccountTreeOutlinedIcon /></IconButton>
         </Tooltip>
-        <Tooltip title="测量演示" placement="right" disableInteractive>
-          <IconButton aria-label="打开测量演示" aria-pressed={demoActive}
-            onClick={() => { if (!demoActive) activate(demoNavigation[0].open()); }}><ScienceOutlinedIcon /></IconButton>
-        </Tooltip>
       </nav>
-      {showSidebar && <aside className="wb-side" aria-label="工作区导航">
-        {renderExplorer ? (
-          <Suspense fallback={<p className="wb-empty" aria-busy="true">正在打开资源…</p>}>{renderExplorer()}</Suspense>
-        ) : (
-          <nav aria-label="测量演示">
-            <h2 className="wb-explorer-heading">测量演示</h2>
-            {demoNavigation.map(({ key, title, open }) => <button key={key} type="button" className="wb-nav-item"
-              aria-current={active.navigationKey === key ? 'page' : undefined} onClick={() => activate(open())}>
-              <ScienceOutlinedIcon fontSize="small" /><span>{title}</span>
-            </button>)}
-          </nav>
-        )}
+      {renderExplorer && <aside className="wb-side" aria-label="工作区导航">
+        <Suspense fallback={<p className="wb-empty" aria-busy="true">正在打开资源…</p>}>{renderExplorer()}</Suspense>
       </aside>}
       <main className="wb-sheet">
         <WorkbenchTabStrip
@@ -183,7 +163,7 @@ export function Workbench({ simulationOnly = false, openWorkflow = false, ...cli
         })}
       </main>
       <footer className="wb-footer" aria-label="工作台状态">
-        {simulationOnly ? <span><i className="wb-dot warning" /> 模拟数据 · 无仪器连接</span> : <>
+        {offlineWorkflow ? <span><i className="wb-dot warning" /> 模拟数据 · 无仪器连接</span> : <>
           <button type="button" onClick={() => activate(liveDocuments.instruments)}><i className={`wb-dot ${status?.instrumentLinkState === 'CONNECTED' ? 'good' : 'warning'}`} />
             {current ? `${current.displayName ?? current.serialNumber} · ${current.serialNumber}` : '未选择仪器'}</button>
           <button type="button" onClick={() => activate(liveDocuments.recovery)}><i className={`wb-dot ${serverReachable && !statusError && systemStatus ? 'good' : 'warning'}`} />

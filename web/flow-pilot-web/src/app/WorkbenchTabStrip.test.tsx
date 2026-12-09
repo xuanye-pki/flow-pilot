@@ -2,10 +2,10 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@te
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
+import { createWorkflowDocument } from '../features/workflows/designer/workflowDocument';
 import { spacing } from '../shared/tokens/designTokens';
 import { createDocumentStore } from '../workbench/documents';
 import { useDocumentSessions, type DocumentSession } from '../workbench/sessions/useDocumentSessions';
-import { Workbench } from './Workbench';
 import { WorkbenchTabStrip, type TabStripDocument } from './WorkbenchTabStrip';
 
 const sampleDocs: TabStripDocument[] = [
@@ -246,75 +246,33 @@ describe('WorkbenchTabStrip', () => {
     });
   });
 
-  it('continues closing subsequent clean tabs after confirming a dirty draft, aborts on cancel, and preserves pinned tabs in Workbench', async () => {
-    const user = userEvent.setup();
-    render(<Workbench simulationOnly />);
+  it('aborts batch close on cancellation and resumes after discarding the workflow draft', async () => {
+    const workflow = createWorkflowDocument();
+    workflow.store.setState({ title: '未保存流程' });
+    const keep = { key: 'measurement', title: '独立测量' };
+    const dirty = { key: 'workflow-designer', title: '工作流设计器', session: workflow.session };
+    const clean = { key: 'history', title: '采集历史' };
+    const pinned = { key: 'instruments', title: '仪器管理' };
+    const store = createDocumentStore<typeof keep & { session?: DocumentSession }>(keep);
+    store.getState().open(dirty);
+    store.getState().open(clean);
+    store.getState().open(pinned);
+    store.getState().togglePin(pinned.key);
+    store.getState().open(keep);
+    const { result } = renderHook(() => useDocumentSessions(store));
 
-    const field = () => within(screen.getByRole('tabpanel')).getByRole('spinbutton', { name: '起始波长 (nm)' });
-    await screen.findByRole('spinbutton', { name: '起始波长 (nm)' }, { timeout: 5_000 });
-    fireEvent.change(field(), { target: { value: '700' } });
+    await act(() => result.current.requestCloseOthers(keep.key));
+    expect(result.current.closeTarget?.key).toBe(dirty.key);
+    act(() => result.current.cancelClose());
+    expect(result.current.closeTarget).toBeNull();
+    expect(store.getState().documents).toEqual([keep, dirty, clean, pinned]);
 
-    const navigation = within(screen.getByRole('navigation', { name: '测量演示' }));
-    await user.click(navigation.getByRole('button', { name: 'TASK-002' }));
-    await user.click(within(screen.getByRole('navigation', { name: '工作台活动栏' })).getByRole('button', { name: '打开工作流设计器' }));
-    await screen.findByRole('toolbar', { name: '工作流命令' }, { timeout: 5_000 });
-
-    // Trigger batch close with dirty TASK-001 followed by clean TASK-002, then cancel: both remain open.
-    await user.click(screen.getByRole('button', { name: '所有已打开页签' }));
-    let popover = screen.getByRole('dialog', { name: '所有已打开页签' });
-    await user.click(within(popover).getByRole('button', { name: '关闭其他未固定页签' }));
-
-    let dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('保存 TASK-001 的草稿？')).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: '取消关闭' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(within(screen.getByRole('tablist', { name: '工作台文档' })).getAllByRole('tab')).toHaveLength(3);
-
-    // Confirm discarding dirty TASK-001: batch close must continue and also close clean TASK-002.
-    await user.click(screen.getByRole('tab', { name: '工作流设计器' }));
-    await user.click(screen.getByRole('button', { name: '所有已打开页签' }));
-    popover = screen.getByRole('dialog', { name: '所有已打开页签' });
-    await user.click(within(popover).getByRole('button', { name: '关闭其他未固定页签' }));
-
-    dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('保存 TASK-001 的草稿？')).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: '放弃更改' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-
-    await waitFor(() => {
-      const remaining = within(screen.getByRole('tablist', { name: '工作台文档' })).getAllByRole('tab');
-      expect(remaining.map((tab) => tab.textContent)).toEqual(['工作流设计器']);
-    });
-
-    // Re-open TASK-002 (pinned) and dirty TASK-001, verify pinned TASK-002 survives batch close.
-    await user.click(within(screen.getByRole('navigation', { name: '工作台活动栏' })).getByRole('button', { name: '打开测量演示' }));
-    const demoNav = () => within(screen.getByRole('navigation', { name: '测量演示' }));
-    await user.click(demoNav().getByRole('button', { name: 'TASK-001' }));
-    fireEvent.change(field(), { target: { value: '705' } });
-    await user.click(demoNav().getByRole('button', { name: 'TASK-002' }));
-
-    await user.click(screen.getByRole('button', { name: '所有已打开页签' }));
-    popover = screen.getByRole('dialog', { name: '所有已打开页签' });
-    await user.click(within(popover).getByRole('button', { name: '固定 TASK-002' }));
-    await user.keyboard('{Escape}');
-
-    await user.click(screen.getByRole('tab', { name: '工作流设计器' }));
-    await user.click(screen.getByRole('button', { name: '所有已打开页签' }));
-    popover = screen.getByRole('dialog', { name: '所有已打开页签' });
-    await user.click(within(popover).getByRole('button', { name: '关闭其他未固定页签' }));
-
-    dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('保存 TASK-001 的草稿？')).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: '放弃更改' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-
-    await waitFor(() => {
-      const remaining = within(screen.getByRole('tablist', { name: '工作台文档' })).getAllByRole('tab');
-      expect(remaining.map((tab) => tab.textContent)).toEqual(['TASK-002', '工作流设计器']);
-      expect(screen.getByRole('tab', { name: '工作流设计器' })).toHaveAttribute('aria-selected', 'true');
-      expect(screen.getByRole('tab', { name: 'TASK-002' })).toHaveAttribute('aria-selected', 'false');
-    });
-  }, 15_000);
+    await act(() => result.current.requestCloseOthers(keep.key));
+    await act(() => result.current.finishClose(false));
+    expect(result.current.closeTarget).toBeNull();
+    expect(store.getState().documents).toEqual([keep, pinned]);
+    expect(store.getState().active).toBe(keep);
+  });
 
   it('skips busy saving documents without halting subsequent clean closures and reports skipped titles', async () => {
     const releaseClean = vi.fn();
