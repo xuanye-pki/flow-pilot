@@ -338,6 +338,9 @@ export function WorkflowRunDetails({ client, runId }: { client: WorkflowRunClien
     refetchInterval: ({ state: { data } }) => {
       const status = data?.status;
       const scan = data?.scan;
+      if (status === 'CalculationNeedsAttention' && data?.result?.failureCode === 'FrozenVersionUnavailable') {
+        return 5000;
+      }
       return status === 'PendingCalculation' || status === 'PendingRegistration' ||
         (scan && (status === 'PendingScan' || scan.failureCode === 'SubmissionUncertain' ||
           isAwaitingPartialSpectrum(scan))) ? 1000 : false;

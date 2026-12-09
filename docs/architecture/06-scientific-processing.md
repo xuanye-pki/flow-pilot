@@ -86,6 +86,12 @@ S3 的 Server 构建仅加载本构建的表达式解析器，不支持多解析
 
 临时存储故障最多累计五次失败，期间按退避时间调度；预算耗尽或确认完整性故障后保留 `Accepted` / `Attention`，需要人工对账，不再占用自动队列。S3 不提供通用人工重排队入口。正式产物随实际运行的尝试身份、数值策略及实现版本一起提交；丢失响应时沿用原产物证据，不重跑以补造出处。产物丢失或损坏不改写历史 `Completed` 与原清单；查询另行表达可用性，下载分别报告缺失或损坏。已有无实际尝试证据的旧产物不使用当前构建补写。
 
+计算以专用 PostgreSQL 会话按计算身份认领，不在读取原谱、执行公式或提交产物时持有数据库事务。结算与退避各用短事务；结算事务回滚后，可以在仍持有认领的会话上记录退避。会话丢失时释放认领，后续恢复以原计算身份优先核对已提交产物。
+
+工作流将计算的 `Attention` 或 `Blocked` 显示为 `CalculationNeedsAttention`，保留计算 ID 和诊断。`Blocked` 在原冻结版本恢复后仍可自动登记；需要人工对账的状态不自动重排。登记前发现产物丢失或损坏时，工作流保留该计算 ID 并报告产物诊断，不将其误报为冻结输入不一致。
+
+受理前的请求、交接及原谱读取校验失败不产生计算 ID，由提交接口直接返回诊断。通过受理后，缺少必需点、单位或光程无效、求值失败属于原计算的执行诊断，可按已分配的计算 ID 查询。
+
 候选事务（不是物理数据库次数）：SC-TX-01 EstablishRequest，02 FreezeCalculationBasis，03 ProtectInputs，04 EstablishExecution，05 ClaimAttempt，06 StageIntermediate，07 StageResults，08 CommitArtifacts，09 SettleCalculation，10 PromoteScopeOutput，11 ReleaseTransientData，12 ReconcileCalculation。耗时计算在事务外；输入保护及实际冻结可靠衔接，保护成功但提交未知时不得超时解保护。正式计算多输出整体结算，当前提升与真实动态依据权威原子协调。
 
 ## 验证条件

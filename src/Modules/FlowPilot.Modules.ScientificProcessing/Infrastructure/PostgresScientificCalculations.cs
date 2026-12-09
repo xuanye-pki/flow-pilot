@@ -10,6 +10,7 @@ internal sealed class PostgresScientificCalculations(string connectionString, IC
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private const int RetryBudget = 5;
+    private readonly string claimConnectionString = new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString;
 
     public async Task<CalculationExecution> AcceptAsync(IndependentCalculationRequest request, WorkflowCalculationOrigin? workflow,
         CancellationToken ct = default)
@@ -62,14 +63,17 @@ internal sealed class PostgresScientificCalculations(string connectionString, IC
 
     public async Task<CalculationExecution> ResumeAsync(Guid calculationId, CancellationToken ct = default)
     {
-        await using var connection = new NpgsqlConnection(connectionString);
+        // A dedicated session releases the claim on close, without holding a transaction during IO or execution.
+        await using var connection = new NpgsqlConnection(claimConnectionString);
         await connection.OpenAsync(ct);
-        await using var transaction = await connection.BeginTransactionAsync(ct);
+        var claimed = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+            "SELECT pg_try_advisory_lock(hashtextextended(@Key, 0));",
+            new { Key = $"flowpilot:scientific-calculation:{calculationId:D}" }, cancellationToken: ct));
         var row = await connection.QuerySingleOrDefaultAsync<RecoveryRow>(new CommandDefinition("""
             SELECT (COALESCE(settlement, basis) || jsonb_build_object('recovery', recovery))::text AS Execution,
                 retries AS Retries, (recovery IS NULL OR next_attempt_at <= now()) IS TRUE AS Ready
-            FROM calculation_executions WHERE calculation_id = @CalculationId FOR UPDATE;
-            """, new { CalculationId = calculationId }, transaction, cancellationToken: ct));
+            FROM calculation_executions WHERE calculation_id = @CalculationId;
+            """, new { CalculationId = calculationId }, cancellationToken: ct));
         var current = Decode(row?.Execution)
             ?? throw new CalculationRequestException("CalculationNotFound", "未找到科学计算。");
 
@@ -78,17 +82,33 @@ internal sealed class PostgresScientificCalculations(string connectionString, IC
             return await ReadPublishedResultAsync(current, ct);
         }
 
-        if (!row!.Ready)
+        if (!claimed || !row!.Ready)
         {
             return current;
         }
 
+        var outcome = await ResolveAttemptAsync(current, row.Retries, ct);
+        try
+        {
+            return await SaveAsync(connection, outcome, ct);
+        }
+        catch (NpgsqlException ex) when (ex.IsTransient && !ct.IsCancellationRequested &&
+            connection.State == System.Data.ConnectionState.Open)
+        {
+            // SaveAsync has disposed the failed transaction. Keep the claim while writing the retry in a new transaction.
+            return await SaveAsync(connection, Retry(current, row.Retries), ct);
+        }
+    }
+
+    private async Task<AttemptOutcome> ResolveAttemptAsync(CalculationExecution current, int retries, CancellationToken ct)
+    {
+        var calculationId = current.CalculationId;
         try
         {
             // Committed evidence takes precedence over the implementations loaded after restart.
             if (await artifacts.ReadAsync(calculationId, ct) is { } existing)
             {
-                return await CompleteAsync(DecodeResult(current, existing.Content), existing.Manifest);
+                return Complete(DecodeResult(current, existing.Content), existing.Manifest);
             }
 
             var execute = pipeline.Prepare(calculationId, current.Config);
@@ -98,82 +118,80 @@ internal sealed class PostgresScientificCalculations(string connectionString, IC
                 var spectrum = await spectra.ReadAsync(current.Input.ArtifactId, current.Input.PathLengthMm, current.Workflow, ct);
                 if (spectrum.Input != current.Input)
                 {
-                    return await DeferAsync("Attention", "FrozenInputMismatch", "正式原谱与冻结输入不一致。", row.Retries, null);
+                    return Defer(current, "Attention", "FrozenInputMismatch", "正式原谱与冻结输入不一致。", retries, null);
                 }
                 result = execute(spectrum);
             }
             catch (CalculationRequestException ex) when (ex.Code == "SpectrumNotFound")
             {
-                return await DeferAsync("Attention", ex.Code, ex.Message, row.Retries, null);
+                return Defer(current, "Attention", ex.Code, ex.Message, retries, null);
             }
             catch (CalculationInputIntegrityException ex)
             {
-                return await DeferAsync("Attention", "SpectrumCorrupt", ex.Message, row.Retries, null);
+                return Defer(current, "Attention", "SpectrumCorrupt", ex.Message, retries, null);
             }
             catch (Exception ex) when (ex is InvalidDataException or ExpressionEvaluationException)
             {
                 var code = ex is ExpressionEvaluationException ? "ExpressionEvaluationFailed" : "InvalidScientificInput";
-                return await SaveAsync(current with { Status = "Failed", Diagnostic = new(code, ex.Message), Recovery = null });
+                return new(current with { Status = "Failed", Diagnostic = new(code, ex.Message), Recovery = null }, retries, null);
             }
 
             var manifest = await artifacts.CommitAsync(calculationId, JsonSerializer.SerializeToUtf8Bytes(result, Json), ct);
-            return await CompleteAsync(result, manifest);
+            return Complete(result, manifest);
         }
         catch (CalculationRequestException ex) when (ex.Code == "FrozenVersionUnavailable")
         {
-            return await DeferAsync("Blocked", ex.Code, ex.Message, row.Retries, 5);
+            return Defer(current, "Blocked", ex.Code, ex.Message, retries, 5);
         }
         catch (Exception ex) when (ex is InvalidDataException or JsonException)
         {
-            return await DeferAsync("Attention", "CalculationArtifactCorrupt", "已提交证据无法验证。",
-                row.Retries, null);
+            return Defer(current, "Attention", "CalculationArtifactCorrupt", "已提交证据无法验证。", retries, null);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested &&
             ex is IOException or TimeoutException or NpgsqlException { IsTransient: true })
         {
-            var attempts = row.Retries + 1;
-            var exhausted = attempts >= RetryBudget;
-            return await DeferAsync(exhausted ? "Attention" : "RetryScheduled",
-                exhausted ? "CalculationRetryBudgetExhausted" : "CalculationStorageUnavailable",
-                "科学计算暂未结算；需要核对原责任及提交证据。", attempts, exhausted ? null : 1 << attempts);
+            return Retry(current, retries);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is NpgsqlException or UnauthorizedAccessException)
         {
-            return await DeferAsync("Attention", "CalculationStorageRequiresAttention", "科学计算存储需要人工核对。",
-                row.Retries, null);
+            return Defer(current, "Attention", "CalculationStorageRequiresAttention", "科学计算存储需要人工核对。", retries, null);
         }
 
-        Task<CalculationExecution> CompleteAsync(CalculationResult result, CalculationResultManifest manifest) =>
-            SaveAsync(current with { Status = "Completed", Result = result, ResultManifest = manifest, Recovery = null,
-                ArtifactState = CalculationArtifactState.Available, Provenance = result.Provenance });
+        AttemptOutcome Complete(CalculationResult result, CalculationResultManifest manifest) =>
+            new(current with { Status = "Completed", Result = result, ResultManifest = manifest, Recovery = null,
+                ArtifactState = CalculationArtifactState.Available, Provenance = result.Provenance }, retries, null);
+    }
 
-        async Task<CalculationExecution> SaveAsync(CalculationExecution outcome)
-        {
-            await connection.ExecuteAsync(new CommandDefinition("SET LOCAL synchronous_commit = on;", transaction: transaction,
-                cancellationToken: ct));
-            await connection.ExecuteAsync(new CommandDefinition("""
-                UPDATE calculation_executions SET settlement = CAST(@Settlement AS jsonb), recovery = NULL, next_attempt_at = NULL
-                WHERE calculation_id = @CalculationId AND settlement IS NULL;
-                """, new { CalculationId = calculationId, Settlement = JsonSerializer.Serialize(outcome with { Result = null }, Json) },
-                transaction, cancellationToken: ct));
-            await transaction.CommitAsync(ct);
-            return outcome;
-        }
+    private static AttemptOutcome Defer(CalculationExecution current, string state, string code, string message, int retries, int? delay) =>
+        new(current with { Recovery = new(state, new(code, message)) }, retries, delay);
 
-        async Task<CalculationExecution> DeferAsync(string state, string code, string message, int retries, int? delay)
-        {
-            var recovery = new CalculationRecovery(state, new(code, message));
-            await connection.ExecuteAsync(new CommandDefinition("SET LOCAL synchronous_commit = on;", transaction: transaction,
-                cancellationToken: ct));
-            await connection.ExecuteAsync(new CommandDefinition("""
-                UPDATE calculation_executions SET recovery = CAST(@Recovery AS jsonb), retries = @Retries,
-                    next_attempt_at = now() + make_interval(secs => CAST(@Delay AS double precision))
-                WHERE calculation_id = @CalculationId;
-                """, new { CalculationId = calculationId, Recovery = JsonSerializer.Serialize(recovery, Json),
-                    Retries = retries, Delay = delay }, transaction, cancellationToken: ct));
-            await transaction.CommitAsync(ct);
-            return current with { Recovery = recovery };
-        }
+    private static AttemptOutcome Retry(CalculationExecution current, int retries)
+    {
+        var attempts = retries + 1;
+        var exhausted = attempts >= RetryBudget;
+        return Defer(current, exhausted ? "Attention" : "RetryScheduled",
+            exhausted ? "CalculationRetryBudgetExhausted" : "CalculationStorageUnavailable",
+            "科学计算暂未结算；需要核对原责任及提交证据。", attempts, exhausted ? null : 1 << attempts);
+    }
+
+    private async Task<CalculationExecution> SaveAsync(NpgsqlConnection connection, AttemptOutcome outcome, CancellationToken ct)
+    {
+        var execution = outcome.Execution;
+        var settlement = execution.Recovery is null ? JsonSerializer.Serialize(execution with { Result = null }, Json) : null;
+        var recovery = execution.Recovery is { } diagnostic ? JsonSerializer.Serialize(diagnostic, Json) : null;
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        await connection.ExecuteAsync(new CommandDefinition("SET LOCAL synchronous_commit = on;", transaction: transaction,
+            cancellationToken: ct));
+        var changed = await connection.ExecuteAsync(new CommandDefinition("""
+            UPDATE calculation_executions SET settlement = CAST(@Settlement AS jsonb), recovery = CAST(@Recovery AS jsonb),
+                retries = @Retries, next_attempt_at = now() + make_interval(secs => CAST(@Delay AS double precision))
+            WHERE calculation_id = @CalculationId AND settlement IS NULL;
+            """, new { execution.CalculationId, Settlement = settlement, Recovery = recovery, outcome.Retries, outcome.Delay },
+            transaction, cancellationToken: ct));
+        await transaction.CommitAsync(ct);
+        // A commit with a lost acknowledgement may already have settled the original calculation.
+        return changed != 0 ? execution : await GetAsync(execution.CalculationId, ct)
+            ?? throw new CalculationRequestException("CalculationNotFound", "未找到科学计算。");
     }
 
     public async Task<CalculationExecution?> GetAsync(Guid calculationId, CancellationToken ct = default)
@@ -283,4 +301,5 @@ internal sealed class PostgresScientificCalculations(string connectionString, IC
         value is null ? null : JsonSerializer.Deserialize<CalculationExecution>(value, Json);
 
     private sealed record RecoveryRow(string Execution, int Retries, bool Ready);
+    private sealed record AttemptOutcome(CalculationExecution Execution, int Retries, int? Delay);
 }

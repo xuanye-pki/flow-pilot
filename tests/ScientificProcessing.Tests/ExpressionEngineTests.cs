@@ -22,6 +22,12 @@ public sealed class ExpressionEngineTests
         Assert.InRange(Math.Abs(result - 0.448), 0, 1e-15);
     }
 
+    [Fact]
+    public void EvaluatesFractionalLiteralWithDoubleBinding()
+    {
+        Assert.Equal(0.125, engine.Evaluate("0.5 * [A420]", new Dictionary<string, double> { ["A420"] = 0.25 }));
+    }
+
     [Theory]
     [InlineData("[A520] + 1")]
     [InlineData("[a420] + 1")]

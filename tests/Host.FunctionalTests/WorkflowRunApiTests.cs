@@ -790,7 +790,8 @@ public sealed class WorkflowRunApiTests
         var interruption = new InterruptedPublication(afterPublication);
         string runUrl;
         Guid calculationId;
-        await using (var first = await storage.StartServerAsync(boundary, enableResults: true, failure: interruption))
+        await using (var first = await storage.StartServerAsync(boundary, enableResults: true, enableRecovery: false,
+            wrapArtifacts: interruption.Wrap))
         {
             using var client = first.GetTestClient();
             await client.GetFromJsonAsync<JsonObject>(WorkflowUrl + "/draft");
@@ -811,6 +812,15 @@ public sealed class WorkflowRunApiTests
             Assert.Equal("Accepted", accepted!.Status);
         }
 
+        if (!afterPublication)
+        {
+            await using var blocked = await storage.StartServerAsync(boundary, enableResults: true, executorUnavailable: true);
+            using var client = blocked.GetTestClient();
+            var needsAttention = await WaitForStatusAsync(client, runUrl, "CalculationNeedsAttention");
+            Assert.Equal(calculationId, needsAttention["result"]!["calculationId"]!.GetValue<Guid>());
+            Assert.Equal("FrozenVersionUnavailable", needsAttention["result"]!["failureCode"]!.GetValue<string>());
+        }
+
         await using var restarted = await storage.StartServerAsync(boundary, enableResults: true,
             spectrumUnavailable: afterPublication, executorUnavailable: afterPublication, workflowConfigId: "not-installed/v2");
         using var history = restarted.GetTestClient();
@@ -826,6 +836,39 @@ public sealed class WorkflowRunApiTests
             Assert.Equal(interruption.AttemptId, completed.Provenance.AttemptId);
         }
         Assert.Single(boundary.Requests);
+    }
+
+    [PostgresRequiredFact]
+    public async Task WorkflowRegistrationReportsMissingArtifactWithoutLosingTheCalculationId()
+    {
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(
+            Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")!, managedSpectra: true);
+        var boundary = new SimulatedScanBoundary();
+        await using var app = await storage.StartServerAsync(boundary, enableResults: true, enableRecovery: false,
+            wrapArtifacts: store => new HideArtifactAfterCommit(store));
+        using var client = app.GetTestClient();
+        await client.GetFromJsonAsync<JsonObject>(WorkflowUrl + "/draft");
+        var revisionId = await PublishAsync(client, 1);
+        var run = await StartRunAsync(client, await CreateSampleAsync(client), revisionId);
+        var runUrl = $"{RunsUrl}/{run["runId"]!.GetValue<Guid>()}";
+        var waitId = run["preparation"]!["waitId"]!.GetValue<Guid>();
+        using var confirmed = await client.PostAsJsonAsync($"{runUrl}/waits/{waitId}/confirm", new
+        {
+            responseKey = Guid.NewGuid(),
+            operatorName = "Operator Chen",
+            instrumentId = "chianti-simulator",
+        });
+        Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
+        await boundary.PublishSpectrumAsync(app.Services.GetRequiredService<IManagedSpectrumStorage>(), null);
+
+        var attention = await WaitForStatusAsync(client, runUrl, "CalculationNeedsAttention");
+        var result = attention["result"]!;
+        Assert.Equal("CalculationArtifactMissing", result["failureCode"]!.GetValue<string>());
+        var id = result["calculationId"]!.GetValue<Guid>();
+        var calculation = await client.GetFromJsonAsync<CalculationExecution>($"/api/scientific-calculations/{id}");
+        Assert.Equal("Completed", calculation!.Status);
+        Assert.NotNull(calculation.ResultManifest);
+        Assert.Equal(CalculationArtifactState.Missing, calculation.ArtifactState);
     }
 
     [PostgresRequiredTheory]
@@ -860,6 +903,45 @@ public sealed class WorkflowRunApiTests
     }
 
     [PostgresRequiredFact]
+    public async Task SettlementTransactionFailureSchedulesRetryAndReusesPublishedEvidence()
+    {
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(
+            Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")!, managedSpectra: true);
+        var boundary = SavedSpectrumFixture();
+        await using var app = await storage.StartServerAsync(boundary, enableResults: true, enableRecovery: false,
+            wrapArtifacts: store => new BeforeArtifactRead(store, storage.AssertCalculationRowIsUnlockedAsync));
+        using var client = app.GetTestClient();
+        await boundary.PublishSpectrumAsync(app.Services.GetRequiredService<IManagedSpectrumStorage>(), null);
+        await storage.RejectFirstCalculationSettlementAsync();
+
+        var request = new IndependentCalculationRequest(Guid.NewGuid(), boundary.Acquisition!.ArtifactId!.Value, "wine-hue/v1", 2);
+        var deferred = await SubmitCalculationAsync(client, request);
+        Assert.Equal("Accepted", deferred.Status);
+        Assert.Equal("RetryScheduled", deferred.Recovery!.State);
+        var url = $"/api/scientific-calculations/{deferred.CalculationId}";
+        var persisted = await client.GetFromJsonAsync<CalculationExecution>(url);
+        Assert.Equal(deferred.Recovery, persisted!.Recovery);
+        Assert.Null(persisted.ResultManifest);
+
+        var artifact = await app.Services.GetRequiredService<ICalculationArtifactStore>().ReadAsync(deferred.CalculationId, default);
+        Assert.NotNull(artifact);
+        var original = JsonSerializer.Deserialize<CalculationResult>(artifact.Value.Content, JsonSerializerOptions.Web);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        while (await timer.WaitForNextTickAsync(timeout.Token))
+        {
+            var completed = await SubmitCalculationAsync(client, request);
+            if (completed.Status == "Completed")
+            {
+                Assert.Equal(deferred.CalculationId, completed.CalculationId);
+                Assert.Equal(artifact.Value.Manifest, completed.ResultManifest);
+                Assert.Equal(original!.Provenance!.AttemptId, completed.Provenance!.AttemptId);
+                return;
+            }
+        }
+    }
+
+    [PostgresRequiredFact]
     public async Task DurableRecoveryErrorsDoNotStarveLaterAcceptedWork()
     {
         await using var storage = await WorkflowRunTestStorage.CreateAsync(
@@ -881,7 +963,8 @@ public sealed class WorkflowRunApiTests
                 oldest ??= item;
             }
         }
-        await using (var second = await storage.StartServerAsync(boundary, enableResults: true, failure: interruption))
+        await using (var second = await storage.StartServerAsync(boundary, enableResults: true, enableRecovery: false,
+            wrapArtifacts: interruption.Wrap))
         {
             using var client = second.GetTestClient();
             later = await SubmitCalculationAsync(client, new(Guid.NewGuid(), boundary.Acquisition!.ArtifactId!.Value, "wine-hue/v1", 2));
@@ -907,7 +990,7 @@ public sealed class WorkflowRunApiTests
         Assert.Equal("Attention", retained.Recovery!.State);
         var readsBeforeDownload = Volatile.Read(ref readCount);
         var content = await history.GetByteArrayAsync(url + "/artifact");
-        Assert.Equal(completed.ResultManifest!.ContentSha256, new SpSpectrumCodec().ComputeSha256Hex(content));
+        Assert.Equal(completed.ResultManifest!.ContentSha256, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(content)));
         Assert.Equal(1, Volatile.Read(ref readCount) - readsBeforeDownload);
     }
 
@@ -924,7 +1007,8 @@ public sealed class WorkflowRunApiTests
             new IndependentCalculationRequest(id, id, "wine-hue/v1", 2));
         using var query = await client.GetAsync($"/api/scientific-calculations/{id}");
         using var download = await client.GetAsync($"/api/scientific-calculations/{id}/artifact");
-        Assert.All(new[] { submission, query, download }, response => Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode));
+        using var workflowResult = await client.GetAsync($"{RunsUrl}/{id}/result");
+        Assert.All(new[] { submission, query, download, workflowResult }, response => Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode));
     }
 
     private sealed class AlteredRead(ICalculationArtifactStore store, Predicate<Guid> matches, bool corrupt) : ICalculationArtifactStore
@@ -936,6 +1020,33 @@ public sealed class WorkflowRunApiTests
 
         public Task<CalculationResultManifest> CommitAsync(Guid id, byte[] content, CancellationToken ct) =>
             store.CommitAsync(id, content, ct);
+    }
+
+    private sealed class BeforeArtifactRead(ICalculationArtifactStore store, Func<Guid, CancellationToken, Task> check) : ICalculationArtifactStore
+    {
+        public async Task<(CalculationResultManifest Manifest, byte[] Content)?> ReadAsync(Guid id, CancellationToken ct)
+        {
+            await check(id, ct);
+            return await store.ReadAsync(id, ct);
+        }
+
+        public Task<CalculationResultManifest> CommitAsync(Guid id, byte[] content, CancellationToken ct) =>
+            store.CommitAsync(id, content, ct);
+    }
+
+    private sealed class HideArtifactAfterCommit(ICalculationArtifactStore store) : ICalculationArtifactStore
+    {
+        private Guid? committedId;
+
+        public Task<(CalculationResultManifest Manifest, byte[] Content)?> ReadAsync(Guid id, CancellationToken ct) =>
+            id == committedId ? Task.FromResult<(CalculationResultManifest, byte[])?>(null) : store.ReadAsync(id, ct);
+
+        public async Task<CalculationResultManifest> CommitAsync(Guid id, byte[] content, CancellationToken ct)
+        {
+            var manifest = await store.CommitAsync(id, content, ct);
+            committedId = id;
+            return manifest;
+        }
     }
 
     private static async Task<CalculationExecution> SubmitCalculationAsync(HttpClient client, IndependentCalculationRequest request)
@@ -983,7 +1094,8 @@ public sealed class WorkflowRunApiTests
     {
         CalculationExecution accepted;
         var failure = new InterruptedPublication(afterPublication);
-        await using (var interrupted = await storage.StartServerAsync(boundary, enableResults: true, failure: failure))
+        await using (var interrupted = await storage.StartServerAsync(boundary, enableResults: true, enableRecovery: false,
+            wrapArtifacts: failure.Wrap))
         {
             using var client = interrupted.GetTestClient();
             using var submitted = await client.PostAsJsonAsync("/api/scientific-calculations", request);
@@ -1307,6 +1419,7 @@ public sealed class WorkflowRunApiTests
                 await storage.ExecuteAsync($"CREATE SCHEMA {storage._scientificDataSchema};");
                 await storage.ApplyMigrationAsync("0016_formal_scientific_calculations.sql");
                 await storage.ApplyMigrationAsync("0017_scientific_calculation_recovery.sql");
+                await storage.ApplyMigrationAsync("0018_drop_redundant_calculation_pending_index.sql");
                 if (managedSpectra)
                 {
                     await storage.ApplyMigrationAsync("0001_s1_initial_schemas.sql", useOriginalSchemas: true);
@@ -1343,7 +1456,7 @@ public sealed class WorkflowRunApiTests
         }
 
         public async Task<WebApplication> StartServerAsync(SimulatedScanBoundary? boundary = null, bool enableResults = false,
-            InterruptedPublication? failure = null, bool enableRecovery = true, bool spectrumUnavailable = false,
+            bool enableRecovery = true, bool spectrumUnavailable = false,
             bool executorUnavailable = false, string? workflowConfigId = null, IPAddress? remoteAddress = null,
             Func<ICalculationArtifactStore, ICalculationArtifactStore>? wrapArtifacts = null)
         {
@@ -1368,7 +1481,7 @@ public sealed class WorkflowRunApiTests
             builder.Services.AddSingleton<ICalculationArtifactStore>(sp =>
             {
                 var artifacts = new ManagedCalculationArtifactStore(sp.GetRequiredService<ICalculationArtifactStorage>());
-                return failure?.Wrap(artifacts) ?? wrapArtifacts?.Invoke(artifacts) ?? artifacts;
+                return wrapArtifacts?.Invoke(artifacts) ?? artifacts;
             });
             if (enableResults && boundary is not null)
             {
@@ -1389,7 +1502,7 @@ public sealed class WorkflowRunApiTests
                     sp.GetRequiredService<FlowPilot.Modules.Workflow.Contracts.IWorkflowRuns>(),
                     sp.GetRequiredService<IScientificCalculations>(), sp.GetRequiredService<ILogger<WorkflowResultCoordinator>>(),
                     workflowConfigId ?? "wine-colour-intensity/v1"));
-                if (failure is null && enableRecovery)
+                if (enableRecovery)
                 {
                     builder.Services.AddHostedService<ScientificCalculationRecovery>();
                 }
@@ -1420,6 +1533,32 @@ public sealed class WorkflowRunApiTests
 
         public async ValueTask DisposeAsync() => await ExecuteAsync(
             $"DROP SCHEMA IF EXISTS {_workflowSchema}, {_samplesSchema}, {_processingSchema}, {_scientificDataSchema} CASCADE;");
+
+        public Task RejectFirstCalculationSettlementAsync() => ExecuteAsync($"""
+            CREATE SEQUENCE {_processingSchema}.settlement_attempt;
+            CREATE FUNCTION {_processingSchema}.reject_first_settlement() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF nextval('{_processingSchema}.settlement_attempt') = 1 THEN
+                    RAISE EXCEPTION 'Simulated settlement serialization failure' USING ERRCODE = '40001';
+                END IF;
+                RETURN NEW;
+            END;
+            $$;
+            CREATE TRIGGER reject_first_settlement BEFORE UPDATE OF settlement
+                ON {_processingSchema}.calculation_executions FOR EACH ROW
+                WHEN (NEW.settlement IS NOT NULL) EXECUTE FUNCTION {_processingSchema}.reject_first_settlement();
+            """);
+
+        public async Task AssertCalculationRowIsUnlockedAsync(Guid calculationId, CancellationToken ct)
+        {
+            await using var connection = new NpgsqlConnection(connectionString);
+            await connection.OpenAsync(ct);
+            await using var command = new NpgsqlCommand(
+                $"SELECT calculation_id FROM {_processingSchema}.calculation_executions WHERE calculation_id = @id FOR UPDATE NOWAIT;",
+                connection);
+            command.Parameters.AddWithValue("id", calculationId);
+            Assert.Equal(calculationId, await command.ExecuteScalarAsync(ct));
+        }
 
         private async Task ExecuteAsync(string sql)
         {

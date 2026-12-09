@@ -49,16 +49,25 @@ internal sealed class WorkflowResultCoordinator(
             return;
         }
 
-        if (work.Result?.CalculationId is { } calculationId)
+        if (work.Result is { CalculationId: { } calculationId, FailureCode: null })
         {
             var calculation = await calculations.GetAsync(calculationId, ct);
-            if (calculation is not { Status: "Completed", Result: not null } || calculation.Workflow != Origin(work) ||
+            if (calculation is not { Status: "Completed" } || calculation.Workflow != Origin(work) ||
                 calculation.Input.ArtifactId != work.ScanOutput.ArtifactId || calculation.Input.PathLengthMm != work.PathLengthMm)
             {
-                throw new InvalidDataException("The stored calculation does not match the frozen registration input.");
+                await runs.SaveCalculationOutcomeAsync(work, new(calculationId, "CalculationRegistrationInputMismatch",
+                    "保存的科学计算与冻结的登记输入不一致。"), ct);
+                return;
             }
 
-            await runs.RegisterResultAsync(work, calculationId, ct);
+            if (ArtifactIssue(calculation) is { } issue)
+            {
+                await runs.SaveCalculationOutcomeAsync(work, issue, ct);
+            }
+            else
+            {
+                await runs.RegisterResultAsync(work, calculationId, ct);
+            }
             return;
         }
 
@@ -68,13 +77,20 @@ internal sealed class WorkflowResultCoordinator(
             var accepted = await calculations.AcceptAsync(
                 new(Guid.Empty, work.ScanOutput.ArtifactId, firstAcceptanceConfigId, work.PathLengthMm), Origin(work), ct);
             var calculation = accepted.Status == "Accepted" ? await calculations.ResumeAsync(accepted.CalculationId, ct) : accepted;
-            if (calculation.Status == "Accepted" || calculation is { Status: "Completed", Result: null })
+            if (calculation.Status == "Accepted")
             {
-                return;
+                if (calculation.Recovery is not { State: "Attention" or "Blocked", Diagnostic: var recovery })
+                {
+                    return;
+                }
+                outcome = new(calculation.CalculationId, recovery.Code, recovery.Message);
             }
-            outcome = calculation.Diagnostic is { } diagnostic
-                ? new(null, diagnostic.Code == "InvalidScientificInput" ? "InvalidColourIntensityInput" : diagnostic.Code, diagnostic.Message)
-                : new(calculation.CalculationId);
+            else
+            {
+                outcome = calculation.Diagnostic is { } diagnostic
+                    ? new(null, diagnostic.Code == "InvalidScientificInput" ? "InvalidColourIntensityInput" : diagnostic.Code, diagnostic.Message)
+                    : ArtifactIssue(calculation) ?? new(calculation.CalculationId);
+            }
         }
         catch (CalculationRequestConflictException ex)
         {
@@ -86,8 +102,21 @@ internal sealed class WorkflowResultCoordinator(
             outcome = new(null, code, ex.Message);
         }
 
-        await runs.SaveCalculationOutcomeAsync(work, outcome, ct);
+        if (work.Result != outcome)
+        {
+            await runs.SaveCalculationOutcomeAsync(work, outcome, ct);
+        }
     }
+
+    private static WorkflowResultExecution? ArtifactIssue(CalculationExecution calculation) => calculation switch
+    {
+        { Result: not null } => null,
+        { ArtifactState: CalculationArtifactState.Missing } =>
+            new(calculation.CalculationId, "CalculationArtifactMissing", "已提交的正式产物当前丢失。"),
+        { ArtifactState: CalculationArtifactState.Corrupt } =>
+            new(calculation.CalculationId, "CalculationArtifactCorrupt", "正式产物未通过完整性校验。"),
+        _ => new(calculation.CalculationId, "CalculationArtifactNotFound", "此计算尚无可用正式产物。"),
+    };
 
     private static WorkflowCalculationOrigin Origin(WorkflowResultWork work) =>
         new(work.RunId, work.CalculationNodeId, work.ScanOutput.AcquisitionId,

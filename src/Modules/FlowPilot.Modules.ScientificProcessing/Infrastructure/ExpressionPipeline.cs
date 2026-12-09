@@ -10,6 +10,7 @@ internal static class PublishedProcessingConfigs
             ["wine-colour-intensity/v1"] = new("wine-colour-intensity/v1", "wine-colour-intensity/v1",
                 SequentialPipeline.NumericPolicy, 10,
                 [new(ExpressionProcessor.Id, ExpressionProcessor.Version, "wine-colour-intensity/v1",
+                    // Preserve the legacy binary64 sum, including addition to the initial positive zero.
                     "0 + [A420] * ([reference] / [path]) + [A520] * ([reference] / [path]) + [A620] * ([reference] / [path])",
                     ExpressionEngine.ParserVersion, ExpressionEngine.SemanticsVersion, [],
                     [new("A420", "absorbance", "Abs", 420), new("A520", "absorbance", "Abs", 520),
