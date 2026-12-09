@@ -668,6 +668,156 @@ public sealed class WorkflowRunApiTests
         Assert.Single(boundary.Requests);
     }
 
+    [PostgresRequiredFact]
+    public async Task ReprocessingTheSameSavedSpectrumPublishesDistinctColourIntensityAndWineHue()
+    {
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(
+            Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")!, managedSpectra: true);
+        var boundary = SavedSpectrumFixture();
+        await using var app = await storage.StartServerAsync(boundary, enableResults: true);
+        using var client = app.GetTestClient();
+        var spectra = app.Services.GetRequiredService<IManagedSpectrumStorage>();
+        await boundary.PublishSpectrumAsync(spectra, null);
+        var acquisition = boundary.Acquisition!;
+        var request = new IndependentCalculationRequest(Guid.NewGuid(), acquisition.ArtifactId!.Value,
+            "wine-colour-intensity/v1", 2);
+        var raw = (await spectra.ReadArtifactBytesAsync(request.ArtifactId))!.Value.Content;
+
+        var intensity = await SubmitCalculationAsync(client, request);
+        var intensityUrl = $"/api/scientific-calculations/{intensity.CalculationId}";
+        var originalCalculation = await client.GetStringAsync(intensityUrl);
+        var originalArtifact = await client.GetByteArrayAsync(intensityUrl + "/artifact");
+        var hueRequest = request with { RequestId = Guid.NewGuid(), ConfigId = "wine-hue/v1" };
+        var hue = await SubmitCalculationAsync(client, hueRequest);
+        var hueUrl = $"/api/scientific-calculations/{hue.CalculationId}";
+        var queriedHueJson = await client.GetStringAsync(hueUrl);
+        var queriedHue = JsonSerializer.Deserialize<CalculationExecution>(queriedHueJson, JsonSerializerOptions.Web)!;
+
+        Assert.Equal("Completed", intensity.Status);
+        Assert.Equal("Completed", queriedHue.Status);
+        Assert.Equal(hueRequest.RequestId, queriedHue.RequestId);
+        Assert.Null(intensity.Workflow);
+        Assert.Null(queriedHue.Workflow);
+        Assert.NotEqual(intensity.CalculationId, queriedHue.CalculationId);
+        Assert.Equal(intensity.Input, queriedHue.Input);
+        Assert.Equal(acquisition.ArtifactId, queriedHue.Input.ArtifactId);
+        Assert.Equal(acquisition.AcquisitionId, queriedHue.Input.AcquisitionId);
+        Assert.Equal(acquisition.OperationId, queriedHue.Input.OperationId);
+        var codec = new SpSpectrumCodec();
+        Assert.Equal(codec.ComputeSha256Hex(raw), queriedHue.Input.ContentSha256);
+
+        var intensityStep = Assert.Single(intensity.Config.Steps);
+        var hueStep = Assert.Single(queriedHue.Config.Steps);
+        Assert.Equal(hueRequest.ConfigId, queriedHue.Config.ConfigId);
+        Assert.Equal("wine-hue/v1", queriedHue.Config.FormulaRevision);
+        Assert.Equal("wine-hue/v1", hueStep.FormulaRevision);
+        Assert.NotEqual(intensityStep.FormulaRevision, hueStep.FormulaRevision);
+        Assert.Equal("[A420] / [A520]", hueStep.Formula);
+        Assert.Equal("expression", hueStep.ProcessorId);
+        Assert.Equal(intensityStep.ProcessorId, hueStep.ProcessorId);
+        Assert.NotEmpty(hueStep.ProcessorVersion);
+        Assert.Equal(intensityStep.ProcessorVersion, hueStep.ProcessorVersion);
+        Assert.StartsWith("7.7.0", hueStep.ParserVersion);
+        Assert.Equal(intensityStep.ParserVersion, hueStep.ParserVersion);
+        Assert.NotEmpty(hueStep.ExpressionSemanticsVersion);
+        Assert.Equal(intensityStep.ExpressionSemanticsVersion, hueStep.ExpressionSemanticsVersion);
+        Assert.Equal(intensity.Config.NumericPolicy, queriedHue.Config.NumericPolicy);
+        Assert.Empty(hueStep.Functions);
+        Assert.Equal([new ScalarBinding("A420", "absorbance", "Abs", 420), new("A520", "absorbance", "Abs", 520)],
+            hueStep.Bindings);
+
+        // The fixture gives 10/17; 1e-12 covers binary64 rounding, not method uncertainty.
+        Assert.Equal(0.5882352941176471, queriedHue.Result!.Value, 1e-12);
+        Assert.Equal("1", queriedHue.Result.Unit);
+        Assert.Equal(0.2, queriedHue.Result.ScalarValues["value.A420"]);
+        Assert.Equal(0.34, queriedHue.Result.ScalarValues["value.A520"]);
+        Assert.Equal([420, 520], queriedHue.Result.Readings.Select(reading => reading.WavelengthNm));
+        Assert.Equal(7.7, intensity.Result!.Value, 1e-12);
+        Assert.Equal("Abs", intensity.Result.Unit);
+        var hueArtifact = await client.GetByteArrayAsync(hueUrl + "/artifact");
+        Assert.NotEqual(intensity.ResultManifest!.ArtifactId, queriedHue.ResultManifest!.ArtifactId);
+        Assert.Equal(codec.ComputeSha256Hex(hueArtifact), queriedHue.ResultManifest.ContentSha256);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(queriedHueJson)!["result"], JsonNode.Parse(hueArtifact)));
+        Assert.Equal(originalCalculation, await client.GetStringAsync(intensityUrl));
+        Assert.Equal(originalArtifact, await client.GetByteArrayAsync(intensityUrl + "/artifact"));
+        Assert.Equal(raw, (await spectra.ReadArtifactBytesAsync(request.ArtifactId))!.Value.Content);
+        Assert.Empty((await client.GetFromJsonAsync<JsonArray>(RunsUrl))!);
+        Assert.Empty(boundary.Requests);
+    }
+
+    [PostgresRequiredTheory]
+    [InlineData("MissingWavelength", null, "InvalidScientificInput", "520 nm")]
+    [InlineData(null, 0d, "ExpressionEvaluationFailed", "Division by zero")]
+    [InlineData(null, double.PositiveInfinity, "InvalidScientificInput", "520 nm")]
+    [InlineData(null, 1e-310, "ExpressionEvaluationFailed", "finite number")]
+    public async Task InvalidWineHueInputsRetainDiagnosticsWithoutPublishingResult(
+        string? spectrumProblem, double? absorbanceAt520, string diagnosticCode, string message)
+    {
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(
+            Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")!, managedSpectra: true);
+        var boundary = SavedSpectrumFixture();
+        await using var app = await storage.StartServerAsync(boundary, enableResults: true);
+        using var client = app.GetTestClient();
+        await boundary.PublishSpectrumAsync(app.Services.GetRequiredService<IManagedSpectrumStorage>(),
+            spectrumProblem, absorbanceAt520);
+        var artifactId = boundary.Acquisition!.ArtifactId!.Value;
+
+        var submitted = await SubmitCalculationAsync(client, new(Guid.NewGuid(), artifactId, "wine-hue/v1", 10));
+        var url = $"/api/scientific-calculations/{submitted.CalculationId}";
+        var failed = (await client.GetFromJsonAsync<CalculationExecution>(url))!;
+
+        Assert.Equal("Failed", submitted.Status);
+        Assert.Equal("Failed", failed.Status);
+        Assert.Equal(artifactId, failed.Input.ArtifactId);
+        Assert.Equal(diagnosticCode, failed.Diagnostic!.Code);
+        Assert.Contains(message, failed.Diagnostic.Message);
+        Assert.Null(failed.Result);
+        Assert.Null(failed.ResultManifest);
+        using var artifact = await client.GetAsync(url + "/artifact");
+        Assert.Equal(HttpStatusCode.NotFound, artifact.StatusCode);
+        Assert.Empty(boundary.Requests);
+    }
+
+    private static async Task<CalculationExecution> SubmitCalculationAsync(HttpClient client, IndependentCalculationRequest request)
+    {
+        using var response = await client.PostAsJsonAsync("/api/scientific-calculations", request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<CalculationExecution>())!;
+    }
+
+    private static SimulatedScanBoundary SavedSpectrumFixture()
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new()
+        {
+            Acquisition = new(Guid.NewGuid(), Guid.NewGuid(), "chianti-simulator", Guid.NewGuid(), null,
+                new(780, 380, 1, 1, 401, "PassiveScan", 1, "test-digest"), SpectrumCoverageState.None, 0, 401,
+                null, AcquisitionState.Running, null, 1, now, now),
+        };
+    }
+
+    private sealed class PostgresRequiredFactAttribute : FactAttribute
+    {
+        public PostgresRequiredFactAttribute()
+        {
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")))
+            {
+                Skip = "FLOWPILOT_TEST_POSTGRES is required.";
+            }
+        }
+    }
+
+    private sealed class PostgresRequiredTheoryAttribute : TheoryAttribute
+    {
+        public PostgresRequiredTheoryAttribute()
+        {
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")))
+            {
+                Skip = "FLOWPILOT_TEST_POSTGRES is required.";
+            }
+        }
+    }
+
     private static async Task VerifyRecoveryAsync(WorkflowRunTestStorage storage, SimulatedScanBoundary boundary,
         IndependentCalculationRequest request, bool afterPublication)
     {
@@ -811,13 +961,13 @@ public sealed class WorkflowRunApiTests
         private ArtifactRecord? _publishedArtifact;
         private byte[]? _publishedContent;
 
-        public async Task PublishSpectrumAsync(IManagedSpectrumStorage storage, string? inputProblem)
+        public async Task PublishSpectrumAsync(IManagedSpectrumStorage storage, string? inputProblem, double? absorbanceAt520 = null)
         {
             var acquisition = Acquisition ?? throw new InvalidOperationException("Start the scan before publishing.");
             var wavelengths = Enumerable.Range(0, 401).Select(index => 780d - index).ToArray();
             var values = new double[401];
             values[360] = 0.2;
-            values[260] = 0.34;
+            values[260] = absorbanceAt520 ?? 0.34;
             values[160] = 1;
             if (inputProblem == "MissingWavelength")
             {

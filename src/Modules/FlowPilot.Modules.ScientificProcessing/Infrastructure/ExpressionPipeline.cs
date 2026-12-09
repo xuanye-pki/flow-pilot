@@ -15,6 +15,11 @@ internal static class PublishedProcessingConfigs
                     [new("A420", "absorbance", "Abs", 420), new("A520", "absorbance", "Abs", 520),
                         new("A620", "absorbance", "Abs", 620), new("reference", "referencePath", "mm"),
                         new("path", "actualPath", "mm")], "value", "Abs")]),
+            ["wine-hue/v1"] = new("wine-hue/v1", "wine-hue/v1",
+                SequentialPipeline.NumericPolicy, 10,
+                [new(ExpressionProcessor.Id, ExpressionProcessor.Version, "wine-hue/v1",
+                    "[A420] / [A520]", ExpressionEngine.ParserVersion, ExpressionEngine.SemanticsVersion, [],
+                    [new("A420", "absorbance", "Abs", 420), new("A520", "absorbance", "Abs", 520)], "value", "1")]),
         };
 
     public static ProcessingConfigSnapshot? Find(string configId) => Configs.GetValueOrDefault(configId);

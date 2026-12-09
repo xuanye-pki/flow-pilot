@@ -48,6 +48,12 @@ Chianti 与独立重处理均委托 Scientific Processing 的顺序管线。发�
 - `GET /api/scientific-calculations/{calculationId}` 读取 `Accepted`、`Completed` 或 `Failed`、冻结输入/配置，以及成功结果与清单或失败诊断。成功计算的 `/artifact` 下载由 Scientific Data 提交并校验摘要的 JSON；失败不发布成功内容。
 - 重启用已受理计算的原 ID 恢复。已提交产物优先用于原结算；未提交才按冻结版本执行，缺失实现报告诊断而非选最新版本。迁移 `0016` 退役空的旧 POC 色强表；若检测到旧结果或引用则拒绝迁移，不清空或迁移历史数据。
 
+### S3-02 正式色调切片
+
+在同一 `POST /api/scientific-calculations` 入口选择 `configId: "wine-hue/v1"`，以新请求 ID 对同一份已保存的原谱计算色调。色调使用同一可信 `ExpressionProcessor` 求值 `[A420] / [A520]`；区分大小写的 `A420`、`A520` 分别绑定 420 nm、520 nm 处唯一、有限的吸光度，不读取 620 nm，不插值或补零。输出为无量纲比值（单位 `1`）。仍需提供有效的实际光程；原始及按 10 mm 归一化的读数保留为证据，归一化系数不参与比值求值。
+
+缺失或非有限读数返回 `InvalidScientificInput`；除零或比值非有限返回 `ExpressionEvaluationFailed`。失败可按计算 ID 查询诊断，不发布正式产物。色强与色调各有独立的计算 ID 和结果清单，保留相同原谱身份和摘要以及各自冻结的公式修订、绑定与实际执行版本，不重扫或覆盖已有结果。合成原谱的已知比值验证计算和追溯，不代表真实方法验收。
+
 ## 实际输入及配置快照
 
 - ProcessingConfigSnapshot 为每次正式计算独立冻结的有效科学依据：Method revision、实际管线/plan、参数与来源、实际算法、函数、单位与科学常量、数值/随机策略、选择证据。运行时真实环境/实现补充到 Attempt 依据，不修改原快照。MethodSnapshot 是采集事实，不得借用它替代处理快照。
