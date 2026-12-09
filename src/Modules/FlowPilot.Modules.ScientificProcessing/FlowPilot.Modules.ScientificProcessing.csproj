@@ -1,7 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <PackageReference Include="Dapper" />
+    <PackageReference Include="NCalc.Parser" />
     <PackageReference Include="Npgsql" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <InternalsVisibleTo Include="ScientificProcessing.Tests" />
+    <InternalsVisibleTo Include="Host.FunctionalTests" />
   </ItemGroup>
 </Project>

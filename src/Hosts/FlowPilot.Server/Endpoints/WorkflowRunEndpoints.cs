@@ -45,8 +45,11 @@ internal static class WorkflowRunEndpoints
             .WithName("GetChiantiWorkflowRun").Produces<WorkflowRun>()
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
         group.MapGet("/{runId:guid}/result", GetResultAsync)
+            .AddEndpointFilter(ScientificCalculationEndpoints.LocalDevelopmentOnlyAsync)
             .WithName("GetChiantiWorkflowResult").Produces<ColourIntensityCalculation>()
-            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
+            .Produces<ApiErrorResponse>(StatusCodes.Status403Forbidden)
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
         group.MapPost("", StartAsync)
             .WithName("StartChiantiWorkflowRun").Produces<WorkflowRun>(StatusCodes.Status201Created)
             .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
@@ -64,13 +67,24 @@ internal static class WorkflowRunEndpoints
     }
 
     private static async Task<IResult> GetResultAsync(Guid runId, [FromServices] IWorkflowRuns runs,
-        [FromServices] IColourIntensityCalculations calculations, CancellationToken ct)
+        [FromServices] IScientificCalculations calculations, CancellationToken ct)
     {
         var run = await runs.GetRunAsync(runId, ct);
         if (run is { Status: WorkflowRunStatus.Completed, Result.CalculationId: { } calculationId } &&
-            await calculations.GetAsync(calculationId, ct) is { } calculation)
+            await calculations.GetAsync(calculationId, ct) is
+                { Status: "Completed", Workflow: { } workflow, ResultManifest: { } manifest } calculation &&
+            workflow.RunId == runId)
         {
-            return Results.Ok(calculation);
+            if (calculation.Result is not { } result)
+            {
+                return ScientificCalculationEndpoints.ArtifactError(calculation.ArtifactState ?? CalculationArtifactState.Corrupt);
+            }
+            var input = calculation.Input;
+            return Results.Ok(new ColourIntensityCalculation(calculationId,
+                new(workflow.RunId, workflow.CalculationNodeId, input.AcquisitionId, input.ArtifactId, input.OperationId,
+                    input.ContentSha256, input.PointCount, input.PathLengthMm),
+                calculation.Config.FormulaRevision, calculation.Config.ReferencePathLengthMm, result.Readings, result.Value,
+                calculation.Config, manifest));
         }
 
         return Results.NotFound(new ApiErrorResponse("WorkflowResultNotFound", "此运行尚无已登记的色强结果。"));

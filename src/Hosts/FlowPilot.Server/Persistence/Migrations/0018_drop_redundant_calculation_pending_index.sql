@@ -1,0 +1,1 @@
+DROP INDEX scientific_processing.ix_calculation_executions_pending;

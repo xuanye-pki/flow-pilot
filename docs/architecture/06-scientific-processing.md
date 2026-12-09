@@ -40,6 +40,20 @@ ProcessingPipeline 是单 CalculationExecution 内的纯科学 DAG。ProcessingS
 
 MVP InlinePipeline，固定版本 PipelineTemplate 可后续独立建模；不得引用 latest。PipelineCompiler 纯校验/编译，无环、唯一 ID、完整依赖、类型/单位/基数、参数、实际公开输出、静态依赖；编译不代替实际科学适用性。CompiledProcessingPlan 不可变，固定 definition/依赖/编译器版本、公开映射。动态选择预声明管线变体，固定 selection evidence，Unknown/Error 不静默 fallback。现有线性处理映射到同一 DAG，保留原处理顺序及默认参数，不允许自动数学重排。PipelineExecutor MVP 顺序拓扑执行，独立于通用 Runtime。
 
+### S3-01 正式色强切片
+
+Chianti 与独立重处理均委托 Scientific Processing 的顺序管线。发布配置 `wine-colour-intensity/v1` 只接受完整正式原谱，以 nm 和吸光度在 420、520、620 nm 各取唯一有效读数；不插值、不补零。计算先以 `10 / 实际光程（mm）` 逐点归一化，再依原顺序求和。冻结配置包含原始公式、标量绑定、数值策略、Processor/引擎及所用函数修订。配置公式使用方括号变量（如 `[A420]`、`[path]`），绑定键不带括号，按序数区分大小写；函数名不加括号。新增公式应新增发布配置，不往管线或工作流 Runtime 添加专用分支。
+
+- `POST /api/scientific-calculations` 接收 `requestId`、`artifactId`、`configId` 和 `pathLengthMm`（调用方明确提交的实际 mm 光程）。同一请求 ID 不可改原谱、配置或光程（HTTP 409）；有意重处理须用新请求 ID。此入口不创建工作流或采集。
+- `GET /api/scientific-calculations/{calculationId}` 读取 `Accepted`、`Completed` 或 `Failed`、冻结输入/配置，以及成功结果与清单或失败诊断。成功计算的 `/artifact` 下载由 Scientific Data 提交并校验摘要的 JSON；失败不发布成功内容。
+- 重启用已受理计算的原 ID 恢复。已提交产物优先用于原结算；未提交才按冻结版本执行，缺失实现报告诊断而非选最新版本。迁移 `0016` 退役空的旧 POC 色强表；若检测到旧结果或引用则拒绝迁移，不清空或迁移历史数据。
+
+### S3-02 正式色调切片
+
+在同一 `POST /api/scientific-calculations` 入口选择 `configId: "wine-hue/v1"`，以新请求 ID 对同一份已保存的原谱计算色调。色调使用同一可信 `ExpressionProcessor` 求值 `[A420] / [A520]`；区分大小写的 `A420`、`A520` 分别绑定 420 nm、520 nm 处唯一、有限的吸光度，不读取 620 nm，不插值或补零。输出为无量纲比值（单位 `1`）。仍需提供有效的实际光程；原始及按 10 mm 归一化的读数保留为证据，归一化系数不参与比值求值。
+
+缺失或非有限读数返回 `InvalidScientificInput`；除零或比值非有限返回 `ExpressionEvaluationFailed`。失败可按计算 ID 查询诊断，不发布正式产物。色强与色调各有独立的计算 ID 和结果清单，保留相同原谱身份和摘要以及各自冻结的公式修订、绑定与实际执行版本，不重扫或覆盖已有结果。合成原谱的已知比值验证计算和追溯，不代表真实方法验收。
+
 ## 实际输入及配置快照
 
 - ProcessingConfigSnapshot 为每次正式计算独立冻结的有效科学依据：Method revision、实际管线/plan、参数与来源、实际算法、函数、单位与科学常量、数值/随机策略、选择证据。运行时真实环境/实现补充到 Attempt 依据，不修改原快照。MethodSnapshot 是采集事实，不得借用它替代处理快照。
@@ -67,6 +81,16 @@ DeterminismContract 区分 Deterministic、Seeded、EnvironmentDependent、NonDe
 Activity Parallelism（多个独立正式计算）、Pipeline Parallelism（无依赖步骤）、Algorithm Parallelism（内部数值库）是三个受共享资源预算约束的层级；避免线程及内存过度分配。MVP 多活动有界并行，单管线顺序执行，算法内部并行需真实验证；步骤并行 P1。并行须满足数据不变、依赖、算法并发能力、数值归约契约和预算。强制取消/内存/时限需宿主支持，不能凭 CancellationToken 承诺。
 
 短计算可原冻结依据重跑，昂贵计算可通过 CalculationCheckpoint 保存完成步骤、可靠中间数据、原 inputs/config、数值/随机依据，兼容性核验后恢复；不能随意拼接不同 attempt 的正式结果。已经提交的 Artifact 或结算优先恢复原提交及通知，不重新算法计算。资源仍运行的旧线程继续纳入管理，但禁止非法迟到提交。
+
+S3 的 Server 构建仅加载本构建的表达式解析器，不支持多解析器版本并存。升级前须结算未提交产物的旧计算，或保留可验证且兼容当前持久化结构的原执行构建及其依赖、配置和回退操作能力。恢复优先读取已提交产物；无产物且冻结实现不可用时保留原计算为 `Accepted` / `Blocked`，不以当前版本执行。恢复原执行构建后继续按原身份结算。Chianti 只在首次受理时采用部署配置；后续按运行与计算节点查询原委托并核对输入。
+
+临时存储故障最多累计五次失败，期间按退避时间调度；预算耗尽或确认完整性故障后保留 `Accepted` / `Attention`，需要人工对账，不再占用自动队列。S3 不提供通用人工重排队入口。正式产物随实际运行的尝试身份、数值策略及实现版本一起提交；丢失响应时沿用原产物证据，不重跑以补造出处。产物丢失或损坏不改写历史 `Completed` 与原清单；查询另行表达可用性，下载分别报告缺失或损坏。已有无实际尝试证据的旧产物不使用当前构建补写。
+
+计算以专用 PostgreSQL 会话按计算身份认领，不在读取原谱、执行公式或提交产物时持有数据库事务。结算与退避各用短事务；结算事务回滚后，可以在仍持有认领的会话上记录退避。会话丢失时释放认领，后续恢复以原计算身份优先核对已提交产物。
+
+工作流将计算的 `Attention` 或 `Blocked` 显示为 `CalculationNeedsAttention`，保留计算 ID 和诊断。`Blocked` 在原冻结版本恢复后仍可自动登记；需要人工对账的状态不自动重排。登记前发现产物丢失或损坏时，工作流保留该计算 ID 并报告产物诊断，不将其误报为冻结输入不一致。
+
+受理前的请求、交接及原谱读取校验失败不产生计算 ID，由提交接口直接返回诊断。通过受理后，缺少必需点、单位或光程无效、求值失败属于原计算的执行诊断，可按已分配的计算 ID 查询。
 
 候选事务（不是物理数据库次数）：SC-TX-01 EstablishRequest，02 FreezeCalculationBasis，03 ProtectInputs，04 EstablishExecution，05 ClaimAttempt，06 StageIntermediate，07 StageResults，08 CommitArtifacts，09 SettleCalculation，10 PromoteScopeOutput，11 ReleaseTransientData，12 ReconcileCalculation。耗时计算在事务外；输入保护及实际冻结可靠衔接，保护成功但提交未知时不得超时解保护。正式计算多输出整体结算，当前提升与真实动态依据权威原子协调。
 

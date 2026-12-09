@@ -112,6 +112,9 @@ public sealed class PostgresMigrationTests : IDisposable
             "0013_wavelength_scan_methods.sql",
             "0014_acquisition_method_and_evidence.sql",
             "0015_wavelength_scan_method_type.sql",
+            "0016_formal_scientific_calculations.sql",
+            "0017_scientific_calculation_recovery.sql",
+            "0018_drop_redundant_calculation_pending_index.sql",
         ];
 
         // First run applies all migrations.
@@ -158,11 +161,16 @@ public sealed class PostgresMigrationTests : IDisposable
             "measurement.acquisition_requests",
             "measurement.acquisitions",
             "scientific_data.artifacts",
+            "scientific_data.calculation_artifacts",
             "scientific_data.commit_operations",
             "scientific_data.staging_chunks",
         ];
 
         Assert.Equal(expectedTables, tables);
+        Assert.True(await conn.ExecuteScalarAsync<bool>("SELECT to_regclass('scientific_processing.calculation_executions') IS NOT NULL;"));
+        Assert.True(await conn.ExecuteScalarAsync<bool>("SELECT to_regclass('scientific_processing.workflow_colour_calculations') IS NULL;"));
+        Assert.True(await conn.ExecuteScalarAsync<bool>("SELECT to_regclass('scientific_processing.ix_calculation_executions_pending') IS NULL;"));
+        Assert.True(await conn.ExecuteScalarAsync<bool>("SELECT to_regclass('scientific_processing.ix_calculation_executions_recovery') IS NOT NULL;"));
 
         // Verify unique & check constraints enforce S1 invariants.
         var req1 = Guid.NewGuid();

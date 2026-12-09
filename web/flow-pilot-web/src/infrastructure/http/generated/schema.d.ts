@@ -373,6 +373,36 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/scientific-calculations": {
+    post: operations["SubmitScientificCalculation"];
+    get?: never;
+    put?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/scientific-calculations/{calculationId}": {
+    get: operations["GetScientificCalculation"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/scientific-calculations/{calculationId}/artifact": {
+    get: operations["DownloadScientificCalculationArtifact"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 
 export interface components {
@@ -443,13 +473,70 @@ export interface components {
     BeginScanRequest: {
       instrumentId: null | string;
     };
+    CalculationArtifactState: "Available" | "NotPublished" | "Missing" | "Corrupt" | null;
+    CalculationDiagnostic: {
+      code: string;
+      message: string;
+    };
+    CalculationExecution: {
+      calculationId: string;
+      requestId: null | string;
+      workflow: null | components["schemas"]["WorkflowCalculationOrigin"];
+      input: components["schemas"]["CalculationInput"];
+      config: components["schemas"]["ProcessingConfigSnapshot"];
+      status: string;
+      result?: null | components["schemas"]["CalculationResult"];
+      resultManifest?: null | components["schemas"]["CalculationResultManifest"];
+      diagnostic?: null | components["schemas"]["CalculationDiagnostic"];
+      recovery?: null | components["schemas"]["CalculationRecovery"];
+      artifactState?: null | components["schemas"]["CalculationArtifactState"];
+      provenance?: null | components["schemas"]["CalculationProvenance"];
+    };
+    CalculationInput: {
+      artifactId: string;
+      acquisitionId: string;
+      operationId: string;
+      contentSha256: string;
+      pointCount: number;
+      pathLengthMm: number;
+    };
+    CalculationProvenance: {
+      calculationId: string;
+      attemptId: string;
+      numericPolicy: string;
+      steps: components["schemas"]["ExecutedStepVersion"][];
+    };
+    CalculationReading: {
+      wavelengthNm: number;
+      absorbance: number;
+      normalizedAbsorbance: number;
+    };
+    CalculationRecovery: {
+      state: string;
+      diagnostic: components["schemas"]["CalculationDiagnostic"];
+    };
+    CalculationResult: {
+      value: number;
+      unit: string;
+      readings: components["schemas"]["CalculationReading"][];
+      scalarValues: Record<string, number>;
+      provenance?: null | components["schemas"]["CalculationProvenance"];
+    };
+    CalculationResultManifest: {
+      artifactId: string;
+      formatId: string;
+      contentSha256: string;
+      byteLength: number;
+    };
     ColourIntensityCalculation: {
       calculationId: string;
       input: components["schemas"]["ColourIntensityInput"];
       algorithmVersion: string;
       referencePathLengthMm: number;
-      readings: components["schemas"]["ColourIntensityReading"][];
+      readings: components["schemas"]["CalculationReading"][];
       value: number;
+      config: components["schemas"]["ProcessingConfigSnapshot"];
+      resultManifest: components["schemas"]["CalculationResultManifest"];
     };
     ColourIntensityInput: {
       runId: string;
@@ -460,11 +547,6 @@ export interface components {
       contentSha256: string;
       pointCount: number;
       pathLengthMm: number;
-    };
-    ColourIntensityReading: {
-      wavelengthNm: number;
-      absorbance: number;
-      normalizedAbsorbance: number;
     };
     ConfirmPreparationRequest: {
       responseKey: string;
@@ -526,10 +608,40 @@ export interface components {
       activeOperationId: null | string;
       blockingReasons: components["schemas"]["HostBlockingReasonHttpDto"][];
     };
+    ExecutedStepVersion: {
+      processorId: string;
+      processorVersion: string;
+      parserVersion: string;
+      expressionSemanticsVersion: string;
+      functions: components["schemas"]["FunctionVersion"][];
+    };
+    ExpressionStepSnapshot: {
+      processorId: string;
+      processorVersion: string;
+      formulaRevision: string;
+      formula: string;
+      parserVersion: string;
+      expressionSemanticsVersion: string;
+      functions: components["schemas"]["FunctionVersion"][];
+      bindings: components["schemas"]["ScalarBinding"][];
+      output: string;
+      outputUnit: string;
+    };
+    FunctionVersion: {
+      name: string;
+      arity: number;
+      version: string;
+    };
     HostBlockingReasonHttpDto: {
       code: string;
       summary: string;
       nextStep: string;
+    };
+    IndependentCalculationRequest: {
+      requestId: string;
+      artifactId: string;
+      configId: string;
+      pathLengthMm: number;
     };
     InstrumentConnectionTest: {
       host?: null | string;
@@ -723,6 +835,13 @@ export interface components {
       detail?: null | string;
       instance?: null | string;
     };
+    ProcessingConfigSnapshot: {
+      configId: string;
+      formulaRevision: string;
+      numericPolicy: string;
+      referencePathLengthMm: number;
+      steps: components["schemas"]["ExpressionStepSnapshot"][];
+    };
     PublishWavelengthScanMethodRequest: {
       expectedDraftVersion: number;
     };
@@ -791,6 +910,12 @@ export interface components {
       expectedVersion: number;
       definition: components["schemas"]["WorkflowDefinition"];
       positions: Record<string, components["schemas"]["WorkflowPosition"]>;
+    };
+    ScalarBinding: {
+      name: string;
+      source: string;
+      unit: string;
+      wavelengthNm?: null | number;
     };
     ScanTargetResponse: {
       target: null | components["schemas"]["WorkflowScanTarget"];
@@ -932,6 +1057,14 @@ export interface components {
     WorkflowBinding: {
       from: components["schemas"]["WorkflowPortReference"];
       to: components["schemas"]["WorkflowPortReference"];
+    };
+    WorkflowCalculationOrigin: {
+      runId: string;
+      calculationNodeId: string;
+      acquisitionId: string;
+      operationId: string;
+      pointCount: number;
+      instrumentId: string;
     };
     WorkflowColourIntensity: {
       pathlengthMm: number;
@@ -2598,7 +2731,23 @@ export interface operations {
           "application/json": components["schemas"]["ColourIntensityCalculation"];
         };
       };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      409: {
         headers: {
           [name: string]: unknown;
         };
@@ -2682,6 +2831,143 @@ export interface operations {
         };
       };
       400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  SubmitScientificCalculation: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["IndependentCalculationRequest"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CalculationExecution"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  GetScientificCalculation: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        calculationId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CalculationExecution"];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  DownloadScientificCalculationArtifact: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        calculationId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CalculationResult"];
+        };
+      };
+      403: {
         headers: {
           [name: string]: unknown;
         };

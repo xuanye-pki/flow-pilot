@@ -9,6 +9,7 @@ using FlowPilot.Modules.Samples;
 using FlowPilot.Modules.ScientificData;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
 using FlowPilot.Modules.ScientificProcessing;
+using FlowPilot.Modules.ScientificProcessing.Contracts;
 using FlowPilot.Modules.Workflow;
 using FlowPilot.Server;
 using FlowPilot.Server.DeviceHostAdapter;
@@ -134,7 +135,11 @@ using (singleInstanceLock)
         builder.Services.AddSamplesPersistence(storageOptions.ConnectionString);
         builder.Services.AddSingleton<WorkflowScanCoordinator>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<WorkflowScanCoordinator>());
-        builder.Services.AddColourIntensityCalculations(storageOptions.ConnectionString);
+        builder.Services.AddScientificCalculations(storageOptions.ConnectionString);
+        builder.Services.AddCalculationArtifactStorage(storageOptions.ConnectionString);
+        builder.Services.AddSingleton<ICalculationSpectrumSource, ManagedCalculationSpectrumSource>();
+        builder.Services.AddSingleton<ICalculationArtifactStore, ManagedCalculationArtifactStore>();
+        builder.Services.AddHostedService<ScientificCalculationRecovery>();
         builder.Services.AddHostedService<WorkflowResultCoordinator>();
 
         var rescanMs = builder.Configuration.GetValue<int?>("FlowPilot:Measurement:RescanIntervalMs") ?? 2000;
@@ -215,6 +220,7 @@ using (singleInstanceLock)
         app.MapMethodApi();
         app.MapSamplesApi();
         app.MapWorkflowRunApi();
+        app.MapScientificCalculationApi();
     }
     app.MapHub<AcquisitionHub>("/hubs/acquisitions");
 

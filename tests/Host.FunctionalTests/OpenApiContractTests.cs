@@ -60,6 +60,9 @@ public sealed class OpenApiContractTests
             AssertEndpointOperation(paths, "/api/methods/{methodId}/validate", "post", "200");
             AssertEndpointOperation(paths, "/api/methods/{methodId}/revisions", "post", "201");
             AssertEndpointOperation(paths, "/api/methods/revisions", "get", "200");
+            AssertEndpointOperation(paths, "/api/scientific-calculations", "post", "403");
+            AssertEndpointOperation(paths, "/api/scientific-calculations/{calculationId}", "get", "200");
+            AssertEndpointOperation(paths, "/api/scientific-calculations/{calculationId}/artifact", "get", "409");
             AssertEndpointOperation(paths, "/api/methods/revisions/{revisionId}", "get", "200");
 
             var spSchema = paths
