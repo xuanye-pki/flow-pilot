@@ -473,6 +473,7 @@ export interface components {
     BeginScanRequest: {
       instrumentId: null | string;
     };
+    CalculationArtifactState: "Available" | "NotPublished" | "Missing" | "Corrupt" | null;
     CalculationDiagnostic: {
       code: string;
       message: string;
@@ -487,6 +488,9 @@ export interface components {
       result?: null | components["schemas"]["CalculationResult"];
       resultManifest?: null | components["schemas"]["CalculationResultManifest"];
       diagnostic?: null | components["schemas"]["CalculationDiagnostic"];
+      recovery?: null | components["schemas"]["CalculationRecovery"];
+      artifactState?: null | components["schemas"]["CalculationArtifactState"];
+      provenance?: null | components["schemas"]["CalculationProvenance"];
     };
     CalculationInput: {
       artifactId: string;
@@ -496,16 +500,27 @@ export interface components {
       pointCount: number;
       pathLengthMm: number;
     };
+    CalculationProvenance: {
+      calculationId: string;
+      attemptId: string;
+      numericPolicy: string;
+      steps: components["schemas"]["ExecutedStepVersion"][];
+    };
     CalculationReading: {
       wavelengthNm: number;
       absorbance: number;
       normalizedAbsorbance: number;
+    };
+    CalculationRecovery: {
+      state: string;
+      diagnostic: components["schemas"]["CalculationDiagnostic"];
     };
     CalculationResult: {
       value: number;
       unit: string;
       readings: components["schemas"]["CalculationReading"][];
       scalarValues: Record<string, number>;
+      provenance?: null | components["schemas"]["CalculationProvenance"];
     };
     CalculationResultManifest: {
       artifactId: string;
@@ -592,6 +607,13 @@ export interface components {
       pendingSpoolChunks: number;
       activeOperationId: null | string;
       blockingReasons: components["schemas"]["HostBlockingReasonHttpDto"][];
+    };
+    ExecutedStepVersion: {
+      processorId: string;
+      processorVersion: string;
+      parserVersion: string;
+      expressionSemanticsVersion: string;
+      functions: components["schemas"]["FunctionVersion"][];
     };
     ExpressionStepSnapshot: {
       processorId: string;
@@ -2709,7 +2731,23 @@ export interface operations {
           "application/json": components["schemas"]["ColourIntensityCalculation"];
         };
       };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      409: {
         headers: {
           [name: string]: unknown;
         };
@@ -2847,6 +2885,14 @@ export interface operations {
           "application/json": components["schemas"]["ApiErrorResponse"];
         };
       };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
       404: {
         headers: {
           [name: string]: unknown;
@@ -2884,6 +2930,14 @@ export interface operations {
           "application/json": components["schemas"]["CalculationExecution"];
         };
       };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
       404: {
         headers: {
           [name: string]: unknown;
@@ -2913,7 +2967,23 @@ export interface operations {
           "application/json": components["schemas"]["CalculationResult"];
         };
       };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      409: {
         headers: {
           [name: string]: unknown;
         };

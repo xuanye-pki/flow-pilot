@@ -45,8 +45,11 @@ internal static class WorkflowRunEndpoints
             .WithName("GetChiantiWorkflowRun").Produces<WorkflowRun>()
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
         group.MapGet("/{runId:guid}/result", GetResultAsync)
+            .AddEndpointFilter(ScientificCalculationEndpoints.LocalDevelopmentOnlyAsync)
             .WithName("GetChiantiWorkflowResult").Produces<ColourIntensityCalculation>()
-            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
+            .Produces<ApiErrorResponse>(StatusCodes.Status403Forbidden)
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
         group.MapPost("", StartAsync)
             .WithName("StartChiantiWorkflowRun").Produces<WorkflowRun>(StatusCodes.Status201Created)
             .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
@@ -69,9 +72,13 @@ internal static class WorkflowRunEndpoints
         var run = await runs.GetRunAsync(runId, ct);
         if (run is { Status: WorkflowRunStatus.Completed, Result.CalculationId: { } calculationId } &&
             await calculations.GetAsync(calculationId, ct) is
-                { Status: "Completed", Workflow: { } workflow, Result: { } result, ResultManifest: { } manifest } calculation &&
+                { Status: "Completed", Workflow: { } workflow, ResultManifest: { } manifest } calculation &&
             workflow.RunId == runId)
         {
+            if (calculation.Result is not { } result)
+            {
+                return ScientificCalculationEndpoints.ArtifactError(calculation.ArtifactState ?? CalculationArtifactState.Corrupt);
+            }
             var input = calculation.Input;
             return Results.Ok(new ColourIntensityCalculation(calculationId,
                 new(workflow.RunId, workflow.CalculationNodeId, input.AcquisitionId, input.ArtifactId, input.OperationId,

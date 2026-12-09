@@ -29,8 +29,10 @@ internal interface IScientificProcessor
 {
     string ProcessorId { get; }
     string ProcessorVersion { get; }
-    double Execute(ExpressionStepSnapshot step, IReadOnlyDictionary<string, double> scalars);
+    PreparedStep Prepare(ExpressionStepSnapshot step);
 }
+
+internal sealed record PreparedStep(ExecutedStepVersion Version, Func<IReadOnlyDictionary<string, double>, double> Execute);
 
 internal sealed class ExpressionProcessor(FunctionRegistry functions) : IScientificProcessor
 {
@@ -40,7 +42,7 @@ internal sealed class ExpressionProcessor(FunctionRegistry functions) : IScienti
     public string ProcessorId => Id;
     public string ProcessorVersion => Version;
 
-    public double Execute(ExpressionStepSnapshot step, IReadOnlyDictionary<string, double> scalars)
+    public PreparedStep Prepare(ExpressionStepSnapshot step)
     {
         if (step.ParserVersion != ExpressionEngine.ParserVersion ||
             step.ExpressionSemanticsVersion != ExpressionEngine.SemanticsVersion)
@@ -56,7 +58,10 @@ internal sealed class ExpressionProcessor(FunctionRegistry functions) : IScienti
                 "FrozenVersionUnavailable", $"冻结的函数版本 {identity.Name}/{identity.Version} 不可用。"));
         }
 
-        return new ExpressionEngine(new FunctionRegistry(allowed)).Evaluate(step.Formula, scalars);
+        var engine = new ExpressionEngine(new FunctionRegistry(allowed));
+        return new(new(ProcessorId, ProcessorVersion, ExpressionEngine.ParserVersion, ExpressionEngine.SemanticsVersion,
+            allowed.Select(function => new FunctionVersion(function.Name, function.Arity, function.Version)).ToArray()),
+            scalars => engine.Evaluate(step.Formula, scalars));
     }
 }
 
@@ -67,13 +72,29 @@ internal sealed class SequentialPipeline(IEnumerable<IScientificProcessor> proce
     private readonly Dictionary<(string, string), IScientificProcessor> registered =
         processors.ToDictionary(processor => (processor.ProcessorId, processor.ProcessorVersion));
 
-    public CalculationResult Execute(ProcessingConfigSnapshot config, FrozenSpectrum spectrum)
+    public Func<FrozenSpectrum, CalculationResult> Prepare(Guid calculationId, ProcessingConfigSnapshot config)
     {
         if (config.NumericPolicy != NumericPolicy)
         {
             throw new CalculationRequestException("FrozenVersionUnavailable", "冻结的数值策略不可用。");
         }
 
+        var prepared = config.Steps.Select(step =>
+            registered.TryGetValue((step.ProcessorId, step.ProcessorVersion), out var processor)
+                ? processor.Prepare(step)
+                : throw new CalculationRequestException("FrozenVersionUnavailable", "冻结的 Processor 版本不可用。")).ToArray();
+        return spectrum =>
+        {
+            var attemptId = Guid.NewGuid();
+            return Execute(config, spectrum, prepared) with
+            {
+                Provenance = new(calculationId, attemptId, NumericPolicy, prepared.Select(step => step.Version).ToArray()),
+            };
+        };
+    }
+
+    private static CalculationResult Execute(ProcessingConfigSnapshot config, FrozenSpectrum spectrum, PreparedStep[] prepared)
+    {
         if (spectrum.WavelengthUnit != "nm" || spectrum.SignalUnit != "Abs")
         {
             throw new InvalidDataException("正式原谱需要以 nm 表示波长并包含吸光度。");
@@ -93,13 +114,9 @@ internal sealed class SequentialPipeline(IEnumerable<IScientificProcessor> proce
         var readings = new Dictionary<int, CalculationReading>();
         var values = new Dictionary<string, double>(StringComparer.Ordinal);
         double value = 0;
-        foreach (var step in config.Steps)
+        for (var index = 0; index < prepared.Length; index++)
         {
-            if (!registered.TryGetValue((step.ProcessorId, step.ProcessorVersion), out var processor))
-            {
-                throw new CalculationRequestException("FrozenVersionUnavailable", "冻结的 Processor 版本不可用。");
-            }
-
+            var step = config.Steps[index];
             var scalars = new Dictionary<string, double>(StringComparer.Ordinal);
             foreach (var binding in step.Bindings)
             {
@@ -114,7 +131,7 @@ internal sealed class SequentialPipeline(IEnumerable<IScientificProcessor> proce
                 values.Add($"{step.Output}.{binding.Name}", scalar);
             }
 
-            value = processor.Execute(step, scalars);
+            value = prepared[index].Execute(scalars);
         }
 
         return new(value, config.Steps[^1].OutputUnit, readings.Values.ToArray(), values);

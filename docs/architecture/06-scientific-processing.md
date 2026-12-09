@@ -82,6 +82,10 @@ Activity Parallelism（多个独立正式计算）、Pipeline Parallelism（无�
 
 短计算可原冻结依据重跑，昂贵计算可通过 CalculationCheckpoint 保存完成步骤、可靠中间数据、原 inputs/config、数值/随机依据，兼容性核验后恢复；不能随意拼接不同 attempt 的正式结果。已经提交的 Artifact 或结算优先恢复原提交及通知，不重新算法计算。资源仍运行的旧线程继续纳入管理，但禁止非法迟到提交。
 
+S3 的 Server 构建仅加载本构建的表达式解析器，不支持多解析器版本并存。升级前须结算未提交产物的旧计算，或保留可验证且兼容当前持久化结构的原执行构建及其依赖、配置和回退操作能力。恢复优先读取已提交产物；无产物且冻结实现不可用时保留原计算为 `Accepted` / `Blocked`，不以当前版本执行。恢复原执行构建后继续按原身份结算。Chianti 只在首次受理时采用部署配置；后续按运行与计算节点查询原委托并核对输入。
+
+临时存储故障最多累计五次失败，期间按退避时间调度；预算耗尽或确认完整性故障后保留 `Accepted` / `Attention`，需要人工对账，不再占用自动队列。S3 不提供通用人工重排队入口。正式产物随实际运行的尝试身份、数值策略及实现版本一起提交；丢失响应时沿用原产物证据，不重跑以补造出处。产物丢失或损坏不改写历史 `Completed` 与原清单；查询另行表达可用性，下载分别报告缺失或损坏。已有无实际尝试证据的旧产物不使用当前构建补写。
+
 候选事务（不是物理数据库次数）：SC-TX-01 EstablishRequest，02 FreezeCalculationBasis，03 ProtectInputs，04 EstablishExecution，05 ClaimAttempt，06 StageIntermediate，07 StageResults，08 CommitArtifacts，09 SettleCalculation，10 PromoteScopeOutput，11 ReleaseTransientData，12 ReconcileCalculation。耗时计算在事务外；输入保护及实际冻结可靠衔接，保护成功但提交未知时不得超时解保护。正式计算多输出整体结算，当前提升与真实动态依据权威原子协调。
 
 ## 验证条件

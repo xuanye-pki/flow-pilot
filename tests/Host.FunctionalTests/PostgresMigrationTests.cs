@@ -113,6 +113,7 @@ public sealed class PostgresMigrationTests : IDisposable
             "0014_acquisition_method_and_evidence.sql",
             "0015_wavelength_scan_method_type.sql",
             "0016_formal_scientific_calculations.sql",
+            "0017_scientific_calculation_recovery.sql",
         ];
 
         // First run applies all migrations.

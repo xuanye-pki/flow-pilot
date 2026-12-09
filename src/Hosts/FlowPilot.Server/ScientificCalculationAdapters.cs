@@ -17,7 +17,7 @@ internal sealed class ManagedCalculationSpectrumSource(IManagedSpectrumStorage s
         }
         catch (InvalidDataException ex)
         {
-            throw new InvalidDataException("正式原谱的完整性校验失败。", ex);
+            throw new CalculationInputIntegrityException("正式原谱的完整性校验失败。", ex);
         }
 
         if (published is not { } source || source.Artifact.ArtifactId != artifactId)
@@ -26,7 +26,7 @@ internal sealed class ManagedCalculationSpectrumSource(IManagedSpectrumStorage s
             {
                 throw new CalculationRequestException("SpectrumNotFound", "未找到指定的正式原谱。");
             }
-            throw new InvalidDataException("未找到与扫描节点交接记录一致的正式原谱。");
+            throw new CalculationRequestException("SpectrumNotFound", "未找到与扫描节点交接记录一致的正式原谱。");
         }
 
         if (source.Artifact.IsPartial || source.Artifact.FormatId != ManagedStorageOptions.DefaultArtifactFormatId ||

@@ -1978,8 +1978,28 @@
               }
             }
           },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "application/json": {
                 "schema": {
@@ -2179,6 +2199,16 @@
               }
             }
           },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Not Found",
             "content": {
@@ -2230,6 +2260,16 @@
               }
             }
           },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Not Found",
             "content": {
@@ -2271,8 +2311,28 @@
               }
             }
           },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "application/json": {
                 "schema": {
@@ -2615,6 +2675,15 @@
           }
         }
       },
+      "CalculationArtifactState": {
+        "enum": [
+          "Available",
+          "NotPublished",
+          "Missing",
+          "Corrupt",
+          null
+        ]
+      },
       "CalculationDiagnostic": {
         "required": [
           "code",
@@ -2700,6 +2769,36 @@
                 "$ref": "#/components/schemas/CalculationDiagnostic"
               }
             ]
+          },
+          "recovery": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CalculationRecovery"
+              }
+            ]
+          },
+          "artifactState": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CalculationArtifactState"
+              }
+            ]
+          },
+          "provenance": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CalculationProvenance"
+              }
+            ]
           }
         }
       },
@@ -2739,6 +2838,34 @@
           }
         }
       },
+      "CalculationProvenance": {
+        "required": [
+          "calculationId",
+          "attemptId",
+          "numericPolicy",
+          "steps"
+        ],
+        "type": "object",
+        "properties": {
+          "calculationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "attemptId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "numericPolicy": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExecutedStepVersion"
+            }
+          }
+        }
+      },
       "CalculationReading": {
         "required": [
           "wavelengthNm",
@@ -2758,6 +2885,21 @@
           "normalizedAbsorbance": {
             "type": "number",
             "format": "double"
+          }
+        }
+      },
+      "CalculationRecovery": {
+        "required": [
+          "state",
+          "diagnostic"
+        ],
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string"
+          },
+          "diagnostic": {
+            "$ref": "#/components/schemas/CalculationDiagnostic"
           }
         }
       },
@@ -2789,6 +2931,16 @@
               "type": "number",
               "format": "double"
             }
+          },
+          "provenance": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CalculationProvenance"
+              }
+            ]
           }
         }
       },
@@ -3225,6 +3377,36 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/HostBlockingReasonHttpDto"
+            }
+          }
+        }
+      },
+      "ExecutedStepVersion": {
+        "required": [
+          "processorId",
+          "processorVersion",
+          "parserVersion",
+          "expressionSemanticsVersion",
+          "functions"
+        ],
+        "type": "object",
+        "properties": {
+          "processorId": {
+            "type": "string"
+          },
+          "processorVersion": {
+            "type": "string"
+          },
+          "parserVersion": {
+            "type": "string"
+          },
+          "expressionSemanticsVersion": {
+            "type": "string"
+          },
+          "functions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FunctionVersion"
             }
           }
         }

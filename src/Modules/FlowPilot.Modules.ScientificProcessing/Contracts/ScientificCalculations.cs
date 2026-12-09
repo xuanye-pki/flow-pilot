@@ -22,15 +22,31 @@ public sealed record ProcessingConfigSnapshot(string ConfigId, string FormulaRev
 public sealed record CalculationReading(int WavelengthNm, double Absorbance, double NormalizedAbsorbance);
 
 public sealed record CalculationResult(double Value, string Unit, IReadOnlyList<CalculationReading> Readings,
-    IReadOnlyDictionary<string, double> ScalarValues);
+    IReadOnlyDictionary<string, double> ScalarValues, CalculationProvenance? Provenance = null);
+
+public sealed record CalculationProvenance(Guid CalculationId, Guid AttemptId, string NumericPolicy,
+    IReadOnlyList<ExecutedStepVersion> Steps);
+
+public sealed record ExecutedStepVersion(string ProcessorId, string ProcessorVersion, string ParserVersion,
+    string ExpressionSemanticsVersion, IReadOnlyList<FunctionVersion> Functions);
 
 public sealed record CalculationResultManifest(Guid ArtifactId, string FormatId, string ContentSha256, long ByteLength);
 
 public sealed record CalculationDiagnostic(string Code, string Message);
 
+public sealed record CalculationRecovery(string State, CalculationDiagnostic Diagnostic);
+
+[System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<CalculationArtifactState>))]
+public enum CalculationArtifactState { Available, NotPublished, Missing, Corrupt }
+
+public sealed record CalculationArtifactDownload(CalculationArtifactState State,
+    CalculationResultManifest? Manifest = null, byte[]? Content = null);
+
 public sealed record CalculationExecution(Guid CalculationId, Guid? RequestId, WorkflowCalculationOrigin? Workflow,
     CalculationInput Input, ProcessingConfigSnapshot Config, string Status, CalculationResult? Result = null,
-    CalculationResultManifest? ResultManifest = null, CalculationDiagnostic? Diagnostic = null);
+    CalculationResultManifest? ResultManifest = null, CalculationDiagnostic? Diagnostic = null,
+    CalculationRecovery? Recovery = null, CalculationArtifactState? ArtifactState = null,
+    CalculationProvenance? Provenance = null);
 
 public interface IScientificCalculations
 {
@@ -38,6 +54,7 @@ public interface IScientificCalculations
         CancellationToken ct = default);
     Task<CalculationExecution> ResumeAsync(Guid calculationId, CancellationToken ct = default);
     Task<CalculationExecution?> GetAsync(Guid calculationId, CancellationToken ct = default);
+    Task<CalculationArtifactDownload> DownloadAsync(Guid calculationId, CancellationToken ct = default);
     Task<IReadOnlyList<Guid>> ListPendingAsync(CancellationToken ct = default);
 }
 
@@ -47,6 +64,8 @@ public sealed class CalculationRequestException(string code, string message) : E
 }
 
 public sealed class CalculationRequestConflictException() : Exception("请求身份已绑定到其他科学输入或配置。");
+
+public sealed class CalculationInputIntegrityException(string message, Exception cause) : Exception(message, cause);
 
 public sealed record FrozenSpectrum(CalculationInput Input, string WavelengthUnit, string SignalUnit,
     IReadOnlyList<double> Wavelengths, IReadOnlyList<double> Signal);

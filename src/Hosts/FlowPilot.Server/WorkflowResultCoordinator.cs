@@ -6,7 +6,8 @@ namespace FlowPilot.Server;
 internal sealed class WorkflowResultCoordinator(
     IWorkflowRuns runs,
     IScientificCalculations calculations,
-    ILogger<WorkflowResultCoordinator> logger) : BackgroundService
+    ILogger<WorkflowResultCoordinator> logger,
+    string firstAcceptanceConfigId = "wine-colour-intensity/v1") : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -51,7 +52,7 @@ internal sealed class WorkflowResultCoordinator(
         if (work.Result?.CalculationId is { } calculationId)
         {
             var calculation = await calculations.GetAsync(calculationId, ct);
-            if (calculation?.Status != "Completed" || calculation.Workflow != Origin(work) ||
+            if (calculation is not { Status: "Completed", Result: not null } || calculation.Workflow != Origin(work) ||
                 calculation.Input.ArtifactId != work.ScanOutput.ArtifactId || calculation.Input.PathLengthMm != work.PathLengthMm)
             {
                 throw new InvalidDataException("The stored calculation does not match the frozen registration input.");
@@ -65,8 +66,12 @@ internal sealed class WorkflowResultCoordinator(
         try
         {
             var accepted = await calculations.AcceptAsync(
-                new(Guid.Empty, work.ScanOutput.ArtifactId, "wine-colour-intensity/v1", work.PathLengthMm), Origin(work), ct);
+                new(Guid.Empty, work.ScanOutput.ArtifactId, firstAcceptanceConfigId, work.PathLengthMm), Origin(work), ct);
             var calculation = accepted.Status == "Accepted" ? await calculations.ResumeAsync(accepted.CalculationId, ct) : accepted;
+            if (calculation.Status == "Accepted" || calculation is { Status: "Completed", Result: null })
+            {
+                return;
+            }
             outcome = calculation.Diagnostic is { } diagnostic
                 ? new(null, diagnostic.Code == "InvalidScientificInput" ? "InvalidColourIntensityInput" : diagnostic.Code, diagnostic.Message)
                 : new(calculation.CalculationId);
@@ -77,7 +82,8 @@ internal sealed class WorkflowResultCoordinator(
         }
         catch (CalculationRequestException ex)
         {
-            outcome = new(null, ex.Code == "InvalidScientificInput" ? "InvalidColourIntensityInput" : ex.Code, ex.Message);
+            var code = ex.Code is "InvalidScientificInput" or "SpectrumNotFound" ? "InvalidColourIntensityInput" : ex.Code;
+            outcome = new(null, code, ex.Message);
         }
 
         await runs.SaveCalculationOutcomeAsync(work, outcome, ct);
