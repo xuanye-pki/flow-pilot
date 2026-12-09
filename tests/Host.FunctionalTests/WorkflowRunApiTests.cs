@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using FlowPilot.DeviceHost.Instrument;
 using FlowPilot.DeviceHost.Protocol;
@@ -15,6 +16,7 @@ using FlowPilot.Modules.ScientificData;
 using FlowPilot.Modules.ScientificData.Contracts.SpFormat;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
 using FlowPilot.Modules.ScientificProcessing;
+using FlowPilot.Modules.ScientificProcessing.Contracts;
 using FlowPilot.Modules.Workflow;
 using FlowPilot.Server;
 using FlowPilot.Server.Endpoints;
@@ -526,6 +528,8 @@ public sealed class WorkflowRunApiTests
     [InlineData(null)]
     [InlineData("MissingWavelength")]
     [InlineData("WrongArtifact")]
+    [InlineData("DuplicateWavelength")]
+    [InlineData("WrongUnit")]
     public async Task PublishedSpectrumSettlesColourIntensityOrRetainsEvidence(string? inputProblem)
     {
         var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
@@ -534,7 +538,7 @@ public sealed class WorkflowRunApiTests
             return;
         }
 
-        await using var storage = await WorkflowRunTestStorage.CreateAsync(connectionString);
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(connectionString, managedSpectra: true);
         var boundary = new SimulatedScanBoundary();
         string runUrl;
         JsonObject expected;
@@ -558,14 +562,19 @@ public sealed class WorkflowRunApiTests
                 Assert.Equal(HttpStatusCode.NotFound, premature.StatusCode);
             }
 
-            boundary.PublishSpectrum(inputProblem);
+            await boundary.PublishSpectrumAsync(app.Services.GetRequiredService<IManagedSpectrumStorage>(), inputProblem);
             if (inputProblem is not null)
             {
                 var blocked = await WaitForStatusAsync(client, runUrl, "CalculationNeedsAttention");
                 Assert.Equal(boundary.Acquisition!.AcquisitionId, blocked["scan"]!["evidence"]!["acquisitionId"]!.GetValue<Guid>());
                 Assert.Equal(boundary.Acquisition.ArtifactId, blocked["scan"]!["output"]!["artifactId"]!.GetValue<Guid>());
                 Assert.Equal("InvalidColourIntensityInput", blocked["result"]!["failureCode"]!.GetValue<string>());
-                Assert.Contains(inputProblem == "MissingWavelength" ? "520 nm" : "交接记录", blocked["result"]!["reason"]!.GetValue<string>());
+                Assert.Contains(inputProblem switch
+                {
+                    "WrongArtifact" => "交接记录",
+                    "WrongUnit" => "吸光度",
+                    _ => "520 nm",
+                }, blocked["result"]!["reason"]!.GetValue<string>());
                 Assert.Null(blocked["result"]!["calculationId"]);
                 using var failed = await client.GetAsync(runUrl + "/result");
                 Assert.Equal(HttpStatusCode.NotFound, failed.StatusCode);
@@ -588,7 +597,7 @@ public sealed class WorkflowRunApiTests
             Assert.Single(boundary.Requests);
         }
 
-        await using var reopened = await storage.StartServerAsync(boundary, enableResults: true);
+        await using var reopened = await storage.StartServerAsync(boundary, enableResults: true, enableRecovery: false);
         using var history = reopened.GetTestClient();
         Assert.True(JsonNode.DeepEquals(expected, await history.GetFromJsonAsync<JsonObject>(runUrl + "/result")));
         var entry = Assert.Single((await history.GetFromJsonAsync<JsonArray>(RunsUrl))!)!;
@@ -598,7 +607,147 @@ public sealed class WorkflowRunApiTests
         Assert.Equal($"{boundary.Acquisition.ArtifactId}.sp", downloaded.Content.Headers.ContentDisposition?.FileName?.Trim('"'));
         Assert.Equal(expected["input"]!["contentSha256"]!.GetValue<string>(),
             new SpSpectrumCodec().ComputeSha256Hex(await downloaded.Content.ReadAsByteArrayAsync()));
+        var request = new
+        {
+            requestId = Guid.NewGuid(),
+            artifactId = boundary.Acquisition.ArtifactId!.Value,
+            configId = "wine-colour-intensity/v1",
+            pathLengthMm = 2d,
+        };
+        using var submitted = await history.PostAsJsonAsync("/api/scientific-calculations", request);
+        Assert.Equal(HttpStatusCode.OK, submitted.StatusCode);
+        var independent = (await submitted.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("Completed", independent["status"]!.GetValue<string>());
+        Assert.Null(independent["workflow"]);
+        Assert.NotEqual(expected["calculationId"]!.GetValue<Guid>(), independent["calculationId"]!.GetValue<Guid>());
+        Assert.Equal(7.7, independent["result"]!["value"]!.GetValue<double>(), 10);
+        Assert.Equal(expected["input"]!["contentSha256"]!.GetValue<string>(),
+            independent["input"]!["contentSha256"]!.GetValue<string>());
+        Assert.Equal("wine-colour-intensity/v1", independent["config"]!["formulaRevision"]!.GetValue<string>());
+        Assert.NotNull(independent["resultManifest"]!["artifactId"]);
+        var step = independent["config"]!["steps"]!.AsArray().Single()!;
+        Assert.Equal("expression", step["processorId"]!.GetValue<string>());
+        Assert.StartsWith("7.7.0", step["parserVersion"]!.GetValue<string>());
+        Assert.Contains("[A420]", step["formula"]!.GetValue<string>());
+        Assert.Equal(0.34, independent["result"]!["scalarValues"]!["value.A520"]!.GetValue<double>(), 12);
+        Assert.Equal(1.7, independent["result"]!["readings"]![1]!["normalizedAbsorbance"]!.GetValue<double>(), 12);
+        var resultUrl = $"/api/scientific-calculations/{independent["calculationId"]!.GetValue<Guid>()}";
+        var resultContent = await history.GetByteArrayAsync(resultUrl + "/artifact");
+        Assert.Equal(independent["resultManifest"]!["contentSha256"]!.GetValue<string>(),
+            new SpSpectrumCodec().ComputeSha256Hex(resultContent));
+        Assert.True(JsonNode.DeepEquals(independent["result"], JsonNode.Parse(resultContent)));
+        using var replay = await history.PostAsJsonAsync("/api/scientific-calculations", request);
+        Assert.True(JsonNode.DeepEquals(independent, await replay.Content.ReadFromJsonAsync<JsonObject>()));
+        using var conflict = await history.PostAsJsonAsync("/api/scientific-calculations", request with { pathLengthMm = 3d });
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        using var differentSpectrum = await history.PostAsJsonAsync("/api/scientific-calculations", request with { artifactId = Guid.NewGuid() });
+        Assert.Equal(HttpStatusCode.Conflict, differentSpectrum.StatusCode);
+        using var differentConfig = await history.PostAsJsonAsync("/api/scientific-calculations", request with { configId = "different/v1" });
+        Assert.Equal(HttpStatusCode.Conflict, differentConfig.StatusCode);
+        using var repeated = await history.PostAsJsonAsync("/api/scientific-calculations", request with { requestId = Guid.NewGuid() });
+        var repeatedResult = (await repeated.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.NotEqual(independent["calculationId"]!.GetValue<Guid>(), repeatedResult["calculationId"]!.GetValue<Guid>());
+        Assert.True(JsonNode.DeepEquals(independent, await history.GetFromJsonAsync<JsonObject>(resultUrl)));
+        foreach (var (path, diagnostic) in new[] { (0d, "InvalidScientificInput"), (8e-308, "ExpressionEvaluationFailed") })
+        {
+            using var rejected = await history.PostAsJsonAsync("/api/scientific-calculations",
+                request with { requestId = Guid.NewGuid(), pathLengthMm = path });
+            Assert.Equal(HttpStatusCode.OK, rejected.StatusCode);
+            var failed = (await rejected.Content.ReadFromJsonAsync<JsonObject>())!;
+            Assert.Equal("Failed", failed["status"]!.GetValue<string>());
+            Assert.Equal(diagnostic, failed["diagnostic"]!["code"]!.GetValue<string>());
+            Assert.Null(failed["result"]);
+            Assert.Null(failed["resultManifest"]);
+        }
+
+        await VerifyRecoveryAsync(storage, boundary, new(Guid.NewGuid(), request.artifactId, request.configId, request.pathLengthMm),
+            afterPublication: false);
+        await VerifyRecoveryAsync(storage, boundary, new(Guid.NewGuid(), request.artifactId, request.configId, request.pathLengthMm),
+            afterPublication: true);
+        Assert.Single((await history.GetFromJsonAsync<JsonArray>(RunsUrl))!);
         Assert.Single(boundary.Requests);
+    }
+
+    private static async Task VerifyRecoveryAsync(WorkflowRunTestStorage storage, SimulatedScanBoundary boundary,
+        IndependentCalculationRequest request, bool afterPublication)
+    {
+        CalculationExecution accepted;
+        var failure = new InterruptedPublication(afterPublication);
+        await using (var interrupted = await storage.StartServerAsync(boundary, enableResults: true, failure: failure))
+        {
+            var calculations = interrupted.Services.GetRequiredService<IScientificCalculations>();
+            accepted = await calculations.AcceptAsync(request, null);
+            Assert.Equal("Accepted", accepted.Status);
+            if (afterPublication)
+            {
+                await Assert.ThrowsAsync<IOException>(() => calculations.ResumeAsync(accepted.CalculationId));
+                Assert.NotNull(failure.Receipt);
+            }
+
+            using var client = interrupted.GetTestClient();
+            var pending = await client.GetFromJsonAsync<CalculationExecution>($"/api/scientific-calculations/{accepted.CalculationId}");
+            Assert.Equal("Accepted", pending!.Status);
+            Assert.Null(pending.ResultManifest);
+        }
+
+        await using var restarted = await storage.StartServerAsync(boundary, enableResults: true,
+            spectrumUnavailable: afterPublication);
+        using var history = restarted.GetTestClient();
+        var url = $"/api/scientific-calculations/{accepted.CalculationId}";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        CalculationExecution? settled;
+        do
+        {
+            settled = await history.GetFromJsonAsync<CalculationExecution>(url, timeout.Token);
+            if (settled?.Status == "Completed")
+            {
+                break;
+            }
+            await Task.Delay(50, timeout.Token);
+        }
+        while (true);
+        Assert.Equal(accepted.CalculationId, settled.CalculationId);
+        Assert.Equal(request.RequestId, settled.RequestId);
+        Assert.Equal(accepted.Input, settled.Input);
+        Assert.True(JsonNode.DeepEquals(JsonSerializer.SerializeToNode(accepted.Config), JsonSerializer.SerializeToNode(settled.Config)));
+        Assert.Equal(7.7, settled.Result!.Value, 10);
+        if (failure.Receipt is { } receipt)
+        {
+            Assert.Equal(receipt, settled.ResultManifest);
+        }
+        using var replay = await history.PostAsJsonAsync("/api/scientific-calculations", request);
+        var replayed = (await replay.Content.ReadFromJsonAsync<CalculationExecution>())!;
+        Assert.Equal(settled.ResultManifest, replayed.ResultManifest);
+    }
+
+    private sealed class InterruptedPublication(bool afterPublication)
+    {
+        private readonly bool _afterPublication = afterPublication;
+        public CalculationResultManifest? Receipt { get; private set; }
+
+        public ICalculationArtifactStore Wrap(ICalculationArtifactStore store) => new Boundary(this, store);
+
+        private sealed class Boundary(InterruptedPublication fault, ICalculationArtifactStore store) : ICalculationArtifactStore
+        {
+            public Task<(CalculationResultManifest Manifest, byte[] Content)?> ReadAsync(Guid id, CancellationToken ct) =>
+                store.ReadAsync(id, ct);
+
+            public async Task<CalculationResultManifest> CommitAsync(Guid id, byte[] content, CancellationToken ct)
+            {
+                if (fault._afterPublication)
+                {
+                    fault.Receipt = await store.CommitAsync(id, content, ct);
+                }
+
+                throw new IOException("Simulated loss of the publication acknowledgement.");
+            }
+        }
+    }
+
+    private sealed class UnavailableCalculationSpectrum : ICalculationSpectrumSource
+    {
+        public Task<FrozenSpectrum> ReadAsync(Guid artifactId, double pathLengthMm, WorkflowCalculationOrigin? workflow,
+            CancellationToken ct) => throw new IOException("Simulated unavailable spectrum storage after publication.");
     }
 
     private static async Task<JsonObject> WaitForStatusAsync(HttpClient client, string runUrl, string status, TimeSpan? wait = null)
@@ -647,7 +796,7 @@ public sealed class WorkflowRunApiTests
     }
 
     private sealed class SimulatedScanBoundary :
-        IWorkstationInstrumentService, IInstrumentRegistrationService, IMeasurementAcquisitionService, IManagedSpectrumStorage
+        IWorkstationInstrumentService, IInstrumentRegistrationService, IMeasurementAcquisitionService
     {
         private static readonly RegisteredInstrument Instrument = new(
             "chianti-simulator", "Chianti 仪器", "Lambda 35 Peak", "SIM-CHIANTI", "127.0.0.1", 7000, true, ProtocolModel: "GA");
@@ -661,12 +810,10 @@ public sealed class WorkflowRunApiTests
         public Func<CancellationToken, Task<StartAcquisitionResult>>? AdmissionOverride { get; init; }
         private ArtifactRecord? _publishedArtifact;
         private byte[]? _publishedContent;
-        private bool _wrongPublishedArtifact;
 
-        public void PublishSpectrum(string? inputProblem)
+        public async Task PublishSpectrumAsync(IManagedSpectrumStorage storage, string? inputProblem)
         {
             var acquisition = Acquisition ?? throw new InvalidOperationException("Start the scan before publishing.");
-            var artifactId = Guid.NewGuid();
             var wavelengths = Enumerable.Range(0, 401).Select(index => 780d - index).ToArray();
             var values = new double[401];
             values[360] = 0.2;
@@ -677,35 +824,40 @@ public sealed class WorkflowRunApiTests
                 wavelengths[260] = 520.25;
             }
 
-            var document = new SpSpectrumDocument
+            if (inputProblem == "DuplicateWavelength")
             {
-                Id = acquisition.AcquisitionId.ToString(),
-                DSets = new Dictionary<string, SpDSet2D>
-                {
-                    [SpDSetNames.Spectrum] = new(new("Wavelength", SpUnitType.Nanometer, wavelengths),
-                        new("Absorbance", SpUnitType.Absorbance, values)),
-                },
+                wavelengths[261] = 520;
+            }
+
+            var operationId = acquisition.OperationId!.Value;
+            const string stream = "spectrum";
+            await storage.EnsureCommitOperationAsync(new(operationId, operationId));
+            var points = wavelengths.Zip(values, (wave, value) => new SpectrumChunkPoint(wave, value)).ToArray();
+            var received = await storage.ReceiveChunkAsync(new(operationId, operationId, stream, 0, 0, points));
+            Assert.Equal(ChunkReceiveStatus.Accepted, received.Status);
+            var published = await storage.SealAndPublishAsync(new(operationId, stream, false, new()
+            {
+                SpectrumId = acquisition.AcquisitionId.ToString(),
+                YUnitType = inputProblem == "WrongUnit" ? SpUnitType.PercentTransmittance : SpUnitType.Absorbance,
                 AcquisitionMetadata = new()
                 {
                     InstrumentId = acquisition.InstrumentId,
                     AcquisitionId = acquisition.AcquisitionId.ToString(),
-                    OperationId = acquisition.OperationId!.Value.ToString(),
+                    OperationId = operationId.ToString(),
                     ReceivedPointCount = 401,
                     ExpectedPointCount = 401,
                 },
-            };
-            var codec = new SpSpectrumCodec();
-            _publishedContent = codec.Encode(document);
-            _publishedArtifact = new(artifactId, acquisition.OperationId!.Value, ManagedStorageOptions.DefaultArtifactFormatId,
-                $"{artifactId}.sp", codec.ComputeSha256Hex(_publishedContent), _publishedContent.Length, false, 401, DateTimeOffset.UtcNow);
+            }, ExpectedChunkCount: 1, ExpectedPointCount: 401));
+            Assert.True(published.Status == SealAndPublishStatus.Committed, published.DiagnosticMessage);
+            _publishedArtifact = published.Receipt!.Artifact;
+            _publishedContent = (await storage.ReadArtifactBytesAsync(_publishedArtifact.ArtifactId))!.Value.Content;
             Acquisition = acquisition with
             {
                 State = AcquisitionState.Completed,
                 CoverageState = SpectrumCoverageState.Full,
                 ReceivedPointCount = 401,
-                ArtifactId = artifactId,
+                ArtifactId = inputProblem == "WrongArtifact" ? Guid.NewGuid() : _publishedArtifact.ArtifactId,
             };
-            _wrongPublishedArtifact = inputProblem == "WrongArtifact";
             ArtifactReadable = true;
         }
 
@@ -764,28 +916,6 @@ public sealed class WorkflowRunApiTests
                     ? new(artifactId, $"{artifactId}.sp", _publishedArtifact?.ContentSha256 ?? "test-sha256", _publishedContent ?? [1])
                     : null);
 
-        public Task<(ArtifactRecord Artifact, byte[] Content)?> ReadArtifactBytesAsync(Guid artifactId, CancellationToken ct) =>
-            Task.FromResult<(ArtifactRecord Artifact, byte[] Content)?>(_publishedArtifact?.ArtifactId == artifactId &&
-                _publishedContent is { } content ? (_wrongPublishedArtifact ? _publishedArtifact with { ArtifactId = Guid.Empty } : _publishedArtifact, content) : null);
-
-        public Task<CommitOperationSnapshot> EnsureCommitOperationAsync(BeginCommitOperationRequest request, CancellationToken ct) =>
-            throw new NotSupportedException();
-        public Task<ChunkReceiveResult> ReceiveChunkAsync(ReceiveSpectrumChunkRequest request, CancellationToken ct) =>
-            throw new NotSupportedException();
-        public Task<SealAndPublishResult> SealAndPublishAsync(SealAndPublishRequest request, CancellationToken ct) =>
-            throw new NotSupportedException();
-        public Task<CommitOperationSnapshot?> GetCommitOperationAsync(Guid id, CancellationToken ct) => throw new NotSupportedException();
-        public Task<ArtifactRecord?> GetArtifactByCommitOperationAsync(Guid id, CancellationToken ct) => throw new NotSupportedException();
-        public Task<ArtifactRecord?> GetArtifactAsync(Guid id, CancellationToken ct) => throw new NotSupportedException();
-        public Task<SpSpectrumDocument> ReadArtifactSpectrumAsync(Guid id, SpDecodeOptions? options, CancellationToken ct) =>
-            throw new NotSupportedException();
-        public Task<IReadOnlyList<SpectrumChunkPoint>> ReadStagedSpectrumPointsAsync(Guid id, string streamId, CancellationToken ct) =>
-            throw new NotSupportedException();
-        public Task<CloseFailedResult> CloseFailedAsync(CloseFailedRequest request, CancellationToken ct) =>
-            throw new NotSupportedException();
-        public Task<ReconciliationSummary> ReconcilePendingOperationsAsync(CancellationToken ct) => throw new NotSupportedException();
-        public Task<StagingCleanupResult> CleanupStagingAsync(StagingCleanupRequest request, CancellationToken ct) => throw new NotSupportedException();
-
         public Task InitializeAsync(CancellationToken ct) => throw new NotSupportedException();
         public Task SynchronizeHostAsync(CancellationToken ct) => throw new NotSupportedException();
         public Task<InstrumentSelectionResult> SelectAsync(string? instrumentId, CancellationToken ct) => throw new NotSupportedException();
@@ -812,8 +942,10 @@ public sealed class WorkflowRunApiTests
         private readonly string _workflowSchema = "workflow_test_" + Guid.NewGuid().ToString("N");
         private readonly string _samplesSchema = "samples_test_" + Guid.NewGuid().ToString("N");
         private readonly string _processingSchema = "processing_test_" + Guid.NewGuid().ToString("N");
+        private readonly string _scientificDataSchema = "scientific_data_test_" + Guid.NewGuid().ToString("N");
+        private readonly string _storageRoot = Path.Combine(Path.GetTempPath(), $"fp-s3-spectra-{Guid.NewGuid():N}");
 
-        public static async Task<WorkflowRunTestStorage> CreateAsync(string connectionString)
+        public static async Task<WorkflowRunTestStorage> CreateAsync(string connectionString, bool managedSpectra = false)
         {
             var storage = new WorkflowRunTestStorage(connectionString);
             try
@@ -822,6 +954,13 @@ public sealed class WorkflowRunApiTests
                 await storage.ApplyMigrationAsync("0008_workflow_runs.sql");
                 await storage.ApplyMigrationAsync("0009_workflow_scan_execution.sql");
                 await storage.ApplyMigrationAsync("0010_workflow_colour_results.sql");
+                await storage.ExecuteAsync($"CREATE SCHEMA {storage._scientificDataSchema};");
+                await storage.ApplyMigrationAsync("0016_formal_scientific_calculations.sql");
+                if (managedSpectra)
+                {
+                    await storage.ApplyMigrationAsync("0001_s1_initial_schemas.sql", useOriginalSchemas: true);
+                    await storage.ApplyMigrationAsync("0002_s1_windows_db_staging_fallback.sql", useOriginalSchemas: true);
+                }
                 return storage;
             }
             catch
@@ -831,24 +970,29 @@ public sealed class WorkflowRunApiTests
             }
         }
 
-        private async Task ApplyMigrationAsync(string fileName)
+        private async Task ApplyMigrationAsync(string fileName, bool useOriginalSchemas = false)
         {
             var assembly = typeof(WorkflowEndpoints).Assembly;
             var migration = Assert.Single(assembly.GetManifestResourceNames(),
                 name => name.EndsWith($".Persistence.Migrations.{fileName}", StringComparison.Ordinal));
             using var stream = assembly.GetManifestResourceStream(migration)!;
             using var reader = new StreamReader(stream);
-            var sql = (await reader.ReadToEndAsync())
-                .Replace("EXISTS workflow;", $"EXISTS {_workflowSchema};", StringComparison.Ordinal)
-                .Replace("workflow.", _workflowSchema + ".", StringComparison.Ordinal)
-                .Replace("EXISTS samples;", $"EXISTS {_samplesSchema};", StringComparison.Ordinal)
-                .Replace("samples.", _samplesSchema + ".", StringComparison.Ordinal)
-                .Replace("EXISTS scientific_processing;", $"EXISTS {_processingSchema};", StringComparison.Ordinal)
-                .Replace("scientific_processing.", _processingSchema + ".", StringComparison.Ordinal);
+            var sql = await reader.ReadToEndAsync();
+            if (!useOriginalSchemas)
+            {
+                sql = sql.Replace("EXISTS workflow;", $"EXISTS {_workflowSchema};", StringComparison.Ordinal)
+                    .Replace("workflow.", _workflowSchema + ".", StringComparison.Ordinal)
+                    .Replace("EXISTS samples;", $"EXISTS {_samplesSchema};", StringComparison.Ordinal)
+                    .Replace("samples.", _samplesSchema + ".", StringComparison.Ordinal)
+                    .Replace("EXISTS scientific_processing;", $"EXISTS {_processingSchema};", StringComparison.Ordinal)
+                    .Replace("scientific_processing.", _processingSchema + ".", StringComparison.Ordinal)
+                    .Replace("scientific_data.", _scientificDataSchema + ".", StringComparison.Ordinal);
+            }
             await ExecuteAsync(sql);
         }
 
-        public async Task<WebApplication> StartServerAsync(SimulatedScanBoundary? boundary = null, bool enableResults = false)
+        public async Task<WebApplication> StartServerAsync(SimulatedScanBoundary? boundary = null, bool enableResults = false,
+            InterruptedPublication? failure = null, bool enableRecovery = true, bool spectrumUnavailable = false)
         {
             var settings = new NpgsqlConnectionStringBuilder(connectionString) { SearchPath = _workflowSchema, Pooling = false };
             var builder = WebApplication.CreateBuilder();
@@ -858,12 +1002,34 @@ public sealed class WorkflowRunApiTests
             settings.SearchPath = _samplesSchema;
             builder.Services.AddSamplesPersistence(settings.ConnectionString);
             settings.SearchPath = _processingSchema;
-            builder.Services.AddColourIntensityCalculations(settings.ConnectionString);
+            builder.Services.AddScientificCalculations(settings.ConnectionString);
+            settings.SearchPath = _scientificDataSchema;
+            builder.Services.AddCalculationArtifactStorage(settings.ConnectionString);
+            builder.Services.AddSingleton<ICalculationArtifactStore>(sp =>
+            {
+                var artifacts = new ManagedCalculationArtifactStore(sp.GetRequiredService<ICalculationArtifactStorage>());
+                return failure?.Wrap(artifacts) ?? artifacts;
+            });
             if (enableResults && boundary is not null)
             {
-                builder.Services.AddScientificDataModule();
-                builder.Services.AddSingleton<IManagedSpectrumStorage>(boundary);
+                if (spectrumUnavailable)
+                {
+                    builder.Services.AddSingleton<ICalculationSpectrumSource, UnavailableCalculationSpectrum>();
+                }
+                else
+                {
+                    builder.Services.AddSingleton<ICalculationSpectrumSource, ManagedCalculationSpectrumSource>();
+                }
+                builder.Services.AddScientificDataManagedStorage(new()
+                {
+                    ConnectionString = connectionString,
+                    StorageRoot = _storageRoot,
+                }, allowDevelopmentUnverifiedWindowsPublication: true);
                 builder.Services.AddHostedService<WorkflowResultCoordinator>();
+                if (failure is null && enableRecovery)
+                {
+                    builder.Services.AddHostedService<ScientificCalculationRecovery>();
+                }
             }
             if (boundary is not null)
             {
@@ -879,11 +1045,13 @@ public sealed class WorkflowRunApiTests
             app.MapSamplesApi();
             app.MapWorkflowRunApi();
             app.MapAcquisitionApi();
+            app.MapScientificCalculationApi();
             await app.StartAsync();
             return app;
         }
 
-        public async ValueTask DisposeAsync() => await ExecuteAsync($"DROP SCHEMA IF EXISTS {_workflowSchema}, {_samplesSchema}, {_processingSchema} CASCADE;");
+        public async ValueTask DisposeAsync() => await ExecuteAsync(
+            $"DROP SCHEMA IF EXISTS {_workflowSchema}, {_samplesSchema}, {_processingSchema}, {_scientificDataSchema} CASCADE;");
 
         private async Task ExecuteAsync(string sql)
         {

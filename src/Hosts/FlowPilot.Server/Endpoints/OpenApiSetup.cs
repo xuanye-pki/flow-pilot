@@ -99,6 +99,7 @@ public static class OpenApiSetup
         app.MapMethodApi();
         app.MapSamplesApi();
         app.MapWorkflowRunApi();
+        app.MapScientificCalculationApi();
         return app;
     }
 

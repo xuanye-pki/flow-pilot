@@ -10,7 +10,7 @@ public sealed class ExpressionEngineTests
     public void EvaluatesTheColourIntensityFormulaWithDoubleBindings()
     {
         var result = engine.Evaluate(
-            "A420 * (10 / path) + A520 * (10 / path) + A620 * (10 / path)",
+            "[A420] * (10 / [path]) + [A520] * (10 / [path]) + [A620] * (10 / [path])",
             new Dictionary<string, double>
             {
                 ["A420"] = 0.42,
@@ -23,16 +23,16 @@ public sealed class ExpressionEngineTests
     }
 
     [Theory]
-    [InlineData("A520 + 1")]
-    [InlineData("a420 + 1")]
-    [InlineData("A420 +")]
-    [InlineData("A420 / 0")]
-    [InlineData("1 / (A420 / 0)")]
+    [InlineData("[A520] + 1")]
+    [InlineData("[a420] + 1")]
+    [InlineData("[A420] +")]
+    [InlineData("[A420] / 0")]
+    [InlineData("1 / ([A420] / 0)")]
     [InlineData("1e999")]
-    [InlineData("A420 * 1e300 * 1e300")]
-    [InlineData("Abs(A420)")]
-    [InlineData("if(A420 > 1, 2, 3)")]
-    [InlineData("'1' + A420")]
+    [InlineData("[A420] * 1e300 * 1e300")]
+    [InlineData("Abs([A420])")]
+    [InlineData("if([A420] > 1, 2, 3)")]
+    [InlineData("'1' + [A420]")]
     public void RejectsUnsupportedOrInvalidNumericFormulas(string formula)
     {
         Assert.Throws<ExpressionEvaluationException>(() =>
@@ -46,7 +46,17 @@ public sealed class ExpressionEngineTests
     public void RejectsNonFiniteBindingsBeforeEvaluation()
     {
         Assert.Throws<ExpressionEvaluationException>(() =>
-            engine.Evaluate("A420", new Dictionary<string, double> { ["A420"] = double.NaN }));
+            engine.Evaluate("[A420]", new Dictionary<string, double> { ["A420"] = double.NaN }));
+    }
+
+    [Fact]
+    public void BracketedVariablesWithDifferentCaseBindIndependently()
+    {
+        Assert.Equal(7, engine.Evaluate("[A420] - [a420]", new Dictionary<string, double>
+        {
+            ["A420"] = 9,
+            ["a420"] = 2,
+        }));
     }
 
     [Fact]
@@ -69,10 +79,10 @@ public sealed class ExpressionEngineTests
             [new TrustedFunction("Scale", "1", 2, numbers => numbers[0] * numbers[1])]));
         var variables = new Dictionary<string, double> { ["A420"] = 0.25 };
 
-        Assert.Equal(0.5, registeredEngine.Evaluate("Scale(A420, 2)", variables));
-        Assert.Throws<ExpressionEvaluationException>(() => registeredEngine.Evaluate("Scale(A420)", variables));
-        Assert.Throws<ExpressionEvaluationException>(() => registeredEngine.Evaluate("scale(A420, 2)", variables));
-        Assert.Throws<ExpressionEvaluationException>(() => registeredEngine.Evaluate("Scale(A420, 1 / 0)", variables));
+        Assert.Equal(0.5, registeredEngine.Evaluate("Scale([A420], 2)", variables));
+        Assert.Throws<ExpressionEvaluationException>(() => registeredEngine.Evaluate("Scale([A420])", variables));
+        Assert.Throws<ExpressionEvaluationException>(() => registeredEngine.Evaluate("scale([A420], 2)", variables));
+        Assert.Throws<ExpressionEvaluationException>(() => registeredEngine.Evaluate("Scale([A420], 1 / 0)", variables));
     }
 
     [Fact]

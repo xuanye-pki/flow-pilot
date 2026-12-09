@@ -64,13 +64,20 @@ internal static class WorkflowRunEndpoints
     }
 
     private static async Task<IResult> GetResultAsync(Guid runId, [FromServices] IWorkflowRuns runs,
-        [FromServices] IColourIntensityCalculations calculations, CancellationToken ct)
+        [FromServices] IScientificCalculations calculations, CancellationToken ct)
     {
         var run = await runs.GetRunAsync(runId, ct);
         if (run is { Status: WorkflowRunStatus.Completed, Result.CalculationId: { } calculationId } &&
-            await calculations.GetAsync(calculationId, ct) is { } calculation)
+            await calculations.GetAsync(calculationId, ct) is
+                { Status: "Completed", Workflow: { } workflow, Result: { } result, ResultManifest: { } manifest } calculation &&
+            workflow.RunId == runId)
         {
-            return Results.Ok(calculation);
+            var input = calculation.Input;
+            return Results.Ok(new ColourIntensityCalculation(calculationId,
+                new(workflow.RunId, workflow.CalculationNodeId, input.AcquisitionId, input.ArtifactId, input.OperationId,
+                    input.ContentSha256, input.PointCount, input.PathLengthMm),
+                calculation.Config.FormulaRevision, calculation.Config.ReferencePathLengthMm, result.Readings, result.Value,
+                calculation.Config, manifest));
         }
 
         return Results.NotFound(new ApiErrorResponse("WorkflowResultNotFound", "此运行尚无已登记的色强结果。"));

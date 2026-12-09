@@ -12,10 +12,13 @@ public static class ScientificProcessingModule
         return services;
     }
 
-    public static IServiceCollection AddColourIntensityCalculations(this IServiceCollection services, string connectionString)
+    public static IServiceCollection AddScientificCalculations(this IServiceCollection services, string connectionString)
     {
         var settings = new NpgsqlConnectionStringBuilder(connectionString);
         settings.SearchPath ??= "scientific_processing";
-        return services.AddSingleton<IColourIntensityCalculations>(new PostgresColourIntensityCalculations(settings.ConnectionString));
+        return services.AddSingleton<IScientificCalculations>(provider => new PostgresScientificCalculations(
+            settings.ConnectionString, provider.GetRequiredService<ICalculationSpectrumSource>(),
+            provider.GetRequiredService<ICalculationArtifactStore>(),
+            new SequentialPipeline([new ExpressionProcessor(new FunctionRegistry([]))])));
     }
 }

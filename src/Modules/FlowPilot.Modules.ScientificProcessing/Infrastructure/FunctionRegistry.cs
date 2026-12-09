@@ -21,6 +21,9 @@ internal sealed class FunctionRegistry(IEnumerable<TrustedFunction> functions)
 
         return function;
     }
+
+    public TrustedFunction? ResolveVersion(string name, int arity, string version) =>
+        byName.TryGetValue(name, out var function) && function.Arity == arity && function.Version == version ? function : null;
 }
 
 internal sealed record TrustedFunction(

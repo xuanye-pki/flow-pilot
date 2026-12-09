@@ -3,6 +3,7 @@ using FlowPilot.Modules.ScientificData.Contracts.Storage;
 using FlowPilot.Modules.ScientificData.Infrastructure.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql;
 
 namespace FlowPilot.Modules.ScientificData;
 
@@ -12,6 +13,14 @@ public static class ScientificDataModule
     {
         services.TryAddSingleton<ISpSpectrumCodec, SpSpectrumCodec>();
         return services;
+    }
+
+    public static IServiceCollection AddCalculationArtifactStorage(this IServiceCollection services, string connectionString)
+    {
+        var settings = new NpgsqlConnectionStringBuilder(connectionString);
+        settings.SearchPath ??= "scientific_data";
+        return services.AddSingleton<ICalculationArtifactStorage>(
+            new PostgresCalculationArtifactStorage(settings.ConnectionString));
     }
 
     public static IServiceCollection AddScientificDataManagedStorage(

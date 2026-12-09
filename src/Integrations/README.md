@@ -9,7 +9,7 @@ Add adapters when their first vertical slice needs them. These directories are n
 
 DeviceHost IPC and shared technical code will receive projects only when concrete contracts require them.
 
-The initial expression boundary accepts invariant-culture formulas with finite `double` bindings, numeric literals, unary signs, `+`, `-`, `*`, `/`, and explicitly registered, versioned pure functions. Division by zero, non-finite intermediate values, unbound identifiers, and unsupported syntax fail explicitly. The boundary reports the actual parser version and its own semantics revision for future calculation snapshots. It does not yet wire expressions into workflow calculation, independent reprocessing, conditions, or QC.
+The expression boundary accepts invariant-culture formulas with finite `double` bindings, numeric literals, unary signs, `+`, `-`, `*`, `/`, and explicitly registered, versioned pure functions. Published formulas use `[variable]` syntax and unbracketed, case-sensitive binding keys. Division by zero, non-finite intermediate values, unbound identifiers, and unsupported syntax fail explicitly. The [formal colour-intensity slice](../../docs/architecture/06-scientific-processing.md#s3-01-正式色强切片) freezes the parser and semantics versions for Chianti and independent reprocessing. Conditions and QC are outside this slice.
 
 ## Local reference implementations
 

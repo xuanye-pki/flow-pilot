@@ -2141,6 +2141,148 @@
           }
         }
       }
+    },
+    "/api/scientific-calculations": {
+      "post": {
+        "tags": [
+          "ScientificCalculationEndpoints"
+        ],
+        "operationId": "SubmitScientificCalculation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndependentCalculationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalculationExecution"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scientific-calculations/{calculationId}": {
+      "get": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "GetScientificCalculation",
+        "parameters": [
+          {
+            "name": "calculationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalculationExecution"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scientific-calculations/{calculationId}/artifact": {
+      "get": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "DownloadScientificCalculationArtifact",
+        "parameters": [
+          {
+            "name": "calculationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalculationResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2473,6 +2615,208 @@
           }
         }
       },
+      "CalculationDiagnostic": {
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "CalculationExecution": {
+        "required": [
+          "calculationId",
+          "requestId",
+          "workflow",
+          "input",
+          "config",
+          "status"
+        ],
+        "type": "object",
+        "properties": {
+          "calculationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "requestId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "workflow": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowCalculationOrigin"
+              }
+            ]
+          },
+          "input": {
+            "$ref": "#/components/schemas/CalculationInput"
+          },
+          "config": {
+            "$ref": "#/components/schemas/ProcessingConfigSnapshot"
+          },
+          "status": {
+            "type": "string"
+          },
+          "result": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CalculationResult"
+              }
+            ]
+          },
+          "resultManifest": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CalculationResultManifest"
+              }
+            ]
+          },
+          "diagnostic": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CalculationDiagnostic"
+              }
+            ]
+          }
+        }
+      },
+      "CalculationInput": {
+        "required": [
+          "artifactId",
+          "acquisitionId",
+          "operationId",
+          "contentSha256",
+          "pointCount",
+          "pathLengthMm"
+        ],
+        "type": "object",
+        "properties": {
+          "artifactId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "acquisitionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "contentSha256": {
+            "type": "string"
+          },
+          "pointCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pathLengthMm": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "CalculationReading": {
+        "required": [
+          "wavelengthNm",
+          "absorbance",
+          "normalizedAbsorbance"
+        ],
+        "type": "object",
+        "properties": {
+          "wavelengthNm": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "absorbance": {
+            "type": "number",
+            "format": "double"
+          },
+          "normalizedAbsorbance": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "CalculationResult": {
+        "required": [
+          "value",
+          "unit",
+          "readings",
+          "scalarValues"
+        ],
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "number",
+            "format": "double"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "readings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CalculationReading"
+            }
+          },
+          "scalarValues": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number",
+              "format": "double"
+            }
+          }
+        }
+      },
+      "CalculationResultManifest": {
+        "required": [
+          "artifactId",
+          "formatId",
+          "contentSha256",
+          "byteLength"
+        ],
+        "type": "object",
+        "properties": {
+          "artifactId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "formatId": {
+            "type": "string"
+          },
+          "contentSha256": {
+            "type": "string"
+          },
+          "byteLength": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ColourIntensityCalculation": {
         "required": [
           "calculationId",
@@ -2480,7 +2824,9 @@
           "algorithmVersion",
           "referencePathLengthMm",
           "readings",
-          "value"
+          "value",
+          "config",
+          "resultManifest"
         ],
         "type": "object",
         "properties": {
@@ -2501,12 +2847,18 @@
           "readings": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ColourIntensityReading"
+              "$ref": "#/components/schemas/CalculationReading"
             }
           },
           "value": {
             "type": "number",
             "format": "double"
+          },
+          "config": {
+            "$ref": "#/components/schemas/ProcessingConfigSnapshot"
+          },
+          "resultManifest": {
+            "$ref": "#/components/schemas/CalculationResultManifest"
           }
         }
       },
@@ -2550,28 +2902,6 @@
             "format": "int32"
           },
           "pathLengthMm": {
-            "type": "number",
-            "format": "double"
-          }
-        }
-      },
-      "ColourIntensityReading": {
-        "required": [
-          "wavelengthNm",
-          "absorbance",
-          "normalizedAbsorbance"
-        ],
-        "type": "object",
-        "properties": {
-          "wavelengthNm": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "absorbance": {
-            "type": "number",
-            "format": "double"
-          },
-          "normalizedAbsorbance": {
             "type": "number",
             "format": "double"
           }
@@ -2899,6 +3229,79 @@
           }
         }
       },
+      "ExpressionStepSnapshot": {
+        "required": [
+          "processorId",
+          "processorVersion",
+          "formulaRevision",
+          "formula",
+          "parserVersion",
+          "expressionSemanticsVersion",
+          "functions",
+          "bindings",
+          "output",
+          "outputUnit"
+        ],
+        "type": "object",
+        "properties": {
+          "processorId": {
+            "type": "string"
+          },
+          "processorVersion": {
+            "type": "string"
+          },
+          "formulaRevision": {
+            "type": "string"
+          },
+          "formula": {
+            "type": "string"
+          },
+          "parserVersion": {
+            "type": "string"
+          },
+          "expressionSemanticsVersion": {
+            "type": "string"
+          },
+          "functions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FunctionVersion"
+            }
+          },
+          "bindings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScalarBinding"
+            }
+          },
+          "output": {
+            "type": "string"
+          },
+          "outputUnit": {
+            "type": "string"
+          }
+        }
+      },
+      "FunctionVersion": {
+        "required": [
+          "name",
+          "arity",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "arity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
       "HostBlockingReasonHttpDto": {
         "required": [
           "code",
@@ -2915,6 +3318,32 @@
           },
           "nextStep": {
             "type": "string"
+          }
+        }
+      },
+      "IndependentCalculationRequest": {
+        "required": [
+          "requestId",
+          "artifactId",
+          "configId",
+          "pathLengthMm"
+        ],
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "artifactId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "configId": {
+            "type": "string"
+          },
+          "pathLengthMm": {
+            "type": "number",
+            "format": "double"
           }
         }
       },
@@ -3862,6 +4291,37 @@
           }
         }
       },
+      "ProcessingConfigSnapshot": {
+        "required": [
+          "configId",
+          "formulaRevision",
+          "numericPolicy",
+          "referencePathLengthMm",
+          "steps"
+        ],
+        "type": "object",
+        "properties": {
+          "configId": {
+            "type": "string"
+          },
+          "formulaRevision": {
+            "type": "string"
+          },
+          "numericPolicy": {
+            "type": "string"
+          },
+          "referencePathLengthMm": {
+            "type": "number",
+            "format": "double"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExpressionStepSnapshot"
+            }
+          }
+        }
+      },
       "PublishWavelengthScanMethodRequest": {
         "required": [
           "expectedDraftVersion"
@@ -4197,6 +4657,32 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/WorkflowPosition"
             }
+          }
+        }
+      },
+      "ScalarBinding": {
+        "required": [
+          "name",
+          "source",
+          "unit"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "wavelengthNm": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         }
       },
@@ -4901,6 +5387,41 @@
           },
           "to": {
             "$ref": "#/components/schemas/WorkflowPortReference"
+          }
+        }
+      },
+      "WorkflowCalculationOrigin": {
+        "required": [
+          "runId",
+          "calculationNodeId",
+          "acquisitionId",
+          "operationId",
+          "pointCount",
+          "instrumentId"
+        ],
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "calculationNodeId": {
+            "type": "string"
+          },
+          "acquisitionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "pointCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "instrumentId": {
+            "type": "string"
           }
         }
       },
@@ -5749,6 +6270,9 @@
     },
     {
       "name": "WorkflowRunEndpoints"
+    },
+    {
+      "name": "ScientificCalculationEndpoints"
     }
   ]
 }

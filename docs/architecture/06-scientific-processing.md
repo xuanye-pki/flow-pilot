@@ -40,6 +40,14 @@ ProcessingPipeline 是单 CalculationExecution 内的纯科学 DAG。ProcessingS
 
 MVP InlinePipeline，固定版本 PipelineTemplate 可后续独立建模；不得引用 latest。PipelineCompiler 纯校验/编译，无环、唯一 ID、完整依赖、类型/单位/基数、参数、实际公开输出、静态依赖；编译不代替实际科学适用性。CompiledProcessingPlan 不可变，固定 definition/依赖/编译器版本、公开映射。动态选择预声明管线变体，固定 selection evidence，Unknown/Error 不静默 fallback。现有线性处理映射到同一 DAG，保留原处理顺序及默认参数，不允许自动数学重排。PipelineExecutor MVP 顺序拓扑执行，独立于通用 Runtime。
 
+### S3-01 正式色强切片
+
+Chianti 与独立重处理均委托 Scientific Processing 的顺序管线。发布配置 `wine-colour-intensity/v1` 只接受完整正式原谱，以 nm 和吸光度在 420、520、620 nm 各取唯一有效读数；不插值、不补零。计算先以 `10 / 实际光程（mm）` 逐点归一化，再依原顺序求和。冻结配置包含原始公式、标量绑定、数值策略、Processor/引擎及所用函数修订。配置公式使用方括号变量（如 `[A420]`、`[path]`），绑定键不带括号，按序数区分大小写；函数名不加括号。新增公式应新增发布配置，不往管线或工作流 Runtime 添加专用分支。
+
+- `POST /api/scientific-calculations` 接收 `requestId`、`artifactId`、`configId` 和 `pathLengthMm`（调用方明确提交的实际 mm 光程）。同一请求 ID 不可改原谱、配置或光程（HTTP 409）；有意重处理须用新请求 ID。此入口不创建工作流或采集。
+- `GET /api/scientific-calculations/{calculationId}` 读取 `Accepted`、`Completed` 或 `Failed`、冻结输入/配置，以及成功结果与清单或失败诊断。成功计算的 `/artifact` 下载由 Scientific Data 提交并校验摘要的 JSON；失败不发布成功内容。
+- 重启用已受理计算的原 ID 恢复。已提交产物优先用于原结算；未提交才按冻结版本执行，缺失实现报告诊断而非选最新版本。迁移 `0016` 退役空的旧 POC 色强表；若检测到旧结果或引用则拒绝迁移，不清空或迁移历史数据。
+
 ## 实际输入及配置快照
 
 - ProcessingConfigSnapshot 为每次正式计算独立冻结的有效科学依据：Method revision、实际管线/plan、参数与来源、实际算法、函数、单位与科学常量、数值/随机策略、选择证据。运行时真实环境/实现补充到 Attempt 依据，不修改原快照。MethodSnapshot 是采集事实，不得借用它替代处理快照。
