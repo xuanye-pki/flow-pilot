@@ -331,6 +331,147 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
     }
 
     [PostgresRequiredFact]
+    public async Task V2WithManualReviewFullStackWaitsRecoversAndKeepsV1FrozenAcrossRevisions()
+    {
+        var connectionString = GetPostgresConnectionString()!;
+        var harness = await StartFullStackAsync(connectionString);
+
+        var (_, methodV1Id) = await CreateAndPublishChiantiMethodAsync(harness.HttpClient, "Absorbance");
+        var v1RevisionId = await SaveAndPublishChiantiV1Async(harness.HttpClient, methodV1Id);
+        var v2RevisionId = await SaveAndPublishChiantiV2WithReviewAsync(harness.HttpClient, methodV1Id);
+        var sampleId = await CreateSampleAsync(harness.HttpClient, "Chianti 1");
+
+        // 1. Start V2 run and confirm preparation
+        using var startV2Resp = await harness.HttpClient.PostAsJsonAsync("/api/workflows/chianti/runs",
+            new { sampleId, revisionId = v2RevisionId });
+        Assert.Equal(HttpStatusCode.Created, startV2Resp.StatusCode);
+        var startedV2 = (await startV2Resp.Content.ReadFromJsonAsync<JsonObject>())!;
+        var v2RunId = startedV2["runId"]!.GetValue<Guid>();
+        var prepWaitId = startedV2["preparation"]!["waitId"]!.GetValue<Guid>();
+        Assert.Equal("完成制样并确认样品已就绪。", startedV2["preparation"]!["instruction"]!.GetValue<string>());
+
+        using var prepConfirmed = await harness.HttpClient.PostAsJsonAsync(
+            $"/api/workflows/chianti/runs/{v2RunId}/waits/{prepWaitId}/confirm",
+            new { responseKey = Guid.NewGuid(), operatorName = "Operator Chen", instrumentId = harness.InstrumentId });
+        Assert.Equal(HttpStatusCode.OK, prepConfirmed.StatusCode);
+
+        // 2. Wait at WaitingForReview after single scan + 2 calculations; registration is blocked!
+        var waitingReview = await WaitForRunStatusAsync(
+            harness.HttpClient, $"/api/workflows/chianti/runs/{v2RunId}", "WaitingForReview");
+        Assert.Equal(1, harness.Simulator.Faults.ObservedPassiveScanCommands);
+        Assert.Equal("review", waitingReview["currentStep"]!["id"]!.GetValue<string>());
+        var reviewWait = waitingReview["currentWait"]!;
+        var reviewWaitId = reviewWait["waitId"]!.GetValue<Guid>();
+        Assert.NotEqual(prepWaitId, reviewWaitId);
+        Assert.Equal("review", reviewWait["nodeId"]!.GetValue<string>());
+        Assert.Equal("review", reviewWait["role"]!.GetValue<string>());
+        Assert.Equal("复核色强与色调结果，确认后再登记。", reviewWait["instruction"]!.GetValue<string>());
+
+        using (var blockedResults = await harness.HttpClient.GetAsync($"/api/workflows/chianti/runs/{v2RunId}/results"))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, blockedResults.StatusCode);
+        }
+        using (var blockedResult = await harness.HttpClient.GetAsync($"/api/workflows/chianti/runs/{v2RunId}/result"))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, blockedResult.StatusCode);
+        }
+
+        // 3. Restart Server + DeviceHost while WaitingForReview and verify wait recovery
+        await RestartServerAndDeviceHostAsync(connectionString, harness);
+        var recovered = (await harness.HttpClient.GetFromJsonAsync<JsonObject>($"/api/workflows/chianti/runs/{v2RunId}"))!;
+        Assert.Equal("WaitingForReview", recovered["status"]!.GetValue<string>());
+        Assert.Equal("review", recovered["currentStep"]!["id"]!.GetValue<string>());
+        Assert.Equal(reviewWaitId, recovered["currentWait"]!["waitId"]!.GetValue<Guid>());
+        Assert.Equal("复核色强与色调结果，确认后再登记。", recovered["currentWait"]!["instruction"]!.GetValue<string>());
+
+        using (var stillBlocked = await harness.HttpClient.GetAsync($"/api/workflows/chianti/runs/{v2RunId}/results"))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, stillBlocked.StatusCode);
+        }
+
+        // 4. Submit concurrent review confirmations with same (responseKey, operatorName) + conflict checks
+        var reviewConfirmUrl = $"/api/workflows/chianti/runs/{v2RunId}/waits/{reviewWaitId}/confirm";
+        var reviewKey = Guid.NewGuid();
+        var reviewPayload = new { responseKey = reviewKey, operatorName = "Reviewer Wang" };
+        var concurrentResults = await Task.WhenAll(
+            harness.HttpClient.PostAsJsonAsync(reviewConfirmUrl, reviewPayload),
+            harness.HttpClient.PostAsJsonAsync(reviewConfirmUrl, reviewPayload));
+        using var r1 = concurrentResults[0];
+        using var r2 = concurrentResults[1];
+        Assert.Equal(HttpStatusCode.OK, r1.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, r2.StatusCode);
+        var receiptBody1 = await r1.Content.ReadAsStringAsync();
+        var receiptBody2 = await r2.Content.ReadAsStringAsync();
+        Assert.Equal(receiptBody1, receiptBody2);
+
+        using (var conflictOp = await harness.HttpClient.PostAsJsonAsync(reviewConfirmUrl,
+            new { responseKey = reviewKey, operatorName = "Other Reviewer" }))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, conflictOp.StatusCode);
+        }
+        using (var conflictKey = await harness.HttpClient.PostAsJsonAsync(reviewConfirmUrl,
+            new { responseKey = Guid.NewGuid(), operatorName = "Reviewer Wang" }))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, conflictKey.StatusCode);
+        }
+
+        // 5. V2 completes registration with 1 scan, 2 distinct results sharing spectrum ArtifactId, and 2 confirmations
+        var completedV2 = await WaitForRunStatusAsync(
+            harness.HttpClient, $"/api/workflows/chianti/runs/{v2RunId}", "Completed");
+        Assert.Equal("register", completedV2["currentStep"]!["id"]!.GetValue<string>());
+        Assert.Equal(1, harness.Simulator.Faults.ObservedPassiveScanCommands);
+
+        var v2Registration = (await harness.HttpClient.GetFromJsonAsync<JsonObject>(
+            $"/api/workflows/chianti/runs/{v2RunId}/results"))!;
+        var v2Acq = Assert.Single(v2Registration["acquisitions"]!.AsArray())!;
+        var spectrumArtifactId = v2Acq["artifactId"]!.GetValue<Guid>();
+        var v2Results = v2Registration["results"]!.AsArray();
+        Assert.Equal(2, v2Results.Count);
+        Assert.Equal("wine-colour-intensity/v1", v2Results[0]!["config"]!["configId"]!.GetValue<string>());
+        Assert.Equal(7.7, v2Results[0]!["result"]!["value"]!.GetValue<double>(), precision: 3);
+        Assert.Equal(spectrumArtifactId, v2Results[0]!["input"]!["artifactId"]!.GetValue<Guid>());
+        Assert.Equal("wine-hue/v1", v2Results[1]!["config"]!["configId"]!.GetValue<string>());
+        Assert.Equal(0.9, v2Results[1]!["result"]!["value"]!.GetValue<double>(), precision: 3);
+        Assert.Equal(spectrumArtifactId, v2Results[1]!["input"]!["artifactId"]!.GetValue<Guid>());
+        Assert.NotEqual(
+            v2Results[0]!["calculationId"]!.GetValue<Guid>(),
+            v2Results[1]!["calculationId"]!.GetValue<Guid>());
+
+        var confirmations = v2Registration["confirmations"]!.AsArray();
+        Assert.Equal(2, confirmations.Count);
+        Assert.Equal("preparation", confirmations[0]!["role"]!.GetValue<string>());
+        Assert.Equal("Operator Chen", confirmations[0]!["operatorName"]!.GetValue<string>());
+        Assert.Equal("review", confirmations[1]!["role"]!.GetValue<string>());
+        Assert.Equal("Reviewer Wang", confirmations[1]!["operatorName"]!.GetValue<string>());
+        Assert.Equal("复核色强与色调结果，确认后再登记。", confirmations[1]!["instruction"]!.GetValue<string>());
+
+        // 6. Start a new run on V1 AFTER V2 is published -> must still execute frozen 4-step V1 without review!
+        using var startV1Resp = await harness.HttpClient.PostAsJsonAsync("/api/workflows/chianti/runs",
+            new { sampleId, revisionId = v1RevisionId });
+        Assert.Equal(HttpStatusCode.Created, startV1Resp.StatusCode);
+        var startedV1 = (await startV1Resp.Content.ReadFromJsonAsync<JsonObject>())!;
+        var v1RunId = startedV1["runId"]!.GetValue<Guid>();
+        var v1PrepWaitId = startedV1["preparation"]!["waitId"]!.GetValue<Guid>();
+
+        using var v1PrepConfirmed = await harness.HttpClient.PostAsJsonAsync(
+            $"/api/workflows/chianti/runs/{v1RunId}/waits/{v1PrepWaitId}/confirm",
+            new { responseKey = Guid.NewGuid(), operatorName = "Operator Chen", instrumentId = harness.InstrumentId });
+        Assert.Equal(HttpStatusCode.OK, v1PrepConfirmed.StatusCode);
+
+        var completedV1 = await WaitForRunStatusAsync(
+            harness.HttpClient, $"/api/workflows/chianti/runs/{v1RunId}", "Completed");
+        Assert.Equal("register", completedV1["currentStep"]!["id"]!.GetValue<string>());
+        Assert.Equal(2, harness.Simulator.Faults.ObservedPassiveScanCommands);
+
+        var v1Registration = (await harness.HttpClient.GetFromJsonAsync<JsonObject>(
+            $"/api/workflows/chianti/runs/{v1RunId}/results"))!;
+        var v1SingleResult = Assert.Single(v1Registration["results"]!.AsArray())!;
+        Assert.Equal("wine-colour-intensity/v1", v1SingleResult["config"]!["configId"]!.GetValue<string>());
+        var v1SingleConfirmation = Assert.Single(v1Registration["confirmations"]!.AsArray())!;
+        Assert.Equal("preparation", v1SingleConfirmation["role"]!.GetValue<string>());
+    }
+
+    [PostgresRequiredFact]
     public async Task DisconnectedScanRetainsPartialSpectrumWithoutRescanOrRegistration()
     {
         var connectionString = GetPostgresConnectionString()!;
@@ -778,6 +919,52 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
                 {"id":"e2","source":"scan","target":"colour"},
                 {"id":"e3","source":"colour","target":"hue"},
                 {"id":"e4","source":"hue","target":"register"}
+              ],
+              "bindings": [
+                {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"colour","portId":"spectrum"}},
+                {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"hue","portId":"spectrum"}},
+                {"from":{"nodeId":"colour","portId":"result"},"to":{"nodeId":"register","portId":"results"}},
+                {"from":{"nodeId":"hue","portId":"result"},"to":{"nodeId":"register","portId":"results"}}
+              ]
+            }
+            """)!;
+
+        using var saved = await client.PutAsJsonAsync("/api/workflows/chianti/draft", new
+        {
+            expectedVersion = draft["version"]!.GetValue<long>(),
+            definition,
+            positions = draft["positions"],
+        });
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        var version = (await saved.Content.ReadFromJsonAsync<JsonObject>())!["version"]!.GetValue<long>();
+
+        using var published = await client.PostAsJsonAsync("/api/workflows/chianti/revisions", new { expectedVersion = version });
+        Assert.Equal(HttpStatusCode.Created, published.StatusCode);
+        return (await published.Content.ReadFromJsonAsync<JsonObject>())!["revisionId"]!.GetValue<Guid>();
+    }
+
+    private static async Task<Guid> SaveAndPublishChiantiV2WithReviewAsync(HttpClient client, Guid methodRevisionId)
+    {
+        var draft = (await client.GetFromJsonAsync<JsonObject>("/api/workflows/chianti/draft"))!;
+        var definition = JsonNode.Parse($$$"""
+            {
+              "schemaVersion": 1,
+              "definitionId": "chianti-colour-analysis",
+              "title": "Chianti 色强与色调分析（复核后登记）",
+              "nodes": [
+                {"id":"prepare","title":"制样确认","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"完成制样并确认样品已就绪。","role":"preparation"}},
+                {"id":"scan","title":"可见光扫描","typeId":"measurement.scan","typeVersion":"1.0.0","config":{"methodRevisionId":"{{{methodRevisionId}}}"}},
+                {"id":"colour","title":"色强计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-colour-intensity/v1","pathlengthMm":2}},
+                {"id":"hue","title":"色调计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-hue/v1","pathlengthMm":2}},
+                {"id":"review","title":"结果复核","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"复核色强与色调结果，确认后再登记。","role":"review"}},
+                {"id":"register","title":"结果登记","typeId":"result.register","typeVersion":"1.0.0","config":{}}
+              ],
+              "edges": [
+                {"id":"e1","source":"prepare","target":"scan"},
+                {"id":"e2","source":"scan","target":"colour"},
+                {"id":"e3","source":"colour","target":"hue"},
+                {"id":"e4","source":"hue","target":"review"},
+                {"id":"e5","source":"review","target":"register"}
               ],
               "bindings": [
                 {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"colour","portId":"spectrum"}},

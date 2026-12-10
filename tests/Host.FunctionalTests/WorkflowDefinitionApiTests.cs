@@ -466,6 +466,43 @@ public sealed class WorkflowDefinitionApiTests
         }
     }
 
+    [Fact]
+    public async Task V2WithReviewBeforeRegistrationPublishesWithDistinctManualRolesWhileV1RemainsValid()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return;
+        }
+
+        await using var fixture = await WorkflowApiFixture.StartAsync(connectionString);
+        using var client = fixture.CreateClient();
+
+        // 1. Publish V1 (without review)
+        var v1Def = StandardDefinition();
+        var v1Draft = await ReadDraftAsync(client);
+        var v1Version = await SaveAsync(client, v1Draft["version"]!.GetValue<long>(), v1Def, new JsonObject());
+        var v1 = await PublishAsync(client, v1Version);
+        Assert.Equal(1, v1["revisionNumber"]!.GetValue<int>());
+        Assert.Equal(["prepare", "scan", "colour", "register"],
+            v1["plan"]!["steps"]!.AsArray().Select(s => s!["id"]!.GetValue<string>()));
+
+        // 2. Publish V2 (dual processing + manual.confirm role: review before register)
+        var v2Def = DualProcessingWithReviewDefinition();
+        var v2Version = await SaveAsync(client, v1Version, v2Def, new JsonObject());
+        var v2 = await PublishAsync(client, v2Version);
+        Assert.Equal(2, v2["revisionNumber"]!.GetValue<int>());
+        var steps = v2["plan"]!["steps"]!.AsArray();
+        Assert.Equal(["prepare", "scan", "colour", "hue", "review", "register"],
+            steps.Select(s => s!["id"]!.GetValue<string>()));
+        Assert.Equal("manual.confirm", steps[0]!["typeId"]!.GetValue<string>());
+        Assert.Equal("preparation", steps[0]!["manualConfirmation"]!["role"]!.GetValue<string>());
+        Assert.Equal("Prepare.", steps[0]!["manualConfirmation"]!["instruction"]!.GetValue<string>());
+        Assert.Equal("manual.confirm", steps[4]!["typeId"]!.GetValue<string>());
+        Assert.Equal("review", steps[4]!["manualConfirmation"]!["role"]!.GetValue<string>());
+        Assert.Equal("Review colour and hue before registration.", steps[4]!["manualConfirmation"]!["instruction"]!.GetValue<string>());
+    }
+
     private static async Task<JsonObject> PublishAsync(HttpClient client, long version)
     {
         using var published = await client.PostAsJsonAsync(RevisionsUrl, new { expectedVersion = version });
@@ -538,6 +575,36 @@ public sealed class WorkflowDefinitionApiTests
                 {"id":"second","source":"scan","target":"colour"},
                 {"id":"third","source":"colour","target":"hue"},
                 {"id":"fourth","source":"hue","target":"register"}
+              ],
+              "bindings": [
+                {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"colour","portId":"spectrum"}},
+                {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"hue","portId":"spectrum"}},
+                {"from":{"nodeId":"colour","portId":"result"},"to":{"nodeId":"register","portId":"results"}},
+                {"from":{"nodeId":"hue","portId":"result"},"to":{"nodeId":"register","portId":"results"}}
+              ]
+            }
+            """)!.AsObject();
+
+    private static JsonObject DualProcessingWithReviewDefinition() =>
+        JsonNode.Parse($$$"""
+            {
+              "schemaVersion": 1,
+              "definitionId": "chianti-colour-analysis",
+              "title": "Chianti V2 With Review",
+              "nodes": [
+                {"id":"prepare","title":"Prep","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"Prepare.","role":"preparation"}},
+                {"id":"scan","title":"Scan","typeId":"measurement.scan","typeVersion":"1.0.0","config":{"methodRevisionId":"{{{PublishedMethodRevisionV1}}}"}},
+                {"id":"colour","title":"Colour intensity","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-colour-intensity/v1","pathlengthMm":2}},
+                {"id":"hue","title":"Wine hue","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-hue/v1","pathlengthMm":2}},
+                {"id":"review","title":"Review","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"Review colour and hue before registration.","role":"review"}},
+                {"id":"register","title":"Register","typeId":"result.register","typeVersion":"1.0.0","config":{}}
+              ],
+              "edges": [
+                {"id":"first","source":"prepare","target":"scan"},
+                {"id":"second","source":"scan","target":"colour"},
+                {"id":"third","source":"colour","target":"hue"},
+                {"id":"fourth","source":"hue","target":"review"},
+                {"id":"fifth","source":"review","target":"register"}
               ],
               "bindings": [
                 {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"colour","portId":"spectrum"}},
