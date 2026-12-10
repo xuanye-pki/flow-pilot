@@ -1237,6 +1237,130 @@ public sealed class WorkflowRunApiTests
         Assert.Single(boundary.Requests);
     }
 
+    [PostgresRequiredFact]
+    public async Task DualProcessingWithReviewBlocksRegistrationUntilConfirmedAndPreservesIdempotency()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(connectionString!, managedSpectra: true);
+        var boundary = new SimulatedScanBoundary();
+        Guid runId;
+        Guid prepWaitId;
+        Guid reviewWaitId;
+        string runUrl;
+        string reviewConfirmUrl;
+
+        await using (var app = await storage.StartServerAsync(boundary, enableResults: true))
+        {
+            using var client = app.GetTestClient();
+            var revisionId = await PublishDualProcessingWithReviewAsync(client);
+            var run = await StartRunAsync(client, await CreateSampleAsync(client), revisionId);
+            runId = run["runId"]!.GetValue<Guid>();
+            runUrl = $"{RunsUrl}/{runId}";
+            prepWaitId = run["preparation"]!["waitId"]!.GetValue<Guid>();
+
+            using var prepConfirmed = await client.PostAsJsonAsync($"{runUrl}/waits/{prepWaitId}/confirm", new
+            {
+                responseKey = Guid.NewGuid(),
+                operatorName = "Operator Chen",
+                instrumentId = "chianti-simulator",
+            });
+            Assert.Equal(HttpStatusCode.OK, prepConfirmed.StatusCode);
+            await boundary.PublishSpectrumAsync(app.Services.GetRequiredService<IManagedSpectrumStorage>(), null);
+
+            var waitingReview = await WaitForStatusAsync(client, runUrl, "WaitingForReview");
+            Assert.Equal("review", waitingReview["currentStep"]!["id"]!.GetValue<string>());
+            var currentWait = waitingReview["currentWait"]!;
+            reviewWaitId = currentWait["waitId"]!.GetValue<Guid>();
+            Assert.NotEqual(prepWaitId, reviewWaitId);
+            Assert.Equal("review", currentWait["nodeId"]!.GetValue<string>());
+            Assert.Equal("review", currentWait["role"]!.GetValue<string>());
+            Assert.Equal("复核色强与色调结果，确认后登记。", currentWait["instruction"]!.GetValue<string>());
+            Assert.Null(currentWait["receipt"]);
+
+            var waits = waitingReview["waits"]!.AsArray();
+            Assert.Equal(2, waits.Count);
+            Assert.Equal("preparation", waits[0]!["role"]!.GetValue<string>());
+            Assert.NotNull(waits[0]!["receipt"]);
+            Assert.Equal("review", waits[1]!["role"]!.GetValue<string>());
+            Assert.Null(waits[1]!["receipt"]);
+
+            using var blockedResults = await client.GetAsync(runUrl + "/results");
+            Assert.Equal(HttpStatusCode.NotFound, blockedResults.StatusCode);
+            using var blockedResult = await client.GetAsync(runUrl + "/result");
+            Assert.Equal(HttpStatusCode.NotFound, blockedResult.StatusCode);
+        }
+
+        // Restart Server while WaitingForReview and verify wait survival and concurrent idempotent confirmation.
+        await using var restartedApp = await storage.StartServerAsync(boundary, enableResults: true);
+        using var clientA = restartedApp.GetTestClient();
+        using var clientB = restartedApp.GetTestClient();
+
+        var recovered = (await clientA.GetFromJsonAsync<JsonObject>(runUrl))!;
+        Assert.Equal("WaitingForReview", recovered["status"]!.GetValue<string>());
+        Assert.Equal("review", recovered["currentStep"]!["id"]!.GetValue<string>());
+        Assert.Equal(reviewWaitId, recovered["currentWait"]!["waitId"]!.GetValue<Guid>());
+        Assert.Equal("复核色强与色调结果，确认后登记。", recovered["currentWait"]!["instruction"]!.GetValue<string>());
+
+        using var stillBlocked = await clientA.GetAsync(runUrl + "/results");
+        Assert.Equal(HttpStatusCode.NotFound, stillBlocked.StatusCode);
+
+        // Old preparation wait cannot be re-confirmed with a different response key.
+        using var stalePrepConfirm = await clientA.PostAsJsonAsync($"{runUrl}/waits/{prepWaitId}/confirm", new
+        {
+            responseKey = Guid.NewGuid(),
+            operatorName = "Operator Chen",
+        });
+        Assert.Equal(HttpStatusCode.Conflict, stalePrepConfirm.StatusCode);
+
+        reviewConfirmUrl = $"{runUrl}/waits/{reviewWaitId}/confirm";
+        var reviewResponseKey = Guid.NewGuid();
+        var reviewReceipts = await Task.WhenAll(
+            ConfirmReviewAsync(clientA, reviewConfirmUrl, reviewResponseKey, "Reviewer Wang"),
+            ConfirmReviewAsync(clientB, reviewConfirmUrl, reviewResponseKey, "Reviewer Wang"));
+        Assert.True(JsonNode.DeepEquals(reviewReceipts[0], reviewReceipts[1]));
+        Assert.Equal(runId, reviewReceipts[0]["runId"]!.GetValue<Guid>());
+        Assert.Equal(reviewWaitId, reviewReceipts[0]["waitId"]!.GetValue<Guid>());
+        Assert.Equal(reviewResponseKey, reviewReceipts[0]["responseKey"]!.GetValue<Guid>());
+        Assert.Equal("Reviewer Wang", reviewReceipts[0]["operatorName"]!.GetValue<string>());
+        Assert.Equal("register", reviewReceipts[0]["nextNodeId"]!.GetValue<string>());
+
+        using var conflictOperator = await clientA.PostAsJsonAsync(reviewConfirmUrl,
+            new { responseKey = reviewResponseKey, operatorName = "Other Reviewer" });
+        Assert.Equal(HttpStatusCode.Conflict, conflictOperator.StatusCode);
+        using var conflictKey = await clientA.PostAsJsonAsync(reviewConfirmUrl,
+            new { responseKey = Guid.NewGuid(), operatorName = "Reviewer Wang" });
+        Assert.Equal(HttpStatusCode.Conflict, conflictKey.StatusCode);
+
+        var completed = await WaitForStatusAsync(clientA, runUrl, "Completed");
+        Assert.Equal("register", completed["currentStep"]!["id"]!.GetValue<string>());
+        Assert.Single(boundary.Requests);
+
+        // Replaying review confirmation after Completed still returns the original receipt idempotently.
+        Assert.True(JsonNode.DeepEquals(reviewReceipts[0],
+            await ConfirmReviewAsync(clientA, reviewConfirmUrl, reviewResponseKey, "Reviewer Wang")));
+
+        var registration = (await clientA.GetFromJsonAsync<JsonObject>(runUrl + "/results"))!;
+        var acq = Assert.Single(registration["acquisitions"]!.AsArray())!;
+        var spectrumArtifactId = acq["artifactId"]!.GetValue<Guid>();
+        var results = registration["results"]!.AsArray();
+        Assert.Equal(2, results.Count);
+        Assert.All(results, r => Assert.Equal(spectrumArtifactId, r!["input"]!["artifactId"]!.GetValue<Guid>()));
+
+        var confirmations = registration["confirmations"]!.AsArray();
+        Assert.Equal(2, confirmations.Count);
+        Assert.Equal("prepare", confirmations[0]!["nodeId"]!.GetValue<string>());
+        Assert.Equal("preparation", confirmations[0]!["role"]!.GetValue<string>());
+        Assert.Equal("Operator Chen", confirmations[0]!["operatorName"]!.GetValue<string>());
+        Assert.Equal("完成制样并确认样品已就绪。", confirmations[0]!["instruction"]!.GetValue<string>());
+        Assert.Equal("review", confirmations[1]!["nodeId"]!.GetValue<string>());
+        Assert.Equal("review", confirmations[1]!["role"]!.GetValue<string>());
+        Assert.Equal("Reviewer Wang", confirmations[1]!["operatorName"]!.GetValue<string>());
+        Assert.Equal("复核色强与色调结果，确认后登记。", confirmations[1]!["instruction"]!.GetValue<string>());
+        Assert.NotEqual(
+            confirmations[0]!["waitId"]!.GetValue<Guid>(),
+            confirmations[1]!["waitId"]!.GetValue<Guid>());
+    }
+
     private sealed class AlteredRead(ICalculationArtifactStore store, Predicate<Guid> matches, bool corrupt) : ICalculationArtifactStore
     {
         public Task<(CalculationResultManifest Manifest, byte[] Content)?> ReadAsync(Guid id, CancellationToken ct) =>
@@ -1462,6 +1586,14 @@ public sealed class WorkflowRunApiTests
         return (await response.Content.ReadFromJsonAsync<JsonObject>())!;
     }
 
+    private static async Task<JsonObject> ConfirmReviewAsync(
+        HttpClient client, string confirmationUrl, Guid responseKey, string operatorName)
+    {
+        using var response = await client.PostAsJsonAsync(confirmationUrl, new { responseKey, operatorName });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+    }
+
     private static async Task<Guid> CreateSampleAsync(HttpClient client)
     {
         using var created = await client.PostAsJsonAsync(SamplesUrl, new { name = "Chianti 1" });
@@ -1507,6 +1639,44 @@ public sealed class WorkflowRunApiTests
                 {"id":"e2","source":"scan","target":"colour"},
                 {"id":"e3","source":"colour","target":"hue"},
                 {"id":"e4","source":"hue","target":"register"}
+              ],
+              "bindings": [
+                {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"colour","portId":"spectrum"}},
+                {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"hue","portId":"spectrum"}},
+                {"from":{"nodeId":"colour","portId":"result"},"to":{"nodeId":"register","portId":"results"}},
+                {"from":{"nodeId":"hue","portId":"result"},"to":{"nodeId":"register","portId":"results"}}
+              ]
+            }
+            """)!;
+        using var saved = await client.PutAsJsonAsync(WorkflowUrl + "/draft",
+            new { expectedVersion = draft["version"]!.GetValue<long>(), definition, positions = draft["positions"] });
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        var updated = (await saved.Content.ReadFromJsonAsync<JsonObject>())!;
+        return await PublishAsync(client, updated["version"]!.GetValue<long>());
+    }
+
+    private static async Task<Guid> PublishDualProcessingWithReviewAsync(HttpClient client)
+    {
+        var draft = (await client.GetFromJsonAsync<JsonObject>(WorkflowUrl + "/draft"))!;
+        var definition = JsonNode.Parse($$$"""
+            {
+              "schemaVersion": 1,
+              "definitionId": "chianti-colour-analysis",
+              "title": "Chianti V2 With Review",
+              "nodes": [
+                {"id":"prepare","title":"制样确认","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"完成制样并确认样品已就绪。","role":"preparation"}},
+                {"id":"scan","title":"可见光扫描","typeId":"measurement.scan","typeVersion":"1.0.0","config":{"methodRevisionId":"{{{TestMethodRevisionId}}}"}},
+                {"id":"colour","title":"色强计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-colour-intensity/v1","pathlengthMm":2}},
+                {"id":"hue","title":"色调计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-hue/v1","pathlengthMm":2}},
+                {"id":"review","title":"结果复核","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"复核色强与色调结果，确认后登记。","role":"review"}},
+                {"id":"register","title":"结果登记","typeId":"result.register","typeVersion":"1.0.0","config":{}}
+              ],
+              "edges": [
+                {"id":"e1","source":"prepare","target":"scan"},
+                {"id":"e2","source":"scan","target":"colour"},
+                {"id":"e3","source":"colour","target":"hue"},
+                {"id":"e4","source":"hue","target":"review"},
+                {"id":"e5","source":"review","target":"register"}
               ],
               "bindings": [
                 {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"colour","portId":"spectrum"}},

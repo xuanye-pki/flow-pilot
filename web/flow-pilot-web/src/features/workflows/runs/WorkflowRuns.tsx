@@ -196,6 +196,10 @@ function InstrumentLabel({ target }: { target: WorkflowScanTarget | null | undef
   </Typography>;
 }
 
+function manualRoleLabel(role: string) {
+  return role === 'review' ? '结果复核' : '制样确认';
+}
+
 function WaitActionForm({ client, runId, wait, isPreparation, target, targetLoading }: {
   client: WorkflowRunClient;
   runId: string;
@@ -213,14 +217,15 @@ function WaitActionForm({ client, runId, wait, isPreparation, target, targetLoad
     onSettled: async () => {
       await Promise.all([
         query.invalidateQueries({ queryKey: runKey(runId) }),
+        query.invalidateQueries({ queryKey: resultsKey(runId) }),
         query.invalidateQueries({ queryKey: runsKey, exact: true }),
         query.invalidateQueries({ queryKey: scanTargetKey }),
       ]);
     },
   });
-  return <Box sx={sectionContent}>
+  return <Box sx={{ display: 'grid', gap: 'var(--wb-inset)' }}>
     <Alert severity="warning" role="status">
-      {isPreparation ? '等待操作员确认制样' : '等待操作员人工复核'}
+      {isPreparation ? '等待操作员确认制样' : '等待人工复核'}
     </Alert>
     <Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{wait.instruction}</Typography>
     {isPreparation && (targetLoading ? <Typography>正在查询扫描目标…</Typography> : <InstrumentLabel target={target} />)}
@@ -237,7 +242,7 @@ function WaitActionForm({ client, runId, wait, isPreparation, target, targetLoad
         onChange={(event) => setOperatorName(event.target.value)} />
       <Button type="submit" variant="contained"
         disabled={!operatorName.trim() || (isPreparation && targetLoading) || confirmation.isPending}>
-        {isPreparation ? (target ? '确认制样并扫描' : '确认制样') : '确认复核'}
+        {isPreparation ? (target ? '确认制样并扫描' : '确认制样') : '确认复核并登记'}
       </Button>
     </Box>
     <WorkflowError error={confirmation.error} fallback="未能确认提交结果，请刷新状态或重试。" />
@@ -356,6 +361,28 @@ function RegisteredResults({ record }: { record: WorkflowRegistrationRecord }) {
     <Alert severity="success" role="status">
       已完成结果登记（{record.results.length} 项正式结果 · {dateFormat.format(new Date(record.registeredAtUtc))}）
     </Alert>
+    {record.confirmations.length > 0 && (
+      <Box component="section" aria-label="确认与复核追溯" sx={{ borderTop: 1, borderColor: 'divider', pt: 1.5 }}>
+        <Typography variant="h3" sx={{ mb: 1 }}>确认与复核追溯</Typography>
+        <Box sx={{ display: 'grid', gap: 'var(--wb-inset)' }}>
+          {record.confirmations.map((item) => (
+            <Box key={item.waitId} sx={{ borderTop: 1, borderColor: 'divider', pt: 1, '&:first-of-type': { borderTop: 0, pt: 0 } }}>
+              <Typography variant="subtitle2" sx={{ mb: 0.75 }}>
+                {item.nodeTitle} · {manualRoleLabel(item.role)}
+              </Typography>
+              <Box component="dl" sx={{ ...sectionContent, m: 0, p: 0, gridTemplateColumns: { sm: 'repeat(2, minmax(0, 1fr))' } }}>
+                <RunFact label="确认阶段" value={manualRoleLabel(item.role)} />
+                <RunFact label="操作员" value={item.operatorName} />
+                <RunFact label="确认时间" value={dateFormat.format(new Date(item.confirmedAtUtc))} />
+                <RunFact label="确认说明" value={item.instruction} />
+                <RunFact label="Wait ID" value={item.waitId} mono />
+                <RunFact label="响应键" value={item.responseKey} mono />
+              </Box>
+            </Box>
+          ))}
+        </Box>
+      </Box>
+    )}
     {record.acquisitions.map((acq) => (
       <Box key={acq.acquisitionId} sx={{ borderTop: 1, borderColor: 'divider', pt: 1.5 }}>
         <Typography variant="h3" sx={{ mb: 1 }}>采集与方法追溯 · {acq.scanNodeTitle}</Typography>
@@ -447,6 +474,9 @@ export function WorkflowRunDetails({ client, runId }: { client: WorkflowRunClien
 
   const waits = run ? resolveWaits(run) : [];
   const activeWait = run ? (run.currentWait ?? waits.find((w) => !w.receipt)) : undefined;
+  const displayWaits = activeWait && !waits.some((w) => w.waitId === activeWait.waitId)
+    ? [...waits, activeWait]
+    : waits;
   const waitingForConfirm = run?.status === 'WaitingForPreparation' || run?.status === 'WaitingForReview';
 
   return <div className="wb-workspace">
@@ -470,26 +500,47 @@ export function WorkflowRunDetails({ client, runId }: { client: WorkflowRunClien
         <RunFact label="当前步骤" value={run.currentStep.title} />
         <RunFact label="当前状态" value={statusLabels[run.status]} />
       </Box>
-      {(waits.length > 0 || waitingForConfirm) && <section aria-label="人工确认与复核">
+      {displayWaits.length > 0 && <section aria-label="人工确认与复核">
         <div className="wb-section-head"><h2>人工确认与复核</h2></div>
-        {waitingForConfirm && activeWait
-          ? <WaitActionForm
-              key={activeWait.waitId}
-              client={client}
-              runId={run.runId}
-              wait={activeWait}
-              isPreparation={run.status === 'WaitingForPreparation'}
-              target={target.data?.target}
-              targetLoading={target.isPending || target.isError}
-            />
-          : null}
-        {waits.filter((w) => w.receipt).map((wait) => (
-          <Box key={wait.waitId} sx={sectionContent}>
-            <Typography color="text.secondary">
-              {wait.nodeTitle} · {wait.receipt!.operatorName} · {dateFormat.format(new Date(wait.receipt!.confirmedAtUtc))} 已确认
-            </Typography>
-          </Box>
-        ))}
+        {displayWaits.map((wait, index) => {
+          const roleLabel = manualRoleLabel(wait.role);
+          const isCurrentActive = waitingForConfirm && activeWait?.waitId === wait.waitId && !wait.receipt;
+          const isPreparation = wait.role !== 'review' && run.status === 'WaitingForPreparation';
+          return (
+            <Box
+              component="section"
+              aria-label={`${wait.nodeTitle} · ${roleLabel}`}
+              key={wait.waitId}
+              sx={{ ...sectionContent, borderTop: index > 0 ? 1 : 0, borderColor: 'divider' }}
+            >
+              <Typography variant="h3">
+                {wait.nodeTitle} · {roleLabel}{wait.receipt ? ' · 已确认' : ''}
+              </Typography>
+              {isCurrentActive ? (
+                <WaitActionForm
+                  key={wait.waitId}
+                  client={client}
+                  runId={run.runId}
+                  wait={wait}
+                  isPreparation={isPreparation}
+                  target={target.data?.target}
+                  targetLoading={target.isPending || target.isError}
+                />
+              ) : (
+                <>
+                  <Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{wait.instruction}</Typography>
+                  {wait.receipt && (
+                    <Box component="dl" sx={{ ...sectionContent, m: 0, p: 0, gridTemplateColumns: { sm: 'repeat(2, minmax(0, 1fr))' } }}>
+                      <RunFact label="确认阶段" value={roleLabel} />
+                      <RunFact label="操作员" value={wait.receipt.operatorName} />
+                      <RunFact label="确认时间" value={dateFormat.format(new Date(wait.receipt.confirmedAtUtc))} />
+                    </Box>
+                  )}
+                </>
+              )}
+            </Box>
+          );
+        })}
       </section>}
       {(run.scan || run.status === 'PendingScan') && <section aria-label="可见光扫描">
         <div className="wb-section-head"><h2>可见光扫描</h2></div>

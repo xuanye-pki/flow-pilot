@@ -35,7 +35,7 @@ function stepSummary(
 ) {
   switch (step.typeId) {
     case 'manual.confirm':
-      return `${step.config.role === 'review' ? '人工复核' : '制样确认'} · 等待操作员确认`;
+      return `${step.config.role === 'review' ? '结果复核' : '制样确认'} · 等待操作员确认`;
     case 'measurement.scan': {
       const rev = step.config.methodRevisionId
         ? methodRevisions.find((item) => item.revisionId === step.config.methodRevisionId)
@@ -80,9 +80,16 @@ function StepCard({ data: { step }, selected }: NodeProps<CanvasNode>) {
         </Box>
         <Typography variant="h3" noWrap>{step.title || '未命名节点'}</Typography>
       </Stack>
-      <Typography component="div" sx={{ ...typography.code, px: 1, py: 0.75, color: 'text.secondary', overflowWrap: 'anywhere' }}>
-        {step.typeId}
-      </Typography>
+      <Box sx={{ px: 1, py: 0.75 }}>
+        <Typography component="div" sx={{ ...typography.code, color: 'text.secondary', overflowWrap: 'anywhere' }}>
+          {step.typeId}
+        </Typography>
+        {step.typeId === 'manual.confirm' && (
+          <Typography component="div" variant="caption" color="text.secondary">
+            {step.config.role === 'review' ? '结果复核' : '制样确认'}
+          </Typography>
+        )}
+      </Box>
     </Box>
   );
 }
@@ -160,7 +167,7 @@ function NodeInspector({
         <>
           <TextField
             select
-            label="确认角色"
+            label="确认阶段"
             value={step.config.role ?? 'preparation'}
             onChange={(event) => onUpdate({
               ...step,
@@ -168,7 +175,7 @@ function NodeInspector({
             })}
           >
             <MenuItem value="preparation">制样确认 (preparation)</MenuItem>
-            <MenuItem value="review">人工复核 (review)</MenuItem>
+            <MenuItem value="review">结果复核 (review)</MenuItem>
           </TextField>
           <TextField
             label="确认说明"

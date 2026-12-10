@@ -109,6 +109,14 @@ describe('Workflow Schema v1 generic linear model', () => {
     const dupMulti = structuredClone(multi);
     dupMulti.bindings.push(dupMulti.bindings[2]);
     expect(validateWorkflow(dupMulti)).toContain('同一来源不能重复绑定到「结果登记」。');
+
+    // Reject review node with blank instruction
+    const blankReview = structuredClone(multi);
+    const reviewNode = blankReview.nodes.find((n) => n.id === 'review');
+    if (reviewNode && reviewNode.typeId === 'manual.confirm') {
+      reviewNode.config.instruction = '   ';
+    }
+    expect(validateWorkflow(blankReview)).toContain('填写「结果复核」的确认说明。');
   });
 
   it('rejects preparation after scan, review after registration, and multiple registration nodes', () => {
