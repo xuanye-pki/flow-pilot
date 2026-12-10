@@ -364,13 +364,22 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
         await using var connection = new NpgsqlConnection(connectionString);
         var rows = await connection.QueryAsync<Guid>(new CommandDefinition("""
             SELECT run_id FROM runs
-            WHERE scan_execution IS NOT NULL AND (
-                status = @PendingScan OR
-                (status = @NeedsAttention AND (
-                    scan_execution->>'failureCode' = @SubmissionUncertain OR
-                    (scan_execution->>'failureCode' NOT IN (@SpectrumIntegrityError, 'ScanEvidenceMismatch') AND
-                        scan_execution #>> '{evidence,coverageState}' = 'Partial' AND
-                        scan_execution #>> '{evidence,artifactId}' IS NULL))))
+            WHERE EXISTS (
+                SELECT 1
+                FROM jsonb_array_elements(
+                    CASE WHEN jsonb_array_length(scan_executions) > 0 THEN scan_executions
+                         WHEN scan_execution IS NOT NULL THEN jsonb_build_array(scan_execution)
+                         ELSE '[]'::jsonb
+                    END
+                ) AS scan
+                WHERE (scan->>'nodeId' IS NULL OR scan->>'nodeId' = current_node_id) AND (
+                    (status = @PendingScan AND scan->>'phase' <> 'HandedOff') OR
+                    (status = @NeedsAttention AND (
+                        scan->>'failureCode' = @SubmissionUncertain OR
+                        (COALESCE(scan->>'failureCode', '') NOT IN (@SpectrumIntegrityError, 'ScanEvidenceMismatch') AND
+                            scan #>> '{evidence,coverageState}' = 'Partial' AND
+                            scan #>> '{evidence,artifactId}' IS NULL))))
+            )
             ORDER BY started_at_utc, run_id;
             """, new
         {

@@ -14,8 +14,18 @@ internal sealed partial class PostgresWorkflowRuns
     {
         await using var connection = new NpgsqlConnection(connectionString);
         var ids = await connection.QueryAsync<Guid>(new CommandDefinition("""
-            SELECT run_id FROM runs WHERE status IN (@PendingCalculation, @PendingRegistration)
-                OR (status = @NeedsAttention AND result_execution->>'failureCode' = @FrozenVersionUnavailable)
+            SELECT run_id FROM runs
+            WHERE status IN (@PendingCalculation, @PendingRegistration)
+                OR (status = @NeedsAttention AND (
+                    EXISTS (
+                        SELECT 1
+                        FROM jsonb_array_elements(calculation_executions) AS calc
+                        WHERE calc->>'nodeId' = current_node_id
+                            AND calc->>'failureCode' = @FrozenVersionUnavailable
+                    )
+                    OR (jsonb_array_length(calculation_executions) = 0
+                        AND result_execution->>'failureCode' = @FrozenVersionUnavailable)
+                ))
             ORDER BY started_at_utc, run_id;
             """, new
         {
@@ -36,9 +46,12 @@ internal sealed partial class PostgresWorkflowRuns
             return null;
         }
 
+        var calculations = ReadCalculations(row);
+        var currentCalc = calculations.SingleOrDefault(c => c.NodeId == row.CurrentNodeId);
         var result = ReadResult(row);
         if (row.Status is not (nameof(WorkflowRunStatus.PendingCalculation) or nameof(WorkflowRunStatus.PendingRegistration)) &&
-            !(row.Status == nameof(WorkflowRunStatus.CalculationNeedsAttention) && result?.FailureCode == FrozenVersionUnavailable))
+            !(row.Status == nameof(WorkflowRunStatus.CalculationNeedsAttention) &&
+              (currentCalc?.FailureCode ?? result?.FailureCode) == FrozenVersionUnavailable))
         {
             return null;
         }
@@ -46,7 +59,6 @@ internal sealed partial class PostgresWorkflowRuns
         var plan = ReadPlan(row);
         var currentStep = plan.Steps.Single(step => step.Id == row.CurrentNodeId);
         var scans = ReadScans(row);
-        var calculations = ReadCalculations(row);
 
         if (currentStep.TypeId == ChiantiWorkflow.Processing)
         {

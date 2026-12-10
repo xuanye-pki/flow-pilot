@@ -1361,6 +1361,99 @@ public sealed class WorkflowRunApiTests
             confirmations[1]!["waitId"]!.GetValue<Guid>());
     }
 
+    [PostgresRequiredFact]
+    public async Task ResultsEndpointReturnsNotFoundWhenAcquisitionSnapshotIsMissing()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(connectionString!, managedSpectra: true);
+        var boundary = new SimulatedScanBoundary();
+        await using var app = await storage.StartServerAsync(boundary, enableResults: true);
+        using var client = app.GetTestClient();
+
+        var revisionId = await PublishStandardAsync(client);
+        var run = await StartRunAsync(client, await CreateSampleAsync(client), revisionId);
+        var runUrl = $"{RunsUrl}/{run["runId"]!.GetValue<Guid>()}";
+        var waitId = run["preparation"]!["waitId"]!.GetValue<Guid>();
+
+        using var confirmed = await client.PostAsJsonAsync($"{runUrl}/waits/{waitId}/confirm", new
+        {
+            responseKey = Guid.NewGuid(),
+            operatorName = "Operator Chen",
+            instrumentId = "chianti-simulator",
+        });
+        Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
+        await boundary.PublishSpectrumAsync(app.Services.GetRequiredService<IManagedSpectrumStorage>(), null);
+        await WaitForStatusAsync(client, runUrl, "Completed");
+
+        boundary.HideAcquisitionLookup = true;
+        using var missingSnapshot = await client.GetAsync(runUrl + "/results");
+        Assert.Equal(HttpStatusCode.NotFound, missingSnapshot.StatusCode);
+        var error = (await missingSnapshot.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("AcquisitionSnapshotNotFound", error["code"]!.GetValue<string>());
+    }
+
+    [PostgresRequiredFact]
+    public async Task ListingUnsettledScansAndPendingResultsInspectsArrayColumns()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(connectionString!, managedSpectra: true);
+        var boundary = new SimulatedScanBoundary();
+
+        // 1. Unsettled scan in scan_executions without singular scan_execution column.
+        Guid scanRunId;
+        await using (var app = await storage.StartServerAsync(boundary))
+        {
+            using var client = app.GetTestClient();
+            var revisionId = await PublishStandardAsync(client);
+            var started = await StartRunAsync(client, await CreateSampleAsync(client), revisionId);
+            scanRunId = started["runId"]!.GetValue<Guid>();
+            var waitId = started["preparation"]!["waitId"]!.GetValue<Guid>();
+
+            var runs = app.Services.GetRequiredService<IWorkflowRuns>();
+            await runs.ConfirmPreparationAsync(scanRunId, waitId, Guid.NewGuid(), "Operator Chen");
+            var claimed = await runs.TryClaimScanAsync(scanRunId, new("chianti-simulator", "Chianti 仪器", "SIM-CHIANTI", true));
+            Assert.NotNull(claimed);
+
+            await storage.ClearLegacyExecutionColumnsAsync(scanRunId);
+            var unsettledIds = await runs.ListUnsettledScanRunIdsAsync();
+            Assert.Contains(scanRunId, unsettledIds);
+        }
+
+        // 2. CalculationNeedsAttention(FrozenVersionUnavailable) in calculation_executions without singular result_execution column.
+        var interruption = new InterruptedPublication(afterPublication: false);
+        Guid calcRunId;
+        await using (var first = await storage.StartServerAsync(boundary, enableResults: true, enableRecovery: false,
+            wrapArtifacts: interruption.Wrap))
+        {
+            using var client = first.GetTestClient();
+            var revisionId = await PublishStandardAsync(client);
+            var started = await StartRunAsync(client, await CreateSampleAsync(client), revisionId);
+            calcRunId = started["runId"]!.GetValue<Guid>();
+            var runUrl = $"{RunsUrl}/{calcRunId}";
+            var waitId = started["preparation"]!["waitId"]!.GetValue<Guid>();
+            using var confirmed = await client.PostAsJsonAsync($"{runUrl}/waits/{waitId}/confirm", new
+            {
+                responseKey = Guid.NewGuid(),
+                operatorName = "Operator Chen",
+                instrumentId = "chianti-simulator",
+            });
+            Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
+            await boundary.PublishSpectrumAsync(first.Services.GetRequiredService<IManagedSpectrumStorage>(), null);
+            await interruption.Interrupted.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        }
+
+        await using var blocked = await storage.StartServerAsync(boundary, enableResults: true, executorUnavailable: true);
+        using var blockedClient = blocked.GetTestClient();
+        await WaitForStatusAsync(blockedClient, $"{RunsUrl}/{calcRunId}", "CalculationNeedsAttention");
+        await storage.ClearLegacyExecutionColumnsAsync(calcRunId);
+
+        var blockedRuns = blocked.Services.GetRequiredService<IWorkflowRuns>();
+        var pendingIds = await blockedRuns.ListPendingResultRunIdsAsync();
+        Assert.Contains(calcRunId, pendingIds);
+        var work = await blockedRuns.GetPendingResultWorkAsync(calcRunId);
+        Assert.NotNull(work);
+    }
+
     private sealed class AlteredRead(ICalculationArtifactStore store, Predicate<Guid> matches, bool corrupt) : ICalculationArtifactStore
     {
         public Task<(CalculationResultManifest Manifest, byte[] Content)?> ReadAsync(Guid id, CancellationToken ct) =>
@@ -1826,7 +1919,7 @@ public sealed class WorkflowRunApiTests
         }
 
         public Task<AcquisitionRecord?> GetAcquisitionAsync(Guid id, CancellationToken ct) =>
-            Task.FromResult(Acquisition is { } acquisition && acquisition.AcquisitionId == id ? acquisition : null);
+            Task.FromResult(!HideAcquisitionLookup && Acquisition is { } acquisition && acquisition.AcquisitionId == id ? acquisition : null);
 
         public Task<AcquisitionRecord?> GetAcquisitionByIdempotencyKeyAsync(string key, CancellationToken ct) =>
             Task.FromResult(!HideAcquisitionLookup && Requests.TryPeek(out var request) && request.IdempotencyKey == key ? Acquisition : null);
@@ -2047,6 +2140,17 @@ public sealed class WorkflowRunApiTests
                     _ => null,
                 });
             }
+        }
+
+        public async Task ClearLegacyExecutionColumnsAsync(Guid runId)
+        {
+            await using var connection = new NpgsqlConnection(connectionString);
+            await connection.OpenAsync();
+            await using var command = new NpgsqlCommand(
+                $"UPDATE {_workflowSchema}.runs SET scan_execution = NULL, result_execution = NULL WHERE run_id = @id;",
+                connection);
+            command.Parameters.AddWithValue("id", runId);
+            await command.ExecuteNonQueryAsync();
         }
 
         private async Task ExecuteAsync(string sql)

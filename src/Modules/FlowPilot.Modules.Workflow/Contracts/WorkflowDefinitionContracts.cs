@@ -3,6 +3,20 @@ using System.Text.Json.Serialization;
 
 namespace FlowPilot.Modules.Workflow.Contracts;
 
+public static class WorkflowNodeTypes
+{
+    public const string ManualConfirm = "manual.confirm";
+    public const string MeasurementScan = "measurement.scan";
+    public const string ProcessingScientific = "processing.scientific";
+    public const string ResultRegister = "result.register";
+}
+
+public static class WorkflowStepRoles
+{
+    public const string Preparation = "preparation";
+    public const string Review = "review";
+}
+
 public sealed record WorkflowDefinition(
     int SchemaVersion,
     string DefinitionId,

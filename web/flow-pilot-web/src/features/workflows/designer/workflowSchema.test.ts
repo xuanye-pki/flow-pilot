@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  canConnect, chiantiDefinition, insertAfter, linearOrder, makeNode, validateWorkflow,
+  canConnect, chiantiDefinition, insertAfter, linearOrder, makeNode, updateInputBinding, validateWorkflow,
   type WorkflowDefinition, type WorkflowNode,
 } from './workflowSchema';
 
@@ -144,6 +144,47 @@ describe('Workflow Schema v1 generic linear model', () => {
     twoRegs.edges.push({ id: 'e4', source: 'register', target: 'register2' });
     twoRegs.bindings.push({ from: { nodeId: 'colour', portId: 'result' }, to: { nodeId: 'register2', portId: 'results' } });
     expect(validateWorkflow(twoRegs)).toContain('每条线性工作流最多只能包含一个结果登记节点。');
+
+    const missingReg = configuredChianti();
+    missingReg.nodes = missingReg.nodes.filter((n) => n.id !== 'register');
+    missingReg.edges = missingReg.edges.filter((e) => e.target !== 'register');
+    missingReg.bindings = missingReg.bindings.filter((b) => b.to.nodeId !== 'register');
+    expect(validateWorkflow(missingReg)).toContain('每条线性工作流必须包含一个结果登记节点。');
+
+    const trailingStep = configuredChianti();
+    trailingStep.nodes.push({
+      id: 'scan2',
+      title: '后续扫描',
+      typeId: 'measurement.scan',
+      typeVersion: '1.0.0',
+      config: { methodRevisionId: rev1 },
+    });
+    trailingStep.edges.push({ id: 'e4', source: 'register', target: 'scan2' });
+    expect(validateWorkflow(trailingStep)).toContain('结果登记必须位于线性工作流的最后一步。');
+
+    const reviewBeforeScan = configuredChianti();
+    reviewBeforeScan.nodes.push({
+      id: 'review',
+      title: '人工复核',
+      typeId: 'manual.confirm',
+      typeVersion: '1.0.0',
+      config: { instruction: 'Check', role: 'review' },
+    });
+    reviewBeforeScan.edges[0].target = 'review';
+    reviewBeforeScan.edges.push({ id: 'e4', source: 'review', target: 'scan' });
+    expect(validateWorkflow(reviewBeforeScan)).toContain('人工复核「人工复核」必须在采集和科学计算完成之后执行。');
+
+    const reviewBeforeProcessing = configuredChianti();
+    reviewBeforeProcessing.nodes.push({
+      id: 'review',
+      title: '人工复核',
+      typeId: 'manual.confirm',
+      typeVersion: '1.0.0',
+      config: { instruction: 'Check', role: 'review' },
+    });
+    reviewBeforeProcessing.edges[1].target = 'review';
+    reviewBeforeProcessing.edges.push({ id: 'e4', source: 'review', target: 'colour' });
+    expect(validateWorkflow(reviewBeforeProcessing)).toContain('人工复核「人工复核」必须在采集和科学计算完成之后执行。');
   });
 
   it('inserts an unattached node after an existing node in the linear control path', () => {
@@ -174,5 +215,38 @@ describe('Workflow Schema v1 generic linear model', () => {
     const tailOrder = linearOrder(new Map([...def.nodes, review].map((n) => [n.id, n])), appended!);
     expect([...tailOrder!.entries()].sort((a, b) => a[1] - b[1]).map(([id]) => id))
       .toEqual(['prepare', 'scan', 'colour', 'hue', 'register', 'tail']);
+  });
+
+  it('updates single and multiple input bindings via shared helper', () => {
+    const def = configuredChianti();
+    const scanNode = def.nodes.find((n) => n.id === 'scan')!;
+    const colourNode = def.nodes.find((n) => n.id === 'colour')!;
+    const registerNode = def.nodes.find((n) => n.id === 'register')!;
+    const hueNode: WorkflowNode = {
+      id: 'hue',
+      title: '色调计算',
+      typeId: 'processing.scientific',
+      typeVersion: '1.0.0',
+      config: { configId: 'wine-hue/v1', pathlengthMm: 2 },
+    };
+    const allNodes = [...def.nodes, hueNode];
+
+    const clearedSingle = updateInputBinding(def.bindings, allNodes, colourNode, '', { multi: false, include: false });
+    expect(clearedSingle.some((b) => b.to.nodeId === 'colour')).toBe(false);
+
+    const restoredSingle = updateInputBinding(clearedSingle, allNodes, colourNode, scanNode.id, { multi: false, include: true });
+    expect(restoredSingle).toContainEqual({
+      from: { nodeId: 'scan', portId: 'spectrum' },
+      to: { nodeId: 'colour', portId: 'spectrum' },
+    });
+
+    const addedMulti = updateInputBinding(restoredSingle, allNodes, registerNode, hueNode.id, { multi: true, include: true });
+    expect(addedMulti).toContainEqual({
+      from: { nodeId: 'hue', portId: 'result' },
+      to: { nodeId: 'register', portId: 'results' },
+    });
+
+    const removedMulti = updateInputBinding(addedMulti, allNodes, registerNode, hueNode.id, { multi: true, include: false });
+    expect(removedMulti.some((b) => b.from.nodeId === 'hue' && b.to.nodeId === 'register')).toBe(false);
   });
 });

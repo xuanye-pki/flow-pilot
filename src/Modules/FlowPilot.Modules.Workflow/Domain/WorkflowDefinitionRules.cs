@@ -371,9 +371,16 @@ internal static class WorkflowDefinitionRules
         var ordered = order.OrderBy(pair => pair.Value).Select(pair => nodesById[pair.Key]).ToArray();
 
         var registrations = ordered.Where(node => node.TypeId == ChiantiWorkflow.Register).ToArray();
-        foreach (var extra in registrations.Skip(1))
+        if (registrations.Length == 0)
         {
-            issues.Add(new("MultipleRegistrationNodes", "每条线性工作流最多只能包含一个结果登记节点。", NodeId: extra.Id));
+            issues.Add(new("RegistrationRequired", "每条线性工作流必须包含一个结果登记节点。"));
+        }
+        else
+        {
+            foreach (var extra in registrations.Skip(1))
+            {
+                issues.Add(new("MultipleRegistrationNodes", "每条线性工作流最多只能包含一个结果登记节点。", NodeId: extra.Id));
+            }
         }
 
         var firstScanIndex = Array.FindIndex(ordered, node => node.TypeId == ChiantiWorkflow.Scan);
@@ -390,15 +397,30 @@ internal static class WorkflowDefinitionRules
         }
 
         var firstRegisterIndex = Array.FindIndex(ordered, node => node.TypeId == ChiantiWorkflow.Register);
-        if (firstRegisterIndex >= 0)
+        if (firstRegisterIndex >= 0 && firstRegisterIndex != ordered.Length - 1)
         {
-            for (var i = firstRegisterIndex + 1; i < ordered.Length; i++)
+            issues.Add(new("RegistrationMustBeLast", "结果登记必须位于线性工作流的最后一步。", NodeId: ordered[firstRegisterIndex].Id));
+        }
+
+        var lastScanOrProcessingIndex = Array.FindLastIndex(
+            ordered,
+            node => node.TypeId is ChiantiWorkflow.Scan or ChiantiWorkflow.Processing);
+        for (var i = 0; i < ordered.Length; i++)
+        {
+            var node = ordered[i];
+            if (node.TypeId != ChiantiWorkflow.Manual || EffectiveManualRole(node) != ChiantiWorkflow.ReviewRole)
             {
-                var node = ordered[i];
-                if (node.TypeId == ChiantiWorkflow.Manual && EffectiveManualRole(node) == ChiantiWorkflow.ReviewRole)
-                {
-                    issues.Add(new("ReviewMustPrecedeRegistration", "人工复核必须先于结果登记执行。", NodeId: node.Id));
-                }
+                continue;
+            }
+
+            if (lastScanOrProcessingIndex >= 0 && i < lastScanOrProcessingIndex)
+            {
+                issues.Add(new("ReviewMustFollowProcessing", "人工复核必须在采集和科学计算完成之后执行。", NodeId: node.Id));
+            }
+
+            if (firstRegisterIndex >= 0 && i > firstRegisterIndex)
+            {
+                issues.Add(new("ReviewMustPrecedeRegistration", "人工复核必须先于结果登记执行。", NodeId: node.Id));
             }
         }
     }

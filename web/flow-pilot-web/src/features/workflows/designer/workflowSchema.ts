@@ -7,12 +7,12 @@ export type PortSpec = {
   readonly multiple?: boolean;
 };
 
-export const nodeTypes = {
-  'manual.confirm': { title: '人工确认', input: null, output: null },
-  'measurement.scan': { title: '可见光扫描', input: null, output: 'spectrum' },
-  'processing.scientific': { title: '科学计算', input: 'spectrum', output: 'result' },
-  'result.register': { title: '结果登记', input: 'results', output: null },
-} as const;
+export const nodeTypes: Record<NodeTypeId, { readonly title: string }> = {
+  'manual.confirm': { title: '人工确认' },
+  'measurement.scan': { title: '可见光扫描' },
+  'processing.scientific': { title: '科学计算' },
+  'result.register': { title: '结果登记' },
+};
 
 export const portSpecs: Record<NodeTypeId, { input: PortSpec | null; output: PortSpec | null }> = {
   'manual.confirm': { input: null, output: null },
@@ -121,6 +121,31 @@ export function insertAfter(
   return nextEdges;
 }
 
+export function updateInputBinding(
+  bindings: WorkflowBinding[],
+  nodes: readonly WorkflowNode[],
+  targetStep: WorkflowNode,
+  sourceId: string,
+  options: { multi: boolean; include: boolean },
+): WorkflowBinding[] {
+  const inPort = portSpecs[targetStep.typeId].input;
+  if (!inPort) return bindings;
+  const sourceNode = nodes.find((node) => node.id === sourceId);
+  const outPort = sourceNode ? portSpecs[sourceNode.typeId].output : null;
+  if (options.multi && !outPort) return bindings;
+
+  const filtered = bindings.filter(({ from, to }) => {
+    if (to.nodeId !== targetStep.id || to.portId !== inPort.id) return true;
+    if (!options.multi) return false;
+    return !(from.nodeId === sourceId && from.portId === outPort!.id);
+  });
+
+  if (options.include && sourceId && outPort && outPort.type === inPort.type) {
+    return [...filtered, { from: { nodeId: sourceId, portId: outPort.id }, to: { nodeId: targetStep.id, portId: inPort.id } }];
+  }
+  return filtered;
+}
+
 export function linearOrder(nodes: Map<string, WorkflowNode>, edges: WorkflowEdge[]): Map<string, number> | null {
   if (nodes.size === 0 || edges.length !== nodes.size - 1) return null;
 
@@ -184,7 +209,9 @@ export function validateWorkflow(definition: WorkflowDefinition): string[] {
       .sort((a, b) => a[1] - b[1])
       .map(([id]) => nodes.get(id)!);
     const registrations = ordered.filter((node) => node.typeId === 'result.register');
-    if (registrations.length > 1) {
+    if (registrations.length === 0) {
+      errors.push('每条线性工作流必须包含一个结果登记节点。');
+    } else if (registrations.length > 1) {
       errors.push('每条线性工作流最多只能包含一个结果登记节点。');
     }
 
@@ -198,11 +225,27 @@ export function validateWorkflow(definition: WorkflowDefinition): string[] {
     }
 
     const firstRegister = ordered.findIndex((node) => node.typeId === 'result.register');
-    if (firstRegister >= 0) {
-      for (const node of ordered.slice(firstRegister + 1)) {
-        if (node.typeId === 'manual.confirm' && node.config.role === 'review') {
-          errors.push(`人工复核「${node.title}」必须先于结果登记执行。`);
-        }
+    if (firstRegister >= 0 && firstRegister !== ordered.length - 1) {
+      errors.push('结果登记必须位于线性工作流的最后一步。');
+    }
+
+    let lastScanOrProcessing = -1;
+    for (let i = ordered.length - 1; i >= 0; i--) {
+      const typeId = ordered[i].typeId;
+      if (typeId === 'measurement.scan' || typeId === 'processing.scientific') {
+        lastScanOrProcessing = i;
+        break;
+      }
+    }
+
+    for (let i = 0; i < ordered.length; i++) {
+      const node = ordered[i];
+      if (node.typeId !== 'manual.confirm' || node.config.role !== 'review') continue;
+      if (lastScanOrProcessing >= 0 && i < lastScanOrProcessing) {
+        errors.push(`人工复核「${node.title}」必须在采集和科学计算完成之后执行。`);
+      }
+      if (firstRegister >= 0 && i > firstRegister) {
+        errors.push(`人工复核「${node.title}」必须先于结果登记执行。`);
       }
     }
   }

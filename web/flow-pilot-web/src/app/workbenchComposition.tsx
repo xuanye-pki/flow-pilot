@@ -179,7 +179,7 @@ function createWorkbenchComposition(
   const workflowDesigner: WorkbenchDocument = {
     key: 'workflow-designer', title: '工作流设计器', navigationKey: 'workflow-designer',
     session: workflow.session,
-    render: () => <WorkflowDesigner document={workflow} />,
+    render: ({ visible }) => <WorkflowDesigner document={workflow} visible={visible} />,
     renderExplorer: () => <WorkflowExplorer document={workflow} />,
   };
   const documents = createDocumentStore<WorkbenchDocument>(offlineWorkflow ? workflowDesigner : measurementDocument);

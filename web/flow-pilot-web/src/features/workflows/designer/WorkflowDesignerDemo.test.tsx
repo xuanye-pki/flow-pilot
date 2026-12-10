@@ -1,0 +1,142 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import type { MethodRevisionSummary, PublishedProcessingConfigSummary, WorkflowClient, WorkflowDraftResponse } from './workflowClient';
+import { createWorkflowDocument } from './workflowDocument';
+import { WorkflowDesigner } from './WorkflowDesignerDemo';
+import { chiantiDefinition } from './workflowSchema';
+
+function makeMethodRevision(revisionNumber: number, revisionId: string): MethodRevisionSummary {
+  return {
+    revisionId,
+    methodId: '22222222-2222-2222-2222-222222222201',
+    methodCode: 'CHIANTI-VIS',
+    methodName: 'Chianti 可见光方法',
+    acquisitionType: 'MpWavelengthScan',
+    revisionNumber,
+    draftVersion: revisionNumber,
+    parameters: {
+      startWavelengthNm: 780,
+      endWavelengthNm: 380,
+      intervalNm: 1,
+      scanSpeedCode: 7,
+      measurementMode: 'Absorbance',
+      slitBandwidthNm: 1,
+      uvLampEnabled: false,
+      visibleLampEnabled: true,
+      lampSwitchWavelengthNm: 340,
+    },
+    effectiveLampSwitchWavelengthNm: null,
+    expectedPointCount: 401,
+    scanSpeedNmPerMin: 960,
+    resultUnit: 'A',
+    publishedAtUtc: '2026-12-04T00:00:00Z',
+    methodType: 'Scan',
+  };
+}
+
+describe('WorkflowDesigner', () => {
+  it('keeps pathlengthDraft as a string when typing 0, decimals, or invalid text without snapping', async () => {
+    const doc = createWorkflowDocument();
+    doc.store.setState(({ nodes }) => ({
+      nodes: nodes.map((node) => ({ ...node, selected: node.id === 'colour' })),
+    }));
+
+    render(<WorkflowDesigner document={doc} />);
+
+    const input = screen.getByLabelText(/光程 \(mm\)/) as HTMLInputElement;
+    expect(input.value).toBe('2');
+
+    // Typing '0' must keep '0' visible instead of snapping to ''
+    fireEvent.change(input, { target: { value: '0' } });
+    expect(input.value).toBe('0');
+    expect(screen.getByText('光程须大于 0。')).toBeInTheDocument();
+
+    // Typing '0.' then '0.5' must not snap back to '' or 0
+    fireEvent.change(input, { target: { value: '0.' } });
+    expect(input.value).toBe('0.');
+
+    fireEvent.change(input, { target: { value: '0.5' } });
+    expect(input.value).toBe('0.5');
+    const colourAfterDecimal = doc.store.getState().nodes.find((n) => n.id === 'colour')!.data.step;
+    expect(colourAfterDecimal.typeId === 'processing.scientific' && colourAfterDecimal.config.pathlengthMm).toBe(0.5);
+
+    // Trailing decimal '2.' must stay '2.' while editing
+    fireEvent.change(input, { target: { value: '2.' } });
+    expect(input.value).toBe('2.');
+
+    // Clearing to '' must stay '' and cause validation to fail
+    fireEvent.change(input, { target: { value: '' } });
+    expect(input.value).toBe('');
+    const colourAfterClear = doc.store.getState().nodes.find((n) => n.id === 'colour')!.data.step;
+    expect(colourAfterClear.typeId === 'processing.scientific' && colourAfterClear.config.pathlengthMm).toBeLessThanOrEqual(0);
+
+    // Invalid text stays in draft and keeps pathlengthMm invalid for validation
+    fireEvent.change(input, { target: { value: 'abc' } });
+    expect(input.value).toBe('abc');
+    const colourAfterInvalid = doc.store.getState().nodes.find((n) => n.id === 'colour')!.data.step;
+    expect(colourAfterInvalid.typeId === 'processing.scientific' && colourAfterInvalid.config.pathlengthMm).toBeLessThanOrEqual(0);
+  });
+
+  it('refreshes catalogs on tab reactivation, window focus, and manual refresh so newly published methods appear', async () => {
+    const user = userEvent.setup();
+    const rev1 = makeMethodRevision(1, '11111111-1111-1111-1111-111111111101');
+    const rev2 = makeMethodRevision(2, '11111111-1111-1111-1111-111111111102');
+    const rev3 = makeMethodRevision(3, '11111111-1111-1111-1111-111111111103');
+    const rev4 = makeMethodRevision(4, '11111111-1111-1111-1111-111111111104');
+
+    let revisions = [rev1];
+    const configs: PublishedProcessingConfigSummary[] = [
+      { configId: 'wine-colour-intensity/v1', displayName: '红酒色强 (v1)', formulaRevision: 'wine-colour-intensity/v1', outputUnit: 'Abs', referencePathLengthMm: 10 },
+    ];
+    const draft: WorkflowDraftResponse = {
+      version: 1,
+      definition: structuredClone(chiantiDefinition),
+      positions: { prepare: { x: 0, y: 0 }, scan: { x: 236, y: 0 }, colour: { x: 236, y: 140 }, register: { x: 472, y: 140 } },
+      latestRevision: null,
+    };
+
+    const listMethodRevisions = vi.fn(async () => revisions);
+    const listProcessingConfigs = vi.fn(async () => configs);
+    const client: WorkflowClient = {
+      getDraft: vi.fn(async () => draft),
+      saveDraft: vi.fn(async (content, expectedVersion) => ({ ...content, version: expectedVersion + 1, latestRevision: null })),
+      validate: vi.fn(async () => ({ issues: [] })),
+      publish: vi.fn(async () => ({
+        revisionId: 'rev',
+        definitionId: chiantiDefinition.definitionId,
+        revisionNumber: 1,
+        draftVersion: 1,
+        publishedAtUtc: '2026-12-04T00:00:00Z',
+        plan: { title: draft.definition.title, steps: [], bindings: [] },
+      })),
+      listMethodRevisions,
+      listProcessingConfigs,
+    };
+
+    const doc = createWorkflowDocument(client);
+    const { rerender } = render(<WorkflowDesigner document={doc} visible={false} />);
+
+    await waitFor(() => expect(doc.store.getState().loadState).toBe('ready'));
+    expect(listMethodRevisions).toHaveBeenCalledTimes(1);
+
+    // Switching back to the Designer tab refreshes catalogs
+    revisions = [rev1, rev2];
+    rerender(<WorkflowDesigner document={doc} visible />);
+    await waitFor(() => expect(doc.store.getState().methodRevisions).toHaveLength(2));
+
+    // Window focus refreshes catalogs
+    revisions = [rev1, rev2, rev3];
+    fireEvent(window, new Event('focus'));
+    await waitFor(() => expect(doc.store.getState().methodRevisions).toHaveLength(3));
+
+    // Subtle manual refresh button refreshes catalogs
+    revisions = [rev1, rev2, rev3, rev4];
+    await user.click(screen.getByRole('button', { name: '刷新目录' }));
+    await waitFor(() => expect(doc.store.getState().methodRevisions).toHaveLength(4));
+
+    await user.click(screen.getByRole('combobox', { name: '已发布采集方法' }));
+    const listbox = await screen.findByRole('listbox');
+    expect(within(listbox).getByText(/V4/)).toBeInTheDocument();
+  });
+});
