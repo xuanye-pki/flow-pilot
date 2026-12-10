@@ -7,12 +7,12 @@ internal static class ChiantiWorkflow
 {
     public const string DefinitionId = "chianti-colour-analysis";
     public const string NodeVersion = "1.0.0";
-    public const string Manual = "manual.confirm";
-    public const string Scan = "measurement.scan";
-    public const string Processing = "processing.scientific";
-    public const string Register = "result.register";
-    public const string PreparationRole = "preparation";
-    public const string ReviewRole = "review";
+    public const string Manual = WorkflowNodeTypes.ManualConfirm;
+    public const string Scan = WorkflowNodeTypes.MeasurementScan;
+    public const string Processing = WorkflowNodeTypes.ProcessingScientific;
+    public const string Register = WorkflowNodeTypes.ResultRegister;
+    public const string PreparationRole = WorkflowStepRoles.Preparation;
+    public const string ReviewRole = WorkflowStepRoles.Review;
 
     public static readonly IReadOnlyList<string> NodeTypes = [Manual, Scan, Processing, Register];
 

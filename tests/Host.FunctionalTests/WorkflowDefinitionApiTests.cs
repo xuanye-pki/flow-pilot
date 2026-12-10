@@ -139,9 +139,13 @@ public sealed class WorkflowDefinitionApiTests
     [InlineData("invalidPathlength", "InvalidNodeParameters", "nodeId", "colour")]
     [InlineData("preparationAfterScan", "PreparationMustPrecedeScan", "nodeId", "prepare")]
     [InlineData("reviewAfterRegistration", "ReviewMustPrecedeRegistration", "nodeId", "review")]
+    [InlineData("reviewBeforeScan", "ReviewMustFollowProcessing", "nodeId", "review")]
+    [InlineData("reviewBeforeProcessing", "ReviewMustFollowProcessing", "nodeId", "review")]
+    [InlineData("missingRegistration", "RegistrationRequired", null, null)]
+    [InlineData("registrationNotLast", "RegistrationMustBeLast", "nodeId", "register")]
     [InlineData("multipleRegistrations", "MultipleRegistrationNodes", "nodeId", "register2")]
     public async Task ValidationIdentifiesTheInvalidNodeEdgeOrBinding(
-        string defect, string code, string locationProperty, string? locationId)
+        string defect, string code, string? locationProperty, string? locationId)
     {
         var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -231,6 +235,31 @@ public sealed class WorkflowDefinitionApiTests
                     {"id":"review","title":"Review","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"Check.","role":"review"}}
                     """)!);
                 edges.Add(new JsonObject { ["id"] = "fourth", ["source"] = "register", ["target"] = "review" });
+                break;
+            case "reviewBeforeScan":
+                nodes.Add(JsonNode.Parse("""
+                    {"id":"review","title":"Review","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"Check.","role":"review"}}
+                    """)!);
+                edges[0]!["target"] = "review";
+                edges.Add(new JsonObject { ["id"] = "fourth", ["source"] = "review", ["target"] = "scan" });
+                break;
+            case "reviewBeforeProcessing":
+                nodes.Add(JsonNode.Parse("""
+                    {"id":"review","title":"Review","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"Check.","role":"review"}}
+                    """)!);
+                edges[1]!["target"] = "review";
+                edges.Add(new JsonObject { ["id"] = "fourth", ["source"] = "review", ["target"] = "colour" });
+                break;
+            case "missingRegistration":
+                nodes.RemoveAt(3);
+                edges.RemoveAt(2);
+                bindings.RemoveAt(1);
+                break;
+            case "registrationNotLast":
+                nodes.Add(JsonNode.Parse($$$"""
+                    {"id":"scan2","title":"Trailing Scan","typeId":"measurement.scan","typeVersion":"1.0.0","config":{"methodRevisionId":"{{{PublishedMethodRevisionV1}}}"}}
+                    """)!);
+                edges.Add(new JsonObject { ["id"] = "fourth", ["source"] = "register", ["target"] = "scan2" });
                 break;
             case "multipleRegistrations":
                 nodes.Add(JsonNode.Parse("""
@@ -510,16 +539,19 @@ public sealed class WorkflowDefinitionApiTests
         return (await published.Content.ReadFromJsonAsync<JsonObject>())!;
     }
 
-    private static async Task AssertDiagnosticAsync(HttpResponseMessage response, string code, string locationProperty, string? locationId)
+    private static async Task AssertDiagnosticAsync(HttpResponseMessage response, string code, string? locationProperty, string? locationId)
     {
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var body = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
         var issue = Assert.Single(body["issues"]!.AsArray(), issue => issue!["code"]!.GetValue<string>() == code)!;
-        var location = issue[locationProperty];
-        Assert.NotNull(location);
-        if (locationId is not null)
+        if (locationProperty is not null)
         {
-            Assert.Equal(locationId, location.GetValue<string>());
+            var location = issue[locationProperty];
+            Assert.NotNull(location);
+            if (locationId is not null)
+            {
+                Assert.Equal(locationId, location.GetValue<string>());
+            }
         }
     }
 

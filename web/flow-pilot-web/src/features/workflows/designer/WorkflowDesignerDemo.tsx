@@ -3,7 +3,7 @@ import {
   Alert, Box, Button, Checkbox, FormControlLabel, FormGroup, FormLabel, MenuItem, Stack, Tab, Tabs, TextField, Typography,
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
-import { ArrowLeft, ArrowRight, CheckCircle2, CheckSquare2, ClipboardList, Download, FlaskConical, Plus, ScanLine } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, CheckSquare2, ClipboardList, Download, FlaskConical, Plus, RefreshCw, ScanLine } from 'lucide-react';
 import {
   Background, Controls, Handle, MarkerType, Position, ReactFlow,
   type Connection, type Edge, type NodeProps,
@@ -11,10 +11,11 @@ import {
 import '@xyflow/react/dist/style.css';
 import { useStore } from 'zustand';
 import { colors, spacing, typography } from '../../../shared/tokens/designTokens';
+import { numberIssueText, parseNumberDraft } from '../../../shared/ui/inputs/numberDraft';
 import type { MethodRevisionSummary, PublishedProcessingConfigSummary, WorkflowIssue } from './workflowClient';
 import { workflowContent, type CanvasNode, type WorkflowDocument } from './workflowDocument';
 import {
-  canConnect, linearOrder, nodeTypes, portSpecs, validateWorkflow,
+  canConnect, linearOrder, nodeTypes, portSpecs, updateInputBinding, validateWorkflow,
   type NodeTypeId, type WorkflowBinding, type WorkflowDefinition, type WorkflowNode,
 } from './workflowSchema';
 
@@ -155,6 +156,35 @@ function NodeInspector({
     ? methodRevisions.find((item) => item.revisionId === step.config.methodRevisionId)
     : undefined;
 
+  const pathlengthRules = { required: true, allowNegative: false } as const;
+  const currentPathlength = step.typeId === 'processing.scientific' ? step.config.pathlengthMm : undefined;
+  const [pathlengthDraft, setPathlengthDraft] = useState(() =>
+    currentPathlength !== undefined && Number.isFinite(currentPathlength) ? String(currentPathlength) : '');
+  const committedPathlengthRef = useRef<{ nodeId: string; value: number | undefined }>({
+    nodeId: step.id,
+    value: currentPathlength,
+  });
+
+  useEffect(() => {
+    if (step.typeId !== 'processing.scientific') return;
+    if (committedPathlengthRef.current.nodeId !== step.id ||
+        committedPathlengthRef.current.value !== step.config.pathlengthMm) {
+      committedPathlengthRef.current = { nodeId: step.id, value: step.config.pathlengthMm };
+      setPathlengthDraft(Number.isFinite(step.config.pathlengthMm) ? String(step.config.pathlengthMm) : '');
+    }
+  }, [step]);
+
+  const pathlengthCheck = step.typeId === 'processing.scientific'
+    ? parseNumberDraft(pathlengthDraft.trim(), pathlengthRules)
+    : null;
+  const pathlengthError = step.typeId !== 'processing.scientific'
+    ? undefined
+    : pathlengthCheck?.status === 'invalid'
+      ? numberIssueText(pathlengthCheck.issue, pathlengthRules)
+      : step.config.pathlengthMm <= 0
+        ? '光程须大于 0。'
+        : undefined;
+
   return (
     <Stack spacing={1.5}>
       <Box>
@@ -247,10 +277,21 @@ function NodeInspector({
             ))}
           </TextField>
           <TextField
-            type="number"
+            type="text"
             label="光程 (mm)"
-            value={step.config.pathlengthMm || ''}
-            onChange={(event) => onUpdate({ ...step, config: { ...step.config, pathlengthMm: Number(event.target.value) } })}
+            value={pathlengthDraft}
+            error={Boolean(pathlengthError)}
+            helperText={pathlengthError}
+            slotProps={{ htmlInput: { inputMode: 'decimal' } }}
+            onChange={(event) => {
+              const next = event.target.value;
+              setPathlengthDraft(next);
+              const trimmed = next.trim();
+              const parsed = parseNumberDraft(trimmed, pathlengthRules);
+              const nextValue = parsed.status === 'valid' ? Number(trimmed) : 0;
+              committedPathlengthRef.current = { nodeId: step.id, value: nextValue };
+              onUpdate({ ...step, config: { ...step.config, pathlengthMm: nextValue } });
+            }}
           />
         </>
       )}
@@ -428,7 +469,7 @@ function EdgeInspector({
   );
 }
 
-export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
+export function WorkflowDesigner({ document, visible = true }: { document: WorkflowDocument; visible?: boolean }) {
   const canvas = useRef<HTMLDivElement>(null);
   const { palette: { mode } } = useTheme();
   const palette = colors[mode];
@@ -440,7 +481,38 @@ export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
     latestRevision, methodRevisions, processingConfigs, validation, error,
   } = state;
   const [connectionMessage, setConnectionMessage] = useState('');
+  const needsInitialLoadRef = useRef(store.getState().loadState !== 'ready');
+  const wasVisibleRef = useRef(visible);
+
   useEffect(() => { void document.load(); }, [document]);
+
+  useEffect(() => {
+    if (loadState !== 'ready') {
+      needsInitialLoadRef.current = true;
+      wasVisibleRef.current = visible;
+      return;
+    }
+
+    const becameVisible = visible && !wasVisibleRef.current;
+    wasVisibleRef.current = visible;
+    if (needsInitialLoadRef.current) {
+      needsInitialLoadRef.current = false;
+      if (!becameVisible) return;
+    }
+
+    if (visible) {
+      void document.refreshCatalogs();
+    }
+  }, [document, loadState, visible]);
+
+  useEffect(() => {
+    if (loadState !== 'ready' || !visible) return;
+    const handleFocus = () => {
+      void document.refreshCatalogs();
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
+  }, [document, loadState, visible]);
 
   if (loadState !== 'ready') {
     return (
@@ -510,33 +582,10 @@ export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
     store.setState(({ bindings }) => ({ bindings: bindings.filter(({ from, to }) => !ids.has(from.nodeId) && !ids.has(to.nodeId)) }));
   }
 
-  function bindSingleInput(step: WorkflowNode, sourceId: string) {
-    const inPort = portSpecs[step.typeId].input;
-    if (!inPort) return;
-    const sourceNode = nodes.find((node) => node.id === sourceId)?.data.step;
-    const outPort = sourceNode ? portSpecs[sourceNode.typeId].output : null;
-    store.setState(({ bindings }) => ({
-      bindings: [
-        ...bindings.filter(({ to }) => !(to.nodeId === step.id && to.portId === inPort.id)),
-        ...(sourceId && outPort ? [{ from: { nodeId: sourceId, portId: outPort.id }, to: { nodeId: step.id, portId: inPort.id } }] : []),
-      ],
+  function updateBinding(step: WorkflowNode, sourceId: string, options: { multi: boolean; include: boolean }) {
+    store.setState(({ bindings, nodes }) => ({
+      bindings: updateInputBinding(bindings, nodes.map((node) => node.data.step), step, sourceId, options),
     }));
-  }
-
-  function toggleMultiInput(step: WorkflowNode, sourceId: string, checked: boolean) {
-    const inPort = portSpecs[step.typeId].input;
-    const sourceNode = nodes.find((node) => node.id === sourceId)?.data.step;
-    const outPort = sourceNode ? portSpecs[sourceNode.typeId].output : null;
-    if (!inPort || !outPort) return;
-    store.setState(({ bindings }) => {
-      const filtered = bindings.filter(({ from, to }) =>
-        !(to.nodeId === step.id && to.portId === inPort.id && from.nodeId === sourceId && from.portId === outPort.id));
-      return {
-        bindings: checked
-          ? [...filtered, { from: { nodeId: sourceId, portId: outPort.id }, to: { nodeId: step.id, portId: inPort.id } }]
-          : filtered,
-      };
-    });
   }
 
   return (
@@ -555,6 +604,10 @@ export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
           <Button component="a" variant={serverBacked ? 'text' : 'contained'} startIcon={<Download size={16} />} disabled={!canExport}
             href={canExport ? `data:application/json;charset=utf-8,${encodeURIComponent(definitionJson)}` : undefined}
             download={`${definition.definitionId}.workflow.json`}>导出定义</Button>
+          {serverBacked && (
+            <Button variant="text" startIcon={<RefreshCw size={15} />} disabled={!!busy}
+              onClick={() => void document.refreshCatalogs()}>刷新目录</Button>
+          )}
         </Stack>
         <Typography role="status" variant="caption" color={issues?.length ? 'error.main' : 'text.secondary'}>
           {busy === 'save' ? '正在保存草稿…' : busy === 'validate' ? '正在校验定义…' : busy === 'publish' ? '正在发布修订…'
@@ -648,8 +701,8 @@ export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
               linearLength={definition.nodes.length}
               onUpdate={(step) => store.setState(({ nodes }) => ({ nodes: nodes.map((node) => node.id === step.id
                 ? { ...node, data: { step }, ariaLabel: step.title } : node) }))}
-              onBindSingle={(sourceId) => bindSingleInput(selected, sourceId)}
-              onToggleMultiBind={(sourceId, checked) => toggleMultiInput(selected, sourceId, checked)}
+              onBindSingle={(sourceId) => updateBinding(selected, sourceId, { multi: false, include: Boolean(sourceId) })}
+              onToggleMultiBind={(sourceId, checked) => updateBinding(selected, sourceId, { multi: true, include: checked })}
               onSetControlNext={(targetId) => document.setControlNext(selected.id, targetId)}
               onDisconnectIncoming={() => document.disconnectIncoming(selected.id)}
               onInsertAfter={(afterNodeId) => document.insertNodeAfter(selected.id, afterNodeId)}

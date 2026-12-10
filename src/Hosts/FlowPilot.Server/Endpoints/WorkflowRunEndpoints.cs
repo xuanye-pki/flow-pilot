@@ -10,6 +10,9 @@ namespace FlowPilot.Server.Endpoints;
 
 internal static class WorkflowRunEndpoints
 {
+    private const string ColourIntensityConfigId = "wine-colour-intensity/v1";
+    private const string CompletedCalculationStatus = "Completed";
+
     public static void MapSamplesApi(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/samples");
@@ -77,35 +80,46 @@ internal static class WorkflowRunEndpoints
         [FromServices] IScientificCalculations calculations, CancellationToken ct)
     {
         var run = await runs.GetRunAsync(runId, ct);
-        if (run is { Status: WorkflowRunStatus.Completed })
+        if (run is not { Status: WorkflowRunStatus.Completed })
         {
-            var registeredIds = run.Registration?.CalculationIds.ToHashSet();
-            var calculationId = run.Calculations?.FirstOrDefault(c =>
-                    c.ConfigId == "wine-colour-intensity/v1" &&
-                    c.CalculationId is { } id &&
-                    (registeredIds is null || registeredIds.Contains(id)))?.CalculationId
-                ?? run.Result?.CalculationId;
-            if (calculationId is { } id &&
-                await calculations.GetAsync(id, ct) is
-                    { Status: "Completed", Config.ConfigId: "wine-colour-intensity/v1", Workflow: { } workflow, ResultManifest: { } manifest } calculation &&
-                workflow.RunId == runId)
-            {
-                if (calculation.Result is not { } result)
-                {
-                    return ScientificCalculationEndpoints.ArtifactError(calculation.ArtifactState ?? CalculationArtifactState.Corrupt);
-                }
-
-                var input = calculation.Input;
-                return Results.Ok(new ColourIntensityCalculation(id,
-                    new(workflow.RunId, workflow.CalculationNodeId, input.AcquisitionId, input.ArtifactId, input.OperationId,
-                        input.ContentSha256, input.PointCount, input.PathLengthMm),
-                    calculation.Config.FormulaRevision, calculation.Config.ReferencePathLengthMm, result.Readings, result.Value,
-                    calculation.Config, manifest));
-            }
+            return WorkflowResultNotFound();
         }
 
-        return Results.NotFound(new ApiErrorResponse("WorkflowResultNotFound", "此运行尚无已登记的色强结果。"));
+        var registeredIds = run.Registration?.CalculationIds.ToHashSet();
+        var calculationId = run.Calculations?.FirstOrDefault(c =>
+                c.ConfigId == ColourIntensityConfigId &&
+                c.CalculationId is { } id &&
+                (registeredIds is null || registeredIds.Contains(id)))?.CalculationId
+            ?? run.Result?.CalculationId;
+        if (calculationId is not { } targetId)
+        {
+            return WorkflowResultNotFound();
+        }
+
+        var (loaded, error) = await LoadCompletedCalculationAsync(
+            runId,
+            targetId,
+            calculations,
+            "WorkflowResultNotFound",
+            "此运行尚无已登记的色强结果。",
+            ColourIntensityConfigId,
+            ct);
+        if (error is not null)
+        {
+            return error;
+        }
+
+        var (calculation, workflow, result, manifest) = loaded!;
+        var input = calculation.Input;
+        return Results.Ok(new ColourIntensityCalculation(targetId,
+            new(workflow.RunId, workflow.CalculationNodeId, input.AcquisitionId, input.ArtifactId, input.OperationId,
+                input.ContentSha256, input.PointCount, input.PathLengthMm),
+            calculation.Config.FormulaRevision, calculation.Config.ReferencePathLengthMm, result.Readings, result.Value,
+            calculation.Config, manifest));
     }
+
+    private static IResult WorkflowResultNotFound() =>
+        Results.NotFound(new ApiErrorResponse("WorkflowResultNotFound", "此运行尚无已登记的色强结果。"));
 
     private static async Task<IResult> GetResultsAsync(Guid runId, [FromServices] IWorkflowRuns runs,
         [FromServices] IWorkflowRevisions revisions, [FromServices] IScientificCalculations calculations,
@@ -133,7 +147,11 @@ internal static class WorkflowRunEndpoints
             var acquisition = measurement is not null
                 ? await measurement.GetAcquisitionAsync(output.AcquisitionId, ct)
                 : null;
-            var snapshot = acquisition?.MethodSnapshot ?? BuildFallbackSnapshot(scan);
+            if (acquisition is null)
+            {
+                return Results.NotFound(new ApiErrorResponse("AcquisitionSnapshotNotFound", "未找到正式结果对应的采集快照记录。"));
+            }
+
             var scanTitle = stepTitles.GetValueOrDefault(scan.NodeId, scan.NodeId);
             registeredAcquisitions.Add(new(
                 scan.NodeId,
@@ -145,7 +163,7 @@ internal static class WorkflowRunEndpoints
                 output.ArtifactId,
                 evidence.ReceivedPointCount,
                 evidence.ExpectedPointCount,
-                snapshot));
+                acquisition.MethodSnapshot));
         }
 
         var calcsById = (run.Calculations ?? [])
@@ -155,18 +173,20 @@ internal static class WorkflowRunEndpoints
         var registeredResults = new List<WorkflowRegisteredResult>(registration.CalculationIds.Count);
         foreach (var calculationId in registration.CalculationIds)
         {
-            var calculation = await calculations.GetAsync(calculationId, ct);
-            if (calculation is not { Status: "Completed", Workflow: { } workflow, ResultManifest: { } manifest } ||
-                workflow.RunId != runId)
+            var (loaded, error) = await LoadCompletedCalculationAsync(
+                runId,
+                calculationId,
+                calculations,
+                "WorkflowResultsNotFound",
+                "此运行尚无已登记的正式结果。",
+                requiredConfigId: null,
+                ct);
+            if (error is not null)
             {
-                return Results.NotFound(new ApiErrorResponse("WorkflowResultsNotFound", "此运行尚无已登记的正式结果。"));
+                return error;
             }
 
-            if (calculation.Result is not { } result)
-            {
-                return ScientificCalculationEndpoints.ArtifactError(calculation.ArtifactState ?? CalculationArtifactState.Corrupt);
-            }
-
+            var (calculation, workflow, result, manifest) = loaded!;
             var nodeTitle = calcsById.TryGetValue(calculationId, out var calcExec)
                 ? calcExec.NodeTitle
                 : stepTitles.GetValueOrDefault(workflow.CalculationNodeId, workflow.CalculationNodeId);
@@ -208,23 +228,36 @@ internal static class WorkflowRunEndpoints
             confirmations));
     }
 
-    private static PassiveScanMethodSnapshot BuildFallbackSnapshot(WorkflowScanExecution scan) =>
-        new(scan.Parameters.StartNm,
-            scan.Parameters.EndNm,
-            scan.Parameters.IntervalNm,
-            checked((uint)scan.Parameters.SpeedCode),
-            scan.Parameters.ExpectedPointCount,
-            "PassiveScan",
-            1,
-            string.Empty,
-            SourceKind: "PublishedMethod",
-            MethodId: scan.Parameters.MethodId,
-            MethodCode: scan.Parameters.MethodCode,
-            MethodName: scan.Parameters.MethodName,
-            MethodRevisionId: scan.Parameters.MethodRevisionId,
-            MethodRevisionNumber: scan.Parameters.MethodRevisionNumber,
-            MeasurementMode: scan.Parameters.MeasurementMode,
-            ResultUnit: scan.Parameters.ResultUnit);
+    private sealed record LoadedCompletedCalculation(
+        CalculationExecution Execution,
+        WorkflowCalculationOrigin Workflow,
+        CalculationResult Result,
+        CalculationResultManifest Manifest);
+
+    private static async Task<(LoadedCompletedCalculation? Calculation, IResult? Error)> LoadCompletedCalculationAsync(
+        Guid runId,
+        Guid calculationId,
+        IScientificCalculations calculations,
+        string notFoundCode,
+        string notFoundMessage,
+        string? requiredConfigId,
+        CancellationToken ct)
+    {
+        var calculation = await calculations.GetAsync(calculationId, ct);
+        if (calculation is not { Status: CompletedCalculationStatus, Workflow: { } workflow, ResultManifest: { } manifest } ||
+            workflow.RunId != runId ||
+            (requiredConfigId is not null && calculation.Config.ConfigId != requiredConfigId))
+        {
+            return (null, Results.NotFound(new ApiErrorResponse(notFoundCode, notFoundMessage)));
+        }
+
+        if (calculation.Result is not { } result)
+        {
+            return (null, ScientificCalculationEndpoints.ArtifactError(calculation.ArtifactState ?? CalculationArtifactState.Corrupt));
+        }
+
+        return (new(calculation, workflow, result, manifest), null);
+    }
 
     private static async Task<IResult> ConfirmAsync(Guid runId, Guid waitId, ConfirmPreparationRequest request,
         [FromServices] IWorkflowRuns runs, [FromServices] IWorkflowRevisions revisions,
@@ -248,7 +281,7 @@ internal static class WorkflowRunEndpoints
         }
 
         var activeWait = run.CurrentWait ?? (run.Preparation is { } prep
-            ? new WorkflowRunWait(prep.WaitId, run.CurrentStep.Id, run.CurrentStep.Title, "preparation", prep.Instruction, prep.Receipt)
+            ? new WorkflowRunWait(prep.WaitId, run.CurrentStep.Id, run.CurrentStep.Title, WorkflowStepRoles.Preparation, prep.Instruction, prep.Receipt)
             : null);
 
         if (activeWait is null || activeWait.Receipt is not null || activeWait.WaitId != waitId)
@@ -264,7 +297,7 @@ internal static class WorkflowRunEndpoints
             {
                 if (revision.Plan.Steps[i].Id == activeWait.NodeId)
                 {
-                    nextIsScan = revision.Plan.Steps[i + 1].TypeId == "measurement.scan";
+                    nextIsScan = revision.Plan.Steps[i + 1].TypeId == WorkflowNodeTypes.MeasurementScan;
                     break;
                 }
             }
