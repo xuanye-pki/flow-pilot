@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Workbench } from './Workbench';
@@ -2054,6 +2054,377 @@ it('reopens the same Chianti run in the workbench, confirms preparation, and ren
     expect(panel().getByText('7.7 Abs')).toBeInTheDocument();
     expect(panel().getByText('wine-colour-intensity/v1 (wine-colour-intensity/v1)')).toBeInTheDocument();
     expect(panel().getByText('sha-calc-1')).toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}, 15_000);
+
+it('configures dual processing nodes sharing the scan spectrum, inserts into the control path, binds both results, and publishes', async () => {
+  const user = userEvent.setup();
+  const methodRev1 = '11111111-1111-1111-1111-111111111101';
+  const methodRevisions = [
+    {
+      revisionId: methodRev1,
+      methodId: '22222222-2222-2222-2222-222222222201',
+      methodCode: 'CHIANTI-VIS',
+      methodName: 'Chianti 可见光方法',
+      acquisitionType: 'MpWavelengthScan',
+      revisionNumber: 1,
+      draftVersion: 1,
+      parameters: {
+        startWavelengthNm: 780,
+        endWavelengthNm: 380,
+        intervalNm: 1,
+        scanSpeedCode: 7,
+        measurementMode: 'Absorbance',
+        slitBandwidthNm: 1,
+        uvLampEnabled: false,
+        visibleLampEnabled: true,
+        lampSwitchWavelengthNm: 340,
+      },
+      effectiveLampSwitchWavelengthNm: null,
+      expectedPointCount: 401,
+      scanSpeedNmPerMin: 960,
+      resultUnit: 'A',
+      publishedAtUtc: '2026-12-04T00:00:00Z',
+      methodType: 'Scan',
+    },
+  ];
+  const processingConfigs = [
+    { configId: 'wine-colour-intensity/v1', displayName: '红酒色强 (v1)', formulaRevision: 'wine-colour-intensity/v1', outputUnit: 'Abs', referencePathLengthMm: 10 },
+    { configId: 'wine-hue/v1', displayName: '红酒色调 (v1)', formulaRevision: 'wine-hue/v1', outputUnit: '1', referencePathLengthMm: 10 },
+  ];
+  const initialDef = structuredClone(chiantiDefinition);
+  const scanNode = initialDef.nodes.find((n) => n.typeId === 'measurement.scan');
+  if (scanNode && scanNode.typeId === 'measurement.scan') scanNode.config.methodRevisionId = methodRev1;
+
+  let draft: WorkflowDraftResponse = {
+    version: 1,
+    definition: initialDef,
+    positions: { prepare: { x: 0, y: 0 }, scan: { x: 236, y: 0 }, colour: { x: 236, y: 140 }, register: { x: 472, y: 140 } },
+    latestRevision: null,
+  };
+  let lastSavedDef: WorkflowContent['definition'] | null = null;
+  const revisionId = '7fafb71f-8b04-4c76-83d7-eeefaf0137a7';
+
+  const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+    const request = input as Request;
+    const path = new URL(request.url).pathname;
+    if (path === '/api/instruments') return Response.json([]);
+    if (path === '/api/system/status') return Response.json(makeOpenStatus());
+    if (path === '/api/methods/revisions') return Response.json(methodRevisions);
+    if (path === '/api/scientific-calculations/configs') return Response.json(processingConfigs);
+    if (path === '/api/workflows/chianti/draft' && request.method === 'GET') return Response.json(draft);
+    if (path === '/api/workflows/chianti/draft' && request.method === 'PUT') {
+      const { expectedVersion, ...content } = await request.json() as WorkflowContent & { expectedVersion: number };
+      expect(expectedVersion).toBe(draft.version);
+      lastSavedDef = content.definition;
+      draft = { ...draft, ...content, version: draft.version + 1 };
+      return Response.json(draft);
+    }
+    if (path === '/api/workflows/chianti/validate') {
+      return Response.json({ issues: [] });
+    }
+    if (path === '/api/workflows/chianti/revisions') {
+      const revision = {
+        revisionId, definitionId: draft.definition.definitionId, revisionNumber: 1,
+        draftVersion: draft.version, publishedAtUtc: '2026-12-04T00:00:00Z',
+      };
+      draft = { ...draft, latestRevision: revision };
+      return Response.json(revision, { status: 201 });
+    }
+    return Response.json({ code: 'NotFound' }, { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetchImpl);
+
+  try {
+    render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
+    await user.click(screen.getByRole('button', { name: '打开工作流设计器' }));
+    await screen.findByRole('button', { name: '添加科学计算' }, { timeout: 5_000 });
+
+    await user.click(screen.getByRole('button', { name: '添加科学计算' }));
+    const titleInput = await screen.findByLabelText('节点名称');
+    await user.clear(titleInput);
+    await user.type(titleInput, '色调计算');
+
+    await user.click(screen.getByRole('combobox', { name: '处理配置' }));
+    await user.click(await screen.findByRole('option', { name: /红酒色调/ }));
+
+    await user.click(screen.getByRole('combobox', { name: '输入 · 保存的原谱' }));
+    await user.click(await screen.findByRole('option', { name: '可见光扫描' }));
+
+    await user.click(screen.getByRole('combobox', { name: '插入到节点之后' }));
+    await user.click(await screen.findByRole('option', { name: '色强计算' }));
+    expect(screen.getByLabelText('控制前驱节点')).toHaveValue('色强计算');
+
+    // Verify disconnecting and manually reconnecting via NodeInspector control-edge actions
+    await user.click(screen.getByRole('button', { name: '断开前驱' }));
+    expect(screen.getByLabelText('控制前驱节点')).toHaveValue('无（起点或未连接）');
+    await user.click(screen.getByRole('button', { name: '断开后继' }));
+    await user.click(screen.getByRole('combobox', { name: '控制后继节点' }));
+    await user.click(await screen.findByRole('option', { name: '结果登记' }));
+    fireEvent.click(screen.getByText('色强计算'));
+    await user.click(screen.getByRole('combobox', { name: '控制后继节点' }));
+    await user.click(await screen.findByRole('option', { name: '色调计算' }));
+
+    // Select 结果登记 on canvas and bind both colour and hue
+    fireEvent.click(screen.getByText('result.register'));
+    const colourCheckbox = await screen.findByRole('checkbox', { name: '色强计算' });
+    const hueCheckbox = screen.getByRole('checkbox', { name: '色调计算' });
+    expect(colourCheckbox).toBeChecked();
+    expect(hueCheckbox).not.toBeChecked();
+    await user.click(hueCheckbox);
+    expect(hueCheckbox).toBeChecked();
+    expect(screen.getByText('输入 · 正式计算结果 (2 项已绑定)')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '保存草稿' }));
+    expect(await screen.findByText('草稿版本 2')).toBeInTheDocument();
+    expect(lastSavedDef).not.toBeNull();
+    expect(lastSavedDef!.nodes).toHaveLength(5);
+    expect(lastSavedDef!.edges).toHaveLength(4);
+    expect(lastSavedDef!.bindings).toHaveLength(4);
+    expect(lastSavedDef!.bindings.filter((b) => b.from.nodeId === 'scan' && b.from.portId === 'spectrum')).toHaveLength(2);
+    expect(lastSavedDef!.bindings.filter((b) => b.to.nodeId === 'register' && b.to.portId === 'results')).toHaveLength(2);
+
+    await user.click(screen.getByRole('button', { name: '校验定义' }));
+    expect(await screen.findByText('定义校验通过。')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '发布修订' }));
+    expect(await screen.findByText('已发布 V1')).toHaveAttribute('title', revisionId);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}, 15_000);
+
+it('renders dual registered results sharing one raw spectrum and preserves completed calculation evidence on second calculation failure', async () => {
+  const user = userEvent.setup();
+  const sample = { sampleId: 'e6f8f642-dd2d-4d71-a565-111111111111', name: 'Chianti Dual' };
+  const partialSample = { sampleId: 'e6f8f642-dd2d-4d71-a565-999999999999', name: 'Chianti Partial' };
+  const revision = {
+    revisionId: 'e6f8f642-dd2d-4d71-a565-222222222222', definitionId: 'chianti-colour-analysis',
+    revisionNumber: 2, draftVersion: 2, publishedAtUtc: '2026-12-04T00:00:00Z',
+  };
+  const dualRunId = 'e6f8f642-dd2d-4d71-a565-777777777778';
+  const partialRunId = 'e6f8f642-dd2d-4d71-a565-777777777779';
+
+  const dualRun = {
+    runId: dualRunId, sample, revision, workflowTitle: 'Chianti 色强与色调分析',
+    status: 'Completed', startedAtUtc: '2026-12-04T00:10:00Z',
+    currentStep: { id: 'register', title: '结果登记', typeId: 'result.register', typeVersion: '1.0.0' },
+    preparation: null,
+  };
+  const dualResults = {
+    runId: dualRunId,
+    sample,
+    revision,
+    workflowTitle: 'Chianti 色强与色调分析',
+    registrationNodeId: 'register',
+    registeredAtUtc: '2026-12-04T00:15:00Z',
+    acquisitions: [{
+      scanNodeId: 'scan',
+      scanNodeTitle: '可见光扫描',
+      acquisitionId: 'acq-dual-1',
+      requestId: 'req-dual-1',
+      operationId: 'op-dual-1',
+      instrumentId: 'inst-phoenix-1',
+      artifactId: 'art-spec-shared',
+      receivedPointCount: 401,
+      expectedPointCount: 401,
+      methodSnapshot: {
+        startWavelengthNm: 780,
+        endWavelengthNm: 380,
+        intervalNm: 1,
+        scanSpeedCode: 7,
+        expectedPointCount: 401,
+        actionType: 'PassiveScan',
+        actionVersion: 1,
+        semanticDigest: 'digest-dual',
+        methodCode: 'CHIANTI-VIS',
+        methodName: 'Chianti 可见光方法',
+        methodRevisionId: '11111111-1111-1111-1111-111111111101',
+        methodRevisionNumber: 1,
+        measurementMode: 'Absorbance',
+        resultUnit: 'A',
+        slitBandwidthNm: 1,
+      },
+    }],
+    results: [
+      {
+        calculationNodeId: 'colour',
+        calculationNodeTitle: '色强计算',
+        calculationId: 'calc-colour-1',
+        input: {
+          artifactId: 'art-spec-shared',
+          acquisitionId: 'acq-dual-1',
+          operationId: 'op-dual-1',
+          contentSha256: 'sha-spec-shared',
+          pointCount: 401,
+          pathLengthMm: 2,
+        },
+        config: {
+          configId: 'wine-colour-intensity/v1',
+          formulaRevision: 'wine-colour-intensity/v1',
+          numericPolicy: 'finite-binary64/as-written/v1',
+          referencePathLengthMm: 10,
+          steps: [],
+        },
+        result: {
+          value: 7.7,
+          unit: 'Abs',
+          readings: [{ wavelengthNm: 420, absorbance: 0.657, normalizedAbsorbance: 3.285 }],
+          scalarValues: { 'value.A420': 0.657 },
+        },
+        resultManifest: { artifactId: 'art-calc-colour', formatId: 'json', contentSha256: 'sha-calc-colour', byteLength: 128 },
+        provenance: { calculationId: 'calc-colour-1', attemptId: 'att-colour-1', numericPolicy: 'finite-binary64/as-written/v1', steps: [] },
+      },
+      {
+        calculationNodeId: 'hue',
+        calculationNodeTitle: '色调计算',
+        calculationId: 'calc-hue-2',
+        input: {
+          artifactId: 'art-spec-shared',
+          acquisitionId: 'acq-dual-1',
+          operationId: 'op-dual-1',
+          contentSha256: 'sha-spec-shared',
+          pointCount: 401,
+          pathLengthMm: 2,
+        },
+        config: {
+          configId: 'wine-hue/v1',
+          formulaRevision: 'wine-hue/v1',
+          numericPolicy: 'finite-binary64/as-written/v1',
+          referencePathLengthMm: 10,
+          steps: [],
+        },
+        result: {
+          value: 0.9,
+          unit: '1',
+          readings: [{ wavelengthNm: 520, absorbance: 0.73, normalizedAbsorbance: 3.65 }],
+          scalarValues: { 'value.A520': 0.73 },
+        },
+        resultManifest: { artifactId: 'art-calc-hue', formatId: 'json', contentSha256: 'sha-calc-hue', byteLength: 128 },
+        provenance: { calculationId: 'calc-hue-2', attemptId: 'att-hue-2', numericPolicy: 'finite-binary64/as-written/v1', steps: [] },
+      },
+    ],
+    confirmations: [],
+  };
+
+  const partialRun = {
+    runId: partialRunId, sample: partialSample, revision, workflowTitle: 'Chianti 色强与色调分析',
+    status: 'CalculationNeedsAttention', startedAtUtc: '2026-12-04T00:20:00Z',
+    currentStep: { id: 'hue', title: '色调计算', typeId: 'processing.scientific', typeVersion: '1.0.0' },
+    preparation: null,
+    scan: {
+      idempotencyKey: 'scan-key-partial',
+      target: { instrumentId: 'inst-phoenix-1', displayName: 'Chianti 仪器', serialNumber: 'SIM-1', isSimulated: true },
+      parameters: {
+        methodRevisionId: '11111111-1111-1111-1111-111111111101',
+        methodId: '22222222-2222-2222-2222-222222222201',
+        methodCode: 'CHIANTI-VIS',
+        methodName: 'Chianti 可见光方法',
+        methodRevisionNumber: 1,
+        startNm: 780,
+        endNm: 380,
+        intervalNm: 1,
+        speedCode: 7,
+        measurementMode: 'Absorbance',
+        resultUnit: 'A',
+        expectedPointCount: 401,
+      },
+      phase: 'HandedOff',
+      claimedAtUtc: '2026-12-04T00:20:05Z',
+      evidence: {
+        acquisitionId: 'acq-partial-1',
+        requestId: 'req-partial-1',
+        operationId: 'op-partial-1',
+        acquisitionState: 'Completed',
+        coverageState: 'Full',
+        receivedPointCount: 401,
+        expectedPointCount: 401,
+        artifactId: 'art-spec-partial',
+      },
+      output: { acquisitionId: 'acq-partial-1', artifactId: 'art-spec-partial' },
+      nodeId: 'scan',
+    },
+    result: { calculationId: 'calc-partial-hue', failureCode: 'ExpressionEvaluationFailed', reason: 'Division by zero in expression.' },
+    calculations: [
+      {
+        nodeId: 'colour',
+        nodeTitle: '色强计算',
+        configId: 'wine-colour-intensity/v1',
+        pathLengthMm: 2,
+        sourceNodeId: 'scan',
+        calculationId: 'calc-partial-colour',
+        status: 'Completed',
+      },
+      {
+        nodeId: 'hue',
+        nodeTitle: '色调计算',
+        configId: 'wine-hue/v1',
+        pathLengthMm: 2,
+        sourceNodeId: 'scan',
+        calculationId: 'calc-partial-hue',
+        status: 'NeedsAttention',
+        failureCode: 'ExpressionEvaluationFailed',
+        reason: 'Division by zero in expression.',
+      },
+    ],
+  };
+
+  const runsPath = '/api/workflows/chianti/runs';
+  const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+    const request = input as Request;
+    const path = new URL(request.url).pathname;
+    if (path === '/api/instruments') return Response.json([]);
+    if (path === '/api/system/status') return Response.json(makeOpenStatus());
+    if (path === '/api/workflows/chianti/revisions') return Response.json([revision]);
+    if (path === '/api/samples') return Response.json([sample, partialSample]);
+    if (path === runsPath) {
+      return Response.json([
+        { ...dualRun, revisionNumber: revision.revisionNumber },
+        { ...partialRun, revisionNumber: revision.revisionNumber },
+      ]);
+    }
+    if (path === runsPath + '/scan-target') return Response.json({ target: null });
+    if (path === runsPath + '/' + dualRunId) return Response.json(dualRun);
+    if (path === runsPath + '/' + dualRunId + '/results') return Response.json(dualResults);
+    if (path === runsPath + '/' + partialRunId) return Response.json(partialRun);
+    if (path === runsPath + '/' + partialRunId + '/results') return Response.json({ code: 'WorkflowResultsNotFound' }, { status: 404 });
+    return Response.json({ code: 'NotFound' }, { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetchImpl);
+
+  try {
+    render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
+    await user.click(screen.getByRole('button', { name: '打开 工作流运行' }));
+
+    // 1. Verify partial failure run displays completed 1st calc + failed 2nd calc + raw .sp without registration
+    await user.click(await screen.findByRole('button', { name: '打开运行 Chianti Partial' }, { timeout: 5_000 }));
+    const partialPanel = within(screen.getByRole('tabpanel', { name: '运行 · Chianti Partial' }));
+    expect(await partialPanel.findByText('色强计算 · 已完成', undefined, { timeout: 5_000 })).toBeInTheDocument();
+    expect(partialPanel.getByText('calc-partial-colour')).toBeInTheDocument();
+    expect(partialPanel.getByRole('link', { name: '下载计算产物' }))
+      .toHaveAttribute('href', '/api/scientific-calculations/calc-partial-colour/artifact');
+    expect(partialPanel.getByText('色调计算 · 待处置')).toBeInTheDocument();
+    expect(partialPanel.getByText('calc-partial-hue')).toBeInTheDocument();
+    expect(partialPanel.getByText(/ExpressionEvaluationFailed · Division by zero in expression\./)).toBeInTheDocument();
+    expect(partialPanel.getByRole('link', { name: '下载原始 .sp' }))
+      .toHaveAttribute('href', '/api/acquisitions/acq-partial-1/sp');
+    expect(partialPanel.queryByText(/已完成结果登记/)).not.toBeInTheDocument();
+
+    // 2. Verify completed dual-result run displays both results and shared spectrum ArtifactId
+    await user.click(screen.getByRole('tab', { name: '工作流运行' }));
+    const runsPanel = within(screen.getByRole('tabpanel', { name: '工作流运行' }));
+    await user.click(await runsPanel.findByRole('tab', { name: '结果历史' }));
+    await user.click(await runsPanel.findByRole('button', { name: '打开结果 Chianti Dual' }));
+    const dualPanel = within(screen.getByRole('tabpanel', { name: '运行 · Chianti Dual' }));
+    expect(await dualPanel.findByText(/已完成结果登记（2 项正式结果/)).toBeInTheDocument();
+    expect(dualPanel.getByText('7.7 Abs')).toBeInTheDocument();
+    expect(dualPanel.getByText('0.9 1')).toBeInTheDocument();
+    expect(dualPanel.getByText('calc-colour-1')).toBeInTheDocument();
+    expect(dualPanel.getByText('calc-hue-2')).toBeInTheDocument();
+    expect(dualPanel.getByText('wine-colour-intensity/v1 (wine-colour-intensity/v1)')).toBeInTheDocument();
+    expect(dualPanel.getByText('wine-hue/v1 (wine-hue/v1)')).toBeInTheDocument();
+    expect(dualPanel.getAllByText('art-spec-shared')).toHaveLength(3);
   } finally {
     vi.unstubAllGlobals();
   }

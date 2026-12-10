@@ -103,6 +103,24 @@ export function canConnect(edges: WorkflowEdge[], source: string, target: string
   return true;
 }
 
+export function insertAfter(
+  edges: WorkflowEdge[],
+  nodeId: string,
+  afterNodeId: string,
+  makeEdgeId: () => string = () => crypto.randomUUID(),
+): WorkflowEdge[] | null {
+  if (!nodeId || !afterNodeId || nodeId === afterNodeId) return null;
+  if (edges.some((edge) => edge.source === nodeId || edge.target === nodeId)) return null;
+
+  const existingOutgoing = edges.find((edge) => edge.source === afterNodeId);
+  const kept = existingOutgoing ? edges.filter((edge) => edge.id !== existingOutgoing.id) : edges;
+  const nextEdges: WorkflowEdge[] = [...kept, { id: makeEdgeId(), source: afterNodeId, target: nodeId }];
+  if (existingOutgoing) {
+    nextEdges.push({ id: makeEdgeId(), source: nodeId, target: existingOutgoing.target });
+  }
+  return nextEdges;
+}
+
 export function linearOrder(nodes: Map<string, WorkflowNode>, edges: WorkflowEdge[]): Map<string, number> | null {
   if (nodes.size === 0 || edges.length !== nodes.size - 1) return null;
 

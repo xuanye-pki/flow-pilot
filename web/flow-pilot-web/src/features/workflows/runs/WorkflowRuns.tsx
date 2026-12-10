@@ -320,6 +320,37 @@ function ScanProgress({ scan }: { scan: NonNullable<WorkflowRun['scan']> }) {
   </Box>;
 }
 
+function CalculationSteps({ calculations }: { calculations: NonNullable<WorkflowRun['calculations']> }) {
+  return <Box sx={sectionContent}>
+    {calculations.map((calc) => (
+      <Box key={calc.nodeId} sx={{ borderTop: 1, borderColor: 'divider', pt: 1.5, '&:first-of-type': { borderTop: 0, pt: 0 } }}>
+        <Typography variant="h3" sx={{ mb: 1 }}>
+          {calc.nodeTitle} · {calc.status === 'Completed' ? '已完成' : '待处置'}
+        </Typography>
+        <Box component="dl" sx={{ ...sectionContent, m: 0, p: 0, gridTemplateColumns: { sm: 'repeat(2, minmax(0, 1fr))' } }}>
+          <RunFact label="处理配置" value={calc.configId} mono />
+          <RunFact label="实际光程" value={`${calc.pathLengthMm} mm`} />
+          <RunFact label="输入原谱节点" value={calc.sourceNodeId} mono />
+          {calc.calculationId && <RunFact label="计算 ID" value={calc.calculationId} mono />}
+        </Box>
+        {(calc.failureCode || calc.reason) && (
+          <Alert severity="warning" role="status" sx={{ mt: 1 }}>
+            {calc.failureCode ? `${calc.failureCode} · ` : ''}{calc.reason ?? '科学计算待处置'}
+          </Alert>
+        )}
+        {calc.status === 'Completed' && calc.calculationId && (
+          <Box sx={{ ...actions, mt: 1 }}>
+            <Button component="a" variant="outlined" size="small" download
+              href={`/api/scientific-calculations/${encodeURIComponent(calc.calculationId)}/artifact`}>
+              下载计算产物
+            </Button>
+          </Box>
+        )}
+      </Box>
+    ))}
+  </Box>;
+}
+
 function RegisteredResults({ record }: { record: WorkflowRegistrationRecord }) {
   return <Box sx={sectionContent}>
     <Alert severity="success" role="status">
@@ -464,19 +495,22 @@ export function WorkflowRunDetails({ client, runId }: { client: WorkflowRunClien
         <div className="wb-section-head"><h2>可见光扫描</h2></div>
         {run.scan ? <ScanProgress scan={run.scan} /> : <ScanStart client={client} run={run} target={target.data?.target} />}
       </section>}
-      {(run.scan?.output || completed || run.status === 'CalculationNeedsAttention') && <section aria-label="计算与登记结果">
+      {(run.scan?.output || completed || run.status === 'CalculationNeedsAttention' || (run.calculations?.length ?? 0) > 0) && <section aria-label="计算与登记结果">
         <div className="wb-section-head"><h2>计算与登记结果</h2></div>
-        {results.data ? <RegisteredResults record={results.data} /> : <Box sx={sectionContent}>
-          <WorkflowError error={results.error} fallback="无法读取已登记的正式结果。" />
-          {run.status === 'CalculationNeedsAttention'
-            ? <Alert severity="warning" role="status">
-                {run.result?.reason ?? statusLabels[run.status]}
-                {run.result?.calculationId ? ` (计算 ID: ${run.result.calculationId})` : ''}
-              </Alert>
-            : !results.error && <Alert severity="info" role="status">
-                {completed ? '正在读取已登记结果…' : statusLabels[run.status]}
-              </Alert>}
-        </Box>}
+        {results.data ? <RegisteredResults record={results.data} /> : <>
+          {(run.calculations?.length ?? 0) > 0 && <CalculationSteps calculations={run.calculations!} />}
+          <Box sx={sectionContent}>
+            <WorkflowError error={results.error} fallback="无法读取已登记的正式结果。" />
+            {run.status === 'CalculationNeedsAttention' && !(run.calculations?.some((c) => c.failureCode || c.reason))
+              ? <Alert severity="warning" role="status">
+                  {run.result?.reason ?? statusLabels[run.status]}
+                  {run.result?.calculationId ? ` (计算 ID: ${run.result.calculationId})` : ''}
+                </Alert>
+              : run.status !== 'CalculationNeedsAttention' && !results.error && <Alert severity="info" role="status">
+                  {completed ? '正在读取已登记结果…' : statusLabels[run.status]}
+                </Alert>}
+          </Box>
+        </>}
       </section>}
     </>}
   </div>;

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { canConnect, chiantiDefinition, makeNode, validateWorkflow, type WorkflowDefinition } from './workflowSchema';
+import {
+  canConnect, chiantiDefinition, insertAfter, linearOrder, makeNode, validateWorkflow,
+  type WorkflowDefinition, type WorkflowNode,
+} from './workflowSchema';
 
 const rev1 = '11111111-1111-1111-1111-111111111101';
 
@@ -133,5 +136,35 @@ describe('Workflow Schema v1 generic linear model', () => {
     twoRegs.edges.push({ id: 'e4', source: 'register', target: 'register2' });
     twoRegs.bindings.push({ from: { nodeId: 'colour', portId: 'result' }, to: { nodeId: 'register2', portId: 'results' } });
     expect(validateWorkflow(twoRegs)).toContain('每条线性工作流最多只能包含一个结果登记节点。');
+  });
+
+  it('inserts an unattached node after an existing node in the linear control path', () => {
+    const def = configuredChianti();
+    const hue: WorkflowNode = {
+      id: 'hue',
+      title: '色调计算',
+      typeId: 'processing.scientific',
+      typeVersion: '1.0.0',
+      config: { configId: 'wine-hue/v1', pathlengthMm: 2 },
+    };
+    def.nodes.push(hue);
+
+    // Self or already-connected node cannot be inserted
+    expect(insertAfter(def.edges, 'hue', 'hue')).toBeNull();
+    expect(insertAfter(def.edges, 'colour', 'scan')).toBeNull();
+
+    const updated = insertAfter(def.edges, 'hue', 'colour');
+    expect(updated).not.toBeNull();
+    const order = linearOrder(new Map(def.nodes.map((n) => [n.id, n])), updated!);
+    expect([...order!.entries()].sort((a, b) => a[1] - b[1]).map(([id]) => id))
+      .toEqual(['prepare', 'scan', 'colour', 'hue', 'register']);
+
+    // Inserting after the tail node appends to the end
+    const review = { ...makeNode('manual.confirm', 'tail'), title: '尾节点' };
+    const appended = insertAfter(updated!, 'tail', 'register');
+    expect(appended).not.toBeNull();
+    const tailOrder = linearOrder(new Map([...def.nodes, review].map((n) => [n.id, n])), appended!);
+    expect([...tailOrder!.entries()].sort((a, b) => a[1] - b[1]).map(([id]) => id))
+      .toEqual(['prepare', 'scan', 'colour', 'hue', 'register', 'tail']);
   });
 });
