@@ -52,6 +52,7 @@ public sealed class OpenApiContractTests
             AssertEndpointOperation(paths, "/api/workflows/chianti/revisions", "get", "200");
             AssertEndpointOperation(paths, "/api/workflows/chianti/revisions/latest", "get", "200");
             AssertEndpointOperation(paths, "/api/workflows/chianti/revisions/{revisionId}", "get", "200");
+            AssertEndpointOperation(paths, "/api/workflows/chianti/runs/{runId}/results", "get", "200");
             AssertEndpointOperation(paths, "/api/methods/capabilities/lambda35-peak", "get", "200");
             AssertEndpointOperation(paths, "/api/methods", "get", "200");
             AssertEndpointOperation(paths, "/api/methods", "post", "201");
@@ -60,6 +61,7 @@ public sealed class OpenApiContractTests
             AssertEndpointOperation(paths, "/api/methods/{methodId}/validate", "post", "200");
             AssertEndpointOperation(paths, "/api/methods/{methodId}/revisions", "post", "201");
             AssertEndpointOperation(paths, "/api/methods/revisions", "get", "200");
+            AssertEndpointOperation(paths, "/api/scientific-calculations/configs", "get", "200");
             AssertEndpointOperation(paths, "/api/scientific-calculations", "post", "403");
             AssertEndpointOperation(paths, "/api/scientific-calculations/{calculationId}", "get", "200");
             AssertEndpointOperation(paths, "/api/scientific-calculations/{calculationId}/artifact", "get", "409");

@@ -18,8 +18,14 @@ internal sealed class WorkflowScanCoordinator(
         {
             var method = scan.Parameters;
             result = await measurement.StartAcquisitionAsync(new(
-                scan.IdempotencyKey, scan.Target.InstrumentId, method.StartNm, method.EndNm,
-                method.IntervalNm, checked((uint)method.SpeedCode), sampleName), ct);
+                scan.IdempotencyKey,
+                scan.Target.InstrumentId,
+                method.StartNm,
+                method.EndNm,
+                method.IntervalNm,
+                checked((uint)method.SpeedCode),
+                sampleName,
+                method.MethodRevisionId), ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -102,11 +108,14 @@ internal sealed class WorkflowScanCoordinator(
     private async Task SaveObservationAsync(Guid runId, WorkflowScanExecution previous, AcquisitionRecord acquisition, CancellationToken ct)
     {
         var method = acquisition.MethodSnapshot;
+        // Execution parameters are the sole source of truth for what was submitted.
+        // Do not validate against the plan defaults, which may later be overridden before execution.
         var parameters = previous.Parameters;
         if (acquisition.InstrumentId != previous.Target.InstrumentId ||
             (previous.Evidence is { } evidence &&
                 (evidence.AcquisitionId != acquisition.AcquisitionId || evidence.RequestId != acquisition.RequestId ||
                     (evidence.OperationId is { } operationId && operationId != acquisition.OperationId))) ||
+            method.MethodRevisionId != parameters.MethodRevisionId ||
             method.StartWavelengthNm != parameters.StartNm || method.EndWavelengthNm != parameters.EndNm ||
             method.IntervalNm != parameters.IntervalNm || method.ScanSpeedCode != parameters.SpeedCode)
         {

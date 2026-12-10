@@ -21,31 +21,63 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
     public async Task<WorkflowRun?> StartRunAsync(WorkflowSampleSnapshot sample, Guid revisionId, CancellationToken ct = default)
     {
         var revision = await revisions.GetRevisionAsync(revisionId, ct);
-        if (revision is null)
+        if (revision is null || revision.Plan.Steps.Count == 0)
         {
             return null;
         }
 
-        var (runId, waitId) = (Guid.NewGuid(), Guid.NewGuid());
-        var preparation = revision.Plan.Steps[0];
-        var status = WorkflowRunStatus.WaitingForPreparation;
+        var runId = Guid.NewGuid();
+        var firstStep = revision.Plan.Steps[0];
+        var status = StatusForStep(firstStep);
+        Guid? prepWaitId = null;
+
         await using var connection = new NpgsqlConnection(connectionString);
-        var startedAt = await connection.QuerySingleAsync<DateTime>(new CommandDefinition("""
-            INSERT INTO runs (run_id, revision_id, sample_id, sample_name, status, current_node_id, preparation_wait_id)
-            VALUES (@RunId, @RevisionId, @SampleId, @SampleName, @Status, @NodeId, @WaitId)
-            RETURNING started_at_utc;
-            """, new
+        await connection.OpenAsync(ct);
+        await using var transaction = await BeginDurableUpdateAsync(connection, ct);
+
+        if (firstStep.TypeId == ChiantiWorkflow.Manual)
         {
-            RunId = runId,
-            RevisionId = revisionId,
-            sample.SampleId,
-            SampleName = sample.Name,
-            Status = status.ToString(),
-            NodeId = preparation.Id,
-            WaitId = waitId,
-        }, cancellationToken: ct));
-        return new(runId, sample, ToSummary(revision), revision.Plan.Title, status, preparation,
-            new(waitId, preparation.ManualConfirmation!.Instruction), new(startedAt));
+            var waitId = Guid.NewGuid();
+            var confirmation = firstStep.ManualConfirmation!;
+            if (confirmation.Role == ChiantiWorkflow.PreparationRole)
+            {
+                prepWaitId = waitId;
+            }
+
+            await connection.ExecuteAsync(new CommandDefinition("""
+                INSERT INTO runs (run_id, revision_id, sample_id, sample_name, status, current_node_id, preparation_wait_id)
+                VALUES (@RunId, @RevisionId, @SampleId, @SampleName, @Status, @NodeId, @WaitId);
+                """, new
+            {
+                RunId = runId,
+                RevisionId = revisionId,
+                sample.SampleId,
+                SampleName = sample.Name,
+                Status = status.ToString(),
+                NodeId = firstStep.Id,
+                WaitId = prepWaitId,
+            }, transaction, cancellationToken: ct));
+
+            await InsertWaitAsync(connection, transaction, runId, waitId, firstStep, ct);
+        }
+        else
+        {
+            await connection.ExecuteAsync(new CommandDefinition("""
+                INSERT INTO runs (run_id, revision_id, sample_id, sample_name, status, current_node_id, preparation_wait_id)
+                VALUES (@RunId, @RevisionId, @SampleId, @SampleName, @Status, @NodeId, NULL);
+                """, new
+            {
+                RunId = runId,
+                RevisionId = revisionId,
+                sample.SampleId,
+                SampleName = sample.Name,
+                Status = status.ToString(),
+                NodeId = firstStep.Id,
+            }, transaction, cancellationToken: ct));
+        }
+
+        await transaction.CommitAsync(ct);
+        return await GetRunAsync(runId, ct);
     }
 
     public async Task<WorkflowRun?> GetRunAsync(Guid runId, CancellationToken ct = default)
@@ -58,11 +90,50 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
         }
 
         var plan = ReadPlan(row);
-        return new(row.RunId, new(row.SampleId, row.SampleName),
+        var waitRows = await ReadWaitsAsync(connection, runId, ct);
+        var stepIndex = StepIndexMap(plan);
+        var waits = waitRows
+            .OrderBy(w => stepIndex.GetValueOrDefault(w.NodeId, int.MaxValue))
+            .Select(w => ToRunWait(w, plan))
+            .ToArray();
+        var currentStep = plan.Steps.Single(step => step.Id == row.CurrentNodeId);
+        var currentWait = currentStep.TypeId == ChiantiWorkflow.Manual
+            ? waits.SingleOrDefault(w => w.NodeId == currentStep.Id)
+            : null;
+        var prepWait = waits.FirstOrDefault(w => w.Role == ChiantiWorkflow.PreparationRole);
+        var preparation = prepWait is null ? null : new WorkflowPreparationWait(prepWait.WaitId, prepWait.Instruction, prepWait.Receipt);
+
+        var scans = ReadScans(row);
+        var activeScan = currentStep.TypeId == ChiantiWorkflow.Scan
+            ? scans.SingleOrDefault(s => s.NodeId == currentStep.Id)
+            : scans.LastOrDefault();
+
+        var calculations = ReadCalculations(row);
+        var activeCalc = currentStep.TypeId == ChiantiWorkflow.Processing
+            ? calculations.SingleOrDefault(c => c.NodeId == currentStep.Id)
+            : calculations.LastOrDefault();
+        var result = ReadResult(row) ?? (activeCalc is null
+            ? null
+            : new WorkflowResultExecution(activeCalc.CalculationId, activeCalc.FailureCode, activeCalc.Reason));
+
+        var registration = ReadRegistration(row);
+
+        return new(
+            row.RunId,
+            new(row.SampleId, row.SampleName),
             new(row.RevisionId, ChiantiWorkflow.DefinitionId, row.RevisionNumber, row.DraftVersion, new(row.PublishedAtUtc)),
-            plan.Title, Enum.Parse<WorkflowRunStatus>(row.Status), plan.Steps.Single(step => step.Id == row.CurrentNodeId),
-            new(row.WaitId, plan.Steps[0].ManualConfirmation!.Instruction, ReadReceipt(row, plan.Steps[1].Id)),
-            new(row.StartedAtUtc), ReadScan(row), ReadResult(row));
+            plan.Title,
+            Enum.Parse<WorkflowRunStatus>(row.Status),
+            currentStep,
+            preparation,
+            new(row.StartedAtUtc),
+            activeScan,
+            result,
+            currentWait,
+            waits,
+            scans,
+            calculations,
+            registration);
     }
 
     public async Task<IReadOnlyList<WorkflowRunSummary>> ListRunsAsync(CancellationToken ct = default)
@@ -86,26 +157,43 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
             return new(WorkflowPreparationStatus.RunNotFound);
         }
 
-        if (row.WaitId != waitId)
+        var waitRow = await ReadWaitByIdAsync(connection, runId, waitId, ct);
+        if (waitRow is null)
         {
             return new(WorkflowPreparationStatus.WaitMismatch);
         }
 
-        var scanStep = ReadPlan(row).Steps[1];
-        var nextNodeId = scanStep.Id;
-        if (row.ResponseKey is null)
+        var plan = ReadPlan(row);
+        var nextStep = NextStepAfter(plan, waitRow.NodeId);
+        var nextNodeId = nextStep?.Id ?? waitRow.NodeId;
+
+        if (waitRow.ResponseKey is null)
         {
-            var scan = target is null ? null : CreateScan(target, scanStep.Scan!);
+            var expectedStatus = waitRow.Role == ChiantiWorkflow.ReviewRole
+                ? nameof(WorkflowRunStatus.WaitingForReview)
+                : nameof(WorkflowRunStatus.WaitingForPreparation);
+            if (row.CurrentNodeId != waitRow.NodeId || row.Status != expectedStatus)
+            {
+                return new(WorkflowPreparationStatus.WaitMismatch);
+            }
+
+            var nextStatus = StatusForStep(nextStep);
+            var scan = nextStep?.TypeId == ChiantiWorkflow.Scan && target is not null
+                ? CreateScan(target, nextStep.Scan!, nextStep.Id)
+                : null;
+            var existingScans = ReadScans(row);
+            var updatedScans = scan is null ? existingScans : [.. existingScans, scan];
+
             await connection.OpenAsync(ct);
             await using var transaction = await BeginDurableUpdateAsync(connection, ct);
             var confirmedAt = await connection.QuerySingleOrDefaultAsync<DateTime?>(new CommandDefinition("""
-                UPDATE runs
-                SET status = @PendingScan, current_node_id = @NextNodeId, preparation_response_key = @ResponseKey,
-                    preparation_operator_name = @OperatorName, preparation_confirmed_at_utc = NOW(),
-                    scan_execution = CAST(@Scan AS jsonb)
-                WHERE run_id = @RunId AND preparation_wait_id = @WaitId
-                    AND status = @Waiting AND preparation_response_key IS NULL
-                RETURNING preparation_confirmed_at_utc;
+                UPDATE run_waits
+                SET response_key = @ResponseKey,
+                    operator_name = @OperatorName,
+                    confirmed_at_utc = NOW(),
+                    next_node_id = @NextNodeId
+                WHERE run_id = @RunId AND wait_id = @WaitId AND response_key IS NULL
+                RETURNING confirmed_at_utc;
                 """, new
             {
                 RunId = runId,
@@ -113,26 +201,61 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
                 ResponseKey = responseKey,
                 OperatorName = operatorName,
                 NextNodeId = nextNodeId,
-                PendingScan = nameof(WorkflowRunStatus.PendingScan),
-                Waiting = nameof(WorkflowRunStatus.WaitingForPreparation),
-                Scan = scan is null ? null : JsonSerializer.Serialize(scan, JsonOptions),
             }, transaction, cancellationToken: ct));
-            await transaction.CommitAsync(ct);
+
             if (confirmedAt is { } timestamp)
             {
+                if (nextStep?.TypeId == ChiantiWorkflow.Manual)
+                {
+                    await InsertWaitAsync(connection, transaction, runId, Guid.NewGuid(), nextStep, ct);
+                }
+
+                var updatedRuns = await connection.ExecuteAsync(new CommandDefinition("""
+                    UPDATE runs
+                    SET status = @NextStatus,
+                        current_node_id = @NextNodeId,
+                        preparation_response_key = CASE WHEN @IsPreparation THEN @ResponseKey ELSE preparation_response_key END,
+                        preparation_operator_name = CASE WHEN @IsPreparation THEN @OperatorName ELSE preparation_operator_name END,
+                        preparation_confirmed_at_utc = CASE WHEN @IsPreparation THEN @ConfirmedAtUtc ELSE preparation_confirmed_at_utc END,
+                        scan_execution = COALESCE(CAST(@Scan AS jsonb), scan_execution),
+                        scan_executions = CASE WHEN @HasNewScan THEN CAST(@Scans AS jsonb) ELSE scan_executions END
+                    WHERE run_id = @RunId AND current_node_id = @WaitNodeId AND status = @ExpectedStatus;
+                    """, new
+                {
+                    RunId = runId,
+                    NextStatus = nextStatus.ToString(),
+                    NextNodeId = nextNodeId,
+                    WaitNodeId = waitRow.NodeId,
+                    ExpectedStatus = expectedStatus,
+                    IsPreparation = waitRow.Role == ChiantiWorkflow.PreparationRole,
+                    ResponseKey = responseKey,
+                    OperatorName = operatorName,
+                    ConfirmedAtUtc = timestamp,
+                    Scan = scan is null ? null : JsonSerializer.Serialize(scan, JsonOptions),
+                    HasNewScan = scan is not null,
+                    Scans = JsonSerializer.Serialize(updatedScans, JsonOptions),
+                }, transaction, cancellationToken: ct));
+
+                if (updatedRuns != 1)
+                {
+                    await transaction.RollbackAsync(ct);
+                    return new(WorkflowPreparationStatus.WaitMismatch);
+                }
+
+                await transaction.CommitAsync(ct);
                 return new(WorkflowPreparationStatus.Confirmed,
                     new(runId, waitId, responseKey, operatorName, new(timestamp), nextNodeId), scan);
             }
 
-            // Read the committed receipt after a concurrent response wins the conditional update.
-            row = await ReadRunAsync(connection, runId, ct);
-            if (row is null)
+            await transaction.RollbackAsync(ct);
+            waitRow = await ReadWaitByIdAsync(connection, runId, waitId, ct);
+            if (waitRow is null)
             {
-                return new(WorkflowPreparationStatus.RunNotFound);
+                return new(WorkflowPreparationStatus.WaitMismatch);
             }
         }
 
-        var receipt = ReadReceipt(row, nextNodeId);
+        var receipt = ToReceipt(waitRow, waitRow.NextNodeId ?? nextNodeId);
         return receipt is not null && receipt.ResponseKey == responseKey && receipt.OperatorName == operatorName
             ? new(WorkflowPreparationStatus.Confirmed, receipt)
             : new(WorkflowPreparationStatus.ResponseConflict);
@@ -143,20 +266,44 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
     {
         await using var connection = new NpgsqlConnection(connectionString);
         var row = await ReadRunAsync(connection, runId, ct);
-        if (row is null || row.Status != nameof(WorkflowRunStatus.PendingScan) || row.ScanExecution is not null)
+        if (row is null || row.Status != nameof(WorkflowRunStatus.PendingScan))
         {
             return null;
         }
 
-        var scan = CreateScan(target, ReadPlan(row).Steps[1].Scan!);
+        var plan = ReadPlan(row);
+        var currentStep = plan.Steps.SingleOrDefault(s => s.Id == row.CurrentNodeId);
+        if (currentStep is not { TypeId: ChiantiWorkflow.Scan, Scan: { } parameters })
+        {
+            return null;
+        }
+
+        var previousScans = ReadScans(row);
+        if (previousScans.Any(s => s.NodeId == currentStep.Id))
+        {
+            return null;
+        }
+
+        var scan = CreateScan(target, parameters, currentStep.Id);
+        var updatedScans = previousScans.Append(scan).ToArray();
+
         await connection.OpenAsync(ct);
         await using var transaction = await BeginDurableUpdateAsync(connection, ct);
         var rows = await connection.ExecuteAsync(new CommandDefinition("""
             UPDATE runs
-            SET scan_execution = CAST(@Scan AS jsonb)
-            WHERE run_id = @RunId AND status = @PendingScan AND scan_execution IS NULL;
-            """, new { RunId = runId, Scan = JsonSerializer.Serialize(scan, JsonOptions), PendingScan = nameof(WorkflowRunStatus.PendingScan) },
-            transaction, cancellationToken: ct));
+            SET scan_execution = CAST(@Scan AS jsonb),
+                scan_executions = CAST(@UpdatedScans AS jsonb)
+            WHERE run_id = @RunId AND status = @PendingScan AND current_node_id = @NodeId
+                AND scan_executions = CAST(@PreviousScans AS jsonb);
+            """, new
+        {
+            RunId = runId,
+            Scan = JsonSerializer.Serialize(scan, JsonOptions),
+            UpdatedScans = JsonSerializer.Serialize(updatedScans, JsonOptions),
+            PreviousScans = JsonSerializer.Serialize(previousScans, JsonOptions),
+            PendingScan = nameof(WorkflowRunStatus.PendingScan),
+            NodeId = currentStep.Id,
+        }, transaction, cancellationToken: ct));
         await transaction.CommitAsync(ct);
         return rows == 1 ? scan : null;
     }
@@ -165,27 +312,56 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
         CancellationToken ct = default)
     {
         await using var connection = new NpgsqlConnection(connectionString);
+        var row = await ReadRunAsync(connection, runId, ct);
+        if (row is null)
+        {
+            return;
+        }
+
+        var scans = ReadScans(row);
+        var index = Array.FindIndex(scans, s => s.IdempotencyKey == idempotencyKey);
+        if (index < 0)
+        {
+            return;
+        }
+
+        var previous = scans[index];
+        if (previous.Evidence is not null || previous.Output is not null)
+        {
+            return;
+        }
+
+        var validState = (row.Status == nameof(WorkflowRunStatus.PendingScan) && previous.Phase == WorkflowScanPhase.Submitting) ||
+            (row.Status == nameof(WorkflowRunStatus.ScanNeedsAttention) &&
+             previous.Phase == WorkflowScanPhase.NeedsAttention &&
+             previous.FailureCode == WorkflowScanExecution.SubmissionUncertain);
+        if (!validState)
+        {
+            return;
+        }
+
+        var rejected = previous with
+        {
+            Phase = WorkflowScanPhase.NeedsAttention,
+            FailureCode = failureCode,
+            Reason = reason,
+        };
+        var updatedScans = scans.ToArray();
+        updatedScans[index] = rejected;
+
         await connection.ExecuteAsync(new CommandDefinition("""
             UPDATE runs
             SET status = @ScanNeedsAttention,
-                scan_execution = scan_execution || jsonb_build_object(
-                    'phase', @NeedsAttention, 'failureCode', @FailureCode, 'reason', @Reason)
-            WHERE run_id = @RunId AND scan_execution->>'idempotencyKey' = @IdempotencyKey
-                AND scan_execution->>'evidence' IS NULL AND scan_execution->>'output' IS NULL
-                AND ((status = @PendingScan AND scan_execution->>'phase' = @Submitting)
-                    OR (status = @ScanNeedsAttention AND scan_execution->>'phase' = @NeedsAttention
-                        AND scan_execution->>'failureCode' = @SubmissionUncertain));
+                scan_execution = CAST(@Current AS jsonb),
+                scan_executions = CAST(@UpdatedScans AS jsonb)
+            WHERE run_id = @RunId AND scan_executions = CAST(@PreviousScans AS jsonb);
             """, new
         {
             RunId = runId,
-            IdempotencyKey = idempotencyKey,
-            FailureCode = failureCode,
-            Reason = reason,
-            PendingScan = nameof(WorkflowRunStatus.PendingScan),
             ScanNeedsAttention = nameof(WorkflowRunStatus.ScanNeedsAttention),
-            Submitting = nameof(WorkflowScanPhase.Submitting),
-            NeedsAttention = nameof(WorkflowScanPhase.NeedsAttention),
-            WorkflowScanExecution.SubmissionUncertain,
+            Current = JsonSerializer.Serialize(rejected, JsonOptions),
+            UpdatedScans = JsonSerializer.Serialize(updatedScans, JsonOptions),
+            PreviousScans = JsonSerializer.Serialize(scans, JsonOptions),
         }, cancellationToken: ct));
     }
 
@@ -194,13 +370,22 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
         await using var connection = new NpgsqlConnection(connectionString);
         var rows = await connection.QueryAsync<Guid>(new CommandDefinition("""
             SELECT run_id FROM runs
-            WHERE scan_execution IS NOT NULL AND (
-                status = @PendingScan OR
-                (status = @NeedsAttention AND (
-                    scan_execution->>'failureCode' = @SubmissionUncertain OR
-                    (scan_execution->>'failureCode' NOT IN (@SpectrumIntegrityError, 'ScanEvidenceMismatch') AND
-                        scan_execution #>> '{evidence,coverageState}' = 'Partial' AND
-                        scan_execution #>> '{evidence,artifactId}' IS NULL))))
+            WHERE EXISTS (
+                SELECT 1
+                FROM jsonb_array_elements(
+                    CASE WHEN jsonb_array_length(scan_executions) > 0 THEN scan_executions
+                         WHEN scan_execution IS NOT NULL THEN jsonb_build_array(scan_execution)
+                         ELSE '[]'::jsonb
+                    END
+                ) AS scan
+                WHERE (scan->>'nodeId' IS NULL OR scan->>'nodeId' = current_node_id) AND (
+                    (status = @PendingScan AND scan->>'phase' <> 'HandedOff') OR
+                    (status = @NeedsAttention AND (
+                        scan->>'failureCode' = @SubmissionUncertain OR
+                        (COALESCE(scan->>'failureCode', '') NOT IN (@SpectrumIntegrityError, 'ScanEvidenceMismatch') AND
+                            scan #>> '{evidence,coverageState}' = 'Partial' AND
+                            scan #>> '{evidence,artifactId}' IS NULL))))
+            )
             ORDER BY started_at_utc, run_id;
             """, new
         {
@@ -215,29 +400,124 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
     public async Task SaveScanProgressAsync(Guid runId, WorkflowScanExecution previous, WorkflowScanExecution current,
         CancellationToken ct = default)
     {
-        var status = current.Phase switch
-        {
-            WorkflowScanPhase.HandedOff => WorkflowRunStatus.PendingCalculation,
-            WorkflowScanPhase.NeedsAttention => WorkflowRunStatus.ScanNeedsAttention,
-            _ => WorkflowRunStatus.PendingScan,
-        };
-
         await using var connection = new NpgsqlConnection(connectionString);
-        await connection.ExecuteAsync(new CommandDefinition("""
-            UPDATE runs r
-            SET scan_execution = CAST(@Current AS jsonb), status = @Status,
-                current_node_id = CASE WHEN @HandedOff THEN v.execution_plan #>> '{steps,2,id}' ELSE r.current_node_id END
-            FROM definition_revisions v
-            WHERE v.revision_id = r.revision_id AND r.run_id = @RunId
-                AND r.scan_execution = CAST(@Previous AS jsonb);
+        var row = await ReadRunAsync(connection, runId, ct);
+        if (row is null)
+        {
+            return;
+        }
+
+        var scans = ReadScans(row);
+        var index = Array.FindIndex(scans, s => s.IdempotencyKey == previous.IdempotencyKey && s.NodeId == previous.NodeId);
+        if (index < 0 || scans[index] != previous)
+        {
+            return;
+        }
+
+        var updatedScans = scans.ToArray();
+        updatedScans[index] = current;
+
+        var plan = ReadPlan(row);
+        WorkflowPlanStep? nextStep = null;
+        WorkflowRunStatus status;
+        string nextNodeId;
+        if (current.Phase == WorkflowScanPhase.HandedOff)
+        {
+            nextStep = NextStepAfter(plan, previous.NodeId);
+            status = StatusForStep(nextStep);
+            nextNodeId = nextStep?.Id ?? previous.NodeId;
+        }
+        else
+        {
+            status = current.Phase == WorkflowScanPhase.NeedsAttention
+                ? WorkflowRunStatus.ScanNeedsAttention
+                : WorkflowRunStatus.PendingScan;
+            nextNodeId = row.CurrentNodeId;
+        }
+
+        await connection.OpenAsync(ct);
+        await using var transaction = await BeginDurableUpdateAsync(connection, ct);
+        var updated = await connection.ExecuteAsync(new CommandDefinition("""
+            UPDATE runs
+            SET scan_execution = CAST(@Current AS jsonb),
+                scan_executions = CAST(@UpdatedScans AS jsonb),
+                status = @Status,
+                current_node_id = @NextNodeId
+            WHERE run_id = @RunId AND scan_executions = CAST(@PreviousScans AS jsonb);
             """, new
         {
             RunId = runId,
-            Previous = JsonSerializer.Serialize(previous, JsonOptions),
             Current = JsonSerializer.Serialize(current, JsonOptions),
+            UpdatedScans = JsonSerializer.Serialize(updatedScans, JsonOptions),
+            PreviousScans = JsonSerializer.Serialize(scans, JsonOptions),
             Status = status.ToString(),
-            HandedOff = current.Phase == WorkflowScanPhase.HandedOff,
-        }, cancellationToken: ct));
+            NextNodeId = nextNodeId,
+        }, transaction, cancellationToken: ct));
+
+        if (updated == 1 && nextStep?.TypeId == ChiantiWorkflow.Manual)
+        {
+            await InsertWaitAsync(connection, transaction, runId, Guid.NewGuid(), nextStep, ct);
+        }
+
+        await transaction.CommitAsync(ct);
+    }
+
+    private static WorkflowRunStatus StatusForStep(WorkflowPlanStep? step) => step?.TypeId switch
+    {
+        null => WorkflowRunStatus.Completed,
+        ChiantiWorkflow.Manual when step.ManualConfirmation?.Role == ChiantiWorkflow.ReviewRole => WorkflowRunStatus.WaitingForReview,
+        ChiantiWorkflow.Manual => WorkflowRunStatus.WaitingForPreparation,
+        ChiantiWorkflow.Scan => WorkflowRunStatus.PendingScan,
+        ChiantiWorkflow.Processing => WorkflowRunStatus.PendingCalculation,
+        ChiantiWorkflow.Register => WorkflowRunStatus.PendingRegistration,
+        _ => throw new InvalidDataException($"Unsupported plan step type '{step?.TypeId}'."),
+    };
+
+    private static WorkflowPlanStep? NextStepAfter(WorkflowExecutionPlan plan, string nodeId)
+    {
+        for (var i = 0; i < plan.Steps.Count; i++)
+        {
+            if (plan.Steps[i].Id == nodeId)
+            {
+                return i + 1 < plan.Steps.Count ? plan.Steps[i + 1] : null;
+            }
+        }
+
+        return null;
+    }
+
+    private static Dictionary<string, int> StepIndexMap(WorkflowExecutionPlan plan)
+    {
+        var map = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < plan.Steps.Count; i++)
+        {
+            map[plan.Steps[i].Id] = i;
+        }
+        return map;
+    }
+
+    private static Task InsertWaitAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        Guid runId,
+        Guid waitId,
+        WorkflowPlanStep step,
+        CancellationToken ct)
+    {
+        var confirmation = step.ManualConfirmation!;
+        return connection.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO run_waits (wait_id, run_id, node_id, node_title, role, instruction)
+            VALUES (@WaitId, @RunId, @NodeId, @NodeTitle, @Role, @Instruction)
+            ON CONFLICT (run_id, node_id) DO NOTHING;
+            """, new
+        {
+            WaitId = waitId,
+            RunId = runId,
+            NodeId = step.Id,
+            NodeTitle = step.Title,
+            confirmation.Role,
+            confirmation.Instruction,
+        }, transaction, cancellationToken: ct));
     }
 
     private static async Task<NpgsqlTransaction> BeginDurableUpdateAsync(NpgsqlConnection connection, CancellationToken ct)
@@ -256,8 +536,8 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
         }
     }
 
-    private static WorkflowScanExecution CreateScan(WorkflowScanTarget target, WorkflowScan parameters) =>
-        new($"workflow-scan-{Guid.NewGuid():N}", target, parameters, WorkflowScanPhase.Submitting, DateTimeOffset.UtcNow);
+    private static WorkflowScanExecution CreateScan(WorkflowScanTarget target, WorkflowScan parameters, string nodeId) =>
+        new($"workflow-scan-{Guid.NewGuid():N}", target, parameters, WorkflowScanPhase.Submitting, DateTimeOffset.UtcNow, NodeId: nodeId);
 
     private static Task<RunRow?> ReadRunAsync(NpgsqlConnection connection, Guid runId, CancellationToken ct) =>
         connection.QuerySingleOrDefaultAsync<RunRow>(new CommandDefinition(
@@ -266,21 +546,78 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
               r.preparation_response_key AS ResponseKey, r.preparation_operator_name AS OperatorName,
               r.preparation_confirmed_at_utc AS ConfirmedAtUtc, v.draft_version AS DraftVersion,
               v.published_at_utc AS PublishedAtUtc, v.execution_plan::text AS ExecutionPlan,
-              r.scan_execution::text AS ScanExecution, r.result_execution::text AS ResultExecution
+              r.scan_execution::text AS ScanExecution, r.scan_executions::text AS ScanExecutions,
+              r.result_execution::text AS ResultExecution, r.calculation_executions::text AS CalculationExecutions,
+              r.registration_execution::text AS RegistrationExecution
             """ + "\n" + FromChiantiRuns + " AND r.run_id = @RunId;",
             new { ChiantiWorkflow.DefinitionId, RunId = runId }, cancellationToken: ct));
+
+    private static async Task<IReadOnlyList<WaitRow>> ReadWaitsAsync(NpgsqlConnection connection, Guid runId, CancellationToken ct) =>
+        (await connection.QueryAsync<WaitRow>(new CommandDefinition("""
+            SELECT wait_id AS WaitId, run_id AS RunId, node_id AS NodeId, node_title AS NodeTitle,
+                   role AS Role, instruction AS Instruction, response_key AS ResponseKey,
+                   operator_name AS OperatorName, confirmed_at_utc AS ConfirmedAtUtc, next_node_id AS NextNodeId
+            FROM run_waits
+            WHERE run_id = @RunId
+            ORDER BY created_at_utc, wait_id;
+            """, new { RunId = runId }, cancellationToken: ct))).ToArray();
+
+    private static Task<WaitRow?> ReadWaitByIdAsync(NpgsqlConnection connection, Guid runId, Guid waitId, CancellationToken ct) =>
+        connection.QuerySingleOrDefaultAsync<WaitRow>(new CommandDefinition("""
+            SELECT wait_id AS WaitId, run_id AS RunId, node_id AS NodeId, node_title AS NodeTitle,
+                   role AS Role, instruction AS Instruction, response_key AS ResponseKey,
+                   operator_name AS OperatorName, confirmed_at_utc AS ConfirmedAtUtc, next_node_id AS NextNodeId
+            FROM run_waits
+            WHERE run_id = @RunId AND wait_id = @WaitId;
+            """, new { RunId = runId, WaitId = waitId }, cancellationToken: ct));
 
     private static WorkflowExecutionPlan ReadPlan(RunRow row) =>
         JsonSerializer.Deserialize<WorkflowExecutionPlan>(row.ExecutionPlan, JsonOptions)
             ?? throw new InvalidDataException("Missing stored workflow execution plan.");
 
-    private static WorkflowPreparationReceipt? ReadReceipt(RunRow row, string nextNodeId) =>
+    private static WorkflowRunWait ToRunWait(WaitRow row, WorkflowExecutionPlan plan)
+    {
+        var nextNodeId = row.NextNodeId ?? NextStepAfter(plan, row.NodeId)?.Id ?? row.NodeId;
+        return new(row.WaitId, row.NodeId, row.NodeTitle, row.Role, row.Instruction, ToReceipt(row, nextNodeId));
+    }
+
+    private static WorkflowPreparationReceipt? ToReceipt(WaitRow row, string nextNodeId) =>
         row.ResponseKey is { } responseKey
             ? new(row.RunId, row.WaitId, responseKey, row.OperatorName!, new(row.ConfirmedAtUtc!.Value), nextNodeId)
             : null;
 
-    private static WorkflowRevisionSummary ToSummary(WorkflowRevision revision) =>
-        new(revision.RevisionId, revision.DefinitionId, revision.RevisionNumber, revision.DraftVersion, revision.PublishedAtUtc);
+    private static WorkflowScanExecution[] ReadScans(RunRow row)
+    {
+        if (!string.IsNullOrWhiteSpace(row.ScanExecutions))
+        {
+            var list = JsonSerializer.Deserialize<WorkflowScanExecution[]>(row.ScanExecutions, JsonOptions);
+            if (list is { Length: > 0 })
+            {
+                return list;
+            }
+        }
+
+        if (row.ScanExecution is not null)
+        {
+            var single = JsonSerializer.Deserialize<WorkflowScanExecution>(row.ScanExecution, JsonOptions);
+            if (single is not null)
+            {
+                return [single];
+            }
+        }
+
+        return [];
+    }
+
+    private static WorkflowCalculationExecution[] ReadCalculations(RunRow row) =>
+        string.IsNullOrWhiteSpace(row.CalculationExecutions)
+            ? []
+            : JsonSerializer.Deserialize<WorkflowCalculationExecution[]>(row.CalculationExecutions, JsonOptions) ?? [];
+
+    private static WorkflowRegistrationExecution? ReadRegistration(RunRow row) =>
+        string.IsNullOrWhiteSpace(row.RegistrationExecution)
+            ? null
+            : JsonSerializer.Deserialize<WorkflowRegistrationExecution>(row.RegistrationExecution, JsonOptions);
 
     private sealed class RunRow
     {
@@ -295,11 +632,28 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
         public DateTime PublishedAtUtc { get; init; }
         public string ExecutionPlan { get; init; } = "";
         public string? ScanExecution { get; init; }
+        public string ScanExecutions { get; init; } = "[]";
         public string? ResultExecution { get; init; }
+        public string CalculationExecutions { get; init; } = "[]";
+        public string? RegistrationExecution { get; init; }
         public string CurrentNodeId { get; init; } = "";
-        public Guid WaitId { get; init; }
+        public Guid? WaitId { get; init; }
         public Guid? ResponseKey { get; init; }
         public string? OperatorName { get; init; }
         public DateTime? ConfirmedAtUtc { get; init; }
+    }
+
+    private sealed class WaitRow
+    {
+        public Guid WaitId { get; init; }
+        public Guid RunId { get; init; }
+        public string NodeId { get; init; } = "";
+        public string NodeTitle { get; init; } = "";
+        public string Role { get; init; } = "";
+        public string Instruction { get; init; } = "";
+        public Guid? ResponseKey { get; init; }
+        public string? OperatorName { get; init; }
+        public DateTime? ConfirmedAtUtc { get; init; }
+        public string? NextNodeId { get; init; }
     }
 }

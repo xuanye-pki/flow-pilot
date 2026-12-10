@@ -2,9 +2,24 @@ import type { Edge, Node } from '@xyflow/react';
 import { createStore } from 'zustand/vanilla';
 import type { DocumentSession } from '../../../workbench/sessions/useDocumentSessions';
 import {
-  WorkflowCommandError, type WorkflowClient, type WorkflowContent, type WorkflowIssue, type WorkflowRevisionSummary,
+  WorkflowCommandError,
+  type MethodRevisionSummary,
+  type PublishedProcessingConfigSummary,
+  type WorkflowClient,
+  type WorkflowContent,
+  type WorkflowIssue,
+  type WorkflowRevisionSummary,
 } from './workflowClient';
-import { chiantiDefinition, makeNode, type NodeTypeId, type WorkflowBinding, type WorkflowNode } from './workflowSchema';
+import {
+  canConnect,
+  chiantiDefinition,
+  insertAfter,
+  linearOrder,
+  makeNode,
+  type NodeTypeId,
+  type WorkflowBinding,
+  type WorkflowNode,
+} from './workflowSchema';
 
 export type CanvasNode = Node<{ step: WorkflowNode }, 'step'>;
 type CanvasContent = { title: string; nodes: CanvasNode[]; edges: Edge[]; bindings: WorkflowBinding[] };
@@ -12,6 +27,8 @@ type EditorState = CanvasContent & {
   saved: WorkflowContent;
   version: number;
   latestRevision: WorkflowRevisionSummary | null;
+  methodRevisions: MethodRevisionSummary[];
+  processingConfigs: PublishedProcessingConfigSummary[];
   tab: number;
   loadState: 'idle' | 'loading' | 'error' | 'ready';
   busy: 'save' | 'validate' | 'publish' | null;
@@ -71,6 +88,8 @@ export function createWorkflowDocument(client?: WorkflowClient) {
     saved: workflowContent(initial),
     version: 1,
     latestRevision: null,
+    methodRevisions: [],
+    processingConfigs: [],
     tab: 0,
     loadState: client ? 'idle' : 'ready',
     busy: null,
@@ -78,18 +97,33 @@ export function createWorkflowDocument(client?: WorkflowClient) {
     validation: null,
   }));
 
+  async function refreshCatalogs() {
+    if (!client) return;
+    const [methodRevisions, processingConfigs] = await Promise.all([
+      client.listMethodRevisions().catch(() => store.getState().methodRevisions),
+      client.listProcessingConfigs().catch(() => store.getState().processingConfigs),
+    ]);
+    store.setState({ methodRevisions, processingConfigs });
+  }
+
   async function load() {
     const { loadState } = store.getState();
     if (!client || loadState === 'loading' || loadState === 'ready') return;
     store.setState({ loadState: 'loading', error: '' });
     try {
-      const result = await client.getDraft();
+      const [result, methodRevisions, processingConfigs] = await Promise.all([
+        client.getDraft(),
+        client.listMethodRevisions().catch(() => [] as MethodRevisionSummary[]),
+        client.listProcessingConfigs().catch(() => [] as PublishedProcessingConfigSummary[]),
+      ]);
       const canvas = toCanvas(result);
       store.setState({
         ...canvas,
         saved: workflowContent(canvas),
         version: result.version,
         latestRevision: result.latestRevision,
+        methodRevisions,
+        processingConfigs,
         loadState: 'ready',
       });
     } catch {
@@ -175,23 +209,96 @@ export function createWorkflowDocument(client?: WorkflowClient) {
   }
 
   function showDefinition() {
-    store.setState(({ nodes }) => ({ tab: 0, nodes: nodes.map((node) => node.selected ? { ...node, selected: false } : node) }));
+    store.setState(({ nodes, edges }) => ({
+      tab: 0,
+      nodes: nodes.map((node) => node.selected ? { ...node, selected: false } : node),
+      edges: edges.map((edge) => edge.selected ? { ...edge, selected: false } : edge),
+    }));
   }
 
   function addNode(typeId: NodeTypeId) {
     if (store.getState().loadState !== 'ready') return;
     const step = makeNode(typeId);
-    store.setState(({ nodes }) => ({
+    store.setState(({ nodes, edges }) => ({
       tab: 0,
       nodes: [
         ...nodes.map((node) => node.selected ? { ...node, selected: false } : node),
         { id: step.id, type: 'step', data: { step }, selected: true, ariaLabel: step.title,
           position: { x: 0, y: Math.max(0, ...nodes.filter((node) => node.position.x === 0).map((node) => node.position.y + 108)) } },
       ],
+      edges: edges.map((edge) => edge.selected ? { ...edge, selected: false } : edge),
     }));
   }
 
-  return { store, session, serverBacked: !!client, load, validate, publish, showDefinition, addNode };
+  function setControlNext(sourceId: string, targetId: string) {
+    store.setState(({ edges }) => {
+      const withoutOutgoing = edges.filter((edge) => edge.source !== sourceId);
+      if (!targetId) return { edges: withoutOutgoing };
+      if (!canConnect(withoutOutgoing, sourceId, targetId)) return {};
+      return { edges: [...withoutOutgoing, { id: crypto.randomUUID(), source: sourceId, target: targetId }] };
+    });
+  }
+
+  function disconnectIncoming(nodeId: string) {
+    store.setState(({ edges }) => ({
+      edges: edges.filter((edge) => edge.target !== nodeId),
+    }));
+  }
+
+  function removeEdge(edgeId: string) {
+    store.setState(({ edges }) => ({
+      edges: edges.filter((edge) => edge.id !== edgeId),
+    }));
+  }
+
+  function insertNodeAfter(nodeId: string, afterNodeId: string) {
+    store.setState(({ edges }) => {
+      const updated = insertAfter(
+        edges.map(({ id, source, target }) => ({ id, source, target })),
+        nodeId,
+        afterNodeId,
+      );
+      return updated ? { edges: updated } : {};
+    });
+  }
+
+  function reorderNode(nodeId: string, delta: -1 | 1) {
+    const state = store.getState();
+    const nodeMap = new Map(state.nodes.map((node) => [node.id, node.data.step]));
+    const simpleEdges = state.edges.map(({ id, source, target }) => ({ id, source, target }));
+    const order = linearOrder(nodeMap, simpleEdges);
+    if (!order) return;
+    const orderedIds = [...order.entries()].sort((a, b) => a[1] - b[1]).map(([id]) => id);
+    const index = orderedIds.indexOf(nodeId);
+    const swapIndex = index + delta;
+    if (index < 0 || swapIndex < 0 || swapIndex >= orderedIds.length) return;
+    [orderedIds[index], orderedIds[swapIndex]] = [orderedIds[swapIndex], orderedIds[index]];
+    const rebuilt: Edge[] = [];
+    for (let i = 0; i < orderedIds.length - 1; i++) {
+      const source = orderedIds[i];
+      const target = orderedIds[i + 1];
+      const existing = state.edges.find((e) => e.source === source && e.target === target);
+      rebuilt.push(existing ?? { id: `${source}-${target}`, source, target });
+    }
+    store.setState({ edges: rebuilt });
+  }
+
+  return {
+    store,
+    session,
+    serverBacked: !!client,
+    load,
+    refreshCatalogs,
+    validate,
+    publish,
+    showDefinition,
+    addNode,
+    setControlNext,
+    disconnectIncoming,
+    removeEdge,
+    insertNodeAfter,
+    reorderNode,
+  };
 }
 
 export type WorkflowDocument = ReturnType<typeof createWorkflowDocument>;

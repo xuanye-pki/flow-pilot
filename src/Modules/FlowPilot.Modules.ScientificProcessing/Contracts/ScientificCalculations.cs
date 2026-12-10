@@ -48,8 +48,17 @@ public sealed record CalculationExecution(Guid CalculationId, Guid? RequestId, W
     CalculationRecovery? Recovery = null, CalculationArtifactState? ArtifactState = null,
     CalculationProvenance? Provenance = null);
 
+public sealed record PublishedProcessingConfigSummary(
+    string ConfigId,
+    string DisplayName,
+    string FormulaRevision,
+    string OutputUnit,
+    double ReferencePathLengthMm);
+
 public interface IScientificCalculations
 {
+    IReadOnlyList<PublishedProcessingConfigSummary> ListPublishedConfigs();
+    PublishedProcessingConfigSummary? FindPublishedConfig(string configId);
     Task<CalculationExecution> AcceptAsync(IndependentCalculationRequest request, WorkflowCalculationOrigin? workflow,
         CancellationToken ct = default);
     Task<CalculationExecution> ResumeAsync(Guid calculationId, CancellationToken ct = default);

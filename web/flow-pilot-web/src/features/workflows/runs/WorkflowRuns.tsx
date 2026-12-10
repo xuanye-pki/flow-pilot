@@ -15,21 +15,24 @@ import Typography from '@mui/material/Typography';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../../infrastructure/http/apiError';
 import { typography } from '../../../shared/tokens/designTokens';
-import type { WorkflowColourResult, WorkflowRun, WorkflowRunClient, WorkflowRunSummary, WorkflowScanTarget } from './workflowRunClient';
+import type {
+  WorkflowRegistrationRecord, WorkflowRun, WorkflowRunClient, WorkflowRunSummary, WorkflowRunWait, WorkflowScanTarget,
+} from './workflowRunClient';
 
 const samplesKey = ['samples'] as const;
 const revisionsKey = ['workflow', 'chianti', 'revisions'] as const;
 const runsKey = ['workflow', 'chianti', 'runs'] as const;
 const runKey = (runId: string) => [...runsKey, runId] as const;
-const resultKey = (runId: string) => [...runKey(runId), 'result'] as const;
+const resultsKey = (runId: string) => [...runKey(runId), 'results'] as const;
 const scanTargetKey = ['workflow', 'chianti', 'scan-target'] as const;
 
 const statusLabels: Record<WorkflowRun['status'], string> = {
   WaitingForPreparation: '等待制样确认',
+  WaitingForReview: '等待人工复核',
   PendingScan: '扫描步骤',
   ScanNeedsAttention: '扫描待处置',
-  PendingCalculation: '正在计算色强',
-  CalculationNeedsAttention: '色强待处置',
+  PendingCalculation: '正在执行科学计算',
+  CalculationNeedsAttention: '科学计算待处置',
   PendingRegistration: '正在登记结果',
   Completed: '已登记',
 };
@@ -161,7 +164,7 @@ export function WorkflowRuns({ client, open }: {
       <WorkflowError error={runs.error} fallback="无法加载运行记录。" />
       {loading && <p className="wb-empty" role="status">正在加载…</p>}
       {rows?.length ? <TableContainer>
-        <Table size="small" aria-label={history ? '色强结果历史' : '工作流运行记录'}>
+        <Table size="small" aria-label={history ? '结果历史' : '工作流运行记录'}>
           <TableHead><TableRow>{['样品', '修订', '状态', '启动时间'].map((label) =>
             <TableCell key={label} scope="col">{label}</TableCell>)}</TableRow></TableHead>
           <TableBody>{rows.map((run) => <TableRow key={run.runId}>
@@ -193,9 +196,15 @@ function InstrumentLabel({ target }: { target: WorkflowScanTarget | null | undef
   </Typography>;
 }
 
-function PreparationForm({ client, run, target, targetLoading }: {
+function manualRoleLabel(role: string) {
+  return role === 'review' ? '结果复核' : '制样确认';
+}
+
+function WaitActionForm({ client, runId, wait, isPreparation, target, targetLoading }: {
   client: WorkflowRunClient;
-  run: WorkflowRun;
+  runId: string;
+  wait: WorkflowRunWait;
+  isPreparation: boolean;
   target: WorkflowScanTarget | null | undefined;
   targetLoading: boolean;
 }) {
@@ -204,32 +213,36 @@ function PreparationForm({ client, run, target, targetLoading }: {
   const pending = useRef<{ operatorName: string; responseKey: string } | null>(null);
   const confirmation = useMutation({
     mutationFn: ({ operatorName, responseKey, instrumentId }: NonNullable<typeof pending.current> & { instrumentId?: string }) =>
-      client.confirm(run.runId, run.preparation.waitId, responseKey, operatorName, instrumentId),
+      client.confirm(runId, wait.waitId, responseKey, operatorName, instrumentId),
     onSettled: async () => {
       await Promise.all([
-        query.invalidateQueries({ queryKey: runKey(run.runId) }),
+        query.invalidateQueries({ queryKey: runKey(runId) }),
+        query.invalidateQueries({ queryKey: resultsKey(runId) }),
         query.invalidateQueries({ queryKey: runsKey, exact: true }),
         query.invalidateQueries({ queryKey: scanTargetKey }),
       ]);
     },
   });
-  return <Box sx={sectionContent}>
-    <Alert severity="warning" role="status">等待操作员确认制样</Alert>
-    <Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{run.preparation.instruction}</Typography>
-    {targetLoading ? <Typography>正在查询扫描目标…</Typography> : <InstrumentLabel target={target} />}
+  return <Box sx={{ display: 'grid', gap: 'var(--wb-inset)' }}>
+    <Alert severity="warning" role="status">
+      {isPreparation ? '等待操作员确认制样' : '等待人工复核'}
+    </Alert>
+    <Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{wait.instruction}</Typography>
+    {isPreparation && (targetLoading ? <Typography>正在查询扫描目标…</Typography> : <InstrumentLabel target={target} />)}
     <Box component="form" sx={actions} onSubmit={(event) => {
       event.preventDefault();
       const name = operatorName.trim();
-      if (!name || targetLoading || confirmation.isPending) return;
+      if (!name || (isPreparation && targetLoading) || confirmation.isPending) return;
       if (pending.current?.operatorName !== name) {
         pending.current = { operatorName: name, responseKey: crypto.randomUUID() };
       }
-      confirmation.mutate({ ...pending.current, instrumentId: target?.instrumentId });
+      confirmation.mutate({ ...pending.current, instrumentId: isPreparation ? target?.instrumentId : undefined });
     }}>
       <TextField label="操作员姓名" slotProps={textLimit} value={operatorName} disabled={confirmation.isPending}
         onChange={(event) => setOperatorName(event.target.value)} />
-      <Button type="submit" variant="contained" disabled={!operatorName.trim() || targetLoading || confirmation.isPending}>
-        {target ? '确认制样并扫描' : '确认制样'}
+      <Button type="submit" variant="contained"
+        disabled={!operatorName.trim() || (isPreparation && targetLoading) || confirmation.isPending}>
+        {isPreparation ? (target ? '确认制样并扫描' : '确认制样') : '确认复核并登记'}
       </Button>
     </Box>
     <WorkflowError error={confirmation.error} fallback="未能确认提交结果，请刷新状态或重试。" />
@@ -253,9 +266,17 @@ function ScanStart({ client, run, target }: {
       ]);
     },
   });
+  const frozenMethod = run.currentStep.scan;
   return <Box sx={sectionContent}>
     <Alert severity="info" role="status">等待确认扫描目标</Alert>
     <InstrumentLabel target={target} />
+    {frozenMethod && (
+      <Box component="dl" sx={{ ...sectionContent, m: 0, p: 0, gridTemplateColumns: { sm: 'repeat(2, minmax(0, 1fr))' } }}>
+        <RunFact label="冻结采集方法" value={`${frozenMethod.methodName} · V${frozenMethod.methodRevisionNumber} (${frozenMethod.methodCode})`} />
+        <RunFact label="方法修订 ID" value={frozenMethod.methodRevisionId} mono />
+        <RunFact label="扫描参数" value={`${frozenMethod.startNm} → ${frozenMethod.endNm} nm · 间隔 ${frozenMethod.intervalNm} nm · ${frozenMethod.measurementMode} (${frozenMethod.resultUnit})`} />
+      </Box>
+    )}
     {target && <Box sx={actions}>
       <Button variant="contained" disabled={scan.isPending} onClick={() => scan.mutate(target.instrumentId)}>
         启动扫描
@@ -283,7 +304,9 @@ function ScanProgress({ scan }: { scan: NonNullable<WorkflowRun['scan']> }) {
     <InstrumentLabel target={target} />
     <Box component="dl" sx={{ ...sectionContent, m: 0, p: 0, gridTemplateColumns: { sm: 'repeat(2, minmax(0, 1fr))' } }}>
       <RunFact label="仪器 ID" value={target.instrumentId} mono />
-      <RunFact label="扫描参数" value={`${parameters.startNm} → ${parameters.endNm} nm · 间隔 ${parameters.intervalNm} nm · 速度码 ${parameters.speedCode}`} />
+      <RunFact label="冻结采集方法" value={`${parameters.methodName} · V${parameters.methodRevisionNumber} (${parameters.methodCode})`} />
+      <RunFact label="方法修订 ID" value={parameters.methodRevisionId} mono />
+      <RunFact label="扫描参数" value={`${parameters.startNm} → ${parameters.endNm} nm · 间隔 ${parameters.intervalNm} nm · 速度码 ${parameters.speedCode} · ${parameters.measurementMode} (${parameters.resultUnit})`} />
       <RunFact label="扫描请求键" value={scan.idempotencyKey} mono />
       {evidence && <>
         <RunFact label="采集 ID" value={evidence.acquisitionId} mono />
@@ -302,34 +325,123 @@ function ScanProgress({ scan }: { scan: NonNullable<WorkflowRun['scan']> }) {
   </Box>;
 }
 
-function ColourResult({ result }: { result: WorkflowColourResult }) {
-  const { input } = result;
+function CalculationSteps({ calculations }: { calculations: NonNullable<WorkflowRun['calculations']> }) {
   return <Box sx={sectionContent}>
-    <Alert severity="success" role="status">已登记色强结果</Alert>
-    <Box component="dl" sx={{ ...sectionContent, m: 0, p: 0, gridTemplateColumns: { sm: 'repeat(2, minmax(0, 1fr))' } }}>
-      <RunFact label="色强（未舍入）" value={String(result.value)} mono />
-      <RunFact label="实际光程" value={input.pathLengthMm + ' mm'} />
-      <RunFact label="归一化光程" value={result.referencePathLengthMm + ' mm'} />
-      <RunFact label="算法版本" value={result.algorithmVersion} mono />
-      <RunFact label="计算 ID" value={result.calculationId} mono />
-      <RunFact label="输入原谱 Artifact ID" value={input.artifactId} mono />
-      <RunFact label="输入原谱 SHA-256" value={input.contentSha256} mono />
-    </Box>
-    <TableContainer>
-      <Table size="small" aria-label="计算使用的吸光度">
-        <TableHead><TableRow>
-          <TableCell scope="col">波长（nm）</TableCell>
-          <TableCell scope="col" align="right">吸光度</TableCell>
-          <TableCell scope="col" align="right">归一化吸光度</TableCell>
-        </TableRow></TableHead>
-        <TableBody>{result.readings.map((reading) => <TableRow key={reading.wavelengthNm}>
-          <TableCell component="th" scope="row">{reading.wavelengthNm}</TableCell>
-          <TableCell align="right" sx={typography.code}>{String(reading.absorbance)}</TableCell>
-          <TableCell align="right" sx={typography.code}>{String(reading.normalizedAbsorbance)}</TableCell>
-        </TableRow>)}</TableBody>
-      </Table>
-    </TableContainer>
+    {calculations.map((calc) => (
+      <Box key={calc.nodeId} sx={{ borderTop: 1, borderColor: 'divider', pt: 1.5, '&:first-of-type': { borderTop: 0, pt: 0 } }}>
+        <Typography variant="h3" sx={{ mb: 1 }}>
+          {calc.nodeTitle} · {calc.status === 'Completed' ? '已完成' : '待处置'}
+        </Typography>
+        <Box component="dl" sx={{ ...sectionContent, m: 0, p: 0, gridTemplateColumns: { sm: 'repeat(2, minmax(0, 1fr))' } }}>
+          <RunFact label="处理配置" value={calc.configId} mono />
+          <RunFact label="实际光程" value={`${calc.pathLengthMm} mm`} />
+          <RunFact label="输入原谱节点" value={calc.sourceNodeId} mono />
+          {calc.calculationId && <RunFact label="计算 ID" value={calc.calculationId} mono />}
+        </Box>
+        {(calc.failureCode || calc.reason) && (
+          <Alert severity="warning" role="status" sx={{ mt: 1 }}>
+            {calc.failureCode ? `${calc.failureCode} · ` : ''}{calc.reason ?? '科学计算待处置'}
+          </Alert>
+        )}
+        {calc.status === 'Completed' && calc.calculationId && (
+          <Box sx={{ ...actions, mt: 1 }}>
+            <Button component="a" variant="outlined" size="small" download
+              href={`/api/scientific-calculations/${encodeURIComponent(calc.calculationId)}/artifact`}>
+              下载计算产物
+            </Button>
+          </Box>
+        )}
+      </Box>
+    ))}
   </Box>;
+}
+
+function RegisteredResults({ record }: { record: WorkflowRegistrationRecord }) {
+  return <Box sx={sectionContent}>
+    <Alert severity="success" role="status">
+      已完成结果登记（{record.results.length} 项正式结果 · {dateFormat.format(new Date(record.registeredAtUtc))}）
+    </Alert>
+    {record.confirmations.length > 0 && (
+      <Box component="section" aria-label="确认与复核追溯" sx={{ borderTop: 1, borderColor: 'divider', pt: 1.5 }}>
+        <Typography variant="h3" sx={{ mb: 1 }}>确认与复核追溯</Typography>
+        <Box sx={{ display: 'grid', gap: 'var(--wb-inset)' }}>
+          {record.confirmations.map((item) => (
+            <Box key={item.waitId} sx={{ borderTop: 1, borderColor: 'divider', pt: 1, '&:first-of-type': { borderTop: 0, pt: 0 } }}>
+              <Typography variant="subtitle2" sx={{ mb: 0.75 }}>
+                {item.nodeTitle} · {manualRoleLabel(item.role)}
+              </Typography>
+              <Box component="dl" sx={{ ...sectionContent, m: 0, p: 0, gridTemplateColumns: { sm: 'repeat(2, minmax(0, 1fr))' } }}>
+                <RunFact label="确认阶段" value={manualRoleLabel(item.role)} />
+                <RunFact label="操作员" value={item.operatorName} />
+                <RunFact label="确认时间" value={dateFormat.format(new Date(item.confirmedAtUtc))} />
+                <RunFact label="确认说明" value={item.instruction} />
+                <RunFact label="Wait ID" value={item.waitId} mono />
+                <RunFact label="响应键" value={item.responseKey} mono />
+              </Box>
+            </Box>
+          ))}
+        </Box>
+      </Box>
+    )}
+    {record.acquisitions.map((acq) => (
+      <Box key={acq.acquisitionId} sx={{ borderTop: 1, borderColor: 'divider', pt: 1.5 }}>
+        <Typography variant="h3" sx={{ mb: 1 }}>采集与方法追溯 · {acq.scanNodeTitle}</Typography>
+        <Box component="dl" sx={{ ...sectionContent, m: 0, p: 0, gridTemplateColumns: { sm: 'repeat(2, minmax(0, 1fr))' } }}>
+          <RunFact label="采集方法" value={`${acq.methodSnapshot.methodName ?? '-'} · V${acq.methodSnapshot.methodRevisionNumber ?? '-'}`} />
+          <RunFact label="方法修订 ID" value={acq.methodSnapshot.methodRevisionId ?? '-'} mono />
+          <RunFact label="光谱范围" value={`${acq.methodSnapshot.startWavelengthNm} → ${acq.methodSnapshot.endWavelengthNm} nm · 间隔 ${acq.methodSnapshot.intervalNm} nm`} />
+          <RunFact label="测量模式与狭缝" value={`${acq.methodSnapshot.measurementMode} (${acq.methodSnapshot.resultUnit}) · 狭缝 ${acq.methodSnapshot.slitBandwidthNm ?? '-'} nm`} />
+          <RunFact label="采集 ID" value={acq.acquisitionId} mono />
+          <RunFact label="原谱 Artifact ID" value={acq.artifactId ?? '-'} mono />
+        </Box>
+      </Box>
+    ))}
+    {record.results.map((item) => (
+      <Box key={item.calculationId} sx={{ borderTop: 1, borderColor: 'divider', pt: 1.5 }}>
+        <Typography variant="h3" sx={{ mb: 1 }}>{item.calculationNodeTitle}</Typography>
+        <Box component="dl" sx={{ ...sectionContent, m: 0, p: 0, gridTemplateColumns: { sm: 'repeat(2, minmax(0, 1fr))' } }}>
+          <RunFact label="结果数值（未舍入）" value={`${item.result.value} ${item.result.unit}`} mono />
+          <RunFact label="处理配置" value={`${item.config.configId} (${item.config.formulaRevision})`} mono />
+          <RunFact label="实际光程 / 归一化光程" value={`${item.input.pathLengthMm} mm / ${item.config.referencePathLengthMm} mm`} />
+          <RunFact label="计算 ID" value={item.calculationId} mono />
+          <RunFact label="输入原谱 Artifact ID" value={item.input.artifactId} mono />
+          <RunFact label="输入原谱 SHA-256" value={item.input.contentSha256} mono />
+          <RunFact label="结果 Artifact ID" value={item.resultManifest.artifactId} mono />
+          <RunFact label="结果 Artifact SHA-256" value={item.resultManifest.contentSha256} mono />
+          {item.provenance && <RunFact label="执行尝试 ID" value={item.provenance.attemptId} mono />}
+        </Box>
+        <TableContainer sx={{ mt: 1 }}>
+          <Table size="small" aria-label={`${item.calculationNodeTitle} 吸光度读数`}>
+            <TableHead><TableRow>
+              <TableCell scope="col">波长（nm）</TableCell>
+              <TableCell scope="col" align="right">吸光度</TableCell>
+              <TableCell scope="col" align="right">归一化吸光度</TableCell>
+            </TableRow></TableHead>
+            <TableBody>{item.result.readings.map((reading) => <TableRow key={reading.wavelengthNm}>
+              <TableCell component="th" scope="row">{reading.wavelengthNm}</TableCell>
+              <TableCell align="right" sx={typography.code}>{String(reading.absorbance)}</TableCell>
+              <TableCell align="right" sx={typography.code}>{String(reading.normalizedAbsorbance)}</TableCell>
+            </TableRow>)}</TableBody>
+          </Table>
+        </TableContainer>
+      </Box>
+    ))}
+  </Box>;
+}
+
+function resolveWaits(run: WorkflowRun): WorkflowRunWait[] {
+  if (run.waits && run.waits.length > 0) return run.waits;
+  if (run.preparation) {
+    return [{
+      waitId: run.preparation.waitId,
+      nodeId: run.currentStep.id,
+      nodeTitle: run.currentStep.title,
+      role: 'preparation',
+      instruction: run.preparation.instruction,
+      receipt: run.preparation.receipt,
+    }];
+  }
+  return [];
 }
 
 export function WorkflowRunDetails({ client, runId }: { client: WorkflowRunClient; runId: string }) {
@@ -347,10 +459,9 @@ export function WorkflowRunDetails({ client, runId }: { client: WorkflowRunClien
     },
   });
   const run = state.data;
-  const receipt = run?.preparation.receipt;
   const completed = run?.status === 'Completed';
-  const result = useQuery({
-    queryKey: resultKey(runId), queryFn: ({ signal }) => client.getResult(runId, signal),
+  const results = useQuery({
+    queryKey: resultsKey(runId), queryFn: ({ signal }) => client.getResults(runId, signal),
     enabled: completed, staleTime: Infinity,
   });
   const needsTarget = !!run && !run.scan && (run.status === 'WaitingForPreparation' || run.status === 'PendingScan');
@@ -361,14 +472,21 @@ export function WorkflowRunDetails({ client, runId }: { client: WorkflowRunClien
     refetchInterval: needsTarget ? 2000 : false,
   });
 
+  const waits = run ? resolveWaits(run) : [];
+  const activeWait = run ? (run.currentWait ?? waits.find((w) => !w.receipt)) : undefined;
+  const displayWaits = activeWait && !waits.some((w) => w.waitId === activeWait.waitId)
+    ? [...waits, activeWait]
+    : waits;
+  const waitingForConfirm = run?.status === 'WaitingForPreparation' || run?.status === 'WaitingForReview';
+
   return <div className="wb-workspace">
     <header className="wb-workspace-heading">
       <div><h1>{run?.sample.name ?? '工作流运行详情'}</h1>
-        {run && <p>{run.workflowTitle} · V{run.revision.revisionNumber}</p>}
+        {run && <p>{run.workflowTitle} · V{run.revision.revisionNumber} · {statusLabels[run.status]}</p>}
       </div>
-      <Button variant="outlined" disabled={state.isFetching || result.isFetching}
+      <Button variant="outlined" disabled={state.isFetching || results.isFetching}
         onClick={() => void Promise.all([
-          state.refetch(), needsTarget ? target.refetch() : undefined, completed ? result.refetch() : undefined,
+          state.refetch(), needsTarget ? target.refetch() : undefined, completed ? results.refetch() : undefined,
         ])}>刷新状态</Button>
     </header>
     <WorkflowError error={state.error} fallback="无法读取运行详情。" />
@@ -380,32 +498,70 @@ export function WorkflowRunDetails({ client, runId }: { client: WorkflowRunClien
         <RunFact label="样品 ID" value={run.sample.sampleId} mono />
         <RunFact label="已发布修订 ID" value={run.revision.revisionId} mono />
         <RunFact label="当前步骤" value={run.currentStep.title} />
+        <RunFact label="当前状态" value={statusLabels[run.status]} />
       </Box>
-      <section aria-label="制样确认">
-        <div className="wb-section-head"><h2>制样确认</h2></div>
-        {run.status === 'WaitingForPreparation'
-          ? <PreparationForm key={run.preparation.waitId} client={client} run={run}
-              target={target.data?.target} targetLoading={target.isPending || target.isError} />
-          : <Box sx={sectionContent}>
-              {receipt && <Typography color="text.secondary">
-                {receipt.operatorName} · {dateFormat.format(new Date(receipt.confirmedAtUtc))} 已确认制样
-              </Typography>}
-            </Box>}
-      </section>
+      {displayWaits.length > 0 && <section aria-label="人工确认与复核">
+        <div className="wb-section-head"><h2>人工确认与复核</h2></div>
+        {displayWaits.map((wait, index) => {
+          const roleLabel = manualRoleLabel(wait.role);
+          const isCurrentActive = waitingForConfirm && activeWait?.waitId === wait.waitId && !wait.receipt;
+          const isPreparation = wait.role !== 'review' && run.status === 'WaitingForPreparation';
+          return (
+            <Box
+              component="section"
+              aria-label={`${wait.nodeTitle} · ${roleLabel}`}
+              key={wait.waitId}
+              sx={{ ...sectionContent, borderTop: index > 0 ? 1 : 0, borderColor: 'divider' }}
+            >
+              <Typography variant="h3">
+                {wait.nodeTitle} · {roleLabel}{wait.receipt ? ' · 已确认' : ''}
+              </Typography>
+              {isCurrentActive ? (
+                <WaitActionForm
+                  key={wait.waitId}
+                  client={client}
+                  runId={run.runId}
+                  wait={wait}
+                  isPreparation={isPreparation}
+                  target={target.data?.target}
+                  targetLoading={target.isPending || target.isError}
+                />
+              ) : (
+                <>
+                  <Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{wait.instruction}</Typography>
+                  {wait.receipt && (
+                    <Box component="dl" sx={{ ...sectionContent, m: 0, p: 0, gridTemplateColumns: { sm: 'repeat(2, minmax(0, 1fr))' } }}>
+                      <RunFact label="确认阶段" value={roleLabel} />
+                      <RunFact label="操作员" value={wait.receipt.operatorName} />
+                      <RunFact label="确认时间" value={dateFormat.format(new Date(wait.receipt.confirmedAtUtc))} />
+                    </Box>
+                  )}
+                </>
+              )}
+            </Box>
+          );
+        })}
+      </section>}
       {(run.scan || run.status === 'PendingScan') && <section aria-label="可见光扫描">
         <div className="wb-section-head"><h2>可见光扫描</h2></div>
         {run.scan ? <ScanProgress scan={run.scan} /> : <ScanStart client={client} run={run} target={target.data?.target} />}
       </section>}
-      {run.scan?.output && <section aria-label="色强结果">
-        <div className="wb-section-head"><h2>色强结果</h2></div>
-        {result.data ? <ColourResult result={result.data} /> : <Box sx={sectionContent}>
-          <WorkflowError error={result.error} fallback="无法读取已登记的色强结果。" />
-          {run.status === 'CalculationNeedsAttention'
-            ? <Alert severity="warning" role="status">{run.result?.reason ?? statusLabels[run.status]}</Alert>
-            : !result.error && <Alert severity="info" role="status">
-                {completed ? '正在读取已登记结果…' : statusLabels[run.status]}
-              </Alert>}
-        </Box>}
+      {(run.scan?.output || completed || run.status === 'CalculationNeedsAttention' || (run.calculations?.length ?? 0) > 0) && <section aria-label="计算与登记结果">
+        <div className="wb-section-head"><h2>计算与登记结果</h2></div>
+        {results.data ? <RegisteredResults record={results.data} /> : <>
+          {(run.calculations?.length ?? 0) > 0 && <CalculationSteps calculations={run.calculations!} />}
+          <Box sx={sectionContent}>
+            <WorkflowError error={results.error} fallback="无法读取已登记的正式结果。" />
+            {run.status === 'CalculationNeedsAttention' && !(run.calculations?.some((c) => c.failureCode || c.reason))
+              ? <Alert severity="warning" role="status">
+                  {run.result?.reason ?? statusLabels[run.status]}
+                  {run.result?.calculationId ? ` (计算 ID: ${run.result.calculationId})` : ''}
+                </Alert>
+              : run.status !== 'CalculationNeedsAttention' && !results.error && <Alert severity="info" role="status">
+                  {completed ? '正在读取已登记结果…' : statusLabels[run.status]}
+                </Alert>}
+          </Box>
+        </>}
       </section>}
     </>}
   </div>;

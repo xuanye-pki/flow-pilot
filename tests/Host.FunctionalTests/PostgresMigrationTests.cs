@@ -115,6 +115,7 @@ public sealed class PostgresMigrationTests : IDisposable
             "0016_formal_scientific_calculations.sql",
             "0017_scientific_calculation_recovery.sql",
             "0018_drop_redundant_calculation_pending_index.sql",
+            "0019_workflow_plan_execution.sql",
         ];
 
         // First run applies all migrations.
@@ -171,6 +172,22 @@ public sealed class PostgresMigrationTests : IDisposable
         Assert.True(await conn.ExecuteScalarAsync<bool>("SELECT to_regclass('scientific_processing.workflow_colour_calculations') IS NULL;"));
         Assert.True(await conn.ExecuteScalarAsync<bool>("SELECT to_regclass('scientific_processing.ix_calculation_executions_pending') IS NULL;"));
         Assert.True(await conn.ExecuteScalarAsync<bool>("SELECT to_regclass('scientific_processing.ix_calculation_executions_recovery') IS NOT NULL;"));
+        Assert.True(await conn.ExecuteScalarAsync<bool>("SELECT to_regclass('workflow.run_waits') IS NOT NULL;"));
+        Assert.Equal("YES", await conn.ExecuteScalarAsync<string>(
+            """
+            SELECT is_nullable
+            FROM information_schema.columns
+            WHERE table_schema = 'workflow' AND table_name = 'runs' AND column_name = 'preparation_wait_id';
+            """));
+        var runPlanColumns = (await conn.QueryAsync<string>(
+            """
+            SELECT column_name
+            FROM information_schema.columns
+            WHERE table_schema = 'workflow' AND table_name = 'runs'
+              AND column_name IN ('scan_executions', 'calculation_executions', 'registration_execution')
+            ORDER BY column_name;
+            """)).ToArray();
+        Assert.Equal(["calculation_executions", "registration_execution", "scan_executions"], runPlanColumns);
 
         // Verify unique & check constraints enforce S1 invariants.
         var req1 = Guid.NewGuid();

@@ -5,6 +5,14 @@ namespace FlowPilot.Modules.Workflow.Domain;
 
 internal static class WorkflowDefinitionRules
 {
+    private enum PortType
+    {
+        Spectrum,
+        CalculationResult,
+    }
+
+    private sealed record PortSpec(string Id, PortType Type, bool Required = true, bool Multiple = false);
+
     public static IReadOnlyList<WorkflowIssue> CheckDraft(SaveWorkflowDraft request)
     {
         var issues = CheckStructure(request.Definition);
@@ -27,7 +35,10 @@ internal static class WorkflowDefinitionRules
         return issues;
     }
 
-    public static (WorkflowExecutionPlan? Plan, IReadOnlyList<WorkflowIssue> Issues) Compile(WorkflowDefinition definition)
+    public static async Task<(WorkflowExecutionPlan? Plan, IReadOnlyList<WorkflowIssue> Issues)> CompileAsync(
+        WorkflowDefinition definition,
+        IWorkflowDependencyLookup dependencies,
+        CancellationToken ct = default)
     {
         var issues = CheckStructure(definition);
         if (issues.Count > 0)
@@ -53,21 +64,22 @@ internal static class WorkflowDefinitionRules
                 issues.Add(new("UnknownNodeVersion", $"此节点类型只支持 {ChiantiWorkflow.NodeVersion}。", NodeId: node.Id));
             }
 
-            var step = CompileStep(node);
-            if (step is null)
-            {
-                issues.Add(new("InvalidNodeParameters", $"检查「{node.Title}」的参数。", NodeId: node.Id));
-            }
-            else
+            var step = await CompileStepAsync(node, dependencies, issues, ct);
+            if (step is not null)
             {
                 steps.Add(node.Id, step);
             }
         }
 
         var order = OrderNodes(definition, issues);
+        CheckOrdering(definition, order, issues);
         CheckBindings(definition, order, issues);
+
         return issues.Count == 0
-            ? (new WorkflowExecutionPlan(definition.Title, order.OrderBy(pair => pair.Value).Select(pair => steps[pair.Key]).ToArray(), definition.Bindings), issues)
+            ? (new WorkflowExecutionPlan(
+                definition.Title,
+                order.OrderBy(pair => pair.Value).Select(pair => steps[pair.Key]).ToArray(),
+                definition.Bindings), issues)
             : (null, issues);
     }
 
@@ -137,53 +149,152 @@ internal static class WorkflowDefinitionRules
 
         return node.TypeId switch
         {
-            ChiantiWorkflow.Manual => HasFields(node.Config, ("instruction", JsonValueKind.String)),
-            ChiantiWorkflow.Scan => node.Config.TryGetProperty("speedCode", out _)
-                ? HasFields(node.Config, ("startNm", JsonValueKind.Number), ("endNm", JsonValueKind.Number),
-                    ("intervalNm", JsonValueKind.Number), ("speedCode", JsonValueKind.Number))
-                : HasFields(node.Config, ("startNm", JsonValueKind.Number), ("endNm", JsonValueKind.Number),
-                    ("intervalNm", JsonValueKind.Number)),
-            ChiantiWorkflow.ColourIntensity => HasFields(node.Config, ("pathlengthMm", JsonValueKind.Number)),
+            ChiantiWorkflow.Manual => HasManualConfigShape(node.Config),
+            ChiantiWorkflow.Scan => HasExactFields(node.Config, ("methodRevisionId", false, true)),
+            ChiantiWorkflow.Processing => HasExactFields(node.Config,
+                ("configId", false, true), ("pathlengthMm", true, false)),
             ChiantiWorkflow.Register => !node.Config.EnumerateObject().Any(),
             _ => false,
         };
     }
 
-    private static bool HasFields(JsonElement config, params (string Name, JsonValueKind Kind)[] required) =>
-        config.EnumerateObject().Count() == required.Length &&
-        required.All(field => config.TryGetProperty(field.Name, out var value) && value.ValueKind == field.Kind &&
-            (field.Kind != JsonValueKind.Number || value.TryGetDouble(out var number) && double.IsFinite(number)) &&
-            (field.Kind != JsonValueKind.String || IsDraftText(value.GetString())));
+    private static bool HasManualConfigShape(JsonElement config)
+    {
+        var count = config.EnumerateObject().Count();
+        if (count is < 1 or > 2)
+        {
+            return false;
+        }
 
-    private static WorkflowPlanStep? CompileStep(WorkflowNode node)
+        if (!IsValidStringField(config, "instruction", allowNull: false))
+        {
+            return false;
+        }
+
+        if (count == 2 && !IsValidStringField(config, "role", allowNull: false))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool HasExactFields(JsonElement config, params (string Name, bool IsNumber, bool AllowNull)[] fields) =>
+        config.EnumerateObject().Count() == fields.Length &&
+        fields.All(field => field.IsNumber
+            ? config.TryGetProperty(field.Name, out var num) &&
+              num.ValueKind == JsonValueKind.Number &&
+              num.TryGetDouble(out var number) && double.IsFinite(number)
+            : IsValidStringField(config, field.Name, field.AllowNull));
+
+    private static bool IsValidStringField(JsonElement config, string name, bool allowNull)
+    {
+        if (!config.TryGetProperty(name, out var value))
+        {
+            return false;
+        }
+
+        if (allowNull && value.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        return value.ValueKind == JsonValueKind.String && IsDraftText(value.GetString());
+    }
+
+    private static async Task<WorkflowPlanStep?> CompileStepAsync(
+        WorkflowNode node,
+        IWorkflowDependencyLookup dependencies,
+        List<WorkflowIssue> issues,
+        CancellationToken ct)
     {
         var step = new WorkflowPlanStep(node.Id, node.Title, node.TypeId, node.TypeVersion);
         var config = node.Config;
         switch (node.TypeId)
         {
             case ChiantiWorkflow.Manual:
-                return config.GetProperty("instruction").GetString() is { } instruction && !string.IsNullOrWhiteSpace(instruction)
-                    ? step with { ManualConfirmation = new(instruction) }
-                    : null;
-
-            case ChiantiWorkflow.Scan:
-                var start = config.GetProperty("startNm").GetDouble();
-                var end = config.GetProperty("endNm").GetDouble();
-                var interval = config.GetProperty("intervalNm").GetDouble();
-                var speed = ChiantiWorkflow.DefaultScanSpeedCode;
-                if (config.TryGetProperty("speedCode", out var speedValue) && !speedValue.TryGetInt32(out speed))
+            {
+                var instruction = config.GetProperty("instruction").GetString();
+                var role = config.TryGetProperty("role", out var roleProp)
+                    ? roleProp.GetString()
+                    : ChiantiWorkflow.PreparationRole;
+                if (string.IsNullOrWhiteSpace(instruction) ||
+                    role is not (ChiantiWorkflow.PreparationRole or ChiantiWorkflow.ReviewRole))
                 {
+                    issues.Add(new("InvalidNodeParameters", $"检查「{node.Title}」的确认说明或角色配置。", NodeId: node.Id));
                     return null;
                 }
 
-                return start is >= 190 and <= 1100 && end is >= 190 and <= 1100 && interval is >= 0.01 and <= 100 &&
-                    Math.Abs(end - start) >= interval && speed is >= 0 and <= 10
-                    ? step with { Scan = new(start, end, interval, speed) }
-                    : null;
+                return step with { ManualConfirmation = new(instruction, role) };
+            }
 
-            case ChiantiWorkflow.ColourIntensity:
+            case ChiantiWorkflow.Scan:
+            {
+                var rawRevisionId = config.GetProperty("methodRevisionId").GetString();
+                if (string.IsNullOrWhiteSpace(rawRevisionId))
+                {
+                    issues.Add(new("MethodRevisionRequired", $"请为「{node.Title}」选择已发布的采集方法修订。", NodeId: node.Id));
+                    return null;
+                }
+
+                if (!Guid.TryParse(rawRevisionId, out var revisionId) || revisionId == Guid.Empty)
+                {
+                    issues.Add(new("InvalidNodeParameters", $"「{node.Title}」的采集方法修订标识无效。", NodeId: node.Id));
+                    return null;
+                }
+
+                var lookup = await dependencies.LookupMethodRevisionAsync(revisionId, ct);
+                switch (lookup.Status)
+                {
+                    case WorkflowMethodLookupStatus.Published when lookup.FrozenScan is not null:
+                        return step with { Scan = lookup.FrozenScan };
+                    case WorkflowMethodLookupStatus.DraftOnly:
+                        issues.Add(new("MethodRevisionNotPublished",
+                            lookup.DiagnosticMessage ?? $"「{node.Title}」引用的采集方法尚未发布。", NodeId: node.Id));
+                        return null;
+                    case WorkflowMethodLookupStatus.NotFound:
+                        issues.Add(new("MethodRevisionNotFound",
+                            lookup.DiagnosticMessage ?? $"未找到「{node.Title}」引用的采集方法修订。", NodeId: node.Id));
+                        return null;
+                    default:
+                        issues.Add(new("MethodRevisionUnavailable",
+                            lookup.DiagnosticMessage ?? $"「{node.Title}」引用的采集方法修订当前不可用。", NodeId: node.Id));
+                        return null;
+                }
+            }
+
+            case ChiantiWorkflow.Processing:
+            {
                 var pathlength = config.GetProperty("pathlengthMm").GetDouble();
-                return pathlength > 0 ? step with { ColourIntensity = new(pathlength) } : null;
+                var configId = config.GetProperty("configId").GetString();
+                var valid = true;
+
+                if (!double.IsFinite(pathlength) || pathlength <= 0)
+                {
+                    issues.Add(new("InvalidNodeParameters", $"「{node.Title}」的光程须大于 0。", NodeId: node.Id));
+                    valid = false;
+                }
+
+                if (string.IsNullOrWhiteSpace(configId))
+                {
+                    issues.Add(new("ProcessingConfigRequired", $"请为「{node.Title}」选择处理配置。", NodeId: node.Id));
+                    return null;
+                }
+
+                var summary = await dependencies.LookupProcessingConfigAsync(configId, ct);
+                if (summary is null)
+                {
+                    issues.Add(new("ProcessingConfigUnavailable", $"处理配置「{configId}」当前不可用。", NodeId: node.Id));
+                    return null;
+                }
+
+                return valid
+                    ? step with
+                    {
+                        Processing = new(summary.ConfigId, summary.DisplayName, summary.FormulaRevision, summary.OutputUnit, pathlength),
+                    }
+                    : null;
+            }
 
             default:
                 return step;
@@ -233,40 +344,112 @@ internal static class WorkflowDefinitionRules
             issues.Add(new("InvalidControlPath", "存在未连通的节点或控制环路。", NodeId: unvisited.Id));
             order.Clear();
         }
-        else
-        {
-            var nodesById = definition.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
-            if (!order.OrderBy(pair => pair.Value).Select(pair => nodesById[pair.Key].TypeId).SequenceEqual(ChiantiWorkflow.NodeTypes))
-            {
-                issues.Add(new("InvalidChiantiSequence", "Chianti 须依次完成制样确认、可见光扫描、色强计算和结果登记。",
-                    NodeId: id));
-            }
-        }
 
         return order;
     }
 
+    private static void CheckOrdering(WorkflowDefinition definition, Dictionary<string, int> order, List<WorkflowIssue> issues)
+    {
+        if (order.Count == 0)
+        {
+            return;
+        }
+
+        var nodesById = definition.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
+        var ordered = order.OrderBy(pair => pair.Value).Select(pair => nodesById[pair.Key]).ToArray();
+
+        var registrations = ordered.Where(node => node.TypeId == ChiantiWorkflow.Register).ToArray();
+        if (registrations.Length == 0)
+        {
+            issues.Add(new("RegistrationRequired", "每条线性工作流必须包含一个结果登记节点。"));
+        }
+        else
+        {
+            foreach (var extra in registrations.Skip(1))
+            {
+                issues.Add(new("MultipleRegistrationNodes", "每条线性工作流最多只能包含一个结果登记节点。", NodeId: extra.Id));
+            }
+        }
+
+        var firstScanIndex = Array.FindIndex(ordered, node => node.TypeId == ChiantiWorkflow.Scan);
+        if (firstScanIndex >= 0)
+        {
+            for (var i = firstScanIndex + 1; i < ordered.Length; i++)
+            {
+                var node = ordered[i];
+                if (node.TypeId == ChiantiWorkflow.Manual && EffectiveManualRole(node) == ChiantiWorkflow.PreparationRole)
+                {
+                    issues.Add(new("PreparationMustPrecedeScan", "制样确认必须先于可见光扫描执行。", NodeId: node.Id));
+                }
+            }
+        }
+
+        var firstRegisterIndex = Array.FindIndex(ordered, node => node.TypeId == ChiantiWorkflow.Register);
+        if (firstRegisterIndex >= 0 && firstRegisterIndex != ordered.Length - 1)
+        {
+            issues.Add(new("RegistrationMustBeLast", "结果登记必须位于线性工作流的最后一步。", NodeId: ordered[firstRegisterIndex].Id));
+        }
+
+        var lastScanOrProcessingIndex = Array.FindLastIndex(
+            ordered,
+            node => node.TypeId is ChiantiWorkflow.Scan or ChiantiWorkflow.Processing);
+        for (var i = 0; i < ordered.Length; i++)
+        {
+            var node = ordered[i];
+            if (node.TypeId != ChiantiWorkflow.Manual || EffectiveManualRole(node) != ChiantiWorkflow.ReviewRole)
+            {
+                continue;
+            }
+
+            if (lastScanOrProcessingIndex >= 0 && i < lastScanOrProcessingIndex)
+            {
+                issues.Add(new("ReviewMustFollowProcessing", "人工复核必须在采集和科学计算完成之后执行。", NodeId: node.Id));
+            }
+
+            if (firstRegisterIndex >= 0 && i > firstRegisterIndex)
+            {
+                issues.Add(new("ReviewMustPrecedeRegistration", "人工复核必须先于结果登记执行。", NodeId: node.Id));
+            }
+        }
+    }
+
+    private static string EffectiveManualRole(WorkflowNode node) =>
+        node.Config.TryGetProperty("role", out var roleProp) && roleProp.ValueKind == JsonValueKind.String
+            ? roleProp.GetString() ?? ChiantiWorkflow.PreparationRole
+            : ChiantiWorkflow.PreparationRole;
+
     private static void CheckBindings(WorkflowDefinition definition, Dictionary<string, int> order, List<WorkflowIssue> issues)
     {
         var nodes = definition.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
-        var inputs = new HashSet<string>(StringComparer.Ordinal);
+        var boundTargets = new HashSet<(string NodeId, string PortId)>();
+        var boundSources = new HashSet<(string TargetNodeId, string TargetPortId, string SourceNodeId, string SourcePortId)>();
+
         foreach (var binding in definition.Bindings)
         {
             var source = nodes[binding.From.NodeId];
             var target = nodes[binding.To.NodeId];
-            if (OutputPort(source.TypeId) != binding.From.PortId || InputPort(target.TypeId) != binding.To.PortId ||
-                binding.From.PortId != binding.To.PortId)
+            var output = FindOutputPort(source.TypeId, binding.From.PortId);
+            var input = FindInputPort(target.TypeId, binding.To.PortId);
+            if (output is null || input is null || output.Type != input.Type)
             {
                 issues.Add(new("InvalidBindingPort", "数据绑定须连接类型匹配的输出和输入端口。", Binding: binding));
                 continue;
             }
 
-            if (!inputs.Add(target.Id))
+            if (input.Multiple)
+            {
+                boundTargets.Add((target.Id, input.Id));
+                if (!boundSources.Add((target.Id, input.Id, source.Id, output.Id)))
+                {
+                    issues.Add(new("DuplicateInputBinding", "同一来源不能重复绑定到登记节点。", NodeId: target.Id, Binding: binding));
+                }
+            }
+            else if (!boundTargets.Add((target.Id, input.Id)))
             {
                 issues.Add(new("DuplicateInputBinding", "每个输入只能绑定一次。", NodeId: target.Id, Binding: binding));
             }
 
-            if (source.Id == target.Id || order.Count > 0 && order[source.Id] >= order[target.Id])
+            if (source.Id == target.Id || (order.Count > 0 && order[source.Id] >= order[target.Id]))
             {
                 issues.Add(new("NonUpstreamBinding", "数据来源须先于目标节点执行。", NodeId: target.Id, Binding: binding));
             }
@@ -274,24 +457,33 @@ internal static class WorkflowDefinitionRules
 
         foreach (var node in definition.Nodes)
         {
-            if (InputPort(node.TypeId) is not null && !inputs.Contains(node.Id))
+            foreach (var port in InputPorts(node.TypeId))
             {
-                issues.Add(new("MissingInputBinding", "为节点绑定所需输入。", NodeId: node.Id));
+                if (port.Required && !boundTargets.Contains((node.Id, port.Id)))
+                {
+                    issues.Add(new("MissingInputBinding", "为节点绑定所需输入。", NodeId: node.Id));
+                }
             }
         }
     }
 
-    private static string? OutputPort(string typeId) => typeId switch
+    private static IReadOnlyList<PortSpec> OutputPorts(string typeId) => typeId switch
     {
-        ChiantiWorkflow.Scan => "spectrum",
-        ChiantiWorkflow.ColourIntensity => "colourIntensity",
-        _ => null,
+        ChiantiWorkflow.Scan => [new("spectrum", PortType.Spectrum)],
+        ChiantiWorkflow.Processing => [new("result", PortType.CalculationResult)],
+        _ => [],
     };
 
-    private static string? InputPort(string typeId) => typeId switch
+    private static IReadOnlyList<PortSpec> InputPorts(string typeId) => typeId switch
     {
-        ChiantiWorkflow.ColourIntensity => "spectrum",
-        ChiantiWorkflow.Register => "colourIntensity",
-        _ => null,
+        ChiantiWorkflow.Processing => [new("spectrum", PortType.Spectrum, Required: true, Multiple: false)],
+        ChiantiWorkflow.Register => [new("results", PortType.CalculationResult, Required: true, Multiple: true)],
+        _ => [],
     };
+
+    private static PortSpec? FindOutputPort(string typeId, string portId) =>
+        OutputPorts(typeId).FirstOrDefault(port => port.Id == portId);
+
+    private static PortSpec? FindInputPort(string typeId, string portId) =>
+        InputPorts(typeId).FirstOrDefault(port => port.Id == portId);
 }

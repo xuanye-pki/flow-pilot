@@ -12,6 +12,12 @@ internal sealed class PostgresScientificCalculations(string connectionString, IC
     private const int RetryBudget = 5;
     private readonly string claimConnectionString = new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString;
 
+    public IReadOnlyList<PublishedProcessingConfigSummary> ListPublishedConfigs() =>
+        PublishedProcessingConfigs.ListSummaries();
+
+    public PublishedProcessingConfigSummary? FindPublishedConfig(string configId) =>
+        string.IsNullOrWhiteSpace(configId) ? null : PublishedProcessingConfigs.FindSummary(configId);
+
     public async Task<CalculationExecution> AcceptAsync(IndependentCalculationRequest request, WorkflowCalculationOrigin? workflow,
         CancellationToken ct = default)
     {

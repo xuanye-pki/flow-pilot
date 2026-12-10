@@ -53,9 +53,9 @@ public static class WorkflowEndpoints
         return app;
     }
 
-    private static IResult Validate(WorkflowDefinition definition, [FromServices] IWorkflowDefinitions definitions)
+    private static async Task<IResult> Validate(WorkflowDefinition definition, [FromServices] IWorkflowDefinitions definitions, CancellationToken ct)
     {
-        var issues = definitions.Validate(definition);
+        var issues = await definitions.ValidateAsync(definition, ct);
         return issues.Count == 0 ? Results.Ok(new WorkflowValidationResult(issues)) : Rejected(null, issues);
     }
 

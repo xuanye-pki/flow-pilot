@@ -6,9 +6,10 @@ namespace FlowPilot.Server;
 internal sealed class WorkflowResultCoordinator(
     IWorkflowRuns runs,
     IScientificCalculations calculations,
-    ILogger<WorkflowResultCoordinator> logger,
-    string firstAcceptanceConfigId = "wine-colour-intensity/v1") : BackgroundService
+    ILogger<WorkflowResultCoordinator> logger) : BackgroundService
 {
+    private const int MaxAdvancesPerRun = 32;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
@@ -43,53 +44,70 @@ internal sealed class WorkflowResultCoordinator(
 
     private async Task AdvanceAsync(Guid runId, CancellationToken ct)
     {
-        var work = await runs.GetPendingResultWorkAsync(runId, ct);
-        if (work is null)
+        for (var guard = 0; guard < MaxAdvancesPerRun; guard++)
         {
-            return;
-        }
-
-        if (work.Result is { CalculationId: { } calculationId, FailureCode: null })
-        {
-            var calculation = await calculations.GetAsync(calculationId, ct);
-            if (calculation is not { Status: "Completed" } || calculation.Workflow != Origin(work) ||
-                calculation.Input.ArtifactId != work.ScanOutput.ArtifactId || calculation.Input.PathLengthMm != work.PathLengthMm)
+            var work = await runs.GetPendingResultWorkAsync(runId, ct);
+            if (work is null)
             {
-                await runs.SaveCalculationOutcomeAsync(work, new(calculationId, "CalculationRegistrationInputMismatch",
-                    "保存的科学计算与冻结的登记输入不一致。"), ct);
                 return;
             }
 
-            if (ArtifactIssue(calculation) is { } issue)
+            if (work.ProcessingInput is { } input)
             {
-                await runs.SaveCalculationOutcomeAsync(work, issue, ct);
+                var progressed = await AdvanceProcessingAsync(work, input, ct);
+                if (!progressed)
+                {
+                    return;
+                }
+                continue;
             }
-            else
+
+            if (work.RegistrationInputs is { } registrationInputs)
             {
-                await runs.RegisterResultAsync(work, calculationId, ct);
+                await CompleteRegistrationAsync(work, registrationInputs, ct);
+                return;
             }
+
             return;
         }
 
+        logger.LogWarning("Workflow run {RunId} reached the limit of {MaxAdvances} result advances in one pass.",
+            runId, MaxAdvancesPerRun);
+    }
+
+    private async Task<bool> AdvanceProcessingAsync(
+        WorkflowResultWork work,
+        WorkflowBoundCalculationInput input,
+        CancellationToken ct)
+    {
+        var origin = Origin(work.RunId, input);
         WorkflowResultExecution outcome;
         try
         {
             var accepted = await calculations.AcceptAsync(
-                new(Guid.Empty, work.ScanOutput.ArtifactId, firstAcceptanceConfigId, work.PathLengthMm), Origin(work), ct);
-            var calculation = accepted.Status == "Accepted" ? await calculations.ResumeAsync(accepted.CalculationId, ct) : accepted;
+                new(Guid.Empty, input.ScanOutput.ArtifactId, input.ConfigId, input.PathLengthMm),
+                origin,
+                ct);
+            var calculation = accepted.Status == "Accepted"
+                ? await calculations.ResumeAsync(accepted.CalculationId, ct)
+                : accepted;
+
             if (calculation.Status == "Accepted")
             {
                 if (calculation.Recovery is not { State: "Attention" or "Blocked", Diagnostic: var recovery })
                 {
-                    return;
+                    return false;
                 }
+
                 outcome = new(calculation.CalculationId, recovery.Code, recovery.Message);
+            }
+            else if (calculation.Diagnostic is { } diagnostic)
+            {
+                outcome = new(calculation.CalculationId, diagnostic.Code, diagnostic.Message);
             }
             else
             {
-                outcome = calculation.Diagnostic is { } diagnostic
-                    ? new(null, diagnostic.Code == "InvalidScientificInput" ? "InvalidColourIntensityInput" : diagnostic.Code, diagnostic.Message)
-                    : ArtifactIssue(calculation) ?? new(calculation.CalculationId);
+                outcome = ArtifactIssue(calculation) ?? new(calculation.CalculationId);
             }
         }
         catch (CalculationRequestConflictException ex)
@@ -98,14 +116,62 @@ internal sealed class WorkflowResultCoordinator(
         }
         catch (CalculationRequestException ex)
         {
-            var code = ex.Code is "InvalidScientificInput" or "SpectrumNotFound" ? "InvalidColourIntensityInput" : ex.Code;
-            outcome = new(null, code, ex.Message);
+            outcome = new(null, ex.Code, ex.Message);
         }
 
-        if (work.Result != outcome)
+        var existing = input.Execution;
+        var unchanged = existing is not null &&
+            existing.CalculationId == outcome.CalculationId &&
+            existing.FailureCode == outcome.FailureCode &&
+            existing.Reason == outcome.Reason &&
+            outcome.FailureCode is not null;
+        if (!unchanged)
         {
-            await runs.SaveCalculationOutcomeAsync(work, outcome, ct);
+            await runs.SaveCalculationOutcomeAsync(work, input.CalculationNodeId, outcome, ct);
         }
+
+        return outcome.FailureCode is null;
+    }
+
+    private async Task CompleteRegistrationAsync(
+        WorkflowResultWork work,
+        IReadOnlyList<WorkflowBoundCalculationInput> inputs,
+        CancellationToken ct)
+    {
+        var calculationIds = new List<Guid>(inputs.Count);
+        foreach (var input in inputs)
+        {
+            if (input.Execution is not { CalculationId: { } calculationId, FailureCode: null })
+            {
+                await runs.SaveCalculationOutcomeAsync(work, input.CalculationNodeId,
+                    new(input.Execution?.CalculationId, "CalculationRegistrationInputMismatch",
+                        "登记所需的正式科学计算尚未完成。"), ct);
+                return;
+            }
+
+            var calculation = await calculations.GetAsync(calculationId, ct);
+            if (calculation is not { Status: "Completed" } ||
+                calculation.Workflow != Origin(work.RunId, input) ||
+                calculation.Input.ArtifactId != input.ScanOutput.ArtifactId ||
+                calculation.Input.PathLengthMm != input.PathLengthMm ||
+                calculation.Config.ConfigId != input.ConfigId)
+            {
+                await runs.SaveCalculationOutcomeAsync(work, input.CalculationNodeId,
+                    new(calculationId, "CalculationRegistrationInputMismatch",
+                        "保存的科学计算与冻结的登记输入不一致。"), ct);
+                return;
+            }
+
+            if (ArtifactIssue(calculation) is { } issue)
+            {
+                await runs.SaveCalculationOutcomeAsync(work, input.CalculationNodeId, issue, ct);
+                return;
+            }
+
+            calculationIds.Add(calculationId);
+        }
+
+        await runs.RegisterResultAsync(work, calculationIds, ct);
     }
 
     private static WorkflowResultExecution? ArtifactIssue(CalculationExecution calculation) => calculation switch
@@ -118,9 +184,9 @@ internal sealed class WorkflowResultCoordinator(
         _ => new(calculation.CalculationId, "CalculationArtifactNotFound", "此计算尚无可用正式产物。"),
     };
 
-    private static WorkflowCalculationOrigin Origin(WorkflowResultWork work) =>
-        new(work.RunId, work.CalculationNodeId, work.ScanOutput.AcquisitionId,
-            work.ScanEvidence.OperationId ?? throw new CalculationRequestException(
+    private static WorkflowCalculationOrigin Origin(Guid runId, WorkflowBoundCalculationInput input) =>
+        new(runId, input.CalculationNodeId, input.ScanOutput.AcquisitionId,
+            input.ScanEvidence.OperationId ?? throw new CalculationRequestException(
                 "InvalidScientificInput", "扫描节点交接记录缺少操作身份。"),
-            work.ScanEvidence.ReceivedPointCount, work.Target.InstrumentId);
+            input.ScanEvidence.ReceivedPointCount, input.Target.InstrumentId);
 }

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Box, Button, MenuItem, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
+import {
+  Alert, Box, Button, Checkbox, FormControlLabel, FormGroup, FormLabel, MenuItem, Stack, Tab, Tabs, TextField, Typography,
+} from '@mui/material';
 import { useTheme } from '@mui/material/styles';
-import { CheckCircle2, CheckSquare2, ClipboardList, Download, FlaskConical, Plus, ScanLine } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, CheckSquare2, ClipboardList, Download, FlaskConical, Plus, RefreshCw, ScanLine } from 'lucide-react';
 import {
   Background, Controls, Handle, MarkerType, Position, ReactFlow,
   type Connection, type Edge, type NodeProps,
@@ -9,29 +11,52 @@ import {
 import '@xyflow/react/dist/style.css';
 import { useStore } from 'zustand';
 import { colors, spacing, typography } from '../../../shared/tokens/designTokens';
-import type { WorkflowIssue } from './workflowClient';
+import { numberIssueText, parseNumberDraft } from '../../../shared/ui/inputs/numberDraft';
+import type { MethodRevisionSummary, PublishedProcessingConfigSummary, WorkflowIssue } from './workflowClient';
 import { workflowContent, type CanvasNode, type WorkflowDocument } from './workflowDocument';
 import {
-  canConnect, nodeTypes, validateWorkflow,
+  canConnect, linearOrder, nodeTypes, portSpecs, updateInputBinding, validateWorkflow,
   type NodeTypeId, type WorkflowBinding, type WorkflowDefinition, type WorkflowNode,
 } from './workflowSchema';
 
 const shell = spacing.shell;
-const nodeCardWidth = 188;
+const nodeCardWidth = 204;
 const icons = {
   'manual.confirm': CheckSquare2,
   'measurement.scan': ScanLine,
-  'processing.colourIntensity': FlaskConical,
+  'processing.scientific': FlaskConical,
   'result.register': ClipboardList,
 };
-const portLabels = { spectrum: '保存的原谱', colourIntensity: '色强结果' };
 
-function stepSummary(step: WorkflowNode) {
+function stepSummary(
+  step: WorkflowNode,
+  methodRevisions: MethodRevisionSummary[],
+  processingConfigs: PublishedProcessingConfigSummary[],
+  bindings: WorkflowBinding[],
+) {
   switch (step.typeId) {
-    case 'manual.confirm': return '等待操作员确认';
-    case 'measurement.scan': return `${step.config.startNm} → ${step.config.endNm} nm · ${step.config.intervalNm} nm 间隔`;
-    case 'processing.colourIntensity': return `光程 ${step.config.pathlengthMm} mm`;
-    case 'result.register': return '输入 · 色强结果';
+    case 'manual.confirm':
+      return `${step.config.role === 'review' ? '结果复核' : '制样确认'} · 等待操作员确认`;
+    case 'measurement.scan': {
+      const rev = step.config.methodRevisionId
+        ? methodRevisions.find((item) => item.revisionId === step.config.methodRevisionId)
+        : undefined;
+      if (rev) {
+        return `${rev.methodName} V${rev.revisionNumber} · ${rev.parameters.startWavelengthNm}→${rev.parameters.endWavelengthNm} nm`;
+      }
+      return step.config.methodRevisionId ? `方法修订 ${step.config.methodRevisionId.slice(0, 8)}…` : '未选择采集方法修订';
+    }
+    case 'processing.scientific': {
+      const cfg = step.config.configId
+        ? processingConfigs.find((item) => item.configId === step.config.configId)
+        : undefined;
+      const label = cfg?.displayName ?? step.config.configId ?? '未选择处理配置';
+      return `${label} · 光程 ${step.config.pathlengthMm} mm`;
+    }
+    case 'result.register': {
+      const count = bindings.filter((binding) => binding.to.nodeId === step.id).length;
+      return count > 0 ? `登记 ${count} 项正式计算结果` : '未绑定计算结果';
+    }
   }
 }
 
@@ -39,15 +64,15 @@ function StepCard({ data: { step }, selected }: NodeProps<CanvasNode>) {
   const { palette: { mode } } = useTheme();
   const palette = colors[mode];
   const Icon = icons[step.typeId];
-  const { input, output } = nodeTypes[step.typeId];
+  const { input, output } = portSpecs[step.typeId];
   return (
     <Box sx={{ width: nodeCardWidth, bgcolor: 'background.paper', border: 1, borderRadius: '2px',
       borderColor: selected ? 'primary.main' : 'divider', outline: selected ? `1px solid ${palette.accent}` : undefined }}>
-      <Handle id="control-in" type="target" position={input === 'spectrum' ? Position.Top : Position.Left} aria-label="控制输入" />
-      <Handle id="control-out" type="source" position={output === 'spectrum' ? Position.Bottom : Position.Right} aria-label="控制输出" />
-      {input && <Handle id="binding-in" type="target" position={input === 'spectrum' ? Position.Top : Position.Left}
+      <Handle id="control-in" type="target" position={input?.type === 'spectrum' ? Position.Top : Position.Left} aria-label="控制输入" />
+      <Handle id="control-out" type="source" position={output?.type === 'spectrum' ? Position.Bottom : Position.Right} aria-label="控制输出" />
+      {input && <Handle id="binding-in" type="target" position={input.type === 'spectrum' ? Position.Top : Position.Left}
         className="binding-handle" isConnectable={false} aria-hidden="true" />}
-      {output && <Handle id="binding-out" type="source" position={output === 'spectrum' ? Position.Bottom : Position.Right}
+      {output && <Handle id="binding-out" type="source" position={output.type === 'spectrum' ? Position.Bottom : Position.Right}
         className="binding-handle" isConnectable={false} aria-hidden="true" />}
       <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', px: 1, py: 0.5, borderBottom: 1,
         borderColor: selected ? palette.accentBorder : 'divider', bgcolor: selected ? 'action.selected' : palette.surfaceSubtle }}>
@@ -56,24 +81,109 @@ function StepCard({ data: { step }, selected }: NodeProps<CanvasNode>) {
         </Box>
         <Typography variant="h3" noWrap>{step.title || '未命名节点'}</Typography>
       </Stack>
-      <Typography component="div" sx={{ ...typography.code, px: 1, py: 0.75, color: 'text.secondary' }}>{stepSummary(step)}</Typography>
+      <Box sx={{ px: 1, py: 0.75 }}>
+        <Typography component="div" sx={{ ...typography.code, color: 'text.secondary', overflowWrap: 'anywhere' }}>
+          {step.typeId}
+        </Typography>
+        {step.typeId === 'manual.confirm' && (
+          <Typography component="div" variant="caption" color="text.secondary">
+            {step.config.role === 'review' ? '结果复核' : '制样确认'}
+          </Typography>
+        )}
+      </Box>
     </Box>
   );
 }
 
 const canvasNodeTypes = { step: StepCard };
 
-function NodeInspector({ step, definition, onUpdate, onBind, onRemove }: {
+function NodeInspector({
+  step,
+  definition,
+  methodRevisions,
+  processingConfigs,
+  linearPosition,
+  linearLength,
+  onUpdate,
+  onBindSingle,
+  onToggleMultiBind,
+  onSetControlNext,
+  onDisconnectIncoming,
+  onInsertAfter,
+  onReorder,
+  onRemove,
+}: {
   step: WorkflowNode;
   definition: WorkflowDefinition;
+  methodRevisions: MethodRevisionSummary[];
+  processingConfigs: PublishedProcessingConfigSummary[];
+  linearPosition: number | null;
+  linearLength: number;
   onUpdate: (step: WorkflowNode) => void;
-  onBind: (nodeId: string) => void;
+  onBindSingle: (sourceNodeId: string) => void;
+  onToggleMultiBind: (sourceNodeId: string, checked: boolean) => void;
+  onSetControlNext: (targetNodeId: string) => void;
+  onDisconnectIncoming: () => void;
+  onInsertAfter: (afterNodeId: string) => void;
+  onReorder: (delta: -1 | 1) => void;
   onRemove: () => void;
 }) {
-  const inputPort = nodeTypes[step.typeId].input;
-  const outputPort = nodeTypes[step.typeId].output;
-  const sourceId = definition.bindings.find((binding) => binding.to.nodeId === step.id)?.from.nodeId ?? '';
-  const sources = definition.nodes.filter((node) => inputPort && nodeTypes[node.typeId].output === inputPort);
+  const { input: inputPort, output: outputPort } = portSpecs[step.typeId];
+  const boundSourceIds = definition.bindings
+    .filter((binding) => binding.to.nodeId === step.id && (!inputPort || binding.to.portId === inputPort.id))
+    .map((binding) => binding.from.nodeId);
+  const sources = definition.nodes.filter((node) => {
+    const outPort = portSpecs[node.typeId].output;
+    return node.id !== step.id && inputPort && outPort && outPort.type === inputPort.type;
+  });
+  const sourceTitleCounts = new Map<string, number>();
+  for (const source of sources) {
+    const label = source.title || source.id;
+    sourceTitleCounts.set(label, (sourceTitleCounts.get(label) ?? 0) + 1);
+  }
+
+  const incomingEdge = definition.edges.find((edge) => edge.target === step.id);
+  const incomingSource = incomingEdge ? definition.nodes.find((node) => node.id === incomingEdge.source) : undefined;
+  const currentNextId = definition.edges.find((edge) => edge.source === step.id)?.target ?? '';
+  const isUnattached = !incomingEdge && !currentNextId;
+  const insertableAfterNodes = isUnattached ? definition.nodes.filter((candidate) => candidate.id !== step.id) : [];
+  const connectableTargets = definition.nodes.filter((candidate) =>
+    candidate.id !== step.id &&
+    (candidate.id === currentNextId ||
+      canConnect(definition.edges.filter((e) => e.source !== step.id), step.id, candidate.id)));
+
+  const selectedMethod = step.typeId === 'measurement.scan' && step.config.methodRevisionId
+    ? methodRevisions.find((item) => item.revisionId === step.config.methodRevisionId)
+    : undefined;
+
+  const pathlengthRules = { required: true, allowNegative: false } as const;
+  const currentPathlength = step.typeId === 'processing.scientific' ? step.config.pathlengthMm : undefined;
+  const [pathlengthDraft, setPathlengthDraft] = useState(() =>
+    currentPathlength !== undefined && Number.isFinite(currentPathlength) ? String(currentPathlength) : '');
+  const committedPathlengthRef = useRef<{ nodeId: string; value: number | undefined }>({
+    nodeId: step.id,
+    value: currentPathlength,
+  });
+
+  useEffect(() => {
+    if (step.typeId !== 'processing.scientific') return;
+    if (committedPathlengthRef.current.nodeId !== step.id ||
+        committedPathlengthRef.current.value !== step.config.pathlengthMm) {
+      committedPathlengthRef.current = { nodeId: step.id, value: step.config.pathlengthMm };
+      setPathlengthDraft(Number.isFinite(step.config.pathlengthMm) ? String(step.config.pathlengthMm) : '');
+    }
+  }, [step]);
+
+  const pathlengthCheck = step.typeId === 'processing.scientific'
+    ? parseNumberDraft(pathlengthDraft.trim(), pathlengthRules)
+    : null;
+  const pathlengthError = step.typeId !== 'processing.scientific'
+    ? undefined
+    : pathlengthCheck?.status === 'invalid'
+      ? numberIssueText(pathlengthCheck.issue, pathlengthRules)
+      : step.config.pathlengthMm <= 0
+        ? '光程须大于 0。'
+        : undefined;
 
   return (
     <Stack spacing={1.5}>
@@ -82,47 +192,327 @@ function NodeInspector({ step, definition, onUpdate, onBind, onRemove }: {
         <Typography variant="caption" color="text.secondary">{step.typeId} · {step.typeVersion}</Typography>
       </Box>
       <TextField label="节点名称" value={step.title} onChange={(event) => onUpdate({ ...step, title: event.target.value })} />
+
       {step.typeId === 'manual.confirm' && (
-        <TextField label="确认说明" multiline minRows={2} value={step.config.instruction}
-          onChange={(event) => onUpdate({ ...step, config: { instruction: event.target.value } })} />
-      )}
-      {step.typeId === 'measurement.scan' && (
         <>
-          <TextField type="number" label="起始波长 (nm)" value={step.config.startNm || ''}
-            onChange={(event) => onUpdate({ ...step, config: { ...step.config, startNm: Number(event.target.value) } })} />
-          <TextField type="number" label="结束波长 (nm)" value={step.config.endNm || ''}
-            onChange={(event) => onUpdate({ ...step, config: { ...step.config, endNm: Number(event.target.value) } })} />
-          <TextField type="number" label="波长间隔 (nm)" value={step.config.intervalNm || ''}
-            onChange={(event) => onUpdate({ ...step, config: { ...step.config, intervalNm: Number(event.target.value) } })} />
-          <TextField label="扫描速度码" value={step.config.speedCode ?? 7} slotProps={{ input: { readOnly: true } }} />
+          <TextField
+            select
+            label="确认阶段"
+            value={step.config.role ?? 'preparation'}
+            onChange={(event) => onUpdate({
+              ...step,
+              config: { ...step.config, role: event.target.value as 'preparation' | 'review' },
+            })}
+          >
+            <MenuItem value="preparation">制样确认 (preparation)</MenuItem>
+            <MenuItem value="review">结果复核 (review)</MenuItem>
+          </TextField>
+          <TextField
+            label="确认说明"
+            multiline
+            minRows={2}
+            value={step.config.instruction}
+            onChange={(event) => onUpdate({ ...step, config: { ...step.config, instruction: event.target.value } })}
+          />
         </>
       )}
-      {step.typeId === 'processing.colourIntensity' && (
-        <TextField type="number" label="光程 (mm)" value={step.config.pathlengthMm || ''}
-          onChange={(event) => onUpdate({ ...step, config: { pathlengthMm: Number(event.target.value) } })} />
+
+      {step.typeId === 'measurement.scan' && (
+        <>
+          <TextField
+            select
+            label="已发布采集方法"
+            value={step.config.methodRevisionId ?? ''}
+            slotProps={{ select: { displayEmpty: true } }}
+            onChange={(event) => onUpdate({
+              ...step,
+              config: { methodRevisionId: event.target.value || null },
+            })}
+          >
+            <MenuItem value="">请选择已发布方法修订</MenuItem>
+            {step.config.methodRevisionId && !selectedMethod && (
+              <MenuItem value={step.config.methodRevisionId}>
+                已引用修订 ({step.config.methodRevisionId})
+              </MenuItem>
+            )}
+            {methodRevisions.map((rev) => (
+              <MenuItem key={rev.revisionId} value={rev.revisionId}>
+                {rev.methodName} · V{rev.revisionNumber} ({rev.parameters.startWavelengthNm}→{rev.parameters.endWavelengthNm} nm · {rev.resultUnit})
+              </MenuItem>
+            ))}
+          </TextField>
+          {selectedMethod && (
+            <Box sx={{ p: 1, bgcolor: 'action.hover', borderRadius: '2px' }}>
+              <Typography variant="caption" component="div" color="text.secondary">
+                {selectedMethod.methodCode} · V{selectedMethod.revisionNumber} · {selectedMethod.parameters.measurementMode} ({selectedMethod.resultUnit})
+              </Typography>
+              <Typography variant="caption" component="div" sx={typography.code}>
+                {selectedMethod.parameters.startWavelengthNm} → {selectedMethod.parameters.endWavelengthNm} nm · 间隔 {selectedMethod.parameters.intervalNm} nm · {selectedMethod.expectedPointCount} 点
+              </Typography>
+            </Box>
+          )}
+        </>
       )}
-      {inputPort && (
-        <TextField select label={`输入 · ${portLabels[inputPort]}`} value={sourceId} onChange={(event) => onBind(event.target.value)}>
+
+      {step.typeId === 'processing.scientific' && (
+        <>
+          <TextField
+            select
+            label="处理配置"
+            value={step.config.configId ?? ''}
+            slotProps={{ select: { displayEmpty: true } }}
+            onChange={(event) => onUpdate({
+              ...step,
+              config: { ...step.config, configId: event.target.value || null },
+            })}
+          >
+            <MenuItem value="">请选择处理配置</MenuItem>
+            {step.config.configId && !processingConfigs.some((c) => c.configId === step.config.configId) && (
+              <MenuItem value={step.config.configId}>{step.config.configId}</MenuItem>
+            )}
+            {processingConfigs.map((cfg) => (
+              <MenuItem key={cfg.configId} value={cfg.configId}>
+                {cfg.displayName} ({cfg.outputUnit})
+              </MenuItem>
+            ))}
+          </TextField>
+          <TextField
+            type="text"
+            label="光程 (mm)"
+            value={pathlengthDraft}
+            error={Boolean(pathlengthError)}
+            helperText={pathlengthError}
+            slotProps={{ htmlInput: { inputMode: 'decimal' } }}
+            onChange={(event) => {
+              const next = event.target.value;
+              setPathlengthDraft(next);
+              const trimmed = next.trim();
+              const parsed = parseNumberDraft(trimmed, pathlengthRules);
+              const nextValue = parsed.status === 'valid' ? Number(trimmed) : 0;
+              committedPathlengthRef.current = { nodeId: step.id, value: nextValue };
+              onUpdate({ ...step, config: { ...step.config, pathlengthMm: nextValue } });
+            }}
+          />
+        </>
+      )}
+
+      {inputPort && !inputPort.multiple && (
+        <TextField
+          select
+          label={`输入 · ${inputPort.label}`}
+          value={boundSourceIds[0] ?? ''}
+          slotProps={{ select: { displayEmpty: true } }}
+          onChange={(event) => onBindSingle(event.target.value)}
+        >
           <MenuItem value="">未绑定</MenuItem>
           {sources.map((node) => <MenuItem key={node.id} value={node.id}>{node.title || node.id}</MenuItem>)}
         </TextField>
       )}
-      {outputPort && <TextField label="输出端口" value={outputPort} slotProps={{ input: { readOnly: true } }} />}
+
+      {inputPort && inputPort.multiple && (
+        <Box>
+          <FormLabel component="legend" sx={{ fontSize: '0.75rem', mb: 0.5 }}>
+            输入 · {inputPort.label} ({boundSourceIds.length} 项已绑定)
+          </FormLabel>
+          <FormGroup>
+            {sources.length === 0 && (
+              <Typography variant="caption" color="text.secondary">暂无可绑定的计算节点</Typography>
+            )}
+            {sources.map((node) => {
+              const baseLabel = node.title || node.id;
+              const label = (sourceTitleCounts.get(baseLabel) ?? 0) > 1
+                ? `${baseLabel} (${node.id.slice(0, 6)})`
+                : baseLabel;
+              return (
+                <FormControlLabel
+                  key={node.id}
+                  control={(
+                    <Checkbox
+                      size="small"
+                      checked={boundSourceIds.includes(node.id)}
+                      onChange={(event) => onToggleMultiBind(node.id, event.target.checked)}
+                    />
+                  )}
+                  label={label}
+                />
+              );
+            })}
+          </FormGroup>
+        </Box>
+      )}
+
+      {outputPort && <TextField label="输出端口" value={outputPort.id} slotProps={{ input: { readOnly: true } }} />}
+
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+        <TextField
+          fullWidth
+          label="控制前驱节点"
+          value={incomingSource ? (incomingSource.title || incomingSource.id) : '无（起点或未连接）'}
+          slotProps={{ input: { readOnly: true } }}
+        />
+        {incomingEdge && (
+          <Button size="small" variant="outlined" onClick={onDisconnectIncoming} sx={{ flexShrink: 0 }}>
+            断开前驱
+          </Button>
+        )}
+      </Stack>
+
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+        <TextField
+          select
+          fullWidth
+          label="控制后继节点"
+          value={currentNextId}
+          onChange={(event) => onSetControlNext(event.target.value)}
+        >
+          <MenuItem value="">无（终点或未连接）</MenuItem>
+          {connectableTargets.map((node) => (
+            <MenuItem key={node.id} value={node.id}>{node.title || node.id}</MenuItem>
+          ))}
+        </TextField>
+        {currentNextId && (
+          <Button size="small" variant="outlined" onClick={() => onSetControlNext('')} sx={{ flexShrink: 0 }}>
+            断开后继
+          </Button>
+        )}
+      </Stack>
+
+      {insertableAfterNodes.length > 0 && (
+        <TextField
+          select
+          label="插入到节点之后"
+          value=""
+          slotProps={{ select: { displayEmpty: true } }}
+          onChange={(event) => {
+            if (event.target.value) onInsertAfter(event.target.value);
+          }}
+        >
+          <MenuItem value="">选择前驱以插入线性路径…</MenuItem>
+          {insertableAfterNodes.map((node) => (
+            <MenuItem key={node.id} value={node.id}>{node.title || node.id}</MenuItem>
+          ))}
+        </TextField>
+      )}
+
+      {linearPosition !== null && (
+        <Stack direction="row" spacing={1}>
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<ArrowLeft size={14} />}
+            disabled={linearPosition === 0}
+            onClick={() => onReorder(-1)}
+          >
+            前移
+          </Button>
+          <Button
+            size="small"
+            variant="outlined"
+            endIcon={<ArrowRight size={14} />}
+            disabled={linearPosition >= linearLength - 1}
+            onClick={() => onReorder(1)}
+          >
+            后移
+          </Button>
+        </Stack>
+      )}
+
       <Button color="error" sx={{ alignSelf: 'start' }} onClick={onRemove}>移除节点</Button>
     </Stack>
   );
 }
 
-export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
+function EdgeInspector({
+  edge,
+  definition,
+  onInsertBetween,
+  onRemoveEdge,
+}: {
+  edge: Edge;
+  definition: WorkflowDefinition;
+  onInsertBetween: (nodeId: string) => void;
+  onRemoveEdge: () => void;
+}) {
+  const sourceTitle = definition.nodes.find((node) => node.id === edge.source)?.title || edge.source;
+  const targetTitle = definition.nodes.find((node) => node.id === edge.target)?.title || edge.target;
+  const unattachedNodes = definition.nodes.filter((node) =>
+    !definition.edges.some((item) => item.source === node.id || item.target === node.id));
+
+  return (
+    <Stack spacing={1.5}>
+      <Box>
+        <Typography variant="h3">控制边属性</Typography>
+        <Typography variant="caption" color="text.secondary">{sourceTitle} → {targetTitle}</Typography>
+      </Box>
+      <TextField label="源节点" value={sourceTitle} slotProps={{ input: { readOnly: true } }} />
+      <TextField label="目标节点" value={targetTitle} slotProps={{ input: { readOnly: true } }} />
+      {unattachedNodes.length > 0 && (
+        <TextField
+          select
+          label="在边中间插入节点"
+          value=""
+          slotProps={{ select: { displayEmpty: true } }}
+          onChange={(event) => {
+            if (event.target.value) onInsertBetween(event.target.value);
+          }}
+        >
+          <MenuItem value="">选择未连接节点…</MenuItem>
+          {unattachedNodes.map((node) => (
+            <MenuItem key={node.id} value={node.id}>{node.title || node.id}</MenuItem>
+          ))}
+        </TextField>
+      )}
+      <Button color="error" variant="outlined" sx={{ alignSelf: 'start' }} onClick={onRemoveEdge}>
+        删除控制边
+      </Button>
+    </Stack>
+  );
+}
+
+export function WorkflowDesigner({ document, visible = true }: { document: WorkflowDocument; visible?: boolean }) {
   const canvas = useRef<HTMLDivElement>(null);
   const { palette: { mode } } = useTheme();
   const palette = colors[mode];
   const bindingStroke = mode === 'dark' ? '#2CA6AA' : colors.series.teal;
   const { store, session, serverBacked } = document;
   const state = useStore(store);
-  const { title, nodes, edges, bindings, tab, loadState, busy, version, latestRevision, validation, error } = state;
+  const {
+    title, nodes, edges, bindings, tab, loadState, busy, version,
+    latestRevision, methodRevisions, processingConfigs, validation, error,
+  } = state;
   const [connectionMessage, setConnectionMessage] = useState('');
+  const needsInitialLoadRef = useRef(store.getState().loadState !== 'ready');
+  const wasVisibleRef = useRef(visible);
+
   useEffect(() => { void document.load(); }, [document]);
+
+  useEffect(() => {
+    if (loadState !== 'ready') {
+      needsInitialLoadRef.current = true;
+      wasVisibleRef.current = visible;
+      return;
+    }
+
+    const becameVisible = visible && !wasVisibleRef.current;
+    wasVisibleRef.current = visible;
+    if (needsInitialLoadRef.current) {
+      needsInitialLoadRef.current = false;
+      if (!becameVisible) return;
+    }
+
+    if (visible) {
+      void document.refreshCatalogs();
+    }
+  }, [document, loadState, visible]);
+
+  useEffect(() => {
+    if (loadState !== 'ready' || !visible) return;
+    const handleFocus = () => {
+      void document.refreshCatalogs();
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
+  }, [document, loadState, visible]);
 
   if (loadState !== 'ready') {
     return (
@@ -138,6 +528,7 @@ export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
   }
 
   const selected = nodes.find((node) => node.selected)?.data.step;
+  const selectedEdge = selected ? undefined : edges.find((edge) => edge.selected);
   const { definition } = workflowContent(state);
   const definitionKey = JSON.stringify(definition);
   const currentValidation = validation?.definitionKey === definitionKey ? validation : null;
@@ -148,6 +539,7 @@ export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
   const closeState = session.closeState();
   const canExport = serverBacked ? issues?.length === 0 : !issues?.length;
   const published = latestRevision?.draftVersion === version;
+  const orderMap = linearOrder(new Map(definition.nodes.map((node) => [node.id, node])), definition.edges);
   const canvasEdges: Edge[] = [
     ...edges.map((edge) => ({ ...edge, sourceHandle: 'control-out', targetHandle: 'control-in' })),
     ...bindings.map(({ from, to }, index): Edge => ({
@@ -190,12 +582,9 @@ export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
     store.setState(({ bindings }) => ({ bindings: bindings.filter(({ from, to }) => !ids.has(from.nodeId) && !ids.has(to.nodeId)) }));
   }
 
-  function bindInput(step: WorkflowNode, sourceId: string) {
-    const portId = nodeTypes[step.typeId].input;
-    if (!portId) return;
-    const binding: WorkflowBinding = { from: { nodeId: sourceId, portId }, to: { nodeId: step.id, portId } };
-    store.setState(({ bindings }) => ({
-      bindings: [...bindings.filter(({ to }) => to.nodeId !== step.id), ...(sourceId ? [binding] : [])],
+  function updateBinding(step: WorkflowNode, sourceId: string, options: { multi: boolean; include: boolean }) {
+    store.setState(({ bindings, nodes }) => ({
+      bindings: updateInputBinding(bindings, nodes.map((node) => node.data.step), step, sourceId, options),
     }));
   }
 
@@ -215,6 +604,10 @@ export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
           <Button component="a" variant={serverBacked ? 'text' : 'contained'} startIcon={<Download size={16} />} disabled={!canExport}
             href={canExport ? `data:application/json;charset=utf-8,${encodeURIComponent(definitionJson)}` : undefined}
             download={`${definition.definitionId}.workflow.json`}>导出定义</Button>
+          {serverBacked && (
+            <Button variant="text" startIcon={<RefreshCw size={15} />} disabled={!!busy}
+              onClick={() => void document.refreshCatalogs()}>刷新目录</Button>
+          )}
         </Stack>
         <Typography role="status" variant="caption" color={issues?.length ? 'error.main' : 'text.secondary'}>
           {busy === 'save' ? '正在保存草稿…' : busy === 'validate' ? '正在校验定义…' : busy === 'publish' ? '正在发布修订…'
@@ -234,6 +627,11 @@ export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
             <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
               <Box component="span" aria-hidden="true" sx={{ width: 16, borderBottom: `2px dashed ${bindingStroke}` }} />数据绑定
             </Typography>
+            {selected && (
+              <Typography variant="caption" color="text.secondary" noWrap>
+                {stepSummary(selected, methodRevisions, processingConfigs, bindings)}
+              </Typography>
+            )}
             <Typography variant="caption" color="text.secondary" sx={{ ml: 'auto' }}>画布位置独立于定义</Typography>
           </Stack>
           <Box ref={canvas} sx={{ flex: 1, minHeight: 0,
@@ -255,7 +653,9 @@ export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
               onEdgesChange={(changes) => store.setState(({ edges }) => ({ edges: changes.applyTo(edges) }))}
               onConnect={connect}
               onNodesDelete={(deleted) => removeBindings(new Set(deleted.map((node) => node.id)))}
-              onNodeClick={() => store.setState({ tab: 0 })} onConnectStart={() => setConnectionMessage('')}
+              onNodeClick={() => store.setState({ tab: 0 })}
+              onEdgeClick={() => store.setState({ tab: 0 })}
+              onConnectStart={() => setConnectionMessage('')}
               onConnectEnd={(_, connection) => {
                 if (connection.toHandle && !connection.isValid) setConnectionMessage('一个节点只能有一条入边和一条出边，且连接不能形成环。');
               }}
@@ -278,7 +678,11 @@ export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
         <Box component="aside" aria-label="流程检查器" sx={{ width: { md: 270, lg: shell.inspectorWidth }, flexShrink: 0,
           bgcolor: 'background.paper', borderTop: { xs: 1, md: 0 }, borderColor: 'divider', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
           <Typography component="h2" variant="h3" noWrap sx={{ flexShrink: 0, px: 1.5, py: 1, bgcolor: palette.surfaceSubtle,
-            borderBottom: 1, borderColor: 'divider' }}>{selected ? `节点检查器 · ${selected.title || '未命名节点'}` : '流程检查器'}</Typography>
+            borderBottom: 1, borderColor: 'divider' }}>{selected
+            ? `节点检查器 · ${selected.title || '未命名节点'}`
+            : selectedEdge
+              ? `控制边检查器 · ${nodeLabel(selectedEdge.source)} → ${nodeLabel(selectedEdge.target)}`
+              : '流程检查器'}</Typography>
           <Tabs value={tab} onChange={(_, next: number) => store.setState({ tab: next })} aria-label="检查器视图"
             sx={{ borderBottom: 1, borderColor: 'divider', flexShrink: 0 }}>
             <Tab label="属性" id="workflow-tab-0" aria-controls="workflow-inspector" />
@@ -288,17 +692,37 @@ export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
           <Box key={tab} id="workflow-inspector" role="tabpanel" aria-labelledby={`workflow-tab-${tab}`} tabIndex={tab === 1 ? 0 : undefined}
             sx={{ p: 1.5, flex: { xs: '0 0 auto', md: 1 }, height: { xs: '50dvh', md: 'auto' }, minHeight: 0,
               overflow: 'auto', overscrollBehaviorY: 'contain' }}>
-            {tab === 0 && (selected ? <NodeInspector step={selected} definition={definition}
+            {tab === 0 && (selected ? <NodeInspector
+              step={selected}
+              definition={definition}
+              methodRevisions={methodRevisions}
+              processingConfigs={processingConfigs}
+              linearPosition={orderMap?.get(selected.id) ?? null}
+              linearLength={definition.nodes.length}
               onUpdate={(step) => store.setState(({ nodes }) => ({ nodes: nodes.map((node) => node.id === step.id
                 ? { ...node, data: { step }, ariaLabel: step.title } : node) }))}
-              onBind={(sourceId) => bindInput(selected, sourceId)} onRemove={() => {
+              onBindSingle={(sourceId) => updateBinding(selected, sourceId, { multi: false, include: Boolean(sourceId) })}
+              onToggleMultiBind={(sourceId, checked) => updateBinding(selected, sourceId, { multi: true, include: checked })}
+              onSetControlNext={(targetId) => document.setControlNext(selected.id, targetId)}
+              onDisconnectIncoming={() => document.disconnectIncoming(selected.id)}
+              onInsertAfter={(afterNodeId) => document.insertNodeAfter(selected.id, afterNodeId)}
+              onReorder={(delta) => document.reorderNode(selected.id, delta)}
+              onRemove={() => {
                 store.setState(({ nodes, edges }) => ({
                   nodes: nodes.filter((node) => node.id !== selected.id),
                   edges: edges.filter(({ source, target }) => source !== selected.id && target !== selected.id),
                 }));
                 removeBindings(new Set([selected.id]));
-              }} /> : <TextField fullWidth label="工作流名称" value={title}
-                onChange={(event) => store.setState({ title: event.target.value })} />)}
+              }} />
+              : selectedEdge
+                ? <EdgeInspector
+                    edge={selectedEdge}
+                    definition={definition}
+                    onInsertBetween={(nodeId) => document.insertNodeAfter(nodeId, selectedEdge.source)}
+                    onRemoveEdge={() => document.removeEdge(selectedEdge.id)}
+                  />
+                : <TextField fullWidth label="工作流名称" value={title}
+                    onChange={(event) => store.setState({ title: event.target.value })} />)}
             {tab === 1 && <Box component="pre" sx={{ m: 0, ...typography.code, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
               {definitionJson}
             </Box>}

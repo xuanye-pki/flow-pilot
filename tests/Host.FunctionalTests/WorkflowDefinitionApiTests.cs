@@ -2,9 +2,11 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using FlowPilot.Modules.Workflow;
+using FlowPilot.Modules.Workflow.Contracts;
 using FlowPilot.Server.Endpoints;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 
@@ -16,6 +18,13 @@ public sealed class WorkflowDefinitionApiTests
     private const string WorkflowUrl = "/api/workflows/chianti";
     private const string DraftUrl = WorkflowUrl + "/draft";
     private const string RevisionsUrl = WorkflowUrl + "/revisions";
+
+    private static readonly Guid PublishedMethodRevisionV1 = Guid.Parse("11111111-1111-1111-1111-111111111101");
+    private static readonly Guid PublishedMethodRevisionV2 = Guid.Parse("11111111-1111-1111-1111-111111111102");
+    private static readonly Guid DraftOnlyMethodId = Guid.Parse("11111111-1111-1111-1111-111111111103");
+    private static readonly Guid MissingMethodRevisionId = Guid.Parse("11111111-1111-1111-1111-111111111104");
+    private static readonly Guid UnavailableMethodRevisionId = Guid.Parse("11111111-1111-1111-1111-111111111105");
+    private static readonly Guid SharedMethodId = Guid.Parse("22222222-2222-2222-2222-222222222201");
 
     [Fact]
     public async Task IncompleteDraftReopensWithLayoutAndRejectsAStaleSave()
@@ -66,6 +75,8 @@ public sealed class WorkflowDefinitionApiTests
     [InlineData("nodeTitle", "InvalidNodeParameters")]
     [InlineData("typeVersion", "InvalidNodeParameters")]
     [InlineData("instruction", "InvalidNodeParameters")]
+    [InlineData("methodRevisionId", "InvalidNodeParameters")]
+    [InlineData("configId", "InvalidNodeParameters")]
     [InlineData("edgeId", "InvalidEdgeId")]
     [InlineData("portId", "InvalidBindingReference")]
     public async Task DraftRejectsNullCharactersBeforePersistence(string field, string issueCode)
@@ -80,14 +91,16 @@ public sealed class WorkflowDefinitionApiTests
         using var client = fixture.CreateClient();
         var original = await ReadDraftAsync(client);
         var definition = StandardDefinition();
-        var node = definition["nodes"]![0]!;
+        var nodes = definition["nodes"]!.AsArray();
         var (target, property) = field switch
         {
             "title" => (definition, "title"),
-            "nodeId" => (node, "id"),
-            "nodeTitle" => (node, "title"),
-            "typeVersion" => (node, "typeVersion"),
-            "instruction" => (node["config"]!, "instruction"),
+            "nodeId" => (nodes[0]!, "id"),
+            "nodeTitle" => (nodes[0]!, "title"),
+            "typeVersion" => (nodes[0]!, "typeVersion"),
+            "instruction" => (nodes[0]!["config"]!, "instruction"),
+            "methodRevisionId" => (nodes[1]!["config"]!, "methodRevisionId"),
+            "configId" => (nodes[2]!["config"]!, "configId"),
             "edgeId" => (definition["edges"]![0]!, "id"),
             "portId" => (definition["bindings"]![0]!["from"]!, "portId"),
             _ => throw new ArgumentOutOfRangeException(nameof(field)),
@@ -112,11 +125,27 @@ public sealed class WorkflowDefinitionApiTests
     [InlineData("wrongPort", "InvalidBindingPort", "binding", null)]
     [InlineData("backwardsBinding", "NonUpstreamBinding", "nodeId", "colour")]
     [InlineData("duplicateBinding", "DuplicateInputBinding", "nodeId", "colour")]
+    [InlineData("duplicateRegisterSource", "DuplicateInputBinding", "nodeId", "register")]
     [InlineData("missingBinding", "MissingInputBinding", "nodeId", "colour")]
-    [InlineData("invalidSpeed", "InvalidNodeParameters", "nodeId", "scan")]
+    [InlineData("missingRegisterBinding", "MissingInputBinding", "nodeId", "register")]
+    [InlineData("invalidRole", "InvalidNodeParameters", "nodeId", "prepare")]
+    [InlineData("malformedMethodRevision", "InvalidNodeParameters", "nodeId", "scan")]
+    [InlineData("missingMethodRevision", "MethodRevisionRequired", "nodeId", "scan")]
+    [InlineData("notFoundMethodRevision", "MethodRevisionNotFound", "nodeId", "scan")]
+    [InlineData("draftOnlyMethodRevision", "MethodRevisionNotPublished", "nodeId", "scan")]
+    [InlineData("unavailableMethodRevision", "MethodRevisionUnavailable", "nodeId", "scan")]
+    [InlineData("missingConfigId", "ProcessingConfigRequired", "nodeId", "colour")]
+    [InlineData("unavailableConfigId", "ProcessingConfigUnavailable", "nodeId", "colour")]
     [InlineData("invalidPathlength", "InvalidNodeParameters", "nodeId", "colour")]
+    [InlineData("preparationAfterScan", "PreparationMustPrecedeScan", "nodeId", "prepare")]
+    [InlineData("reviewAfterRegistration", "ReviewMustPrecedeRegistration", "nodeId", "review")]
+    [InlineData("reviewBeforeScan", "ReviewMustFollowProcessing", "nodeId", "review")]
+    [InlineData("reviewBeforeProcessing", "ReviewMustFollowProcessing", "nodeId", "review")]
+    [InlineData("missingRegistration", "RegistrationRequired", null, null)]
+    [InlineData("registrationNotLast", "RegistrationMustBeLast", "nodeId", "register")]
+    [InlineData("multipleRegistrations", "MultipleRegistrationNodes", "nodeId", "register2")]
     public async Task ValidationIdentifiesTheInvalidNodeEdgeOrBinding(
-        string defect, string code, string locationProperty, string? locationId)
+        string defect, string code, string? locationProperty, string? locationId)
     {
         var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -148,7 +177,7 @@ public sealed class WorkflowDefinitionApiTests
                 nodes[1]!["typeVersion"] = "1.0.1";
                 break;
             case "wrongPort":
-                bindings[0]!["from"]!["portId"] = "colourIntensity";
+                bindings[0]!["from"]!["portId"] = "result";
                 break;
             case "backwardsBinding":
                 edges[0]!["target"] = "colour";
@@ -159,19 +188,161 @@ public sealed class WorkflowDefinitionApiTests
             case "duplicateBinding":
                 bindings.Add(bindings[0]!.DeepClone());
                 break;
+            case "duplicateRegisterSource":
+                bindings.Add(bindings[1]!.DeepClone());
+                break;
             case "missingBinding":
                 bindings.RemoveAt(0);
                 break;
-            case "invalidSpeed":
-                nodes[1]!["config"]!["speedCode"] = 11;
+            case "missingRegisterBinding":
+                bindings.RemoveAt(1);
+                break;
+            case "invalidRole":
+                nodes[0]!["config"]!["role"] = "supervisor";
+                break;
+            case "malformedMethodRevision":
+                nodes[1]!["config"]!["methodRevisionId"] = "not-a-guid";
+                break;
+            case "missingMethodRevision":
+                nodes[1]!["config"]!["methodRevisionId"] = null;
+                break;
+            case "notFoundMethodRevision":
+                nodes[1]!["config"]!["methodRevisionId"] = MissingMethodRevisionId.ToString();
+                break;
+            case "draftOnlyMethodRevision":
+                nodes[1]!["config"]!["methodRevisionId"] = DraftOnlyMethodId.ToString();
+                break;
+            case "unavailableMethodRevision":
+                nodes[1]!["config"]!["methodRevisionId"] = UnavailableMethodRevisionId.ToString();
+                break;
+            case "missingConfigId":
+                nodes[2]!["config"]!["configId"] = null;
+                break;
+            case "unavailableConfigId":
+                nodes[2]!["config"]!["configId"] = "unknown-formula/v9";
                 break;
             case "invalidPathlength":
                 nodes[2]!["config"]!["pathlengthMm"] = 0;
+                break;
+            case "preparationAfterScan":
+                edges[0]!["source"] = "scan";
+                edges[0]!["target"] = "prepare";
+                edges[1]!["source"] = "prepare";
+                edges[1]!["target"] = "colour";
+                break;
+            case "reviewAfterRegistration":
+                nodes.Add(JsonNode.Parse("""
+                    {"id":"review","title":"Review","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"Check.","role":"review"}}
+                    """)!);
+                edges.Add(new JsonObject { ["id"] = "fourth", ["source"] = "register", ["target"] = "review" });
+                break;
+            case "reviewBeforeScan":
+                nodes.Add(JsonNode.Parse("""
+                    {"id":"review","title":"Review","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"Check.","role":"review"}}
+                    """)!);
+                edges[0]!["target"] = "review";
+                edges.Add(new JsonObject { ["id"] = "fourth", ["source"] = "review", ["target"] = "scan" });
+                break;
+            case "reviewBeforeProcessing":
+                nodes.Add(JsonNode.Parse("""
+                    {"id":"review","title":"Review","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"Check.","role":"review"}}
+                    """)!);
+                edges[1]!["target"] = "review";
+                edges.Add(new JsonObject { ["id"] = "fourth", ["source"] = "review", ["target"] = "colour" });
+                break;
+            case "missingRegistration":
+                nodes.RemoveAt(3);
+                edges.RemoveAt(2);
+                bindings.RemoveAt(1);
+                break;
+            case "registrationNotLast":
+                nodes.Add(JsonNode.Parse($$$"""
+                    {"id":"scan2","title":"Trailing Scan","typeId":"measurement.scan","typeVersion":"1.0.0","config":{"methodRevisionId":"{{{PublishedMethodRevisionV1}}}"}}
+                    """)!);
+                edges.Add(new JsonObject { ["id"] = "fourth", ["source"] = "register", ["target"] = "scan2" });
+                break;
+            case "multipleRegistrations":
+                nodes.Add(JsonNode.Parse("""
+                    {"id":"register2","title":"Register 2","typeId":"result.register","typeVersion":"1.0.0","config":{}}
+                    """)!);
+                edges.Add(new JsonObject { ["id"] = "fourth", ["source"] = "register", ["target"] = "register2" });
+                bindings.Add(JsonNode.Parse("""
+                    {"from":{"nodeId":"colour","portId":"result"},"to":{"nodeId":"register2","portId":"results"}}
+                    """)!);
                 break;
         }
 
         using var validation = await client.PostAsJsonAsync(WorkflowUrl + "/validate", definition);
         await AssertDiagnosticAsync(validation, code, locationProperty, locationId);
+    }
+
+    [Fact]
+    public async Task LinearWorkflowAllowsOmittingPreparationAndBindingMultipleProcessingNodesWithReviewBeforeRegistration()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return;
+        }
+
+        await using var fixture = await WorkflowApiFixture.StartAsync(connectionString);
+        using var client = fixture.CreateClient();
+
+        // 1. Workflow without preparation confirmation.
+        var noPrep = JsonNode.Parse($$$"""
+            {
+              "schemaVersion": 1,
+              "definitionId": "chianti-colour-analysis",
+              "title": "Direct Scan Workflow",
+              "nodes": [
+                {"id":"scan","title":"Scan","typeId":"measurement.scan","typeVersion":"1.0.0","config":{"methodRevisionId":"{{{PublishedMethodRevisionV1}}}"}},
+                {"id":"colour","title":"Colour","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-colour-intensity/v1","pathlengthMm":2}},
+                {"id":"register","title":"Register","typeId":"result.register","typeVersion":"1.0.0","config":{}}
+              ],
+              "edges": [
+                {"id":"e1","source":"scan","target":"colour"},
+                {"id":"e2","source":"colour","target":"register"}
+              ],
+              "bindings": [
+                {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"colour","portId":"spectrum"}},
+                {"from":{"nodeId":"colour","portId":"result"},"to":{"nodeId":"register","portId":"results"}}
+              ]
+            }
+            """)!.AsObject();
+        using var noPrepValidation = await client.PostAsJsonAsync(WorkflowUrl + "/validate", noPrep);
+        Assert.Equal(HttpStatusCode.OK, noPrepValidation.StatusCode);
+
+        // 2. Workflow with two processing nodes bound to same scan and review before register.
+        var multiProc = JsonNode.Parse($$$"""
+            {
+              "schemaVersion": 1,
+              "definitionId": "chianti-colour-analysis",
+              "title": "Chianti V2",
+              "nodes": [
+                {"id":"prepare","title":"Prep","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"Prepare."}},
+                {"id":"scan","title":"Scan","typeId":"measurement.scan","typeVersion":"1.0.0","config":{"methodRevisionId":"{{{PublishedMethodRevisionV1}}}"}},
+                {"id":"colour","title":"Colour","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-colour-intensity/v1","pathlengthMm":2}},
+                {"id":"hue","title":"Hue","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-hue/v1","pathlengthMm":2}},
+                {"id":"review","title":"Review","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"Review before register.","role":"review"}},
+                {"id":"register","title":"Register","typeId":"result.register","typeVersion":"1.0.0","config":{}}
+              ],
+              "edges": [
+                {"id":"e1","source":"prepare","target":"scan"},
+                {"id":"e2","source":"scan","target":"colour"},
+                {"id":"e3","source":"colour","target":"hue"},
+                {"id":"e4","source":"hue","target":"review"},
+                {"id":"e5","source":"review","target":"register"}
+              ],
+              "bindings": [
+                {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"colour","portId":"spectrum"}},
+                {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"hue","portId":"spectrum"}},
+                {"from":{"nodeId":"colour","portId":"result"},"to":{"nodeId":"register","portId":"results"}},
+                {"from":{"nodeId":"hue","portId":"result"},"to":{"nodeId":"register","portId":"results"}}
+              ]
+            }
+            """)!.AsObject();
+        using var multiValidation = await client.PostAsJsonAsync(WorkflowUrl + "/validate", multiProc);
+        Assert.Equal(HttpStatusCode.OK, multiValidation.StatusCode);
     }
 
     [Fact]
@@ -225,18 +396,23 @@ public sealed class WorkflowDefinitionApiTests
         Assert.Equal(v1Id, publications[1]["revisionId"]!.GetValue<Guid>());
         var steps = v1["plan"]!["steps"]!.AsArray();
         Assert.Equal(
-            ["manual.confirm", "measurement.scan", "processing.colourIntensity", "result.register"],
+            ["manual.confirm", "measurement.scan", "processing.scientific", "result.register"],
             steps.Select(step => step!["typeId"]!.GetValue<string>()));
         Assert.All(steps, step => Assert.Equal("1.0.0", step!["typeVersion"]!.GetValue<string>()));
+        Assert.Equal("preparation", steps[0]!["manualConfirmation"]!["role"]!.GetValue<string>());
         Assert.True(JsonNode.DeepEquals(definition["bindings"], v1["plan"]!["bindings"]));
-        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{"startNm":780,"endNm":380,"intervalNm":1,"speedCode":7}"""), steps[1]!["scan"]));
+        Assert.Equal(PublishedMethodRevisionV1, steps[1]!["scan"]!["methodRevisionId"]!.GetValue<Guid>());
+        Assert.Equal(780, steps[1]!["scan"]!["startNm"]!.GetValue<double>());
+        Assert.Equal("wine-colour-intensity/v1", steps[2]!["processing"]!["configId"]!.GetValue<string>());
+        Assert.Equal(2, steps[2]!["processing"]!["pathlengthMm"]!.GetValue<double>());
         Assert.Null(v1["plan"]!["positions"]);
 
         var layout = new JsonObject { ["scan"] = new JsonObject { ["x"] = 345.5, ["y"] = -42 } };
         var movedVersion = await SaveAsync(client, savedVersion, definition, layout);
         Assert.True(JsonNode.DeepEquals(v1, await reader.GetFromJsonAsync<JsonObject>($"{RevisionsUrl}/{v1Id}")));
 
-        definition["nodes"]!.AsArray().Single(node => node!["id"]!.GetValue<string>() == "scan")!["config"]!["startNm"] = 770;
+        definition["nodes"]!.AsArray().Single(node => node!["id"]!.GetValue<string>() == "scan")!["config"]!["methodRevisionId"] =
+            PublishedMethodRevisionV2.ToString();
         var editedVersion = await SaveAsync(client, movedVersion, definition, layout);
         Assert.True(JsonNode.DeepEquals(v1, await PublishAsync(reader, savedVersion)));
         using var stalePublication = await reader.PostAsJsonAsync(RevisionsUrl, new { expectedVersion = movedVersion });
@@ -245,6 +421,7 @@ public sealed class WorkflowDefinitionApiTests
         var v2Id = v2["revisionId"]!.GetValue<Guid>();
         Assert.NotEqual(v1Id, v2Id);
         Assert.Equal(2, v2["revisionNumber"]!.GetValue<int>());
+        Assert.Equal(PublishedMethodRevisionV2, v2["plan"]!["steps"]![1]!["scan"]!["methodRevisionId"]!.GetValue<Guid>());
         Assert.Equal(770, v2["plan"]!["steps"]![1]!["scan"]!["startNm"]!.GetValue<double>());
 
         Assert.True(JsonNode.DeepEquals(v1, await reader.GetFromJsonAsync<JsonObject>($"{RevisionsUrl}/{v1Id}")));
@@ -255,6 +432,106 @@ public sealed class WorkflowDefinitionApiTests
         Assert.Equal(v2Id, draft["latestRevision"]!["revisionId"]!.GetValue<Guid>());
     }
 
+    [Fact]
+    public async Task DualProcessingWorkflowSharesSpectrumAndRejectsInvalidMultiResultBindings()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return;
+        }
+
+        await using var fixture = await WorkflowApiFixture.StartAsync(connectionString);
+        using var client = fixture.CreateClient();
+
+        var definition = DualProcessingDefinition();
+        var draft = await ReadDraftAsync(client);
+        var savedVersion = await SaveAsync(client, draft["version"]!.GetValue<long>(), definition, new JsonObject());
+
+        var revision = await PublishAsync(client, savedVersion);
+        var plan = revision["plan"]!;
+        var steps = plan["steps"]!.AsArray();
+        Assert.Equal(["prepare", "scan", "colour", "hue", "register"], steps.Select(s => s!["id"]!.GetValue<string>()));
+        Assert.Equal("wine-colour-intensity/v1", steps[2]!["processing"]!["configId"]!.GetValue<string>());
+        Assert.Equal("wine-hue/v1", steps[3]!["processing"]!["configId"]!.GetValue<string>());
+        Assert.Equal(4, plan["bindings"]!.AsArray().Count);
+
+        // Duplicate binding of hue.result -> register.results is rejected.
+        var dupRegister = (JsonObject)definition.DeepClone();
+        dupRegister["bindings"]!.AsArray().Add(JsonNode.Parse("""
+            {"from":{"nodeId":"hue","portId":"result"},"to":{"nodeId":"register","portId":"results"}}
+            """)!);
+        using (var resp = await client.PostAsJsonAsync(WorkflowUrl + "/validate", dupRegister))
+        {
+            await AssertDiagnosticAsync(resp, "DuplicateInputBinding", "nodeId", "register");
+        }
+
+        // Missing spectrum binding on 2nd processing node (hue) is rejected.
+        var missingHueSpectrum = (JsonObject)definition.DeepClone();
+        missingHueSpectrum["bindings"]!.AsArray().RemoveAt(1);
+        using (var resp = await client.PostAsJsonAsync(WorkflowUrl + "/validate", missingHueSpectrum))
+        {
+            await AssertDiagnosticAsync(resp, "MissingInputBinding", "nodeId", "hue");
+        }
+
+        // Type mismatch: binding scan.spectrum -> register.results is rejected.
+        var spectrumToRegister = (JsonObject)definition.DeepClone();
+        spectrumToRegister["bindings"]!.AsArray()[3] = JsonNode.Parse("""
+            {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"register","portId":"results"}}
+            """)!;
+        using (var resp = await client.PostAsJsonAsync(WorkflowUrl + "/validate", spectrumToRegister))
+        {
+            await AssertDiagnosticAsync(resp, "InvalidBindingPort", "binding", null);
+        }
+
+        // Type mismatch: binding colour.result -> hue.spectrum is rejected.
+        var resultToSpectrum = (JsonObject)definition.DeepClone();
+        resultToSpectrum["bindings"]!.AsArray()[1] = JsonNode.Parse("""
+            {"from":{"nodeId":"colour","portId":"result"},"to":{"nodeId":"hue","portId":"spectrum"}}
+            """)!;
+        using (var resp = await client.PostAsJsonAsync(WorkflowUrl + "/validate", resultToSpectrum))
+        {
+            await AssertDiagnosticAsync(resp, "InvalidBindingPort", "binding", null);
+        }
+    }
+
+    [Fact]
+    public async Task V2WithReviewBeforeRegistrationPublishesWithDistinctManualRolesWhileV1RemainsValid()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return;
+        }
+
+        await using var fixture = await WorkflowApiFixture.StartAsync(connectionString);
+        using var client = fixture.CreateClient();
+
+        // 1. Publish V1 (without review)
+        var v1Def = StandardDefinition();
+        var v1Draft = await ReadDraftAsync(client);
+        var v1Version = await SaveAsync(client, v1Draft["version"]!.GetValue<long>(), v1Def, new JsonObject());
+        var v1 = await PublishAsync(client, v1Version);
+        Assert.Equal(1, v1["revisionNumber"]!.GetValue<int>());
+        Assert.Equal(["prepare", "scan", "colour", "register"],
+            v1["plan"]!["steps"]!.AsArray().Select(s => s!["id"]!.GetValue<string>()));
+
+        // 2. Publish V2 (dual processing + manual.confirm role: review before register)
+        var v2Def = DualProcessingWithReviewDefinition();
+        var v2Version = await SaveAsync(client, v1Version, v2Def, new JsonObject());
+        var v2 = await PublishAsync(client, v2Version);
+        Assert.Equal(2, v2["revisionNumber"]!.GetValue<int>());
+        var steps = v2["plan"]!["steps"]!.AsArray();
+        Assert.Equal(["prepare", "scan", "colour", "hue", "review", "register"],
+            steps.Select(s => s!["id"]!.GetValue<string>()));
+        Assert.Equal("manual.confirm", steps[0]!["typeId"]!.GetValue<string>());
+        Assert.Equal("preparation", steps[0]!["manualConfirmation"]!["role"]!.GetValue<string>());
+        Assert.Equal("Prepare.", steps[0]!["manualConfirmation"]!["instruction"]!.GetValue<string>());
+        Assert.Equal("manual.confirm", steps[4]!["typeId"]!.GetValue<string>());
+        Assert.Equal("review", steps[4]!["manualConfirmation"]!["role"]!.GetValue<string>());
+        Assert.Equal("Review colour and hue before registration.", steps[4]!["manualConfirmation"]!["instruction"]!.GetValue<string>());
+    }
+
     private static async Task<JsonObject> PublishAsync(HttpClient client, long version)
     {
         using var published = await client.PostAsJsonAsync(RevisionsUrl, new { expectedVersion = version });
@@ -262,16 +539,19 @@ public sealed class WorkflowDefinitionApiTests
         return (await published.Content.ReadFromJsonAsync<JsonObject>())!;
     }
 
-    private static async Task AssertDiagnosticAsync(HttpResponseMessage response, string code, string locationProperty, string? locationId)
+    private static async Task AssertDiagnosticAsync(HttpResponseMessage response, string code, string? locationProperty, string? locationId)
     {
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var body = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
         var issue = Assert.Single(body["issues"]!.AsArray(), issue => issue!["code"]!.GetValue<string>() == code)!;
-        var location = issue[locationProperty];
-        Assert.NotNull(location);
-        if (locationId is not null)
+        if (locationProperty is not null)
         {
-            Assert.Equal(locationId, location.GetValue<string>());
+            var location = issue[locationProperty];
+            Assert.NotNull(location);
+            if (locationId is not null)
+            {
+                Assert.Equal(locationId, location.GetValue<string>());
+            }
         }
     }
 
@@ -286,15 +566,15 @@ public sealed class WorkflowDefinitionApiTests
         (await client.GetFromJsonAsync<JsonObject>(DraftUrl))!;
 
     private static JsonObject StandardDefinition() =>
-        JsonNode.Parse("""
+        JsonNode.Parse($$$"""
             {
               "schemaVersion": 1,
               "definitionId": "chianti-colour-analysis",
               "title": "Chianti",
               "nodes": [
                 {"id":"prepare","title":"Prep","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"Prepare."}},
-                {"id":"scan","title":"Scan","typeId":"measurement.scan","typeVersion":"1.0.0","config":{"startNm":780,"endNm":380,"intervalNm":1}},
-                {"id":"colour","title":"Colour intensity","typeId":"processing.colourIntensity","typeVersion":"1.0.0","config":{"pathlengthMm":2}},
+                {"id":"scan","title":"Scan","typeId":"measurement.scan","typeVersion":"1.0.0","config":{"methodRevisionId":"{{{PublishedMethodRevisionV1}}}"}},
+                {"id":"colour","title":"Colour intensity","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-colour-intensity/v1","pathlengthMm":2}},
                 {"id":"register","title":"Register","typeId":"result.register","typeVersion":"1.0.0","config":{}}
               ],
               "edges": [
@@ -304,10 +584,113 @@ public sealed class WorkflowDefinitionApiTests
               ],
               "bindings": [
                 {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"colour","portId":"spectrum"}},
-                {"from":{"nodeId":"colour","portId":"colourIntensity"},"to":{"nodeId":"register","portId":"colourIntensity"}}
+                {"from":{"nodeId":"colour","portId":"result"},"to":{"nodeId":"register","portId":"results"}}
               ]
             }
             """)!.AsObject();
+
+    private static JsonObject DualProcessingDefinition() =>
+        JsonNode.Parse($$$"""
+            {
+              "schemaVersion": 1,
+              "definitionId": "chianti-colour-analysis",
+              "title": "Chianti Dual Analysis",
+              "nodes": [
+                {"id":"prepare","title":"Prep","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"Prepare."}},
+                {"id":"scan","title":"Scan","typeId":"measurement.scan","typeVersion":"1.0.0","config":{"methodRevisionId":"{{{PublishedMethodRevisionV1}}}"}},
+                {"id":"colour","title":"Colour intensity","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-colour-intensity/v1","pathlengthMm":2}},
+                {"id":"hue","title":"Wine hue","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-hue/v1","pathlengthMm":2}},
+                {"id":"register","title":"Register","typeId":"result.register","typeVersion":"1.0.0","config":{}}
+              ],
+              "edges": [
+                {"id":"first","source":"prepare","target":"scan"},
+                {"id":"second","source":"scan","target":"colour"},
+                {"id":"third","source":"colour","target":"hue"},
+                {"id":"fourth","source":"hue","target":"register"}
+              ],
+              "bindings": [
+                {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"colour","portId":"spectrum"}},
+                {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"hue","portId":"spectrum"}},
+                {"from":{"nodeId":"colour","portId":"result"},"to":{"nodeId":"register","portId":"results"}},
+                {"from":{"nodeId":"hue","portId":"result"},"to":{"nodeId":"register","portId":"results"}}
+              ]
+            }
+            """)!.AsObject();
+
+    private static JsonObject DualProcessingWithReviewDefinition() =>
+        JsonNode.Parse($$$"""
+            {
+              "schemaVersion": 1,
+              "definitionId": "chianti-colour-analysis",
+              "title": "Chianti V2 With Review",
+              "nodes": [
+                {"id":"prepare","title":"Prep","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"Prepare.","role":"preparation"}},
+                {"id":"scan","title":"Scan","typeId":"measurement.scan","typeVersion":"1.0.0","config":{"methodRevisionId":"{{{PublishedMethodRevisionV1}}}"}},
+                {"id":"colour","title":"Colour intensity","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-colour-intensity/v1","pathlengthMm":2}},
+                {"id":"hue","title":"Wine hue","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-hue/v1","pathlengthMm":2}},
+                {"id":"review","title":"Review","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"Review colour and hue before registration.","role":"review"}},
+                {"id":"register","title":"Register","typeId":"result.register","typeVersion":"1.0.0","config":{}}
+              ],
+              "edges": [
+                {"id":"first","source":"prepare","target":"scan"},
+                {"id":"second","source":"scan","target":"colour"},
+                {"id":"third","source":"colour","target":"hue"},
+                {"id":"fourth","source":"hue","target":"review"},
+                {"id":"fifth","source":"review","target":"register"}
+              ],
+              "bindings": [
+                {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"colour","portId":"spectrum"}},
+                {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"hue","portId":"spectrum"}},
+                {"from":{"nodeId":"colour","portId":"result"},"to":{"nodeId":"register","portId":"results"}},
+                {"from":{"nodeId":"hue","portId":"result"},"to":{"nodeId":"register","portId":"results"}}
+              ]
+            }
+            """)!.AsObject();
+
+    private sealed class StubWorkflowDependencyLookup : IWorkflowDependencyLookup
+    {
+        public Task<WorkflowMethodLookupResult> LookupMethodRevisionAsync(Guid methodRevisionId, CancellationToken ct = default)
+        {
+            if (methodRevisionId == PublishedMethodRevisionV1)
+            {
+                return Task.FromResult(new WorkflowMethodLookupResult(
+                    WorkflowMethodLookupStatus.Published,
+                    new WorkflowScan(PublishedMethodRevisionV1, SharedMethodId, "CHIANTI-VIS", "Chianti Visible", 1,
+                        780, 380, 1, 7, "Absorbance", "A", 401)));
+            }
+
+            if (methodRevisionId == PublishedMethodRevisionV2)
+            {
+                return Task.FromResult(new WorkflowMethodLookupResult(
+                    WorkflowMethodLookupStatus.Published,
+                    new WorkflowScan(PublishedMethodRevisionV2, SharedMethodId, "CHIANTI-VIS", "Chianti Visible", 2,
+                        770, 380, 1, 7, "Absorbance", "A", 391)));
+            }
+
+            if (methodRevisionId == DraftOnlyMethodId)
+            {
+                return Task.FromResult(new WorkflowMethodLookupResult(WorkflowMethodLookupStatus.DraftOnly,
+                    DiagnosticMessage: "方法尚未发布。"));
+            }
+
+            if (methodRevisionId == UnavailableMethodRevisionId)
+            {
+                return Task.FromResult(new WorkflowMethodLookupResult(WorkflowMethodLookupStatus.Unavailable,
+                    DiagnosticMessage: "方法目录暂不可用。"));
+            }
+
+            return Task.FromResult(new WorkflowMethodLookupResult(WorkflowMethodLookupStatus.NotFound,
+                DiagnosticMessage: "未找到采集方法修订。"));
+        }
+
+        public Task<WorkflowProcessingConfigSummary?> LookupProcessingConfigAsync(string configId, CancellationToken ct = default) =>
+            Task.FromResult<WorkflowProcessingConfigSummary?>(configId switch
+            {
+                "wine-colour-intensity/v1" => new("wine-colour-intensity/v1", "红酒色强 (v1)", "wine-colour-intensity/v1", "Abs", 10),
+                "wine-hue/v1" => new("wine-hue/v1", "红酒色调 (v1)", "wine-hue/v1", "1", 10),
+                _ => null,
+            });
+    }
 
     private sealed class WorkflowApiFixture : IAsyncDisposable
     {
@@ -322,6 +705,7 @@ public sealed class WorkflowDefinitionApiTests
             var builder = WebApplication.CreateBuilder();
             builder.WebHost.UseTestServer();
             builder.Logging.ClearProviders();
+            builder.Services.AddSingleton<IWorkflowDependencyLookup, StubWorkflowDependencyLookup>();
             builder.Services.AddWorkflowDefinitions(settings.ConnectionString);
             _app = builder.Build();
             _app.MapWorkflowApi();

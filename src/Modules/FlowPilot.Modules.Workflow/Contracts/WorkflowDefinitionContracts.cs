@@ -1,6 +1,21 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace FlowPilot.Modules.Workflow.Contracts;
+
+public static class WorkflowNodeTypes
+{
+    public const string ManualConfirm = "manual.confirm";
+    public const string MeasurementScan = "measurement.scan";
+    public const string ProcessingScientific = "processing.scientific";
+    public const string ResultRegister = "result.register";
+}
+
+public static class WorkflowStepRoles
+{
+    public const string Preparation = "preparation";
+    public const string Review = "review";
+}
 
 public sealed record WorkflowDefinition(
     int SchemaVersion,
@@ -65,17 +80,63 @@ public sealed record WorkflowPlanStep(
     string TypeVersion,
     WorkflowManualConfirmation? ManualConfirmation = null,
     WorkflowScan? Scan = null,
-    WorkflowColourIntensity? ColourIntensity = null);
+    WorkflowProcessing? Processing = null);
 
-public sealed record WorkflowManualConfirmation(string Instruction);
-public sealed record WorkflowScan(double StartNm, double EndNm, double IntervalNm, int SpeedCode);
-public sealed record WorkflowColourIntensity(double PathlengthMm);
+public sealed record WorkflowManualConfirmation(string Instruction, string Role = "preparation");
+
+public sealed record WorkflowScan(
+    Guid MethodRevisionId,
+    Guid MethodId,
+    string MethodCode,
+    string MethodName,
+    int MethodRevisionNumber,
+    double StartNm,
+    double EndNm,
+    double IntervalNm,
+    int SpeedCode,
+    string MeasurementMode,
+    string ResultUnit,
+    int ExpectedPointCount);
+
+public sealed record WorkflowProcessing(
+    string ConfigId,
+    string DisplayName,
+    string FormulaRevision,
+    string OutputUnit,
+    double PathlengthMm);
+
+[JsonConverter(typeof(JsonStringEnumConverter<WorkflowMethodLookupStatus>))]
+public enum WorkflowMethodLookupStatus
+{
+    Published,
+    DraftOnly,
+    NotFound,
+    Unavailable,
+}
+
+public sealed record WorkflowMethodLookupResult(
+    WorkflowMethodLookupStatus Status,
+    WorkflowScan? FrozenScan = null,
+    string? DiagnosticMessage = null);
+
+public sealed record WorkflowProcessingConfigSummary(
+    string ConfigId,
+    string DisplayName,
+    string FormulaRevision,
+    string OutputUnit,
+    double ReferencePathLengthMm);
+
+public interface IWorkflowDependencyLookup
+{
+    Task<WorkflowMethodLookupResult> LookupMethodRevisionAsync(Guid methodRevisionId, CancellationToken ct = default);
+    Task<WorkflowProcessingConfigSummary?> LookupProcessingConfigAsync(string configId, CancellationToken ct = default);
+}
 
 public interface IWorkflowDefinitions
 {
     Task<WorkflowDraft> GetDraftAsync(CancellationToken ct = default);
     Task<WorkflowDraftResult> SaveDraftAsync(SaveWorkflowDraft request, CancellationToken ct = default);
-    IReadOnlyList<WorkflowIssue> Validate(WorkflowDefinition definition);
+    Task<IReadOnlyList<WorkflowIssue>> ValidateAsync(WorkflowDefinition definition, CancellationToken ct = default);
     Task<WorkflowPublicationResult> PublishAsync(long expectedVersion, CancellationToken ct = default);
 }
 
