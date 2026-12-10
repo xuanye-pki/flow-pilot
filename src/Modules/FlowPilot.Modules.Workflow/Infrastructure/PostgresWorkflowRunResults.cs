@@ -170,7 +170,13 @@ internal sealed partial class PostgresWorkflowRuns
             ExpectedNodeId = row.CurrentNodeId,
         }, transaction, cancellationToken: ct));
 
-        if (rows == 1 && readyToAdvance && nextStep?.TypeId == ChiantiWorkflow.Manual)
+        // A competing transition won; leave it intact and let the coordinator re-read the durable state.
+        if (rows == 0)
+        {
+            return;
+        }
+
+        if (readyToAdvance && nextStep?.TypeId == ChiantiWorkflow.Manual)
         {
             await InsertWaitAsync(connection, transaction, work.RunId, Guid.NewGuid(), nextStep, ct);
         }
@@ -185,7 +191,7 @@ internal sealed partial class PostgresWorkflowRuns
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
         await using var transaction = await BeginDurableUpdateAsync(connection, ct);
-        await connection.ExecuteAsync(new CommandDefinition("""
+        var rows = await connection.ExecuteAsync(new CommandDefinition("""
             UPDATE runs
             SET status = @Completed,
                 registration_execution = CAST(@Registration AS jsonb)
@@ -200,6 +206,13 @@ internal sealed partial class PostgresWorkflowRuns
             PendingRegistration = nameof(WorkflowRunStatus.PendingRegistration),
             Registration = JsonSerializer.Serialize(registration, JsonOptions),
         }, transaction, cancellationToken: ct));
+
+        // Stale or duplicate registration must not replace the winning receipt.
+        if (rows == 0)
+        {
+            return;
+        }
+
         await transaction.CommitAsync(ct);
     }
 

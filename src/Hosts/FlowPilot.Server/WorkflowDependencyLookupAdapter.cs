@@ -6,7 +6,8 @@ namespace FlowPilot.Server;
 
 internal sealed class WorkflowDependencyLookupAdapter(
     IWavelengthScanMethods methods,
-    IScientificCalculations calculations) : IWorkflowDependencyLookup
+    IScientificCalculations calculations,
+    ILogger<WorkflowDependencyLookupAdapter> logger) : IWorkflowDependencyLookup
 {
     public async Task<WorkflowMethodLookupResult> LookupMethodRevisionAsync(Guid methodRevisionId, CancellationToken ct = default)
     {
@@ -38,14 +39,12 @@ internal sealed class WorkflowDependencyLookupAdapter(
                         revision.ExpectedPointCount));
             }
 
-            var draft = await methods.GetMethodAsync(methodRevisionId, ct).ConfigureAwait(false);
-            return draft is not null
-                ? new(WorkflowMethodLookupStatus.DraftOnly, DiagnosticMessage: "引用的采集方法尚未发布，请先发布方法修订。")
-                : new(WorkflowMethodLookupStatus.NotFound, DiagnosticMessage: "未找到指定的已发布采集方法修订。");
+            return new(WorkflowMethodLookupStatus.NotFound, DiagnosticMessage: "未找到指定的已发布采集方法修订。");
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            return new(WorkflowMethodLookupStatus.Unavailable, DiagnosticMessage: $"无法查询采集方法修订：{ex.Message}");
+            logger.LogWarning(ex, "Could not look up published scan method revision {MethodRevisionId}.", methodRevisionId);
+            return new(WorkflowMethodLookupStatus.Unavailable, DiagnosticMessage: "无法查询采集方法修订。");
         }
     }
 

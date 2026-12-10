@@ -117,6 +117,16 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
         var harness = await StartFullStackAsync(connectionString);
 
         var (methodId, methodV1Id) = await CreateAndPublishChiantiMethodAsync(harness.HttpClient, "Absorbance");
+        Assert.NotEqual(methodId, methodV1Id);
+        var dependencies = harness.App.Services.GetRequiredService<IWorkflowDependencyLookup>();
+        var published = await dependencies.LookupMethodRevisionAsync(methodV1Id);
+        Assert.Equal(WorkflowMethodLookupStatus.Published, published.Status);
+        Assert.Equal(methodId, published.FrozenScan!.MethodId);
+        Assert.Equal(methodV1Id, published.FrozenScan.MethodRevisionId);
+        var wrongIdentity = await dependencies.LookupMethodRevisionAsync(methodId);
+        Assert.Equal(WorkflowMethodLookupStatus.NotFound, wrongIdentity.Status);
+        Assert.Null(wrongIdentity.FrozenScan);
+
         var workflowV1Id = await SaveAndPublishChiantiV1Async(harness.HttpClient, methodV1Id);
 
         // Publish Method V2 (completely different scan range & slit) and edit the workflow draft without publishing V2.

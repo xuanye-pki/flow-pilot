@@ -3,16 +3,6 @@
 // Do not edit manually.
 
 export interface paths {
-  "/api/scientific-calculations/configs": {
-    get: operations["ListPublishedProcessingConfigs"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   "/api/acquisitions": {
     get: operations["ListAcquisitions"];
     post: operations["StartAcquisition"];
@@ -387,6 +377,16 @@ export interface paths {
     post: operations["ConfirmChiantiWorkflowPreparation"];
     get?: never;
     put?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/scientific-calculations/configs": {
+    get: operations["ListPublishedProcessingConfigs"];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -1356,25 +1356,6 @@ export interface components {
 }
 
 export interface operations {
-  ListPublishedProcessingConfigs: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["PublishedProcessingConfigSummary"][];
-        };
-      };
-    };
-  };
   ListAcquisitions: {
     parameters: {
       query?: {
@@ -3025,6 +3006,33 @@ export interface operations {
         };
       };
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  ListPublishedProcessingConfigs: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PublishedProcessingConfigSummary"][];
+        };
+      };
+      403: {
         headers: {
           [name: string]: unknown;
         };

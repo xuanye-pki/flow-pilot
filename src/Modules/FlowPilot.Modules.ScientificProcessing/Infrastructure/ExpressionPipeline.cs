@@ -4,6 +4,7 @@ namespace FlowPilot.Modules.ScientificProcessing.Infrastructure;
 
 internal static class PublishedProcessingConfigs
 {
+    // TODO: Replace this temporary catalog for workflows with formulas frozen in the workflow revision.
     private sealed record PublishedConfigEntry(ProcessingConfigSnapshot Snapshot, PublishedProcessingConfigSummary Summary);
 
     private static readonly IReadOnlyList<PublishedConfigEntry> Entries =

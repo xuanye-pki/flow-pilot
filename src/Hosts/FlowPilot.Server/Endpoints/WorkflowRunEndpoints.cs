@@ -123,7 +123,7 @@ internal static class WorkflowRunEndpoints
 
     private static async Task<IResult> GetResultsAsync(Guid runId, [FromServices] IWorkflowRuns runs,
         [FromServices] IWorkflowRevisions revisions, [FromServices] IScientificCalculations calculations,
-        IServiceProvider services, CancellationToken ct)
+        [FromServices] IMeasurementAcquisitionService measurement, CancellationToken ct)
     {
         var run = await runs.GetRunAsync(runId, ct);
         if (run is not { Status: WorkflowRunStatus.Completed, Registration: { } registration })
@@ -134,8 +134,6 @@ internal static class WorkflowRunEndpoints
         var revision = await revisions.GetRevisionAsync(run.Revision.RevisionId, ct);
         var stepTitles = revision?.Plan.Steps.ToDictionary(s => s.Id, s => s.Title, StringComparer.Ordinal)
             ?? new Dictionary<string, string>(StringComparer.Ordinal);
-        var measurement = services.GetService<IMeasurementAcquisitionService>();
-
         var registeredAcquisitions = new List<WorkflowRegisteredAcquisition>();
         foreach (var scan in run.Scans ?? (run.Scan is not null ? [run.Scan] : []))
         {
@@ -144,9 +142,7 @@ internal static class WorkflowRunEndpoints
                 continue;
             }
 
-            var acquisition = measurement is not null
-                ? await measurement.GetAcquisitionAsync(output.AcquisitionId, ct)
-                : null;
+            var acquisition = await measurement.GetAcquisitionAsync(output.AcquisitionId, ct);
             if (acquisition is null)
             {
                 return Results.NotFound(new ApiErrorResponse("AcquisitionSnapshotNotFound", "未找到正式结果对应的采集快照记录。"));

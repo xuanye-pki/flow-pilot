@@ -37,7 +37,7 @@ internal static class WorkflowDefinitionRules
 
     public static async Task<(WorkflowExecutionPlan? Plan, IReadOnlyList<WorkflowIssue> Issues)> CompileAsync(
         WorkflowDefinition definition,
-        IWorkflowDependencyLookup? dependencies,
+        IWorkflowDependencyLookup dependencies,
         CancellationToken ct = default)
     {
         var issues = CheckStructure(definition);
@@ -204,7 +204,7 @@ internal static class WorkflowDefinitionRules
 
     private static async Task<WorkflowPlanStep?> CompileStepAsync(
         WorkflowNode node,
-        IWorkflowDependencyLookup? dependencies,
+        IWorkflowDependencyLookup dependencies,
         List<WorkflowIssue> issues,
         CancellationToken ct)
     {
@@ -243,12 +243,6 @@ internal static class WorkflowDefinitionRules
                     return null;
                 }
 
-                if (dependencies is null)
-                {
-                    issues.Add(new("MethodRevisionUnavailable", $"无法核对「{node.Title}」的采集方法修订。", NodeId: node.Id));
-                    return null;
-                }
-
                 var lookup = await dependencies.LookupMethodRevisionAsync(revisionId, ct);
                 switch (lookup.Status)
                 {
@@ -284,12 +278,6 @@ internal static class WorkflowDefinitionRules
                 if (string.IsNullOrWhiteSpace(configId))
                 {
                     issues.Add(new("ProcessingConfigRequired", $"请为「{node.Title}」选择处理配置。", NodeId: node.Id));
-                    return null;
-                }
-
-                if (dependencies is null)
-                {
-                    issues.Add(new("ProcessingConfigUnavailable", $"无法核对「{node.Title}」的处理配置。", NodeId: node.Id));
                     return null;
                 }
 

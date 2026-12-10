@@ -8,6 +8,8 @@ internal sealed class WorkflowResultCoordinator(
     IScientificCalculations calculations,
     ILogger<WorkflowResultCoordinator> logger) : BackgroundService
 {
+    private const int MaxAdvancesPerRun = 32;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
@@ -42,13 +44,16 @@ internal sealed class WorkflowResultCoordinator(
 
     private async Task AdvanceAsync(Guid runId, CancellationToken ct)
     {
-        for (var guard = 0; guard < 32; guard++)
+        for (var guard = 0; guard < MaxAdvancesPerRun; guard++)
         {
             var work = await runs.GetPendingResultWorkAsync(runId, ct);
             if (work is null)
             {
                 return;
             }
+
+            logger.LogWarning("Workflow run {RunId} reached the limit of {MaxAdvances} result advances in one pass.",
+                runId, MaxAdvancesPerRun);
 
             if (work.ProcessingInput is { } input)
             {

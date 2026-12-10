@@ -210,7 +210,7 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
                     await InsertWaitAsync(connection, transaction, runId, Guid.NewGuid(), nextStep, ct);
                 }
 
-                await connection.ExecuteAsync(new CommandDefinition("""
+                var updatedRuns = await connection.ExecuteAsync(new CommandDefinition("""
                     UPDATE runs
                     SET status = @NextStatus,
                         current_node_id = @NextNodeId,
@@ -235,6 +235,12 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
                     HasNewScan = scan is not null,
                     Scans = JsonSerializer.Serialize(updatedScans, JsonOptions),
                 }, transaction, cancellationToken: ct));
+
+                if (updatedRuns != 1)
+                {
+                    await transaction.RollbackAsync(ct);
+                    return new(WorkflowPreparationStatus.WaitMismatch);
+                }
 
                 await transaction.CommitAsync(ct);
                 return new(WorkflowPreparationStatus.Confirmed,

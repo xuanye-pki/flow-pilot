@@ -147,6 +147,55 @@ public sealed class WorkflowRunApiTests
         Assert.True(JsonNode.DeepEquals(originalReceipt, await ConfirmAsync(reopened, confirmationUrl, responseKey)));
     }
 
+    [PostgresRequiredFact]
+    public async Task PreparationDoesNotLeaveReceiptWhenRunChangesDuringConfirmation()
+    {
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(
+            Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")!);
+        await using var app = await storage.StartServerAsync();
+        using var client = app.GetTestClient();
+        var sampleId = await CreateSampleAsync(client);
+        var run = await StartRunAsync(client, sampleId, await PublishStandardAsync(client));
+        var runId = run["runId"]!.GetValue<Guid>();
+        var waitId = run["preparation"]!["waitId"]!.GetValue<Guid>();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var ct = timeout.Token;
+        await using var connection = storage.OpenWorkflowConnection();
+        await connection.OpenAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        await using var lockWait = new NpgsqlCommand(
+            "SELECT wait_id FROM run_waits WHERE wait_id = @id FOR UPDATE;", connection, transaction);
+        lockWait.Parameters.AddWithValue("id", waitId);
+        Assert.Equal(waitId, await lockWait.ExecuteScalarAsync(ct));
+
+        var confirmation = app.Services.GetRequiredService<IWorkflowRuns>()
+            .ConfirmPreparationAsync(runId, waitId, Guid.NewGuid(), "Operator Chen", ct);
+        await using var isBlocked = new NpgsqlCommand("""
+            SELECT EXISTS (
+                SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+            );
+            """, connection, transaction);
+        while (!(bool)(await isBlocked.ExecuteScalarAsync(ct))!)
+        {
+            await Task.Delay(20, ct);
+        }
+
+        await using var moveRun = new NpgsqlCommand("""
+            UPDATE runs SET status = 'PendingScan', current_node_id = 'scan' WHERE run_id = @id;
+            """, connection, transaction);
+        moveRun.Parameters.AddWithValue("id", runId);
+        Assert.Equal(1, await moveRun.ExecuteNonQueryAsync(ct));
+        await transaction.CommitAsync(ct);
+
+        var result = await confirmation;
+        Assert.Equal(WorkflowPreparationStatus.WaitMismatch, result.Status);
+        Assert.Null(result.Receipt);
+        var updated = await client.GetFromJsonAsync<JsonObject>($"{RunsUrl}/{runId}", ct);
+        Assert.Equal("PendingScan", updated!["status"]!.GetValue<string>());
+        var wait = Assert.Single(updated["waits"]!.AsArray());
+        Assert.Null(wait!["receipt"]);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -1038,10 +1087,15 @@ public sealed class WorkflowRunApiTests
             response => Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode));
 
         using var configs = await client.GetAsync("/api/scientific-calculations/configs");
-        Assert.Equal(HttpStatusCode.OK, configs.StatusCode);
-        var configList = (await configs.Content.ReadFromJsonAsync<JsonArray>())!;
+        Assert.Equal(HttpStatusCode.Forbidden, configs.StatusCode);
+
+        await using var localApp = await storage.StartServerAsync(SavedSpectrumFixture(), enableResults: true);
+        using var localClient = localApp.GetTestClient();
+        var configList = (await localClient.GetFromJsonAsync<JsonArray>("/api/scientific-calculations/configs"))!;
         Assert.Contains(configList, item => item!["configId"]!.GetValue<string>() == "wine-colour-intensity/v1");
         Assert.Contains(configList, item => item!["configId"]!.GetValue<string>() == "wine-hue/v1");
+        using var malformedId = await localClient.GetAsync("/api/scientific-calculations/not-a-guid");
+        Assert.Equal(HttpStatusCode.NotFound, malformedId.StatusCode);
     }
 
     [PostgresRequiredFact]
@@ -2141,6 +2195,9 @@ public sealed class WorkflowRunApiTests
                 });
             }
         }
+
+        public NpgsqlConnection OpenWorkflowConnection() =>
+            new(new NpgsqlConnectionStringBuilder(connectionString) { SearchPath = _workflowSchema }.ConnectionString);
 
         public async Task ClearLegacyExecutionColumnsAsync(Guid runId)
         {

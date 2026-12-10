@@ -8,7 +8,7 @@ namespace FlowPilot.Modules.Workflow.Infrastructure;
 
 internal sealed class PostgresWorkflowDefinitions(
     string connectionString,
-    IWorkflowDependencyLookup? dependencies = null) : IWorkflowDefinitions, IWorkflowRevisions
+    IWorkflowDependencyLookup dependencies) : IWorkflowDefinitions, IWorkflowRevisions
 {
     private const string RevisionColumns = """
         revision_id AS RevisionId, definition_id AS DefinitionId, revision_number AS RevisionNumber,

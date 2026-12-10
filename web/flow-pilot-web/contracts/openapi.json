@@ -5,29 +5,6 @@
     "version": "v1"
   },
   "paths": {
-    "/api/scientific-calculations/configs": {
-      "get": {
-        "tags": [
-          "FlowPilot.Server"
-        ],
-        "operationId": "ListPublishedProcessingConfigs",
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/PublishedProcessingConfigSummary"
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/acquisitions": {
       "post": {
         "tags": [
@@ -2235,6 +2212,39 @@
           },
           "409": {
             "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scientific-calculations/configs": {
+      "get": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "ListPublishedProcessingConfigs",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PublishedProcessingConfigSummary"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
             "content": {
               "application/json": {
                 "schema": {

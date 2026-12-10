@@ -1,3 +1,5 @@
+-- Pre-0019 workflow drafts, revisions and runs are not supported by the new execution model.
+-- Use a fresh workflow database for this upgrade; do not upgrade in place if those records must remain usable.
 ALTER TABLE workflow.runs
     ALTER COLUMN preparation_wait_id DROP NOT NULL;
 
