@@ -108,7 +108,8 @@ internal sealed class WorkflowScanCoordinator(
     private async Task SaveObservationAsync(Guid runId, WorkflowScanExecution previous, AcquisitionRecord acquisition, CancellationToken ct)
     {
         var method = acquisition.MethodSnapshot;
-        // The claimed execution records the parameters actually submitted, independent of the plan.
+        // Execution parameters are the sole source of truth for what was submitted.
+        // Do not validate against the plan defaults, which may later be overridden before execution.
         var parameters = previous.Parameters;
         if (acquisition.InstrumentId != previous.Target.InstrumentId ||
             (previous.Evidence is { } evidence &&

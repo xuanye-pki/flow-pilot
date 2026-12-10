@@ -52,9 +52,6 @@ internal sealed class WorkflowResultCoordinator(
                 return;
             }
 
-            logger.LogWarning("Workflow run {RunId} reached the limit of {MaxAdvances} result advances in one pass.",
-                runId, MaxAdvancesPerRun);
-
             if (work.ProcessingInput is { } input)
             {
                 var progressed = await AdvanceProcessingAsync(work, input, ct);
@@ -73,6 +70,9 @@ internal sealed class WorkflowResultCoordinator(
 
             return;
         }
+
+        logger.LogWarning("Workflow run {RunId} reached the limit of {MaxAdvances} result advances in one pass.",
+            runId, MaxAdvancesPerRun);
     }
 
     private async Task<bool> AdvanceProcessingAsync(

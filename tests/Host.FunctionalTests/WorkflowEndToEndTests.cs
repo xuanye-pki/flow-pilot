@@ -48,6 +48,27 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
     private readonly string _tempDir = Path.Combine(Path.GetTempPath(), $"fp-wf-e2e-{Guid.NewGuid():N}");
     private readonly List<IAsyncDisposable> _asyncDisposables = [];
     private readonly List<IDisposable> _disposables = [];
+    private readonly ResultCoordinatorLogger _resultCoordinatorLogger = new();
+
+    private sealed class ResultCoordinatorLogger : ILogger<WorkflowResultCoordinator>
+    {
+        private int _limitWarnings;
+
+        public int LimitWarnings => Volatile.Read(ref _limitWarnings);
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Warning;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel) && formatter(state, exception).Contains("reached the limit", StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref _limitWarnings);
+            }
+        }
+    }
 
     public Task InitializeAsync()
     {
@@ -195,6 +216,7 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
         var completed = await WaitForRunStatusAsync(harness.HttpClient, $"/api/workflows/chianti/runs/{runId}", "Completed");
         Assert.Equal("register", completed["currentStep"]!["id"]!.GetValue<string>());
         Assert.Equal(1, harness.Simulator.Faults.ObservedPassiveScanCommands);
+        Assert.Equal(0, _resultCoordinatorLogger.LimitWarnings);
 
         var legacyResult = (await harness.HttpClient.GetFromJsonAsync<JsonObject>($"/api/workflows/chianti/runs/{runId}/result"))!;
         Assert.Equal(7.7, legacyResult["value"]!.GetValue<double>(), precision: 3);
@@ -723,6 +745,7 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
         builder.Services.AddSingleton<WorkflowScanCoordinator>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<WorkflowScanCoordinator>());
         builder.Services.AddHostedService<ScientificCalculationRecovery>();
+        builder.Services.AddSingleton<ILogger<WorkflowResultCoordinator>>(_resultCoordinatorLogger);
         builder.Services.AddHostedService<WorkflowResultCoordinator>();
         builder.Services.AddServerDeviceHostAdapter(new DeviceHostRegistration("host-1"));
         builder.Services.AddServerIntegration();

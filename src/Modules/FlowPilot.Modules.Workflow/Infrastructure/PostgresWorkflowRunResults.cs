@@ -173,6 +173,7 @@ internal sealed partial class PostgresWorkflowRuns
         // A competing transition won; leave it intact and let the coordinator re-read the durable state.
         if (rows == 0)
         {
+            await transaction.RollbackAsync(ct);
             return;
         }
 
@@ -210,6 +211,7 @@ internal sealed partial class PostgresWorkflowRuns
         // Stale or duplicate registration must not replace the winning receipt.
         if (rows == 0)
         {
+            await transaction.RollbackAsync(ct);
             return;
         }
 
