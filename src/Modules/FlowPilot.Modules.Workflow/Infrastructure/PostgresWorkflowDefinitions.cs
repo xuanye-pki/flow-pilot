@@ -6,7 +6,9 @@ using Npgsql;
 
 namespace FlowPilot.Modules.Workflow.Infrastructure;
 
-internal sealed class PostgresWorkflowDefinitions(string connectionString) : IWorkflowDefinitions, IWorkflowRevisions
+internal sealed class PostgresWorkflowDefinitions(
+    string connectionString,
+    IWorkflowDependencyLookup? dependencies = null) : IWorkflowDefinitions, IWorkflowRevisions
 {
     private const string RevisionColumns = """
         revision_id AS RevisionId, definition_id AS DefinitionId, revision_number AS RevisionNumber,
@@ -74,7 +76,8 @@ internal sealed class PostgresWorkflowDefinitions(string connectionString) : IWo
         return new(Draft: new(version.Value, request.Definition, request.Positions, latest));
     }
 
-    public IReadOnlyList<WorkflowIssue> Validate(WorkflowDefinition definition) => WorkflowDefinitionRules.Compile(definition).Issues;
+    public async Task<IReadOnlyList<WorkflowIssue>> ValidateAsync(WorkflowDefinition definition, CancellationToken ct = default) =>
+        (await WorkflowDefinitionRules.CompileAsync(definition, dependencies, ct)).Issues;
 
     public async Task<WorkflowPublicationResult> PublishAsync(long expectedVersion, CancellationToken ct = default)
     {
@@ -99,7 +102,7 @@ internal sealed class PostgresWorkflowDefinitions(string connectionString) : IWo
             return new(CurrentVersion: draft?.Version ?? ChiantiWorkflow.InitialDraft.Version);
         }
 
-        var (plan, issues) = WorkflowDefinitionRules.Compile(Deserialize<WorkflowDefinition>(draft.Definition));
+        var (plan, issues) = await WorkflowDefinitionRules.CompileAsync(Deserialize<WorkflowDefinition>(draft.Definition), dependencies, ct);
         if (plan is null)
         {
             return new(Issues: issues);

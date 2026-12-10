@@ -168,7 +168,14 @@ function createWorkbenchComposition(
     ),
   };
 
-  const workflow = createWorkflowDocument(offlineWorkflow ? undefined : createWorkflowClient());
+  const baseWorkflowClient = offlineWorkflow ? undefined : createWorkflowClient();
+  const workflowClient = baseWorkflowClient
+    ? {
+        ...baseWorkflowClient,
+        listMethodRevisions: methodsClient.listRevisions,
+      }
+    : undefined;
+  const workflow = createWorkflowDocument(workflowClient);
   const workflowDesigner: WorkbenchDocument = {
     key: 'workflow-designer', title: '工作流设计器', navigationKey: 'workflow-designer',
     session: workflow.session,

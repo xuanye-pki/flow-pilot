@@ -3,6 +3,16 @@
 // Do not edit manually.
 
 export interface paths {
+  "/api/scientific-calculations/configs": {
+    get: operations["ListPublishedProcessingConfigs"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/acquisitions": {
     get: operations["ListAcquisitions"];
     post: operations["StartAcquisition"];
@@ -345,6 +355,16 @@ export interface paths {
   };
   "/api/workflows/chianti/runs/{runId}/result": {
     get: operations["GetChiantiWorkflowResult"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/workflows/chianti/runs/{runId}/results": {
+    get: operations["GetChiantiWorkflowResults"];
     put?: never;
     post?: never;
     delete?: never;
@@ -842,6 +862,13 @@ export interface components {
       referencePathLengthMm: number;
       steps: components["schemas"]["ExpressionStepSnapshot"][];
     };
+    PublishedProcessingConfigSummary: {
+      configId: string;
+      displayName: string;
+      formulaRevision: string;
+      outputUnit: string;
+      referencePathLengthMm: number;
+    };
     PublishWavelengthScanMethodRequest: {
       expectedDraftVersion: number;
     };
@@ -1058,6 +1085,17 @@ export interface components {
       from: components["schemas"]["WorkflowPortReference"];
       to: components["schemas"]["WorkflowPortReference"];
     };
+    WorkflowCalculationExecution: {
+      nodeId: string;
+      nodeTitle: string;
+      configId: string;
+      pathLengthMm: number;
+      sourceNodeId: string;
+      calculationId: null | string;
+      status: string;
+      failureCode?: null | string;
+      reason?: null | string;
+    };
     WorkflowCalculationOrigin: {
       runId: string;
       calculationNodeId: string;
@@ -1065,9 +1103,6 @@ export interface components {
       operationId: string;
       pointCount: number;
       instrumentId: string;
-    };
-    WorkflowColourIntensity: {
-      pathlengthMm: number;
     };
     WorkflowDefinition: {
       schemaVersion: number;
@@ -1110,6 +1145,7 @@ export interface components {
     };
     WorkflowManualConfirmation: {
       instruction: string;
+      role?: string;
     };
     WorkflowNode: {
       id: string;
@@ -1125,7 +1161,7 @@ export interface components {
       typeVersion: string;
       manualConfirmation?: null | components["schemas"]["WorkflowManualConfirmation"];
       scan?: null | components["schemas"]["WorkflowScan"];
-      colourIntensity?: null | components["schemas"]["WorkflowColourIntensity"];
+      processing?: null | components["schemas"]["WorkflowProcessing"];
     };
     WorkflowPortReference: {
       nodeId: string;
@@ -1147,6 +1183,62 @@ export interface components {
       waitId: string;
       instruction: string;
       receipt?: null | components["schemas"]["WorkflowPreparationReceipt"];
+    };
+    WorkflowProcessing: {
+      configId: string;
+      displayName: string;
+      formulaRevision: string;
+      outputUnit: string;
+      pathlengthMm: number;
+    };
+    WorkflowRegisteredAcquisition: {
+      scanNodeId: string;
+      scanNodeTitle: string;
+      acquisitionId: string;
+      requestId: string;
+      operationId: null | string;
+      instrumentId: string;
+      artifactId: null | string;
+      receivedPointCount: number;
+      expectedPointCount: number;
+      methodSnapshot: components["schemas"]["PassiveScanMethodSnapshot"];
+    };
+    WorkflowRegisteredConfirmation: {
+      nodeId: string;
+      nodeTitle: string;
+      role: string;
+      instruction: string;
+      waitId: string;
+      responseKey: string;
+      operatorName: string;
+      confirmedAtUtc: string;
+      nextNodeId: string;
+    };
+    WorkflowRegisteredResult: {
+      calculationNodeId: string;
+      calculationNodeTitle: string;
+      calculationId: string;
+      input: components["schemas"]["CalculationInput"];
+      config: components["schemas"]["ProcessingConfigSnapshot"];
+      result: components["schemas"]["CalculationResult"];
+      resultManifest: components["schemas"]["CalculationResultManifest"];
+      provenance: null | components["schemas"]["CalculationProvenance"];
+    };
+    WorkflowRegistrationExecution: {
+      nodeId: string;
+      registeredAtUtc: string;
+      calculationIds: string[];
+    };
+    WorkflowRegistrationRecord: {
+      runId: string;
+      sample: components["schemas"]["WorkflowSampleSnapshot"];
+      revision: components["schemas"]["WorkflowRevisionSummary"];
+      workflowTitle: string;
+      registrationNodeId: string;
+      registeredAtUtc: string;
+      acquisitions: components["schemas"]["WorkflowRegisteredAcquisition"][];
+      results: components["schemas"]["WorkflowRegisteredResult"][];
+      confirmations: components["schemas"]["WorkflowRegisteredConfirmation"][];
     };
     WorkflowResultExecution: {
       calculationId: null | string;
@@ -1175,12 +1267,17 @@ export interface components {
       workflowTitle: string;
       status: components["schemas"]["WorkflowRunStatus"];
       currentStep: components["schemas"]["WorkflowPlanStep"];
-      preparation: components["schemas"]["WorkflowPreparationWait"];
+      preparation: null | components["schemas"]["WorkflowPreparationWait"];
       startedAtUtc: string;
       scan?: null | components["schemas"]["WorkflowScanExecution"];
       result?: null | components["schemas"]["WorkflowResultExecution"];
+      currentWait?: null | components["schemas"]["WorkflowRunWait"];
+      waits?: null | components["schemas"]["WorkflowRunWait"][];
+      scans?: null | components["schemas"]["WorkflowScanExecution"][];
+      calculations?: null | components["schemas"]["WorkflowCalculationExecution"][];
+      registration?: null | components["schemas"]["WorkflowRegistrationExecution"];
     };
-    WorkflowRunStatus: "WaitingForPreparation" | "PendingScan" | "ScanNeedsAttention" | "PendingCalculation" | "CalculationNeedsAttention" | "PendingRegistration" | "Completed";
+    WorkflowRunStatus: "WaitingForPreparation" | "WaitingForReview" | "PendingScan" | "ScanNeedsAttention" | "PendingCalculation" | "CalculationNeedsAttention" | "PendingRegistration" | "Completed";
     WorkflowRunSummary: {
       runId: string;
       sample: components["schemas"]["WorkflowSampleSnapshot"];
@@ -1188,15 +1285,31 @@ export interface components {
       status: components["schemas"]["WorkflowRunStatus"];
       startedAtUtc: string;
     };
+    WorkflowRunWait: {
+      waitId: string;
+      nodeId: string;
+      nodeTitle: string;
+      role: string;
+      instruction: string;
+      receipt?: null | components["schemas"]["WorkflowPreparationReceipt"];
+    };
     WorkflowSampleSnapshot: {
       sampleId: string;
       name: string;
     };
     WorkflowScan: {
+      methodRevisionId: string;
+      methodId: string;
+      methodCode: string;
+      methodName: string;
+      methodRevisionNumber: number;
       startNm: number;
       endNm: number;
       intervalNm: number;
       speedCode: number;
+      measurementMode: string;
+      resultUnit: string;
+      expectedPointCount: number;
     };
     WorkflowScanEvidence: {
       acquisitionId: string;
@@ -1218,6 +1331,7 @@ export interface components {
       output?: null | components["schemas"]["WorkflowScanOutput"];
       failureCode?: null | string;
       reason?: null | string;
+      nodeId?: string;
     };
     WorkflowScanOutput: {
       acquisitionId: string;
@@ -1242,6 +1356,25 @@ export interface components {
 }
 
 export interface operations {
+  ListPublishedProcessingConfigs: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PublishedProcessingConfigSummary"][];
+        };
+      };
+    };
+  };
   ListAcquisitions: {
     parameters: {
       query?: {
@@ -2729,6 +2862,51 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ColourIntensityCalculation"];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  GetChiantiWorkflowResults: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        runId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WorkflowRegistrationRecord"];
         };
       };
       403: {

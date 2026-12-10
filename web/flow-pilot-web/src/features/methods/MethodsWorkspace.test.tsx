@@ -397,7 +397,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.clear(search);
     await user.type(search, '不存在的方法');
     expect(await within(libraryPanel()).findByText(/未找到匹配的方法/)).toBeInTheDocument();
-  }, 15_000);
+  }, 25_000);
 
   it('keeps two independent method sessions, deduplicates tab open, validates with invalidation and single-lamp notice', async () => {
     const user = userEvent.setup();

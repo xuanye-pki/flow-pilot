@@ -9,6 +9,11 @@ internal static class ScientificCalculationEndpoints
 {
     public static void MapScientificCalculationApi(this IEndpointRouteBuilder app)
     {
+        app.MapGet("/api/scientific-calculations/configs", ([FromServices] IScientificCalculations calculations) =>
+                Results.Ok(calculations.ListPublishedConfigs()))
+            .WithName("ListPublishedProcessingConfigs")
+            .Produces<IReadOnlyList<PublishedProcessingConfigSummary>>();
+
         var group = app.MapGroup("/api/scientific-calculations").AddEndpointFilter(LocalDevelopmentOnlyAsync);
         group.MapPost("", SubmitAsync).WithName("SubmitScientificCalculation")
             .Produces<CalculationExecution>().Produces<ApiErrorResponse>(400)
