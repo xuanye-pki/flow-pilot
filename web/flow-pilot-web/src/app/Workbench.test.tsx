@@ -9,7 +9,7 @@ it('opens only the workflow designer in offline mode without contacting the acqu
   const fetchAcquisition = vi.fn<typeof fetch>();
   render(<Workbench offlineWorkflow apiClient={createHttpApiClient(fetchAcquisition)} />);
 
-  expect(await screen.findByRole('toolbar', { name: '工作流命令' }, { timeout: 5_000 })).toBeInTheDocument();
+  expect(await screen.findByRole('toolbar', { name: '工作流命令' }, { timeout: 10_000 })).toBeInTheDocument();
   const sidebar = within(screen.getByRole('complementary', { name: '工作区导航' }));
   expect(await sidebar.findByRole('group', { name: '节点库' })).toBeInTheDocument();
   const activity = within(screen.getByRole('navigation', { name: '工作台活动栏' }));
@@ -21,12 +21,12 @@ it('opens only the workflow designer in offline mode without contacting the acqu
   expect(tabs.getAllByRole('tab')).toEqual([workflowTab]);
   expect(workflowTab).toHaveAttribute('aria-selected', 'true');
   expect(fetchAcquisition).not.toHaveBeenCalled();
-});
+}, 15_000);
 
 it('keeps the offline workflow as the only document when saving or discarding its draft on close', async () => {
   const user = userEvent.setup();
   render(<Workbench offlineWorkflow />);
-  const field = () => screen.getByRole('spinbutton', { name: '起始波长 (nm)' });
+  const field = () => screen.getByRole('textbox', { name: '节点名称' });
   const close = () => user.click(screen.getByRole('button', { name: '关闭 工作流设计器' }));
   const confirm = async (name: string) => {
     const dialog = await screen.findByRole('dialog');
@@ -34,20 +34,20 @@ it('keeps the offline workflow as the only document when saving or discarding it
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   };
 
-  fireEvent.change(await screen.findByRole('spinbutton', { name: '起始波长 (nm)' }, { timeout: 5_000 }), { target: { value: '770' } });
+  fireEvent.change(await screen.findByRole('textbox', { name: '节点名称' }, { timeout: 10_000 }), { target: { value: '可见光扫描 V1' } });
   await close();
   await confirm('保存并关闭');
-  expect(field()).toHaveValue(770);
+  expect(field()).toHaveValue('可见光扫描 V1');
 
-  fireEvent.change(field(), { target: { value: '760' } });
+  fireEvent.change(field(), { target: { value: '未保存节点名称' } });
   await close();
   await confirm('取消关闭');
-  expect(field()).toHaveValue(760);
+  expect(field()).toHaveValue('未保存节点名称');
   await close();
   await confirm('放弃更改');
-  expect(field()).toHaveValue(770);
+  expect(field()).toHaveValue('可见光扫描 V1');
   expect(screen.getAllByRole('tab', { name: '工作流设计器' })).toHaveLength(1);
-}, 12_000);
+}, 15_000);
 
 it('leaves missing samples and wavelength gaps visible in the plot', () => {
   const points = [

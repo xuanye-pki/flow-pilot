@@ -13,7 +13,9 @@ public static class WorkflowModule
     {
         var settings = new NpgsqlConnectionStringBuilder(connectionString);
         settings.SearchPath ??= "workflow";
-        services.AddSingleton(new PostgresWorkflowDefinitions(settings.ConnectionString));
+        services.AddSingleton(sp => new PostgresWorkflowDefinitions(
+            settings.ConnectionString,
+            sp.GetService<IWorkflowDependencyLookup>()));
         services.AddSingleton<IWorkflowDefinitions>(sp => sp.GetRequiredService<PostgresWorkflowDefinitions>());
         services.AddSingleton<IWorkflowRevisions>(sp => sp.GetRequiredService<PostgresWorkflowDefinitions>());
         services.AddSingleton<IWorkflowRuns>(sp => new PostgresWorkflowRuns(settings.ConnectionString, sp.GetRequiredService<IWorkflowRevisions>()));

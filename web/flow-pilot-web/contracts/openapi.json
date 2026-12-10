@@ -5,6 +5,29 @@
     "version": "v1"
   },
   "paths": {
+    "/api/scientific-calculations/configs": {
+      "get": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "ListPublishedProcessingConfigs",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PublishedProcessingConfigSummary"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/acquisitions": {
       "post": {
         "tags": [
@@ -1974,6 +1997,67 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ColourIntensityCalculation"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workflows/chianti/runs/{runId}/results": {
+      "get": {
+        "tags": [
+          "WorkflowRunEndpoints"
+        ],
+        "operationId": "GetChiantiWorkflowResults",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRegistrationRecord"
                 }
               }
             }
@@ -4504,6 +4588,34 @@
           }
         }
       },
+      "PublishedProcessingConfigSummary": {
+        "required": [
+          "configId",
+          "displayName",
+          "formulaRevision",
+          "outputUnit",
+          "referencePathLengthMm"
+        ],
+        "type": "object",
+        "properties": {
+          "configId": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "formulaRevision": {
+            "type": "string"
+          },
+          "outputUnit": {
+            "type": "string"
+          },
+          "referencePathLengthMm": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
       "PublishWavelengthScanMethodRequest": {
         "required": [
           "expectedDraftVersion"
@@ -5572,6 +5684,58 @@
           }
         }
       },
+      "WorkflowCalculationExecution": {
+        "required": [
+          "nodeId",
+          "nodeTitle",
+          "configId",
+          "pathLengthMm",
+          "sourceNodeId",
+          "calculationId",
+          "status"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "type": "string"
+          },
+          "nodeTitle": {
+            "type": "string"
+          },
+          "configId": {
+            "type": "string"
+          },
+          "pathLengthMm": {
+            "type": "number",
+            "format": "double"
+          },
+          "sourceNodeId": {
+            "type": "string"
+          },
+          "calculationId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "failureCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "reason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "WorkflowCalculationOrigin": {
         "required": [
           "runId",
@@ -5604,18 +5768,6 @@
           },
           "instrumentId": {
             "type": "string"
-          }
-        }
-      },
-      "WorkflowColourIntensity": {
-        "required": [
-          "pathlengthMm"
-        ],
-        "type": "object",
-        "properties": {
-          "pathlengthMm": {
-            "type": "number",
-            "format": "double"
           }
         }
       },
@@ -5817,6 +5969,10 @@
         "properties": {
           "instruction": {
             "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "default": "preparation"
           }
         }
       },
@@ -5888,13 +6044,13 @@
               }
             ]
           },
-          "colourIntensity": {
+          "processing": {
             "oneOf": [
               {
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/WorkflowColourIntensity"
+                "$ref": "#/components/schemas/WorkflowProcessing"
               }
             ]
           }
@@ -5990,6 +6146,264 @@
                 "$ref": "#/components/schemas/WorkflowPreparationReceipt"
               }
             ]
+          }
+        }
+      },
+      "WorkflowProcessing": {
+        "required": [
+          "configId",
+          "displayName",
+          "formulaRevision",
+          "outputUnit",
+          "pathlengthMm"
+        ],
+        "type": "object",
+        "properties": {
+          "configId": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "formulaRevision": {
+            "type": "string"
+          },
+          "outputUnit": {
+            "type": "string"
+          },
+          "pathlengthMm": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "WorkflowRegisteredAcquisition": {
+        "required": [
+          "scanNodeId",
+          "scanNodeTitle",
+          "acquisitionId",
+          "requestId",
+          "operationId",
+          "instrumentId",
+          "artifactId",
+          "receivedPointCount",
+          "expectedPointCount",
+          "methodSnapshot"
+        ],
+        "type": "object",
+        "properties": {
+          "scanNodeId": {
+            "type": "string"
+          },
+          "scanNodeTitle": {
+            "type": "string"
+          },
+          "acquisitionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "operationId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "instrumentId": {
+            "type": "string"
+          },
+          "artifactId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "receivedPointCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "expectedPointCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "methodSnapshot": {
+            "$ref": "#/components/schemas/PassiveScanMethodSnapshot"
+          }
+        }
+      },
+      "WorkflowRegisteredConfirmation": {
+        "required": [
+          "nodeId",
+          "nodeTitle",
+          "role",
+          "instruction",
+          "waitId",
+          "responseKey",
+          "operatorName",
+          "confirmedAtUtc",
+          "nextNodeId"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "type": "string"
+          },
+          "nodeTitle": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "instruction": {
+            "type": "string"
+          },
+          "waitId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "responseKey": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "operatorName": {
+            "type": "string"
+          },
+          "confirmedAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "nextNodeId": {
+            "type": "string"
+          }
+        }
+      },
+      "WorkflowRegisteredResult": {
+        "required": [
+          "calculationNodeId",
+          "calculationNodeTitle",
+          "calculationId",
+          "input",
+          "config",
+          "result",
+          "resultManifest",
+          "provenance"
+        ],
+        "type": "object",
+        "properties": {
+          "calculationNodeId": {
+            "type": "string"
+          },
+          "calculationNodeTitle": {
+            "type": "string"
+          },
+          "calculationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "input": {
+            "$ref": "#/components/schemas/CalculationInput"
+          },
+          "config": {
+            "$ref": "#/components/schemas/ProcessingConfigSnapshot"
+          },
+          "result": {
+            "$ref": "#/components/schemas/CalculationResult"
+          },
+          "resultManifest": {
+            "$ref": "#/components/schemas/CalculationResultManifest"
+          },
+          "provenance": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CalculationProvenance"
+              }
+            ]
+          }
+        }
+      },
+      "WorkflowRegistrationExecution": {
+        "required": [
+          "nodeId",
+          "registeredAtUtc",
+          "calculationIds"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "type": "string"
+          },
+          "registeredAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "calculationIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
+      "WorkflowRegistrationRecord": {
+        "required": [
+          "runId",
+          "sample",
+          "revision",
+          "workflowTitle",
+          "registrationNodeId",
+          "registeredAtUtc",
+          "acquisitions",
+          "results",
+          "confirmations"
+        ],
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sample": {
+            "$ref": "#/components/schemas/WorkflowSampleSnapshot"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/WorkflowRevisionSummary"
+          },
+          "workflowTitle": {
+            "type": "string"
+          },
+          "registrationNodeId": {
+            "type": "string"
+          },
+          "registeredAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "acquisitions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowRegisteredAcquisition"
+            }
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowRegisteredResult"
+            }
+          },
+          "confirmations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowRegisteredConfirmation"
+            }
           }
         }
       },
@@ -6119,7 +6533,14 @@
             "$ref": "#/components/schemas/WorkflowPlanStep"
           },
           "preparation": {
-            "$ref": "#/components/schemas/WorkflowPreparationWait"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowPreparationWait"
+              }
+            ]
           },
           "startedAtUtc": {
             "type": "string",
@@ -6144,12 +6565,60 @@
                 "$ref": "#/components/schemas/WorkflowResultExecution"
               }
             ]
+          },
+          "currentWait": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowRunWait"
+              }
+            ]
+          },
+          "waits": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/WorkflowRunWait"
+            }
+          },
+          "scans": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/WorkflowScanExecution"
+            }
+          },
+          "calculations": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/WorkflowCalculationExecution"
+            }
+          },
+          "registration": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowRegistrationExecution"
+              }
+            ]
           }
         }
       },
       "WorkflowRunStatus": {
         "enum": [
           "WaitingForPreparation",
+          "WaitingForReview",
           "PendingScan",
           "ScanNeedsAttention",
           "PendingCalculation",
@@ -6188,6 +6657,44 @@
           }
         }
       },
+      "WorkflowRunWait": {
+        "required": [
+          "waitId",
+          "nodeId",
+          "nodeTitle",
+          "role",
+          "instruction"
+        ],
+        "type": "object",
+        "properties": {
+          "waitId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "nodeTitle": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "instruction": {
+            "type": "string"
+          },
+          "receipt": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowPreparationReceipt"
+              }
+            ]
+          }
+        }
+      },
       "WorkflowSampleSnapshot": {
         "required": [
           "sampleId",
@@ -6206,13 +6713,39 @@
       },
       "WorkflowScan": {
         "required": [
+          "methodRevisionId",
+          "methodId",
+          "methodCode",
+          "methodName",
+          "methodRevisionNumber",
           "startNm",
           "endNm",
           "intervalNm",
-          "speedCode"
+          "speedCode",
+          "measurementMode",
+          "resultUnit",
+          "expectedPointCount"
         ],
         "type": "object",
         "properties": {
+          "methodRevisionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "methodId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "methodCode": {
+            "type": "string"
+          },
+          "methodName": {
+            "type": "string"
+          },
+          "methodRevisionNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
           "startNm": {
             "type": "number",
             "format": "double"
@@ -6226,6 +6759,16 @@
             "format": "double"
           },
           "speedCode": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "measurementMode": {
+            "type": "string"
+          },
+          "resultUnit": {
+            "type": "string"
+          },
+          "expectedPointCount": {
             "type": "integer",
             "format": "int32"
           }
@@ -6339,6 +6882,10 @@
               "null",
               "string"
             ]
+          },
+          "nodeId": {
+            "type": "string",
+            "default": "scan"
           }
         }
       },

@@ -35,6 +35,7 @@ internal sealed partial class PostgresWorkflowRuns
         {
             return null;
         }
+
         var result = ReadResult(row);
         if (row.Status is not (nameof(WorkflowRunStatus.PendingCalculation) or nameof(WorkflowRunStatus.PendingRegistration)) &&
             !(row.Status == nameof(WorkflowRunStatus.CalculationNeedsAttention) && result?.FailureCode == FrozenVersionUnavailable))
@@ -43,81 +44,188 @@ internal sealed partial class PostgresWorkflowRuns
         }
 
         var plan = ReadPlan(row);
-        var calculation = plan.Steps.Single(step => step.TypeId == ChiantiWorkflow.ColourIntensity);
-        var register = plan.Steps.Single(step => step.TypeId == ChiantiWorkflow.Register);
-        var spectrum = plan.Bindings.Single(binding => binding.To == new WorkflowPortReference(calculation.Id, "spectrum"));
-        var value = plan.Bindings.Single(binding => binding.To == new WorkflowPortReference(register.Id, "colourIntensity"));
-        var scanNode = plan.Steps.Single(step => step.TypeId == ChiantiWorkflow.Scan);
-        var scan = ReadScan(row);
-        var expectedNode = row.Status == nameof(WorkflowRunStatus.PendingRegistration) ? register.Id : calculation.Id;
-        if (spectrum.From != new WorkflowPortReference(scanNode.Id, "spectrum") ||
-            value.From != new WorkflowPortReference(calculation.Id, "colourIntensity") ||
-            row.CurrentNodeId != expectedNode || scan is not
-            { Phase: WorkflowScanPhase.HandedOff, Output: { } output, Evidence: { } evidence } ||
-            evidence.AcquisitionId != output.AcquisitionId || evidence.ArtifactId != output.ArtifactId)
+        var currentStep = plan.Steps.Single(step => step.Id == row.CurrentNodeId);
+        var scans = ReadScans(row);
+        var calculations = ReadCalculations(row);
+
+        if (currentStep.TypeId == ChiantiWorkflow.Processing)
         {
-            throw new InvalidDataException("The stored workflow result binding does not match the formal scan handoff.");
+            var input = ResolveProcessingInput(plan, currentStep, scans, calculations);
+            return new(runId, currentStep, NextStepAfter(plan, currentStep.Id), ProcessingInput: input);
         }
 
-        return new(runId, calculation.Id, register.Id, calculation.ColourIntensity!.PathlengthMm,
-            scan.Target, output, evidence, result);
+        if (currentStep.TypeId == ChiantiWorkflow.Register)
+        {
+            var regBindings = plan.Bindings
+                .Where(binding => binding.To == new WorkflowPortReference(currentStep.Id, "results"))
+                .ToArray();
+            if (regBindings.Length == 0)
+            {
+                throw new InvalidDataException("The stored registration node has no bound calculation inputs.");
+            }
+
+            var inputs = regBindings
+                .Select(binding =>
+                {
+                    var calcStep = plan.Steps.Single(step => step.Id == binding.From.NodeId && step.TypeId == ChiantiWorkflow.Processing);
+                    return ResolveProcessingInput(plan, calcStep, scans, calculations);
+                })
+                .ToArray();
+
+            return new(runId, currentStep, NextStepAfter(plan, currentStep.Id), RegistrationInputs: inputs);
+        }
+
+        return null;
     }
 
-    public async Task SaveCalculationOutcomeAsync(WorkflowResultWork work, WorkflowResultExecution result, CancellationToken ct = default)
+    public async Task SaveCalculationOutcomeAsync(
+        WorkflowResultWork work,
+        string calculationNodeId,
+        WorkflowResultExecution result,
+        CancellationToken ct = default)
     {
-        var previousStatus = work.Result switch
+        var input = work.ProcessingInput?.CalculationNodeId == calculationNodeId
+            ? work.ProcessingInput
+            : work.RegistrationInputs?.FirstOrDefault(i => i.CalculationNodeId == calculationNodeId)
+                ?? throw new InvalidDataException($"Calculation node '{calculationNodeId}' is not part of the active workflow work.");
+
+        await using var connection = new NpgsqlConnection(connectionString);
+        var row = await ReadRunAsync(connection, work.RunId, ct);
+        if (row is null)
         {
-            null => WorkflowRunStatus.PendingCalculation,
-            { FailureCode: null } => WorkflowRunStatus.PendingRegistration,
-            _ => WorkflowRunStatus.CalculationNeedsAttention,
-        };
-        var previousNode = previousStatus == WorkflowRunStatus.PendingRegistration ? work.RegistrationNodeId : work.CalculationNodeId;
-        var readyToRegister = result is { CalculationId: not null, FailureCode: null };
+            return;
+        }
+
+        var previousCalcs = ReadCalculations(row);
+        var readyToAdvance = result is { CalculationId: not null, FailureCode: null };
+        var updatedEntry = new WorkflowCalculationExecution(
+            input.CalculationNodeId,
+            input.CalculationNodeTitle,
+            input.ConfigId,
+            input.PathLengthMm,
+            input.SourceNodeId,
+            result.CalculationId,
+            readyToAdvance ? "Completed" : "NeedsAttention",
+            result.FailureCode,
+            result.Reason);
+
+        var updatedCalcs = previousCalcs
+            .Where(c => c.NodeId != calculationNodeId)
+            .Append(updatedEntry)
+            .ToArray();
+
+        WorkflowPlanStep? nextStep = null;
+        WorkflowRunStatus newStatus;
+        string newNodeId;
+        if (readyToAdvance && work.CurrentStep.TypeId == ChiantiWorkflow.Processing)
+        {
+            nextStep = work.NextStep;
+            newStatus = StatusForStep(nextStep);
+            newNodeId = nextStep?.Id ?? calculationNodeId;
+        }
+        else if (!readyToAdvance)
+        {
+            newStatus = WorkflowRunStatus.CalculationNeedsAttention;
+            newNodeId = calculationNodeId;
+        }
+        else
+        {
+            newStatus = Enum.Parse<WorkflowRunStatus>(row.Status);
+            newNodeId = row.CurrentNodeId;
+        }
+
+        await connection.OpenAsync(ct);
+        await using var transaction = await BeginDurableUpdateAsync(connection, ct);
+        var rows = await connection.ExecuteAsync(new CommandDefinition("""
+            UPDATE runs
+            SET result_execution = CAST(@Result AS jsonb),
+                calculation_executions = CAST(@UpdatedCalcs AS jsonb),
+                status = @NewStatus,
+                current_node_id = @NewNodeId
+            WHERE run_id = @RunId
+                AND status = @ExpectedStatus
+                AND current_node_id = @ExpectedNodeId
+                AND calculation_executions = CAST(@PreviousCalcs AS jsonb);
+            """, new
+        {
+            work.RunId,
+            Result = JsonSerializer.Serialize(result, JsonOptions),
+            UpdatedCalcs = JsonSerializer.Serialize(updatedCalcs, JsonOptions),
+            PreviousCalcs = JsonSerializer.Serialize(previousCalcs, JsonOptions),
+            NewStatus = newStatus.ToString(),
+            NewNodeId = newNodeId,
+            ExpectedStatus = row.Status,
+            ExpectedNodeId = row.CurrentNodeId,
+        }, transaction, cancellationToken: ct));
+
+        if (rows == 1 && readyToAdvance && nextStep?.TypeId == ChiantiWorkflow.Manual)
+        {
+            await InsertWaitAsync(connection, transaction, work.RunId, Guid.NewGuid(), nextStep, ct);
+        }
+
+        await transaction.CommitAsync(ct);
+    }
+
+    public async Task RegisterResultAsync(WorkflowResultWork work, IReadOnlyList<Guid> calculationIds, CancellationToken ct = default)
+    {
+        var registration = new WorkflowRegistrationExecution(work.CurrentStep.Id, DateTimeOffset.UtcNow, calculationIds);
+
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
         await using var transaction = await BeginDurableUpdateAsync(connection, ct);
         await connection.ExecuteAsync(new CommandDefinition("""
             UPDATE runs
-            SET result_execution = CAST(@Result AS jsonb), status = @NewStatus, current_node_id = @NewNodeId
-            WHERE run_id = @RunId AND status = @ExpectedStatus AND current_node_id = @ExpectedNodeId
-                AND result_execution->>'calculationId' IS NOT DISTINCT FROM CAST(@ExpectedCalculationId AS text)
-                AND result_execution->>'failureCode' IS NOT DISTINCT FROM CAST(@ExpectedFailureCode AS text);
+            SET status = @Completed,
+                registration_execution = CAST(@Registration AS jsonb)
+            WHERE run_id = @RunId
+                AND status = @PendingRegistration
+                AND current_node_id = @RegistrationNodeId;
             """, new
         {
             work.RunId,
-            NewNodeId = readyToRegister ? work.RegistrationNodeId : previousNode,
-            ExpectedNodeId = previousNode,
-            ExpectedStatus = previousStatus.ToString(),
-            ExpectedCalculationId = work.Result?.CalculationId?.ToString(),
-            ExpectedFailureCode = work.Result?.FailureCode,
-            NewStatus = readyToRegister ? nameof(WorkflowRunStatus.PendingRegistration) : nameof(WorkflowRunStatus.CalculationNeedsAttention),
-            Result = JsonSerializer.Serialize(result, JsonOptions),
-        }, transaction, cancellationToken: ct));
-        await transaction.CommitAsync(ct);
-    }
-
-    public async Task RegisterResultAsync(WorkflowResultWork work, Guid calculationId, CancellationToken ct = default)
-    {
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync(ct);
-        await using var transaction = await BeginDurableUpdateAsync(connection, ct);
-        await connection.ExecuteAsync(new CommandDefinition("""
-            UPDATE runs SET status = @Completed
-            WHERE run_id = @RunId AND status = @PendingRegistration AND current_node_id = @RegistrationNodeId
-                AND result_execution->>'calculationId' = @CalculationId;
-            """, new
-        {
-            work.RunId,
-            work.RegistrationNodeId,
+            RegistrationNodeId = work.CurrentStep.Id,
             Completed = nameof(WorkflowRunStatus.Completed),
             PendingRegistration = nameof(WorkflowRunStatus.PendingRegistration),
-            CalculationId = calculationId.ToString(),
+            Registration = JsonSerializer.Serialize(registration, JsonOptions),
         }, transaction, cancellationToken: ct));
         await transaction.CommitAsync(ct);
     }
 
-    private static WorkflowScanExecution? ReadScan(RunRow row) =>
-        row.ScanExecution is null ? null : JsonSerializer.Deserialize<WorkflowScanExecution>(row.ScanExecution, JsonOptions);
+    private static WorkflowBoundCalculationInput ResolveProcessingInput(
+        WorkflowExecutionPlan plan,
+        WorkflowPlanStep processingStep,
+        IReadOnlyList<WorkflowScanExecution> scans,
+        IReadOnlyList<WorkflowCalculationExecution> calculations)
+    {
+        var spectrumBinding = plan.Bindings.SingleOrDefault(
+            binding => binding.To == new WorkflowPortReference(processingStep.Id, "spectrum"));
+        if (spectrumBinding is null)
+        {
+            throw new InvalidDataException($"Processing step '{processingStep.Id}' has no bound spectrum input.");
+        }
+
+        var scan = scans.SingleOrDefault(s => s.NodeId == spectrumBinding.From.NodeId);
+        if (scan is not { Phase: WorkflowScanPhase.HandedOff, Output: { } output, Evidence: { } evidence } ||
+            evidence.AcquisitionId != output.AcquisitionId || evidence.ArtifactId != output.ArtifactId)
+        {
+            throw new InvalidDataException("The stored workflow result binding does not match the formal scan handoff.");
+        }
+
+        var existing = calculations.SingleOrDefault(c => c.NodeId == processingStep.Id);
+        var processing = processingStep.Processing
+            ?? throw new InvalidDataException($"Processing step '{processingStep.Id}' is missing frozen processing configuration.");
+
+        return new(
+            processingStep.Id,
+            processingStep.Title,
+            processing.ConfigId,
+            processing.PathlengthMm,
+            spectrumBinding.From.NodeId,
+            scan.Target,
+            output,
+            evidence,
+            existing);
+    }
 
     private static WorkflowResultExecution? ReadResult(RunRow row) =>
         row.ResultExecution is null ? null : JsonSerializer.Deserialize<WorkflowResultExecution>(row.ResultExecution, JsonOptions);

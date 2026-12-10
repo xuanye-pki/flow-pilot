@@ -11,6 +11,7 @@ using FlowPilot.Modules.ScientificData.Contracts.Storage;
 using FlowPilot.Modules.ScientificProcessing;
 using FlowPilot.Modules.ScientificProcessing.Contracts;
 using FlowPilot.Modules.Workflow;
+using FlowPilot.Modules.Workflow.Contracts;
 using FlowPilot.Server;
 using FlowPilot.Server.DeviceHostAdapter;
 using FlowPilot.Server.Endpoints;
@@ -129,6 +130,7 @@ using (singleInstanceLock)
     if (storageOptions is not null)
     {
         builder.Services.AddServerIntegration();
+        builder.Services.AddSingleton<IWorkflowDependencyLookup, WorkflowDependencyLookupAdapter>();
         builder.Services.AddWorkflowDefinitions(storageOptions.ConnectionString);
         builder.Services.AddMethodsPersistence(storageOptions.ConnectionString);
         builder.Services.AddSingleton<IMethodRevisionLookupPort, MethodRevisionLookupPortAdapter>();

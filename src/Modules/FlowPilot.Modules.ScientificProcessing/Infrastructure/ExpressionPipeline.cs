@@ -4,10 +4,12 @@ namespace FlowPilot.Modules.ScientificProcessing.Infrastructure;
 
 internal static class PublishedProcessingConfigs
 {
-    private static readonly IReadOnlyDictionary<string, ProcessingConfigSnapshot> Configs =
-        new Dictionary<string, ProcessingConfigSnapshot>(StringComparer.Ordinal)
-        {
-            ["wine-colour-intensity/v1"] = new("wine-colour-intensity/v1", "wine-colour-intensity/v1",
+    private sealed record PublishedConfigEntry(ProcessingConfigSnapshot Snapshot, PublishedProcessingConfigSummary Summary);
+
+    private static readonly IReadOnlyList<PublishedConfigEntry> Entries =
+    [
+        Entry("wine-colour-intensity/v1", "红酒色强 (v1)",
+            new("wine-colour-intensity/v1", "wine-colour-intensity/v1",
                 SequentialPipeline.NumericPolicy, 10,
                 [new(ExpressionProcessor.Id, ExpressionProcessor.Version, "wine-colour-intensity/v1",
                     // Preserve the legacy binary64 sum, including addition to the initial positive zero.
@@ -15,15 +17,29 @@ internal static class PublishedProcessingConfigs
                     ExpressionEngine.ParserVersion, ExpressionEngine.SemanticsVersion, [],
                     [new("A420", "absorbance", "Abs", 420), new("A520", "absorbance", "Abs", 520),
                         new("A620", "absorbance", "Abs", 620), new("reference", "referencePath", "mm"),
-                        new("path", "actualPath", "mm")], "value", "Abs")]),
-            ["wine-hue/v1"] = new("wine-hue/v1", "wine-hue/v1",
+                        new("path", "actualPath", "mm")], "value", "Abs")])),
+        Entry("wine-hue/v1", "红酒色调 (v1)",
+            new("wine-hue/v1", "wine-hue/v1",
                 SequentialPipeline.NumericPolicy, 10,
                 [new(ExpressionProcessor.Id, ExpressionProcessor.Version, "wine-hue/v1",
                     "[A420] / [A520]", ExpressionEngine.ParserVersion, ExpressionEngine.SemanticsVersion, [],
-                    [new("A420", "absorbance", "Abs", 420), new("A520", "absorbance", "Abs", 520)], "value", "1")]),
-        };
+                    [new("A420", "absorbance", "Abs", 420), new("A520", "absorbance", "Abs", 520)], "value", "1")])),
+    ];
 
-    public static ProcessingConfigSnapshot? Find(string configId) => Configs.GetValueOrDefault(configId);
+    private static readonly IReadOnlyDictionary<string, PublishedConfigEntry> ById =
+        Entries.ToDictionary(entry => entry.Snapshot.ConfigId, StringComparer.Ordinal);
+
+    private static readonly IReadOnlyList<PublishedProcessingConfigSummary> Summaries =
+        Entries.Select(entry => entry.Summary).ToArray();
+
+    private static PublishedConfigEntry Entry(string configId, string displayName, ProcessingConfigSnapshot snapshot) =>
+        new(snapshot, new(configId, displayName, snapshot.FormulaRevision, snapshot.Steps[^1].OutputUnit, snapshot.ReferencePathLengthMm));
+
+    public static ProcessingConfigSnapshot? Find(string configId) => ById.GetValueOrDefault(configId)?.Snapshot;
+
+    public static IReadOnlyList<PublishedProcessingConfigSummary> ListSummaries() => Summaries;
+
+    public static PublishedProcessingConfigSummary? FindSummary(string configId) => ById.GetValueOrDefault(configId)?.Summary;
 }
 
 internal interface IScientificProcessor

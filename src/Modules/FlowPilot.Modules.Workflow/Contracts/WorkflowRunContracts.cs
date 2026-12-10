@@ -6,6 +6,7 @@ namespace FlowPilot.Modules.Workflow.Contracts;
 public enum WorkflowRunStatus
 {
     WaitingForPreparation,
+    WaitingForReview,
     PendingScan,
     ScanNeedsAttention,
     PendingCalculation,
@@ -16,6 +17,14 @@ public enum WorkflowRunStatus
 
 public sealed record WorkflowSampleSnapshot(Guid SampleId, string Name);
 public sealed record WorkflowPreparationWait(Guid WaitId, string Instruction, WorkflowPreparationReceipt? Receipt = null);
+
+public sealed record WorkflowRunWait(
+    Guid WaitId,
+    string NodeId,
+    string NodeTitle,
+    string Role,
+    string Instruction,
+    WorkflowPreparationReceipt? Receipt = null);
 
 public sealed record WorkflowPreparationReceipt(
     Guid RunId,
@@ -71,11 +80,28 @@ public sealed record WorkflowScanExecution(
     WorkflowScanEvidence? Evidence = null,
     WorkflowScanOutput? Output = null,
     string? FailureCode = null,
-    string? Reason = null)
+    string? Reason = null,
+    string NodeId = "scan")
 {
     public const string SubmissionUncertain = "SubmissionUncertain";
     public const string SpectrumIntegrityError = "SpectrumIntegrityError";
 }
+
+public sealed record WorkflowCalculationExecution(
+    string NodeId,
+    string NodeTitle,
+    string ConfigId,
+    double PathLengthMm,
+    string SourceNodeId,
+    Guid? CalculationId,
+    string Status,
+    string? FailureCode = null,
+    string? Reason = null);
+
+public sealed record WorkflowRegistrationExecution(
+    string NodeId,
+    DateTimeOffset RegisteredAtUtc,
+    IReadOnlyList<Guid> CalculationIds);
 
 public sealed record WorkflowRun(
     Guid RunId,
@@ -84,22 +110,35 @@ public sealed record WorkflowRun(
     string WorkflowTitle,
     WorkflowRunStatus Status,
     WorkflowPlanStep CurrentStep,
-    WorkflowPreparationWait Preparation,
+    WorkflowPreparationWait? Preparation,
     DateTimeOffset StartedAtUtc,
     WorkflowScanExecution? Scan = null,
-    WorkflowResultExecution? Result = null);
+    WorkflowResultExecution? Result = null,
+    WorkflowRunWait? CurrentWait = null,
+    IReadOnlyList<WorkflowRunWait>? Waits = null,
+    IReadOnlyList<WorkflowScanExecution>? Scans = null,
+    IReadOnlyList<WorkflowCalculationExecution>? Calculations = null,
+    WorkflowRegistrationExecution? Registration = null);
 
 public sealed record WorkflowResultExecution(Guid? CalculationId, string? FailureCode = null, string? Reason = null);
 
-public sealed record WorkflowResultWork(
-    Guid RunId,
+public sealed record WorkflowBoundCalculationInput(
     string CalculationNodeId,
-    string RegistrationNodeId,
+    string CalculationNodeTitle,
+    string ConfigId,
     double PathLengthMm,
+    string SourceNodeId,
     WorkflowScanTarget Target,
     WorkflowScanOutput ScanOutput,
     WorkflowScanEvidence ScanEvidence,
-    WorkflowResultExecution? Result);
+    WorkflowCalculationExecution? Execution);
+
+public sealed record WorkflowResultWork(
+    Guid RunId,
+    WorkflowPlanStep CurrentStep,
+    WorkflowPlanStep? NextStep,
+    WorkflowBoundCalculationInput? ProcessingInput = null,
+    IReadOnlyList<WorkflowBoundCalculationInput>? RegistrationInputs = null);
 
 public sealed record WorkflowRunSummary(
     Guid RunId,
@@ -124,6 +163,7 @@ public interface IWorkflowRuns
         CancellationToken ct = default);
     Task<IReadOnlyList<Guid>> ListPendingResultRunIdsAsync(CancellationToken ct = default);
     Task<WorkflowResultWork?> GetPendingResultWorkAsync(Guid runId, CancellationToken ct = default);
-    Task SaveCalculationOutcomeAsync(WorkflowResultWork work, WorkflowResultExecution result, CancellationToken ct = default);
-    Task RegisterResultAsync(WorkflowResultWork work, Guid calculationId, CancellationToken ct = default);
+    Task SaveCalculationOutcomeAsync(WorkflowResultWork work, string calculationNodeId, WorkflowResultExecution result,
+        CancellationToken ct = default);
+    Task RegisterResultAsync(WorkflowResultWork work, IReadOnlyList<Guid> calculationIds, CancellationToken ct = default);
 }

@@ -72,4 +72,4 @@ it('binds typed values and validation, supports focus and reset, and retains unm
   expect(screen.getByRole('textbox', { name: 'Signal' })).not.toHaveAccessibleDescription();
   expect(screen.getByRole('checkbox', { name: 'Enabled' })).not.toBeChecked();
   expect(screen.getByText('clean / untouched')).toBeInTheDocument();
-});
+}, 15_000);

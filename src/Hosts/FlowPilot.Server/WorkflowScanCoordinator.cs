@@ -18,8 +18,14 @@ internal sealed class WorkflowScanCoordinator(
         {
             var method = scan.Parameters;
             result = await measurement.StartAcquisitionAsync(new(
-                scan.IdempotencyKey, scan.Target.InstrumentId, method.StartNm, method.EndNm,
-                method.IntervalNm, checked((uint)method.SpeedCode), sampleName), ct);
+                scan.IdempotencyKey,
+                scan.Target.InstrumentId,
+                method.StartNm,
+                method.EndNm,
+                method.IntervalNm,
+                checked((uint)method.SpeedCode),
+                sampleName,
+                method.MethodRevisionId), ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -107,6 +113,7 @@ internal sealed class WorkflowScanCoordinator(
             (previous.Evidence is { } evidence &&
                 (evidence.AcquisitionId != acquisition.AcquisitionId || evidence.RequestId != acquisition.RequestId ||
                     (evidence.OperationId is { } operationId && operationId != acquisition.OperationId))) ||
+            method.MethodRevisionId != parameters.MethodRevisionId ||
             method.StartWavelengthNm != parameters.StartNm || method.EndWavelengthNm != parameters.EndNm ||
             method.IntervalNm != parameters.IntervalNm || method.ScanSpeedCode != parameters.SpeedCode)
         {

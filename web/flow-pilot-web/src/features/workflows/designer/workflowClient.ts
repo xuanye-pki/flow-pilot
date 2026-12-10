@@ -6,6 +6,8 @@ import { chiantiDefinition, type WorkflowDefinition, type WorkflowNode } from '.
 type Schemas = components['schemas'];
 export type WorkflowIssue = Schemas['WorkflowIssue'];
 export type WorkflowRevisionSummary = Schemas['WorkflowRevisionSummary'];
+export type MethodRevisionSummary = Schemas['WavelengthScanMethodRevisionSummary'];
+export type PublishedProcessingConfigSummary = Schemas['PublishedProcessingConfigSummary'];
 export type WorkflowContent = Pick<Schemas['WorkflowDraft'], 'positions'> & { definition: WorkflowDefinition };
 export type WorkflowDraftResponse = Omit<Schemas['WorkflowDraft'], 'definition'> & WorkflowContent;
 
@@ -19,20 +21,24 @@ function readNode({ config, typeId, ...node }: Schemas['WorkflowNode']): Workflo
   if (isRecord(config)) {
     switch (typeId) {
       case 'manual.confirm': {
-        const { instruction } = config;
-        if (typeof instruction === 'string') return { ...node, typeId, config: { instruction } };
-        break;
-      }
-      case 'measurement.scan': {
-        const { startNm, endNm, intervalNm, speedCode } = config;
-        if (isNumber(startNm) && isNumber(endNm) && isNumber(intervalNm) && (speedCode === undefined || isNumber(speedCode))) {
-          return { ...node, typeId, config: { startNm, endNm, intervalNm, ...(speedCode === undefined ? {} : { speedCode }) } };
+        const { instruction, role } = config;
+        if (typeof instruction === 'string' && (role === undefined || role === 'preparation' || role === 'review')) {
+          return { ...node, typeId, config: role === undefined ? { instruction } : { instruction, role } };
         }
         break;
       }
-      case 'processing.colourIntensity': {
-        const { pathlengthMm } = config;
-        if (isNumber(pathlengthMm)) return { ...node, typeId, config: { pathlengthMm } };
+      case 'measurement.scan': {
+        const { methodRevisionId } = config;
+        if (methodRevisionId === null || typeof methodRevisionId === 'string') {
+          return { ...node, typeId, config: { methodRevisionId } };
+        }
+        break;
+      }
+      case 'processing.scientific': {
+        const { configId, pathlengthMm } = config;
+        if ((configId === null || typeof configId === 'string') && isNumber(pathlengthMm)) {
+          return { ...node, typeId, config: { configId, pathlengthMm } };
+        }
         break;
       }
       case 'result.register':
@@ -119,6 +125,14 @@ export function createWorkflowClient(http: ApiHttpClient = createApiClient()) {
       workflowCommand(http.POST('/api/workflows/chianti/validate', { body: definition })),
     publish: (expectedVersion: number) =>
       workflowCommand(http.POST('/api/workflows/chianti/revisions', { body: { expectedVersion } })),
+    listMethodRevisions: async () => {
+      const { data } = await http.GET('/api/methods/revisions');
+      return requireData(data);
+    },
+    listProcessingConfigs: async () => {
+      const { data } = await http.GET('/api/scientific-calculations/configs');
+      return requireData(data);
+    },
   };
 }
 
