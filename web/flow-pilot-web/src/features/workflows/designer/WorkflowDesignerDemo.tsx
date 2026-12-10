@@ -100,6 +100,8 @@ function NodeInspector({
   onBindSingle,
   onToggleMultiBind,
   onSetControlNext,
+  onDisconnectIncoming,
+  onInsertAfter,
   onReorder,
   onRemove,
 }: {
@@ -113,6 +115,8 @@ function NodeInspector({
   onBindSingle: (sourceNodeId: string) => void;
   onToggleMultiBind: (sourceNodeId: string, checked: boolean) => void;
   onSetControlNext: (targetNodeId: string) => void;
+  onDisconnectIncoming: () => void;
+  onInsertAfter: (afterNodeId: string) => void;
   onReorder: (delta: -1 | 1) => void;
   onRemove: () => void;
 }) {
@@ -124,8 +128,17 @@ function NodeInspector({
     const outPort = portSpecs[node.typeId].output;
     return node.id !== step.id && inputPort && outPort && outPort.type === inputPort.type;
   });
+  const sourceTitleCounts = new Map<string, number>();
+  for (const source of sources) {
+    const label = source.title || source.id;
+    sourceTitleCounts.set(label, (sourceTitleCounts.get(label) ?? 0) + 1);
+  }
 
+  const incomingEdge = definition.edges.find((edge) => edge.target === step.id);
+  const incomingSource = incomingEdge ? definition.nodes.find((node) => node.id === incomingEdge.source) : undefined;
   const currentNextId = definition.edges.find((edge) => edge.source === step.id)?.target ?? '';
+  const isUnattached = !incomingEdge && !currentNextId;
+  const insertableAfterNodes = isUnattached ? definition.nodes.filter((candidate) => candidate.id !== step.id) : [];
   const connectableTargets = definition.nodes.filter((candidate) =>
     candidate.id !== step.id &&
     (candidate.id === currentNextId ||
@@ -257,36 +270,81 @@ function NodeInspector({
             {sources.length === 0 && (
               <Typography variant="caption" color="text.secondary">暂无可绑定的计算节点</Typography>
             )}
-            {sources.map((node) => (
-              <FormControlLabel
-                key={node.id}
-                control={(
-                  <Checkbox
-                    size="small"
-                    checked={boundSourceIds.includes(node.id)}
-                    onChange={(event) => onToggleMultiBind(node.id, event.target.checked)}
-                  />
-                )}
-                label={node.title || node.id}
-              />
-            ))}
+            {sources.map((node) => {
+              const baseLabel = node.title || node.id;
+              const label = (sourceTitleCounts.get(baseLabel) ?? 0) > 1
+                ? `${baseLabel} (${node.id.slice(0, 6)})`
+                : baseLabel;
+              return (
+                <FormControlLabel
+                  key={node.id}
+                  control={(
+                    <Checkbox
+                      size="small"
+                      checked={boundSourceIds.includes(node.id)}
+                      onChange={(event) => onToggleMultiBind(node.id, event.target.checked)}
+                    />
+                  )}
+                  label={label}
+                />
+              );
+            })}
           </FormGroup>
         </Box>
       )}
 
       {outputPort && <TextField label="输出端口" value={outputPort.id} slotProps={{ input: { readOnly: true } }} />}
 
-      <TextField
-        select
-        label="控制后继节点"
-        value={currentNextId}
-        onChange={(event) => onSetControlNext(event.target.value)}
-      >
-        <MenuItem value="">无（终点或未连接）</MenuItem>
-        {connectableTargets.map((node) => (
-          <MenuItem key={node.id} value={node.id}>{node.title || node.id}</MenuItem>
-        ))}
-      </TextField>
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+        <TextField
+          fullWidth
+          label="控制前驱节点"
+          value={incomingSource ? (incomingSource.title || incomingSource.id) : '无（起点或未连接）'}
+          slotProps={{ input: { readOnly: true } }}
+        />
+        {incomingEdge && (
+          <Button size="small" variant="outlined" onClick={onDisconnectIncoming} sx={{ flexShrink: 0 }}>
+            断开前驱
+          </Button>
+        )}
+      </Stack>
+
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+        <TextField
+          select
+          fullWidth
+          label="控制后继节点"
+          value={currentNextId}
+          onChange={(event) => onSetControlNext(event.target.value)}
+        >
+          <MenuItem value="">无（终点或未连接）</MenuItem>
+          {connectableTargets.map((node) => (
+            <MenuItem key={node.id} value={node.id}>{node.title || node.id}</MenuItem>
+          ))}
+        </TextField>
+        {currentNextId && (
+          <Button size="small" variant="outlined" onClick={() => onSetControlNext('')} sx={{ flexShrink: 0 }}>
+            断开后继
+          </Button>
+        )}
+      </Stack>
+
+      {insertableAfterNodes.length > 0 && (
+        <TextField
+          select
+          label="插入到节点之后"
+          value=""
+          slotProps={{ select: { displayEmpty: true } }}
+          onChange={(event) => {
+            if (event.target.value) onInsertAfter(event.target.value);
+          }}
+        >
+          <MenuItem value="">选择前驱以插入线性路径…</MenuItem>
+          {insertableAfterNodes.map((node) => (
+            <MenuItem key={node.id} value={node.id}>{node.title || node.id}</MenuItem>
+          ))}
+        </TextField>
+      )}
 
       {linearPosition !== null && (
         <Stack direction="row" spacing={1}>
@@ -312,6 +370,53 @@ function NodeInspector({
       )}
 
       <Button color="error" sx={{ alignSelf: 'start' }} onClick={onRemove}>移除节点</Button>
+    </Stack>
+  );
+}
+
+function EdgeInspector({
+  edge,
+  definition,
+  onInsertBetween,
+  onRemoveEdge,
+}: {
+  edge: Edge;
+  definition: WorkflowDefinition;
+  onInsertBetween: (nodeId: string) => void;
+  onRemoveEdge: () => void;
+}) {
+  const sourceTitle = definition.nodes.find((node) => node.id === edge.source)?.title || edge.source;
+  const targetTitle = definition.nodes.find((node) => node.id === edge.target)?.title || edge.target;
+  const unattachedNodes = definition.nodes.filter((node) =>
+    !definition.edges.some((item) => item.source === node.id || item.target === node.id));
+
+  return (
+    <Stack spacing={1.5}>
+      <Box>
+        <Typography variant="h3">控制边属性</Typography>
+        <Typography variant="caption" color="text.secondary">{sourceTitle} → {targetTitle}</Typography>
+      </Box>
+      <TextField label="源节点" value={sourceTitle} slotProps={{ input: { readOnly: true } }} />
+      <TextField label="目标节点" value={targetTitle} slotProps={{ input: { readOnly: true } }} />
+      {unattachedNodes.length > 0 && (
+        <TextField
+          select
+          label="在边中间插入节点"
+          value=""
+          slotProps={{ select: { displayEmpty: true } }}
+          onChange={(event) => {
+            if (event.target.value) onInsertBetween(event.target.value);
+          }}
+        >
+          <MenuItem value="">选择未连接节点…</MenuItem>
+          {unattachedNodes.map((node) => (
+            <MenuItem key={node.id} value={node.id}>{node.title || node.id}</MenuItem>
+          ))}
+        </TextField>
+      )}
+      <Button color="error" variant="outlined" sx={{ alignSelf: 'start' }} onClick={onRemoveEdge}>
+        删除控制边
+      </Button>
     </Stack>
   );
 }
@@ -344,6 +449,7 @@ export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
   }
 
   const selected = nodes.find((node) => node.selected)?.data.step;
+  const selectedEdge = selected ? undefined : edges.find((edge) => edge.selected);
   const { definition } = workflowContent(state);
   const definitionKey = JSON.stringify(definition);
   const currentValidation = validation?.definitionKey === definitionKey ? validation : null;
@@ -487,7 +593,9 @@ export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
               onEdgesChange={(changes) => store.setState(({ edges }) => ({ edges: changes.applyTo(edges) }))}
               onConnect={connect}
               onNodesDelete={(deleted) => removeBindings(new Set(deleted.map((node) => node.id)))}
-              onNodeClick={() => store.setState({ tab: 0 })} onConnectStart={() => setConnectionMessage('')}
+              onNodeClick={() => store.setState({ tab: 0 })}
+              onEdgeClick={() => store.setState({ tab: 0 })}
+              onConnectStart={() => setConnectionMessage('')}
               onConnectEnd={(_, connection) => {
                 if (connection.toHandle && !connection.isValid) setConnectionMessage('一个节点只能有一条入边和一条出边，且连接不能形成环。');
               }}
@@ -510,7 +618,11 @@ export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
         <Box component="aside" aria-label="流程检查器" sx={{ width: { md: 270, lg: shell.inspectorWidth }, flexShrink: 0,
           bgcolor: 'background.paper', borderTop: { xs: 1, md: 0 }, borderColor: 'divider', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
           <Typography component="h2" variant="h3" noWrap sx={{ flexShrink: 0, px: 1.5, py: 1, bgcolor: palette.surfaceSubtle,
-            borderBottom: 1, borderColor: 'divider' }}>{selected ? `节点检查器 · ${selected.title || '未命名节点'}` : '流程检查器'}</Typography>
+            borderBottom: 1, borderColor: 'divider' }}>{selected
+            ? `节点检查器 · ${selected.title || '未命名节点'}`
+            : selectedEdge
+              ? `控制边检查器 · ${nodeLabel(selectedEdge.source)} → ${nodeLabel(selectedEdge.target)}`
+              : '流程检查器'}</Typography>
           <Tabs value={tab} onChange={(_, next: number) => store.setState({ tab: next })} aria-label="检查器视图"
             sx={{ borderBottom: 1, borderColor: 'divider', flexShrink: 0 }}>
             <Tab label="属性" id="workflow-tab-0" aria-controls="workflow-inspector" />
@@ -532,6 +644,8 @@ export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
               onBindSingle={(sourceId) => bindSingleInput(selected, sourceId)}
               onToggleMultiBind={(sourceId, checked) => toggleMultiInput(selected, sourceId, checked)}
               onSetControlNext={(targetId) => document.setControlNext(selected.id, targetId)}
+              onDisconnectIncoming={() => document.disconnectIncoming(selected.id)}
+              onInsertAfter={(afterNodeId) => document.insertNodeAfter(selected.id, afterNodeId)}
               onReorder={(delta) => document.reorderNode(selected.id, delta)}
               onRemove={() => {
                 store.setState(({ nodes, edges }) => ({
@@ -539,8 +653,16 @@ export function WorkflowDesigner({ document }: { document: WorkflowDocument }) {
                   edges: edges.filter(({ source, target }) => source !== selected.id && target !== selected.id),
                 }));
                 removeBindings(new Set([selected.id]));
-              }} /> : <TextField fullWidth label="工作流名称" value={title}
-                onChange={(event) => store.setState({ title: event.target.value })} />)}
+              }} />
+              : selectedEdge
+                ? <EdgeInspector
+                    edge={selectedEdge}
+                    definition={definition}
+                    onInsertBetween={(nodeId) => document.insertNodeAfter(nodeId, selectedEdge.source)}
+                    onRemoveEdge={() => document.removeEdge(selectedEdge.id)}
+                  />
+                : <TextField fullWidth label="工作流名称" value={title}
+                    onChange={(event) => store.setState({ title: event.target.value })} />)}
             {tab === 1 && <Box component="pre" sx={{ m: 0, ...typography.code, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
               {definitionJson}
             </Box>}

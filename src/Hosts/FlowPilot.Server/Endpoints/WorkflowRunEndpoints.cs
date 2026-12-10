@@ -79,7 +79,11 @@ internal static class WorkflowRunEndpoints
         var run = await runs.GetRunAsync(runId, ct);
         if (run is { Status: WorkflowRunStatus.Completed })
         {
-            var calculationId = run.Calculations?.SingleOrDefault(c => c.ConfigId == "wine-colour-intensity/v1")?.CalculationId
+            var registeredIds = run.Registration?.CalculationIds.ToHashSet();
+            var calculationId = run.Calculations?.FirstOrDefault(c =>
+                    c.ConfigId == "wine-colour-intensity/v1" &&
+                    c.CalculationId is { } id &&
+                    (registeredIds is null || registeredIds.Contains(id)))?.CalculationId
                 ?? run.Result?.CalculationId;
             if (calculationId is { } id &&
                 await calculations.GetAsync(id, ct) is

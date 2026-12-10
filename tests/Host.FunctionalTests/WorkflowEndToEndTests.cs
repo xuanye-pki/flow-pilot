@@ -268,6 +268,69 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
     }
 
     [PostgresRequiredFact]
+    public async Task V2DualProcessingFullStackRunComputesColourAndHueFromSingleChiantiScan()
+    {
+        var connectionString = GetPostgresConnectionString()!;
+        var harness = await StartFullStackAsync(connectionString);
+
+        var (_, methodV1Id) = await CreateAndPublishChiantiMethodAsync(harness.HttpClient, "Absorbance");
+        var workflowRevId = await SaveAndPublishChiantiDualProcessingAsync(harness.HttpClient, methodV1Id);
+        var sampleId = await CreateSampleAsync(harness.HttpClient, "Chianti 1");
+
+        using var startRunResp = await harness.HttpClient.PostAsJsonAsync("/api/workflows/chianti/runs",
+            new { sampleId, revisionId = workflowRevId });
+        Assert.Equal(HttpStatusCode.Created, startRunResp.StatusCode);
+        var started = (await startRunResp.Content.ReadFromJsonAsync<JsonObject>())!;
+        var runId = started["runId"]!.GetValue<Guid>();
+        var waitId = started["preparation"]!["waitId"]!.GetValue<Guid>();
+
+        using var confirmed = await harness.HttpClient.PostAsJsonAsync($"/api/workflows/chianti/runs/{runId}/waits/{waitId}/confirm",
+            new { responseKey = Guid.NewGuid(), operatorName = "Operator Chen", instrumentId = harness.InstrumentId });
+        Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
+
+        var completed = await WaitForRunStatusAsync(harness.HttpClient, $"/api/workflows/chianti/runs/{runId}", "Completed");
+        Assert.Equal("register", completed["currentStep"]!["id"]!.GetValue<string>());
+        Assert.Equal(1, harness.Simulator.Faults.ObservedPassiveScanCommands);
+
+        var registration = (await harness.HttpClient.GetFromJsonAsync<JsonObject>($"/api/workflows/chianti/runs/{runId}/results"))!;
+        var acq = Assert.Single(registration["acquisitions"]!.AsArray())!;
+        var spectrumArtifactId = acq["artifactId"]!.GetValue<Guid>();
+        Assert.Equal(401, acq["receivedPointCount"]!.GetValue<int>());
+
+        var results = registration["results"]!.AsArray();
+        Assert.Equal(2, results.Count);
+
+        var colour = results[0]!;
+        var hue = results[1]!;
+        Assert.Equal("colour", colour["calculationNodeId"]!.GetValue<string>());
+        Assert.Equal("wine-colour-intensity/v1", colour["config"]!["configId"]!.GetValue<string>());
+        Assert.Equal(7.7, colour["result"]!["value"]!.GetValue<double>(), precision: 3);
+        Assert.Equal("Abs", colour["result"]!["unit"]!.GetValue<string>());
+        Assert.Equal(spectrumArtifactId, colour["input"]!["artifactId"]!.GetValue<Guid>());
+
+        Assert.Equal("hue", hue["calculationNodeId"]!.GetValue<string>());
+        Assert.Equal("wine-hue/v1", hue["config"]!["configId"]!.GetValue<string>());
+        Assert.Equal(0.9, hue["result"]!["value"]!.GetValue<double>(), precision: 3);
+        Assert.Equal("1", hue["result"]!["unit"]!.GetValue<string>());
+        Assert.Equal(spectrumArtifactId, hue["input"]!["artifactId"]!.GetValue<Guid>());
+
+        var colourId = colour["calculationId"]!.GetValue<Guid>();
+        var hueId = hue["calculationId"]!.GetValue<Guid>();
+        Assert.NotEqual(colourId, hueId);
+        Assert.NotEqual(
+            colour["resultManifest"]!["artifactId"]!.GetValue<Guid>(),
+            hue["resultManifest"]!["artifactId"]!.GetValue<Guid>());
+
+        var colourArtifact = await harness.HttpClient.GetByteArrayAsync($"/api/scientific-calculations/{colourId}/artifact");
+        Assert.Equal(colour["resultManifest"]!["contentSha256"]!.GetValue<string>(),
+            harness.SpCodec.ComputeSha256Hex(colourArtifact));
+
+        var hueArtifact = await harness.HttpClient.GetByteArrayAsync($"/api/scientific-calculations/{hueId}/artifact");
+        Assert.Equal(hue["resultManifest"]!["contentSha256"]!.GetValue<string>(),
+            harness.SpCodec.ComputeSha256Hex(hueArtifact));
+    }
+
+    [PostgresRequiredFact]
     public async Task DisconnectedScanRetainsPartialSpectrumWithoutRescanOrRegistration()
     {
         var connectionString = GetPostgresConnectionString()!;
@@ -680,6 +743,50 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
         var definition = draft["definition"]!.AsObject();
         var scanNode = definition["nodes"]!.AsArray().Single(node => node!["typeId"]!.GetValue<string>() == "measurement.scan")!;
         scanNode["config"]!["methodRevisionId"] = methodRevisionId.ToString();
+
+        using var saved = await client.PutAsJsonAsync("/api/workflows/chianti/draft", new
+        {
+            expectedVersion = draft["version"]!.GetValue<long>(),
+            definition,
+            positions = draft["positions"],
+        });
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        var version = (await saved.Content.ReadFromJsonAsync<JsonObject>())!["version"]!.GetValue<long>();
+
+        using var published = await client.PostAsJsonAsync("/api/workflows/chianti/revisions", new { expectedVersion = version });
+        Assert.Equal(HttpStatusCode.Created, published.StatusCode);
+        return (await published.Content.ReadFromJsonAsync<JsonObject>())!["revisionId"]!.GetValue<Guid>();
+    }
+
+    private static async Task<Guid> SaveAndPublishChiantiDualProcessingAsync(HttpClient client, Guid methodRevisionId)
+    {
+        var draft = (await client.GetFromJsonAsync<JsonObject>("/api/workflows/chianti/draft"))!;
+        var definition = JsonNode.Parse($$$"""
+            {
+              "schemaVersion": 1,
+              "definitionId": "chianti-colour-analysis",
+              "title": "Chianti 色强与色调分析",
+              "nodes": [
+                {"id":"prepare","title":"制样确认","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"完成制样并确认样品已就绪。"}},
+                {"id":"scan","title":"可见光扫描","typeId":"measurement.scan","typeVersion":"1.0.0","config":{"methodRevisionId":"{{{methodRevisionId}}}"}},
+                {"id":"colour","title":"色强计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-colour-intensity/v1","pathlengthMm":2}},
+                {"id":"hue","title":"色调计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-hue/v1","pathlengthMm":2}},
+                {"id":"register","title":"结果登记","typeId":"result.register","typeVersion":"1.0.0","config":{}}
+              ],
+              "edges": [
+                {"id":"e1","source":"prepare","target":"scan"},
+                {"id":"e2","source":"scan","target":"colour"},
+                {"id":"e3","source":"colour","target":"hue"},
+                {"id":"e4","source":"hue","target":"register"}
+              ],
+              "bindings": [
+                {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"colour","portId":"spectrum"}},
+                {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"hue","portId":"spectrum"}},
+                {"from":{"nodeId":"colour","portId":"result"},"to":{"nodeId":"register","portId":"results"}},
+                {"from":{"nodeId":"hue","portId":"result"},"to":{"nodeId":"register","portId":"results"}}
+              ]
+            }
+            """)!;
 
         using var saved = await client.PutAsJsonAsync("/api/workflows/chianti/draft", new
         {

@@ -13,6 +13,7 @@ import {
 import {
   canConnect,
   chiantiDefinition,
+  insertAfter,
   linearOrder,
   makeNode,
   type NodeTypeId,
@@ -208,19 +209,24 @@ export function createWorkflowDocument(client?: WorkflowClient) {
   }
 
   function showDefinition() {
-    store.setState(({ nodes }) => ({ tab: 0, nodes: nodes.map((node) => node.selected ? { ...node, selected: false } : node) }));
+    store.setState(({ nodes, edges }) => ({
+      tab: 0,
+      nodes: nodes.map((node) => node.selected ? { ...node, selected: false } : node),
+      edges: edges.map((edge) => edge.selected ? { ...edge, selected: false } : edge),
+    }));
   }
 
   function addNode(typeId: NodeTypeId) {
     if (store.getState().loadState !== 'ready') return;
     const step = makeNode(typeId);
-    store.setState(({ nodes }) => ({
+    store.setState(({ nodes, edges }) => ({
       tab: 0,
       nodes: [
         ...nodes.map((node) => node.selected ? { ...node, selected: false } : node),
         { id: step.id, type: 'step', data: { step }, selected: true, ariaLabel: step.title,
           position: { x: 0, y: Math.max(0, ...nodes.filter((node) => node.position.x === 0).map((node) => node.position.y + 108)) } },
       ],
+      edges: edges.map((edge) => edge.selected ? { ...edge, selected: false } : edge),
     }));
   }
 
@@ -230,6 +236,29 @@ export function createWorkflowDocument(client?: WorkflowClient) {
       if (!targetId) return { edges: withoutOutgoing };
       if (!canConnect(withoutOutgoing, sourceId, targetId)) return {};
       return { edges: [...withoutOutgoing, { id: crypto.randomUUID(), source: sourceId, target: targetId }] };
+    });
+  }
+
+  function disconnectIncoming(nodeId: string) {
+    store.setState(({ edges }) => ({
+      edges: edges.filter((edge) => edge.target !== nodeId),
+    }));
+  }
+
+  function removeEdge(edgeId: string) {
+    store.setState(({ edges }) => ({
+      edges: edges.filter((edge) => edge.id !== edgeId),
+    }));
+  }
+
+  function insertNodeAfter(nodeId: string, afterNodeId: string) {
+    store.setState(({ edges }) => {
+      const updated = insertAfter(
+        edges.map(({ id, source, target }) => ({ id, source, target })),
+        nodeId,
+        afterNodeId,
+      );
+      return updated ? { edges: updated } : {};
     });
   }
 
@@ -265,6 +294,9 @@ export function createWorkflowDocument(client?: WorkflowClient) {
     showDefinition,
     addNode,
     setControlNext,
+    disconnectIncoming,
+    removeEdge,
+    insertNodeAfter,
     reorderNode,
   };
 }

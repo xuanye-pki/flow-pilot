@@ -403,6 +403,69 @@ public sealed class WorkflowDefinitionApiTests
         Assert.Equal(v2Id, draft["latestRevision"]!["revisionId"]!.GetValue<Guid>());
     }
 
+    [Fact]
+    public async Task DualProcessingWorkflowSharesSpectrumAndRejectsInvalidMultiResultBindings()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return;
+        }
+
+        await using var fixture = await WorkflowApiFixture.StartAsync(connectionString);
+        using var client = fixture.CreateClient();
+
+        var definition = DualProcessingDefinition();
+        var draft = await ReadDraftAsync(client);
+        var savedVersion = await SaveAsync(client, draft["version"]!.GetValue<long>(), definition, new JsonObject());
+
+        var revision = await PublishAsync(client, savedVersion);
+        var plan = revision["plan"]!;
+        var steps = plan["steps"]!.AsArray();
+        Assert.Equal(["prepare", "scan", "colour", "hue", "register"], steps.Select(s => s!["id"]!.GetValue<string>()));
+        Assert.Equal("wine-colour-intensity/v1", steps[2]!["processing"]!["configId"]!.GetValue<string>());
+        Assert.Equal("wine-hue/v1", steps[3]!["processing"]!["configId"]!.GetValue<string>());
+        Assert.Equal(4, plan["bindings"]!.AsArray().Count);
+
+        // Duplicate binding of hue.result -> register.results is rejected.
+        var dupRegister = (JsonObject)definition.DeepClone();
+        dupRegister["bindings"]!.AsArray().Add(JsonNode.Parse("""
+            {"from":{"nodeId":"hue","portId":"result"},"to":{"nodeId":"register","portId":"results"}}
+            """)!);
+        using (var resp = await client.PostAsJsonAsync(WorkflowUrl + "/validate", dupRegister))
+        {
+            await AssertDiagnosticAsync(resp, "DuplicateInputBinding", "nodeId", "register");
+        }
+
+        // Missing spectrum binding on 2nd processing node (hue) is rejected.
+        var missingHueSpectrum = (JsonObject)definition.DeepClone();
+        missingHueSpectrum["bindings"]!.AsArray().RemoveAt(1);
+        using (var resp = await client.PostAsJsonAsync(WorkflowUrl + "/validate", missingHueSpectrum))
+        {
+            await AssertDiagnosticAsync(resp, "MissingInputBinding", "nodeId", "hue");
+        }
+
+        // Type mismatch: binding scan.spectrum -> register.results is rejected.
+        var spectrumToRegister = (JsonObject)definition.DeepClone();
+        spectrumToRegister["bindings"]!.AsArray()[3] = JsonNode.Parse("""
+            {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"register","portId":"results"}}
+            """)!;
+        using (var resp = await client.PostAsJsonAsync(WorkflowUrl + "/validate", spectrumToRegister))
+        {
+            await AssertDiagnosticAsync(resp, "InvalidBindingPort", "binding", null);
+        }
+
+        // Type mismatch: binding colour.result -> hue.spectrum is rejected.
+        var resultToSpectrum = (JsonObject)definition.DeepClone();
+        resultToSpectrum["bindings"]!.AsArray()[1] = JsonNode.Parse("""
+            {"from":{"nodeId":"colour","portId":"result"},"to":{"nodeId":"hue","portId":"spectrum"}}
+            """)!;
+        using (var resp = await client.PostAsJsonAsync(WorkflowUrl + "/validate", resultToSpectrum))
+        {
+            await AssertDiagnosticAsync(resp, "InvalidBindingPort", "binding", null);
+        }
+    }
+
     private static async Task<JsonObject> PublishAsync(HttpClient client, long version)
     {
         using var published = await client.PostAsJsonAsync(RevisionsUrl, new { expectedVersion = version });
@@ -453,6 +516,34 @@ public sealed class WorkflowDefinitionApiTests
               "bindings": [
                 {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"colour","portId":"spectrum"}},
                 {"from":{"nodeId":"colour","portId":"result"},"to":{"nodeId":"register","portId":"results"}}
+              ]
+            }
+            """)!.AsObject();
+
+    private static JsonObject DualProcessingDefinition() =>
+        JsonNode.Parse($$$"""
+            {
+              "schemaVersion": 1,
+              "definitionId": "chianti-colour-analysis",
+              "title": "Chianti Dual Analysis",
+              "nodes": [
+                {"id":"prepare","title":"Prep","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"Prepare."}},
+                {"id":"scan","title":"Scan","typeId":"measurement.scan","typeVersion":"1.0.0","config":{"methodRevisionId":"{{{PublishedMethodRevisionV1}}}"}},
+                {"id":"colour","title":"Colour intensity","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-colour-intensity/v1","pathlengthMm":2}},
+                {"id":"hue","title":"Wine hue","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-hue/v1","pathlengthMm":2}},
+                {"id":"register","title":"Register","typeId":"result.register","typeVersion":"1.0.0","config":{}}
+              ],
+              "edges": [
+                {"id":"first","source":"prepare","target":"scan"},
+                {"id":"second","source":"scan","target":"colour"},
+                {"id":"third","source":"colour","target":"hue"},
+                {"id":"fourth","source":"hue","target":"register"}
+              ],
+              "bindings": [
+                {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"colour","portId":"spectrum"}},
+                {"from":{"nodeId":"scan","portId":"spectrum"},"to":{"nodeId":"hue","portId":"spectrum"}},
+                {"from":{"nodeId":"colour","portId":"result"},"to":{"nodeId":"register","portId":"results"}},
+                {"from":{"nodeId":"hue","portId":"result"},"to":{"nodeId":"register","portId":"results"}}
               ]
             }
             """)!.AsObject();
