@@ -85,3 +85,29 @@ _Avoid_: Scan Resumption（原扫描续扫）、Technical Confirmation（人工�
 **PreSecurityTechnicalConfirmation（安全集成前技术确认）**:
 在既有产品安全系统（EXT-01）尚未接入的早期切片中，操作员在对账后对恢复测量受理作出的持久化技术确认。它记录对应恢复事项的处置，不判定原扫描的历史结果。
 _Avoid_: ElectronicSignature（电子签名）、AuditApproval（正式合规审批）
+
+## 工作流定义与样品准备
+
+**WorkflowDefinition（工作流定义）**：
+一套分析流程的稳定身份。它可有多个修订，不等于某一次执行。
+
+**WorkflowDefinitionRevision（工作流定义修订）**：
+某一版分析流程的完整步骤、控制顺序和数据绑定。发布后的修订固定不变，不等于设计器当前草稿。
+
+**Fixed Acquisition Method Binding（固定采集方法绑定）**：
+采集步骤对一个确切的已发布采集方法修订的引用。它是采集前选定的依据，不等于记录一次实际采集参数的 `MethodSnapshot`。
+_Avoid_: 最新方法、实测方法快照
+
+**Sample Preparation Confirmation（制样确认）**：
+操作员确认已按指引为指定样品完成准备的业务事实。确认本身不创建新样品，也不建立样品派生关系。
+_Avoid_: 样品派生
+
+**Data Binding（数据绑定）**：
+工作流中明确指定某个步骤输入来自哪个上游步骤的哪个输出。控制边表达先后顺序，不能代替数据绑定。
+
+**Processing Configuration Revision（处理配置修订）**：
+一版可供数据处理步骤选择的科学处理配置。它不同于采集方法修订，也不同于记录某次正式计算实际依据的 `ProcessingConfigSnapshot`。
+
+**Result Registration（结果登记）**：
+把工作流指定的正式计算结果关联到本次样品分析记录。必需结果未齐时不完成登记，但已形成的正式计算结果和原谱仍然保留。
+_Avoid_: 正式报告、电子签名
