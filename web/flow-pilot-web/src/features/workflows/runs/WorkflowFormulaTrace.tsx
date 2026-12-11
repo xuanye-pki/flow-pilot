@@ -22,8 +22,16 @@ import type {
 } from './workflowRunClient';
 
 const tableStyle = {
+  minWidth: 480,
   '& thead': { bgcolor: 'background.default' },
   '& td, & th': { overflowWrap: 'anywhere' },
+} as const;
+const tableContainerStyle = {
+  '&:focus-visible': {
+    outline: `${spacing.focusRing}px solid`,
+    outlineColor: 'primary.main',
+    outlineOffset: `-${spacing.focusOffset}px`,
+  },
 } as const;
 const factsStyle = {
   display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)',
@@ -65,7 +73,7 @@ function TraceEvidence({ trace, selectedStep }: {
     </Box>
     <section>
       <Typography variant="h2">本次输入</Typography>
-      <TableContainer>
+      <TableContainer role="region" aria-label="本次输入表格" tabIndex={0} sx={tableContainerStyle}>
         <Table size="small" aria-label="本次输入" sx={tableStyle}>
           <TableHead><TableRow>
             <TableCell scope="col">变量</TableCell>
@@ -102,7 +110,7 @@ function TraceEvidence({ trace, selectedStep }: {
     </section>
     <section>
       <Typography variant="h2">处理步骤</Typography>
-      <TableContainer>
+      <TableContainer role="region" aria-label="处理步骤表格" tabIndex={0} sx={tableContainerStyle}>
         <Table size="small" aria-label="处理步骤" sx={tableStyle}>
           <TableHead><TableRow>
             <TableCell scope="col" align="right">序号</TableCell>
@@ -196,7 +204,7 @@ export function WorkflowFormulaTraceDialog({ client, run, initialResult, onClose
 
   return <Dialog open onClose={onClose} aria-labelledby={titleId} maxWidth="md" fullWidth>
     <DialogTitle id={titleId}>运行公式追溯</DialogTitle>
-    <DialogContent dividers sx={{ display: 'grid', gap: `${spacing.panelPadding}px` }}>
+    <DialogContent dividers sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: `${spacing.panelPadding}px` }}>
       {revision.isPending && <Typography role="status">正在读取处理节点…</Typography>}
       {revision.isError && <TraceError error={revision.error} title="无法读取处理节点"
         retry={() => void revision.refetch()} />}
