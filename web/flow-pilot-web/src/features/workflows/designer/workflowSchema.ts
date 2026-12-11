@@ -1,3 +1,5 @@
+import type { components } from '../../../infrastructure/http/generated/schema';
+
 export type PortType = 'spectrum' | 'calculationResult';
 
 export type PortSpec = {
@@ -33,7 +35,7 @@ export const portSpecs: Record<NodeTypeId, { input: PortSpec | null; output: Por
 type NodeConfig = {
   'manual.confirm': { instruction: string; role?: 'preparation' | 'review' };
   'measurement.scan': { methodRevisionId: string | null };
-  'processing.scientific': { configId: string | null; pathlengthMm: number };
+  'processing.scientific': components['schemas']['WorkflowFormula'] | { configId: string | null; pathlengthMm: number };
   'result.register': Record<string, never>;
 };
 
@@ -63,7 +65,7 @@ export function makeNode(typeId: NodeTypeId, id: string = crypto.randomUUID()): 
     case 'measurement.scan':
       return { ...base, typeId, config: { methodRevisionId: null } };
     case 'processing.scientific':
-      return { ...base, typeId, config: { configId: 'wine-colour-intensity/v1', pathlengthMm: 2 } };
+      return { ...base, typeId, config: { spectrumName: 'Spectrum', numericVariables: [], steps: [] } };
     case 'result.register':
       return { ...base, typeId, config: {} };
   }
@@ -76,7 +78,8 @@ export const chiantiDefinition: WorkflowDefinition = {
   nodes: [
     { ...makeNode('manual.confirm', 'prepare'), title: '制样确认' },
     makeNode('measurement.scan', 'scan'),
-    { ...makeNode('processing.scientific', 'colour'), title: '色强计算' },
+    { id: 'colour', typeId: 'processing.scientific', typeVersion: '1.0.0', title: '色强计算',
+      config: { configId: 'wine-colour-intensity/v1', pathlengthMm: 2 } },
     makeNode('result.register', 'register'),
   ],
   edges: [
@@ -268,6 +271,12 @@ export function validateWorkflow(definition: WorkflowDefinition): string[] {
       errors.push(`为「${node.title}」选择已发布的采集方法修订。`);
     }
     if (node.typeId === 'processing.scientific') {
+      if ('steps' in node.config) {
+        if (!node.config.steps.some(step => step.registerResult)) {
+          errors.push(`为「${node.title}」至少登记一个结果。`);
+        }
+        continue;
+      }
       if (!node.config.configId?.trim()) {
         errors.push(`为「${node.title}」选择处理配置。`);
       }

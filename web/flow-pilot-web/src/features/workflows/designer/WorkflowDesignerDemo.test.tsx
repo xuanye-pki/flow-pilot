@@ -59,7 +59,7 @@ describe('WorkflowDesigner', () => {
     fireEvent.change(input, { target: { value: '0.5' } });
     expect(input.value).toBe('0.5');
     const colourAfterDecimal = doc.store.getState().nodes.find((n) => n.id === 'colour')!.data.step;
-    expect(colourAfterDecimal.typeId === 'processing.scientific' && colourAfterDecimal.config.pathlengthMm).toBe(0.5);
+    expect(colourAfterDecimal.config).toMatchObject({ pathlengthMm: 0.5 });
 
     // Trailing decimal '2.' must stay '2.' while editing
     fireEvent.change(input, { target: { value: '2.' } });
@@ -69,13 +69,13 @@ describe('WorkflowDesigner', () => {
     fireEvent.change(input, { target: { value: '' } });
     expect(input.value).toBe('');
     const colourAfterClear = doc.store.getState().nodes.find((n) => n.id === 'colour')!.data.step;
-    expect(colourAfterClear.typeId === 'processing.scientific' && colourAfterClear.config.pathlengthMm).toBeLessThanOrEqual(0);
+    expect('pathlengthMm' in colourAfterClear.config && colourAfterClear.config.pathlengthMm).toBeLessThanOrEqual(0);
 
     // Invalid text stays in draft and keeps pathlengthMm invalid for validation
     fireEvent.change(input, { target: { value: 'abc' } });
     expect(input.value).toBe('abc');
     const colourAfterInvalid = doc.store.getState().nodes.find((n) => n.id === 'colour')!.data.step;
-    expect(colourAfterInvalid.typeId === 'processing.scientific' && colourAfterInvalid.config.pathlengthMm).toBeLessThanOrEqual(0);
+    expect('pathlengthMm' in colourAfterInvalid.config && colourAfterInvalid.config.pathlengthMm).toBeLessThanOrEqual(0);
   });
 
   it('refreshes catalogs on tab reactivation, window focus, and manual refresh so newly published methods appear', async () => {

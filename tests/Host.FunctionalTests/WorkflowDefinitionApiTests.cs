@@ -565,6 +565,107 @@ public sealed class WorkflowDefinitionApiTests
     private static async Task<JsonObject> ReadDraftAsync(HttpClient client) =>
         (await client.GetFromJsonAsync<JsonObject>(DraftUrl))!;
 
+    private static JsonObject WineFormula() => JsonNode.Parse("""
+        {
+          "spectrumName":"Spectrum",
+          "numericVariables":[{"name":"PathLength","type":"number","unit":"mm"}],
+          "steps":[
+            {"name":"A420","expression":" YVal(420) ","unit":"Abs","registerResult":false},
+            {"name":"A520","expression":"YVal([Spectrum], 520)","unit":"Abs","registerResult":false},
+            {"name":"A620","expression":"YVal(620)","unit":"Abs","registerResult":false},
+            {"name":"Factor","expression":"10 / [PathLength]","unit":null,"registerResult":false},
+            {"name":"ColourIntensity","expression":"0 + [A420]*[Factor] + [A520]*[Factor] + [A620]*[Factor]","unit":"Abs","registerResult":true},
+            {"name":"Hue","expression":"[A420] / [A520]","unit":null,"registerResult":true}
+          ]
+        }
+        """)!.AsObject();
+
+    [Fact]
+    public async Task InlineDraftRoundTripsUnfinishedStepsButRejectsRuntimeValues()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString)) return;
+        await using var factory = await WorkflowApiFixture.StartAsync(connectionString);
+        using var client = factory.CreateClient();
+        var draft = await ReadDraftAsync(client);
+        var definition = StandardDefinition();
+        var formula = WineFormula();
+        definition["nodes"]![2]!["config"] = formula;
+        formula["steps"]![5]!["expression"] = "  [A420] / ";
+        formula["steps"]![5]!["unit"] = "  ";
+        var version = await SaveAsync(client, draft["version"]!.GetValue<long>(), definition, new());
+        formula["steps"]![5]!["unit"] = null;
+        Assert.True(JsonNode.DeepEquals(definition, (await ReadDraftAsync(client))["definition"]));
+
+        formula["numericVariables"]![0]!["value"] = 2;
+        using var rejected = await client.PutAsJsonAsync(DraftUrl, new { expectedVersion = version, definition, positions = new { } });
+        await AssertDiagnosticAsync(rejected, "InvalidNodeParameters", "nodeId", "colour");
+        Assert.Equal(version, (await ReadDraftAsync(client))["version"]!.GetValue<long>());
+    }
+
+    [Fact]
+    public async Task WineEquationsValidateAgainstSelectedRevisionAndCannotPublishAsLegacyConfig()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString)) return;
+        await using var factory = await WorkflowApiFixture.StartAsync(connectionString);
+        using var client = factory.CreateClient();
+        var draft = await ReadDraftAsync(client);
+        var definition = StandardDefinition();
+        var formula = WineFormula();
+        definition["nodes"]![2]!["config"] = formula;
+        using var valid = await client.PostAsJsonAsync(WorkflowUrl + "/validate", definition);
+        Assert.Equal(HttpStatusCode.OK, valid.StatusCode);
+        var version = await SaveAsync(client, draft["version"]!.GetValue<long>(), definition, new());
+        Assert.True(JsonNode.DeepEquals(definition, (await ReadDraftAsync(client))["definition"]));
+        using var publish = await client.PostAsJsonAsync(RevisionsUrl, new { expectedVersion = version });
+        await AssertDiagnosticAsync(publish, "InlinePublicationUnavailable", "nodeId", "colour");
+
+        formula["steps"]![0]!["expression"] = "YVal(780)";
+        using var before = await client.PostAsJsonAsync(WorkflowUrl + "/validate", definition);
+        Assert.Equal(HttpStatusCode.OK, before.StatusCode);
+        definition["nodes"]![1]!["config"]!["methodRevisionId"] = PublishedMethodRevisionV2;
+        using var after = await client.PostAsJsonAsync(WorkflowUrl + "/validate", definition);
+        Assert.Equal(HttpStatusCode.BadRequest, after.StatusCode);
+        var issue = Assert.Single((await after.Content.ReadFromJsonAsync<JsonObject>())!["issues"]!.AsArray())!;
+        Assert.Equal("NotSampled", issue["code"]!.GetValue<string>());
+        Assert.Equal("colour", issue["nodeId"]!.GetValue<string>());
+        Assert.Equal(1, issue["stepNumber"]!.GetValue<int>());
+        Assert.Equal("expression", issue["field"]!.GetValue<string>());
+        Assert.Equal(5, issue["start"]!.GetValue<int>());
+        Assert.Equal(3, issue["length"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task SharedSampleFieldsMustAgreeOnUnitsAndSpectrumRequiresAnUpstreamBinding()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString)) return;
+        await using var factory = await WorkflowApiFixture.StartAsync(connectionString);
+        using var client = factory.CreateClient();
+        var definition = DualProcessingDefinition();
+        definition["nodes"]![2]!["config"] = WineFormula();
+        var second = WineFormula();
+        definition["nodes"]![3]!["config"] = second;
+        using var valid = await client.PostAsJsonAsync(WorkflowUrl + "/validate", definition);
+        Assert.Equal(HttpStatusCode.OK, valid.StatusCode);
+        second["numericVariables"]![0]!["unit"] = null;
+        using var invalid = await client.PostAsJsonAsync(WorkflowUrl + "/validate", definition);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        var issues = (await invalid.Content.ReadFromJsonAsync<JsonObject>())!["issues"]!.AsArray();
+        Assert.Equal(["colour", "hue"], issues.Select(i => i!["nodeId"]!.GetValue<string>()).Order());
+        Assert.All(issues, i =>
+        {
+            Assert.Equal("SampleFieldConflict", i!["code"]!.GetValue<string>());
+            Assert.Equal("unit", i["field"]!.GetValue<string>());
+            Assert.Equal(2, i["variableRow"]!.GetValue<int>());
+        });
+        second["numericVariables"]![0]!["unit"] = "mm";
+        definition["bindings"]!.AsArray().RemoveAt(1);
+        using var missing = await client.PostAsJsonAsync(WorkflowUrl + "/validate", definition);
+        await AssertDiagnosticAsync(missing, "SpectrumRequired", "nodeId", "hue");
+    }
+
     private static JsonObject StandardDefinition() =>
         JsonNode.Parse($$$"""
             {
@@ -649,6 +750,9 @@ public sealed class WorkflowDefinitionApiTests
 
     private sealed class StubWorkflowDependencyLookup : IWorkflowDependencyLookup
     {
+        public IReadOnlyList<WorkflowIssue> ValidateFormula(string nodeId, WorkflowFormula formula, WorkflowScan? scan) =>
+            FlowPilot.Server.WorkflowFormulaAdapter.Validate(nodeId, formula, scan);
+
         public Task<WorkflowMethodLookupResult> LookupMethodRevisionAsync(Guid methodRevisionId, CancellationToken ct = default)
         {
             if (methodRevisionId == PublishedMethodRevisionV1)

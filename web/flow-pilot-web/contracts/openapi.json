@@ -3788,7 +3788,6 @@
           }
         }
       },
-      "JsonElement": {},
       "Lambda35PeakCapabilities": {
         "required": [
           "targetModel",
@@ -5909,6 +5908,31 @@
           }
         }
       },
+      "WorkflowEquation": {
+        "required": [
+          "name",
+          "expression",
+          "registerResult"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "expression": {
+            "type": "string"
+          },
+          "registerResult": {
+            "type": "boolean"
+          },
+          "unit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "WorkflowExecutionPlan": {
         "required": [
           "title",
@@ -5931,6 +5955,31 @@
             "items": {
               "$ref": "#/components/schemas/WorkflowBinding"
             }
+          }
+        }
+      },
+      "WorkflowFormula": {
+        "required": [
+          "numericVariables",
+          "steps"
+        ],
+        "type": "object",
+        "properties": {
+          "numericVariables": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowNumericVariable"
+            }
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEquation"
+            }
+          },
+          "spectrumName": {
+            "type": "string",
+            "default": "Spectrum"
           }
         }
       },
@@ -5968,6 +6017,40 @@
                 "$ref": "#/components/schemas/WorkflowBinding"
               }
             ]
+          },
+          "stepNumber": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "variableRow": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "field": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "start": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "length": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         }
       },
@@ -6009,7 +6092,35 @@
             "type": "string"
           },
           "config": {
-            "$ref": "#/components/schemas/JsonElement"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowFormula"
+              },
+              {
+                "type": "object"
+              }
+            ]
+          }
+        }
+      },
+      "WorkflowNumericVariable": {
+        "required": [
+          "name",
+          "type"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "unit": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },

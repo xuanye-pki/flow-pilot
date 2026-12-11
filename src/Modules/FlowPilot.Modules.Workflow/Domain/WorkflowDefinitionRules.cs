@@ -52,6 +52,7 @@ internal static class WorkflowDefinitionRules
         }
 
         var steps = new Dictionary<string, WorkflowPlanStep>(StringComparer.Ordinal);
+        var formulas = new Dictionary<string, WorkflowFormula>(StringComparer.Ordinal);
         foreach (var node in definition.Nodes)
         {
             if (string.IsNullOrWhiteSpace(node.Title))
@@ -64,6 +65,12 @@ internal static class WorkflowDefinitionRules
                 issues.Add(new("UnknownNodeVersion", $"此节点类型只支持 {ChiantiWorkflow.NodeVersion}。", NodeId: node.Id));
             }
 
+            if (node.TypeId == ChiantiWorkflow.Processing && !node.Config.TryGetProperty("configId", out _))
+            {
+                formulas.Add(node.Id, WorkflowFormulas.Read(node));
+                continue;
+            }
+
             var step = await CompileStepAsync(node, dependencies, issues, ct);
             if (step is not null)
             {
@@ -74,6 +81,22 @@ internal static class WorkflowDefinitionRules
         var order = OrderNodes(definition, issues);
         CheckOrdering(definition, order, issues);
         CheckBindings(definition, order, issues);
+
+        if (formulas.Count > 0)
+        {
+            issues.AddRange(WorkflowFormulas.CheckSampleFields(formulas));
+            foreach (var (id, formula) in formulas)
+            {
+                var sources = definition.Bindings.Where(b => b.To.NodeId == id && b.To.PortId == "spectrum" &&
+                    b.From.PortId == "spectrum" && order.TryGetValue(b.From.NodeId, out var from) &&
+                    order.TryGetValue(id, out var to) && from < to).ToArray();
+                var scan = sources.Length == 1 ? steps.GetValueOrDefault(sources[0].From.NodeId)?.Scan : null;
+                issues.AddRange(dependencies.ValidateFormula(id, formula, scan));
+            }
+
+            // Inline drafts can validate, but cannot produce a legacy execution plan.
+            return (null, issues);
+        }
 
         return issues.Count == 0
             ? (new WorkflowExecutionPlan(
@@ -151,8 +174,9 @@ internal static class WorkflowDefinitionRules
         {
             ChiantiWorkflow.Manual => HasManualConfigShape(node.Config),
             ChiantiWorkflow.Scan => HasExactFields(node.Config, ("methodRevisionId", false, true)),
-            ChiantiWorkflow.Processing => HasExactFields(node.Config,
-                ("configId", false, true), ("pathlengthMm", true, false)),
+            ChiantiWorkflow.Processing => node.Config.TryGetProperty("configId", out _)
+                ? HasExactFields(node.Config, ("configId", false, true), ("pathlengthMm", true, false))
+                : WorkflowFormulas.TryRead(node.Config, out _),
             ChiantiWorkflow.Register => !node.Config.EnumerateObject().Any(),
             _ => false,
         };

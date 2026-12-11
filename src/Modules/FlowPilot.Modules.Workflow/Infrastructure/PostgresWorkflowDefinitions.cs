@@ -50,6 +50,7 @@ internal sealed class PostgresWorkflowDefinitions(
             return new(Issues: issues);
         }
 
+        var definition = WorkflowFormulas.Normalize(request.Definition);
         await using var connection = new NpgsqlConnection(connectionString);
         var version = await connection.QuerySingleOrDefaultAsync<long?>(new CommandDefinition("""
             UPDATE definition_drafts
@@ -60,7 +61,7 @@ internal sealed class PostgresWorkflowDefinitions(
         {
             ChiantiWorkflow.DefinitionId,
             request.ExpectedVersion,
-            Definition = JsonSerializer.Serialize(request.Definition, JsonOptions),
+            Definition = JsonSerializer.Serialize(definition, JsonOptions),
             Positions = JsonSerializer.Serialize(request.Positions, JsonOptions),
         }, cancellationToken: ct));
 
@@ -73,7 +74,7 @@ internal sealed class PostgresWorkflowDefinitions(
         }
 
         var latest = await GetLatestSummaryAsync(connection, ct);
-        return new(Draft: new(version.Value, request.Definition, request.Positions, latest));
+        return new(Draft: new(version.Value, definition, request.Positions, latest));
     }
 
     public async Task<IReadOnlyList<WorkflowIssue>> ValidateAsync(WorkflowDefinition definition, CancellationToken ct = default) =>
@@ -102,10 +103,13 @@ internal sealed class PostgresWorkflowDefinitions(
             return new(CurrentVersion: draft?.Version ?? ChiantiWorkflow.InitialDraft.Version);
         }
 
-        var (plan, issues) = await WorkflowDefinitionRules.CompileAsync(Deserialize<WorkflowDefinition>(draft.Definition), dependencies, ct);
+        var definition = Deserialize<WorkflowDefinition>(draft.Definition);
+        var (plan, issues) = await WorkflowDefinitionRules.CompileAsync(definition, dependencies, ct);
         if (plan is null)
         {
-            return new(Issues: issues);
+            return new(Issues: issues.Count > 0 ? issues : definition.Nodes
+                .Where(n => n.TypeId == ChiantiWorkflow.Processing && !n.Config.TryGetProperty("configId", out _))
+                .Select(n => new WorkflowIssue("InlinePublicationUnavailable", "内联方程暂不支持发布。", n.Id)).ToArray());
         }
 
         var revisionId = Guid.NewGuid();

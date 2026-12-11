@@ -698,7 +698,6 @@ export interface components {
       message?: null | string;
       operationId?: null | string;
     };
-    JsonElement: unknown;
     Lambda35PeakCapabilities: {
       targetModel: string;
       acquisitionType: string;
@@ -1131,10 +1130,21 @@ export interface components {
       source: string;
       target: string;
     };
+    WorkflowEquation: {
+      name: string;
+      expression: string;
+      registerResult: boolean;
+      unit?: null | string;
+    };
     WorkflowExecutionPlan: {
       title: string;
       steps: components["schemas"]["WorkflowPlanStep"][];
       bindings: components["schemas"]["WorkflowBinding"][];
+    };
+    WorkflowFormula: {
+      numericVariables: components["schemas"]["WorkflowNumericVariable"][];
+      steps: components["schemas"]["WorkflowEquation"][];
+      spectrumName?: string;
     };
     WorkflowIssue: {
       code: string;
@@ -1142,6 +1152,11 @@ export interface components {
       nodeId?: null | string;
       edgeId?: null | string;
       binding?: null | components["schemas"]["WorkflowBinding"];
+      stepNumber?: null | number;
+      variableRow?: null | number;
+      field?: null | string;
+      start?: null | number;
+      length?: null | number;
     };
     WorkflowManualConfirmation: {
       instruction: string;
@@ -1152,7 +1167,12 @@ export interface components {
       title: string;
       typeId: string;
       typeVersion: string;
-      config: components["schemas"]["JsonElement"];
+      config: components["schemas"]["WorkflowFormula"] | Record<string, unknown>;
+    };
+    WorkflowNumericVariable: {
+      name: string;
+      type: string;
+      unit?: null | string;
     };
     WorkflowPlanStep: {
       id: string;

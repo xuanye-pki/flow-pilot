@@ -4,6 +4,18 @@ namespace FlowPilot.Modules.ScientificProcessing.Infrastructure;
 
 internal sealed class FunctionRegistry(IEnumerable<TrustedFunction> functions)
 {
+    internal static readonly FunctionRegistry ScalarFunctions = new([
+        new("abs", "1", 1, a => Math.Abs(a[0])),
+        new("sqrt", "1", 1, a => Math.Sqrt(a[0])),
+        new("ln", "1", 1, a => Math.Log(a[0])),
+        new("log", "1", 1, a => Math.Log10(a[0])),
+        new("exp", "1", 1, a => Math.Exp(a[0])),
+        new("min", "1", 2, a => Math.Min(a[0], a[1])),
+        new("max", "1", 2, a => Math.Max(a[0], a[1])),
+    ]);
+
+    public TrustedFunction? Find(string name) => byName.GetValueOrDefault(name);
+
     private readonly FrozenDictionary<string, TrustedFunction> byName =
         functions.ToFrozenDictionary(function => function.Name, StringComparer.Ordinal);
 

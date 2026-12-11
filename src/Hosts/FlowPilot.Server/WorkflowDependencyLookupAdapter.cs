@@ -9,6 +9,9 @@ internal sealed class WorkflowDependencyLookupAdapter(
     IScientificCalculations calculations,
     ILogger<WorkflowDependencyLookupAdapter> logger) : IWorkflowDependencyLookup
 {
+    public IReadOnlyList<WorkflowIssue> ValidateFormula(string nodeId, WorkflowFormula formula, WorkflowScan? scan) =>
+        WorkflowFormulaAdapter.Validate(nodeId, formula, scan);
+
     public async Task<WorkflowMethodLookupResult> LookupMethodRevisionAsync(Guid methodRevisionId, CancellationToken ct = default)
     {
         if (methodRevisionId == Guid.Empty)
@@ -59,5 +62,20 @@ internal sealed class WorkflowDependencyLookupAdapter(
         return Task.FromResult<WorkflowProcessingConfigSummary?>(config is null
             ? null
             : new(config.ConfigId, config.DisplayName, config.FormulaRevision, config.OutputUnit, config.ReferencePathLengthMm));
+    }
+}
+
+internal static class WorkflowFormulaAdapter
+{
+    public static IReadOnlyList<WorkflowIssue> Validate(string nodeId, WorkflowFormula formula, WorkflowScan? scan)
+    {
+        var spectrum = scan is null ? null : new FormulaSpectrum(scan.StartNm, scan.EndNm, scan.IntervalNm,
+            scan.MeasurementMode == WavelengthScanMethodConstants.AbsorbanceMode ? "Abs" : scan.ResultUnit);
+        return FormulaValidation.Validate(formula.SpectrumName,
+                formula.NumericVariables.Select(v => v.Name).ToArray(),
+                formula.Steps.Select(s => new FormulaStep(s.Name, s.Expression, s.Unit, s.RegisterResult)).ToArray(),
+                spectrum)
+            .Select(i => new WorkflowIssue(i.Code, i.Message, nodeId, StepNumber: i.StepNumber,
+                VariableRow: i.VariableRow, Field: i.Field, Start: i.Start, Length: i.Length)).ToArray();
     }
 }

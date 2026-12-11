@@ -2170,6 +2170,9 @@ public sealed class WorkflowRunApiTests
 
         private sealed class TestWorkflowDependencyLookup(IScientificCalculations? calculations) : IWorkflowDependencyLookup
         {
+            public IReadOnlyList<WorkflowIssue> ValidateFormula(string nodeId, WorkflowFormula formula, WorkflowScan? scan) =>
+                FlowPilot.Server.WorkflowFormulaAdapter.Validate(nodeId, formula, scan);
+
             public Task<WorkflowMethodLookupResult> LookupMethodRevisionAsync(Guid methodRevisionId, CancellationToken ct = default) =>
                 Task.FromResult(methodRevisionId == TestMethodRevisionId
                     ? new WorkflowMethodLookupResult(WorkflowMethodLookupStatus.Published,
