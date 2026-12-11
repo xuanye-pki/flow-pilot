@@ -1834,10 +1834,10 @@ it('saves and reopens the live Chianti draft, configures method/config, locates 
     const reopened = await open();
     expect(reopened.field).toHaveTextContent('Chianti 可见光方法');
     await selectMethodAndSave('', 3);
-    await user.click(screen.getByRole('button', { name: '校验定义' }));
-    expect(await screen.findByText('请为「可见光扫描」选择已发布的采集方法修订。')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '发布修订' }));
     expect(await screen.findByText('工作流定义需要修正。')).toBeInTheDocument();
+    expect(await screen.findByText('请为「可见光扫描」选择已发布的采集方法修订。')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '发布修订' })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: '可见光扫描' }));
 
     await selectMethodAndSave(methodRev1, 4);
@@ -2138,13 +2138,14 @@ it('configures dual processing nodes sharing the scan spectrum, inserts into the
       methodType: 'Scan',
     },
   ];
-  const processingConfigs = [
-    { configId: 'wine-colour-intensity/v1', displayName: '红酒色强 (v1)', formulaRevision: 'wine-colour-intensity/v1', outputUnit: 'Abs', referencePathLengthMm: 10 },
-    { configId: 'wine-hue/v1', displayName: '红酒色调 (v1)', formulaRevision: 'wine-hue/v1', outputUnit: '1', referencePathLengthMm: 10 },
-  ];
   const initialDef = structuredClone(chiantiDefinition);
   const scanNode = initialDef.nodes.find((n) => n.typeId === 'measurement.scan');
   if (scanNode && scanNode.typeId === 'measurement.scan') scanNode.config.methodRevisionId = methodRev1;
+  const colourNode = initialDef.nodes.find(node => node.id === 'colour');
+  if (colourNode?.typeId === 'processing.scientific') colourNode.config = {
+    spectrumName: 'Spectrum', numericVariables: [],
+    steps: [{ name: 'Colour', expression: 'YVal(420)', unit: 'Abs', registerResult: true }],
+  };
 
   let draft: WorkflowDraftResponse = {
     version: 1,
@@ -2161,7 +2162,6 @@ it('configures dual processing nodes sharing the scan spectrum, inserts into the
     if (path === '/api/instruments') return Response.json([]);
     if (path === '/api/system/status') return Response.json(makeOpenStatus());
     if (path === '/api/methods/revisions') return Response.json(methodRevisions);
-    if (path === '/api/scientific-calculations/configs') return Response.json(processingConfigs);
     if (path === '/api/workflows/chianti/draft' && request.method === 'GET') return Response.json(draft);
     if (path === '/api/workflows/chianti/draft' && request.method === 'PUT') {
       const { expectedVersion, ...content } = await request.json() as WorkflowContent & { expectedVersion: number };
@@ -2195,8 +2195,12 @@ it('configures dual processing nodes sharing the scan spectrum, inserts into the
     await user.clear(titleInput);
     await user.type(titleInput, '色调计算');
 
-    await user.click(screen.getByRole('combobox', { name: '处理配置' }));
-    await user.click(await screen.findByRole('option', { name: /红酒色调/ }));
+    await user.click(screen.getByRole('button', { name: '编辑处理步骤…' }));
+    const editor = screen.getByRole('dialog');
+    await user.click(within(editor).getByRole('button', { name: '新步骤' }));
+    fireEvent.change(within(editor).getByRole('textbox', { name: '表达式' }), { target: { value: 'YVal(520)' } });
+    await user.click(within(editor).getByRole('checkbox', { name: '登记为结果' }));
+    await user.click(within(editor).getByRole('button', { name: '应用到草稿' }));
 
     await user.click(screen.getByRole('combobox', { name: '输入 · 保存的原谱' }));
     await user.click(await screen.findByRole('option', { name: '可见光扫描' }));
