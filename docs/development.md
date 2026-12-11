@@ -259,6 +259,11 @@ The trace routes are environment-independent; full `/result` and `/results` resp
 the independent calculation and config APIs, and calculation artifact downloads
 remain restricted to loopback clients in Development.
 
+In the workbench, open **查看公式追溯** from a run and select a processing node or a
+registered step. The run's registration metadata supplies the step choices even when
+`/results` is forbidden. When full results are available, the corresponding registered
+result also opens its trace directly. Neither entry displays formal result values in the trace.
+
 ## Verify
 
 Run individual checks from the repository root after [restoring dependencies](#restore-dependencies).

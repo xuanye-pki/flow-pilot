@@ -10,6 +10,9 @@ export type WorkflowColourResult = Schemas['ColourIntensityCalculation'];
 export type WorkflowRegistrationRecord = Schemas['WorkflowRegistrationRecord'];
 export type WorkflowRunWait = Schemas['WorkflowRunWait'];
 export type WorkflowSampleInputSubmission = Schemas['WorkflowSampleInputSubmission'];
+export type WorkflowFormulaTrace = Schemas['WorkflowFormulaTrace'];
+export type WorkflowExecutionFormulaTrace = Schemas['WorkflowExecutionFormulaTrace'];
+export type WorkflowRegisteredStep = Schemas['WorkflowRegisteredStep'];
 
 async function dataFrom<T>(response: Promise<{ data?: T }>): Promise<T> {
   return requireData((await response).data);
@@ -27,6 +30,18 @@ export function createWorkflowRunClient(http = createApiClient()) {
     get: (runId: string, signal: AbortSignal) => dataFrom(http.GET('/api/workflows/chianti/runs/{runId}', {
       params: { path: { runId } }, signal,
     })),
+    getRevision: (revisionId: string, signal: AbortSignal) =>
+      dataFrom(http.GET('/api/workflows/chianti/revisions/{revisionId}', {
+        params: { path: { revisionId } }, signal,
+      })),
+    getNodeFormulaTrace: (runId: string, nodeId: string, signal: AbortSignal) =>
+      dataFrom(http.GET('/api/workflows/chianti/runs/{runId}/nodes/{nodeId}/formula-trace', {
+        params: { path: { runId, nodeId } }, signal,
+      })),
+    getResultFormulaTrace: (runId: string, calculationId: string, stepNumber: number, signal: AbortSignal) =>
+      dataFrom(http.GET('/api/workflows/chianti/runs/{runId}/results/{calculationId}/steps/{stepNumber}/formula-trace', {
+        params: { path: { runId, calculationId, stepNumber } }, signal,
+      })),
     getResult: (runId: string, signal: AbortSignal) => dataFrom(http.GET('/api/workflows/chianti/runs/{runId}/result', {
       params: { path: { runId } }, signal,
     })),

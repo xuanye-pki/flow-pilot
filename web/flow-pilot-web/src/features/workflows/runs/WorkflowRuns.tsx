@@ -15,8 +15,9 @@ import Typography from '@mui/material/Typography';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../../infrastructure/http/apiError';
 import { typography } from '../../../shared/tokens/designTokens';
+import { WorkflowFormulaTraceDialog } from './WorkflowFormulaTrace';
 import type {
-  WorkflowRegistrationRecord, WorkflowRun, WorkflowRunClient, WorkflowRunSummary, WorkflowRunWait,
+  WorkflowRegisteredStep, WorkflowRegistrationRecord, WorkflowRun, WorkflowRunClient, WorkflowRunSummary, WorkflowRunWait,
   WorkflowSampleInputSubmission, WorkflowScanTarget,
 } from './workflowRunClient';
 
@@ -411,7 +412,9 @@ function CalculationSteps({ calculations }: { calculations: NonNullable<Workflow
   </Box>;
 }
 
-function RegisteredResults({ record }: { record: WorkflowRegistrationRecord }) {
+function RegisteredResults({ record, openTrace }: {
+  record: WorkflowRegistrationRecord; openTrace: (step: WorkflowRegisteredStep) => void;
+}) {
   return <Box sx={sectionContent}>
     <Alert severity="success" role="status">
       已完成结果登记（{record.results.length} 项正式结果 · {dateFormat.format(new Date(record.registeredAtUtc))}）
@@ -451,11 +454,19 @@ function RegisteredResults({ record }: { record: WorkflowRegistrationRecord }) {
         </Box>
       </Box>
     ))}
-    {record.results.map((item) => (
+    {record.results.map((item) => {
+      const { calculationId, calculationNodeId, stepNumber, variableName } = item;
+      return (
       <Box key={`${item.calculationId}:${item.stepNumber ?? 'legacy'}`} sx={{ borderTop: 1, borderColor: 'divider', pt: 1.5 }}>
         <Typography variant="h3" sx={{ mb: 1 }}>
           {item.variableName ? `${item.calculationNodeTitle} · ${item.variableName}` : item.calculationNodeTitle}
         </Typography>
+        {stepNumber != null && variableName && (
+          <Button size="small" variant="outlined" sx={{ mb: 1 }}
+            onClick={() => openTrace({ calculationId, calculationNodeId, stepNumber, variableName })}>
+            查看 {variableName} 公式追溯
+          </Button>
+        )}
         <Box component="dl" sx={{ ...sectionContent, m: 0, p: 0, gridTemplateColumns: { sm: 'repeat(2, minmax(0, 1fr))' } }}>
           <RunFact label="结果数值（未舍入）" value={item.result.unit && (item.result.unit !== '1' || item.stepNumber != null)
             ? `${item.result.value} ${item.result.unit}` : String(item.result.value)} mono />
@@ -484,7 +495,8 @@ function RegisteredResults({ record }: { record: WorkflowRegistrationRecord }) {
           </Table>
         </TableContainer>}
       </Box>
-    ))}
+      );
+    })}
   </Box>;
 }
 
@@ -504,6 +516,11 @@ function resolveWaits(run: WorkflowRun): WorkflowRunWait[] {
 }
 
 export function WorkflowRunDetails({ client, runId }: { client: WorkflowRunClient; runId: string }) {
+  return <WorkflowRunDetailsContent key={runId} client={client} runId={runId} />;
+}
+
+function WorkflowRunDetailsContent({ client, runId }: { client: WorkflowRunClient; runId: string }) {
+  const [trace, setTrace] = useState<{ result?: WorkflowRegisteredStep }>();
   const state = useQuery({
     queryKey: runKey(runId), queryFn: ({ signal }) => client.get(runId, signal), staleTime: 0,
     refetchInterval: ({ state: { data } }) => {
@@ -543,15 +560,20 @@ export function WorkflowRunDetails({ client, runId }: { client: WorkflowRunClien
       <div><h1>{run?.sample.name ?? '工作流运行详情'}</h1>
         {run && <p>{run.workflowTitle} · V{run.revision.revisionNumber} · {statusLabels[run.status]}</p>}
       </div>
-      <Button variant="outlined" disabled={state.isFetching || results.isFetching}
-        onClick={() => void Promise.all([
-          state.refetch(), needsTarget ? target.refetch() : undefined, completed ? results.refetch() : undefined,
-        ])}>刷新状态</Button>
+      <Box sx={actions}>
+        {run && <Button variant="outlined" onClick={() => setTrace({})}>查看公式追溯</Button>}
+        <Button variant="outlined" disabled={state.isFetching || results.isFetching}
+          onClick={() => void Promise.all([
+            state.refetch(), needsTarget ? target.refetch() : undefined, completed ? results.refetch() : undefined,
+          ])}>刷新状态</Button>
+      </Box>
     </header>
     <WorkflowError error={state.error} fallback="无法读取运行详情。" />
     {needsTarget && <WorkflowError error={target.error} fallback="无法查询当前扫描目标。" />}
     {state.isPending && <p className="wb-empty" role="status">正在读取运行详情…</p>}
     {run && <>
+      {trace && <WorkflowFormulaTraceDialog client={client} run={run} initialResult={trace.result}
+        onClose={() => setTrace(undefined)} />}
       <Box component="dl" sx={{ ...sectionContent, m: 0, gridTemplateColumns: { sm: 'repeat(2, minmax(0, 1fr))' } }}>
         <RunFact label="运行 ID" value={run.runId} mono />
         <RunFact label="样品 ID" value={run.sample.sampleId} mono />
@@ -610,7 +632,7 @@ export function WorkflowRunDetails({ client, runId }: { client: WorkflowRunClien
       </section>}
       {(run.scan?.output || completed || run.status === 'CalculationNeedsAttention' || (run.calculations?.length ?? 0) > 0) && <section aria-label="计算与登记结果">
         <div className="wb-section-head"><h2>计算与登记结果</h2></div>
-        {results.data ? <RegisteredResults record={results.data} /> : <>
+        {results.data ? <RegisteredResults record={results.data} openTrace={(result) => setTrace({ result })} /> : <>
           {(run.calculations?.length ?? 0) > 0 && <CalculationSteps calculations={run.calculations!} />}
           <Box sx={sectionContent}>
             <WorkflowError error={results.error} fallback="无法读取已登记的正式结果。" />
