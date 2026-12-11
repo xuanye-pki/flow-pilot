@@ -750,9 +750,6 @@ public sealed class WorkflowDefinitionApiTests
 
     private sealed class StubWorkflowDependencyLookup : IWorkflowDependencyLookup
     {
-        public IReadOnlyList<WorkflowIssue> ValidateFormula(string nodeId, WorkflowFormula formula, WorkflowScan? scan) =>
-            FlowPilot.Server.WorkflowFormulaAdapter.Validate(nodeId, formula, scan);
-
         public Task<WorkflowMethodLookupResult> LookupMethodRevisionAsync(Guid methodRevisionId, CancellationToken ct = default)
         {
             if (methodRevisionId == PublishedMethodRevisionV1)
@@ -810,6 +807,7 @@ public sealed class WorkflowDefinitionApiTests
             builder.WebHost.UseTestServer();
             builder.Logging.ClearProviders();
             builder.Services.AddSingleton<IWorkflowDependencyLookup, StubWorkflowDependencyLookup>();
+            builder.Services.AddSingleton<IWorkflowFormulaValidator, FlowPilot.Server.WorkflowFormulaAdapter>();
             builder.Services.AddWorkflowDefinitions(settings.ConnectionString);
             _app = builder.Build();
             _app.MapWorkflowApi();

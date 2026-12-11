@@ -4,6 +4,12 @@ namespace FlowPilot.Modules.ScientificProcessing.Infrastructure;
 
 internal sealed class FunctionRegistry(IEnumerable<TrustedFunction> functions)
 {
+    internal static readonly FrozenSet<string> PlannedFunctions = new[]
+    {
+        "Smooth", "Derivative", "YMax", "YMin", "XYMax", "XYMin", "Area", "Height",
+        "PeakX", "XVal", "Npts", "Interval", "Start", "End", "If",
+    }.ToFrozenSet(StringComparer.Ordinal);
+
     internal static readonly FunctionRegistry ScalarFunctions = new([
         new("abs", "1", 1, a => Math.Abs(a[0])),
         new("sqrt", "1", 1, a => Math.Sqrt(a[0])),

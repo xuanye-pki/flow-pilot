@@ -2073,6 +2073,7 @@ public sealed class WorkflowRunApiTests
             builder.Logging.ClearProviders();
             builder.Services.AddSingleton<IWorkflowDependencyLookup>(sp =>
                 new TestWorkflowDependencyLookup(enableResults ? sp.GetRequiredService<IScientificCalculations>() : null));
+            builder.Services.AddSingleton<IWorkflowFormulaValidator, FlowPilot.Server.WorkflowFormulaAdapter>();
             builder.Services.AddWorkflowDefinitions(settings.ConnectionString);
             settings.SearchPath = _samplesSchema;
             builder.Services.AddSamplesPersistence(settings.ConnectionString);
@@ -2170,9 +2171,6 @@ public sealed class WorkflowRunApiTests
 
         private sealed class TestWorkflowDependencyLookup(IScientificCalculations? calculations) : IWorkflowDependencyLookup
         {
-            public IReadOnlyList<WorkflowIssue> ValidateFormula(string nodeId, WorkflowFormula formula, WorkflowScan? scan) =>
-                FlowPilot.Server.WorkflowFormulaAdapter.Validate(nodeId, formula, scan);
-
             public Task<WorkflowMethodLookupResult> LookupMethodRevisionAsync(Guid methodRevisionId, CancellationToken ct = default) =>
                 Task.FromResult(methodRevisionId == TestMethodRevisionId
                     ? new WorkflowMethodLookupResult(WorkflowMethodLookupStatus.Published,

@@ -135,9 +135,13 @@ public sealed record WorkflowProcessingConfigSummary(
     string OutputUnit,
     double ReferencePathLengthMm);
 
+public interface IWorkflowFormulaValidator
+{
+    IReadOnlyList<WorkflowIssue> Validate(string nodeId, WorkflowFormula formula, WorkflowScan? scan);
+}
+
 public interface IWorkflowDependencyLookup
 {
-    IReadOnlyList<WorkflowIssue> ValidateFormula(string nodeId, WorkflowFormula formula, WorkflowScan? scan);
     Task<WorkflowMethodLookupResult> LookupMethodRevisionAsync(Guid methodRevisionId, CancellationToken ct = default);
     Task<WorkflowProcessingConfigSummary?> LookupProcessingConfigAsync(string configId, CancellationToken ct = default);
 }

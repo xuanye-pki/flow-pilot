@@ -144,8 +144,7 @@ internal sealed class FormulaValidator(string spectrumName, FormulaSpectrum? spe
         {
             var name = function.Identifier.Name;
             var args = function.Parameters;
-            if (name is "Smooth" or "Derivative" or "YMax" or "YMin" or "XYMax" or "XYMin" or "Area" or
-                "Height" or "PeakX" or "XVal" or "Npts" or "Interval" or "Start" or "End" or "If")
+            if (FunctionRegistry.PlannedFunctions.Contains(name))
                 throw Error("PlannedFunction", $"{name} 已规划、尚未开放（阶段 2）。", name.Length);
             var scalar = FunctionRegistry.ScalarFunctions.Find(name);
             if (name != "YVal" && scalar is null)

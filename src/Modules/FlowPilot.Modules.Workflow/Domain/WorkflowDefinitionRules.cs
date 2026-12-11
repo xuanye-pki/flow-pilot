@@ -41,6 +41,7 @@ internal static class WorkflowDefinitionRules
     public static async Task<(WorkflowExecutionPlan? Plan, IReadOnlyList<WorkflowIssue> Issues)> CompileAsync(
         WorkflowDefinition definition,
         IWorkflowDependencyLookup dependencies,
+        IWorkflowFormulaValidator formulaValidator,
         CancellationToken ct = default,
         bool publishing = false)
     {
@@ -93,7 +94,7 @@ internal static class WorkflowDefinitionRules
                     b.From.PortId == "spectrum" && order.TryGetValue(b.From.NodeId, out var from) &&
                     order.TryGetValue(id, out var to) && from < to).ToArray();
                 var scan = sources.Length == 1 ? steps.GetValueOrDefault(sources[0].From.NodeId)?.Scan : null;
-                issues.AddRange(dependencies.ValidateFormula(id, formula, scan));
+                issues.AddRange(formulaValidator.Validate(id, formula, scan));
             }
 
             // Inline drafts can validate, but cannot produce a legacy execution plan.

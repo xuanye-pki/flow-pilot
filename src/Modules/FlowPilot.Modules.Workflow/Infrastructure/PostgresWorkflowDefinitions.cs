@@ -8,7 +8,8 @@ namespace FlowPilot.Modules.Workflow.Infrastructure;
 
 internal sealed class PostgresWorkflowDefinitions(
     string connectionString,
-    IWorkflowDependencyLookup dependencies) : IWorkflowDefinitions, IWorkflowRevisions
+    IWorkflowDependencyLookup dependencies,
+    IWorkflowFormulaValidator formulaValidator) : IWorkflowDefinitions, IWorkflowRevisions
 {
     private const string RevisionColumns = """
         revision_id AS RevisionId, definition_id AS DefinitionId, revision_number AS RevisionNumber,
@@ -77,7 +78,7 @@ internal sealed class PostgresWorkflowDefinitions(
     }
 
     public async Task<IReadOnlyList<WorkflowIssue>> ValidateAsync(WorkflowDefinition definition, CancellationToken ct = default) =>
-        (await WorkflowDefinitionRules.CompileAsync(definition, dependencies, ct)).Issues;
+        (await WorkflowDefinitionRules.CompileAsync(definition, dependencies, formulaValidator, ct)).Issues;
 
     public async Task<WorkflowPublicationResult> PublishAsync(long expectedVersion, CancellationToken ct = default)
     {
@@ -103,7 +104,7 @@ internal sealed class PostgresWorkflowDefinitions(
         }
 
         var definition = Deserialize<WorkflowDefinition>(draft.Definition);
-        var (plan, issues) = await WorkflowDefinitionRules.CompileAsync(definition, dependencies, ct, publishing: true);
+        var (plan, issues) = await WorkflowDefinitionRules.CompileAsync(definition, dependencies, formulaValidator, ct, publishing: true);
         if (plan is null)
         {
             return new(Issues: issues);

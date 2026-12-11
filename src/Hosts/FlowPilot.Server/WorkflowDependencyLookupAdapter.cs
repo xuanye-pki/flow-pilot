@@ -9,9 +9,6 @@ internal sealed class WorkflowDependencyLookupAdapter(
     IScientificCalculations calculations,
     ILogger<WorkflowDependencyLookupAdapter> logger) : IWorkflowDependencyLookup
 {
-    public IReadOnlyList<WorkflowIssue> ValidateFormula(string nodeId, WorkflowFormula formula, WorkflowScan? scan) =>
-        WorkflowFormulaAdapter.Validate(nodeId, formula, scan);
-
     public async Task<WorkflowMethodLookupResult> LookupMethodRevisionAsync(Guid methodRevisionId, CancellationToken ct = default)
     {
         if (methodRevisionId == Guid.Empty)
@@ -65,9 +62,9 @@ internal sealed class WorkflowDependencyLookupAdapter(
     }
 }
 
-internal static class WorkflowFormulaAdapter
+internal sealed class WorkflowFormulaAdapter : IWorkflowFormulaValidator
 {
-    public static IReadOnlyList<WorkflowIssue> Validate(string nodeId, WorkflowFormula formula, WorkflowScan? scan)
+    public IReadOnlyList<WorkflowIssue> Validate(string nodeId, WorkflowFormula formula, WorkflowScan? scan)
     {
         var spectrum = scan is null ? null : new FormulaSpectrum(scan.StartNm, scan.EndNm, scan.IntervalNm,
             scan.MeasurementMode == WavelengthScanMethodConstants.AbsorbanceMode ? "Abs" : scan.ResultUnit);

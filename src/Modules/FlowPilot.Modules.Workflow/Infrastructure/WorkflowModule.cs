@@ -15,7 +15,8 @@ public static class WorkflowModule
         settings.SearchPath ??= "workflow";
         services.AddSingleton(sp => new PostgresWorkflowDefinitions(
             settings.ConnectionString,
-            sp.GetRequiredService<IWorkflowDependencyLookup>()));
+            sp.GetRequiredService<IWorkflowDependencyLookup>(),
+            sp.GetRequiredService<IWorkflowFormulaValidator>()));
         services.AddSingleton<IWorkflowDefinitions>(sp => sp.GetRequiredService<PostgresWorkflowDefinitions>());
         services.AddSingleton<IWorkflowRevisions>(sp => sp.GetRequiredService<PostgresWorkflowDefinitions>());
         services.AddSingleton<IWorkflowRuns>(sp => new PostgresWorkflowRuns(settings.ConnectionString, sp.GetRequiredService<IWorkflowRevisions>()));

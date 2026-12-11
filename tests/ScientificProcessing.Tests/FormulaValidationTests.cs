@@ -19,6 +19,8 @@ public sealed class FormulaValidationTests
     [InlineData("min(1)", "InvalidArity", "min")]
     [InlineData("YVal()", "InvalidArity", "YVal")]
     [InlineData("Area(1)", "PlannedFunction", "Area")]
+    [InlineData("Smooth([S])", "PlannedFunction", "Smooth")]
+    [InlineData("smooth([S])", "UnknownFunction", "smooth")]
     [InlineData("arbitrary(1)", "UnknownFunction", "arbitrary")]
     [InlineData("1 >", "InvalidExpression", ">")]
     [InlineData("1 > 2", "InvalidExpression", "1")]
