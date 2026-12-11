@@ -1,0 +1,1291 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flow Pilot · 数据处理步骤（方程式）原型</title>
+<style>
+/* Tokens mirror web/flow-pilot-web/src/shared/tokens/designTokens.ts */
+:root {
+  --accent:#4600B9; --accent-hover:#390096; --on-accent:#FFFFFF; --accent-surface:#EEE7FA; --accent-border:#DED0F5;
+  --canvas:#F2F3F6; --chrome:#E5EAF0; --surface:#FFFFFF; --surface-subtle:#F5F7FA; --border:#D8DCE4; --border-strong:#8492A6;
+  --on-surface:#20242D; --text-2:#626C7C;
+  --info:#2563A6; --positive:#237A57; --caution:#9B5400; --negative:#B42318; --teal:#167C80;
+  --font:"Noto Sans SC Variable", system-ui, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  --mono:"Cascadia Mono", Consolas, monospace;
+  --control:30px; --menubar:32px; --toolbar:40px; --tabstrip:36px; --status:25px; --activity:48px; --nav:240px; --inspector:440px; --panel-header:30px;
+}
+:root[data-theme="dark"] {
+  --accent:#C5A4FF; --accent-hover:#C5ADFF; --on-accent:#201333; --accent-surface:#3A2859; --accent-border:#8060B8;
+  --canvas:#18191E; --chrome:#252A31; --surface:#202127; --surface-subtle:#292E36; --border:#41434D; --border-strong:#728096;
+  --on-surface:#F0F0F5; --text-2:#A9AFBD;
+  --info:#7CB7F5; --positive:#70D4A2; --caution:#FFD180; --negative:#FF9189; --teal:#2CA6AA;
+}
+* { box-sizing:border-box; }
+html, body { margin:0; height:100%; }
+body { font:400 13px/20px var(--font); color:var(--on-surface); background:var(--canvas); font-feature-settings:"tnum","lnum"; }
+button, input, select, textarea { font:inherit; color:inherit; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+[hidden] { display:none !important; }
+.app { display:grid; grid-template-rows:var(--menubar) 1fr var(--status); height:100vh; min-height:600px; }
+.menubar { display:flex; align-items:center; gap:12px; padding:0 12px; background:var(--chrome); border-bottom:1px solid var(--border); }
+.brand { font-weight:600; display:flex; align-items:center; gap:6px; }
+.brand i { width:14px; height:14px; border-radius:2px; background:var(--accent); display:inline-block; }
+.menubar .menu { color:var(--text-2); font-size:12px; }
+.menubar .spacer { flex:1; }
+.badge-proto { font-size:11px; padding:0 6px; border:1px solid var(--accent-border); color:var(--accent); border-radius:2px; background:var(--accent-surface); }
+.body { display:grid; grid-template-columns:var(--activity) var(--nav) 1fr; min-height:0; }
+.activity { background:var(--chrome); border-right:1px solid var(--border); display:flex; flex-direction:column; align-items:center; padding-top:6px; gap:4px; }
+.activity span { width:40px; height:40px; border-radius:2px; color:var(--text-2); display:grid; place-items:center; }
+.activity span.on { color:var(--accent); background:var(--accent-surface); box-shadow:inset 2px 0 0 var(--accent); }
+.explorer { background:var(--surface); border-right:1px solid var(--border); overflow:auto; }
+.explorer h2 { margin:0; font-size:12px; font-weight:500; color:var(--text-2); padding:8px 12px; border-bottom:1px solid var(--border); background:var(--surface-subtle); }
+.explorer h3 { margin:0; font:500 12px/16px var(--font); color:var(--text-2); padding:8px 12px 4px; }
+.tree-item { display:flex; justify-content:space-between; align-items:center; gap:6px; width:calc(100% - 8px); margin:0 4px 2px; min-height:28px; padding:0 8px; border:1px solid transparent; background:transparent; border-radius:2px; cursor:pointer; text-align:left; font-size:12px; }
+.tree-item:hover { background:var(--surface-subtle); }
+.tree-item[aria-current="true"] { background:var(--accent-surface); border-color:var(--accent-border); }
+.tag { font-size:11px; line-height:16px; padding:0 4px; border-radius:2px; flex-shrink:0; }
+.tag.draft { color:var(--caution); } .tag.pub { color:var(--positive); } .tag.run { color:var(--info); }
+.main { display:flex; flex-direction:column; min-width:0; min-height:0; }
+.tabstrip { display:flex; height:var(--tabstrip); background:var(--chrome); border-bottom:1px solid var(--border); flex-shrink:0; }
+.doc-tab { display:flex; align-items:center; min-width:96px; max-width:260px; padding:0 12px; border:0; border-right:1px solid var(--border); background:transparent; color:var(--text-2); cursor:pointer; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.doc-tab[aria-selected="true"] { background:var(--surface); color:var(--on-surface); box-shadow:inset 0 2px 0 var(--accent); }
+.workspace { flex:1; min-height:0; display:flex; flex-direction:column; }
+.toolbar { display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; min-height:var(--toolbar); padding:4px 12px; background:var(--surface); border-bottom:1px solid var(--border); }
+.toolbar .group { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+.btn { min-height:var(--control); padding:0 12px; border-radius:4px; border:1px solid var(--border-strong); background:var(--surface); color:var(--on-surface); font:500 13px/18px var(--font); cursor:pointer; display:inline-flex; align-items:center; gap:6px; }
+.btn:hover:not(:disabled) { background:var(--surface-subtle); }
+.btn.primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+.btn.primary:hover:not(:disabled) { background:var(--accent-hover); }
+.btn.text { border-color:transparent; background:transparent; color:var(--accent); }
+.btn.icon { min-height:24px; width:24px; padding:0; justify-content:center; border-color:transparent; background:transparent; color:var(--text-2); }
+.btn.icon.danger { color:var(--negative); }
+.btn.sm { min-height:26px; padding:0 8px; font-size:12px; }
+.btn:disabled { opacity:.45; cursor:not-allowed; }
+.status-text { font:500 12px/16px var(--font); color:var(--text-2); }
+.status-text.err { color:var(--negative); } .status-text.ok { color:var(--positive); }
+.split { flex:1; display:flex; min-height:0; }
+.canvas-wrap { flex:1; min-width:0; display:flex; flex-direction:column; border-right:1px solid var(--border); }
+.legend { display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:4px 12px; background:var(--surface); border-bottom:1px solid var(--border); font:500 12px/16px var(--font); color:var(--text-2); }
+.legend .ln { display:inline-block; width:16px; border-bottom:2px solid var(--border-strong); margin-right:4px; vertical-align:middle; }
+.legend .ln.d { border-bottom:2px dashed var(--teal); }
+.legend .sum { margin-left:auto; }
+.canvas { flex:1; min-height:280px; overflow:auto; background-color:var(--canvas); background-image:radial-gradient(var(--border) 1px, transparent 1px); background-size:20px 20px; }
+.canvas-inner { position:relative; width:710px; height:280px; }
+.canvas-inner > svg { position:absolute; inset:0; overflow:visible; pointer-events:none; }
+.node { position:absolute; width:204px; background:var(--surface); border:1px solid var(--border); border-radius:2px; cursor:pointer; text-align:left; padding:0; }
+.node[aria-pressed="true"] { border-color:var(--accent); outline:1px solid var(--accent); }
+.node .hd { display:flex; align-items:center; gap:6px; padding:4px 8px; border-bottom:1px solid var(--border); background:var(--surface-subtle); font:600 14px/20px var(--font); white-space:nowrap; overflow:hidden; }
+.node .hd svg { flex-shrink:0; }
+.node[aria-pressed="true"] .hd { background:var(--accent-surface); border-color:var(--accent-border); }
+.node .bd { display:block; padding:6px 8px; font:12px/18px var(--mono); color:var(--text-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.dot { margin-left:auto; width:8px; height:8px; border-radius:50%; flex-shrink:0; }
+.dot.err { background:var(--negative); } .dot.ok { background:var(--positive); }
+.inspector { width:var(--inspector); flex-shrink:0; background:var(--surface); display:flex; flex-direction:column; min-height:0; }
+.inspector > h2 { margin:0; font:600 14px/20px var(--font); padding:8px 12px; background:var(--surface-subtle); border-bottom:1px solid var(--border); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.itabs { display:flex; border-bottom:1px solid var(--border); flex-shrink:0; }
+.itab { min-height:34px; padding:0 12px; border:0; background:transparent; color:var(--text-2); cursor:pointer; font:500 13px/18px var(--font); border-bottom:2px solid transparent; }
+.itab[aria-selected="true"] { color:var(--accent); border-bottom-color:var(--accent); }
+.ipanel { flex:1; overflow:auto; padding:12px; overscroll-behavior-y:contain; }
+.stack { display:flex; flex-direction:column; gap:12px; }
+.field { display:flex; flex-direction:column; gap:4px; }
+.field > label, .flabel { font:500 12px/16px var(--font); color:var(--text-2); }
+.input, .select { width:100%; min-height:var(--control); padding:4px 8px; border:1px solid var(--border-strong); border-radius:4px; background:var(--surface); }
+.input.mono { font:12px/18px var(--mono); }
+.input.err, .select.err { border-color:var(--negative); }
+.input[readonly], .select:disabled { background:var(--surface-subtle); color:var(--text-2); }
+.help { font:12px/16px var(--font); color:var(--text-2); }
+.help.err { color:var(--negative); }
+.section { border:1px solid var(--border); border-radius:2px; }
+.section > .sh { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:0 8px; min-height:var(--panel-header); background:var(--surface-subtle); border-bottom:1px solid var(--border); font:600 12px/16px var(--font); }
+.section > .sb { padding:8px; display:flex; flex-direction:column; gap:8px; }
+.tbl { width:100%; border-collapse:collapse; font:12px/18px var(--font); }
+.tbl th { text-align:left; font-weight:500; color:var(--text-2); padding:2px 6px; border-bottom:1px solid var(--border); white-space:nowrap; }
+.tbl td { padding:4px 6px; border-bottom:1px solid var(--border); vertical-align:middle; }
+.tbl td.m { font-family:var(--mono); }
+.tbl .input { min-height:26px; padding:2px 6px; font-size:12px; }
+.typ { font:500 11px/16px var(--font); padding:0 5px; border-radius:2px; border:1px solid var(--border-strong); color:var(--text-2); white-space:nowrap; }
+.typ.spec { color:var(--teal); border-color:var(--teal); }
+.typ.num { color:var(--info); border-color:var(--info); }
+.step { border:1px solid var(--border); border-radius:2px; background:var(--surface); }
+.step.err { border-color:var(--negative); }
+.step .row { display:flex; align-items:center; gap:6px; padding:6px 8px; }
+.step .row + .row { padding-top:0; }
+.step .idx { font:600 12px/16px var(--mono); color:var(--text-2); width:20px; flex-shrink:0; }
+.step .eq { font:600 13px/18px var(--mono); color:var(--text-2); }
+.step .var { width:130px; flex-shrink:0; }
+.step .expr { flex:1; min-width:0; }
+.step .unit { width:88px; flex-shrink:0; }
+.step .acts { margin-left:auto; display:flex; gap:2px; }
+.step .msg { padding:0 8px 6px 34px; display:flex; flex-direction:column; gap:2px; }
+.step .msg .help.err mark { background:transparent; color:var(--negative); text-decoration:underline wavy var(--negative); text-underline-offset:3px; }
+.chk { display:inline-flex; align-items:center; gap:4px; font:500 12px/16px var(--font); color:var(--text-2); white-space:nowrap; }
+.fnref { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; font:12px/18px var(--font); }
+.fnref code { font:12px/18px var(--mono); }
+.fnref .planned { color:var(--text-2); opacity:.7; }
+.diag { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:4px; }
+.diag li { display:flex; gap:6px; align-items:flex-start; font:12px/16px var(--font); color:var(--negative); }
+.diag li.ok { color:var(--positive); }
+.diag button { border:0; background:transparent; color:var(--accent); cursor:pointer; padding:0; font:500 12px/16px var(--font); text-align:left; flex-shrink:0; }
+.trial-out { border:1px dashed var(--teal); border-radius:2px; padding:8px; display:flex; flex-direction:column; gap:6px; }
+.trial-out.stale { border-color:var(--border-strong); opacity:.6; }
+.trial-badge { align-self:flex-start; font:500 11px/16px var(--font); padding:0 6px; border-radius:2px; color:var(--teal); border:1px solid var(--teal); }
+.kv { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; margin:0; }
+.kv dt { color:var(--text-2); font-size:12px; }
+.kv dd { margin:0; font:12px/18px var(--mono); overflow-wrap:anywhere; }
+.pub-mark { color:var(--positive); font-weight:600; }
+.banner { padding:6px 12px; font:12px/18px var(--font); border-bottom:1px solid var(--border); }
+.banner.info { background:color-mix(in srgb, var(--info) 10%, var(--surface)); }
+.banner.warn { background:color-mix(in srgb, var(--caution) 12%, var(--surface)); }
+.banner.ro { background:var(--accent-surface); }
+pre.json { margin:0; font:12px/18px var(--mono); white-space:pre-wrap; overflow-wrap:anywhere; }
+.footer { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; min-height:var(--panel-header); padding:0 12px; border-top:1px solid var(--border); background:var(--surface); font:500 12px/16px var(--font); color:var(--text-2); }
+.run-grid { flex:1; min-height:0; display:grid; grid-template-columns:minmax(220px, 300px) 1fr; }
+.run-list { border-right:1px solid var(--border); background:var(--surface); overflow:auto; }
+.run-step { display:flex; align-items:center; gap:8px; width:100%; min-height:36px; padding:0 12px; border:0; border-bottom:1px solid var(--border); background:transparent; cursor:pointer; text-align:left; font-size:12px; }
+.run-step[aria-current="true"] { background:var(--accent-surface); box-shadow:inset 2px 0 0 var(--accent); }
+.run-step .st { margin-left:auto; color:var(--positive); font-weight:500; }
+.run-detail { overflow:auto; padding:16px; display:flex; flex-direction:column; gap:12px; }
+.card { background:var(--surface); border:1px solid var(--border); border-radius:2px; }
+.card > .sh { padding:0 12px; min-height:var(--panel-header); display:flex; align-items:center; justify-content:space-between; gap:8px; border-bottom:1px solid var(--border); background:var(--surface-subtle); font:600 13px/18px var(--font); }
+.card > .sb { padding:12px; display:flex; flex-direction:column; gap:10px; overflow-x:auto; }
+.statusbar { display:flex; align-items:center; gap:16px; padding:0 12px; background:var(--accent); color:var(--on-accent); font:500 12px/16px var(--font); }
+.statusbar .sp { flex:1; }
+.sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+@media (max-width: 1240px) { :root { --nav:200px; --inspector:400px; } }
+@media (max-width: 900px) {
+  .body { grid-template-columns:1fr; }
+  .activity, .explorer { display:none; }
+  .split { flex-direction:column; }
+  .inspector { width:auto; border-top:1px solid var(--border); max-height:65vh; }
+  .canvas-wrap { border-right:0; }
+  .run-grid { grid-template-columns:1fr; }
+  .step .var { width:96px; }
+}
+/* Summary */
+.sum-grid { display:grid; grid-template-columns:auto 1fr; gap:6px 10px; align-items:start; }
+.sum-list { display:flex; flex-direction:column; gap:2px; }
+.sum-grid code, .chip { font:12px/18px var(--mono); }
+.chip { display:inline-block; padding:0 6px; margin:0 4px 4px 0; border:1px solid var(--border); border-radius:2px; background:var(--surface-subtle); }
+td.ell { max-width:150px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+/* Step editor dialog */
+dialog.dlg { padding:0; border:1px solid var(--border-strong); border-radius:4px; width:min(1180px, 96vw); height:min(760px, 94vh); max-width:none; max-height:none; background:var(--surface); color:var(--on-surface); box-shadow:0 12px 40px rgb(0 0 0 / .28); }
+dialog.dlg::backdrop { background:rgb(15 18 25 / .45); }
+.dlg-in { display:grid; grid-template-rows:auto 1fr auto; height:100%; }
+.dlg-hd { display:flex; align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid var(--border); background:var(--surface-subtle); font:600 14px/20px var(--font); }
+.dlg-hd .sp { flex:1; }
+.dlg-body { display:grid; grid-template-columns:230px minmax(0, 1fr) 400px; min-height:0; }
+.dlg-body > div { overflow:auto; padding:10px 12px; min-width:0; }
+.dlg-body > div + div { border-left:1px solid var(--border); }
+#edList { padding:10px 0; display:flex; flex-direction:column; }
+#edList > .ed-h, #edList > .ed-tools, #edList > .bulk { margin-left:12px; margin-right:12px; }
+.dlg-ft { display:flex; align-items:center; gap:10px; padding:8px 12px; border-top:1px solid var(--border); background:var(--surface-subtle); flex-wrap:wrap; }
+.ed-h { display:flex; align-items:center; justify-content:space-between; gap:6px; font:600 12px/16px var(--font); color:var(--text-2); margin-bottom:6px; min-height:26px; }
+.ed-vars { display:flex; flex-direction:column; gap:2px; }
+.var-btn { display:grid; grid-template-columns:1fr auto; gap:0 6px; text-align:left; padding:4px 6px; border:1px solid transparent; border-radius:2px; background:transparent; cursor:pointer; }
+.var-btn:hover:not(:disabled) { background:var(--accent-surface); border-color:var(--accent-border); }
+.var-btn:disabled { opacity:.45; cursor:not-allowed; }
+.var-btn code { font:12px/18px var(--mono); }
+.var-btn .help { grid-column:1 / -1; }
+.ed-inputs { display:flex; flex-direction:column; gap:6px; }
+.ri-row { display:grid; grid-template-columns:1fr 64px 24px; gap:4px; }
+.ri-row .input { min-height:26px; padding:2px 6px; font-size:12px; }
+.ed-tools { display:flex; gap:4px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
+.srows { display:flex; flex-direction:column; border-top:1px solid var(--border); }
+.srow { display:grid; grid-template-columns:22px minmax(80px, 140px) minmax(0, 1fr) 44px 34px 10px; gap:8px; align-items:center; min-height:34px; padding:0 12px; border:0; border-bottom:1px solid var(--border); background:transparent; cursor:pointer; text-align:left; font-size:12px; }
+.srow:hover { background:var(--surface-subtle); }
+.srow.on { background:var(--accent-surface); box-shadow:inset 2px 0 0 var(--accent); }
+.srow .idx { font:600 12px/16px var(--mono); color:var(--text-2); }
+.srow code { font:12px/18px var(--mono); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.srow .ex { color:var(--text-2); }
+.srow .un { color:var(--text-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.srow .pb { color:var(--positive); font-weight:600; }
+.palette { display:flex; gap:4px; flex-wrap:wrap; align-items:center; margin-bottom:4px; }
+.palette .op { min-width:30px; justify-content:center; font-family:var(--mono); }
+.fn-sel { width:auto; min-height:26px; font-size:12px; padding:2px 4px; }
+#ed-expr { font:13px/20px var(--mono); resize:vertical; min-height:72px; }
+.sug { display:flex; flex-direction:column; border:1px solid var(--border-strong); border-radius:2px; background:var(--surface); }
+.sug-item { display:flex; gap:8px; align-items:center; padding:3px 8px; border:0; background:transparent; cursor:pointer; text-align:left; }
+.sug-item:hover, .sug-item.on { background:var(--accent-surface); }
+.sug-item code { font:12px/18px var(--mono); }
+.sug-item kbd { margin-left:auto; font:11px/14px var(--mono); border:1px solid var(--border-strong); border-radius:2px; padding:0 4px; color:var(--text-2); }
+.fhelp { display:flex; flex-direction:column; gap:2px; padding:6px 8px; border-left:2px solid var(--info); background:color-mix(in srgb, var(--info) 7%, var(--surface)); font:12px/17px var(--font); }
+.fhelp code { font:600 12px/18px var(--mono); }
+.diag-box { display:flex; flex-direction:column; gap:4px; }
+.diag-box code { font:12px/18px var(--mono); }
+.diag-box mark { background:transparent; color:var(--negative); text-decoration:underline wavy var(--negative); text-underline-offset:3px; }
+.bulk { display:flex; flex-direction:column; gap:4px; padding:8px; margin-bottom:8px; border:1px dashed var(--accent-border); border-radius:2px; background:color-mix(in srgb, var(--accent-surface) 45%, var(--surface)); }
+.bulk .input, .bulk .select { min-height:26px; padding:2px 6px; font-size:12px; }
+@media (max-width: 960px) {
+  .dlg-body { grid-template-columns:1fr; overflow:auto; }
+  .dlg-body > div { overflow:visible; }
+  .dlg-body > div + div { border-left:0; border-top:1px solid var(--border); }
+}
+.prep-card { max-width:740px; }
+.prep-card p { margin:0; }
+.prep-field, .row-value { display:grid; align-items:center; grid-template-columns:minmax(130px,1fr) minmax(170px,1.2fr); gap:4px 20px; border-top:1px solid var(--border); padding:12px 0; }
+.prep-field label { display:grid; gap:2px; overflow-wrap:anywhere; }
+.prep-field code, .row-value code { font:600 13px/20px var(--mono); }
+.prep-field > div, .prep-actions { display:flex; align-items:center; gap:10px; }
+.prep-actions { flex-wrap:wrap; padding-top:10px; }
+.prep-field .input { width:150px; max-width:70%; font-family:var(--mono); }
+.prep-field .input[aria-invalid=true] { border-color:var(--negative); }
+.prep-field .err { grid-column:2; }
+.prep-field .err:empty { display:none; }
+.row-value { grid-template-columns:1fr 1fr 1fr; }
+.run-step:disabled { opacity:.6; cursor:not-allowed; }
+.run-step:disabled .st { color:var(--text-2); }
+.run-grid { grid-template-columns:minmax(180px,240px) minmax(0,1fr); }
+.run-detail, .run-detail .card { min-width:0; }
+.run-detail .card { flex:none; }
+@media (max-width:900px) {
+  .run-grid { grid-template-columns:1fr; grid-template-rows:auto 1fr; }
+  .run-list { display:flex; flex-wrap:wrap; }
+  .run-step { width:auto; padding:0 8px; flex:auto; gap:4px; }
+  .run-step .st { display:none; }
+}
+@media (max-width:600px) {
+  .prep-field { grid-template-columns:1fr; }
+  .prep-field .err { grid-column:1; }
+  .run-detail { padding:8px; }
+}
+</style>
+</head>
+<body>
+<div class="app" id="fp">
+  <header class="menubar">
+    <span class="brand"><i aria-hidden="true"></i>Flow Pilot</span>
+    <span class="menu">文件</span><span class="menu">编辑</span><span class="menu">视图</span><span class="menu">工作流</span>
+    <span class="spacer"></span>
+    <span class="badge-proto">原型 · 数据处理步骤（方程式）</span>
+    <button type="button" class="btn sm" id="themeBtn">深色</button>
+  </header>
+  <div class="body">
+    <nav class="activity" aria-hidden="true">
+      <span><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10"/></svg></span>
+      <span class="on"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="7" height="6" rx="1"/><rect x="14" y="15" width="7" height="6" rx="1"/><path d="M6.5 9v3.5a2 2 0 0 0 2 2H17.5V15"/></svg></span>
+    </nav>
+    <aside class="explorer" aria-label="资源管理器">
+      <h2>工作流</h2>
+      <h3>流程定义</h3>
+      <button type="button" class="tree-item" data-open="draft"><span>Chianti 红酒分析</span><span class="tag draft" id="treeDraftTag"></span></button>
+      <h3>已发布修订（只读）</h3>
+      <div id="treeRevisions"></div>
+      <h3>运行</h3>
+      <div id="treeRuns"></div>
+    </aside>
+    <main class="main">
+      <div class="tabstrip" role="tablist" aria-label="文档">
+        <button type="button" class="doc-tab" role="tab" id="tabDesigner" aria-selected="true" aria-controls="wsDesigner">工作流设计器 · Chianti 红酒分析</button>
+        <button type="button" class="doc-tab" role="tab" id="tabRun" aria-selected="false" aria-controls="wsRun">运行追溯 · R-0007</button>
+      </div>
+
+      <section class="workspace" id="wsDesigner" role="tabpanel" aria-labelledby="tabDesigner">
+        <div class="toolbar" role="toolbar" aria-label="工作流命令">
+          <div class="group">
+            <button type="button" class="btn primary" id="publishBtn">发布修订</button>
+            <button type="button" class="btn" id="saveBtn">保存草稿</button>
+            <button type="button" class="btn" id="validateBtn">校验定义</button>
+            <button type="button" class="btn" id="startRun">新建模拟运行</button>
+            <button type="button" class="btn text" id="backDraftBtn" hidden>返回草稿</button>
+          </div>
+          <span class="status-text" id="toolbarStatus" role="status" aria-live="polite"></span>
+        </div>
+        <div id="designerBanner"></div>
+        <div class="split">
+          <section class="canvas-wrap" aria-label="流程画布">
+            <div class="legend">
+              <span><span class="ln"></span>控制流</span>
+              <span><span class="ln d"></span>数据绑定</span>
+              <span id="nodeSummary"></span>
+              <span class="sum">画布位置独立于定义</span>
+            </div>
+            <div class="canvas"><div class="canvas-inner" id="canvasInner"></div></div>
+          </section>
+          <aside class="inspector" aria-label="流程检查器">
+            <h2 id="inspectorTitle">流程检查器</h2>
+            <div class="itabs" role="tablist" aria-label="检查器视图">
+              <button type="button" class="itab" role="tab" data-itab="0">属性</button>
+              <button type="button" class="itab" role="tab" data-itab="1">定义 JSON</button>
+              <button type="button" class="itab" role="tab" data-itab="2">校验</button>
+            </div>
+            <div class="ipanel" id="ipanel" role="tabpanel"></div>
+          </aside>
+        </div>
+        <div class="footer"><span id="footerLeft" aria-live="polite"></span><span id="footerRight"></span></div>
+      </section>
+
+      <section class="workspace" id="wsRun" role="tabpanel" aria-labelledby="tabRun" hidden>
+        <div class="toolbar">
+          <div class="group"><select class="select" id="runSelect" aria-label="切换运行" style="width:auto"></select>
+            <span class="status-text" id="runTitle"></span><button class="btn sm" id="anotherRun">新建模拟运行</button></div>
+          <label class="status-text">访问环境
+            <select class="select" id="envSelect" style="width:auto;min-height:26px;margin-left:6px">
+              <option value="local">本地开发</option>
+              <option value="remote">非本地（只读追溯）</option>
+            </select>
+          </label>
+        </div>
+        <div id="runBanner"></div>
+        <div class="run-grid">
+          <nav class="run-list" aria-label="运行节点" id="runList"></nav>
+          <div class="run-detail" id="runDetail" aria-live="polite"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <footer class="statusbar"><span>Phoenix · Lambda 35 · 已连接（模拟）</span><span class="sp"></span><span>表达式引擎 parser 2.0 · semantics 2</span></footer>
+  <dialog class="dlg" id="stepDlg" aria-labelledby="edTitle">
+    <div class="dlg-in">
+      <div class="dlg-hd"><span id="edTitle">编辑处理步骤</span><span class="sp"></span><span class="help" id="edSub"></span><button type="button" class="btn icon" id="ed-x" aria-label="关闭">✕</button></div>
+      <div class="dlg-body"><div id="edVars" aria-label="变量"></div><div id="edList" aria-label="步骤列表"></div><div id="edDetail" aria-label="步骤详情"></div></div>
+      <div class="dlg-ft" id="edFoot"></div>
+    </div>
+  </dialog>
+  <datalist id="unitList"><option value="Abs"><option value="%T"><option value="%R"><option value="mm"><option value="mg/L"><option value="g/L"><option value="mol/L"><option value="nm"></datalist>
+</div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+  /* ================= Engine metadata ================= */
+  const ENGINE = { formatVersion: 2, processor: 'expression-steps/1', parser: '2.0', semantics: '2', numericPolicy: 'binary64' };
+  // Scalar math functions (phase 1). Spectrum functions take an optional spectrum variable as first argument.
+  const MATH = {
+    abs: { v: '1', n: [1, 1], f: Math.abs, sig: 'abs(x)' }, sqrt: { v: '1', n: [1, 1], f: Math.sqrt, sig: 'sqrt(x)' },
+    ln: { v: '1', n: [1, 1], f: Math.log, sig: 'ln(x)' }, log: { v: '1', n: [1, 1], f: Math.log10, sig: 'log(x)' },
+    exp: { v: '1', n: [1, 1], f: Math.exp, sig: 'exp(x)' },
+    min: { v: '1', n: [2, 8], f: Math.min, sig: 'min(a, b, …)' }, max: { v: '1', n: [2, 8], f: Math.max, sig: 'max(a, b, …)' },
+  };
+  const SPEC_FUNCS = { YVal: { v: '1', sig: 'YVal(x) · YVal([S], x)', desc: '取光谱在横坐标 x 处的纵坐标值；不插值' } };
+  const PLANNED = [
+    ['YMax', 'YMax([S], x1, x2)', '区间最大纵坐标'], ['YMin', 'YMin([S], x1, x2)', '区间最小纵坐标'],
+    ['XYMax', 'XYMax([S], x1, x2)', '最大值所在横坐标'], ['XYMin', 'XYMin([S], x1, x2)', '最小值所在横坐标'],
+    ['Area', 'Area([S], x1, x2[, b1, b2])', '曲线下面积（可选斜基线）'], ['Height', 'Height([S], x, b1, b2)', '扣除斜基线的峰高'],
+    ['PeakX', 'PeakX([S], x1, x2, 阈值, 峰/谷, 插值)', '峰位'], ['XVal', 'XVal([S], y)', '纵坐标反查横坐标'],
+    ['Npts', 'Npts([S])', '数据点数'], ['Interval', 'Interval([S])', '数据间隔'], ['Start', 'Start([S])', '起点'], ['End', 'End([S])', '终点'],
+    ['If', 'If(cond, a, b)', '条件取值'], ['Smooth', 'Smooth([S], …)', '平滑，输出光谱'], ['Derivative', 'Derivative([S], n, …)', '导数，输出光谱'],
+  ].map(([name, sig, desc]) => ({ name, sig, desc }));
+
+  /* ================= Acquisition methods & spectra ================= */
+  const METHODS = {
+    'm-chianti': { name: 'Chianti 扫描 · V3', start: 380, end: 780, step: 1, ordinate: 'Abs' },
+    'm-survey': { name: 'Survey 粗扫 · V1', start: 381, end: 776, step: 5, ordinate: 'Abs' },
+    'm-trans': { name: '透过率扫描 · V1', start: 380, end: 780, step: 1, ordinate: '%T' },
+  };
+  const ORD_LABEL = { Abs: '吸光度 Abs', '%T': '透过率 %T', Energy: '能量' };
+  function makeSpectrum(id, label, methodId, scale) {
+    const m = METHODS[methodId]; const pts = new Map();
+    for (let w = m.start; w <= m.end; w += m.step) {
+      let a = scale * (0.62 * Math.exp(-(((w - 522) / 58) ** 2)) + 0.30 * Math.exp(-(((w - 410) / 95) ** 2)) + 0.05);
+      if (m.ordinate === '%T') a = 100 * Math.pow(10, -a);
+      pts.set(w, Math.round(a * 1e4) / 1e4);
+    }
+    return { id, label, methodId, ordinate: m.ordinate, pts };
+  }
+  const SPECTRA = [
+    makeSpectrum('S-0142', 'S-0142 · 样品 A · Chianti 扫描', 'm-chianti', 1.0),
+    makeSpectrum('S-0143', 'S-0143 · 样品 B · Chianti 扫描', 'm-chianti', 0.82),
+    makeSpectrum('S-0099', 'S-0099 · 粗扫 · 5 nm 间隔', 'm-survey', 0.95),
+    makeSpectrum('S-0150', 'S-0150 · 透过率扫描 %T', 'm-trans', 1.0),
+  ];
+
+  /* ================= Parser ================= */
+  function tokenize(src) {
+    const toks = []; let i = 0;
+    while (i < src.length) {
+      const c = src[i];
+      if (/\s/.test(c)) { i++; continue; }
+      if (c === '[') {
+        const j = src.indexOf(']', i);
+        if (j < 0) throw { pos: i, len: src.length - i, message: '变量引用缺少右方括号 ]' };
+        const name = src.slice(i + 1, j);
+        if (!NAME_RE.test(name)) throw { pos: i, len: j - i + 1, message: `变量名“${name}”不合法` };
+        toks.push({ t: 'var', v: name, pos: i, len: j - i + 1 }); i = j + 1; continue;
+      }
+      const num = /^(\d+(\.\d+)?([eE][+-]?\d+)?)/.exec(src.slice(i));
+      if (num) { toks.push({ t: 'num', v: Number(num[1]), pos: i, len: num[1].length }); i += num[1].length; continue; }
+      const id = /^[A-Za-z_][A-Za-z0-9_]*/.exec(src.slice(i));
+      if (id) { toks.push({ t: 'id', v: id[0], pos: i, len: id[0].length }); i += id[0].length; continue; }
+      if ('+-*/(),'.includes(c)) { toks.push({ t: c, pos: i, len: 1 }); i++; continue; }
+      throw { pos: i, len: 1, message: `不支持的字符“${c}”` };
+    }
+    return toks;
+  }
+  function parse(src) {
+    if (!src.trim()) throw { pos: 0, len: 0, message: '表达式为空' };
+    if (src.length > 512) throw { pos: 512, len: src.length - 512, message: '表达式超过 512 字符上限' };
+    const toks = tokenize(src); let k = 0, depth = 0;
+    const peek = () => toks[k]; const eat = (t) => (toks[k] && toks[k].t === t ? toks[k++] : null);
+    const end = () => ({ pos: src.length, len: 0 });
+    function expr() { let n = term(); while (peek() && (peek().t === '+' || peek().t === '-')) { const op = toks[k++]; n = { k: 'bin', op: op.t, a: n, b: term(), pos: op.pos, len: 1 }; } return n; }
+    function term() { let n = unary(); while (peek() && (peek().t === '*' || peek().t === '/')) { const op = toks[k++]; n = { k: 'bin', op: op.t, a: n, b: unary(), pos: op.pos, len: 1 }; } return n; }
+    function unary() { const m = eat('-'); if (m) return { k: 'neg', a: unary(), pos: m.pos, len: 1 }; return primary(); }
+    function primary() {
+      const t = peek();
+      if (!t) throw { ...end(), message: '表达式不完整' };
+      if (++depth > 32) throw { pos: t.pos, len: t.len, message: '嵌套层级超过 32 层上限' };
+      try {
+        if (t.t === 'num') { k++; return { k: 'num', v: t.v, pos: t.pos, len: t.len }; }
+        if (t.t === 'var') { k++; return { k: 'var', name: t.v, pos: t.pos, len: t.len }; }
+        if (t.t === 'id') {
+          k++;
+          if (!eat('(')) throw { pos: t.pos, len: t.len, message: `“${t.v}”不是函数调用；变量须写作 [${t.v}]` };
+          const args = [];
+          if (!eat(')')) { do { args.push(expr()); } while (eat(',')); if (!eat(')')) throw { ...(peek() || end()), message: '函数调用缺少右括号 )' }; }
+          return { k: 'call', name: t.v, args, pos: t.pos, len: t.len };
+        }
+        if (eat('(')) { const n = expr(); if (!eat(')')) throw { ...(peek() || end()), message: '缺少右括号 )' }; return n; }
+        throw { pos: t.pos, len: t.len, message: `此处不应出现“${src.substr(t.pos, t.len)}”` };
+      } finally { depth--; }
+    }
+    const ast = expr();
+    if (k < toks.length) { const t = toks[k]; throw { pos: t.pos, len: t.len, message: `多余的“${src.substr(t.pos, t.len)}”` }; }
+    return ast;
+  }
+  const constValue = (n) => (n.k === 'num' ? n.v : n.k === 'neg' && n.a.k === 'num' ? -n.a.v : null);
+
+  /* ================= Compile: scope, types, ordering ================= */
+  // cfg: { inputs: { spectrumName, runInputs:[{name,unit}] }, steps:[{name, expression, unit, publish}] }
+  function compile(cfg, method) {
+    const d = []; const scope = new Map(); const funcsUsed = new Set(); const plans = [];
+    const laterNames = new Map(cfg.steps.map((s, i) => [s.name, i]));
+    const add = (x) => d.push(x);
+    scope.set(cfg.inputs.spectrumName, { type: 'spec', unit: method ? method.ordinate : '?', origin: 'input' });
+    cfg.inputs.runInputs.forEach((r, i) => {
+      if (!NAME_RE.test(r.name)) add({ where: 'input', row: i, field: 'name', message: `运行输入第 ${i + 1} 行：变量名不合法` });
+      else if (scope.has(r.name)) add({ where: 'input', row: i, field: 'name', message: `运行输入“${r.name}”与已有变量重名` });
+      else scope.set(r.name, { type: 'num', unit: r.unit, origin: 'input' });
+    });
+    cfg.steps.forEach((s, i) => {
+      const here = (x) => add({ where: 'step', step: i, ...x });
+      let ast = null; let type = null;
+      if (!NAME_RE.test(s.name)) here({ field: 'name', message: '变量名只能包含字母、数字和下划线，且不能以数字开头' });
+      else if (scope.has(s.name)) here({ field: 'name', message: `变量“${s.name}”已定义（${scope.get(s.name).origin === 'input' ? '预定义输入' : '前面的步骤'}），每个变量只能赋值一次` });
+      try { ast = parse(s.expression); } catch (e) { here({ field: 'expr', pos: e.pos, len: e.len, message: e.message }); }
+      if (ast) {
+        const tc = (n) => {
+          switch (n.k) {
+            case 'num': return 'num';
+            case 'var': {
+              const v = scope.get(n.name);
+              if (v) return v.type;
+              const later = laterNames.get(n.name);
+              here({ field: 'expr', pos: n.pos, len: n.len, message: later !== undefined && later >= i ? `[${n.name}] 在第 ${later + 1} 步才定义；只能引用预定义输入和之前步骤的变量` : `未定义变量 [${n.name}]` });
+              return null;
+            }
+            case 'neg': case 'bin': {
+              const ts = n.k === 'neg' ? [tc(n.a)] : [tc(n.a), tc(n.b)];
+              if (ts.includes('spec')) { here({ field: 'expr', pos: n.pos, len: n.len, message: '光谱参与的算术运算（光谱型输出）将在阶段 2 支持；当前步骤只能输出数值' }); return null; }
+              return ts.includes(null) ? null : 'num';
+            }
+            case 'call': {
+              if (n.name === 'YVal') {
+                funcsUsed.add('YVal');
+                if (n.args.length < 1 || n.args.length > 2) { here({ field: 'expr', pos: n.pos, len: n.len, message: 'YVal 的写法为 YVal(x) 或 YVal([光谱变量], x)' }); return null; }
+                let xArg = n.args[n.args.length - 1];
+                if (n.args.length === 2) {
+                  const sArg = n.args[0];
+                  if (sArg.k !== 'var' || (scope.get(sArg.name) || {}).type !== 'spec') { tc(sArg); here({ field: 'expr', pos: sArg.pos, len: sArg.len, message: 'YVal 的第一个参数必须是光谱变量，例如 [Spectrum]' }); }
+                }
+                const xt = tc(xArg);
+                if (xt === 'spec') here({ field: 'expr', pos: xArg.pos, len: xArg.len, message: 'YVal 的横坐标必须是数值' });
+                const xv = constValue(xArg);
+                if (xv !== null && method) {
+                  const onGrid = xv >= method.start && xv <= method.end && Math.abs(((xv - method.start) / method.step) - Math.round((xv - method.start) / method.step)) < 1e-9;
+                  if (!onGrid) here({ field: 'expr', pos: xArg.pos, len: xArg.len, message: `${xv} nm 不在采集方法的采样点上（${method.start}–${method.end} nm，间隔 ${method.step} nm）；YVal 不插值` });
+                }
+                return 'num';
+              }
+              const f = MATH[n.name];
+              if (!f) {
+                const planned = PLANNED.some((p) => p.name === n.name);
+                here({ field: 'expr', pos: n.pos, len: n.len, message: planned ? `函数 ${n.name} 已规划、尚未开放` : `函数“${n.name}”不在可信函数清单中` }); n.args.forEach(tc); return null;
+              }
+              funcsUsed.add(n.name);
+              if (n.args.length < f.n[0] || n.args.length > f.n[1]) here({ field: 'expr', pos: n.pos, len: n.len, message: `${n.name} 需要 ${f.n[0] === f.n[1] ? f.n[0] : f.n[0] + '–' + f.n[1]} 个参数` });
+              const ts = n.args.map(tc);
+              if (ts.includes('spec')) { here({ field: 'expr', pos: n.pos, len: n.len, message: `${n.name} 只接受数值参数` }); return null; }
+              return 'num';
+            }
+          }
+          return null;
+        };
+        type = tc(ast);
+        if (type === 'spec') here({ field: 'expr', pos: ast.pos, len: ast.len, message: '步骤只能输出数值，请使用 YVal 读取光谱值' });
+      }
+      if (ast && ast.k === 'call' && ast.name === 'YVal' && method && s.unit && s.unit !== method.ordinate) here({ field: 'unit', message: `单位“${s.unit.trim()}”与光谱纵坐标 ${method.ordinate} 不一致` });
+      if (NAME_RE.test(s.name) && !scope.has(s.name)) scope.set(s.name, { type: type || 'num', unit: s.unit, origin: 'step', step: i });
+      plans.push({ ast, type });
+    });
+    if (!cfg.steps.some((s) => s.publish)) add({ where: 'node', message: '至少需要一个步骤登记为正式结果' });
+    if (!method) add({ where: 'node', message: '光谱输入未绑定采集节点' });
+    return { diagnostics: d, plans, funcsUsed: [...funcsUsed].sort(), scope };
+  }
+
+  /* ================= Evaluate ================= */
+  function execute(cfg, plans, spectrum, runValues, method) {
+    if (spectrum.ordinate !== method.ordinate) throw { code: 'OrdinateMismatch', message: `原谱纵坐标为 ${spectrum.ordinate}，与方法声明的 ${method.ordinate} 不一致` };
+    const env = Object.create(null);
+    env[cfg.inputs.spectrumName] = { t: 'spec', s: spectrum };
+    for (const r of cfg.inputs.runInputs) {
+      const v = runValues[r.name];
+      if (!Number.isFinite(v) || v <= 0) throw { code: 'InvalidRunInput', message: `运行输入 ${r.name} 必须为有限正数` };
+      env[r.name] = { t: 'num', v };
+    }
+    const results = [];
+    const ev = (n, si) => {
+      switch (n.k) {
+        case 'num': return n.v;
+        case 'var': return env[n.name].t === 'num' ? env[n.name].v : env[n.name];
+        case 'neg': return -ev(n.a, si);
+        case 'bin': {
+          const a = ev(n.a, si), b = ev(n.b, si);
+          if (n.op === '+') return a + b; if (n.op === '-') return a - b; if (n.op === '*') return a * b;
+          if (b === 0) throw { code: 'DivideByZero', step: si, message: `第 ${si + 1} 步除零` };
+          return a / b;
+        }
+        case 'call': {
+          if (n.name === 'YVal') {
+            const sp = n.args.length === 2 ? ev(n.args[0], si).s : env[cfg.inputs.spectrumName].s;
+            const x = ev(n.args[n.args.length - 1], si);
+            if (!Number.isFinite(x)) throw { code: 'InvalidAbscissa', step: si, message: `第 ${si + 1} 步：YVal 横坐标不是有限值` };
+            const key = [...sp.pts.keys()].find((w) => Math.abs(w - x) < 1e-9);
+            if (key === undefined) throw { code: 'MissingSample', step: si, message: `第 ${si + 1} 步：原谱在 ${x} nm 没有采样点（不插值、不补零）` };
+            const y = sp.pts.get(key);
+            if (!Number.isFinite(y)) throw { code: 'NonFinite', step: si, message: `第 ${si + 1} 步：原谱在 ${x} nm 的读数不是有限值` };
+            return y;
+          }
+          return MATH[n.name].f(...n.args.map((a) => ev(a, si)));
+        }
+      }
+      throw { message: '未知节点' };
+    };
+    cfg.steps.forEach((s, i) => {
+      const v = ev(plans[i].ast, i);
+      if (!Number.isFinite(v)) throw { code: 'NonFinite', step: i, message: `第 ${i + 1} 步结果不是有限值` };
+      env[s.name] = { t: 'num', v };
+      results.push({ name: s.name, value: v, unit: s.unit, publish: s.publish });
+    });
+    return results;
+  }
+  const fmt = (x) => (Math.abs(x) >= 1e5 || (Math.abs(x) < 1e-3 && x !== 0) ? x.toExponential(6) : String(Number(x.toPrecision(10))));
+
+  /* ================= Formula revision & snapshot ================= */
+  function canonical(cfg) { return JSON.stringify({ i: [cfg.inputs.spectrumName, cfg.inputs.runInputs.map((r) => [r.name, r.unit])], s: cfg.steps.map((s) => [s.name, s.expression, s.unit, s.publish]) }); }
+  function formulaRevision(cfg) { const c = canonical(cfg); let h = 0x811c9dc5; for (let i = 0; i < c.length; i++) { h ^= c.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return 'fr-' + h.toString(16).padStart(8, '0'); }
+  function snapshotOf(cfg, method, methodId) {
+    const { funcsUsed } = compile(cfg, method);
+    return { formulaRevision: formulaRevision(cfg), ...ENGINE, functions: funcsUsed.map((f) => ({ name: f, version: (SPEC_FUNCS[f] || MATH[f]).v })),
+      inputs: { spectrum: { name: cfg.inputs.spectrumName, source: '波长扫描.spectrum', methodRef: methodId, ordinate: method.ordinate }, runInputs: clone(cfg.inputs.runInputs).map(({ name, unit }) => ({ name, unit })) },
+      steps: clone(cfg.steps) };
+  }
+
+
+  /* ================= State ================= */
+  const NODES = [
+    { id: 'prep', type: 'manual.confirm', title: '制样确认', x: 16, y: 28, icon: 'check' },
+    { id: 'scan', type: 'measurement.scan', title: '波长扫描', x: 252, y: 28, icon: 'scan' },
+    { id: 'calc', type: 'processing.scientific', title: '红酒指标计算', x: 488, y: 28, icon: 'flask' },
+    { id: 'review', type: 'manual.confirm', title: '结果复核', x: 488, y: 176, icon: 'check' },
+    { id: 'reg', type: 'result.register', title: '结果登记', x: 252, y: 176, icon: 'clip' },
+  ];
+  const CONTROL = [['prep', 'scan'], ['scan', 'calc'], ['calc', 'review'], ['review', 'reg']];
+  const BIND = [['scan', 'calc'], ['calc', 'reg']];
+  const WINE_STEPS = [
+    { name: 'A420', expression: 'YVal(420)', unit: 'Abs', publish: false },
+    { name: 'A520', expression: 'YVal(520)', unit: 'Abs', publish: false },
+    { name: 'A620', expression: 'YVal(620)', unit: 'Abs', publish: false },
+    { name: 'Factor', expression: '10 / [PathLength]', unit: null, publish: false },
+    { name: 'ColourIntensity', expression: '0 + [A420]*[Factor] + [A520]*[Factor] + [A620]*[Factor]', unit: 'Abs', publish: true },
+    { name: 'Hue', expression: '[A420] / [A520]', unit: null, publish: true },
+  ];
+  const initialDraft = () => ({ scanMethodId: 'm-chianti', calc: { inputs: { spectrumName: 'Spectrum', runInputs: [{ name: 'PathLength', unit: 'mm' }] }, steps: clone(WINE_STEPS) } });
+  function freeze(draft, number, publishedAt) {
+    return { number, publishedAt, scanMethodId: draft.scanMethodId, method: clone(METHODS[draft.scanMethodId]), snapshot: snapshotOf(draft.calc, METHODS[draft.scanMethodId], draft.scanMethodId), calc: clone(draft.calc) };
+  }
+  const state = {
+    draft: initialDraft(), savedKey: '', draftVersion: 5, revisions: [], viewRevision: null, selected: 'calc', itab: 0,
+    lastValidation: null, status: '', statusKind: '', run: null, theme: 'light',
+  };
+  const v1 = initialDraft(); v1.calc.steps[4].expression = '[A420]*[Factor] + [A520]*[Factor] + [A620]*[Factor]';
+  state.revisions.push(freeze(v1, 1, '2026-12-08 10:12'), freeze(initialDraft(), 2, '2026-12-10 16:40'));
+  const draftKey = () => JSON.stringify(state.draft);
+  state.savedKey = draftKey();
+  const isDirty = () => draftKey() !== state.savedKey;
+  const latestRev = () => state.revisions[state.revisions.length - 1];
+  const readOnly = () => state.viewRevision !== null;
+  const view = () => { if (!readOnly()) return state.draft; const r = state.revisions.find((x) => x.number === state.viewRevision); return { scanMethodId: r.scanMethodId, calc: r.calc }; };
+  const methodOf = (v) => METHODS[v.scanMethodId];
+  const draftDiagnostics = () => compile(state.draft.calc, methodOf(state.draft)).diagnostics;
+  const draftMatchesLatest = () => { const r = latestRev(); return r.snapshot.formulaRevision === formulaRevision(state.draft.calc) && r.scanMethodId === state.draft.scanMethodId; };
+
+  /* ================= Canvas ================= */
+  const ICONS = {
+    check: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
+    scan: '<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10"/>',
+    flask: '<path d="M10 2v7.5L4.5 19a2 2 0 0 0 1.7 3h11.6a2 2 0 0 0 1.7-3L14 9.5V2M8.5 2h7M7 16h10"/>',
+    clip: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4"/>',
+  };
+  const NODE_H = 58;
+  function edgePath(a, b, dashed) {
+    const A = NODES.find((n) => n.id === a), B = NODES.find((n) => n.id === b);
+    if (A.y === B.y) {
+      const lr = A.x < B.x; const off = dashed ? 14 : 0;
+      const p = [lr ? A.x + 204 : A.x, A.y + NODE_H / 2 + off], q = [lr ? B.x : B.x + 204, B.y + NODE_H / 2 + off];
+      return `M${p[0]},${p[1]} L${q[0]},${q[1]}`;
+    }
+    const down = A.y < B.y; const off = dashed ? -90 : 0;
+    const p = [A.x + 150 + off, down ? A.y + NODE_H : A.y], q = [B.x + 150 + off, down ? B.y : B.y + NODE_H]; const my = (p[1] + q[1]) / 2;
+    return `M${p[0]},${p[1]} C${p[0]},${my} ${q[0]},${my} ${q[0]},${q[1]}`;
+  }
+  function renderCanvas() {
+    const v = view(); const diags = readOnly() ? [] : draftDiagnostics();
+    let svg = `<svg width="710" height="280" aria-hidden="true"><defs>
+      <marker id="mc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--border-strong)"/></marker>
+      <marker id="mb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--teal)"/></marker></defs>`;
+    CONTROL.forEach(([a, b]) => { svg += `<path d="${edgePath(a, b, false)}" fill="none" stroke="var(--border-strong)" stroke-width="1.5" marker-end="url(#mc)"/>`; });
+    BIND.forEach(([a, b]) => { svg += `<path d="${edgePath(a, b, true)}" fill="none" stroke="var(--teal)" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#mb)"/>`; });
+    svg += '</svg>';
+    const cards = NODES.map((n) => {
+      let sub = n.type, dot = '';
+      if (n.type === 'processing.scientific') {
+        const pubs = v.calc.steps.filter((s) => s.publish).map((s) => s.name);
+        sub = `${v.calc.steps.length} 步 → ${pubs.join(', ') || '无结果'}`;
+        dot = `<span class="dot ${diags.length ? 'err' : 'ok'}" title="${diags.length ? '存在诊断' : '配置有效'}"></span>`;
+      } else if (n.type === 'measurement.scan') sub = `${methodOf(v).name} · ${methodOf(v).ordinate}`;
+      return `<button type="button" class="node" data-node="${n.id}" style="left:${n.x}px;top:${n.y}px" aria-pressed="${state.selected === n.id}">
+        <span class="hd"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">${ICONS[n.icon]}</svg>${esc(n.title)}${dot}</span>
+        <span class="bd">${esc(sub)}</span></button>`;
+    }).join('');
+    $('canvasInner').innerHTML = svg + cards;
+  }
+
+  /* ================= Summary (derived from the steps) ================= */
+  function walk(n, fn) { if (!n) return; fn(n); if (n.a) walk(n.a, fn); if (n.b) walk(n.b, fn); if (n.args) n.args.forEach((x) => walk(x, fn)); }
+  function analyse(cfg, method) {
+    const c = compile(cfg, method); const xs = new Set(); let dynamic = false;
+    c.plans.forEach((p) => walk(p.ast, (n) => { if (n.k === 'call' && n.name === 'YVal' && n.args.length) { const x = constValue(n.args[n.args.length - 1]); if (x === null) dynamic = true; else xs.add(x); } }));
+    return { ...c, wavelengths: [...xs].sort((a, b) => a - b), dynamic };
+  }
+  function kvSnapshot(s) {
+    return `<dl class="kv"><dt>FormulaRevision</dt><dd>${s.formulaRevision}</dd><dt>格式版本</dt><dd>${s.formatVersion}</dd><dt>Processor</dt><dd>${s.processor}</dd>
+      <dt>解析器 / 语义</dt><dd>${s.parser} / ${s.semantics}</dd><dt>数值策略</dt><dd>${s.numericPolicy}</dd>
+      <dt>函数版本</dt><dd>${s.functions.map((f) => `${f.name}@${f.version}`).join(', ') || '—'}</dd>
+      <dt>光谱输入</dt><dd>[${esc(s.inputs.spectrum.name)}] ← ${esc(s.inputs.spectrum.source)} · ${esc(s.inputs.spectrum.ordinate)}</dd></dl>`;
+  }
+  function renderProcessingSummary() {
+    const ro = readOnly(); const v = view(); const cfg = v.calc; const m = methodOf(v);
+    const a = analyse(cfg, m); const results = cfg.steps.filter((s) => s.publish); const inter = cfg.steps.filter((s) => !s.publish);
+    const diags = a.diagnostics;
+    const snap = ro ? state.revisions.find((x) => x.number === state.viewRevision).snapshot : null;
+    return `<div class="stack">
+      <div><div style="font:600 14px/20px var(--font)">节点属性</div><div class="help">processing.scientific · 2</div></div>
+      <div class="field"><label for="f-title">节点名称</label><input id="f-title" class="input" value="${esc(NODES.find((n) => n.id === 'calc').title)}" ${ro ? 'readonly' : ''}></div>
+      <section class="section" aria-label="处理过程摘要"><div class="sh"><span>处理过程</span><span class="help">${cfg.steps.length} 步 · ${formulaRevision(cfg)}</span></div><div class="sb">
+        <div class="sum-grid">
+          <span class="flabel">输入</span>
+          <div class="sum-list">
+            <div><code>[${esc(cfg.inputs.spectrumName)}]</code> <span class="typ spec">光谱</span> <span class="help">← ${esc(NODES.find((n) => n.id === 'scan').title)} · ${esc(m.ordinate)} · ${m.start}–${m.end} nm / ${m.step} nm</span></div>
+            ${cfg.inputs.runInputs.map((r) => `<div><code>[${esc(r.name)}]</code> <span class="typ num">数值</span> <span class="help">样品行字段 · ${esc(r.unit || '无单位')}</span></div>`).join('')}
+          </div>
+          <span class="flabel">读取位置</span>
+          <div>${a.wavelengths.length ? a.wavelengths.map((x) => `<span class="chip">${x} nm</span>`).join('') : '<span class="help">无</span>'}${a.dynamic ? '<span class="chip">动态位置</span>' : ''}</div>
+          <span class="flabel">中间变量</span>
+          <div>${inter.length ? inter.map((s) => `<code class="chip">${esc(s.name || '?')}</code>`).join('') : '<span class="help">无</span>'}</div>
+        </div>
+        <table class="tbl"><thead><tr><th>结果</th><th>单位</th><th>表达式</th></tr></thead><tbody>
+          ${results.length ? results.map((s) => `<tr><td class="m">${esc(s.name)}</td><td>${esc(s.unit || '—')}</td><td class="m ell" title="${esc(s.expression)}">${esc(s.expression)}</td></tr>`).join('') : '<tr><td colspan="3" class="help">尚未指定登记结果</td></tr>'}
+        </tbody></table>
+        ${diags.length ? `<div class="help err">${diags.length} 项问题：${esc(diags[0].message)}${diags.length > 1 ? ' …' : ''}</div>` : '<div class="help" style="color:var(--positive)">配置有效</div>'}
+        <button type="button" class="btn ${ro ? '' : 'primary'}" id="openEditor" style="align-self:flex-start">${ro ? '查看处理步骤…' : '编辑处理步骤…'}</button>
+      </div></section>
+      ${snap ? `<section class="section"><div class="sh"><span>冻结快照 · V${state.viewRevision}</span></div><div class="sb">${kvSnapshot(snap)}</div></section>` : ''}
+    </div>`;
+  }
+
+  /* ================= Inspector shell ================= */
+  function renderInspector() {
+    const node = NODES.find((n) => n.id === state.selected);
+    $('inspectorTitle').textContent = node ? `节点检查器 · ${node.title}` : '流程检查器';
+    document.querySelectorAll('.itab').forEach((b) => b.setAttribute('aria-selected', String(Number(b.dataset.itab) === state.itab)));
+    const p = $('ipanel'); const a = document.activeElement;
+    const focusId = a && p.contains(a) && a.id ? a.id : null;
+    const v = view();
+    if (state.itab === 1) {
+      p.innerHTML = `<pre class="json">${esc(JSON.stringify({ definitionId: 'chianti-wine', nodes: NODES.map((n) => n.id === 'calc'
+        ? { id: n.id, typeId: n.type, typeVersion: 2, title: n.title, config: { formatVersion: ENGINE.formatVersion, ...v.calc } }
+        : n.id === 'scan' ? { id: n.id, typeId: n.type, config: { methodRevisionId: v.scanMethodId } } : { id: n.id, typeId: n.type, title: n.title }),
+        bindings: [{ from: 'scan.spectrum', to: `calc.${v.calc.inputs.spectrumName}` }, ...v.calc.steps.filter((s) => s.publish).map((s) => ({ from: `calc.${s.name}`, to: 'reg.results' }))] }, null, 2))}</pre>`;
+    } else if (state.itab === 2) {
+      const val = state.lastValidation;
+      if (!val) p.innerHTML = '<span class="help">尚未校验当前定义。</span>';
+      else if (val.key !== draftKey()) p.innerHTML = '<span class="help">定义已变化，请重新校验。</span>';
+      else if (!val.diags.length) p.innerHTML = '<span class="status-text ok">定义校验通过。</span>';
+      else p.innerHTML = `<ul class="diag">${val.diags.map((d, i) => `<li><button type="button" data-locate="${i}">${d.where === 'step' ? `第 ${d.step + 1} 步` : d.where === 'input' ? '预定义变量' : '节点'}</button><span>${esc(d.message)}</span></li>`).join('')}</ul>`;
+    } else if (node.type === 'processing.scientific') p.innerHTML = renderProcessingSummary();
+    else if (node.type === 'measurement.scan') {
+      const m = methodOf(v);
+      p.innerHTML = `<div class="stack"><div><div style="font:600 14px/20px var(--font)">节点属性</div><div class="help">measurement.scan · 1</div></div>
+        <div class="field"><label for="f-method">已发布采集方法</label><select class="select" id="f-method" ${readOnly() ? 'disabled' : ''}>
+          ${Object.entries(METHODS).map(([k, mm]) => `<option value="${k}" ${k === v.scanMethodId ? 'selected' : ''}>${esc(mm.name)} (${mm.start}→${mm.end} nm · ${mm.step} nm · ${mm.ordinate})</option>`).join('')}</select></div>
+        <dl class="kv"><dt>输出端口</dt><dd>spectrum</dd><dt>纵坐标</dt><dd>${esc(ORD_LABEL[m.ordinate] || m.ordinate)}</dd><dt>采样</dt><dd>${m.start}–${m.end} nm · 间隔 ${m.step} nm</dd></dl>
+        <span class="help">切换方法后，处理节点中 [${esc(v.calc.inputs.spectrumName)}] 的纵坐标和 YVal 采样点校验会随之变化。</span></div>`;
+    } else if (node.id === 'prep') {
+      p.innerHTML = `<div class="stack"><section class="section"><div class="sh">制样确认 · 样品行字段</div><div class="sb">
+        <span class="help">由处理节点声明，运行时按同名变量取值。此处只展示字段，不保存样品值。</span>
+        ${v.calc.inputs.runInputs.map(r => `<div class="row-value"><code>${esc(r.name)}</code><span>数值</span><span>${esc(r.unit ?? '—')}</span></div>`).join('') || '无必填数值字段'}
+        </div></section><span class="help">选择“新建模拟运行”体验已发布修订的制样录入。</span></div>`;
+    } else p.innerHTML = `<div class="stack"><div><div style="font:600 14px/20px var(--font)">节点属性</div><div class="help">${node.type} · 1</div></div><span class="help">原型只演示处理节点与采集方法对处理节点的影响。</span></div>`;
+    if (focusId && $(focusId)) $(focusId).focus();
+  }
+
+  /* ================= Chrome ================= */
+  function renderChrome() {
+    const ro = readOnly(); const diags = draftDiagnostics();
+    const canPublish = !ro && !isDirty() && !diags.length && !draftMatchesLatest();
+    $('publishBtn').disabled = !canPublish;
+    $('publishBtn').title = ro ? '只读修订' : isDirty() ? '请先保存草稿' : diags.length ? '存在诊断，无法发布' : draftMatchesLatest() ? '草稿与最新修订一致' : '发布并冻结处理步骤';
+    $('saveBtn').disabled = ro || !isDirty(); $('validateBtn').disabled = ro; $('backDraftBtn').hidden = !ro;
+    const st = $('toolbarStatus'); st.className = 'status-text ' + (state.statusKind || '');
+    st.textContent = state.status || (ro ? `正在查看已发布修订 V${state.viewRevision}（只读）` : isDirty() ? '草稿有未保存的修改' : '');
+    const r = latestRev(); const onDesigner = !$('wsDesigner').hidden;
+    $('designerBanner').innerHTML = ro ? `<div class="banner ro">已发布修订 V${state.viewRevision} 不可编辑。返回草稿修改后重新发布；既有正式结果不受影响。</div>`
+      : !draftMatchesLatest() ? `<div class="banner warn">草稿已偏离 V${r.number}；发布前运行仍使用 V${r.number} 冻结的步骤。</div>` : '';
+    $('treeDraftTag').textContent = `草稿 v${state.draftVersion}`;
+    const revision = state.viewRevision ?? r.number;
+    $('startRun').textContent = $('anotherRun').textContent = '新建模拟运行 · V' + revision;
+    document.querySelectorAll('[data-open^="run:"]').forEach(b => b.setAttribute('aria-current', String(!onDesigner && b.dataset.open === 'run:' + state.run.id)));
+    document.querySelector('[data-open="draft"]').setAttribute('aria-current', String(onDesigner && !ro));
+    $('treeRevisions').innerHTML = state.revisions.slice().reverse().map((x) => `<button type="button" class="tree-item" data-open="rev:${x.number}" aria-current="${onDesigner && state.viewRevision === x.number}"><span>V${x.number} · ${x.publishedAt}</span><span class="tag pub">已发布</span></button>`).join('');
+    $('footerLeft').textContent = `${NODES.length} 个节点 · ${CONTROL.length} 条控制边 · ${BIND.length} 个数据绑定` + (ro ? '' : ` · ${diags.length} 项诊断`);
+    $('footerRight').innerHTML = `${ro ? `只读 · V${state.viewRevision}` : `草稿版本 ${state.draftVersion}`} · <span style="color:var(--positive)">已发布 V${r.number}</span>`;
+    $('nodeSummary').textContent = state.selected === 'calc' ? formulaRevision(view().calc) : '';
+  }
+  function renderAll() { renderCanvas(); renderInspector(); renderChrome(); }
+  function setStatus(text, kind) { state.status = text; state.statusKind = kind || ''; renderChrome(); clearTimeout(setStatus.t); setStatus.t = setTimeout(() => { state.status = ''; state.statusKind = ''; renderChrome(); }, 3500); }
+
+  /* ================= Step editor dialog ================= */
+  const dlg = $('stepDlg');
+  const ed = { work: null, sel: 0, ro: false, origKey: '', caret: [0, 0], yval: null, msg: '', renameFrom: null, bulk: null, sugIdx: 0 };
+  /* Editor-level undo/redo: every change to the working copy is recorded, typing in one field is coalesced. */
+  const hist = { undo: [], redo: [], lastKey: '', lastAt: 0, restoring: false };
+  const snap = () => ({ work: clone(ed.work), sel: ed.sel, caret: ed.caret.slice() });
+  function pushHistory(pre, key) {
+    const now = Date.now();
+    if (key && key === hist.lastKey && now - hist.lastAt < 1000) { hist.lastAt = now; hist.redo = []; return; }
+    const top = hist.undo[hist.undo.length - 1];
+    if (!top || JSON.stringify(top.work) !== JSON.stringify(pre.work)) { hist.undo.push(pre); if (hist.undo.length > 200) hist.undo.shift(); }
+    hist.redo = []; hist.lastKey = key; hist.lastAt = now;
+  }
+  function restore(p, msg) {
+    hist.restoring = true; hist.lastKey = '';
+    ed.work = p.work; ed.sel = Math.min(p.sel, Math.max(ed.work.steps.length - 1, 0)); ed.caret = p.caret;
+    ed.yval = null; ed.bulk = null; ed.sugIdx = 0; ed.msg = msg;
+    renderEditor();
+    const el = $('ed-expr'); if (el) { el.focus(); try { el.setSelectionRange(ed.caret[0], ed.caret[1]); } catch (_) { /* n/a */ } }
+    setTimeout(() => { hist.restoring = false; }, 0);
+  }
+  function popDistinct(stack) { const cur = JSON.stringify(ed.work); let p = stack.pop(); while (p && JSON.stringify(p.work) === cur) p = stack.pop(); return p; }
+  function undo() { const p = popDistinct(hist.undo); if (!p) { ed.msg = '没有可撤销的操作'; return renderEditor(); } hist.redo.push(snap()); restore(p, `已撤销（还可撤销 ${hist.undo.length} 步）`); }
+  function redo() { const p = popDistinct(hist.redo); if (!p) { ed.msg = '没有可重做的操作'; return renderEditor(); } hist.undo.push(snap()); restore(p, '已重做'); }
+  const MATH_UI = [
+    ['abs', 'abs(x)', '绝对值'], ['sqrt', 'sqrt(x)', '平方根'], ['ln', 'ln(x)', '自然对数'], ['log', 'log(x)', '常用对数（以 10 为底）'],
+    ['exp', 'exp(x)', 'e 的 x 次方'], ['min', 'min(a, b, …)', '最小值（2–8 个参数）'], ['max', 'max(a, b, …)', '最大值（2–8 个参数）'],
+  ];
+  const HELP = Object.fromEntries([
+    ['YVal', 'YVal(x) · YVal([S], x)', '取光谱在横坐标 x（nm）处的纵坐标值。省略光谱参数时取输入光谱；纵坐标类型由采集方法决定（Abs / %T / 能量）。不插值，x 必须是采样点。'],
+    ...MATH_UI, ...PLANNED.map((p) => [p.name, p.sig, p.desc + '（规划中，尚未开放）']),
+  ].map(([n, s, d]) => [n.toLowerCase(), { name: n, sig: s, desc: d }]));
+  const edDirty = () => JSON.stringify(ed.work) !== ed.origKey;
+  const edMethod = () => methodOf(view());
+
+  function openEditor(stepIdx, focusField) {
+    const v = view(); ed.ro = readOnly(); ed.work = clone(v.calc); ed.origKey = JSON.stringify(ed.work);
+    ed.sel = Math.min(Math.max(stepIdx ?? 0, 0), Math.max(ed.work.steps.length - 1, 0)); ed.yval = null; ed.msg = ''; ed.bulk = null;
+    const s = ed.work.steps[ed.sel]; ed.caret = s ? [s.expression.length, s.expression.length] : [0, 0];
+    hist.undo = []; hist.redo = []; hist.lastKey = ''; ed.sugIdx = 0;
+    dlg.showModal(); renderEditor();
+    const el = $(focusField ? `ed-${focusField}` : 'ed-expr'); if (el) { el.focus(); }
+  }
+  function availableVars(i) {
+    const out = [{ name: ed.work.inputs.spectrumName, type: 'spec', note: '输入光谱', ok: true }];
+    ed.work.inputs.runInputs.forEach((r) => NAME_RE.test(r.name) && out.push({ name: r.name, type: 'num', note: `样品行字段 · ${r.unit || '无单位'}`, ok: true }));
+    ed.work.steps.forEach((s, j) => NAME_RE.test(s.name) && out.push({ name: s.name, type: 'num', note: j < i ? `第 ${j + 1} 步` : `第 ${j + 1} 步定义（不可在此引用）`, ok: j < i }));
+    return out;
+  }
+  function contextAt(text, pos) {
+    const before = text.slice(0, pos);
+    let m = /\[([A-Za-z0-9_]*)$/.exec(before);
+    if (m) return { kind: 'var', prefix: m[1], start: pos - m[0].length };
+    m = /(^|[^\[A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)$/.exec(before);
+    if (m) return { kind: 'fn', prefix: m[2], start: pos - m[2].length };
+    return null;
+  }
+  function enclosingFunc(text, pos) {
+    let depth = 0;
+    for (let i = pos - 1; i >= 0; i--) {
+      const c = text[i];
+      if (c === ')') depth++;
+      else if (c === '(') { if (depth === 0) { const m = /([A-Za-z_][A-Za-z0-9_]*)\s*$/.exec(text.slice(0, i)); return m ? m[1] : null; } depth--; }
+    }
+    const m = /([A-Za-z_][A-Za-z0-9_]*)$/.exec(text.slice(0, pos)); return m ? m[1] : null;
+  }
+  function suggestions(step, i) {
+    if (ed.ro) return [];
+    const ctx = contextAt(step.expression, ed.caret[0]); if (!ctx) return [];
+    const p = ctx.prefix.toLowerCase();
+    if (ctx.kind === 'var') return availableVars(i).filter((v) => v.ok && v.name.toLowerCase().startsWith(p)).slice(0, 8).map((v) => ({ label: `[${v.name}]`, note: v.note, insert: `[${v.name}]`, start: ctx.start, caretBack: 0 }));
+    if (!p) return [];
+    const fns = ['YVal', ...MATH_UI.map((f) => f[0])].filter((f) => f.toLowerCase().startsWith(p) && f.toLowerCase() !== p);
+    return fns.slice(0, 6).map((f) => ({ label: `${f}( )`, note: HELP[f.toLowerCase()].desc.split('。')[0], insert: `${f}()`, start: ctx.start, caretBack: 1 }));
+  }
+
+  function renderEditor() {
+    const w = ed.work; const m = edMethod(); const ro = ed.ro;
+    const { diagnostics, plans } = compile(w, m);
+    const i = ed.sel; const s = w.steps[i];
+    const sd = (j) => diagnostics.filter((d) => d.where === 'step' && d.step === j);
+    $('edTitle').textContent = `${ro ? '查看' : '编辑'}处理步骤 · ${NODES.find((n) => n.id === 'calc').title}`;
+    $('edSub').textContent = ro ? `已发布修订 V${state.viewRevision} · 只读` : '修改仅在“应用到草稿”后生效';
+    // Left: variables
+    const vars = availableVars(s ? i : w.steps.length);
+    const varsHtml = `<div class="ed-h">可用变量 <span class="help">点击插入</span></div>
+      <div class="ed-vars">${vars.map((v) => `<button type="button" class="var-btn" data-ins="[${esc(v.name)}]" ${!v.ok || ro || !s ? 'disabled' : ''} title="${esc(v.note)}">
+        <code>[${esc(v.name)}]</code><span class="typ ${v.type === 'spec' ? 'spec' : 'num'}">${v.type === 'spec' ? '光谱' : '数值'}</span><span class="help">${esc(v.note)}</span></button>`).join('')}</div>
+      <div class="ed-h" style="margin-top:12px">样品行字段 ${ro ? '' : '<button type="button" class="btn text sm" id="ed-addInput">+ 添加</button>'}</div>
+      <div class="ed-inputs">${w.inputs.runInputs.map((r, k) => {
+        const err = (f) => diagnostics.some((d) => d.where === 'input' && d.row === k && d.field === f);
+        return `<div class="ri-row"><input class="input mono ${err('name') ? 'err' : ''}" id="ed-ri-${k}-name" value="${esc(r.name)}" aria-label="运行输入名" ${ro ? 'readonly' : ''}>
+          <input class="input ${err('unit') ? 'err' : ''}" id="ed-ri-${k}-unit" value="${esc(r.unit ?? '')}" placeholder="${ro ? '—' : '可选'}" aria-label="运行输入单位" list="unitList" ${ro ? 'readonly' : ''}>
+          ${ro ? '' : `<button type="button" class="btn icon danger" data-delinput="${k}" aria-label="删除运行输入 ${esc(r.name)}">✕</button>`}</div>`;
+      }).join('') || '<span class="help">无</span>'}
+      <span class="help">字段名即变量名。制样确认时在本次样品行填写正数，单位可留空。</span></div>`;
+    // Middle: step list
+    const rows = w.steps.map((st, j) => `<button type="button" class="srow ${j === i ? 'on' : ''}" data-sel="${j}" aria-current="${j === i}">
+        <span class="idx">${j + 1}</span><code class="nm">${esc(st.name || '（未命名）')}</code><code class="ex">= ${esc(st.expression || '…')}</code>
+        <span class="un">${esc(st.unit ?? '—')}</span><span class="pb">${st.publish ? '结果' : ''}</span><span class="dot ${sd(j).length ? 'err' : 'ok'}"></span></button>`).join('');
+    const bulk = ed.bulk ? `<div class="bulk">
+        <label class="flabel" for="ed-bulk-x">读取多个位置（nm，用逗号或空格分隔）</label>
+        <div style="display:flex;gap:6px;flex-wrap:wrap"><input class="input mono" id="ed-bulk-x" value="${esc(ed.bulk.x)}" placeholder="例如 420, 520, 620" style="flex:1;min-width:140px">
+        <input class="input mono" id="ed-bulk-p" value="${esc(ed.bulk.p)}" style="width:64px" aria-label="变量名前缀" title="变量名前缀"><button type="button" class="btn sm primary" id="ed-bulk-ok">生成步骤</button><button type="button" class="btn sm" id="ed-bulk-cancel">取消</button></div>
+        <span class="help">将生成 ${esc(ed.bulk.p || 'A')}420 = YVal(420) 这样的步骤，单位取光谱纵坐标 ${esc(m.ordinate)}。可用采样点：${m.start}–${m.end} nm，间隔 ${m.step} nm。</span>
+        ${ed.bulk.err ? `<span class="help err">${esc(ed.bulk.err)}</span>` : ''}</div>` : '';
+    const listHtml = `<div class="ed-h">步骤（${w.steps.length}）<span class="help">自上而下执行</span></div>
+      ${ro ? '' : `<div class="ed-tools">
+        <button type="button" class="btn icon" id="ed-undo" aria-label="撤销" title="撤销 (Ctrl+Z)" ${hist.undo.length ? '' : 'disabled'}>↶</button>
+        <button type="button" class="btn icon" id="ed-redo" aria-label="重做" title="重做 (Ctrl+Y / Ctrl+Shift+Z)" ${hist.redo.length ? '' : 'disabled'}>↷</button>
+        <button type="button" class="btn sm" id="ed-add">+ 新步骤</button>
+        <button type="button" class="btn sm" id="ed-bulk">+ 读取光谱值…</button>
+        <span style="flex:1"></span>
+        <button type="button" class="btn icon" id="ed-up" aria-label="上移" title="上移" ${!s || i === 0 ? 'disabled' : ''}>↑</button>
+        <button type="button" class="btn icon" id="ed-down" aria-label="下移" title="下移" ${!s || i === w.steps.length - 1 ? 'disabled' : ''}>↓</button>
+        <button type="button" class="btn sm" id="ed-dup" title="复制当前步骤" ${!s ? 'disabled' : ''}>复制</button>
+        <button type="button" class="btn icon danger" id="ed-del" aria-label="删除" title="删除" ${!s ? 'disabled' : ''}>✕</button></div>`}
+      ${bulk}
+      <div class="srows">${rows || '<span class="help" style="padding:8px">暂无步骤，点击“新步骤”或“读取光谱值”开始。</span>'}</div>
+      ${diagnostics.filter((d) => d.where === 'node').map((d) => `<div class="help err" style="padding:4px 8px">${esc(d.message)}</div>`).join('')}`;
+    // Right: step detail
+    let detail = '<span class="help">选择或新建一个步骤。</span>';
+    if (s) {
+      const diags = sd(i); const has = (f) => diags.some((d) => d.field === f);
+      const sug = suggestions(s, i);
+      const fn = enclosingFunc(s.expression, ed.caret[0]); const help = fn && HELP[fn.toLowerCase()];
+      const t = plans[i] && plans[i].type;
+      const onlyYVal = /^\s*YVal\([^()]*\)\s*$/.test(s.expression);
+      const specVars = availableVars(i).filter((v) => v.type === 'spec');
+      const yv = ed.yval ? `<div class="bulk">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:flex-end">
+            <div class="field" style="flex:1;min-width:90px"><label class="flabel" for="ed-yv-x">位置 (nm)</label><input class="input mono" id="ed-yv-x" value="${esc(ed.yval.x)}" inputmode="decimal"></div>
+            <div class="field" style="flex:1;min-width:110px"><label class="flabel" for="ed-yv-s">光谱</label><select class="select" id="ed-yv-s">${specVars.map((v) => `<option ${v.name === ed.yval.s ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></div>
+            <button type="button" class="btn sm primary" id="ed-yv-ok">插入</button><button type="button" class="btn sm" id="ed-yv-cancel">取消</button></div>
+          <span class="help">采样点 ${m.start}–${m.end} nm，间隔 ${m.step} nm · 纵坐标 ${esc(m.ordinate)}</span>
+          ${ed.yval.err ? `<span class="help err">${esc(ed.yval.err)}</span>` : ''}</div>` : '';
+      detail = `<div class="ed-h">第 ${i + 1} 步</div>
+        <div class="stack" style="gap:10px">
+          <div class="field"><label for="ed-name">输出变量名</label><input class="input mono ${has('name') ? 'err' : ''}" id="ed-name" value="${esc(s.name)}" ${ro ? 'readonly' : ''}>
+            ${ro ? '' : `<span class="help">后续步骤用 [${esc(s.name || '变量名')}] 引用；改名会同步更新引用。</span>`}</div>
+          <div class="field"><label for="ed-expr">表达式</label>
+            ${ro ? '' : `<div class="palette" role="toolbar" aria-label="插入">
+              <button type="button" class="btn sm" id="ed-yval" title="${esc(HELP.yval.desc)}">YVal 取值…</button>
+              ${['+', '-', '*', '/', '(', ')'].map((o) => `<button type="button" class="btn sm op" data-ins="${o === '(' || o === ')' ? o : ` ${o} `}" aria-label="插入 ${o}">${{ '*': '×', '/': '÷', '-': '−' }[o] || o}</button>`).join('')}
+              <select class="select fn-sel" id="ed-fn" aria-label="插入函数"><option value="">函数…</option>
+                <optgroup label="数学">${MATH_UI.map(([n, sig, d]) => `<option value="${n}">${sig} · ${d}</option>`).join('')}</optgroup>
+                <optgroup label="规划中（阶段 2）">${PLANNED.map((p) => `<option disabled>${esc(p.sig)} · ${esc(p.desc)}</option>`).join('')}</optgroup></select></div>
+              ${yv}`}
+            <textarea class="input mono ${has('expr') ? 'err' : ''}" id="ed-expr" rows="3" spellcheck="false" autocomplete="off" ${ro ? 'readonly' : ''}>${esc(s.expression)}</textarea>
+            ${sug.length ? `<div class="sug" role="listbox" aria-label="补全建议">${sug.map((g, k) => { const on = k === Math.min(ed.sugIdx, sug.length - 1); return `<button type="button" class="sug-item ${on ? 'on' : ''}" role="option" aria-selected="${on}" data-sug="${k}"><code>${esc(g.label)}</code><span class="help">${esc(g.note)}</span>${on ? '<kbd>Tab / Enter</kbd>' : ''}</button>`; }).join('')}</div>` : ''}
+            ${help ? `<div class="fhelp"><code>${esc(help.sig)}</code><span>${esc(help.desc)}</span></div>` : (ro ? '' : '<span class="help">输入 [ 列出变量，输入函数名开头可补全；↑↓ 选择，Tab / Enter 接受。括号自动配对，Ctrl+Z 撤销。</span>')}
+          </div>
+          <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+            <div class="field" style="width:120px"><label for="ed-unit">单位</label><input class="input ${has('unit') ? 'err' : ''}" id="ed-unit" value="${esc(s.unit ?? '')}" list="unitList" placeholder="${ro ? '—' : '留空即无单位'}" ${ro ? 'readonly' : ''}></div>
+            <span class="typ ${t === 'spec' ? 'spec' : 'num'}" style="margin-bottom:7px">${t === 'num' ? '数值' : t === 'spec' ? '光谱' : '—'}</span>
+            <label class="chk" style="margin-bottom:7px"><input type="checkbox" id="ed-publish" ${s.publish ? 'checked' : ''} ${ro ? 'disabled' : ''}>登记为结果</label>
+          </div>
+          ${onlyYVal && !s.unit && !ro ? `<button type="button" class="btn text sm" id="ed-unit-fill" style="align-self:flex-start">使用光谱纵坐标单位 ${esc(m.ordinate)}</button>` : ''}
+          ${diags.length ? `<div class="diag-box">${diags.map((d) => `<span class="help err">${d.field === 'expr' ? markExpr(s.expression, d) : esc(d.message)}</span>`).join('')}</div>` : '<span class="help" style="color:var(--positive)">此步骤有效</span>'}
+        </div>`;
+    }
+    const a = document.activeElement; const fid = a && dlg.contains(a) && a.id ? a.id : null;
+    const sel = a && fid && 'selectionStart' in a ? [a.selectionStart, a.selectionEnd] : null;
+    $('edVars').innerHTML = varsHtml; $('edList').innerHTML = listHtml; $('edDetail').innerHTML = detail;
+    const total = diagnostics.length;
+    $('edFoot').innerHTML = `<span class="help ${total ? 'err' : ''}" style="${total ? '' : 'color:var(--positive)'}">${total ? `${total} 项问题（可先应用到草稿，发布前须修正）` : '所有步骤有效'}</span>
+      <span class="help">${ed.msg ? esc(ed.msg) : ''}</span><span style="flex:1"></span>
+      ${ro ? '<button type="button" class="btn primary" id="ed-close">关闭</button>' : `<button type="button" class="btn" id="ed-cancel">${edDirty() ? '放弃修改' : '关闭'}</button><button type="button" class="btn primary" id="ed-apply" ${edDirty() ? '' : 'disabled'}>应用到草稿</button>`}`;
+    if (fid && $(fid)) { const el = $(fid); el.focus(); if (sel && 'setSelectionRange' in el) { try { el.setSelectionRange(sel[0], sel[1]); } catch (_) { /* n/a */ } } }
+    const selRow = $('edList').querySelector('.srow.on'); if (selRow && selRow.scrollIntoView) selRow.scrollIntoView({ block: 'nearest' });
+  }
+  function markExpr(expr, d) {
+    if (!Number.isInteger(d.pos)) return esc(d.message);
+    const s = Math.min(d.pos, expr.length), l = Math.max(d.len || 1, 1);
+    return `${esc(d.message)}：<code>${esc(expr.slice(0, s))}<mark>${esc(expr.slice(s, s + l)) || '&nbsp;'}</mark>${esc(expr.slice(s + l))}</code>`;
+  }
+  function insertText(text, start, end, caretBack) {
+    const s = ed.work.steps[ed.sel]; if (!s || ed.ro) return;
+    const a = start ?? ed.caret[0], b = end ?? ed.caret[1];
+    s.expression = s.expression.slice(0, a) + text + s.expression.slice(b);
+    const c = a + text.length - (caretBack || 0); ed.caret = [c, c]; ed.msg = '';
+    renderEditor(); const el = $('ed-expr'); el.focus(); el.setSelectionRange(c, c);
+  }
+  const onGrid = (x, m) => x >= m.start && x <= m.end && Math.abs((x - m.start) / m.step - Math.round((x - m.start) / m.step)) < 1e-9;
+  function uniqueName(base) { let n = base, k = 2; while (ed.work.steps.some((s) => s.name === n) || ed.work.inputs.runInputs.some((r) => r.name === n) || n === ed.work.inputs.spectrumName) n = base + '_' + k++; return n; }
+  function acceptSuggestion(g) {
+    // Swallow an auto-paired closing bracket so "[" + suggestion does not leave "]]".
+    const expr = ed.work.steps[ed.sel].expression; let end = ed.caret[1];
+    if (g.insert.endsWith(']') && expr[end] === ']') end++;
+    if (g.insert.endsWith('()') && expr[end] === '(') { return insertText(g.insert.slice(0, -2), g.start, end, 0); }
+    insertText(g.insert, g.start, end, g.caretBack);
+  }
+  function trackCaret() { const el = $('ed-expr'); if (el) ed.caret = [el.selectionStart, el.selectionEnd]; }
+
+  dlg.addEventListener('input', (e) => {
+    const el = e.target; let mm;
+    if (ed.ro) return;
+    const s = ed.work.steps[ed.sel];
+    if (el.id === 'ed-expr') { s.expression = el.value; ed.caret = [el.selectionStart, el.selectionEnd]; ed.msg = ''; ed.sugIdx = 0; return renderEditor(); }
+    if (el.id === 'ed-name') { s.name = el.value.trim(); return renderEditor(); }
+    if (el.id === 'ed-unit') { s.unit = el.value.trim() || null; return renderEditor(); }
+    if ((mm = /^ed-ri-(\d+)-(name|unit)$/.exec(el.id))) { ed.work.inputs.runInputs[+mm[1]][mm[2]] = mm[2] === 'name' ? el.value.trim() : (el.value.trim() || null); return renderEditor(); }
+    if (el.id === 'ed-yv-x') { ed.yval.x = el.value; ed.yval.err = ''; return; }
+    if (el.id === 'ed-bulk-x') { ed.bulk.x = el.value; ed.bulk.err = ''; return; }
+    if (el.id === 'ed-bulk-p') { ed.bulk.p = el.value.trim(); return; }
+  });
+  dlg.addEventListener('focusin', (e) => { if (e.target.id === 'ed-name') ed.renameFrom = e.target.value.trim(); });
+  dlg.addEventListener('change', (e) => {
+    const el = e.target; if (ed.ro) return;
+    const s = ed.work.steps[ed.sel];
+    if (el.id === 'ed-publish') { s.publish = el.checked; return renderEditor(); }
+    if (el.id === 'ed-yv-s') { ed.yval.s = el.value; return; }
+    if (el.id === 'ed-fn' && el.value) { const f = el.value; el.value = ''; return insertText(`${f}()`, undefined, undefined, 1); }
+    if (el.id === 'ed-name') {
+      const from = ed.renameFrom, to = s.name; ed.renameFrom = to;
+      if (from && to && from !== to && NAME_RE.test(from) && NAME_RE.test(to)) {
+        let count = 0; const re = new RegExp(`\\[${from}\\]`, 'g');
+        ed.work.steps.forEach((x) => { x.expression = x.expression.replace(re, () => { count++; return `[${to}]`; }); });
+        if (count) { ed.msg = `已将 ${count} 处 [${from}] 更新为 [${to}]`; renderEditor(); }
+      }
+    }
+  });
+  ['keyup', 'click', 'select'].forEach((t) => dlg.addEventListener(t, (e) => { if (e.target.id === 'ed-expr') { const before = ed.caret.join(); trackCaret(); if (t !== 'select' && before !== ed.caret.join()) renderEditor(); } }));
+  // Capture phase: undo/redo shortcuts, and snapshot before any handler mutates the working copy.
+  const LOCAL_FIELDS = /^ed-(yv-x|bulk-x|bulk-p)$/;
+  ['input', 'change', 'click', 'keydown'].forEach((t) => dlg.addEventListener(t, (e) => {
+    if (ed.ro || !ed.work) return;
+    const id = e.target.id || '';
+    if (t === 'keydown' && (e.ctrlKey || e.metaKey) && !e.altKey && !LOCAL_FIELDS.test(id)) {
+      const k = e.key.toLowerCase();
+      if (k === 'z' || k === 'y') { e.preventDefault(); e.stopPropagation(); if (k === 'z' && !e.shiftKey) undo(); else redo(); return; }
+    }
+    if (t === 'click' && !e.target.closest('button')) return;
+    const pre = snap(); const before = JSON.stringify(ed.work);
+    // Re-rendering replaces the focused field, so browsers also fire "change" while typing; group it with the typing burst.
+    const typing = ((t === 'input' || t === 'change') && /^ed-(expr|name|unit|ri-\d+-(name|unit))$/.test(id)) || (t === 'keydown' && id === 'ed-expr');
+    const key = typing ? `${ed.sel}:${id}` : '';
+    setTimeout(() => { if (!hist.restoring && ed.work && JSON.stringify(ed.work) !== before) { pushHistory(pre, key); if (!key) hist.lastKey = ''; renderEditorTools(); } }, 0);
+  }, true));
+  function renderEditorTools() { const u = $('ed-undo'), r = $('ed-redo'); if (u) u.disabled = !hist.undo.length; if (r) r.disabled = !hist.redo.length; }
+  const PAIRS = { '(': ')', '[': ']' };
+  dlg.addEventListener('keydown', (e) => {
+    if (e.target.id === 'ed-expr' && !ed.ro && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const el = e.target; const s = ed.work.steps[ed.sel]; const a = el.selectionStart, b = el.selectionEnd; const v = el.value;
+      const sug = suggestions(s, ed.sel);
+      if (sug.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        e.preventDefault(); ed.sugIdx = (Math.min(ed.sugIdx, sug.length - 1) + (e.key === 'ArrowDown' ? 1 : sug.length - 1)) % sug.length; return renderEditor();
+      }
+      if (sug.length && ((e.key === 'Tab' && !e.shiftKey) || e.key === 'Enter')) {
+        e.preventDefault(); const g = sug[Math.min(ed.sugIdx, sug.length - 1)]; ed.sugIdx = 0; return acceptSuggestion(g);
+      }
+      if (PAIRS[e.key]) { // auto-pair, or wrap the selection
+        e.preventDefault(); ed.caret = [a, b];
+        if (a !== b) return insertText(e.key + v.slice(a, b) + PAIRS[e.key], a, b, 0);
+        return insertText(e.key + PAIRS[e.key], a, b, 1);
+      }
+      if ((e.key === ')' || e.key === ']') && a === b && v[a] === e.key) { e.preventDefault(); el.setSelectionRange(a + 1, a + 1); ed.caret = [a + 1, a + 1]; return renderEditor(); }
+      if (e.key === 'Backspace' && a === b && a > 0 && PAIRS[v[a - 1]] === v[a]) { e.preventDefault(); ed.caret = [a, a]; return insertText('', a - 1, a + 1, 0); }
+    }
+    if (e.target.id === 'ed-expr' && e.key === 'Enter') e.preventDefault();
+    if (e.target.id === 'ed-yv-x' && e.key === 'Enter') { e.preventDefault(); $('ed-yv-ok').click(); }
+    if (e.target.id === 'ed-bulk-x' && e.key === 'Enter') { e.preventDefault(); $('ed-bulk-ok').click(); }
+  });
+  dlg.addEventListener('mousedown', (e) => { if (e.target.closest('[data-ins], [data-sug]')) e.preventDefault(); });
+  dlg.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    const w = ed.work; const m = edMethod();
+    if (b.id === 'ed-close' || b.id === 'ed-x' && (ed.ro || !edDirty())) { dlg.close(); return; }
+    if (b.id === 'ed-x') { ed.msg = '有未应用的修改：请选择“应用到草稿”或“放弃修改”'; return renderEditor(); }
+    if (b.id === 'ed-cancel') { dlg.close(); if (edDirty()) setStatus('已放弃处理步骤的修改'); return; }
+    if (b.id === 'ed-apply') { state.draft.calc = clone(w); dlg.close(); renderAll(); setStatus('处理步骤已应用到草稿（尚未保存）', 'ok'); return; }
+    if (b.dataset.sel !== undefined) { ed.sel = +b.dataset.sel; const s = w.steps[ed.sel]; ed.caret = [s.expression.length, s.expression.length]; ed.yval = null; ed.msg = ''; return renderEditor(); }
+    if (ed.ro) return;
+    if (b.id === 'ed-undo') return undo();
+    if (b.id === 'ed-redo') return redo();
+    if (b.dataset.ins !== undefined) return insertText(b.dataset.ins);
+    if (b.dataset.sug !== undefined) { const g = suggestions(w.steps[ed.sel], ed.sel)[+b.dataset.sug]; return acceptSuggestion(g); }
+    if (b.id === 'ed-add') { const at = w.steps.length ? ed.sel + 1 : 0; w.steps.splice(at, 0, { name: uniqueName('Var' + (w.steps.length + 1)), expression: '', unit: null, publish: false }); ed.sel = at; ed.caret = [0, 0]; renderEditor(); $('ed-expr').focus(); return; }
+    if (b.id === 'ed-dup') { const s = clone(w.steps[ed.sel]); s.name = uniqueName(s.name + '_copy'); s.publish = false; w.steps.splice(ed.sel + 1, 0, s); ed.sel++; return renderEditor(); }
+    if (b.id === 'ed-del') { w.steps.splice(ed.sel, 1); ed.sel = Math.max(0, Math.min(ed.sel, w.steps.length - 1)); return renderEditor(); }
+    if (b.id === 'ed-up' || b.id === 'ed-down') { const d = b.id === 'ed-up' ? -1 : 1; const [s] = w.steps.splice(ed.sel, 1); ed.sel += d; w.steps.splice(ed.sel, 0, s); return renderEditor(); }
+    if (b.id === 'ed-addInput') { let k = 1; while (w.inputs.runInputs.some((r) => r.name === 'Input' + k)) k++; w.inputs.runInputs.push({ name: 'Input' + k, unit: null }); return renderEditor(); }
+    if (b.dataset.delinput !== undefined) { w.inputs.runInputs.splice(+b.dataset.delinput, 1); return renderEditor(); }
+    if (b.id === 'ed-unit-fill') { w.steps[ed.sel].unit = m.ordinate; return renderEditor(); }
+    if (b.id === 'ed-yval') { trackCaret(); ed.yval = { x: '', s: w.inputs.spectrumName, err: '' }; renderEditor(); $('ed-yv-x').focus(); return; }
+    if (b.id === 'ed-yv-cancel') { ed.yval = null; return renderEditor(); }
+    if (b.id === 'ed-yv-ok') {
+      const x = Number(ed.yval.x);
+      if (!ed.yval.x.trim() || !Number.isFinite(x)) { ed.yval.err = '请输入数值位置'; return renderEditor(); }
+      if (!onGrid(x, m)) { ed.yval.err = `${x} nm 不是当前采集方法的采样点`; return renderEditor(); }
+      const txt = ed.yval.s === w.inputs.spectrumName ? `YVal(${x})` : `YVal([${ed.yval.s}], ${x})`; ed.yval = null; return insertText(txt);
+    }
+    if (b.id === 'ed-bulk') { ed.bulk = { x: '', p: 'A', err: '' }; renderEditor(); $('ed-bulk-x').focus(); return; }
+    if (b.id === 'ed-bulk-cancel') { ed.bulk = null; return renderEditor(); }
+    if (b.id === 'ed-bulk-ok') {
+      const xs = ed.bulk.x.split(/[\s,，;；]+/).filter(Boolean).map(Number); const p = ed.bulk.p || 'A';
+      if (!xs.length || xs.some((x) => !Number.isFinite(x))) { ed.bulk.err = '请输入一个或多个数值位置'; return renderEditor(); }
+      if (!NAME_RE.test(p + '1')) { ed.bulk.err = '前缀只能包含字母、数字和下划线，且以字母开头'; return renderEditor(); }
+      const bad = xs.filter((x) => !onGrid(x, m)); if (bad.length) { ed.bulk.err = `${bad.join(', ')} nm 不是当前采集方法的采样点`; return renderEditor(); }
+      let at = 0; while (at < w.steps.length && /^\s*YVal\([^()]*\)\s*$/.test(w.steps[at].expression)) at++;
+      const created = []; const skipped = [];
+      [...new Set(xs)].forEach((x) => { const name = `${p}${String(x).replace('.', '_')}`; if (w.steps.some((s) => s.name === name)) { skipped.push(name); return; } w.steps.splice(at++, 0, { name, expression: `YVal(${x})`, unit: m.ordinate, publish: false }); created.push(name); });
+      ed.bulk = null; ed.sel = Math.max(0, at - 1); ed.msg = `已生成 ${created.length} 个步骤${skipped.length ? `；已存在、跳过：${skipped.join(', ')}` : ''}`;
+      return renderEditor();
+    }
+  });
+  dlg.addEventListener('cancel', (e) => { if (!ed.ro && edDirty()) { e.preventDefault(); ed.msg = '有未应用的修改：请选择“应用到草稿”或“放弃修改”'; renderEditor(); } });
+
+  /* ================= Single-row preparation & simulated processing ================= */
+  const RUN_STEPS = [['prep', '制样确认'], ['scan', '波长扫描'], ['calc', '红酒指标计算'], ['review', '结果复核'], ['reg', '结果登记']];
+  const runs = [];
+  const runRevision = (run) => state.revisions.find(r => r.number === run.revision);
+  const runStatus = (run) => run.failure ? '计算失败' : run.registered ? '已登记' : run.input ? '待复核' : run.row ? '待采集' : '待制样确认';
+  function createRun(revision) {
+    const id = 'R-' + String(runs.length + 7).padStart(4, '0');
+    const run = { id, revision, step: 'prep', draft: [], row: null, input: null, results: [], registered: false, failure: '' };
+    runs.unshift(run);
+    return run;
+  }
+  function confirmRow(run, values) {
+    if (run.row) return;
+    const rv = runRevision(run);
+    const fields = rv.calc.inputs.runInputs.map(({ name, unit }, i) => Object.freeze({ name, unit, value: values[i] }));
+    run.row = Object.freeze({ scope: run.id, rowId: '01', revision: 1, fields: Object.freeze(fields) });
+    run.draft = [];
+  }
+  function simulateCalculation(run) {
+    if (!run.row || run.input) return;
+    const rv = runRevision(run);
+    const spectrum = SPECTRA.find(s => s.methodId === rv.scanMethodId);
+    const values = Object.fromEntries(run.row.fields.map(f => [f.name, f.value]));
+    run.input = Object.freeze({ row: run.row, values: Object.freeze(values), spectrumId: spectrum.id });
+    try {
+      const { plans } = compile(rv.calc, rv.method);
+      run.results = execute(rv.calc, plans, spectrum, run.input.values, rv.method).filter(s => s.publish);
+    } catch (e) {
+      run.failure = e.message || '计算失败';
+    }
+    run.step = 'calc';
+  }
+
+  // Existing example history is separate from all newly opened sample rows.
+  state.run = createRun(2);
+  confirmRow(state.run, [1]);
+  simulateCalculation(state.run);
+  state.run.registered = true;
+
+  function startRun() {
+    state.run = createRun(state.viewRevision ?? latestRev().number);
+    $('envSelect').value = 'local';
+    showTab('run');
+    $('runDetail').querySelector('input, button')?.focus();
+  }
+  function selectRun(id) {
+    state.run = runs.find(r => r.id === id);
+    showTab('run');
+  }
+  function renderPreparation(run, rv, remote) {
+    const fields = rv.calc.inputs.runInputs;
+    if (remote) return '<div class="banner info">只读追溯不显示制样记录。计算受理后可在处理节点核对实际输入。</div>';
+    if (run.row) {
+      return `<section class="card"><div class="sh">样品 A · 已确认 <span class="tag pub">只读</span></div><div class="sb">
+        <div class="help">样品行 ${run.id} / 01 · 输入修订 ${run.row.revision} · V${rv.number}</div>
+        ${run.row.fields.map(f => `<div class="row-value"><code>${esc(f.name)}</code><strong>${f.value}</strong><span>${esc(f.unit ?? '—')}</span></div>`).join('') || '本修订没有数值输入。'}
+        ${run.input ? '' : '<div><button class="btn primary" id="simulateScan">模拟采集并计算</button></div>'}
+      </div></section>`;
+    }
+    return `<section class="card prep-card"><div class="sh"><span>制样确认 · 样品 A</span><span class="tag draft">待确认</span></div>
+      <form class="sb" id="prepForm" novalidate data-run="${run.id}">
+        <div class="help">样品行 ${run.id} / 01 · 修订 V${rv.number} · 仅用于本次模拟运行</div>
+        <p>核对样品并完成制样。${fields.length ? '填写以下样品行字段，确认后将按同名变量参与计算。' : '此修订无需填写数值字段。'}</p>
+        ${fields.map((f, i) => `<div class="prep-field">
+          <label for="sample-${i}"><code>${esc(f.name)}</code><span class="help">对应 [${esc(f.name)}]</span></label>
+          <div><input class="input" id="sample-${i}" data-field="${i}" type="text" inputmode="decimal" required
+            value="${esc(run.draft[i] ?? '')}" aria-describedby="unit-${i} error-${i}" autocomplete="off" placeholder="输入正数">
+            <span id="unit-${i}">${esc(f.unit ?? '无单位')}</span></div>
+          <span id="error-${i}" class="help err" role="alert"></span></div>`).join('')}
+        <div class="prep-actions"><button type="submit" class="btn primary">确认制样</button><span class="help">确认后本行锁定，新的运行将使用空白行。</span></div>
+      </form></section>`;
+  }
+
+  $('runDetail').addEventListener('input', e => {
+    const el = e.target;
+    if (!el.matches('[data-field]') || state.run.row) return;
+    state.run.draft[Number(el.dataset.field)] = el.value;
+    el.removeAttribute('aria-invalid');
+    $('error-' + el.dataset.field).textContent = '';
+  });
+  $('runDetail').addEventListener('submit', e => {
+    e.preventDefault();
+    const run = state.run;
+    if (run.row || e.target.dataset.run !== run.id || $('envSelect').value !== 'local') return;
+    let firstError;
+    const values = runRevision(run).calc.inputs.runInputs.map((field, i) => {
+      const el = $('sample-' + i);
+      const raw = el.value.trim();
+      const number = Number(raw);
+      const valid = /^[+]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw) && Number.isFinite(number) && number > 0;
+      const message = !raw ? '请填写 ' + field.name : valid ? '' : '请输入大于 0 的有限数值';
+      $('error-' + i).textContent = message;
+      el.setAttribute('aria-invalid', String(!valid));
+      if (!valid && !firstError) firstError = el;
+      return number;
+    });
+    if (firstError) return firstError.focus();
+    confirmRow(run, values);
+    run.step = 'scan';
+    renderRun();
+    $('simulateScan')?.focus();
+  });
+  $('runDetail').addEventListener('click', e => {
+    const run = state.run;
+    if ($('envSelect').value !== 'local') return;
+    if (e.target.id === 'simulateScan') simulateCalculation(run);
+    else if (e.target.id === 'reviewResults') run.step = 'review';
+    else if (e.target.id === 'registerResults' && run.results.length && !run.registered) {
+      run.registered = true;
+      run.step = 'reg';
+    } else return;
+    renderRun();
+  });
+
+  function renderRun() {
+    const run = state.run, rv = runRevision(run);
+    const remote = $('envSelect').value === 'remote';
+    const cfg = rv.calc;
+    $('tabRun').textContent = '运行 · ' + run.id;
+    $('runSelect').innerHTML = runs.map(r => `<option value="${r.id}" ${r === run ? 'selected' : ''}>${r.id} · V${r.revision} · ${runStatus(r)}</option>`).join('');
+    $('runTitle').textContent = remote ? '只读追溯' : '样品 A · ' + runStatus(run);
+    $('treeRuns').innerHTML = runs.map(r => `<button class="tree-item" data-open="run:${r.id}" aria-current="${r === run && !$('wsRun').hidden}"><span>${r.id} · 样品 A</span><span class="tag run">V${r.revision}</span></button>`).join('');
+    const current = run.registered ? 5 : run.failure ? 2 : run.input ? 3 : run.row ? 1 : 0;
+    $('runList').innerHTML = RUN_STEPS.map(([id, title], i) => {
+      const status = i < current ? '完成' : i > current ? '待处理' : run.failure ? '失败' : '当前';
+      return `<button type="button" class="run-step" data-step="${id}" aria-current="${run.step === id}" ${i > current ? 'disabled' : ''}>
+        <span>${title}</span><span class="st">${status}</span></button>`;
+    }).join('');
+    $('runBanner').innerHTML = (!draftMatchesLatest() || latestRev().number !== rv.number ? `<div class="banner info">本次运行固定使用 V${rv.number} 的步骤和字段声明。</div>` : '')
+      + (remote ? '<div class="banner warn">只读追溯 · 隐藏制样记录、原谱与结果值。</div>' : '');
+    const detail = $('runDetail');
+    if (remote && !run.input) {
+      detail.innerHTML = `<section class="card"><div class="sh">处理输入声明 · V${rv.number}</div><div class="sb">
+        <div class="help">计算尚未受理，仅显示已发布的声明。制样记录和录入值不可见。</div>
+        <table class="tbl"><thead><tr><th>变量</th><th>来源</th><th>单位</th></tr></thead><tbody>
+        <tr><td class="m">[${esc(cfg.inputs.spectrumName)}]</td><td>波长扫描.spectrum</td><td>${esc(rv.method.ordinate)}</td></tr>
+        ${cfg.inputs.runInputs.map(f => `<tr><td class="m">[${esc(f.name)}]</td><td>样品行 · ${esc(f.name)}</td><td>${esc(f.unit ?? '—')}</td></tr>`).join('')}
+        </tbody></table></div></section>`;
+    } else if (run.step === 'prep') detail.innerHTML = renderPreparation(run, rv, remote);
+    else if (run.step === 'scan') detail.innerHTML = remote ? '<div class="banner info">只读追溯不提供采集操作。</div>' :
+      `<section class="card"><div class="sh">波长扫描 · ${esc(rv.method.name)}</div><div class="sb">
+        <div>样品 A · 本次制样已确认 · 样品行 ${run.id} / 01</div>
+        ${run.input ? '模拟采集已完成' : '<div><button id="simulateScan" class="btn primary">模拟采集并计算</button></div>'}
+        <span class="help">使用内置模拟光谱，不连接仪器。刷新页面会重置演示数据。</span></div></section>`;
+    else if (run.step === 'calc') {
+      detail.innerHTML = `<section class="card"><div class="sh"><span>本次计算输入</span><span class="tag pub">V${rv.number} · 已冻结</span></div><div class="sb">
+        <table class="tbl"><thead><tr><th>变量</th><th>来源</th><th>实际采用值</th><th>单位</th></tr></thead><tbody>
+        <tr><td class="m">[${esc(cfg.inputs.spectrumName)}]</td><td>波长扫描.spectrum</td><td>—</td><td>${esc(rv.method.ordinate)}</td></tr>
+        ${run.input.row.fields.map(f => `<tr><td class="m">[${esc(f.name)}]</td><td>样品行 · ${esc(f.name)}</td><td class="m">${f.value}</td><td>${esc(f.unit ?? '—')}</td></tr>`).join('')}
+        </tbody></table></div></section>
+        <section class="card"><div class="sh">处理步骤（只读）</div><div class="sb">
+        <table class="tbl"><thead><tr><th>#</th><th>变量</th><th>表达式</th><th>单位</th><th>用途</th></tr></thead><tbody>
+        ${cfg.steps.map((s, i) => `<tr><td>${i + 1}</td><td class="m">${esc(s.name)}</td><td class="m">${esc(s.expression)}</td><td>${esc(s.unit ?? '—')}</td><td>${s.publish ? '结果' : '中间变量'}</td></tr>`).join('')}
+        </tbody></table>${kvSnapshot(rv.snapshot)}</div></section>
+        ${run.failure ? `<div class="banner warn">${remote ? '计算失败' : esc(run.failure)}</div>` : remote ? '' :
+          '<div><button class="btn primary" id="reviewResults">' + (run.registered ? '查看复核结果' : '复核结果') + '</button></div>'}`;
+    } else {
+      detail.innerHTML = remote ? '<div class="banner warn">完整结果仅限本地开发环境查看。</div>' :
+        `<section class="card"><div class="sh">样品 A · ${run.registered ? '已登记结果' : '复核待登记结果'}</div><div class="sb">
+        <table class="tbl"><thead><tr><th>变量</th><th>计算结果</th><th>单位</th></tr></thead>
+        <tbody>${run.results.map(r => `<tr><td class="m">${esc(r.name)}</td><td class="m">${fmt(r.value)}</td><td>${esc(r.unit ?? '—')}</td></tr>`).join('')}</tbody></table>
+        ${run.registered ? '本次模拟运行已完成。' : '<div><button class="btn primary" id="registerResults">复核并登记</button></div>'}</div></section>`;
+    }
+  }
+
+  /* ================= Events ================= */
+  $('canvasInner').addEventListener('click', (e) => { const b = e.target.closest('[data-node]'); if (!b) return; state.selected = b.dataset.node; state.itab = 0; renderAll(); });
+  $('canvasInner').addEventListener('dblclick', (e) => { const b = e.target.closest('[data-node="calc"]'); if (b) openEditor(0); });
+  document.querySelector('.itabs').addEventListener('click', (e) => { const b = e.target.closest('[data-itab]'); if (!b) return; state.itab = Number(b.dataset.itab); renderInspector(); });
+  const ip = $('ipanel');
+  ip.addEventListener('input', (e) => { const el = e.target; if (readOnly()) return; if (el.id === 'f-title') { NODES.find((n) => n.id === 'calc').title = el.value || '未命名节点'; renderCanvas(); $('inspectorTitle').textContent = `节点检查器 · ${el.value}`; } });
+  ip.addEventListener('change', (e) => { if (e.target.id === 'f-method' && !readOnly()) { state.draft.scanMethodId = e.target.value; renderAll(); } });
+  ip.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.id === 'openEditor') return openEditor(0);
+    if (b.dataset.locate !== undefined) {
+      const d = state.lastValidation.diags[+b.dataset.locate]; state.selected = 'calc'; state.itab = 0; renderAll();
+      openEditor(d.where === 'step' ? d.step : 0, d.where === 'step' ? (d.field === 'expr' ? 'expr' : d.field) : null);
+      if (d.where === 'input') $(`ed-ri-${d.row}-${d.field}`)?.focus();
+      if (d.where === 'step' && d.field === 'expr' && Number.isInteger(d.pos)) { const el = $('ed-expr'); el.setSelectionRange(d.pos, d.pos + (d.len || 0)); }
+    }
+  });
+  $('saveBtn').addEventListener('click', () => { state.savedKey = draftKey(); state.draftVersion++; const n = draftDiagnostics().length; setStatus(n ? `草稿已保存（含 ${n} 项诊断；发布将被拒绝）` : '草稿已保存', n ? 'err' : 'ok'); renderAll(); });
+  $('validateBtn').addEventListener('click', () => { const diags = draftDiagnostics(); state.lastValidation = { key: draftKey(), diags }; state.itab = 2; setStatus(diags.length ? `校验发现 ${diags.length} 项问题` : '定义校验通过', diags.length ? 'err' : 'ok'); renderAll(); });
+  $('publishBtn').addEventListener('click', () => {
+    if (draftDiagnostics().length) { setStatus('Server 校验失败，拒绝发布', 'err'); return; }
+    const n = new Date(); const p = (x) => String(x).padStart(2, '0');
+    const rev = freeze(state.draft, latestRev().number + 1, `${n.getFullYear()}-${p(n.getMonth() + 1)}-${p(n.getDate())} ${p(n.getHours())}:${p(n.getMinutes())}`);
+    state.revisions.push(rev); setStatus(`已发布 V${rev.number}，处理步骤已冻结`, 'ok'); renderAll(); renderRun();
+  });
+  $('backDraftBtn').addEventListener('click', () => { state.viewRevision = null; renderAll(); });
+  document.querySelector('.explorer').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-open]'); if (!b) return; const v = b.dataset.open;
+    if (v.startsWith('run:')) return selectRun(v.slice(4));
+    showTab('designer'); state.viewRevision = v === 'draft' ? null : Number(v.split(':')[1]); state.itab = 0; renderAll();
+  });
+  function showTab(w) { const d = w === 'designer'; $('tabDesigner').setAttribute('aria-selected', String(d)); $('tabRun').setAttribute('aria-selected', String(!d)); $('wsDesigner').hidden = !d; $('wsRun').hidden = d; if (!d) renderRun(); renderChrome(); }
+  $('tabDesigner').addEventListener('click', () => showTab('designer'));
+  $('tabRun').addEventListener('click', () => showTab('run'));
+  $('runList').addEventListener('click', (e) => { const b = e.target.closest('[data-step]'); if (!b) return; state.run.step = b.dataset.step; renderRun(); });
+  $('envSelect').addEventListener('change', renderRun);
+  $('startRun').addEventListener('click', startRun);
+  $('anotherRun').addEventListener('click', startRun);
+  $('runSelect').addEventListener('change', e => selectRun(e.target.value));
+  function applyTheme(t) { state.theme = t; document.documentElement.dataset.theme = t; $('themeBtn').textContent = t === 'dark' ? '浅色' : '深色'; }
+  applyTheme(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  $('themeBtn').addEventListener('click', () => applyTheme(state.theme === 'dark' ? 'light' : 'dark'));
+  renderAll(); renderRun();
+})();
+</script>
+</body>
+</html>
