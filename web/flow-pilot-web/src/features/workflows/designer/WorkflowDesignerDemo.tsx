@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert, Box, Button, Checkbox, FormControlLabel, FormGroup, FormLabel, MenuItem, Stack, Tab, Tabs, TextField, Typography,
+  Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, FormGroup, FormLabel, MenuItem, Stack, Tab, Tabs, TextField, Typography,
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import { ArrowLeft, ArrowRight, CheckCircle2, CheckSquare2, ClipboardList, Download, FlaskConical, Plus, RefreshCw, ScanLine } from 'lucide-react';
@@ -12,8 +12,11 @@ import '@xyflow/react/dist/style.css';
 import { useStore } from 'zustand';
 import { colors, spacing, typography } from '../../../shared/tokens/designTokens';
 import { numberIssueText, parseNumberDraft } from '../../../shared/ui/inputs/numberDraft';
-import type { MethodRevisionSummary, PublishedProcessingConfigSummary, WorkflowIssue } from './workflowClient';
+import type { MethodRevisionSummary, PublishedProcessingConfigSummary, WorkflowIssue, WorkflowRevision, WorkflowRevisionSummary } from './workflowClient';
 import { workflowContent, type CanvasNode, type WorkflowDocument } from './workflowDocument';
+import { FormulaEditor } from './FormulaEditor';
+import { FormulaSummary } from './FormulaSummary';
+import type { Formula, FormulaSpectrum } from './formulaEditing';
 import {
   canConnect, linearOrder, nodeTypes, portSpecs, updateInputBinding, validateWorkflow,
   type NodeTypeId, type WorkflowBinding, type WorkflowDefinition, type WorkflowNode,
@@ -27,6 +30,81 @@ const icons = {
   'processing.scientific': FlaskConical,
   'result.register': ClipboardList,
 };
+
+function draftSpectrum(definition: WorkflowDefinition, methods: MethodRevisionSummary[], nodeId: string): FormulaSpectrum | undefined {
+  const binding = definition.bindings.find(({ to }) => to.nodeId === nodeId && to.portId === 'spectrum');
+  if (!binding) return;
+  const source = definition.nodes.find(node => node.id === binding.from.nodeId);
+  if (source?.typeId !== 'measurement.scan') return;
+  const revision = methods.find(method => method.revisionId === source.config.methodRevisionId);
+  const parameters = revision?.parameters;
+  return {
+    source: [source.title, binding.from.portId, revision && `${revision.methodName} V${revision.revisionNumber}`].filter(Boolean).join(' · '),
+    unit: parameters?.measurementMode === 'Absorbance' ? 'Abs' : revision?.resultUnit,
+    start: parameters?.startWavelengthNm,
+    end: parameters?.endWavelengthNm,
+    interval: parameters?.intervalNm,
+  };
+}
+
+function PublishedFormulas({ document, onClose }: { document: WorkflowDocument; onClose: () => void }) {
+  const [revisions, setRevisions] = useState<WorkflowRevisionSummary[]>();
+  const [revisionId, setRevisionId] = useState('');
+  const [revision, setRevision] = useState<WorkflowRevision>();
+  const [error, setError] = useState('');
+  const [inspection, setInspection] = useState<{ title: string; formula: Formula; spectrum: FormulaSpectrum }>();
+
+  useEffect(() => {
+    let active = true;
+    void document.listRevisions?.().then(list => {
+      if (!active) return;
+      setRevisions(list);
+      setRevisionId(list[0]?.revisionId ?? '');
+    }, () => { if (active) setError('无法读取已发布修订。'); });
+    return () => { active = false; };
+  }, [document]);
+
+  useEffect(() => {
+    if (!revisionId) return;
+    let active = true;
+    void document.getRevision?.(revisionId).then(value => {
+      if (active) setRevision(value);
+    }, () => { if (active) setError('无法读取所选修订。'); });
+    return () => { active = false; };
+  }, [document, revisionId]);
+
+  return inspection ? <FormulaEditor {...inspection} initial={inspection.formula} readOnly onClose={() => setInspection(undefined)} />
+    : <Dialog open fullWidth maxWidth="md" aria-labelledby="published-formulas-title" onClose={onClose}>
+        <DialogTitle id="published-formulas-title">已发布修订</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2}>
+            {error && <Alert severity="error">{error}</Alert>}
+            {revisions?.length ? <TextField select size="small" label="已发布修订" value={revisionId}
+              onChange={event => { setError(''); setRevisionId(event.target.value); }}>
+              {revisions.map(item => <MenuItem key={item.revisionId} value={item.revisionId}>V{item.revisionNumber}</MenuItem>)}
+            </TextField> : revisions && <Typography>无已发布修订</Typography>}
+            {!error && (!revisions || (revisionId && revisionId !== revision?.revisionId)) && <Typography role="status">正在读取修订…</Typography>}
+            {revision?.revisionId === revisionId && revision.plan.steps.flatMap(step => {
+              const snapshot = step.processing?.processingConfigSnapshot;
+              if (!snapshot) return [];
+              const scan = revision.plan.steps.find(item => item.id === snapshot.spectrum.source.nodeId);
+              const formula = { spectrumName: snapshot.spectrum.name, numericVariables: snapshot.sampleFields, steps: snapshot.steps };
+              const spectrum = {
+                source: [scan?.title ?? snapshot.spectrum.source.nodeId, snapshot.spectrum.source.portId,
+                  scan?.scan && `${scan.scan.methodName} V${scan.scan.methodRevisionNumber}`].filter(Boolean).join(' · '),
+                unit: snapshot.spectrum.unit, start: scan?.scan?.startNm, end: scan?.scan?.endNm, interval: scan?.scan?.intervalNm,
+              };
+              return <Stack key={step.id} spacing={1}>
+                <Typography component="h3" variant="subtitle2">{step.title}</Typography>
+                <FormulaSummary formula={formula} spectrum={spectrum} revision={snapshot.formulaRevision} diagnosticCount={0} />
+                <Button sx={{ alignSelf: 'start' }} onClick={() => setInspection({ title: step.title, formula, spectrum })}>查看处理步骤…</Button>
+              </Stack>;
+            })}
+          </Stack>
+        </DialogContent>
+        <DialogActions><Button onClick={onClose}>关闭</Button></DialogActions>
+      </Dialog>;
+}
 
 function stepSummary(
   step: WorkflowNode,
@@ -107,6 +185,9 @@ function NodeInspector({
   definition,
   methodRevisions,
   processingConfigs,
+  formulaIssues,
+  formulaRevision,
+  onEditFormula,
   linearPosition,
   linearLength,
   onUpdate,
@@ -122,6 +203,9 @@ function NodeInspector({
   definition: WorkflowDefinition;
   methodRevisions: MethodRevisionSummary[];
   processingConfigs: PublishedProcessingConfigSummary[];
+  formulaIssues?: WorkflowIssue[];
+  formulaRevision?: string;
+  onEditFormula: () => void;
   linearPosition: number | null;
   linearLength: number;
   onUpdate: (step: WorkflowNode) => void;
@@ -261,14 +345,10 @@ function NodeInspector({
       )}
 
       {step.typeId === 'processing.scientific' && 'steps' in step.config && (
-        <Stack spacing={0.5}>
-          <Typography variant="body2">{stepSummary(step, methodRevisions, processingConfigs, definition.bindings)}</Typography>
-          <Typography variant="caption" color="text.secondary">当前版本仅支持查看方程，修改请使用草稿 API。</Typography>
-          {step.config.steps.map((item, index) => (
-            <Typography key={index} variant="body2" sx={{ overflowWrap: 'anywhere' }}>
-              {index + 1}. {item.name} = {item.expression} {item.unit}{item.registerResult ? ' · 登记' : ''}
-            </Typography>
-          ))}
+        <Stack spacing={1}>
+          <FormulaSummary formula={step.config} spectrum={draftSpectrum(definition, methodRevisions, step.id)} revision={formulaRevision}
+            diagnosticCount={formulaIssues?.length ?? (step.config.steps.some(item => item.registerResult) ? undefined : 1)} />
+          <Button sx={{ alignSelf: 'start' }} variant="outlined" onClick={onEditFormula}>编辑处理步骤…</Button>
         </Stack>
       )}
       {step.typeId === 'processing.scientific' && legacy && (
@@ -498,10 +578,33 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
     latestRevision, methodRevisions, processingConfigs, validation, error,
   } = state;
   const [connectionMessage, setConnectionMessage] = useState('');
+  const [formulaDialog, setFormulaDialog] = useState<{ nodeId: string; issue?: WorkflowIssue }>();
+  const [showRevisions, setShowRevisions] = useState(false);
+  const [publishedSnapshot, setPublishedSnapshot] = useState<WorkflowRevision>();
+  const matchingRevisionId = latestRevision?.draftVersion === version ? latestRevision.revisionId : undefined;
   const needsInitialLoadRef = useRef(store.getState().loadState !== 'ready');
   const wasVisibleRef = useRef(visible);
 
+  const previewFormula = useCallback(async (config: Formula) => {
+    const nodeId = formulaDialog?.nodeId;
+    const { definition } = workflowContent(store.getState());
+    const candidate = { ...definition, nodes: definition.nodes.map(node =>
+      node.id === nodeId && node.typeId === 'processing.scientific' ? { ...node, config } : node) };
+    return (await document.checkDefinition(candidate)).filter(issue => issue.nodeId === nodeId);
+  }, [document, formulaDialog?.nodeId, store]);
+
   useEffect(() => { void document.load(); }, [document]);
+
+  useEffect(() => {
+    if (!matchingRevisionId || !document.getRevision) return;
+    let active = true;
+    void document.getRevision(matchingRevisionId).then(revision => {
+      if (active) setPublishedSnapshot(revision);
+    }, () => {
+      if (active) setPublishedSnapshot(undefined);
+    });
+    return () => { active = false; };
+  }, [document, matchingRevisionId]);
 
   useEffect(() => {
     if (loadState !== 'ready') {
@@ -556,6 +659,10 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
   const closeState = session.closeState();
   const canExport = serverBacked ? issues?.length === 0 : !issues?.length;
   const published = latestRevision?.draftVersion === version;
+  const savedFormulaRevision = publishedSnapshot?.revisionId === matchingRevisionId && definitionKey === JSON.stringify(state.saved.definition)
+    ? publishedSnapshot?.plan?.steps.find(step => step.id === selected?.id)?.processing?.processingConfigSnapshot?.formulaRevision
+    : undefined;
+  const editing = nodes.find(node => node.id === formulaDialog?.nodeId)?.data.step;
   const orderMap = linearOrder(new Map(definition.nodes.map((node) => [node.id, node])), definition.edges);
   const canvasEdges: Edge[] = [
     ...edges.map((edge) => ({ ...edge, sourceHandle: 'control-out', targetHandle: 'control-in' })),
@@ -595,6 +702,11 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
       nodes: nodes.map((node) => ({ ...node, selected: node.id === nodeId })),
       edges: edges.map((edge) => ({ ...edge, selected: edge.id === issue.edgeId })),
     }));
+    const node = definition.nodes.find(node => node.id === nodeId);
+    if (node?.typeId === 'processing.scientific' && 'steps' in node.config &&
+      (issue.stepNumber != null || issue.variableRow != null || issue.code === 'ResultRequired')) {
+      setFormulaDialog({ nodeId: node.id, issue });
+    }
   }
 
   function removeBindings(ids: Set<string>) {
@@ -614,9 +726,10 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
         borderBottom: 1, borderColor: 'divider' }}>
         <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.75 }}>
           {serverBacked && (
-            <Button variant="contained" disabled={closeState !== 'clean' || published}
+            <Button variant="contained" disabled={closeState !== 'clean' || published || !!issues?.length}
               onClick={() => void document.publish()}>发布修订</Button>
           )}
+          {document.listRevisions && document.getRevision && <Button onClick={() => setShowRevisions(true)}>已发布修订</Button>}
           <Button variant="outlined" disabled={closeState !== 'dirty'} onClick={() => void session.save()}>保存草稿</Button>
           <Button variant="outlined" startIcon={<CheckCircle2 size={16} />} disabled={!!busy}
             onClick={() => void document.validate()}>{serverBacked ? '校验定义' : '校验拓扑'}</Button>
@@ -630,7 +743,7 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
         </Stack>
         <Typography role="status" variant="caption" color={issues?.length ? 'error.main' : 'text.secondary'}>
           {busy === 'save' ? '正在保存草稿…' : busy === 'validate' ? '正在校验定义…' : busy === 'publish' ? '正在发布修订…'
-            : closeState === 'dirty' ? '草稿有未保存的修改' : ''}
+            : closeState === 'dirty' ? '草稿有未保存的修改' : issues?.length ? '请修正校验错误后发布。' : ''}
         </Typography>
       </Box>
       {error && <Alert severity="error">{error}</Alert>}
@@ -673,6 +786,10 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
               onConnect={connect}
               onNodesDelete={(deleted) => removeBindings(new Set(deleted.map((node) => node.id)))}
               onNodeClick={() => store.setState({ tab: 0 })}
+              onNodeDoubleClick={(_, node) => {
+                const step = node.data.step;
+                if (step.typeId === 'processing.scientific' && 'steps' in step.config) setFormulaDialog({ nodeId: step.id });
+              }}
               onEdgeClick={() => store.setState({ tab: 0 })}
               onConnectStart={() => setConnectionMessage('')}
               onConnectEnd={(_, connection) => {
@@ -716,6 +833,9 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
               definition={definition}
               methodRevisions={methodRevisions}
               processingConfigs={processingConfigs}
+              formulaIssues={currentValidation?.issues.filter(issue => issue.nodeId === selected.id)}
+              formulaRevision={savedFormulaRevision}
+              onEditFormula={() => setFormulaDialog({ nodeId: selected.id })}
               linearPosition={orderMap?.get(selected.id) ?? null}
               linearLength={definition.nodes.length}
               onUpdate={(step) => store.setState(({ nodes }) => ({ nodes: nodes.map((node) => node.id === step.id
@@ -760,6 +880,13 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
                 </Box>
               ) : <Typography color="success.main">定义校验通过。</Typography>)}
           </Box>
+          {editing?.typeId === 'processing.scientific' && 'steps' in editing.config &&
+            <FormulaEditor key={editing.id} title={editing.title} initial={editing.config}
+              spectrum={draftSpectrum(definition, methodRevisions, editing.id)} location={formulaDialog?.issue}
+              issues={currentValidation?.issues.filter(issue => issue.nodeId === editing.id)}
+              validate={serverBacked ? previewFormula : undefined}
+              onApply={config => document.applyFormula({ ...editing, config })} onClose={() => setFormulaDialog(undefined)} />}
+          {showRevisions && <PublishedFormulas document={document} onClose={() => setShowRevisions(false)} />}
         </Box>
       </Box>
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1,

@@ -18,6 +18,7 @@ import {
   makeNode,
   type NodeTypeId,
   type WorkflowBinding,
+  type WorkflowDefinition,
   type WorkflowNode,
 } from './workflowSchema';
 
@@ -200,6 +201,28 @@ export function createWorkflowDocument(client?: WorkflowClient) {
     }
   }
 
+  async function checkDefinition(definition: WorkflowDefinition) {
+    try {
+      return client ? (await client.validate(definition)).issues : [];
+    } catch (error) {
+      if (error instanceof WorkflowCommandError && error.issues.length) return error.issues;
+      throw error;
+    }
+  }
+
+  function applyFormula(step: WorkflowNode) {
+    store.setState(({ nodes }) => ({ nodes: nodes.map(node => node.id === step.id ? { ...node, data: { step } } : node) }));
+    if (!client) return;
+    const { definition } = workflowContent(store.getState());
+    const definitionKey = JSON.stringify(definition);
+    void checkDefinition(definition).then(issues => {
+      const current = store.getState();
+      if (!current.busy && JSON.stringify(workflowContent(current).definition) === definitionKey) {
+        store.setState({ validation: { definitionKey, issues } });
+      }
+    }, () => { /* Keep explicit validation available when the preview request fails. */ });
+  }
+
   async function publish() {
     const state = store.getState();
     if (!client || state.loadState !== 'ready' || state.busy || isDirty(state)) return;
@@ -224,15 +247,9 @@ export function createWorkflowDocument(client?: WorkflowClient) {
   }
 
   function addNode(typeId: NodeTypeId) {
-    const { loadState, nodes } = store.getState();
+    const { loadState } = store.getState();
     if (loadState !== 'ready') return;
     const step = makeNode(typeId);
-    // Keep legacy drafts editable until the inline editor and publication path are available.
-    const processing = nodes.map(node => node.data.step).filter(node => node.typeId === 'processing.scientific');
-    if (step.typeId === 'processing.scientific' && processing.length > 0 &&
-        processing.every(node => 'configId' in node.config)) {
-      step.config = { configId: null, pathlengthMm: 2 };
-    }
     store.setState(({ nodes, edges }) => ({
       tab: 0,
       nodes: [
@@ -304,7 +321,11 @@ export function createWorkflowDocument(client?: WorkflowClient) {
     load,
     refreshCatalogs,
     validate,
+    checkDefinition,
+    applyFormula,
     publish,
+    listRevisions: client?.listRevisions,
+    getRevision: client?.getRevision,
     showDefinition,
     addNode,
     setControlNext,

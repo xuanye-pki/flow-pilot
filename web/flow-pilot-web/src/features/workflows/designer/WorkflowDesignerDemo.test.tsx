@@ -5,7 +5,7 @@ import { createApiClient } from '../../../infrastructure/http/client';
 import { createWorkflowClient } from './workflowClient';
 import type { MethodRevisionSummary, PublishedProcessingConfigSummary, WorkflowClient, WorkflowDraftResponse } from './workflowClient';
 import { createWorkflowDocument } from './workflowDocument';
-import { WorkflowDesigner } from './WorkflowDesignerDemo';
+import { WorkflowDesigner, WorkflowExplorer } from './WorkflowDesignerDemo';
 import { chiantiDefinition } from './workflowSchema';
 
 function makeMethodRevision(revisionNumber: number, revisionId: string): MethodRevisionSummary {
@@ -38,6 +38,33 @@ function makeMethodRevision(revisionNumber: number, revisionId: string): MethodR
 }
 
 describe('WorkflowDesigner', () => {
+  it.each(['empty', 'formula', 'mixed', 'legacy'] as const)('adds an editable empty formula on a %s canvas', async (kind) => {
+    const doc = createWorkflowDocument();
+    const legacy = doc.store.getState().nodes.find(node => node.id === 'colour')!;
+    if (kind === 'empty' || kind === 'formula') {
+      doc.store.setState({ nodes: [] });
+    }
+    if (kind === 'formula' || kind === 'mixed') {
+      doc.addNode('processing.scientific');
+      if (kind === 'mixed') {
+        doc.store.setState(({ nodes }) => ({ nodes: [legacy, ...nodes] }));
+      }
+    }
+    render(<><WorkflowExplorer document={doc} /><WorkflowDesigner document={doc} /></>);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: '添加科学计算' }));
+    await user.click(await screen.findByRole('button', { name: '编辑处理步骤…' }));
+    const editor = screen.getByRole('dialog');
+    expect(within(editor).getByText('至少将一个步骤登记为结果。')).toBeInTheDocument();
+    await user.click(within(editor).getByRole('button', { name: '新步骤' }));
+    await user.type(within(editor).getByRole('textbox', { name: '表达式' }), '42');
+    await user.click(within(editor).getByRole('checkbox', { name: '登记为结果' }));
+    expect(within(editor).queryByText('至少将一个步骤登记为结果。')).not.toBeInTheDocument();
+    expect(screen.getByText('无登记结果')).toBeInTheDocument();
+    await user.click(within(editor).getByRole('button', { name: '应用到草稿' }));
+    expect(screen.getByRole('cell', { name: '42' })).toBeInTheDocument();
+  });
+
   it('shows inline steps without loading or exposing legacy configuration', async () => {
     const definition = structuredClone(chiantiDefinition);
     definition.nodes[2].config = {
@@ -56,12 +83,43 @@ describe('WorkflowDesigner', () => {
     render(<WorkflowDesigner document={doc} />);
     await waitFor(() => expect(doc.store.getState().loadState).toBe('ready'));
     fireEvent.click(within(screen.getByRole('region', { name: '流程画布' })).getByText('色强计算'));
-    expect(await screen.findByText(/A = YVal\(420\) Abs · 登记/)).toBeInTheDocument();
+    expect(await screen.findByRole('cell', { name: 'YVal(420)' })).toBeInTheDocument();
     expect(screen.queryByLabelText(/光程/)).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: '处理配置' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '刷新目录' }));
     await waitFor(() => expect(paths.filter(path => path === '/api/methods/revisions').length).toBeGreaterThan(1));
     expect(paths).not.toContain('/api/scientific-calculations/configs');
+  });
+
+  it('displays the Server revision only for a matching frozen draft', async () => {
+    const definition = structuredClone(chiantiDefinition);
+    const steps = [{ name: 'Measured', expression: 'YVal(420)', unit: null, registerResult: true }];
+    definition.nodes[2].config = { spectrumName: 'Spectrum', numericVariables: [], steps };
+    const latestRevision = {
+      revisionId: 'snapshot-revision', definitionId: definition.definitionId, revisionNumber: 1,
+      draftVersion: 1, publishedAtUtc: '2026-12-11T00:00:00Z',
+    };
+    const client = createWorkflowClient(createApiClient({
+      fetchImpl: async input => {
+        const path = new URL((input as Request).url).pathname;
+        if (path.endsWith('/draft')) return Response.json({ version: 1, definition, positions: {}, latestRevision });
+        if (path.endsWith('/snapshot-revision')) return Response.json({ ...latestRevision, plan: { steps: [{
+          id: 'colour', processing: { processingConfigSnapshot: { formulaRevision: 'supplied-by-server' } },
+        }] } });
+        if (path.endsWith('/validate')) return Response.json({ issues: [] });
+        return Response.json([]);
+      },
+    }));
+    render(<WorkflowDesigner document={createWorkflowDocument(client)} />);
+    const user = userEvent.setup();
+    fireEvent.click(await within(await screen.findByRole('region', { name: '流程画布' })).findByText('色强计算'));
+    expect(await screen.findByText('supplied-by-server')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '编辑处理步骤…' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '表达式' }), { target: { value: 'YVal(424)' } });
+    await user.click(screen.getByRole('button', { name: '应用到草稿' }));
+    expect(screen.getByRole('cell', { name: 'YVal(424)' })).toBeInTheDocument();
+    expect(screen.queryByText('supplied-by-server')).not.toBeInTheDocument();
+    expect(screen.getByText('未冻结')).toBeInTheDocument();
   });
 
   it('keeps pathlengthDraft as a string when typing 0, decimals, or invalid text without snapping', async () => {
