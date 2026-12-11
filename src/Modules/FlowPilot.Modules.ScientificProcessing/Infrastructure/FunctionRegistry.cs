@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using FlowPilot.Modules.ScientificProcessing.Contracts;
 
 namespace FlowPilot.Modules.ScientificProcessing.Infrastructure;
 
@@ -49,14 +50,16 @@ internal sealed record TrustedFunction(
     Func<ReadOnlySpan<double>, double>? Evaluate,
     Func<ExactSpectrum, double, double>? EvaluateSpectrum = null);
 
-internal sealed class ExactSpectrum(IReadOnlyList<double> coordinates, IReadOnlyList<double> values)
+internal sealed class ExactSpectrum(IReadOnlyList<double> coordinates, IReadOnlyList<double> values, FormulaSpectrum? phoenixGrid = null)
 {
     public double Read(double x)
     {
+        // Encode only an exact nominal grid point, never a nearby coordinate or a recorded value.
+        var coordinate = phoenixGrid?.ContainsSample(x) == true ? (double)(float)x : x;
         var found = -1;
         for (var index = 0; index < coordinates.Count; index++)
         {
-            if (coordinates[index] != x) continue;
+            if (coordinates[index] != coordinate) continue;
             if (found >= 0)
                 throw new InvalidDataException($"正式原谱在 {x} nm 处存在重复采样点。");
             found = index;

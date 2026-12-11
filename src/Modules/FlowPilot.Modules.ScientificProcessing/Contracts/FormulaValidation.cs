@@ -2,7 +2,17 @@ using FlowPilot.Modules.ScientificProcessing.Infrastructure;
 
 namespace FlowPilot.Modules.ScientificProcessing.Contracts;
 
-public sealed record FormulaSpectrum(double StartNm, double EndNm, double IntervalNm, string Unit);
+public sealed record FormulaSpectrum(double StartNm, double EndNm, double IntervalNm, string Unit)
+{
+    internal bool ContainsSample(double x)
+    {
+        if (!double.IsFinite(x) || x < Math.Min(StartNm, EndNm) || x > Math.Max(StartNm, EndNm) ||
+            IntervalNm <= 0) return false;
+        var index = Math.Round((x - StartNm) / IntervalNm);
+        // Reconstruct the method's decimal grid before comparing its binary64 representation.
+        return x == (double)((decimal)StartNm + (decimal)index * (decimal)IntervalNm);
+    }
+}
 public sealed record FormulaStep(string Name, string Expression, string? Unit, bool RegisterResult);
 
 public sealed record FormulaDiagnostic(

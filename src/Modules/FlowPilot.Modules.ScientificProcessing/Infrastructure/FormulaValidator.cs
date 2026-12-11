@@ -189,20 +189,10 @@ internal sealed class FormulaValidator(string spectrumName, FormulaSpectrum? spe
                 {
                     throw new StepError("InvalidCoordinate", "坐标必须为有限数值。", start, cursor - start);
                 }
-                if (!IsSampled(spectrum, x))
+                if (!spectrum.ContainsSample(x))
                     throw new StepError("NotSampled", "坐标不在绑定方法的采样点上。", start, cursor - start);
             }
             return false;
-        }
-
-        private static bool IsSampled(FormulaSpectrum scan, double x)
-        {
-            if (x < Math.Min(scan.StartNm, scan.EndNm) || x > Math.Max(scan.StartNm, scan.EndNm) ||
-                scan.IntervalNm <= 0) return false;
-            var index = Math.Round((x - scan.StartNm) / scan.IntervalNm);
-            // Reconstruct the method's decimal grid before converting a point to binary64.
-            var sampled = (decimal)scan.StartNm + (decimal)index * (decimal)scan.IntervalNm;
-            return x == (double)sampled;
         }
 
         private void SkipDelimiters()

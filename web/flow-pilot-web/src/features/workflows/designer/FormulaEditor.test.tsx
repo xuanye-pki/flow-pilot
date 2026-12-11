@@ -20,7 +20,7 @@ function open(overrides: Partial<Parameters<typeof FormulaEditor>[0]> = {}) {
   render(<FormulaEditor initial={initial} title="计算" onApply={onApply} onClose={onClose}
     spectrum={{ source: '扫描', unit: 'Abs', start: 780.2, end: 380.2, interval: 0.1 }} {...overrides} />);
   const button = (name: string | RegExp) => screen.getByRole('button', { name });
-  const field = (name: string) => screen.getByRole('textbox', { name }) as HTMLInputElement;
+  const field = (name: string) => screen.getByRole(name === '表达式' && !overrides.readOnly ? 'combobox' : 'textbox', { name }) as HTMLInputElement;
   return { onApply, onClose, user, button, field };
 }
 
@@ -46,11 +46,27 @@ it('completes available variables and functions, and handles paired delimiters',
   const { user, button, field } = open();
   await user.click(button(/^2\. Result/));
   const expression = field('表达式');
+  expect(expression).toHaveAttribute('aria-expanded', 'false');
+  await user.clear(expression);
+  await user.type(expression, '[[ ');
+  await user.keyboard('{Backspace}');
+  const listbox = screen.getByRole('listbox', { name: '表达式补全' });
+  expect(expression).toHaveAttribute('aria-expanded', 'true');
+  expect(expression).toHaveAttribute('aria-controls', listbox.id);
+  const selected = expression.getAttribute('aria-activedescendant');
+  await user.keyboard('{ArrowDown}');
+  expect(expression).not.toHaveAttribute('aria-activedescendant', selected);
+  expect(expression).toHaveFocus();
+  await user.keyboard('{Escape}');
+  expect(expression).toHaveAttribute('aria-expanded', 'false');
+  expect(expression).not.toHaveAttribute('aria-activedescendant');
+  expect(screen.queryByRole('listbox', { name: '表达式补全' })).not.toBeInTheDocument();
   await user.clear(expression);
   await user.type(expression, '[[Pa');
   expect(screen.getByRole('option', { name: '[PathLength]' })).toBeInTheDocument();
   await user.keyboard('{Enter}');
   expect(expression).toHaveValue('[PathLength]');
+  expect(expression).toHaveAttribute('aria-expanded', 'false');
   await user.clear(expression);
   await user.type(expression, 'sq');
   await user.keyboard('{Tab}');

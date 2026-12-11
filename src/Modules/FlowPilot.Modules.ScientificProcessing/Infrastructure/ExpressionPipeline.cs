@@ -1,4 +1,5 @@
 using FlowPilot.Modules.ScientificProcessing.Contracts;
+using NCalc;
 
 namespace FlowPilot.Modules.ScientificProcessing.Infrastructure;
 
@@ -80,14 +81,18 @@ internal sealed class ExpressionProcessor(FunctionRegistry functions) : IScienti
         var registry = new FunctionRegistry(allowed);
         var engine = new ExpressionEngine(registry);
         var parsed = ExpressionEngine.Parse(step.Formula);
-        var used = step.RegisterResult is null ? allowed.ToArray() :
-            ExpressionEngine.FunctionSignatures(parsed).Distinct().OrderBy(key => key.Name, StringComparer.Ordinal)
-                .ThenBy(key => key.Arity).Select(key => registry.Find(key.Name, key.Arity) ??
-                    throw new CalculationRequestException("FrozenVersionUnavailable", $"缺少冻结的函数 {key.Name}/{key.Arity}。")).ToArray();
         return new(new(ProcessorId, ProcessorVersion, ExpressionEngine.ParserVersion, ExpressionEngine.SemanticsVersion,
-            used.Select(function => new FunctionVersion(function.Name, function.Arity, function.Version)).ToArray()),
+            UsedFunctions(step, parsed)),
             (scalars, spectrumName, spectrum) => engine.Evaluate(parsed, scalars, spectrumName, spectrum));
     }
+
+    internal static IReadOnlyList<FunctionVersion> UsedFunctions(ExpressionStepSnapshot step, LogicalExpression parsed) =>
+        step.RegisterResult is null ? step.Functions :
+        ExpressionEngine.FunctionSignatures(parsed).Distinct().OrderBy(key => key.Name, StringComparer.Ordinal)
+            .ThenBy(key => key.Arity).Select(key =>
+                step.Functions.Where(function => function.Name == key.Name && function.Arity == key.Arity).ToArray() is [var match]
+                    ? match
+                    : throw new CalculationRequestException("FrozenVersionUnavailable", $"缺少唯一的冻结函数 {key.Name}/{key.Arity}。")).ToArray();
 }
 
 internal sealed class SequentialPipeline(IEnumerable<IScientificProcessor> processors)
@@ -131,7 +136,7 @@ internal sealed class SequentialPipeline(IEnumerable<IScientificProcessor> proce
         if (spectrum.Wavelengths.Count != spectrum.Input.PointCount || spectrum.Signal.Count != spectrum.Input.PointCount)
             throw new InvalidDataException("原谱实际点数与登记的点数不一致。");
 
-        var input = new ExactSpectrum(spectrum.Wavelengths, spectrum.Signal);
+        var input = new ExactSpectrum(spectrum.Wavelengths, spectrum.Signal, spectrum.PhoenixSamplingGrid);
         var variables = new Dictionary<string, double>(StringComparer.Ordinal);
         foreach (var field in spectrum.Input.SampleInput?.Fields ?? [])
             variables.Add(field.Name, field.Value);

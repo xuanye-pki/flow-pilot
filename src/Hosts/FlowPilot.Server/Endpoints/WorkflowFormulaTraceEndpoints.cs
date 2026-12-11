@@ -133,7 +133,7 @@ internal static class WorkflowFormulaTraceEndpoints
             return MissingEvidence();
         var provenance = calculation.Provenance;
         if ((calculation.Status == "Completed" || node?.Status == "Completed") && provenance is null ||
-            provenance is not null && !MatchesVersionBasis(calculation, provenance))
+            provenance is not null && !CalculationEvidence.MatchesVersionBasis(calculation, provenance))
             return MissingEvidence();
 
         return Results.Ok(new WorkflowExecutionFormulaTrace(trace, node?.Status ?? calculation.Status, actualInputs,
@@ -162,17 +162,6 @@ internal static class WorkflowFormulaTraceEndpoints
         actualInputs = fields;
         return true;
     }
-
-    private static bool MatchesVersionBasis(CalculationExecution calculation, CalculationProvenance provenance) =>
-        provenance.CalculationId == calculation.CalculationId && provenance.AttemptId != Guid.Empty &&
-        provenance.NumericPolicy == calculation.Config.NumericPolicy && provenance.Steps is { } steps &&
-        steps.Count == calculation.Config.Steps.Count &&
-        steps.Zip(calculation.Config.Steps).All(pair => pair.First is { } actual &&
-            actual.ProcessorId == pair.Second.ProcessorId && actual.ProcessorVersion == pair.Second.ProcessorVersion &&
-            actual.ParserVersion == pair.Second.ParserVersion &&
-            actual.ExpressionSemanticsVersion == pair.Second.ExpressionSemanticsVersion &&
-            actual.Functions is { } used && used.All(pair.Second.Functions.Contains)) &&
-        steps.SelectMany(step => step.Functions).ToHashSet().SetEquals(calculation.Config.Steps.SelectMany(step => step.Functions));
 
     private static WorkflowFormulaTrace Project(string nodeId, WorkflowProcessingConfigSnapshot snapshot) =>
         new(nodeId, new(snapshot.Spectrum.Name, snapshot.Spectrum.Type, snapshot.Spectrum.Unit,

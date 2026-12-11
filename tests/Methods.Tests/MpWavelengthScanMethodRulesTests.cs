@@ -157,6 +157,16 @@ public sealed class MpWavelengthScanMethodRulesTests
     }
 
     [Fact]
+    public void EnergyArtifactOrdinateDoesNotEnablePhoenixEnergyAcquisition()
+    {
+        Assert.DoesNotContain(MpWavelengthScanMethodRules.Capabilities.MeasurementModes, mode => mode.Value == "Energy");
+        var energy = ValidAbsorbanceParameters() with { MeasurementMode = "Energy" };
+        var result = MpWavelengthScanMethodRules.ValidateForPublish("Energy scan", null, energy);
+        Assert.False(result.IsValid);
+        Assert.Contains(result.Issues, issue => issue.Field == "measurementMode" && issue.Code == "UnsupportedMeasurementMode");
+    }
+
+    [Fact]
     public void WavelengthAndPrecisionAndPointCountRulesProduceFieldSpecificIssues()
     {
         var sameWavelengths = ValidAbsorbanceParameters() with { StartWavelengthNm = 400, EndWavelengthNm = 400 };

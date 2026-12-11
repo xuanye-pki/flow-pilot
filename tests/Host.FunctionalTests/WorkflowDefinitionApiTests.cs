@@ -135,9 +135,7 @@ public sealed class WorkflowDefinitionApiTests
     [InlineData("notFoundMethodRevision", "MethodRevisionNotFound", "nodeId", "scan")]
     [InlineData("draftOnlyMethodRevision", "MethodRevisionNotPublished", "nodeId", "scan")]
     [InlineData("unavailableMethodRevision", "MethodRevisionUnavailable", "nodeId", "scan")]
-    [InlineData("missingConfigId", "ProcessingConfigRequired", "nodeId", "colour")]
-    [InlineData("unavailableConfigId", "ProcessingConfigUnavailable", "nodeId", "colour")]
-    [InlineData("invalidPathlength", "InvalidNodeParameters", "nodeId", "colour")]
+    [InlineData("legacyCatalog", "WorkflowLegacyProcessingUnsupported", "nodeId", "colour")]
     [InlineData("preparationAfterScan", "PreparationMustPrecedeScan", "nodeId", "prepare")]
     [InlineData("reviewAfterRegistration", "ReviewMustPrecedeRegistration", "nodeId", "review")]
     [InlineData("reviewBeforeScan", "ReviewMustFollowProcessing", "nodeId", "review")]
@@ -216,14 +214,12 @@ public sealed class WorkflowDefinitionApiTests
             case "unavailableMethodRevision":
                 nodes[1]!["config"]!["methodRevisionId"] = UnavailableMethodRevisionId.ToString();
                 break;
-            case "missingConfigId":
-                nodes[2]!["config"]!["configId"] = null;
-                break;
-            case "unavailableConfigId":
-                nodes[2]!["config"]!["configId"] = "unknown-formula/v9";
-                break;
-            case "invalidPathlength":
-                nodes[2]!["config"]!["pathlengthMm"] = 0;
+            case "legacyCatalog":
+                nodes[2]!["config"] = JsonNode.Parse("""{"configId":"wine-colour-intensity/v1","pathlengthMm":2}""");
+                var draft = await ReadDraftAsync(client);
+                var version = await SaveAsync(client, draft["version"]!.GetValue<long>(), definition, new());
+                using (var published = await client.PostAsJsonAsync(RevisionsUrl, new { expectedVersion = version }))
+                    await AssertDiagnosticAsync(published, code, locationProperty, locationId);
                 break;
             case "preparationAfterScan":
                 edges[0]!["source"] = "scan";
@@ -297,7 +293,7 @@ public sealed class WorkflowDefinitionApiTests
               "title": "Direct Scan Workflow",
               "nodes": [
                 {"id":"scan","title":"Scan","typeId":"measurement.scan","typeVersion":"1.0.0","config":{"methodRevisionId":"{{{PublishedMethodRevisionV1}}}"}},
-                {"id":"colour","title":"Colour","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-colour-intensity/v1","pathlengthMm":2}},
+                {"id":"colour","title":"Colour","typeId":"processing.scientific","typeVersion":"1.0.0","config":{{{WorkflowFormulaFixtures.Number}}}},
                 {"id":"register","title":"Register","typeId":"result.register","typeVersion":"1.0.0","config":{}}
               ],
               "edges": [
@@ -322,8 +318,8 @@ public sealed class WorkflowDefinitionApiTests
               "nodes": [
                 {"id":"prepare","title":"Prep","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"Prepare."}},
                 {"id":"scan","title":"Scan","typeId":"measurement.scan","typeVersion":"1.0.0","config":{"methodRevisionId":"{{{PublishedMethodRevisionV1}}}"}},
-                {"id":"colour","title":"Colour","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-colour-intensity/v1","pathlengthMm":2}},
-                {"id":"hue","title":"Hue","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-hue/v1","pathlengthMm":2}},
+                {"id":"colour","title":"Colour","typeId":"processing.scientific","typeVersion":"1.0.0","config":{{{WorkflowFormulaFixtures.Number}}}},
+                {"id":"hue","title":"Hue","typeId":"processing.scientific","typeVersion":"1.0.0","config":{{{WorkflowFormulaFixtures.Number}}}},
                 {"id":"review","title":"Review","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"Review before register.","role":"review"}},
                 {"id":"register","title":"Register","typeId":"result.register","typeVersion":"1.0.0","config":{}}
               ],
@@ -404,8 +400,8 @@ public sealed class WorkflowDefinitionApiTests
         Assert.True(JsonNode.DeepEquals(definition["bindings"], v1["plan"]!["bindings"]));
         Assert.Equal(PublishedMethodRevisionV1, steps[1]!["scan"]!["methodRevisionId"]!.GetValue<Guid>());
         Assert.Equal(780, steps[1]!["scan"]!["startNm"]!.GetValue<double>());
-        Assert.Equal("wine-colour-intensity/v1", steps[2]!["processing"]!["configId"]!.GetValue<string>());
-        Assert.Equal(2, steps[2]!["processing"]!["pathlengthMm"]!.GetValue<double>());
+        Assert.Equal("workflow/chianti-colour-analysis/colour", steps[2]!["processing"]!["configId"]!.GetValue<string>());
+        Assert.Equal("1", steps[2]!["processing"]!["processingConfigSnapshot"]!["steps"]![0]!["expression"]!.GetValue<string>());
         Assert.Null(v1["plan"]!["positions"]);
 
         var layout = new JsonObject { ["scan"] = new JsonObject { ["x"] = 345.5, ["y"] = -42 } };
@@ -453,8 +449,8 @@ public sealed class WorkflowDefinitionApiTests
         var plan = revision["plan"]!;
         var steps = plan["steps"]!.AsArray();
         Assert.Equal(["prepare", "scan", "colour", "hue", "register"], steps.Select(s => s!["id"]!.GetValue<string>()));
-        Assert.Equal("wine-colour-intensity/v1", steps[2]!["processing"]!["configId"]!.GetValue<string>());
-        Assert.Equal("wine-hue/v1", steps[3]!["processing"]!["configId"]!.GetValue<string>());
+        Assert.Equal("workflow/chianti-colour-analysis/colour", steps[2]!["processing"]!["configId"]!.GetValue<string>());
+        Assert.Equal("workflow/chianti-colour-analysis/hue", steps[3]!["processing"]!["configId"]!.GetValue<string>());
         Assert.Equal(4, plan["bindings"]!.AsArray().Count);
 
         // Duplicate binding of hue.result -> register.results is rejected.
@@ -864,7 +860,7 @@ public sealed class WorkflowDefinitionApiTests
               "nodes": [
                 {"id":"prepare","title":"Prep","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"Prepare."}},
                 {"id":"scan","title":"Scan","typeId":"measurement.scan","typeVersion":"1.0.0","config":{"methodRevisionId":"{{{PublishedMethodRevisionV1}}}"}},
-                {"id":"colour","title":"Colour intensity","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-colour-intensity/v1","pathlengthMm":2}},
+                {"id":"colour","title":"Colour intensity","typeId":"processing.scientific","typeVersion":"1.0.0","config":{{{WorkflowFormulaFixtures.Number}}}},
                 {"id":"register","title":"Register","typeId":"result.register","typeVersion":"1.0.0","config":{}}
               ],
               "edges": [
@@ -888,8 +884,8 @@ public sealed class WorkflowDefinitionApiTests
               "nodes": [
                 {"id":"prepare","title":"Prep","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"Prepare."}},
                 {"id":"scan","title":"Scan","typeId":"measurement.scan","typeVersion":"1.0.0","config":{"methodRevisionId":"{{{PublishedMethodRevisionV1}}}"}},
-                {"id":"colour","title":"Colour intensity","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-colour-intensity/v1","pathlengthMm":2}},
-                {"id":"hue","title":"Wine hue","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-hue/v1","pathlengthMm":2}},
+                {"id":"colour","title":"Colour intensity","typeId":"processing.scientific","typeVersion":"1.0.0","config":{{{WorkflowFormulaFixtures.Number}}}},
+                {"id":"hue","title":"Wine hue","typeId":"processing.scientific","typeVersion":"1.0.0","config":{{{WorkflowFormulaFixtures.Number}}}},
                 {"id":"register","title":"Register","typeId":"result.register","typeVersion":"1.0.0","config":{}}
               ],
               "edges": [
@@ -916,8 +912,8 @@ public sealed class WorkflowDefinitionApiTests
               "nodes": [
                 {"id":"prepare","title":"Prep","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"Prepare.","role":"preparation"}},
                 {"id":"scan","title":"Scan","typeId":"measurement.scan","typeVersion":"1.0.0","config":{"methodRevisionId":"{{{PublishedMethodRevisionV1}}}"}},
-                {"id":"colour","title":"Colour intensity","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-colour-intensity/v1","pathlengthMm":2}},
-                {"id":"hue","title":"Wine hue","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-hue/v1","pathlengthMm":2}},
+                {"id":"colour","title":"Colour intensity","typeId":"processing.scientific","typeVersion":"1.0.0","config":{{{WorkflowFormulaFixtures.Number}}}},
+                {"id":"hue","title":"Wine hue","typeId":"processing.scientific","typeVersion":"1.0.0","config":{{{WorkflowFormulaFixtures.Number}}}},
                 {"id":"review","title":"Review","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"Review colour and hue before registration.","role":"review"}},
                 {"id":"register","title":"Register","typeId":"result.register","typeVersion":"1.0.0","config":{}}
               ],

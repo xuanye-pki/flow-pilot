@@ -23,6 +23,45 @@ public sealed class SequentialPipelineTests
         Assert.Empty(result.Provenance!.Steps[2].Functions);
     }
 
+    [Fact]
+    public void WorkflowEvidenceRejectsSwappedFunctionsEvenWhenTheGlobalSetMatches()
+    {
+        FunctionVersion[] frozen = [new("YVal", 1, "1"), new("YVal", 2, "1")];
+        var config = WorkflowConfig([
+            WorkflowStep("First", "YVal(520)", false, frozen),
+            WorkflowStep("Second", "YVal([Spectrum], 620)", true, frozen),
+        ]);
+        var spectrum = Spectrum([520, 620], [0.75, 0.25], 0, "Abs");
+        var id = Guid.NewGuid();
+        var execution = new CalculationExecution(id, null, null, spectrum.Input, config, "Completed");
+        var evidence = SequentialPipeline.Current.Prepare(id, config)(spectrum).Provenance!;
+        Assert.True(CalculationEvidence.MatchesVersionBasis(execution, evidence));
+        Assert.False(CalculationEvidence.MatchesVersionBasis(execution,
+            evidence with { Steps = [evidence.Steps[1], evidence.Steps[0]] }));
+    }
+
+    [Fact]
+    public void WorkflowUsesExactPhoenixEncodingOnlyForANominalGridPoint()
+    {
+        const double raw = 420.1000061035156;
+        const double ordinate = 0.734513453982;
+        var spectrum = Spectrum([raw, (double)420.2f], [ordinate, 0.25], 0, "Abs") with
+        {
+            PhoenixSamplingGrid = new(420, 421, 0.1, "Abs"),
+        };
+        Assert.Equal(ordinate, Execute("YVal(420.1)", spectrum).Value);
+        Assert.Equal(raw, spectrum.Wavelengths[0]);
+        Assert.Throws<InvalidDataException>(() => Execute("YVal(420.100001)", spectrum));
+        Assert.Throws<InvalidDataException>(() => Execute("YVal(420.1)", spectrum with { PhoenixSamplingGrid = null }));
+        Assert.Contains("重复", Assert.Throws<InvalidDataException>(() =>
+            Execute("YVal(420.1)", spectrum with { Wavelengths = [raw, raw] })).Message);
+
+        static CalculationResult Execute(string expression, FrozenSpectrum input) =>
+            SequentialPipeline.Current.Prepare(Guid.NewGuid(), WorkflowConfig([
+                WorkflowStep("Point", expression, true, new FunctionVersion("YVal", 1, "1")),
+            ]))(input);
+    }
+
     [Theory]
     [InlineData("missing", "缺少")]
     [InlineData("duplicate", "重复")]

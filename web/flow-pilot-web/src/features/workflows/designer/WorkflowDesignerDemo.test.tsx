@@ -57,7 +57,7 @@ describe('WorkflowDesigner', () => {
     const editor = screen.getByRole('dialog');
     expect(within(editor).getByText('至少将一个步骤登记为结果。')).toBeInTheDocument();
     await user.click(within(editor).getByRole('button', { name: '新步骤' }));
-    await user.type(within(editor).getByRole('textbox', { name: '表达式' }), '42');
+    await user.type(within(editor).getByRole('combobox', { name: '表达式' }), '42');
     await user.click(within(editor).getByRole('checkbox', { name: '登记为结果' }));
     expect(within(editor).queryByText('至少将一个步骤登记为结果。')).not.toBeInTheDocument();
     expect(screen.getByText('无登记结果')).toBeInTheDocument();
@@ -115,7 +115,7 @@ describe('WorkflowDesigner', () => {
     fireEvent.click(await within(await screen.findByRole('region', { name: '流程画布' })).findByText('色强计算'));
     expect(await screen.findByText('supplied-by-server')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '编辑处理步骤…' }));
-    fireEvent.change(screen.getByRole('textbox', { name: '表达式' }), { target: { value: 'YVal(424)' } });
+    fireEvent.change(screen.getByRole('combobox', { name: '表达式' }), { target: { value: 'YVal(424)' } });
     await user.click(screen.getByRole('button', { name: '应用到草稿' }));
     expect(screen.getByRole('cell', { name: 'YVal(424)' })).toBeInTheDocument();
     expect(screen.queryByText('supplied-by-server')).not.toBeInTheDocument();

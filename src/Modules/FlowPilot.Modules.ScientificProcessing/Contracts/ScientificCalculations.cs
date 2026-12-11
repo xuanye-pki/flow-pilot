@@ -84,7 +84,7 @@ public interface IScientificCalculations
     Task<CalculationExecution> ResumeAsync(Guid calculationId, CancellationToken ct = default);
     Task<CalculationExecution?> GetAsync(Guid calculationId, CancellationToken ct = default);
     Task<CalculationArtifactDownload> DownloadAsync(Guid calculationId, CancellationToken ct = default);
-    Task<IReadOnlyList<Guid>> ListPendingAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<Guid>> ListPendingIndependentAsync(CancellationToken ct = default);
 }
 
 public sealed class CalculationRequestException(string code, string message) : Exception(message)
@@ -97,7 +97,7 @@ public sealed class CalculationRequestConflictException() : Exception("请求身
 public sealed class CalculationInputIntegrityException(string message, Exception cause) : Exception(message, cause);
 
 public sealed record FrozenSpectrum(CalculationInput Input, string WavelengthUnit, string SignalUnit,
-    IReadOnlyList<double> Wavelengths, IReadOnlyList<double> Signal);
+    IReadOnlyList<double> Wavelengths, IReadOnlyList<double> Signal, FormulaSpectrum? PhoenixSamplingGrid = null);
 
 // Server connects these ports to the public Scientific Data contracts without linking the modules.
 public interface ICalculationSpectrumSource

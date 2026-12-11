@@ -432,6 +432,8 @@ export function FormulaEditor({ title, initial, spectrum, issues = [], location,
                     }}
                     onBlur={() => { sealGroup(); setCompleting(false); }}
                     slotProps={{ input: { readOnly, sx: typography.code }, htmlInput: {
+                      role: readOnly ? undefined : 'combobox',
+                      'aria-expanded': readOnly ? undefined : choices.length > 0,
                       'aria-autocomplete': readOnly ? undefined : 'list',
                       'aria-controls': choices.length ? `${id}-choices` : undefined,
                       'aria-activedescendant': choices.length ? `${id}-choice-${suggestion}` : undefined,

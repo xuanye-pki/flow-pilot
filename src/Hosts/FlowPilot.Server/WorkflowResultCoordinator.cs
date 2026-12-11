@@ -139,20 +139,18 @@ internal sealed class WorkflowResultCoordinator(
         WorkflowBoundCalculationInput input, CancellationToken ct)
     {
         if (input.Snapshot is not { } snapshot)
-            return await calculations.AcceptAsync(new(Guid.Empty, input.ScanOutput.ArtifactId, input.ConfigId,
-                input.PathLengthMm ?? throw new CalculationRequestException("InvalidScientificInput", "缺少冻结的实际光程。")), origin, ct);
+            throw new WorkflowCompatibilityException("WorkflowLegacyProcessingUnsupported",
+                "旧目录处理配置仅支持独立重处理。请发布包含处理步骤的新工作流修订。");
 
         var config = WorkflowFormulaAdapter.MapSnapshot(snapshot);
-        if (await calculations.FindWorkflowCalculationAsync(origin.RunId, origin.CalculationNodeId, ct) is { } original)
-        {
-            if (!Matches(original, origin, input, config)) throw new CalculationRequestConflictException();
-            return original;
-        }
-
-        var run = snapshot.SampleFields.Count == 0 ? null : await runs.GetRunAsync(origin.RunId, ct);
-        var sampleInput = WorkflowFormulaAdapter.MapSampleInput(origin.RunId, snapshot, run);
+        var sampleInput = await ReadConfirmedInputAsync(origin.RunId, snapshot, ct);
         return await calculations.AcceptWorkflowFormulaAsync(input.ScanOutput.ArtifactId, origin, config, sampleInput, ct);
     }
+
+    private async Task<CalculationSampleInput?> ReadConfirmedInputAsync(Guid runId,
+        WorkflowProcessingConfigSnapshot snapshot, CancellationToken ct) =>
+        WorkflowFormulaAdapter.MapSampleInput(runId, snapshot,
+            snapshot.SampleFields.Count == 0 ? null : await runs.GetRunAsync(runId, ct));
 
     private async Task CompleteRegistrationAsync(
         WorkflowResultWork work,
@@ -172,9 +170,9 @@ internal sealed class WorkflowResultCoordinator(
             }
 
             var calculation = await calculations.GetAsync(calculationId, ct);
-            if (calculation is not { Status: "Completed" } ||
-                !Matches(calculation, Origin(work.RunId, input), input,
-                    input.Snapshot is { } snapshot ? WorkflowFormulaAdapter.MapSnapshot(snapshot) : null))
+            if (calculation is not { Status: "Completed" } || input.Snapshot is not { } snapshot ||
+                !Matches(calculation, Origin(work.RunId, input), input, WorkflowFormulaAdapter.MapSnapshot(snapshot)) ||
+                !await MatchesConfirmedInputAsync(calculation, work.RunId, snapshot, ct))
             {
                 await runs.SaveCalculationOutcomeAsync(work, input.CalculationNodeId,
                     new(calculationId, "CalculationRegistrationInputMismatch",
@@ -197,12 +195,25 @@ internal sealed class WorkflowResultCoordinator(
         await runs.RegisterResultAsync(work, calculationIds, steps.Count == 0 ? null : steps, ct);
     }
 
+    private async Task<bool> MatchesConfirmedInputAsync(CalculationExecution calculation, Guid runId,
+        WorkflowProcessingConfigSnapshot snapshot, CancellationToken ct)
+    {
+        try
+        {
+            return CalculationEvidence.MatchesSampleInput(calculation.Input.SampleInput,
+                await ReadConfirmedInputAsync(runId, snapshot, ct));
+        }
+        catch (Exception ex) when (ex is CalculationRequestException or WorkflowCompatibilityException)
+        {
+            return false;
+        }
+    }
+
     private static bool Matches(CalculationExecution calculation, WorkflowCalculationOrigin origin,
-        WorkflowBoundCalculationInput input, ProcessingConfigSnapshot? config) =>
+        WorkflowBoundCalculationInput input, ProcessingConfigSnapshot config) =>
         calculation.Workflow == origin && calculation.Input.ArtifactId == input.ScanOutput.ArtifactId &&
         calculation.Input.PathLengthMm == input.PathLengthMm && calculation.Config.ConfigId == input.ConfigId &&
-        (config is null ? calculation.Config.Spectrum is null :
-            JsonSerializer.Serialize(calculation.Config) == JsonSerializer.Serialize(config));
+        JsonSerializer.Serialize(calculation.Config) == JsonSerializer.Serialize(config);
 
     private static WorkflowResultExecution? ArtifactIssue(CalculationExecution calculation) => calculation switch
     {

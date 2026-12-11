@@ -313,37 +313,9 @@ internal static class WorkflowDefinitionRules
             }
 
             case ChiantiWorkflow.Processing:
-            {
-                var pathlength = config.GetProperty("pathlengthMm").GetDouble();
-                var configId = config.GetProperty("configId").GetString();
-                var valid = true;
-
-                if (!double.IsFinite(pathlength) || pathlength <= 0)
-                {
-                    issues.Add(new("InvalidNodeParameters", $"「{node.Title}」的光程须大于 0。", NodeId: node.Id));
-                    valid = false;
-                }
-
-                if (string.IsNullOrWhiteSpace(configId))
-                {
-                    issues.Add(new("ProcessingConfigRequired", $"请为「{node.Title}」选择处理配置。", NodeId: node.Id));
-                    return null;
-                }
-
-                var summary = await dependencies.LookupProcessingConfigAsync(configId, ct);
-                if (summary is null)
-                {
-                    issues.Add(new("ProcessingConfigUnavailable", $"处理配置「{configId}」当前不可用。", NodeId: node.Id));
-                    return null;
-                }
-
-                return valid
-                    ? step with
-                    {
-                        Processing = new(summary.ConfigId, summary.DisplayName, summary.FormulaRevision, summary.OutputUnit, pathlength),
-                    }
-                    : null;
-            }
+                issues.Add(new("WorkflowLegacyProcessingUnsupported",
+                    $"「{node.Title}」的旧目录处理配置仅支持独立重处理，请改用工作流处理步骤。", NodeId: node.Id));
+                return null;
 
             default:
                 return step;

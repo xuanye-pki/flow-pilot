@@ -26,9 +26,13 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
         {
             return null;
         }
-        foreach (var step in revision.Plan.Steps)
-            if (step.Processing?.ProcessingConfigSnapshot is { } snapshot)
-                formulas.RequireExecutable(snapshot);
+        foreach (var step in revision.Plan.Steps.Where(step => step.TypeId == ChiantiWorkflow.Processing))
+        {
+            if (step.Processing?.ProcessingConfigSnapshot is not { } snapshot)
+                throw new WorkflowCompatibilityException("WorkflowLegacyProcessingUnsupported",
+                    "旧目录处理配置仅支持独立重处理。请发布包含处理步骤的新工作流修订。");
+            formulas.RequireExecutable(snapshot);
+        }
 
         var runId = Guid.NewGuid();
         var firstStep = revision.Plan.Steps[0];

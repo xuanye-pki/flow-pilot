@@ -2198,7 +2198,7 @@ it('configures dual processing nodes sharing the scan spectrum, inserts into the
     await user.click(screen.getByRole('button', { name: '编辑处理步骤…' }));
     const editor = screen.getByRole('dialog');
     await user.click(within(editor).getByRole('button', { name: '新步骤' }));
-    fireEvent.change(within(editor).getByRole('textbox', { name: '表达式' }), { target: { value: 'YVal(520)' } });
+    fireEvent.change(within(editor).getByRole('combobox', { name: '表达式' }), { target: { value: 'YVal(520)' } });
     await user.click(within(editor).getByRole('checkbox', { name: '登记为结果' }));
     await user.click(within(editor).getByRole('button', { name: '应用到草稿' }));
 

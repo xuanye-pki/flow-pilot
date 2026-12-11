@@ -21,18 +21,18 @@ internal sealed class PostgresScientificCalculations(string connectionString, IC
     public Task<CalculationExecution> AcceptAsync(IndependentCalculationRequest request, WorkflowCalculationOrigin? workflow,
         CancellationToken ct = default)
     {
-        if (request.ArtifactId == Guid.Empty || (request.RequestId == Guid.Empty && workflow is null) ||
-            (workflow is null && string.IsNullOrWhiteSpace(request.ConfigId)) || !double.IsFinite(request.PathLengthMm))
+        if (workflow is not null)
+            throw new CalculationRequestException("WorkflowLegacyProcessingUnsupported", "旧目录处理配置仅支持独立重处理。");
+        if (request.ArtifactId == Guid.Empty || request.RequestId == Guid.Empty ||
+            string.IsNullOrWhiteSpace(request.ConfigId) || !double.IsFinite(request.PathLengthMm))
         {
             throw new CalculationRequestException("InvalidCalculationRequest", "需提供请求身份、原谱、处理配置与有限光程。");
         }
 
-        var key = workflow is null ? $"independent:{request.RequestId:D}" : WorkflowKey(workflow.RunId, workflow.CalculationNodeId);
-        return AcceptCoreAsync(key, workflow is null ? request.RequestId : null, request.ArtifactId, request.PathLengthMm,
-            workflow, () => PublishedProcessingConfigs.Find(request.ConfigId)
+        return AcceptCoreAsync($"independent:{request.RequestId:D}", request.RequestId, request.ArtifactId, request.PathLengthMm,
+            null, () => PublishedProcessingConfigs.Find(request.ConfigId)
                 ?? throw new CalculationRequestException("ProcessingConfigNotFound", "未找到指定的正式处理配置。"),
-            null, original => original.Config.Spectrum is null &&
-                (workflow is not null || original.Config.ConfigId == request.ConfigId), ct);
+            null, original => original.Config.Spectrum is null && original.Config.ConfigId == request.ConfigId, ct);
     }
 
     public Task<CalculationExecution> AcceptWorkflowFormulaAsync(Guid artifactId, WorkflowCalculationOrigin origin,
@@ -110,7 +110,7 @@ internal sealed class PostgresScientificCalculations(string connectionString, IC
 
         CalculationExecution CheckReplay(CalculationExecution original) =>
             original.Input.ArtifactId == artifactId && original.Input.PathLengthMm == pathLengthMm &&
-            original.Workflow == workflow && SameSampleInput(original.Input.SampleInput, sampleInput) && matchesConfig(original)
+            original.Workflow == workflow && CalculationEvidence.MatchesSampleInput(original.Input.SampleInput, sampleInput) && matchesConfig(original)
                 ? original
                 : throw new CalculationRequestConflictException();
     }
@@ -257,12 +257,12 @@ internal sealed class PostgresScientificCalculations(string connectionString, IC
     public async Task<CalculationArtifactDownload> DownloadAsync(Guid calculationId, CancellationToken ct = default) =>
         await ReadArtifactAsync(await FindByIdAsync(calculationId, ct), ct);
 
-    public async Task<IReadOnlyList<Guid>> ListPendingAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<Guid>> ListPendingIndependentAsync(CancellationToken ct = default)
     {
         await using var connection = new NpgsqlConnection(connectionString);
         return (await connection.QueryAsync<Guid>(new CommandDefinition("""
             SELECT calculation_id FROM calculation_executions
-            WHERE settlement IS NULL AND (recovery IS NULL OR next_attempt_at IS NOT NULL)
+            WHERE request_key LIKE 'independent:%' AND settlement IS NULL AND (recovery IS NULL OR next_attempt_at IS NOT NULL)
                 AND (next_attempt_at IS NULL OR next_attempt_at <= now())
             ORDER BY COALESCE(next_attempt_at, accepted_at), calculation_id LIMIT 100;
             """, cancellationToken: ct))).AsList();
@@ -274,17 +274,13 @@ internal sealed class PostgresScientificCalculations(string connectionString, IC
             FROM calculation_executions WHERE request_key = @Key;
             """, new { Key = key }, cancellationToken: ct)));
 
-    private static bool SameSampleInput(CalculationSampleInput? original, CalculationSampleInput? replay) =>
-        original is null ? replay is null :
-        replay is not null && original.AnalysisScopeId == replay.AnalysisScopeId && original.RowId == replay.RowId &&
-        original.InputRevisionId == replay.InputRevisionId && original.Fields.SequenceEqual(replay.Fields);
-
     private static CalculationResult DecodeResult(CalculationExecution execution, byte[] content)
     {
         var result = JsonSerializer.Deserialize<CalculationResult>(content, Json);
         if (result is not { Readings: not null, ScalarValues: not null } ||
-            (execution.Provenance is { } recorded && result.Provenance?.AttemptId != recorded.AttemptId) ||
-            (result.Provenance is { } provenance && !MatchesBasis(execution, provenance)) ||
+            (execution.Provenance is { } recorded && (result.Provenance?.AttemptId != recorded.AttemptId ||
+                !CalculationEvidence.MatchesVersionBasis(execution, recorded))) ||
+            (result.Provenance is { } provenance && !CalculationEvidence.MatchesVersionBasis(execution, provenance)) ||
             (execution.Config.Spectrum is null ? result.Unit is null : !MatchesOutputs(execution.Config, result)))
         {
             throw new InvalidDataException("已提交的科学计算产物无法读取。");
@@ -310,18 +306,6 @@ internal sealed class PostgresScientificCalculations(string connectionString, IC
 
         static bool SameBits(double left, double right) => BitConverter.DoubleToInt64Bits(left) == BitConverter.DoubleToInt64Bits(right);
     }
-
-    private static bool MatchesBasis(CalculationExecution execution, CalculationProvenance provenance) =>
-        provenance.CalculationId == execution.CalculationId && provenance.AttemptId != Guid.Empty &&
-        provenance.NumericPolicy == execution.Config.NumericPolicy && provenance.Steps is { } steps &&
-        steps.Count == execution.Config.Steps.Count &&
-        steps.Zip(execution.Config.Steps).All(pair => pair.First is { } actual &&
-            actual.ProcessorId == pair.Second.ProcessorId && actual.ProcessorVersion == pair.Second.ProcessorVersion &&
-            actual.ParserVersion == pair.Second.ParserVersion && actual.ExpressionSemanticsVersion == pair.Second.ExpressionSemanticsVersion &&
-            actual.Functions is { } used && (execution.Config.Spectrum is null ?
-                used.SequenceEqual(pair.Second.Functions) : used.All(pair.Second.Functions.Contains))) &&
-        (execution.Config.Spectrum is null ||
-            steps.SelectMany(step => step.Functions).ToHashSet().SetEquals(execution.Config.Steps.SelectMany(step => step.Functions)));
 
     private async Task<CalculationExecution> ReadPublishedResultAsync(CalculationExecution execution, CancellationToken ct)
     {

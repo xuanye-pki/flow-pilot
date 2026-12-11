@@ -74,7 +74,7 @@ public sealed class PhoenixSpectrumQuantityConverterTests
     public async Task FetchSpoolChunksAsyncDecodesPercentTransmittanceUsingModeParameter()
     {
         var payload = EncodeRawPoints(
-            (500.0f, 50_000, 100_000),
+            (420.1f, 50_000, 100_000),
             (499.0f, 0, 100_000),
             (498.0f, 10_000, 0));
         var digest = Convert.ToHexStringLower(SHA256.HashData(payload));
@@ -97,6 +97,7 @@ public sealed class PhoenixSpectrumQuantityConverterTests
         Assert.True(batch.Reachable);
         var chunk = Assert.Single(batch.Chunks);
         Assert.Equal(3, chunk.Points.Count);
+        Assert.Equal(420.1000061035156, chunk.Points[0].WavelengthNm);
         Assert.Equal(50.0, chunk.Points[0].SignalValue, precision: 6);
         Assert.Equal(0.0, chunk.Points[1].SignalValue, precision: 6);
         Assert.True(double.IsNaN(chunk.Points[2].SignalValue));
@@ -116,10 +117,10 @@ public sealed class PhoenixSpectrumQuantityConverterTests
         var acqId = Guid.NewGuid();
         var opId = Guid.NewGuid();
         var snapshot = new PassiveScanMethodSnapshot(
-            StartWavelengthNm: 500,
-            EndWavelengthNm: 498,
-            IntervalNm: 1,
-            ScanSpeedCode: 7,
+            StartWavelengthNm: 420.2,
+            EndWavelengthNm: 420,
+            IntervalNm: 0.1,
+            ScanSpeedCode: 5,
             ExpectedPointCount: 3,
             ActionType: "PassiveScan",
             ActionVersion: 1,
@@ -148,9 +149,9 @@ public sealed class PhoenixSpectrumQuantityConverterTests
             StartIndex: 0,
             Points:
             [
-                new SpectrumPointDto(500.0, 50.0),
-                new SpectrumPointDto(499.0, 25.0),
-                new SpectrumPointDto(498.0, 12.5),
+                new SpectrumPointDto((double)420.2f, 50.0),
+                new SpectrumPointDto((double)420.1f, 25.0),
+                new SpectrumPointDto(420, 12.5),
             ]));
 
         var published = await adapter.SealAndPublishAsync(new PublishArtifactCommand(
@@ -168,6 +169,8 @@ public sealed class PhoenixSpectrumQuantityConverterTests
         Assert.NotNull(published.ArtifactId);
 
         var decodedSp = codec.Decode(fakeStorage.LastEncodedBytes!);
+        Assert.Equal(SpAcquisitionMetadata.PhoenixBinary32WavelengthEncoding, decodedSp.AcquisitionMetadata!.WavelengthEncoding);
+        Assert.Equal(420.1000061035156, decodedSp.DSets[SpDSetNames.Spectrum].X.Values[1]);
         Assert.Equal("Transmittance", decodedSp.DSets[SpDSetNames.Spectrum].Y.Name);
         Assert.Equal(SpUnitType.PercentTransmittance, decodedSp.DSets[SpDSetNames.Spectrum].Y.UnitType);
         Assert.Equal([50.0, 25.0, 12.5], decodedSp.DSets[SpDSetNames.Spectrum].Y.Values.ToArray());
