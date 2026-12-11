@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace FlowPilot.Modules.ScientificProcessing.Contracts;
 
 public sealed record IndependentCalculationRequest(Guid RequestId, Guid ArtifactId, string ConfigId, double PathLengthMm);
@@ -6,7 +8,14 @@ public sealed record WorkflowCalculationOrigin(Guid RunId, string CalculationNod
     Guid OperationId, int PointCount, string InstrumentId);
 
 public sealed record CalculationInput(Guid ArtifactId, Guid AcquisitionId, Guid OperationId, string ContentSha256,
-    int PointCount, double PathLengthMm);
+    int PointCount, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? PathLengthMm,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CalculationSampleInput? SampleInput = null);
+
+public sealed record CalculationSampleField(string Name, string Type, string? Unit);
+public sealed record CalculationSampleValue(string Name, string? Unit, double Value);
+public sealed record CalculationSampleInput(Guid AnalysisScopeId, Guid RowId, Guid InputRevisionId,
+    IReadOnlyList<CalculationSampleValue> Fields);
+public sealed record CalculationSpectrumDeclaration(string Name, string Type, string Unit, string SourceNodeId, string SourcePortId);
 
 public sealed record ScalarBinding(string Name, string Source, string Unit, int? WavelengthNm = null);
 
@@ -14,15 +23,23 @@ public sealed record FunctionVersion(string Name, int Arity, string Version);
 
 public sealed record ExpressionStepSnapshot(string ProcessorId, string ProcessorVersion, string FormulaRevision,
     string Formula, string ParserVersion, string ExpressionSemanticsVersion, IReadOnlyList<FunctionVersion> Functions,
-    IReadOnlyList<ScalarBinding> Bindings, string Output, string OutputUnit);
+    IReadOnlyList<ScalarBinding> Bindings, string Output, string? OutputUnit,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? RegisterResult = null);
 
 public sealed record ProcessingConfigSnapshot(string ConfigId, string FormulaRevision, string NumericPolicy,
-    double ReferencePathLengthMm, IReadOnlyList<ExpressionStepSnapshot> Steps);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? ReferencePathLengthMm,
+    IReadOnlyList<ExpressionStepSnapshot> Steps,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? FormatVersion = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CalculationSpectrumDeclaration? Spectrum = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<CalculationSampleField>? SampleFields = null);
 
 public sealed record CalculationReading(int WavelengthNm, double Absorbance, double NormalizedAbsorbance);
 
-public sealed record CalculationResult(double Value, string Unit, IReadOnlyList<CalculationReading> Readings,
-    IReadOnlyDictionary<string, double> ScalarValues, CalculationProvenance? Provenance = null);
+public sealed record CalculationResult(double Value, string? Unit, IReadOnlyList<CalculationReading> Readings,
+    IReadOnlyDictionary<string, double> ScalarValues, CalculationProvenance? Provenance = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<CalculationOutput>? Outputs = null);
+
+public sealed record CalculationOutput(int StepNumber, string VariableName, string? Unit, double Value);
 
 public sealed record CalculationProvenance(Guid CalculationId, Guid AttemptId, string NumericPolicy,
     IReadOnlyList<ExecutedStepVersion> Steps);
@@ -61,6 +78,9 @@ public interface IScientificCalculations
     PublishedProcessingConfigSummary? FindPublishedConfig(string configId);
     Task<CalculationExecution> AcceptAsync(IndependentCalculationRequest request, WorkflowCalculationOrigin? workflow,
         CancellationToken ct = default);
+    Task<CalculationExecution> AcceptWorkflowFormulaAsync(Guid artifactId, WorkflowCalculationOrigin origin,
+        ProcessingConfigSnapshot config, CalculationSampleInput? sampleInput, CancellationToken ct = default);
+    Task<CalculationExecution?> FindWorkflowCalculationAsync(Guid runId, string nodeId, CancellationToken ct = default);
     Task<CalculationExecution> ResumeAsync(Guid calculationId, CancellationToken ct = default);
     Task<CalculationExecution?> GetAsync(Guid calculationId, CancellationToken ct = default);
     Task<CalculationArtifactDownload> DownloadAsync(Guid calculationId, CancellationToken ct = default);
@@ -82,7 +102,7 @@ public sealed record FrozenSpectrum(CalculationInput Input, string WavelengthUni
 // Server connects these ports to the public Scientific Data contracts without linking the modules.
 public interface ICalculationSpectrumSource
 {
-    Task<FrozenSpectrum> ReadAsync(Guid artifactId, double pathLengthMm, WorkflowCalculationOrigin? workflow,
+    Task<FrozenSpectrum> ReadAsync(Guid artifactId, double? pathLengthMm, WorkflowCalculationOrigin? workflow,
         CancellationToken ct);
 }
 

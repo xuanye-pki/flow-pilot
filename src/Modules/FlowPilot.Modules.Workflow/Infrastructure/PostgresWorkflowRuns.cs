@@ -7,7 +7,7 @@ using Npgsql;
 namespace FlowPilot.Modules.Workflow.Infrastructure;
 
 internal sealed partial class PostgresWorkflowRuns(string connectionString, IWorkflowRevisions revisions,
-    IWorkflowSampleInputStore sampleInputs) : IWorkflowRuns
+    IWorkflowSampleInputStore sampleInputs, IWorkflowFormulaValidator formulas) : IWorkflowRuns
 {
     private const string RunColumns = """
         r.run_id AS RunId, r.sample_id AS SampleId, r.sample_name AS SampleName,
@@ -26,7 +26,9 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
         {
             return null;
         }
-        WorkflowStoredFormat.RequireExecutable(revision.Plan);
+        foreach (var step in revision.Plan.Steps)
+            if (step.Processing?.ProcessingConfigSnapshot is { } snapshot)
+                formulas.RequireExecutable(snapshot);
 
         var runId = Guid.NewGuid();
         var firstStep = revision.Plan.Steps[0];
@@ -599,9 +601,7 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
     private static WorkflowExecutionPlan ReadPlan(RunRow row)
     {
         if (row.Plan is not null) return row.Plan;
-        var plan = WorkflowStoredFormat.ReadPlan(row.ExecutionPlan);
-        WorkflowStoredFormat.RequireExecutable(plan);
-        return row.Plan = plan;
+        return row.Plan = WorkflowStoredFormat.ReadPlan(row.ExecutionPlan);
     }
 
     private static WorkflowRunWait ToRunWait(WaitRow row, RunRow run, WorkflowExecutionPlan plan, WorkflowSampleInputEvidence? evidence)

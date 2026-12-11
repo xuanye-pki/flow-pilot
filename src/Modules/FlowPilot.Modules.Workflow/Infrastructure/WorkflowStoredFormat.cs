@@ -71,13 +71,6 @@ internal static class WorkflowStoredFormat
         return plan;
     }
 
-    public static void RequireExecutable(WorkflowExecutionPlan plan)
-    {
-        if (plan.Steps.Any(step => step.Processing?.ProcessingConfigSnapshot is not null))
-            throw new WorkflowCompatibilityException("WorkflowFormulaExecutionUnavailable",
-                "当前版本尚不能执行已冻结的工作流公式，未启动采集。");
-    }
-
     private static WorkflowCompatibilityException Unsupported(string record) =>
         new("UnsupportedWorkflowFormat",
             $"不支持已保存的工作流{record}格式。保留原数据和未结责任，部署此版本需要独立的新数据库。");

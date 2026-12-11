@@ -150,16 +150,14 @@ internal sealed class FormulaValidator(string spectrumName, FormulaSpectrum? spe
             var args = function.Parameters;
             if (FunctionRegistry.PlannedFunctions.Contains(name))
                 throw Error("PlannedFunction", $"{name} 已规划、尚未开放（阶段 2）。", name.Length);
-            var scalar = FunctionRegistry.ScalarFunctions.Find(name);
-            if (name != "YVal" && scalar is null)
+            var registry = FunctionRegistry.FormulaFunctions;
+            if (!registry.Contains(name))
                 throw Error("UnknownFunction", $"未开放函数 {name}。", name.Length);
-            if (name == "YVal" ? args.Count is not (1 or 2) : args.Count != scalar!.Arity)
+            if (registry.Find(name, args.Count) is not { } registered)
                 throw Error("InvalidArity", $"{name} 的参数个数不正确。", name.Length);
-            usedFunctions.Add(name == "YVal"
-                ? new(name, args.Count, FunctionRegistry.YValVersion)
-                : new(scalar!.Name, scalar.Arity, scalar.Version));
+            usedFunctions.Add(new(registered.Name, registered.Arity, registered.Version));
             cursor = text.IndexOf('(', cursor) + 1;
-            if (name != "YVal")
+            if (registered.EvaluateSpectrum is null)
             {
                 var constant = true;
                 foreach (var arg in args) constant &= Visit(arg, depth + 1);

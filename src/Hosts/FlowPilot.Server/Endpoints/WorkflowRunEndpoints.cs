@@ -114,10 +114,12 @@ internal static class WorkflowRunEndpoints
 
         var (calculation, workflow, result, manifest) = loaded!;
         var input = calculation.Input;
+        if (input.PathLengthMm is not double path || calculation.Config.ReferencePathLengthMm is not double reference)
+            return WorkflowResultNotFound();
         return Results.Ok(new ColourIntensityCalculation(targetId,
             new(workflow.RunId, workflow.CalculationNodeId, input.AcquisitionId, input.ArtifactId, input.OperationId,
-                input.ContentSha256, input.PointCount, input.PathLengthMm),
-            calculation.Config.FormulaRevision, calculation.Config.ReferencePathLengthMm, result.Readings, result.Value,
+                input.ContentSha256, input.PointCount, path),
+            calculation.Config.FormulaRevision, reference, result.Readings, result.Value,
             calculation.Config, manifest));
     }
 
@@ -190,15 +192,20 @@ internal static class WorkflowRunEndpoints
                 ? calcExec.NodeTitle
                 : stepTitles.GetValueOrDefault(workflow.CalculationNodeId, workflow.CalculationNodeId);
 
-            registeredResults.Add(new(
-                workflow.CalculationNodeId,
-                nodeTitle,
-                calculationId,
-                calculation.Input,
-                calculation.Config,
-                result,
-                manifest,
-                calculation.Provenance));
+            if (result.Outputs is { } outputs)
+            {
+                var registered = (registration.Steps ?? []).Where(step => step.CalculationId == calculationId).ToArray();
+                if (!registered.SequenceEqual(outputs.Select(output => new WorkflowRegisteredStep(calculationId,
+                        workflow.CalculationNodeId, output.StepNumber, output.VariableName))))
+                    return Results.Conflict(new ApiErrorResponse("CalculationRegistrationInputMismatch", "缺少匹配的已登记计算步骤。"));
+                foreach (var output in outputs)
+                    registeredResults.Add(new(workflow.CalculationNodeId, nodeTitle, calculationId, calculation.Input,
+                        calculation.Config, result with { Value = output.Value, Unit = output.Unit, Outputs = null, ScalarValues =
+                            new Dictionary<string, double>() }, manifest, calculation.Provenance, output.StepNumber, output.VariableName));
+            }
+            else
+                registeredResults.Add(new(workflow.CalculationNodeId, nodeTitle, calculationId, calculation.Input,
+                    calculation.Config, ScientificCalculationEndpoints.DisplayResult(result), manifest, calculation.Provenance));
         }
 
         var confirmations = (run.Waits ?? [])
@@ -485,7 +492,9 @@ internal static class WorkflowRunEndpoints
         ProcessingConfigSnapshot Config,
         CalculationResult Result,
         CalculationResultManifest ResultManifest,
-        CalculationProvenance? Provenance);
+        CalculationProvenance? Provenance,
+        int? StepNumber = null,
+        string? VariableName = null);
 
     public sealed record WorkflowRegisteredConfirmation(
         string NodeId,

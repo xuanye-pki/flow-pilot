@@ -7,7 +7,7 @@ namespace FlowPilot.Server;
 internal sealed class ManagedCalculationSpectrumSource(IManagedSpectrumStorage storage, ISpSpectrumCodec codec)
     : ICalculationSpectrumSource
 {
-    public async Task<FrozenSpectrum> ReadAsync(Guid artifactId, double pathLengthMm, WorkflowCalculationOrigin? workflow,
+    public async Task<FrozenSpectrum> ReadAsync(Guid artifactId, double? pathLengthMm, WorkflowCalculationOrigin? workflow,
         CancellationToken ct)
     {
         (ArtifactRecord Artifact, byte[] Content)? published;
@@ -64,7 +64,13 @@ internal sealed class ManagedCalculationSpectrumSource(IManagedSpectrumStorage s
         }
 
         return new(input, spectrum.X.UnitType == SpUnitType.Nanometer ? "nm" : spectrum.X.UnitType.ToString(),
-            spectrum.Y.UnitType == SpUnitType.Absorbance ? "Abs" : spectrum.Y.UnitType.ToString(),
+            spectrum.Y.UnitType switch
+            {
+                SpUnitType.Absorbance => "Abs",
+                SpUnitType.PercentTransmittance => "%T",
+                SpUnitType.Intensity => "Energy",
+                _ => spectrum.Y.UnitType.ToString(),
+            },
             spectrum.X.Values, spectrum.Y.Values);
     }
 }

@@ -27,7 +27,8 @@ public static class WorkflowModule
         services.AddSingleton<IWorkflowDefinitions>(sp => sp.GetRequiredService<PostgresWorkflowDefinitions>());
         services.AddSingleton<IWorkflowRevisions>(sp => sp.GetRequiredService<PostgresWorkflowDefinitions>());
         services.AddSingleton<IWorkflowRuns>(sp => new PostgresWorkflowRuns(settings.ConnectionString,
-            sp.GetRequiredService<IWorkflowRevisions>(), sp.GetRequiredService<IWorkflowSampleInputStore>()));
+            sp.GetRequiredService<IWorkflowRevisions>(), sp.GetRequiredService<IWorkflowSampleInputStore>(),
+            sp.GetRequiredService<IWorkflowFormulaValidator>()));
         return services;
     }
 }

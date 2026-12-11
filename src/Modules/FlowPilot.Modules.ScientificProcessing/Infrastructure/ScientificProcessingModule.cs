@@ -19,6 +19,6 @@ public static class ScientificProcessingModule
         return services.AddSingleton<IScientificCalculations>(provider => new PostgresScientificCalculations(
             settings.ConnectionString, provider.GetRequiredService<ICalculationSpectrumSource>(),
             provider.GetRequiredService<ICalculationArtifactStore>(),
-            new SequentialPipeline([new ExpressionProcessor(new FunctionRegistry([]))])));
+            SequentialPipeline.Current));
     }
 }

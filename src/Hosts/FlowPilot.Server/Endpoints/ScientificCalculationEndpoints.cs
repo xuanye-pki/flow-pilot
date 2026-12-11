@@ -22,7 +22,7 @@ internal static class ScientificCalculationEndpoints
         group.MapGet("/{calculationId:guid}", async (Guid calculationId,
             [FromServices] IScientificCalculations calculations, CancellationToken ct) =>
             await calculations.GetAsync(calculationId, ct) is { } execution
-                ? Results.Ok(execution)
+                ? Results.Ok(DisplayExecution(execution))
                 : Results.NotFound(new ApiErrorResponse("CalculationNotFound", "未找到科学计算。")))
             .WithName("GetScientificCalculation").Produces<CalculationExecution>()
             .Produces<ApiErrorResponse>(403).Produces<ApiErrorResponse>(404);
@@ -86,6 +86,13 @@ internal static class ScientificCalculationEndpoints
         {
             return Results.BadRequest(new ApiErrorResponse(ex.Code, ex.Message));
         }
-        return Results.Ok(accepted.Status == "Accepted" ? await calculations.ResumeAsync(accepted.CalculationId, ct) : accepted);
+        return Results.Ok(DisplayExecution(accepted.Status == "Accepted"
+            ? await calculations.ResumeAsync(accepted.CalculationId, ct) : accepted));
     }
+
+    internal static CalculationResult DisplayResult(CalculationResult result) =>
+        result.Unit == "1" && result.Outputs is null ? result with { Unit = null } : result;
+
+    private static CalculationExecution DisplayExecution(CalculationExecution execution) =>
+        execution.Result is { } result ? execution with { Result = DisplayResult(result) } : execution;
 }

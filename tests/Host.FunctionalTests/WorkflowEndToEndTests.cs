@@ -343,7 +343,7 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
         Assert.Equal("hue", hue["calculationNodeId"]!.GetValue<string>());
         Assert.Equal("wine-hue/v1", hue["config"]!["configId"]!.GetValue<string>());
         Assert.Equal(0.9, hue["result"]!["value"]!.GetValue<double>(), precision: 3);
-        Assert.Equal("1", hue["result"]!["unit"]!.GetValue<string>());
+        Assert.Null(hue["result"]!["unit"]);
         Assert.Equal(spectrumArtifactId, hue["input"]!["artifactId"]!.GetValue<Guid>());
 
         var colourId = colour["calculationId"]!.GetValue<Guid>();

@@ -175,6 +175,7 @@ public sealed record WorkflowProcessingConfigSummary(
 public interface IWorkflowFormulaValidator
 {
     WorkflowFormulaAnalysis Analyze(string nodeId, WorkflowFormula formula, WorkflowScan? scan);
+    void RequireExecutable(WorkflowProcessingConfigSnapshot snapshot);
 }
 
 public interface IWorkflowDependencyLookup

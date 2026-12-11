@@ -7,6 +7,71 @@ public sealed class SequentialPipelineTests
 {
     private readonly SequentialPipeline pipeline = new([new ExpressionProcessor(new FunctionRegistry([]))]);
 
+    [Fact]
+    public void WorkflowOnlyRegistersSelectedStepsAndKeepsIntermediateEvidence()
+    {
+        var formula = new SequentialPipeline([new ExpressionProcessor(FunctionRegistry.FormulaFunctions)]);
+        var config = WorkflowConfig([
+            WorkflowStep("A520", "YVal(520)", false, new FunctionVersion("YVal", 1, "1")),
+            WorkflowStep("A620", "YVal([Spectrum], 620)", false, new FunctionVersion("YVal", 2, "1")),
+            WorkflowStep("Diff", "[A520] - [A620]", true),
+        ]);
+        var result = formula.Prepare(Guid.NewGuid(), config)(Spectrum([520, 620], [0.75, 0.25], 0, "Abs"));
+
+        Assert.Equal(new CalculationOutput(3, "Diff", null, 0.5), Assert.Single(result.Outputs!));
+        Assert.Equal(0.75, result.ScalarValues["A520"]);
+        Assert.Empty(result.Provenance!.Steps[2].Functions);
+    }
+
+    [Theory]
+    [InlineData("missing", "缺少")]
+    [InlineData("duplicate", "重复")]
+    [InlineData("nonfinite", "非有限")]
+    [InlineData("unit", "不一致")]
+    public void WorkflowRejectsNonAuthoritativeSpectrumValues(string problem, string diagnostic)
+    {
+        var config = WorkflowConfig([
+            WorkflowStep("Point", "YVal(520)", true, new FunctionVersion("YVal", 1, "1")),
+        ]);
+        var wavelengths = problem switch
+        {
+            "duplicate" => new[] { 520d, 520d },
+            "missing" => [520.25, 621],
+            _ => [520, 620],
+        };
+        var signals = problem == "nonfinite" ? new[] { double.NaN, 0.1 } : [0.75, 0.25];
+        var unit = problem == "unit" ? "%T" : "Abs";
+        var execute = SequentialPipeline.Current.Prepare(Guid.NewGuid(), config);
+
+        Assert.Contains(diagnostic, Assert.Throws<InvalidDataException>(() =>
+            execute(Spectrum(wavelengths, signals, 0, unit))).Message);
+    }
+
+    [Theory]
+    [InlineData("1 / [A520]", "Division by zero")]
+    [InlineData("sqrt([A520] - 1)", "finite number")]
+    public void WorkflowRejectsArithmeticFailuresInLaterSteps(string expression, string diagnostic)
+    {
+        FunctionVersion[] functions = expression.StartsWith("sqrt", StringComparison.Ordinal) ? [new("sqrt", 1, "1")] : [];
+        var config = WorkflowConfig([
+            WorkflowStep("A520", "YVal(520)", false, new FunctionVersion("YVal", 1, "1")),
+            WorkflowStep("Result", expression, true, functions),
+        ]);
+        var execute = SequentialPipeline.Current.Prepare(Guid.NewGuid(), config);
+
+        Assert.Contains(diagnostic, Assert.Throws<ExpressionEvaluationException>(() =>
+            execute(Spectrum([520], [0], 0, "Abs"))).Message);
+    }
+
+    private static ProcessingConfigSnapshot WorkflowConfig(ExpressionStepSnapshot[] steps) =>
+        new("workflow/draft/processing", "formula-revision", SequentialPipeline.NumericPolicy, null, steps,
+            FormatVersion: 2, Spectrum: new("Spectrum", "spectrum", "Abs", "scan", "spectrum"), SampleFields: []);
+
+    private static ExpressionStepSnapshot WorkflowStep(string name, string expression, bool register,
+        params FunctionVersion[] functions) =>
+        new(ExpressionProcessor.Id, ExpressionProcessor.Version, "formula-revision", expression,
+            ExpressionEngine.ParserVersion, ExpressionEngine.SemanticsVersion, functions, [], name, null, register);
+
     [Theory]
     [InlineData("duplicate")]
     [InlineData("unit")]

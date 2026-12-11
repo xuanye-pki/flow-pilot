@@ -2467,7 +2467,7 @@ it('renders dual registered results sharing one raw spectrum and preserves compl
     const dualPanel = within(screen.getByRole('tabpanel', { name: '运行 · Chianti Dual' }));
     expect(await dualPanel.findByText(/已完成结果登记（2 项正式结果/)).toBeInTheDocument();
     expect(dualPanel.getByText('7.7 Abs')).toBeInTheDocument();
-    expect(dualPanel.getByText('0.9 1')).toBeInTheDocument();
+    expect(dualPanel.getByText('0.9')).toBeInTheDocument();
     expect(dualPanel.getByText('calc-colour-1')).toBeInTheDocument();
     expect(dualPanel.getByText('calc-hue-2')).toBeInTheDocument();
     expect(dualPanel.getByText('wine-colour-intensity/v1 (wine-colour-intensity/v1)')).toBeInTheDocument();
@@ -2825,7 +2825,7 @@ it('transitions to WaitingForReview via polling, confirms review without instrum
         },
         result: {
           value: 0.9,
-          unit: '1',
+          unit: null,
           readings: [{ wavelengthNm: 520, absorbance: 0.73, normalizedAbsorbance: 3.65 }],
           scalarValues: { 'value.A520': 0.73 },
         },
@@ -2948,7 +2948,7 @@ it('transitions to WaitingForReview via polling, confirms review without instrum
     // Completes and displays both results + both confirmation receipts inside RegisteredResults traceability view
     expect(await panel.findByText(/已完成结果登记（2 项正式结果/, undefined, { timeout: 4_000 })).toBeInTheDocument();
     expect(panel.getByText('7.7 Abs')).toBeInTheDocument();
-    expect(panel.getByText('0.9 1')).toBeInTheDocument();
+    expect(panel.getByText('0.9')).toBeInTheDocument();
     const traceSection = within(panel.getByRole('region', { name: '确认与复核追溯' }));
     expect(traceSection.getByText(/Operator Chen/)).toBeInTheDocument();
     expect(traceSection.getByText(/Reviewer Wang/)).toBeInTheDocument();

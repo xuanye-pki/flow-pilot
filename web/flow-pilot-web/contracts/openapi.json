@@ -3017,6 +3017,47 @@
             "format": "int32"
           },
           "pathLengthMm": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "sampleInput": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CalculationSampleInput"
+              }
+            ]
+          }
+        }
+      },
+      "CalculationOutput": {
+        "required": [
+          "stepNumber",
+          "variableName",
+          "unit",
+          "value"
+        ],
+        "type": "object",
+        "properties": {
+          "stepNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "variableName": {
+            "type": "string"
+          },
+          "unit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "value": {
             "type": "number",
             "format": "double"
           }
@@ -3101,7 +3142,10 @@
             "format": "double"
           },
           "unit": {
-            "type": "string"
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "readings": {
             "type": "array",
@@ -3125,6 +3169,15 @@
                 "$ref": "#/components/schemas/CalculationProvenance"
               }
             ]
+          },
+          "outputs": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/CalculationOutput"
+            }
           }
         }
       },
@@ -3150,6 +3203,107 @@
           "byteLength": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "CalculationSampleField": {
+        "required": [
+          "name",
+          "type",
+          "unit"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "unit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "CalculationSampleInput": {
+        "required": [
+          "analysisScopeId",
+          "rowId",
+          "inputRevisionId",
+          "fields"
+        ],
+        "type": "object",
+        "properties": {
+          "analysisScopeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rowId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "inputRevisionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CalculationSampleValue"
+            }
+          }
+        }
+      },
+      "CalculationSampleValue": {
+        "required": [
+          "name",
+          "unit",
+          "value"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "unit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "value": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "CalculationSpectrumDeclaration": {
+        "required": [
+          "name",
+          "type",
+          "unit",
+          "sourceNodeId",
+          "sourcePortId"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "sourceNodeId": {
+            "type": "string"
+          },
+          "sourcePortId": {
+            "type": "string"
           }
         }
       },
@@ -3654,7 +3808,16 @@
             "type": "string"
           },
           "outputUnit": {
-            "type": "string"
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "registerResult": {
+            "type": [
+              "null",
+              "boolean"
+            ]
           }
         }
       },
@@ -4686,13 +4849,42 @@
             "type": "string"
           },
           "referencePathLengthMm": {
-            "type": "number",
+            "type": [
+              "null",
+              "number"
+            ],
             "format": "double"
           },
           "steps": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ExpressionStepSnapshot"
+            }
+          },
+          "formatVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "spectrum": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CalculationSpectrumDeclaration"
+              }
+            ]
+          },
+          "sampleFields": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/CalculationSampleField"
             }
           }
         }
@@ -5815,7 +6007,10 @@
             "type": "string"
           },
           "pathLengthMm": {
-            "type": "number",
+            "type": [
+              "null",
+              "number"
+            ],
             "format": "double"
           },
           "sourceNodeId": {
@@ -6693,6 +6888,44 @@
                 "$ref": "#/components/schemas/CalculationProvenance"
               }
             ]
+          },
+          "stepNumber": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "variableName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "WorkflowRegisteredStep": {
+        "required": [
+          "calculationId",
+          "calculationNodeId",
+          "stepNumber",
+          "variableName"
+        ],
+        "type": "object",
+        "properties": {
+          "calculationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "calculationNodeId": {
+            "type": "string"
+          },
+          "stepNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "variableName": {
+            "type": "string"
           }
         }
       },
@@ -6716,6 +6949,15 @@
             "items": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          "steps": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/WorkflowRegisteredStep"
             }
           }
         }

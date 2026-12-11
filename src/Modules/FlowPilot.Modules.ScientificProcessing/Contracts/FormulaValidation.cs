@@ -13,6 +13,18 @@ public sealed record FormulaAnalysis(IReadOnlyList<FormulaDiagnostic> Issues, st
 
 public static class FormulaValidation
 {
+    public static void RequireSupportedSnapshot(ProcessingConfigSnapshot snapshot)
+    {
+        try
+        {
+            _ = SequentialPipeline.Current.Prepare(Guid.Empty, snapshot);
+        }
+        catch (ExpressionEvaluationException ex)
+        {
+            throw new CalculationRequestException("InvalidWorkflowFormula", ex.Message);
+        }
+    }
+
     public static IReadOnlyList<FormulaDiagnostic> Validate(
         string spectrumName, IReadOnlyList<string> numericNames, IReadOnlyList<FormulaStep> steps, FormulaSpectrum? spectrum) =>
         Analyze(spectrumName, numericNames, steps, spectrum).Issues;

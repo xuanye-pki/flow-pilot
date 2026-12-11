@@ -110,7 +110,7 @@ public sealed record WorkflowCalculationExecution(
     string NodeId,
     string NodeTitle,
     string ConfigId,
-    double PathLengthMm,
+    double? PathLengthMm,
     string SourceNodeId,
     Guid? CalculationId,
     string Status,
@@ -120,7 +120,10 @@ public sealed record WorkflowCalculationExecution(
 public sealed record WorkflowRegistrationExecution(
     string NodeId,
     DateTimeOffset RegisteredAtUtc,
-    IReadOnlyList<Guid> CalculationIds);
+    IReadOnlyList<Guid> CalculationIds,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorkflowRegisteredStep>? Steps = null);
+
+public sealed record WorkflowRegisteredStep(Guid CalculationId, string CalculationNodeId, int StepNumber, string VariableName);
 
 public sealed record WorkflowRun(
     Guid RunId,
@@ -145,12 +148,13 @@ public sealed record WorkflowBoundCalculationInput(
     string CalculationNodeId,
     string CalculationNodeTitle,
     string ConfigId,
-    double PathLengthMm,
+    double? PathLengthMm,
     string SourceNodeId,
     WorkflowScanTarget Target,
     WorkflowScanOutput ScanOutput,
     WorkflowScanEvidence ScanEvidence,
-    WorkflowCalculationExecution? Execution);
+    WorkflowCalculationExecution? Execution,
+    WorkflowProcessingConfigSnapshot? Snapshot = null);
 
 public sealed record WorkflowResultWork(
     Guid RunId,
@@ -184,5 +188,6 @@ public interface IWorkflowRuns
     Task<WorkflowResultWork?> GetPendingResultWorkAsync(Guid runId, CancellationToken ct = default);
     Task SaveCalculationOutcomeAsync(WorkflowResultWork work, string calculationNodeId, WorkflowResultExecution result,
         CancellationToken ct = default);
-    Task RegisterResultAsync(WorkflowResultWork work, IReadOnlyList<Guid> calculationIds, CancellationToken ct = default);
+    Task RegisterResultAsync(WorkflowResultWork work, IReadOnlyList<Guid> calculationIds,
+        IReadOnlyList<WorkflowRegisteredStep>? steps, CancellationToken ct = default);
 }

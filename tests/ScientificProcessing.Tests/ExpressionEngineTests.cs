@@ -7,6 +7,26 @@ public sealed class ExpressionEngineTests
     private readonly ExpressionEngine engine = new(new FunctionRegistry([]));
 
     [Fact]
+    public void ReadsTheSameExactSpectrumWithEitherYValSignature()
+    {
+        var spectrum = new ExactSpectrum([520, 620], [0.75, 0.25]);
+        var spectralEngine = new ExpressionEngine(FunctionRegistry.FormulaFunctions);
+        var variables = new Dictionary<string, double> { ["X"] = 520 };
+
+        Assert.Equal(0.5, spectralEngine.Evaluate("YVal([X]) - YVal([Input], 620)", variables, "Input", spectrum));
+        Assert.Throws<ExpressionEvaluationException>(() =>
+            spectralEngine.Evaluate("[Input] + 1", variables, "Input", spectrum));
+    }
+
+    [Fact]
+    public void ExecutesAllFirstPhaseScalarFunctions()
+    {
+        var engine = new ExpressionEngine(FunctionRegistry.FormulaFunctions);
+        Assert.Equal(9, engine.Evaluate("abs(-3) + sqrt(4) + ln(1) + log(100) + exp(0) + min(1, 2) + max(0, -1)",
+            new Dictionary<string, double>()));
+    }
+
+    [Fact]
     public void EvaluatesTheColourIntensityFormulaWithDoubleBindings()
     {
         var result = engine.Evaluate(

@@ -518,7 +518,14 @@ export interface components {
       operationId: string;
       contentSha256: string;
       pointCount: number;
-      pathLengthMm: number;
+      pathLengthMm: null | number;
+      sampleInput?: null | components["schemas"]["CalculationSampleInput"];
+    };
+    CalculationOutput: {
+      stepNumber: number;
+      variableName: string;
+      unit: null | string;
+      value: number;
     };
     CalculationProvenance: {
       calculationId: string;
@@ -537,16 +544,40 @@ export interface components {
     };
     CalculationResult: {
       value: number;
-      unit: string;
+      unit: null | string;
       readings: components["schemas"]["CalculationReading"][];
       scalarValues: Record<string, number>;
       provenance?: null | components["schemas"]["CalculationProvenance"];
+      outputs?: null | components["schemas"]["CalculationOutput"][];
     };
     CalculationResultManifest: {
       artifactId: string;
       formatId: string;
       contentSha256: string;
       byteLength: number;
+    };
+    CalculationSampleField: {
+      name: string;
+      type: string;
+      unit: null | string;
+    };
+    CalculationSampleInput: {
+      analysisScopeId: string;
+      rowId: string;
+      inputRevisionId: string;
+      fields: components["schemas"]["CalculationSampleValue"][];
+    };
+    CalculationSampleValue: {
+      name: string;
+      unit: null | string;
+      value: number;
+    };
+    CalculationSpectrumDeclaration: {
+      name: string;
+      type: string;
+      unit: string;
+      sourceNodeId: string;
+      sourcePortId: string;
     };
     ColourIntensityCalculation: {
       calculationId: string;
@@ -646,7 +677,8 @@ export interface components {
       functions: components["schemas"]["FunctionVersion"][];
       bindings: components["schemas"]["ScalarBinding"][];
       output: string;
-      outputUnit: string;
+      outputUnit: null | string;
+      registerResult?: null | boolean;
     };
     FunctionVersion: {
       name: string;
@@ -859,8 +891,11 @@ export interface components {
       configId: string;
       formulaRevision: string;
       numericPolicy: string;
-      referencePathLengthMm: number;
+      referencePathLengthMm: null | number;
       steps: components["schemas"]["ExpressionStepSnapshot"][];
+      formatVersion?: null | number;
+      spectrum?: null | components["schemas"]["CalculationSpectrumDeclaration"];
+      sampleFields?: null | components["schemas"]["CalculationSampleField"][];
     };
     PublishedProcessingConfigSummary: {
       configId: string;
@@ -1089,7 +1124,7 @@ export interface components {
       nodeId: string;
       nodeTitle: string;
       configId: string;
-      pathLengthMm: number;
+      pathLengthMm: null | number;
       sourceNodeId: string;
       calculationId: null | string;
       status: string;
@@ -1272,11 +1307,20 @@ export interface components {
       result: components["schemas"]["CalculationResult"];
       resultManifest: components["schemas"]["CalculationResultManifest"];
       provenance: null | components["schemas"]["CalculationProvenance"];
+      stepNumber?: null | number;
+      variableName?: null | string;
+    };
+    WorkflowRegisteredStep: {
+      calculationId: string;
+      calculationNodeId: string;
+      stepNumber: number;
+      variableName: string;
     };
     WorkflowRegistrationExecution: {
       nodeId: string;
       registeredAtUtc: string;
       calculationIds: string[];
+      steps?: null | components["schemas"]["WorkflowRegisteredStep"][];
     };
     WorkflowRegistrationRecord: {
       runId: string;

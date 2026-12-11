@@ -389,7 +389,7 @@ function CalculationSteps({ calculations }: { calculations: NonNullable<Workflow
         </Typography>
         <Box component="dl" sx={{ ...sectionContent, m: 0, p: 0, gridTemplateColumns: { sm: 'repeat(2, minmax(0, 1fr))' } }}>
           <RunFact label="处理配置" value={calc.configId} mono />
-          <RunFact label="实际光程" value={`${calc.pathLengthMm} mm`} />
+          {calc.pathLengthMm != null && <RunFact label="实际光程" value={`${calc.pathLengthMm} mm`} />}
           <RunFact label="输入原谱节点" value={calc.sourceNodeId} mono />
           {calc.calculationId && <RunFact label="计算 ID" value={calc.calculationId} mono />}
         </Box>
@@ -452,12 +452,16 @@ function RegisteredResults({ record }: { record: WorkflowRegistrationRecord }) {
       </Box>
     ))}
     {record.results.map((item) => (
-      <Box key={item.calculationId} sx={{ borderTop: 1, borderColor: 'divider', pt: 1.5 }}>
-        <Typography variant="h3" sx={{ mb: 1 }}>{item.calculationNodeTitle}</Typography>
+      <Box key={`${item.calculationId}:${item.stepNumber ?? 'legacy'}`} sx={{ borderTop: 1, borderColor: 'divider', pt: 1.5 }}>
+        <Typography variant="h3" sx={{ mb: 1 }}>
+          {item.variableName ? `${item.calculationNodeTitle} · ${item.variableName}` : item.calculationNodeTitle}
+        </Typography>
         <Box component="dl" sx={{ ...sectionContent, m: 0, p: 0, gridTemplateColumns: { sm: 'repeat(2, minmax(0, 1fr))' } }}>
-          <RunFact label="结果数值（未舍入）" value={`${item.result.value} ${item.result.unit}`} mono />
+          <RunFact label="结果数值（未舍入）" value={item.result.unit && (item.result.unit !== '1' || item.stepNumber != null)
+            ? `${item.result.value} ${item.result.unit}` : String(item.result.value)} mono />
           <RunFact label="处理配置" value={`${item.config.configId} (${item.config.formulaRevision})`} mono />
-          <RunFact label="实际光程 / 归一化光程" value={`${item.input.pathLengthMm} mm / ${item.config.referencePathLengthMm} mm`} />
+          {item.input.pathLengthMm != null && item.config.referencePathLengthMm != null &&
+            <RunFact label="实际光程 / 归一化光程" value={`${item.input.pathLengthMm} mm / ${item.config.referencePathLengthMm} mm`} />}
           <RunFact label="计算 ID" value={item.calculationId} mono />
           <RunFact label="输入原谱 Artifact ID" value={item.input.artifactId} mono />
           <RunFact label="输入原谱 SHA-256" value={item.input.contentSha256} mono />
@@ -465,7 +469,7 @@ function RegisteredResults({ record }: { record: WorkflowRegistrationRecord }) {
           <RunFact label="结果 Artifact SHA-256" value={item.resultManifest.contentSha256} mono />
           {item.provenance && <RunFact label="执行尝试 ID" value={item.provenance.attemptId} mono />}
         </Box>
-        <TableContainer sx={{ mt: 1 }}>
+        {item.result.readings.length > 0 && <TableContainer sx={{ mt: 1 }}>
           <Table size="small" aria-label={`${item.calculationNodeTitle} 吸光度读数`}>
             <TableHead><TableRow>
               <TableCell scope="col">波长（nm）</TableCell>
@@ -478,7 +482,7 @@ function RegisteredResults({ record }: { record: WorkflowRegistrationRecord }) {
               <TableCell align="right" sx={typography.code}>{String(reading.normalizedAbsorbance)}</TableCell>
             </TableRow>)}</TableBody>
           </Table>
-        </TableContainer>
+        </TableContainer>}
       </Box>
     ))}
   </Box>;
