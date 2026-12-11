@@ -592,8 +592,12 @@ public sealed class WorkflowDefinitionApiTests
         var formula = WineFormula();
         definition["nodes"]![2]!["config"] = formula;
         formula["steps"]![5]!["expression"] = "  [A420] / ";
+        formula["numericVariables"]![0]!["unit"] = " mm ";
+        formula["steps"]![0]!["unit"] = " Abs ";
         formula["steps"]![5]!["unit"] = "  ";
         var version = await SaveAsync(client, draft["version"]!.GetValue<long>(), definition, new());
+        formula["numericVariables"]![0]!["unit"] = "mm";
+        formula["steps"]![0]!["unit"] = "Abs";
         formula["steps"]![5]!["unit"] = null;
         Assert.True(JsonNode.DeepEquals(definition, (await ReadDraftAsync(client))["definition"]));
 
@@ -637,7 +641,7 @@ public sealed class WorkflowDefinitionApiTests
     }
 
     [Fact]
-    public async Task SharedSampleFieldsMustAgreeOnUnitsAndSpectrumRequiresAnUpstreamBinding()
+    public async Task SharedSampleFieldsMustAgreeOnNormalizedUnits()
     {
         var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
         if (string.IsNullOrWhiteSpace(connectionString)) return;
@@ -646,6 +650,7 @@ public sealed class WorkflowDefinitionApiTests
         var definition = DualProcessingDefinition();
         definition["nodes"]![2]!["config"] = WineFormula();
         var second = WineFormula();
+        second["numericVariables"]![0]!["unit"] = "mm ";
         definition["nodes"]![3]!["config"] = second;
         using var valid = await client.PostAsJsonAsync(WorkflowUrl + "/validate", definition);
         Assert.Equal(HttpStatusCode.OK, valid.StatusCode);
@@ -660,10 +665,40 @@ public sealed class WorkflowDefinitionApiTests
             Assert.Equal("unit", i["field"]!.GetValue<string>());
             Assert.Equal(2, i["variableRow"]!.GetValue<int>());
         });
-        second["numericVariables"]![0]!["unit"] = "mm";
-        definition["bindings"]!.AsArray().RemoveAt(1);
-        using var missing = await client.PostAsJsonAsync(WorkflowUrl + "/validate", definition);
-        await AssertDiagnosticAsync(missing, "SpectrumRequired", "nodeId", "hue");
+    }
+
+    [Theory]
+    [InlineData("MethodRevisionNotFound")]
+    [InlineData("MissingInputBinding")]
+    [InlineData("InvalidControlPath")]
+    public async Task SpectrumDependencyFailurePreservesIndependentFormulaDiagnostics(string cause)
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString)) return;
+        await using var factory = await WorkflowApiFixture.StartAsync(connectionString);
+        using var client = factory.CreateClient();
+        var definition = StandardDefinition();
+        var formula = WineFormula();
+        definition["nodes"]![2]!["config"] = formula;
+        formula["steps"]![5]!["expression"] = "[Unknown]";
+        switch (cause)
+        {
+            case "MethodRevisionNotFound":
+                definition["nodes"]![1]!["config"]!["methodRevisionId"] = MissingMethodRevisionId;
+                break;
+            case "MissingInputBinding":
+                definition["bindings"]!.AsArray().RemoveAt(0);
+                break;
+            case "InvalidControlPath":
+                definition["edges"]!.AsArray().RemoveAt(1);
+                break;
+        }
+
+        using var response = await client.PostAsJsonAsync(WorkflowUrl + "/validate", definition);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var issues = (await response.Content.ReadFromJsonAsync<JsonObject>())!["issues"]!.AsArray();
+        var codes = issues.Select(i => i!["code"]!.GetValue<string>()).ToArray();
+        Assert.Equal([cause, "UndefinedVariable"], codes);
     }
 
     private static JsonObject StandardDefinition() =>

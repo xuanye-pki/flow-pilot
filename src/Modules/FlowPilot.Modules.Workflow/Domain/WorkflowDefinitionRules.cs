@@ -93,8 +93,10 @@ internal static class WorkflowDefinitionRules
                 var sources = definition.Bindings.Where(b => b.To.NodeId == id && b.To.PortId == "spectrum" &&
                     b.From.PortId == "spectrum" && order.TryGetValue(b.From.NodeId, out var from) &&
                     order.TryGetValue(id, out var to) && from < to).ToArray();
-                var scan = sources.Length == 1 ? steps.GetValueOrDefault(sources[0].From.NodeId)?.Scan : null;
-                issues.AddRange(formulaValidator.Validate(id, formula, scan));
+                var source = sources.Length == 1 ? steps.GetValueOrDefault(sources[0].From.NodeId) : null;
+                var diagnostics = formulaValidator.Validate(id, formula, source?.Scan);
+                // Binding, ordering and method lookup failures already identify the missing source.
+                issues.AddRange(source is null ? diagnostics.Where(i => i.Code != "SpectrumRequired") : diagnostics);
             }
 
             // Inline drafts can validate, but cannot produce a legacy execution plan.

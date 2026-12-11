@@ -64,5 +64,5 @@ internal static class WorkflowFormulas
         }
     }
 
-    private static string? Unit(string? unit) => string.IsNullOrWhiteSpace(unit) ? null : unit;
+    private static string? Unit(string? unit) => string.IsNullOrWhiteSpace(unit) ? null : unit.Trim();
 }
