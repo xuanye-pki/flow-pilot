@@ -8,7 +8,8 @@ namespace FlowPilot.Modules.Workflow.Infrastructure;
 
 internal sealed class PostgresWorkflowDefinitions(
     string connectionString,
-    IWorkflowDependencyLookup dependencies) : IWorkflowDefinitions, IWorkflowRevisions
+    IWorkflowDependencyLookup dependencies,
+    IWorkflowFormulaValidator formulaValidator) : IWorkflowDefinitions, IWorkflowRevisions
 {
     private const string RevisionColumns = """
         revision_id AS RevisionId, definition_id AS DefinitionId, revision_number AS RevisionNumber,
@@ -44,7 +45,7 @@ internal sealed class PostgresWorkflowDefinitions(
 
     public async Task<WorkflowDraftResult> SaveDraftAsync(SaveWorkflowDraft request, CancellationToken ct = default)
     {
-        var issues = WorkflowDefinitionRules.CheckDraft(request);
+        var issues = WorkflowDefinitionRules.CheckDraft(request, out var definition);
         if (issues.Count > 0)
         {
             return new(Issues: issues);
@@ -60,7 +61,7 @@ internal sealed class PostgresWorkflowDefinitions(
         {
             ChiantiWorkflow.DefinitionId,
             request.ExpectedVersion,
-            Definition = JsonSerializer.Serialize(request.Definition, JsonOptions),
+            Definition = JsonSerializer.Serialize(definition, JsonOptions),
             Positions = JsonSerializer.Serialize(request.Positions, JsonOptions),
         }, cancellationToken: ct));
 
@@ -73,11 +74,11 @@ internal sealed class PostgresWorkflowDefinitions(
         }
 
         var latest = await GetLatestSummaryAsync(connection, ct);
-        return new(Draft: new(version.Value, request.Definition, request.Positions, latest));
+        return new(Draft: new(version.Value, definition, request.Positions, latest));
     }
 
     public async Task<IReadOnlyList<WorkflowIssue>> ValidateAsync(WorkflowDefinition definition, CancellationToken ct = default) =>
-        (await WorkflowDefinitionRules.CompileAsync(definition, dependencies, ct)).Issues;
+        (await WorkflowDefinitionRules.CompileAsync(definition, dependencies, formulaValidator, ct)).Issues;
 
     public async Task<WorkflowPublicationResult> PublishAsync(long expectedVersion, CancellationToken ct = default)
     {
@@ -102,7 +103,8 @@ internal sealed class PostgresWorkflowDefinitions(
             return new(CurrentVersion: draft?.Version ?? ChiantiWorkflow.InitialDraft.Version);
         }
 
-        var (plan, issues) = await WorkflowDefinitionRules.CompileAsync(Deserialize<WorkflowDefinition>(draft.Definition), dependencies, ct);
+        var definition = Deserialize<WorkflowDefinition>(draft.Definition);
+        var (plan, issues) = await WorkflowDefinitionRules.CompileAsync(definition, dependencies, formulaValidator, ct, publishing: true);
         if (plan is null)
         {
             return new(Issues: issues);

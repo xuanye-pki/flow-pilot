@@ -47,8 +47,13 @@ function stepSummary(
       return step.config.methodRevisionId ? `方法修订 ${step.config.methodRevisionId.slice(0, 8)}…` : '未选择采集方法修订';
     }
     case 'processing.scientific': {
-      const cfg = step.config.configId
-        ? processingConfigs.find((item) => item.configId === step.config.configId)
+      if ('steps' in step.config) {
+        const { steps } = step.config;
+        return `${steps.length} 步 · ${steps.filter(s => s.registerResult).length} 项登记结果`;
+      }
+      const { configId } = step.config;
+      const cfg = configId
+        ? processingConfigs.find((item) => item.configId === configId)
         : undefined;
       const label = cfg?.displayName ?? step.config.configId ?? '未选择处理配置';
       return `${label} · 光程 ${step.config.pathlengthMm} mm`;
@@ -157,7 +162,8 @@ function NodeInspector({
     : undefined;
 
   const pathlengthRules = { required: true, allowNegative: false } as const;
-  const currentPathlength = step.typeId === 'processing.scientific' ? step.config.pathlengthMm : undefined;
+  const legacy = step.typeId === 'processing.scientific' && 'configId' in step.config ? step.config : undefined;
+  const currentPathlength = legacy?.pathlengthMm;
   const [pathlengthDraft, setPathlengthDraft] = useState(() =>
     currentPathlength !== undefined && Number.isFinite(currentPathlength) ? String(currentPathlength) : '');
   const committedPathlengthRef = useRef<{ nodeId: string; value: number | undefined }>({
@@ -166,22 +172,22 @@ function NodeInspector({
   });
 
   useEffect(() => {
-    if (step.typeId !== 'processing.scientific') return;
+    if (currentPathlength === undefined) return;
     if (committedPathlengthRef.current.nodeId !== step.id ||
-        committedPathlengthRef.current.value !== step.config.pathlengthMm) {
-      committedPathlengthRef.current = { nodeId: step.id, value: step.config.pathlengthMm };
-      setPathlengthDraft(Number.isFinite(step.config.pathlengthMm) ? String(step.config.pathlengthMm) : '');
+        committedPathlengthRef.current.value !== currentPathlength) {
+      committedPathlengthRef.current = { nodeId: step.id, value: currentPathlength };
+      setPathlengthDraft(Number.isFinite(currentPathlength) ? String(currentPathlength) : '');
     }
-  }, [step]);
+  }, [step.id, currentPathlength]);
 
-  const pathlengthCheck = step.typeId === 'processing.scientific'
+  const pathlengthCheck = legacy
     ? parseNumberDraft(pathlengthDraft.trim(), pathlengthRules)
     : null;
-  const pathlengthError = step.typeId !== 'processing.scientific'
+  const pathlengthError = !legacy
     ? undefined
     : pathlengthCheck?.status === 'invalid'
       ? numberIssueText(pathlengthCheck.issue, pathlengthRules)
-      : step.config.pathlengthMm <= 0
+      : legacy.pathlengthMm <= 0
         ? '光程须大于 0。'
         : undefined;
 
@@ -254,21 +260,32 @@ function NodeInspector({
         </>
       )}
 
-      {step.typeId === 'processing.scientific' && (
+      {step.typeId === 'processing.scientific' && 'steps' in step.config && (
+        <Stack spacing={0.5}>
+          <Typography variant="body2">{stepSummary(step, methodRevisions, processingConfigs, definition.bindings)}</Typography>
+          <Typography variant="caption" color="text.secondary">当前版本仅支持查看方程，修改请使用草稿 API。</Typography>
+          {step.config.steps.map((item, index) => (
+            <Typography key={index} variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+              {index + 1}. {item.name} = {item.expression} {item.unit}{item.registerResult ? ' · 登记' : ''}
+            </Typography>
+          ))}
+        </Stack>
+      )}
+      {step.typeId === 'processing.scientific' && legacy && (
         <>
           <TextField
             select
             label="处理配置"
-            value={step.config.configId ?? ''}
+            value={legacy.configId ?? ''}
             slotProps={{ select: { displayEmpty: true } }}
             onChange={(event) => onUpdate({
               ...step,
-              config: { ...step.config, configId: event.target.value || null },
+              config: { ...legacy, configId: event.target.value || null },
             })}
           >
             <MenuItem value="">请选择处理配置</MenuItem>
-            {step.config.configId && !processingConfigs.some((c) => c.configId === step.config.configId) && (
-              <MenuItem value={step.config.configId}>{step.config.configId}</MenuItem>
+            {legacy.configId && !processingConfigs.some((c) => c.configId === legacy.configId) && (
+              <MenuItem value={legacy.configId}>{legacy.configId}</MenuItem>
             )}
             {processingConfigs.map((cfg) => (
               <MenuItem key={cfg.configId} value={cfg.configId}>
@@ -290,7 +307,7 @@ function NodeInspector({
               const parsed = parseNumberDraft(trimmed, pathlengthRules);
               const nextValue = parsed.status === 'valid' ? Number(trimmed) : 0;
               committedPathlengthRef.current = { nodeId: step.id, value: nextValue };
-              onUpdate({ ...step, config: { ...step.config, pathlengthMm: nextValue } });
+              onUpdate({ ...step, config: { ...legacy, pathlengthMm: nextValue } });
             }}
           />
         </>
@@ -566,7 +583,9 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
     }
     const edge = edges.find(({ id }) => id === issue.edgeId);
     if (edge) return `${nodeLabel(edge.source)} → ${nodeLabel(edge.target)} · 控制边`;
-    return issue.nodeId ? nodeLabel(issue.nodeId) : issue.edgeId;
+    if (!issue.nodeId) return issue.edgeId;
+    const row = issue.stepNumber ? `第 ${issue.stepNumber} 步` : issue.variableRow ? `变量 ${issue.variableRow}` : null;
+    return [nodeLabel(issue.nodeId), row, issue.field].filter(Boolean).join(' · ');
   }
 
   function locateIssue(issue: WorkflowIssue) {

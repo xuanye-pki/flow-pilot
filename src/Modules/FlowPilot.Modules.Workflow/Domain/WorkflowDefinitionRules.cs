@@ -13,9 +13,10 @@ internal static class WorkflowDefinitionRules
 
     private sealed record PortSpec(string Id, PortType Type, bool Required = true, bool Multiple = false);
 
-    public static IReadOnlyList<WorkflowIssue> CheckDraft(SaveWorkflowDraft request)
+    public static IReadOnlyList<WorkflowIssue> CheckDraft(SaveWorkflowDraft request, out WorkflowDefinition definition)
     {
-        var issues = CheckStructure(request.Definition);
+        var issues = CheckStructure(request.Definition, out var formulas);
+        definition = request.Definition;
         if (request.Positions is null)
         {
             issues.Add(new("InvalidPositions", "提供节点的画布位置。"));
@@ -32,15 +33,19 @@ internal static class WorkflowDefinitionRules
             }
         }
 
+        if (issues.Count == 0 && formulas.Count > 0)
+            definition = WorkflowFormulas.Normalize(definition, formulas);
         return issues;
     }
 
     public static async Task<(WorkflowExecutionPlan? Plan, IReadOnlyList<WorkflowIssue> Issues)> CompileAsync(
         WorkflowDefinition definition,
         IWorkflowDependencyLookup dependencies,
-        CancellationToken ct = default)
+        IWorkflowFormulaValidator formulaValidator,
+        CancellationToken ct = default,
+        bool publishing = false)
     {
-        var issues = CheckStructure(definition);
+        var issues = CheckStructure(definition, out var formulas);
         if (issues.Count > 0)
         {
             return (null, issues);
@@ -64,6 +69,11 @@ internal static class WorkflowDefinitionRules
                 issues.Add(new("UnknownNodeVersion", $"此节点类型只支持 {ChiantiWorkflow.NodeVersion}。", NodeId: node.Id));
             }
 
+            if (formulas.ContainsKey(node.Id))
+            {
+                continue;
+            }
+
             var step = await CompileStepAsync(node, dependencies, issues, ct);
             if (step is not null)
             {
@@ -75,6 +85,27 @@ internal static class WorkflowDefinitionRules
         CheckOrdering(definition, order, issues);
         CheckBindings(definition, order, issues);
 
+        if (formulas.Count > 0)
+        {
+            issues.AddRange(WorkflowFormulas.CheckSampleFields(formulas));
+            foreach (var (id, formula) in formulas)
+            {
+                var sources = definition.Bindings.Where(b => b.To.NodeId == id && b.To.PortId == "spectrum" &&
+                    b.From.PortId == "spectrum" && order.TryGetValue(b.From.NodeId, out var from) &&
+                    order.TryGetValue(id, out var to) && from < to).ToArray();
+                var source = sources.Length == 1 ? steps.GetValueOrDefault(sources[0].From.NodeId) : null;
+                var diagnostics = formulaValidator.Validate(id, formula, source?.Scan);
+                // Binding, ordering and method lookup failures already identify the missing source.
+                issues.AddRange(source is null ? diagnostics.Where(i => i.Code != "SpectrumRequired") : diagnostics);
+            }
+
+            // Inline drafts can validate, but cannot produce a legacy execution plan.
+            if (publishing && issues.Count == 0)
+                issues.AddRange(formulas.Keys.Select(id =>
+                    new WorkflowIssue("InlinePublicationUnavailable", "内联方程暂不支持发布。", id)));
+            return (null, issues);
+        }
+
         return issues.Count == 0
             ? (new WorkflowExecutionPlan(
                 definition.Title,
@@ -83,8 +114,10 @@ internal static class WorkflowDefinitionRules
             : (null, issues);
     }
 
-    private static List<WorkflowIssue> CheckStructure(WorkflowDefinition? definition)
+    private static List<WorkflowIssue> CheckStructure(WorkflowDefinition? definition,
+        out Dictionary<string, WorkflowFormula> formulas)
     {
+        formulas = new(StringComparer.Ordinal);
         List<WorkflowIssue> issues = [];
         if (definition is null || definition.SchemaVersion != 1 || definition.DefinitionId != ChiantiWorkflow.DefinitionId ||
             !IsDraftText(definition.Title) || definition.Nodes is null || definition.Edges is null || definition.Bindings is null)
@@ -105,7 +138,7 @@ internal static class WorkflowDefinitionRules
                 issues.Add(new("UnknownNodeType", "此工作流不支持该节点类型。", NodeId: node.Id));
             }
             else if (!IsDraftText(node.Title) || string.IsNullOrWhiteSpace(node.TypeVersion) || node.TypeVersion.Contains('\0') ||
-                !HasConfigShape(node))
+                !HasConfigShape(node, formulas))
             {
                 issues.Add(new("InvalidNodeParameters", "提供节点名称、类型版本及匹配的参数字段。", NodeId: node.Id));
             }
@@ -140,11 +173,18 @@ internal static class WorkflowDefinitionRules
 
     private static bool IsDraftText(string? value) => value is not null && !value.Contains('\0');
 
-    private static bool HasConfigShape(WorkflowNode node)
+    private static bool HasConfigShape(WorkflowNode node, Dictionary<string, WorkflowFormula> formulas)
     {
         if (node.Config.ValueKind != JsonValueKind.Object)
         {
             return false;
+        }
+
+        if (node.TypeId == ChiantiWorkflow.Processing && !node.Config.TryGetProperty("configId", out _))
+        {
+            if (WorkflowFormulas.Read(node.Config) is not { } formula) return false;
+            formulas.Add(node.Id, formula);
+            return true;
         }
 
         return node.TypeId switch

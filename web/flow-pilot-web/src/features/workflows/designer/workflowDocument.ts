@@ -97,11 +97,17 @@ export function createWorkflowDocument(client?: WorkflowClient) {
     validation: null,
   }));
 
+  async function legacyConfigs(nodes: CanvasNode[]) {
+    if (!client || !nodes.some(({ data: { step } }) =>
+      step.typeId === 'processing.scientific' && 'configId' in step.config)) return [];
+    return client.listProcessingConfigs().catch(() => store.getState().processingConfigs);
+  }
+
   async function refreshCatalogs() {
-    if (!client) return;
+    if (!client || store.getState().loadState !== 'ready') return;
     const [methodRevisions, processingConfigs] = await Promise.all([
       client.listMethodRevisions().catch(() => store.getState().methodRevisions),
-      client.listProcessingConfigs().catch(() => store.getState().processingConfigs),
+      legacyConfigs(store.getState().nodes),
     ]);
     store.setState({ methodRevisions, processingConfigs });
   }
@@ -111,12 +117,13 @@ export function createWorkflowDocument(client?: WorkflowClient) {
     if (!client || loadState === 'loading' || loadState === 'ready') return;
     store.setState({ loadState: 'loading', error: '' });
     try {
-      const [result, methodRevisions, processingConfigs] = await Promise.all([
-        client.getDraft(),
+      const [{ result, canvas, processingConfigs }, methodRevisions] = await Promise.all([
+        client.getDraft().then(async result => {
+          const canvas = toCanvas(result);
+          return { result, canvas, processingConfigs: await legacyConfigs(canvas.nodes) };
+        }),
         client.listMethodRevisions().catch(() => [] as MethodRevisionSummary[]),
-        client.listProcessingConfigs().catch(() => [] as PublishedProcessingConfigSummary[]),
       ]);
-      const canvas = toCanvas(result);
       store.setState({
         ...canvas,
         saved: workflowContent(canvas),
@@ -217,8 +224,15 @@ export function createWorkflowDocument(client?: WorkflowClient) {
   }
 
   function addNode(typeId: NodeTypeId) {
-    if (store.getState().loadState !== 'ready') return;
+    const { loadState, nodes } = store.getState();
+    if (loadState !== 'ready') return;
     const step = makeNode(typeId);
+    // Keep legacy drafts editable until the inline editor and publication path are available.
+    const processing = nodes.map(node => node.data.step).filter(node => node.typeId === 'processing.scientific');
+    if (step.typeId === 'processing.scientific' && processing.length > 0 &&
+        processing.every(node => 'configId' in node.config)) {
+      step.config = { configId: null, pathlengthMm: 2 };
+    }
     store.setState(({ nodes, edges }) => ({
       tab: 0,
       nodes: [

@@ -7,8 +7,8 @@ namespace FlowPilot.Modules.ScientificProcessing.Infrastructure;
 
 internal sealed class ExpressionEngine(FunctionRegistry functions)
 {
-    private const int MaxFormulaLength = 512;
-    private const int MaxNodeDepth = 32;
+    internal const int MaxFormulaLength = 512;
+    internal const int MaxNodeDepth = 32;
 
     public static string ParserVersion { get; } = typeof(LogicalExpressionParser).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
@@ -18,21 +18,7 @@ internal sealed class ExpressionEngine(FunctionRegistry functions)
 
     public double Evaluate(string formula, IReadOnlyDictionary<string, double> variables)
     {
-        if (string.IsNullOrWhiteSpace(formula) || formula.Length > MaxFormulaLength)
-        {
-            throw new ExpressionEvaluationException($"Formula must be between 1 and {MaxFormulaLength} characters.");
-        }
-
-        LogicalExpression expression;
-        try
-        {
-            expression = LogicalExpressionParser.Parse(formula, culture: CultureInfo.InvariantCulture);
-        }
-        catch (NCalcParserException exception)
-        {
-            throw new ExpressionEvaluationException("Formula syntax is invalid.", exception);
-        }
-
+        var expression = Parse(formula);
         var bindings = new Dictionary<string, double>(variables.Count, StringComparer.Ordinal);
         foreach (var (name, value) in variables)
         {
@@ -41,6 +27,27 @@ internal sealed class ExpressionEngine(FunctionRegistry functions)
 
         return EvaluateNode(expression, bindings, 1);
     }
+
+    internal static LogicalExpression Parse(string formula)
+    {
+        if (string.IsNullOrWhiteSpace(formula) || formula.Length > MaxFormulaLength)
+        {
+            throw new ExpressionEvaluationException($"Formula must be between 1 and {MaxFormulaLength} characters.");
+        }
+
+        try
+        {
+            return LogicalExpressionParser.Parse(formula, culture: CultureInfo.InvariantCulture);
+        }
+        // NCalc reports malformed operator sequences without a parser location.
+        catch (Exception exception) when (exception is NCalcParserException or
+            InvalidOperationException { Message: "Unknown operator sequence." })
+        {
+            throw new ExpressionEvaluationException("Formula syntax is invalid.", exception);
+        }
+    }
+
+    internal double EvaluateConstant(LogicalExpression node) => EvaluateNode(node, [], 1);
 
     private double EvaluateNode(LogicalExpression node, Dictionary<string, double> bindings, int depth)
     {

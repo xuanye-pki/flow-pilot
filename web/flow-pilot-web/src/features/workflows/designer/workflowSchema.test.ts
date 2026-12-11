@@ -16,6 +16,14 @@ function configuredChianti(): WorkflowDefinition {
 }
 
 describe('Workflow Schema v1 generic linear model', () => {
+  it('creates incomplete inline processing steps without runtime values', () => {
+    const def = configuredChianti();
+    const node = makeNode('processing.scientific', 'colour');
+    expect(node.config).toEqual({ spectrumName: 'Spectrum', numericVariables: [], steps: [] });
+    def.nodes[2] = node;
+    expect(validateWorkflow(def)).toContain('为「科学计算」至少登记一个结果。');
+  });
+
   it('accepts the configured Chianti V1 definition independently of node array order', () => {
     const def = configuredChianti();
     expect(validateWorkflow({ ...def, nodes: [...def.nodes].reverse() })).toEqual([]);
@@ -26,7 +34,7 @@ describe('Workflow Schema v1 generic linear model', () => {
 
     const def = configuredChianti();
     const proc = def.nodes.find((node) => node.typeId === 'processing.scientific');
-    if (proc && proc.typeId === 'processing.scientific') {
+    if (proc && proc.typeId === 'processing.scientific' && 'configId' in proc.config) {
       proc.config.configId = null;
     }
     expect(validateWorkflow(def)).toContain('为「色强计算」选择处理配置。');
@@ -67,7 +75,9 @@ describe('Workflow Schema v1 generic linear model', () => {
       title: 'Direct Scan',
       nodes: [
         { id: 'scan', title: '可见光扫描', typeId: 'measurement.scan', typeVersion: '1.0.0', config: { methodRevisionId: rev1 } },
-        makeNode('processing.scientific', 'colour'),
+        { id: 'colour', typeId: 'processing.scientific', typeVersion: '1.0.0', title: '科学计算',
+          config: { spectrumName: 'Spectrum', numericVariables: [],
+            steps: [{ name: 'A', expression: 'YVal(420)', unit: 'Abs', registerResult: true }] } },
         makeNode('result.register', 'register'),
       ],
       edges: [

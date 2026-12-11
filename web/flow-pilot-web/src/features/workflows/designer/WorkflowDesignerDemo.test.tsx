@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { createApiClient } from '../../../infrastructure/http/client';
+import { createWorkflowClient } from './workflowClient';
 import type { MethodRevisionSummary, PublishedProcessingConfigSummary, WorkflowClient, WorkflowDraftResponse } from './workflowClient';
 import { createWorkflowDocument } from './workflowDocument';
 import { WorkflowDesigner } from './WorkflowDesignerDemo';
@@ -36,6 +38,32 @@ function makeMethodRevision(revisionNumber: number, revisionId: string): MethodR
 }
 
 describe('WorkflowDesigner', () => {
+  it('shows inline steps without loading or exposing legacy configuration', async () => {
+    const definition = structuredClone(chiantiDefinition);
+    definition.nodes[2].config = {
+      spectrumName: 'S', numericVariables: [],
+      steps: [{ name: 'A', expression: 'YVal(420)', unit: 'Abs', registerResult: true }],
+    };
+    const paths: string[] = [];
+    const client = createWorkflowClient(createApiClient({
+      fetchImpl: async input => {
+        const path = new URL((input as Request).url).pathname;
+        paths.push(path);
+        return Response.json(path.endsWith('/draft') ? { version: 1, definition, positions: {}, latestRevision: null } : []);
+      },
+    }));
+    const doc = createWorkflowDocument(client);
+    render(<WorkflowDesigner document={doc} />);
+    await waitFor(() => expect(doc.store.getState().loadState).toBe('ready'));
+    fireEvent.click(within(screen.getByRole('region', { name: '流程画布' })).getByText('色强计算'));
+    expect(await screen.findByText(/A = YVal\(420\) Abs · 登记/)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/光程/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: '处理配置' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '刷新目录' }));
+    await waitFor(() => expect(paths.filter(path => path === '/api/methods/revisions').length).toBeGreaterThan(1));
+    expect(paths).not.toContain('/api/scientific-calculations/configs');
+  });
+
   it('keeps pathlengthDraft as a string when typing 0, decimals, or invalid text without snapping', async () => {
     const doc = createWorkflowDocument();
     doc.store.setState(({ nodes }) => ({
@@ -59,7 +87,7 @@ describe('WorkflowDesigner', () => {
     fireEvent.change(input, { target: { value: '0.5' } });
     expect(input.value).toBe('0.5');
     const colourAfterDecimal = doc.store.getState().nodes.find((n) => n.id === 'colour')!.data.step;
-    expect(colourAfterDecimal.typeId === 'processing.scientific' && colourAfterDecimal.config.pathlengthMm).toBe(0.5);
+    expect(colourAfterDecimal.config).toMatchObject({ pathlengthMm: 0.5 });
 
     // Trailing decimal '2.' must stay '2.' while editing
     fireEvent.change(input, { target: { value: '2.' } });
@@ -69,13 +97,13 @@ describe('WorkflowDesigner', () => {
     fireEvent.change(input, { target: { value: '' } });
     expect(input.value).toBe('');
     const colourAfterClear = doc.store.getState().nodes.find((n) => n.id === 'colour')!.data.step;
-    expect(colourAfterClear.typeId === 'processing.scientific' && colourAfterClear.config.pathlengthMm).toBeLessThanOrEqual(0);
+    expect('pathlengthMm' in colourAfterClear.config && colourAfterClear.config.pathlengthMm).toBeLessThanOrEqual(0);
 
     // Invalid text stays in draft and keeps pathlengthMm invalid for validation
     fireEvent.change(input, { target: { value: 'abc' } });
     expect(input.value).toBe('abc');
     const colourAfterInvalid = doc.store.getState().nodes.find((n) => n.id === 'colour')!.data.step;
-    expect(colourAfterInvalid.typeId === 'processing.scientific' && colourAfterInvalid.config.pathlengthMm).toBeLessThanOrEqual(0);
+    expect('pathlengthMm' in colourAfterInvalid.config && colourAfterInvalid.config.pathlengthMm).toBeLessThanOrEqual(0);
   });
 
   it('refreshes catalogs on tab reactivation, window focus, and manual refresh so newly published methods appear', async () => {

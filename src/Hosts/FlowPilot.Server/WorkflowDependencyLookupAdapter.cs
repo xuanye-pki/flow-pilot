@@ -61,3 +61,18 @@ internal sealed class WorkflowDependencyLookupAdapter(
             : new(config.ConfigId, config.DisplayName, config.FormulaRevision, config.OutputUnit, config.ReferencePathLengthMm));
     }
 }
+
+internal sealed class WorkflowFormulaAdapter : IWorkflowFormulaValidator
+{
+    public IReadOnlyList<WorkflowIssue> Validate(string nodeId, WorkflowFormula formula, WorkflowScan? scan)
+    {
+        var spectrum = scan is null ? null : new FormulaSpectrum(scan.StartNm, scan.EndNm, scan.IntervalNm,
+            scan.MeasurementMode == WavelengthScanMethodConstants.AbsorbanceMode ? "Abs" : scan.ResultUnit);
+        return FormulaValidation.Validate(formula.SpectrumName,
+                formula.NumericVariables.Select(v => v.Name).ToArray(),
+                formula.Steps.Select(s => new FormulaStep(s.Name, s.Expression, s.Unit, s.RegisterResult)).ToArray(),
+                spectrum)
+            .Select(i => new WorkflowIssue(i.Code, i.Message, nodeId, StepNumber: i.StepNumber,
+                VariableRow: i.VariableRow, Field: i.Field, Start: i.Start, Length: i.Length)).ToArray();
+    }
+}

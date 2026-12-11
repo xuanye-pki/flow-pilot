@@ -26,11 +26,20 @@ public sealed record WorkflowDefinition(
     IReadOnlyList<WorkflowBinding> Bindings);
 
 public sealed record WorkflowNode(string Id, string Title, string TypeId, string TypeVersion, JsonElement Config);
+public sealed record WorkflowFormula(
+    IReadOnlyList<WorkflowNumericVariable> NumericVariables,
+    IReadOnlyList<WorkflowEquation> Steps,
+    string SpectrumName = "Spectrum");
+public sealed record WorkflowNumericVariable(string Name, string Type, string? Unit = null);
+public sealed record WorkflowEquation(string Name, string Expression, bool RegisterResult, string? Unit = null);
 public sealed record WorkflowEdge(string Id, string Source, string Target);
 public sealed record WorkflowPortReference(string NodeId, string PortId);
 public sealed record WorkflowBinding(WorkflowPortReference From, WorkflowPortReference To);
 public sealed record WorkflowPosition(double X, double Y);
-public sealed record WorkflowIssue(string Code, string Message, string? NodeId = null, string? EdgeId = null, WorkflowBinding? Binding = null);
+// Steps and variable rows are one-based (spectrum first). Character offsets are zero-based UTF-16.
+public sealed record WorkflowIssue(
+    string Code, string Message, string? NodeId = null, string? EdgeId = null, WorkflowBinding? Binding = null,
+    int? StepNumber = null, int? VariableRow = null, string? Field = null, int? Start = null, int? Length = null);
 
 public sealed record WorkflowDraft(
     long Version,
@@ -125,6 +134,11 @@ public sealed record WorkflowProcessingConfigSummary(
     string FormulaRevision,
     string OutputUnit,
     double ReferencePathLengthMm);
+
+public interface IWorkflowFormulaValidator
+{
+    IReadOnlyList<WorkflowIssue> Validate(string nodeId, WorkflowFormula formula, WorkflowScan? scan);
+}
 
 public interface IWorkflowDependencyLookup
 {

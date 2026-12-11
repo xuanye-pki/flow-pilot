@@ -2073,6 +2073,7 @@ public sealed class WorkflowRunApiTests
             builder.Logging.ClearProviders();
             builder.Services.AddSingleton<IWorkflowDependencyLookup>(sp =>
                 new TestWorkflowDependencyLookup(enableResults ? sp.GetRequiredService<IScientificCalculations>() : null));
+            builder.Services.AddSingleton<IWorkflowFormulaValidator, FlowPilot.Server.WorkflowFormulaAdapter>();
             builder.Services.AddWorkflowDefinitions(settings.ConnectionString);
             settings.SearchPath = _samplesSchema;
             builder.Services.AddSamplesPersistence(settings.ConnectionString);

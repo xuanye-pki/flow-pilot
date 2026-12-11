@@ -131,6 +131,7 @@ using (singleInstanceLock)
     {
         builder.Services.AddServerIntegration();
         builder.Services.AddSingleton<IWorkflowDependencyLookup, WorkflowDependencyLookupAdapter>();
+        builder.Services.AddSingleton<IWorkflowFormulaValidator, WorkflowFormulaAdapter>();
         builder.Services.AddWorkflowDefinitions(storageOptions.ConnectionString);
         builder.Services.AddMethodsPersistence(storageOptions.ConnectionString);
         builder.Services.AddSingleton<IMethodRevisionLookupPort, MethodRevisionLookupPortAdapter>();

@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { ApiError, ProtocolError, requireData } from '../../../infrastructure/http/apiError';
 import { createApiClient, type ApiHttpClient } from '../../../infrastructure/http/client';
 import type { components } from '../../../infrastructure/http/generated/schema';
@@ -17,7 +18,19 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isNumber = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value);
 
-function readNode({ config, typeId, ...node }: Schemas['WorkflowNode']): WorkflowNode {
+const formulaSchema = z.strictObject({
+  spectrumName: z.string().default('Spectrum'),
+  numericVariables: z.array(z.strictObject({
+    name: z.string(), type: z.literal('number'), unit: z.string().nullish(),
+  })),
+  steps: z.array(z.strictObject({
+    name: z.string(), expression: z.string(), unit: z.string().nullish(), registerResult: z.boolean(),
+  })),
+});
+
+function readNode(nodeData: Schemas['WorkflowNode']): WorkflowNode {
+  const { typeId, config: raw, ...node } = nodeData;
+  const config: unknown = raw;
   if (isRecord(config)) {
     switch (typeId) {
       case 'manual.confirm': {
@@ -35,8 +48,10 @@ function readNode({ config, typeId, ...node }: Schemas['WorkflowNode']): Workflo
         break;
       }
       case 'processing.scientific': {
+        const formula = formulaSchema.safeParse(config);
+        if (formula.success) return { ...node, typeId, config: formula.data };
         const { configId, pathlengthMm } = config;
-        if ((configId === null || typeof configId === 'string') && isNumber(pathlengthMm)) {
+        if (Object.keys(config).length === 2 && (configId === null || typeof configId === 'string') && isNumber(pathlengthMm)) {
           return { ...node, typeId, config: { configId, pathlengthMm } };
         }
         break;
@@ -79,6 +94,11 @@ function readIssues(value: unknown): WorkflowIssue[] {
       nodeId: typeof issue.nodeId === 'string' ? issue.nodeId : undefined,
       edgeId: typeof issue.edgeId === 'string' ? issue.edgeId : undefined,
       binding: from && to ? { from, to } : undefined,
+      stepNumber: isNumber(issue.stepNumber) ? issue.stepNumber : undefined,
+      variableRow: isNumber(issue.variableRow) ? issue.variableRow : undefined,
+      field: typeof issue.field === 'string' ? issue.field : undefined,
+      start: isNumber(issue.start) ? issue.start : undefined,
+      length: isNumber(issue.length) ? issue.length : undefined,
     });
   }
   return issues;

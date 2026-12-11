@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using FlowPilot.HostRuntime;
+using FlowPilot.Modules.Workflow.Contracts;
 using FlowPilot.Server.DeviceHostAdapter;
 using Microsoft.OpenApi;
 
@@ -61,8 +62,17 @@ public static class OpenApiSetup
                 return Task.CompletedTask;
             });
 
-            options.AddSchemaTransformer((schema, _, _) =>
+            options.AddSchemaTransformer(async (schema, context, ct) =>
             {
+                if (context.JsonTypeInfo.Type == typeof(WorkflowNode) && schema.Properties is { } properties)
+                {
+                    var formula = await context.GetOrCreateSchemaAsync(typeof(WorkflowFormula), null, ct);
+                    properties["config"] = new OpenApiSchema
+                    {
+                        AnyOf = [formula, new OpenApiSchema { Type = JsonSchemaType.Object }],
+                    };
+                }
+
                 if (schema.Type is { } type &&
                     type.HasFlag(JsonSchemaType.String) &&
                     (type.HasFlag(JsonSchemaType.Integer) || type.HasFlag(JsonSchemaType.Number)))
@@ -71,7 +81,6 @@ public static class OpenApiSetup
                     schema.Pattern = null;
                 }
 
-                return Task.CompletedTask;
             });
         });
 
