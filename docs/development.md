@@ -232,6 +232,33 @@ dotnet run --project src\Hosts\FlowPilot.DeviceHost -- cli stop `
 
 The CLI cannot start scans, clear Unknown, access SQLite directly or open a second instrument connection. A stop request alone does not prove physical termination.
 
+## Read-only workflow formula trace
+
+These `GET` routes under `/api/workflows/chianti` use separate D7 response DTOs in the
+[OpenAPI snapshot](../web/flow-pilot-web/contracts/openapi.json), available as generated TypeScript schemas:
+
+| Route suffix | DTO | Evidence |
+| --- | --- | --- |
+| `/revisions/{revisionId}/nodes/{nodeId}/formula-trace` | `WorkflowFormulaTrace` | Published node snapshot only. |
+| `/runs/{runId}/nodes/{nodeId}/formula-trace` | `WorkflowExecutionFormulaTrace` | The run's published snapshot and status. `actualInputs` is omitted before acceptance; `executedVersions` is omitted until execution evidence is recorded. |
+| `/runs/{runId}/results/{calculationId}/steps/{stepNumber}/formula-trace` | `WorkflowExecutionFormulaTrace` | The node selected by the run's persisted registration for that calculation and one-based step. The entire ordered formula is returned, not the result value. |
+
+`nodeId`, `spectrum` (including source node, port and ordinate unit), `sampleFields`
+(name, type, unit and same-name sample row source), and ordered `steps` (name, original
+expression, nullable unit and registration flag) identify the frozen formula.
+`formulaRevision`, `formatVersion`, `numericPolicy` and `frozenVersion` record its
+versions. `actualInputs` contains only the accepted field names, units and values;
+`executedVersions` aligns with the equations and identifies each step's Processor,
+parser, semantics and used function versions. No trace DTO includes raw spectra,
+step or result values, sample row identity/revision, operator details or artifact links.
+
+Unknown nodes or registrations return 404. Missing or inconsistent required evidence
+(including an existing compatibility workflow without an inline snapshot) returns
+409 instead of reconstructing history from the current configuration catalog.
+The trace routes are environment-independent; full `/result` and `/results` responses,
+the independent calculation and config APIs, and calculation artifact downloads
+remain restricted to loopback clients in Development.
+
 ## Verify
 
 Run individual checks from the repository root after [restoring dependencies](#restore-dependencies).

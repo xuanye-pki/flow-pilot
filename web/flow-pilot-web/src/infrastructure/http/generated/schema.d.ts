@@ -213,6 +213,16 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/workflows/chianti/revisions/{revisionId}/nodes/{nodeId}/formula-trace": {
+    get: operations["GetWorkflowRevisionFormulaTrace"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/methods/capabilities/lambda35-peak": {
     get: operations["GetLambda35PeakMethodCapabilities"];
     put?: never;
@@ -355,6 +365,26 @@ export interface paths {
   };
   "/api/workflows/chianti/runs/{runId}/results": {
     get: operations["GetChiantiWorkflowResults"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/workflows/chianti/runs/{runId}/nodes/{nodeId}/formula-trace": {
+    get: operations["GetWorkflowRunFormulaTrace"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/workflows/chianti/runs/{runId}/results/{calculationId}/steps/{stepNumber}/formula-trace": {
+    get: operations["GetWorkflowRegisteredResultFormulaTrace"];
     put?: never;
     post?: never;
     delete?: never;
@@ -679,6 +709,43 @@ export interface components {
       output: string;
       outputUnit: null | string;
       registerResult?: null | boolean;
+    };
+    FormulaTraceActualInput: {
+      name: string;
+      unit: null | string;
+      value: number;
+    };
+    FormulaTraceEquation: {
+      name: string;
+      expression: string;
+      unit: null | string;
+      registerResult: boolean;
+    };
+    FormulaTraceFunction: {
+      name: string;
+      arity: number;
+      version: string;
+    };
+    FormulaTraceSampleField: {
+      name: string;
+      type: string;
+      unit: null | string;
+      source: string;
+      fieldName: string;
+    };
+    FormulaTraceSpectrum: {
+      name: string;
+      type: string;
+      unit: string;
+      sourceNodeId: string;
+      sourcePortId: string;
+    };
+    FormulaTraceVersion: {
+      processorId: string;
+      processorVersion: string;
+      parserVersion: string;
+      expressionSemanticsVersion: string;
+      functions: components["schemas"]["FormulaTraceFunction"][];
     };
     FunctionVersion: {
       name: string;
@@ -1177,6 +1244,19 @@ export interface components {
       registerResult: boolean;
       unit?: null | string;
     };
+    WorkflowExecutionFormulaTrace: {
+      status: string;
+      actualInputs?: components["schemas"]["FormulaTraceActualInput"][];
+      executedVersions?: components["schemas"]["FormulaTraceVersion"][];
+      nodeId: string;
+      spectrum: components["schemas"]["FormulaTraceSpectrum"];
+      sampleFields: components["schemas"]["FormulaTraceSampleField"][];
+      steps: components["schemas"]["FormulaTraceEquation"][];
+      formulaRevision: string;
+      formatVersion: number;
+      numericPolicy: string;
+      frozenVersion: components["schemas"]["FormulaTraceVersion"];
+    };
     WorkflowExecutionPlan: {
       title: string;
       steps: components["schemas"]["WorkflowPlanStep"][];
@@ -1188,6 +1268,16 @@ export interface components {
       numericVariables: components["schemas"]["WorkflowNumericVariable"][];
       steps: components["schemas"]["WorkflowEquation"][];
       spectrumName?: string;
+    };
+    WorkflowFormulaTrace: {
+      nodeId: string;
+      spectrum: components["schemas"]["FormulaTraceSpectrum"];
+      sampleFields: components["schemas"]["FormulaTraceSampleField"][];
+      steps: components["schemas"]["FormulaTraceEquation"][];
+      formulaRevision: string;
+      formatVersion: number;
+      numericPolicy: string;
+      frozenVersion: components["schemas"]["FormulaTraceVersion"];
     };
     WorkflowFunctionVersion: {
       name: string;
@@ -2526,6 +2616,52 @@ export interface operations {
       };
     };
   };
+  GetWorkflowRevisionFormulaTrace: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        revisionId: string;
+        nodeId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WorkflowFormulaTrace"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
   GetLambda35PeakMethodCapabilities: {
     parameters: {
       query?: never;
@@ -3084,6 +3220,83 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  GetWorkflowRunFormulaTrace: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        runId: string;
+        nodeId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WorkflowExecutionFormulaTrace"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  GetWorkflowRegisteredResultFormulaTrace: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        runId: string;
+        calculationId: string;
+        stepNumber: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WorkflowExecutionFormulaTrace"];
         };
       };
       404: {

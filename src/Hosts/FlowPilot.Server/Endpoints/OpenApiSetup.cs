@@ -73,6 +73,20 @@ public static class OpenApiSetup
                     };
                 }
 
+                if (context.JsonTypeInfo.Type is var dto && schema.Properties is { } traceFields &&
+                    (dto == typeof(WorkflowFormulaTrace) || dto == typeof(WorkflowExecutionFormulaTrace) ||
+                     dto == typeof(FormulaTraceSpectrum) || dto == typeof(FormulaTraceSampleField) ||
+                     dto == typeof(FormulaTraceEquation) || dto == typeof(FormulaTraceVersion) ||
+                     dto == typeof(FormulaTraceFunction) || dto == typeof(FormulaTraceActualInput)))
+                {
+                    schema.AdditionalPropertiesAllowed = false;
+                    schema.Required = traceFields.Keys.Where(name => name is not "actualInputs" and not "executedVersions")
+                        .ToHashSet(StringComparer.Ordinal);
+                    foreach (var name in new[] { "actualInputs", "executedVersions" })
+                        if (traceFields.TryGetValue(name, out var field) && field is OpenApiSchema { Type: { } fieldType } optional)
+                            optional.Type = fieldType & ~JsonSchemaType.Null;
+                }
+
                 if (schema.Type is { } type &&
                     type.HasFlag(JsonSchemaType.String) &&
                     (type.HasFlag(JsonSchemaType.Integer) || type.HasFlag(JsonSchemaType.Number)))

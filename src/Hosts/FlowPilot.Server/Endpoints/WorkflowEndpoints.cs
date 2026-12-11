@@ -61,6 +61,7 @@ public static class WorkflowEndpoints
             .Produces<WorkflowRevision>()
             .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status404NotFound)
             .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status422UnprocessableEntity);
+        WorkflowFormulaTraceEndpoints.MapRevisionFormulaTrace(group);
         return app;
     }
 
