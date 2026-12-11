@@ -190,6 +190,7 @@ internal sealed partial class PostgresWorkflowRuns
         var registration = new WorkflowRegistrationExecution(work.CurrentStep.Id, DateTimeOffset.UtcNow, calculationIds);
 
         await using var connection = new NpgsqlConnection(connectionString);
+        if (await ReadRunAsync(connection, work.RunId, ct) is null) return;
         await connection.OpenAsync(ct);
         await using var transaction = await BeginDurableUpdateAsync(connection, ct);
         var rows = await connection.ExecuteAsync(new CommandDefinition("""
@@ -246,7 +247,7 @@ internal sealed partial class PostgresWorkflowRuns
             processingStep.Id,
             processingStep.Title,
             processing.ConfigId,
-            processing.PathlengthMm,
+            processing.PathlengthMm ?? throw new InvalidDataException("The legacy calculation is missing its frozen pathlength."),
             spectrumBinding.From.NodeId,
             scan.Target,
             output,

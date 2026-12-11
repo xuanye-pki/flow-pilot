@@ -9,6 +9,13 @@ public static class WorkflowModule
 {
     public static IServiceCollection AddWorkflowModule(this IServiceCollection services) => services;
 
+    public static Task VerifyWorkflowStorageAsync(string connectionString, CancellationToken ct = default)
+    {
+        var settings = new NpgsqlConnectionStringBuilder(connectionString);
+        settings.SearchPath ??= "workflow";
+        return WorkflowStoredFormat.VerifyAtStartupAsync(settings.ConnectionString, ct);
+    }
+
     public static IServiceCollection AddWorkflowDefinitions(this IServiceCollection services, string connectionString)
     {
         var settings = new NpgsqlConnectionStringBuilder(connectionString);

@@ -136,7 +136,7 @@ describe('WorkflowDesigner', () => {
         revisionNumber: 1,
         draftVersion: 1,
         publishedAtUtc: '2026-12-04T00:00:00Z',
-        plan: { title: draft.definition.title, steps: [], bindings: [] },
+        plan: { title: draft.definition.title, steps: [], bindings: [], formatVersion: 2, sampleFields: [] },
       })),
       listMethodRevisions,
       listProcessingConfigs,

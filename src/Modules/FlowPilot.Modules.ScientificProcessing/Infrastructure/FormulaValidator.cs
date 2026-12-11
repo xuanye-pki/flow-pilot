@@ -8,6 +8,10 @@ internal sealed class FormulaValidator(string spectrumName, FormulaSpectrum? spe
 {
     private readonly Dictionary<string, int> definitions = new(StringComparer.Ordinal);
     private readonly List<FormulaDiagnostic> issues = [];
+    private readonly HashSet<FunctionVersion> usedFunctions = [];
+
+    public IReadOnlyList<FunctionVersion> UsedFunctions =>
+        usedFunctions.OrderBy(f => f.Name, StringComparer.Ordinal).ThenBy(f => f.Arity).ToArray();
 
     public IReadOnlyList<FormulaDiagnostic> Validate(IReadOnlyList<string> numericNames, IReadOnlyList<FormulaStep> steps)
     {
@@ -47,7 +51,7 @@ internal sealed class FormulaValidator(string spectrumName, FormulaSpectrum? spe
         try
         {
             var root = ExpressionEngine.Parse(text);
-            new StepCheck(text, definitions, spectrumName, spectrum, number).Visit(root);
+            new StepCheck(text, definitions, spectrumName, spectrum, number, usedFunctions).Visit(root);
             if (root is Function { Identifier.Name: "YVal" } && spectrum is not null &&
                 !string.IsNullOrWhiteSpace(step.Unit) && step.Unit != spectrum.Unit)
                 issues.Add(new("UnitMismatch", $"取点单位应为 {spectrum.Unit}。", "unit", number));
@@ -86,7 +90,7 @@ internal sealed class FormulaValidator(string spectrumName, FormulaSpectrum? spe
     }
 
     private sealed class StepCheck(string text, IReadOnlyDictionary<string, int> definitions,
-        string spectrumName, FormulaSpectrum? spectrum, int number)
+        string spectrumName, FormulaSpectrum? spectrum, int number, HashSet<FunctionVersion> usedFunctions)
     {
         private static readonly ExpressionEngine Engine = new(FunctionRegistry.ScalarFunctions);
         private int cursor;
@@ -151,6 +155,9 @@ internal sealed class FormulaValidator(string spectrumName, FormulaSpectrum? spe
                 throw Error("UnknownFunction", $"未开放函数 {name}。", name.Length);
             if (name == "YVal" ? args.Count is not (1 or 2) : args.Count != scalar!.Arity)
                 throw Error("InvalidArity", $"{name} 的参数个数不正确。", name.Length);
+            usedFunctions.Add(name == "YVal"
+                ? new(name, args.Count, FunctionRegistry.YValVersion)
+                : new(scalar!.Name, scalar.Arity, scalar.Version));
             cursor = text.IndexOf('(', cursor) + 1;
             if (name != "YVal")
             {

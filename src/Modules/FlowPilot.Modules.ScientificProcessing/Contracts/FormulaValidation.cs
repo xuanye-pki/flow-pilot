@@ -9,9 +9,21 @@ public sealed record FormulaDiagnostic(
     string Code, string Message, string Field,
     int? StepNumber = null, int? VariableRow = null, int? Start = null, int? Length = null);
 
+public sealed record FormulaAnalysis(IReadOnlyList<FormulaDiagnostic> Issues, string NumericPolicy, ExecutedStepVersion Version);
+
 public static class FormulaValidation
 {
     public static IReadOnlyList<FormulaDiagnostic> Validate(
         string spectrumName, IReadOnlyList<string> numericNames, IReadOnlyList<FormulaStep> steps, FormulaSpectrum? spectrum) =>
-        new FormulaValidator(spectrumName, spectrum).Validate(numericNames, steps);
+        Analyze(spectrumName, numericNames, steps, spectrum).Issues;
+
+    public static FormulaAnalysis Analyze(
+        string spectrumName, IReadOnlyList<string> numericNames, IReadOnlyList<FormulaStep> steps, FormulaSpectrum? spectrum)
+    {
+        var validator = new FormulaValidator(spectrumName, spectrum);
+        var issues = validator.Validate(numericNames, steps);
+        return new(issues, SequentialPipeline.NumericPolicy,
+            new(ExpressionProcessor.Id, ExpressionProcessor.Version, ExpressionEngine.ParserVersion,
+                ExpressionEngine.SemanticsVersion, validator.UsedFunctions));
+    }
 }

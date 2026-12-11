@@ -264,6 +264,12 @@ Run `pnpm --dir web/flow-pilot-web storybook:build` to generate the static site 
 
 For physical-device and target-platform acceptance, use the [DP-01 acquisition acceptance criteria](architecture/04-verification-and-release.md#dp-01-独立采集现场门禁). Record applicable evidence in the [MVP acceptance checklist](product/mvp-quick-checklist.md).
 
+### Workflow formula publication (0020)
+
+**Merge Danger — one-way persistence change.** Use a fresh, isolated database and apply the full migration chain. Do not deploy over a database containing previous workflow drafts, revisions, or runs. Startup rejects the old formats; it does not migrate formula content, discard records, or bypass outstanding instrument responsibilities. Reconcile those responsibilities in the original environment before switching databases. Independent processing by `configId` still uses the unchanged v1 calculation contract.
+
+Published revision plans now identify format 2. A custom processing step exposes `processing.processingConfigSnapshot`; its immutable declarations, ordered equations and trusted version metadata are the basis for snapshot-based execution, which is not yet enabled. Starting one of these revisions returns `WorkflowFormulaExecutionUnavailable` without creating a run. `plan.sampleFields` is the de-duplicated set for sample preparation, and each snapshot lists the subset needed by that node. Neither contains a sample row or its values. Publication records `publishedAtUtc`, and records `publishedBy` only when the host supplies an authenticated identity. Production publication authorization remains out of scope.
+
 ## Implementation entry points
 
 - [Documentation index](README.md)

@@ -1140,11 +1140,18 @@ export interface components {
       title: string;
       steps: components["schemas"]["WorkflowPlanStep"][];
       bindings: components["schemas"]["WorkflowBinding"][];
+      formatVersion: number;
+      sampleFields: components["schemas"]["WorkflowNumericVariable"][];
     };
     WorkflowFormula: {
       numericVariables: components["schemas"]["WorkflowNumericVariable"][];
       steps: components["schemas"]["WorkflowEquation"][];
       spectrumName?: string;
+    };
+    WorkflowFunctionVersion: {
+      name: string;
+      arity: number;
+      version: string;
     };
     WorkflowIssue: {
       code: string;
@@ -1208,8 +1215,23 @@ export interface components {
       configId: string;
       displayName: string;
       formulaRevision: string;
-      outputUnit: string;
-      pathlengthMm: number;
+      outputUnit: null | string;
+      pathlengthMm?: null | number;
+      processingConfigSnapshot?: null | components["schemas"]["WorkflowProcessingConfigSnapshot"];
+    };
+    WorkflowProcessingConfigSnapshot: {
+      formatVersion: number;
+      configId: string;
+      formulaRevision: string;
+      spectrum: components["schemas"]["WorkflowSpectrumDeclaration"];
+      sampleFields: components["schemas"]["WorkflowNumericVariable"][];
+      steps: components["schemas"]["WorkflowEquation"][];
+      numericPolicy: string;
+      processorId: string;
+      processorVersion: string;
+      parserVersion: string;
+      expressionSemanticsVersion: string;
+      functions: components["schemas"]["WorkflowFunctionVersion"][];
     };
     WorkflowRegisteredAcquisition: {
       scanNodeId: string;
@@ -1272,6 +1294,7 @@ export interface components {
       draftVersion: number;
       publishedAtUtc: string;
       plan: components["schemas"]["WorkflowExecutionPlan"];
+      publishedBy?: null | string;
     };
     WorkflowRevisionSummary: {
       revisionId: string;
@@ -1279,6 +1302,7 @@ export interface components {
       revisionNumber: number;
       draftVersion: number;
       publishedAtUtc: string;
+      publishedBy?: null | string;
     };
     WorkflowRun: {
       runId: string;
@@ -1363,6 +1387,12 @@ export interface components {
       displayName: null | string;
       serialNumber: string;
       isSimulated: boolean;
+    };
+    WorkflowSpectrumDeclaration: {
+      name: string;
+      type: string;
+      unit: string;
+      source: components["schemas"]["WorkflowPortReference"];
     };
     WorkflowValidationResult: {
       issues: components["schemas"]["WorkflowIssue"][];
@@ -2196,6 +2226,14 @@ export interface operations {
           "application/json": components["schemas"]["WorkflowDraft"];
         };
       };
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
     };
   };
   SaveChiantiWorkflowDraft: {
@@ -2233,6 +2271,14 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["WorkflowDraftConflict"];
+        };
+      };
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
         };
       };
     };
@@ -2285,6 +2331,14 @@ export interface operations {
           "application/json": components["schemas"]["WorkflowRevisionSummary"][];
         };
       };
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
     };
   };
   PublishChiantiWorkflowRevision: {
@@ -2324,6 +2378,14 @@ export interface operations {
           "application/json": components["schemas"]["WorkflowDraftConflict"];
         };
       };
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
     };
   };
   GetLatestChiantiWorkflowRevision: {
@@ -2344,6 +2406,14 @@ export interface operations {
         };
       };
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      422: {
         headers: {
           [name: string]: unknown;
         };
@@ -2373,6 +2443,14 @@ export interface operations {
         };
       };
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      422: {
         headers: {
           [name: string]: unknown;
         };
@@ -2776,6 +2854,14 @@ export interface operations {
           "application/json": components["schemas"]["WorkflowRunSummary"][];
         };
       };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
     };
   };
   StartChiantiWorkflowRun: {
@@ -2815,6 +2901,14 @@ export interface operations {
           "application/json": components["schemas"]["ApiErrorResponse"];
         };
       };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
     };
   };
   GetChiantiWorkflowRun: {
@@ -2837,6 +2931,14 @@ export interface operations {
         };
       };
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      409: {
         headers: {
           [name: string]: unknown;
         };

@@ -4,6 +4,8 @@ namespace FlowPilot.Modules.ScientificProcessing.Infrastructure;
 
 internal sealed class FunctionRegistry(IEnumerable<TrustedFunction> functions)
 {
+    internal const string YValVersion = "1";
+
     internal static readonly FrozenSet<string> PlannedFunctions = new[]
     {
         "Smooth", "Derivative", "YMax", "YMin", "XYMax", "XYMin", "Area", "Height",

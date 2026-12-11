@@ -39,6 +39,67 @@ public sealed class WorkflowRunApiTests
     private static readonly Guid TestMethodRevisionId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaa001");
     private static readonly Guid TestMethodId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbb001");
 
+    [PostgresRequiredFact]
+    public async Task PublishedInlineRevisionCannotStartOrLeaveARunBeforeSnapshotExecutionIsSupported()
+    {
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(
+            Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")!);
+        await using var app = await storage.StartServerAsync();
+        using var client = app.GetTestClient();
+        var draft = (await client.GetFromJsonAsync<JsonObject>(WorkflowUrl + "/draft"))!;
+        var definition = draft["definition"]!;
+        definition["nodes"]![1]!["config"]!["methodRevisionId"] = TestMethodRevisionId;
+        definition["nodes"]![2]!["config"] = JsonNode.Parse("""
+            {"numericVariables":[],"steps":[{"name":"Point","expression":"YVal(420)","registerResult":true}]}
+            """);
+        using var saved = await client.PutAsJsonAsync(WorkflowUrl + "/draft",
+            new { expectedVersion = draft["version"]!.GetValue<long>(), definition, positions = draft["positions"] });
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        var revisionId = await PublishAsync(client, (await saved.Content.ReadFromJsonAsync<JsonObject>())!["version"]!.GetValue<long>());
+        var sampleId = await CreateSampleAsync(client);
+        using var blocked = await client.PostAsJsonAsync(RunsUrl, new { sampleId, revisionId });
+        await AssertCompatibilityErrorAsync(blocked, HttpStatusCode.Conflict, "WorkflowFormulaExecutionUnavailable");
+        Assert.Empty((await client.GetFromJsonAsync<JsonArray>(RunsUrl))!);
+    }
+
+    [PostgresRequiredFact]
+    public async Task LegacyStoredPlanAndSingleExpressionDraftAreRejectedWithoutRewritingHistory()
+    {
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(
+            Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")!);
+        await using var app = await storage.StartServerAsync();
+        using var client = app.GetTestClient();
+        var sampleId = await CreateSampleAsync(client);
+        var revisionId = await PublishStandardAsync(client);
+        var run = await StartRunAsync(client, sampleId, revisionId);
+        var runId = run["runId"]!.GetValue<Guid>();
+        await storage.SeedLegacyPlanAsync();
+
+        using var revision = await client.GetAsync($"{WorkflowUrl}/revisions/{revisionId}");
+        await AssertCompatibilityErrorAsync(revision, HttpStatusCode.UnprocessableEntity, "UnsupportedWorkflowFormat");
+        using var execution = await client.GetAsync($"{RunsUrl}/{runId}");
+        await AssertCompatibilityErrorAsync(execution, HttpStatusCode.Conflict, "UnsupportedWorkflowFormat");
+        using var admission = await client.PostAsJsonAsync(RunsUrl, new { sampleId, revisionId });
+        await AssertCompatibilityErrorAsync(admission, HttpStatusCode.Conflict, "UnsupportedWorkflowFormat");
+        var runs = app.Services.GetRequiredService<IWorkflowRuns>();
+        var recovery = await Assert.ThrowsAsync<WorkflowCompatibilityException>(() => runs.GetPendingResultWorkAsync(runId));
+        Assert.Equal("UnsupportedWorkflowFormat", recovery.Code);
+        Assert.Equal("UnsupportedWorkflowFormat", (await Assert.ThrowsAsync<WorkflowCompatibilityException>(
+            storage.VerifyWorkflowStorageAsync)).Code);
+
+        await storage.SeedLegacyDraftAsync();
+        using var draft = await client.GetAsync(WorkflowUrl + "/draft");
+        await AssertCompatibilityErrorAsync(draft, HttpStatusCode.UnprocessableEntity, "UnsupportedWorkflowFormat");
+        Assert.Contains("草稿", (await Assert.ThrowsAsync<WorkflowCompatibilityException>(storage.VerifyWorkflowStorageAsync)).Message);
+        await storage.AssertLegacyRecordsRemainAsync();
+    }
+
+    private static async Task AssertCompatibilityErrorAsync(HttpResponseMessage response, HttpStatusCode status, string code)
+    {
+        Assert.Equal(status, response.StatusCode);
+        Assert.Equal(code, (await response.Content.ReadFromJsonAsync<JsonObject>())!["code"]!.GetValue<string>());
+    }
+
     [Fact]
     public async Task PublishedRevisionAndPreparationWaitSurviveReopeningAndServerRestart()
     {
@@ -2023,6 +2084,7 @@ public sealed class WorkflowRunApiTests
                 await storage.ApplyMigrationAsync("0009_workflow_scan_execution.sql");
                 await storage.ApplyMigrationAsync("0010_workflow_colour_results.sql");
                 await storage.ApplyMigrationAsync("0019_workflow_plan_execution.sql");
+                await storage.ApplyMigrationAsync("0020_workflow_formula_publication.sql");
                 await storage.ExecuteAsync($"CREATE SCHEMA {storage._scientificDataSchema};");
                 await storage.ApplyMigrationAsync("0016_formal_scientific_calculations.sql");
                 await storage.ApplyMigrationAsync("0017_scientific_calculation_recovery.sql");
@@ -2142,6 +2204,33 @@ public sealed class WorkflowRunApiTests
 
         public async ValueTask DisposeAsync() => await ExecuteAsync(
             $"DROP SCHEMA IF EXISTS {_workflowSchema}, {_samplesSchema}, {_processingSchema}, {_scientificDataSchema} CASCADE;");
+
+        public Task VerifyWorkflowStorageAsync() =>
+            WorkflowModule.VerifyWorkflowStorageAsync(new NpgsqlConnectionStringBuilder(connectionString)
+            {
+                SearchPath = _workflowSchema,
+                Pooling = false,
+            }.ConnectionString);
+
+        public Task SeedLegacyPlanAsync() => ExecuteAsync($"""
+            UPDATE {_workflowSchema}.definition_revisions SET execution_plan = execution_plan - 'formatVersion';
+            """);
+
+        public Task SeedLegacyDraftAsync() => ExecuteAsync($$"""
+            UPDATE {{_workflowSchema}}.definition_drafts SET format_version = NULL, definition = jsonb_set(
+                definition, '{nodes,2,config}', '{"expression":"[A420]", "bindings":[{"name":"A420","wavelengthNm":420}]}'::jsonb);
+            """);
+
+        public Task AssertLegacyRecordsRemainAsync() => ExecuteAsync($$"""
+            DO $$ BEGIN
+                IF (SELECT count(*) FROM {{_workflowSchema}}.runs WHERE status = 'WaitingForPreparation') <> 1
+                    OR (SELECT count(*) FROM {{_workflowSchema}}.definition_revisions WHERE NOT (execution_plan ? 'formatVersion')) <> 1
+                    OR (SELECT count(*) FROM {{_workflowSchema}}.definition_drafts
+                        WHERE format_version IS NULL AND definition #>> '{nodes,2,config,expression}' = '[A420]') <> 1
+                THEN RAISE EXCEPTION 'Expected legacy workflow data and pending responsibility to remain untouched';
+                END IF;
+            END $$;
+            """);
 
         public Task RejectFirstCalculationSettlementAsync() => ExecuteAsync($"""
             CREATE SEQUENCE {_processingSchema}.settlement_attempt;

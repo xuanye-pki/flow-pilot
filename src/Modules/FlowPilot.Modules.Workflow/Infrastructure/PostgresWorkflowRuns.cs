@@ -25,6 +25,7 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
         {
             return null;
         }
+        WorkflowStoredFormat.RequireExecutable(revision.Plan);
 
         var runId = Guid.NewGuid();
         var firstStep = revision.Plan.Steps[0];
@@ -121,7 +122,8 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
         return new(
             row.RunId,
             new(row.SampleId, row.SampleName),
-            new(row.RevisionId, ChiantiWorkflow.DefinitionId, row.RevisionNumber, row.DraftVersion, new(row.PublishedAtUtc)),
+            new(row.RevisionId, ChiantiWorkflow.DefinitionId, row.RevisionNumber, row.DraftVersion,
+                new(row.PublishedAtUtc), row.PublishedBy),
             plan.Title,
             Enum.Parse<WorkflowRunStatus>(row.Status),
             currentStep,
@@ -140,10 +142,15 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
     {
         await using var connection = new NpgsqlConnection(connectionString);
         var rows = await connection.QueryAsync<RunRow>(new CommandDefinition(
-            "SELECT " + RunColumns + "\n" + FromChiantiRuns + " ORDER BY r.started_at_utc DESC, r.run_id;",
+            "SELECT " + RunColumns + ", v.execution_plan::text AS ExecutionPlan\n" + FromChiantiRuns +
+            " ORDER BY r.started_at_utc DESC, r.run_id;",
             new { ChiantiWorkflow.DefinitionId }, cancellationToken: ct));
-        return rows.Select(row => new WorkflowRunSummary(row.RunId, new(row.SampleId, row.SampleName),
-            row.RevisionNumber, Enum.Parse<WorkflowRunStatus>(row.Status), new(row.StartedAtUtc))).ToArray();
+        return rows.Select(row =>
+        {
+            _ = ReadPlan(row);
+            return new WorkflowRunSummary(row.RunId, new(row.SampleId, row.SampleName),
+                row.RevisionNumber, Enum.Parse<WorkflowRunStatus>(row.Status), new(row.StartedAtUtc));
+        }).ToArray();
     }
 
     public async Task<WorkflowPreparationResult> ConfirmPreparationAsync(
@@ -539,18 +546,22 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
     private static WorkflowScanExecution CreateScan(WorkflowScanTarget target, WorkflowScan parameters, string nodeId) =>
         new($"workflow-scan-{Guid.NewGuid():N}", target, parameters, WorkflowScanPhase.Submitting, DateTimeOffset.UtcNow, NodeId: nodeId);
 
-    private static Task<RunRow?> ReadRunAsync(NpgsqlConnection connection, Guid runId, CancellationToken ct) =>
-        connection.QuerySingleOrDefaultAsync<RunRow>(new CommandDefinition(
+    private static async Task<RunRow?> ReadRunAsync(NpgsqlConnection connection, Guid runId, CancellationToken ct)
+    {
+        var row = await connection.QuerySingleOrDefaultAsync<RunRow>(new CommandDefinition(
             "SELECT " + RunColumns + """
             , r.revision_id AS RevisionId, r.current_node_id AS CurrentNodeId, r.preparation_wait_id AS WaitId,
               r.preparation_response_key AS ResponseKey, r.preparation_operator_name AS OperatorName,
               r.preparation_confirmed_at_utc AS ConfirmedAtUtc, v.draft_version AS DraftVersion,
-              v.published_at_utc AS PublishedAtUtc, v.execution_plan::text AS ExecutionPlan,
+              v.published_at_utc AS PublishedAtUtc, v.published_by AS PublishedBy, v.execution_plan::text AS ExecutionPlan,
               r.scan_execution::text AS ScanExecution, r.scan_executions::text AS ScanExecutions,
               r.result_execution::text AS ResultExecution, r.calculation_executions::text AS CalculationExecutions,
               r.registration_execution::text AS RegistrationExecution
             """ + "\n" + FromChiantiRuns + " AND r.run_id = @RunId;",
             new { ChiantiWorkflow.DefinitionId, RunId = runId }, cancellationToken: ct));
+        if (row is not null) _ = ReadPlan(row);
+        return row;
+    }
 
     private static async Task<IReadOnlyList<WaitRow>> ReadWaitsAsync(NpgsqlConnection connection, Guid runId, CancellationToken ct) =>
         (await connection.QueryAsync<WaitRow>(new CommandDefinition("""
@@ -571,9 +582,13 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
             WHERE run_id = @RunId AND wait_id = @WaitId;
             """, new { RunId = runId, WaitId = waitId }, cancellationToken: ct));
 
-    private static WorkflowExecutionPlan ReadPlan(RunRow row) =>
-        JsonSerializer.Deserialize<WorkflowExecutionPlan>(row.ExecutionPlan, JsonOptions)
-            ?? throw new InvalidDataException("Missing stored workflow execution plan.");
+    private static WorkflowExecutionPlan ReadPlan(RunRow row)
+    {
+        if (row.Plan is not null) return row.Plan;
+        var plan = WorkflowStoredFormat.ReadPlan(row.ExecutionPlan);
+        WorkflowStoredFormat.RequireExecutable(plan);
+        return row.Plan = plan;
+    }
 
     private static WorkflowRunWait ToRunWait(WaitRow row, WorkflowExecutionPlan plan)
     {
@@ -631,6 +646,8 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
         public long DraftVersion { get; init; }
         public DateTime PublishedAtUtc { get; init; }
         public string ExecutionPlan { get; init; } = "";
+        public string? PublishedBy { get; init; }
+        public WorkflowExecutionPlan? Plan { get; set; }
         public string? ScanExecution { get; init; }
         public string ScanExecutions { get; init; } = "[]";
         public string? ResultExecution { get; init; }

@@ -1082,6 +1082,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -1127,6 +1137,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/WorkflowDraftConflict"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
                 }
               }
             }
@@ -1220,6 +1240,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -1238,6 +1268,16 @@
                   "items": {
                     "$ref": "#/components/schemas/WorkflowRevisionSummary"
                   }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
                 }
               }
             }
@@ -1264,6 +1304,16 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
             "content": {
               "application/json": {
                 "schema": {
@@ -1305,6 +1355,16 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
             "content": {
               "application/json": {
                 "schema": {
@@ -1857,6 +1917,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -1905,6 +1975,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -1939,6 +2019,16 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "application/json": {
                 "schema": {
@@ -5937,7 +6027,9 @@
         "required": [
           "title",
           "steps",
-          "bindings"
+          "bindings",
+          "formatVersion",
+          "sampleFields"
         ],
         "type": "object",
         "properties": {
@@ -5954,6 +6046,16 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/WorkflowBinding"
+            }
+          },
+          "formatVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "sampleFields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowNumericVariable"
             }
           }
         }
@@ -5980,6 +6082,26 @@
           "spectrumName": {
             "type": "string",
             "default": "Spectrum"
+          }
+        }
+      },
+      "WorkflowFunctionVersion": {
+        "required": [
+          "name",
+          "arity",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "arity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "version": {
+            "type": "string"
           }
         }
       },
@@ -6275,8 +6397,7 @@
           "configId",
           "displayName",
           "formulaRevision",
-          "outputUnit",
-          "pathlengthMm"
+          "outputUnit"
         ],
         "type": "object",
         "properties": {
@@ -6290,11 +6411,92 @@
             "type": "string"
           },
           "outputUnit": {
-            "type": "string"
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "pathlengthMm": {
-            "type": "number",
+            "type": [
+              "null",
+              "number"
+            ],
             "format": "double"
+          },
+          "processingConfigSnapshot": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowProcessingConfigSnapshot"
+              }
+            ]
+          }
+        }
+      },
+      "WorkflowProcessingConfigSnapshot": {
+        "required": [
+          "formatVersion",
+          "configId",
+          "formulaRevision",
+          "spectrum",
+          "sampleFields",
+          "steps",
+          "numericPolicy",
+          "processorId",
+          "processorVersion",
+          "parserVersion",
+          "expressionSemanticsVersion",
+          "functions"
+        ],
+        "type": "object",
+        "properties": {
+          "formatVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "configId": {
+            "type": "string"
+          },
+          "formulaRevision": {
+            "type": "string"
+          },
+          "spectrum": {
+            "$ref": "#/components/schemas/WorkflowSpectrumDeclaration"
+          },
+          "sampleFields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowNumericVariable"
+            }
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEquation"
+            }
+          },
+          "numericPolicy": {
+            "type": "string"
+          },
+          "processorId": {
+            "type": "string"
+          },
+          "processorVersion": {
+            "type": "string"
+          },
+          "parserVersion": {
+            "type": "string"
+          },
+          "expressionSemanticsVersion": {
+            "type": "string"
+          },
+          "functions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowFunctionVersion"
+            }
           }
         }
       },
@@ -6587,6 +6789,12 @@
           },
           "plan": {
             "$ref": "#/components/schemas/WorkflowExecutionPlan"
+          },
+          "publishedBy": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -6618,6 +6826,12 @@
           "publishedAtUtc": {
             "type": "string",
             "format": "date-time"
+          },
+          "publishedBy": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -7059,6 +7273,29 @@
           },
           "isSimulated": {
             "type": "boolean"
+          }
+        }
+      },
+      "WorkflowSpectrumDeclaration": {
+        "required": [
+          "name",
+          "type",
+          "unit",
+          "source"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/WorkflowPortReference"
           }
         }
       },

@@ -68,19 +68,23 @@ public sealed record WorkflowRevision(
     int RevisionNumber,
     long DraftVersion,
     DateTimeOffset PublishedAtUtc,
-    WorkflowExecutionPlan Plan);
+    WorkflowExecutionPlan Plan,
+    string? PublishedBy = null);
 
 public sealed record WorkflowRevisionSummary(
     Guid RevisionId,
     string DefinitionId,
     int RevisionNumber,
     long DraftVersion,
-    DateTimeOffset PublishedAtUtc);
+    DateTimeOffset PublishedAtUtc,
+    string? PublishedBy = null);
 
 public sealed record WorkflowExecutionPlan(
     string Title,
     IReadOnlyList<WorkflowPlanStep> Steps,
-    IReadOnlyList<WorkflowBinding> Bindings);
+    IReadOnlyList<WorkflowBinding> Bindings,
+    int FormatVersion,
+    IReadOnlyList<WorkflowNumericVariable> SampleFields);
 
 public sealed record WorkflowPlanStep(
     string Id,
@@ -111,8 +115,41 @@ public sealed record WorkflowProcessing(
     string ConfigId,
     string DisplayName,
     string FormulaRevision,
-    string OutputUnit,
-    double PathlengthMm);
+    string? OutputUnit,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? PathlengthMm = null,
+    WorkflowProcessingConfigSnapshot? ProcessingConfigSnapshot = null);
+
+public sealed record WorkflowProcessingConfigSnapshot(
+    int FormatVersion,
+    string ConfigId,
+    string FormulaRevision,
+    WorkflowSpectrumDeclaration Spectrum,
+    IReadOnlyList<WorkflowNumericVariable> SampleFields,
+    IReadOnlyList<WorkflowEquation> Steps,
+    string NumericPolicy,
+    string ProcessorId,
+    string ProcessorVersion,
+    string ParserVersion,
+    string ExpressionSemanticsVersion,
+    IReadOnlyList<WorkflowFunctionVersion> Functions);
+
+public sealed record WorkflowSpectrumDeclaration(string Name, string Type, string Unit, WorkflowPortReference Source);
+public sealed record WorkflowFunctionVersion(string Name, int Arity, string Version);
+
+public sealed record WorkflowFormulaAnalysis(
+    IReadOnlyList<WorkflowIssue> Issues,
+    string? SpectrumUnit,
+    string NumericPolicy,
+    string ProcessorId,
+    string ProcessorVersion,
+    string ParserVersion,
+    string ExpressionSemanticsVersion,
+    IReadOnlyList<WorkflowFunctionVersion> Functions);
+
+public sealed class WorkflowCompatibilityException(string code, string message) : InvalidOperationException(message)
+{
+    public string Code { get; } = code;
+}
 
 [JsonConverter(typeof(JsonStringEnumConverter<WorkflowMethodLookupStatus>))]
 public enum WorkflowMethodLookupStatus
@@ -137,7 +174,7 @@ public sealed record WorkflowProcessingConfigSummary(
 
 public interface IWorkflowFormulaValidator
 {
-    IReadOnlyList<WorkflowIssue> Validate(string nodeId, WorkflowFormula formula, WorkflowScan? scan);
+    WorkflowFormulaAnalysis Analyze(string nodeId, WorkflowFormula formula, WorkflowScan? scan);
 }
 
 public interface IWorkflowDependencyLookup
@@ -151,7 +188,7 @@ public interface IWorkflowDefinitions
     Task<WorkflowDraft> GetDraftAsync(CancellationToken ct = default);
     Task<WorkflowDraftResult> SaveDraftAsync(SaveWorkflowDraft request, CancellationToken ct = default);
     Task<IReadOnlyList<WorkflowIssue>> ValidateAsync(WorkflowDefinition definition, CancellationToken ct = default);
-    Task<WorkflowPublicationResult> PublishAsync(long expectedVersion, CancellationToken ct = default);
+    Task<WorkflowPublicationResult> PublishAsync(long expectedVersion, CancellationToken ct = default, string? publishedBy = null);
 }
 
 public interface IWorkflowRevisions

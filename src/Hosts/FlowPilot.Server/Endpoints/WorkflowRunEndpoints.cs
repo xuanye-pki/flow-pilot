@@ -39,15 +39,17 @@ internal static class WorkflowRunEndpoints
 
     public static void MapWorkflowRunApi(this IEndpointRouteBuilder app)
     {
-        var group = app.MapGroup("/api/workflows/chianti/runs");
+        var group = WorkflowEndpoints.WithCompatibilityErrors(app.MapGroup("/api/workflows/chianti/runs"));
         group.MapGet("/scan-target", GetScanTargetAsync)
             .WithName("GetChiantiWorkflowScanTarget").Produces<ScanTargetResponse>();
         group.MapGet("", async ([FromServices] IWorkflowRuns runs, CancellationToken ct) => Results.Ok(await runs.ListRunsAsync(ct)))
-            .WithName("ListChiantiWorkflowRuns").Produces<IReadOnlyList<WorkflowRunSummary>>();
+            .WithName("ListChiantiWorkflowRuns").Produces<IReadOnlyList<WorkflowRunSummary>>()
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
         group.MapGet("/{runId:guid}", async (Guid runId, [FromServices] IWorkflowRuns runs, CancellationToken ct) =>
             await runs.GetRunAsync(runId, ct) is { } run ? Results.Ok(run) : RunNotFound())
             .WithName("GetChiantiWorkflowRun").Produces<WorkflowRun>()
-            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
         group.MapGet("/{runId:guid}/result", GetResultAsync)
             .AddEndpointFilter(ScientificCalculationEndpoints.LocalDevelopmentOnlyAsync)
             .WithName("GetChiantiWorkflowResult").Produces<ColourIntensityCalculation>()
@@ -63,7 +65,8 @@ internal static class WorkflowRunEndpoints
         group.MapPost("", StartAsync)
             .WithName("StartChiantiWorkflowRun").Produces<WorkflowRun>(StatusCodes.Status201Created)
             .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
-            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
         group.MapPost("/{runId:guid}/scan", BeginScanAsync)
             .WithName("BeginChiantiWorkflowScan").Produces<WorkflowRun>()
             .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
