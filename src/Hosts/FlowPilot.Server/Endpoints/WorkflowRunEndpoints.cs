@@ -62,6 +62,7 @@ internal static class WorkflowRunEndpoints
             .Produces<ApiErrorResponse>(StatusCodes.Status403Forbidden)
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
             .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
+        WorkflowFormulaTraceEndpoints.MapRunFormulaTrace(group);
         group.MapPost("", StartAsync)
             .WithName("StartChiantiWorkflowRun").Produces<WorkflowRun>(StatusCodes.Status201Created)
             .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
