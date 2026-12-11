@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -16,7 +16,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../../infrastructure/http/apiError';
 import { typography } from '../../../shared/tokens/designTokens';
 import type {
-  WorkflowRegistrationRecord, WorkflowRun, WorkflowRunClient, WorkflowRunSummary, WorkflowRunWait, WorkflowScanTarget,
+  WorkflowRegistrationRecord, WorkflowRun, WorkflowRunClient, WorkflowRunSummary, WorkflowRunWait,
+  WorkflowSampleInputSubmission, WorkflowScanTarget,
 } from './workflowRunClient';
 
 const samplesKey = ['samples'] as const;
@@ -200,6 +201,15 @@ function manualRoleLabel(role: string) {
   return role === 'review' ? '结果复核' : '制样确认';
 }
 
+function validateSampleValue(raw: string) {
+  const text = raw.trim();
+  if (!text) return '此字段必填。';
+  const number = Number(text);
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text) || !Number.isFinite(number) || number <= 0) {
+    return '请输入有限正数。';
+  }
+}
+
 function WaitActionForm({ client, runId, wait, isPreparation, target, targetLoading }: {
   client: WorkflowRunClient;
   runId: string;
@@ -210,10 +220,22 @@ function WaitActionForm({ client, runId, wait, isPreparation, target, targetLoad
 }) {
   const query = useQueryClient();
   const [operatorName, setOperatorName] = useState('');
-  const pending = useRef<{ operatorName: string; responseKey: string } | null>(null);
+  const [values, setValues] = useState(() => new Map<string, string>());
+  const [invalidFocus, setInvalidFocus] = useState<{ name: string }>();
+  const inputRefs = useRef(new Map<string, HTMLInputElement>());
+  const pending = useRef<{ content: string; responseKey: string } | null>(null);
+  const sampleRow = wait.sampleRow;
+  const fieldInputs = (sampleRow?.fields ?? []).map(({ name, unit }) => {
+    const raw = values.get(name) ?? '';
+    return { name, unit: unit ?? null, raw, error: validateSampleValue(raw) };
+  });
+  useEffect(() => {
+    if (invalidFocus) inputRefs.current.get(invalidFocus.name)?.focus();
+  }, [invalidFocus]);
   const confirmation = useMutation({
-    mutationFn: ({ operatorName, responseKey, instrumentId }: NonNullable<typeof pending.current> & { instrumentId?: string }) =>
-      client.confirm(runId, wait.waitId, responseKey, operatorName, instrumentId),
+    mutationFn: ({ operatorName, responseKey, instrumentId, sampleInput }: {
+      operatorName: string; responseKey: string; instrumentId?: string; sampleInput?: WorkflowSampleInputSubmission;
+    }) => client.confirm(runId, wait.waitId, responseKey, operatorName, instrumentId, sampleInput),
     onSettled: async () => {
       await Promise.all([
         query.invalidateQueries({ queryKey: runKey(runId) }),
@@ -229,21 +251,54 @@ function WaitActionForm({ client, runId, wait, isPreparation, target, targetLoad
     </Alert>
     <Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{wait.instruction}</Typography>
     {isPreparation && (targetLoading ? <Typography>正在查询扫描目标…</Typography> : <InstrumentLabel target={target} />)}
-    <Box component="form" sx={actions} onSubmit={(event) => {
+    <Box component="form" sx={{ display: 'grid', gap: 'var(--wb-form-gap)' }} onSubmit={(event) => {
       event.preventDefault();
       const name = operatorName.trim();
       if (!name || (isPreparation && targetLoading) || confirmation.isPending) return;
-      if (pending.current?.operatorName !== name) {
-        pending.current = { operatorName: name, responseKey: crypto.randomUUID() };
+      const firstInvalid = fieldInputs.find((field) => field.error);
+      if (firstInvalid) {
+        setInvalidFocus({ name: firstInvalid.name });
+        return;
       }
-      confirmation.mutate({ ...pending.current, instrumentId: isPreparation ? target?.instrumentId : undefined });
+      const sampleInput = sampleRow ? {
+        rowId: sampleRow.rowId,
+        fields: fieldInputs.map((field) => ({ name: field.name, unit: field.unit, value: Number(field.raw) })),
+      } : undefined;
+      const content = JSON.stringify([name, sampleInput]);
+      if (pending.current?.content !== content) {
+        pending.current = { content, responseKey: crypto.randomUUID() };
+      }
+      confirmation.mutate({
+        operatorName: name, responseKey: pending.current.responseKey, sampleInput,
+        instrumentId: isPreparation ? target?.instrumentId : undefined,
+      });
     }}>
-      <TextField label="操作员姓名" slotProps={textLimit} value={operatorName} disabled={confirmation.isPending}
-        onChange={(event) => setOperatorName(event.target.value)} />
-      <Button type="submit" variant="contained"
-        disabled={!operatorName.trim() || (isPreparation && targetLoading) || confirmation.isPending}>
-        {isPreparation ? (target ? '确认制样并扫描' : '确认制样') : '确认复核并登记'}
-      </Button>
+      {fieldInputs.length > 0 && (
+        <Box sx={{ ...actions, alignItems: 'flex-start' }}>
+          {fieldInputs.map(({ name, unit, raw, error }) => (
+            <TextField key={name} label={unit ? `${name} (${unit})` : name}
+              value={raw} disabled={confirmation.isPending}
+              slotProps={{ htmlInput: { inputMode: 'decimal', 'aria-required': true } }}
+              inputRef={(input: HTMLInputElement | null) => {
+                if (input) inputRefs.current.set(name, input);
+                else inputRefs.current.delete(name);
+              }}
+              error={Boolean(invalidFocus && error)} helperText={invalidFocus && error}
+              onChange={(event) => {
+                const text = event.target.value;
+                setValues((previous) => new Map(previous).set(name, text));
+              }} />
+          ))}
+        </Box>
+      )}
+      <Box sx={actions}>
+        <TextField label="操作员姓名" slotProps={textLimit} value={operatorName} disabled={confirmation.isPending}
+          onChange={(event) => setOperatorName(event.target.value)} />
+        <Button type="submit" variant="contained" loading={confirmation.isPending}
+          disabled={!operatorName.trim() || (isPreparation && targetLoading) || confirmation.isPending}>
+          {isPreparation ? (target ? '确认制样并扫描' : '确认制样') : '确认复核并登记'}
+        </Button>
+      </Box>
     </Box>
     <WorkflowError error={confirmation.error} fallback="未能确认提交结果，请刷新状态或重试。" />
   </Box>;
@@ -534,6 +589,9 @@ export function WorkflowRunDetails({ client, runId }: { client: WorkflowRunClien
                       <RunFact label="确认阶段" value={roleLabel} />
                       <RunFact label="操作员" value={wait.receipt.operatorName} />
                       <RunFact label="确认时间" value={dateFormat.format(new Date(wait.receipt.confirmedAtUtc))} />
+                      {wait.receipt.sampleInput?.fields.map(({ name, value, unit }) => (
+                        <RunFact key={name} label={name} value={unit ? `${value} ${unit}` : String(value)} />
+                      ))}
                     </Box>
                   )}
                 </>

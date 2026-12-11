@@ -721,6 +721,7 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
         builder.Services.AddMethodsPersistence(connectionString);
         builder.Services.AddSingleton<IMethodRevisionLookupPort, MethodRevisionLookupPortAdapter>();
         builder.Services.AddSamplesPersistence(connectionString);
+        builder.Services.AddSingleton<IWorkflowSampleInputStore, WorkflowSampleInputStoreAdapter>();
         builder.Services.AddScientificCalculations(connectionString);
         builder.Services.AddCalculationArtifactStorage(connectionString);
         builder.Services.AddSingleton<ICalculationSpectrumSource, ManagedCalculationSpectrumSource>();

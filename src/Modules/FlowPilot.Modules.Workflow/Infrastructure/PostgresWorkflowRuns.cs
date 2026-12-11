@@ -6,7 +6,8 @@ using Npgsql;
 
 namespace FlowPilot.Modules.Workflow.Infrastructure;
 
-internal sealed partial class PostgresWorkflowRuns(string connectionString, IWorkflowRevisions revisions) : IWorkflowRuns
+internal sealed partial class PostgresWorkflowRuns(string connectionString, IWorkflowRevisions revisions,
+    IWorkflowSampleInputStore sampleInputs) : IWorkflowRuns
 {
     private const string RunColumns = """
         r.run_id AS RunId, r.sample_id AS SampleId, r.sample_name AS SampleName,
@@ -92,10 +93,14 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
 
         var plan = ReadPlan(row);
         var waitRows = await ReadWaitsAsync(connection, runId, ct);
+        var evidence = plan.SampleFields.Count > 0 &&
+            waitRows.Any(wait => wait.ResponseKey is not null && wait.NodeId == SamplePreparationNodeId(plan))
+                ? await sampleInputs.ReadAsync(runId, null, ct)
+                : null;
         var stepIndex = StepIndexMap(plan);
         var waits = waitRows
             .OrderBy(w => stepIndex.GetValueOrDefault(w.NodeId, int.MaxValue))
-            .Select(w => ToRunWait(w, plan))
+            .Select(w => ToRunWait(w, row, plan, evidence))
             .ToArray();
         var currentStep = plan.Steps.Single(step => step.Id == row.CurrentNodeId);
         var currentWait = currentStep.TypeId == ChiantiWorkflow.Manual
@@ -155,16 +160,18 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
 
     public async Task<WorkflowPreparationResult> ConfirmPreparationAsync(
         Guid runId, Guid waitId, Guid responseKey, string operatorName, CancellationToken ct = default,
-        WorkflowScanTarget? target = null)
+        WorkflowScanTarget? target = null, WorkflowSampleInputSubmission? sampleInput = null)
     {
         await using var connection = new NpgsqlConnection(connectionString);
-        var row = await ReadRunAsync(connection, runId, ct);
+        await connection.OpenAsync(ct);
+        await using var transaction = await BeginDurableUpdateAsync(connection, ct);
+        var row = await ReadRunAsync(connection, runId, ct, transaction);
         if (row is null)
         {
             return new(WorkflowPreparationStatus.RunNotFound);
         }
 
-        var waitRow = await ReadWaitByIdAsync(connection, runId, waitId, ct);
+        var waitRow = await ReadWaitByIdAsync(connection, runId, waitId, ct, transaction);
         if (waitRow is null)
         {
             return new(WorkflowPreparationStatus.WaitMismatch);
@@ -173,99 +180,103 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
         var plan = ReadPlan(row);
         var nextStep = NextStepAfter(plan, waitRow.NodeId);
         var nextNodeId = nextStep?.Id ?? waitRow.NodeId;
+        var sampleRow = RequiredSampleRow(row, waitRow, plan);
+        var evidence = sampleRow is not null && waitRow.ResponseKey is not null
+            ? await sampleInputs.ReadAsync(runId, transaction, ct)
+            : null;
+        var receipt = ToReceipt(waitRow, nextNodeId, sampleRow, evidence);
 
-        if (waitRow.ResponseKey is null)
+        if (receipt is not null && (receipt.ResponseKey != responseKey || receipt.OperatorName != operatorName))
+            return new(WorkflowPreparationStatus.ResponseConflict);
+
+        var expectedStatus = waitRow.Role == ChiantiWorkflow.ReviewRole
+            ? nameof(WorkflowRunStatus.WaitingForReview)
+            : nameof(WorkflowRunStatus.WaitingForPreparation);
+        if (receipt is null && (row.CurrentNodeId != waitRow.NodeId || row.Status != expectedStatus))
+            return new(WorkflowPreparationStatus.WaitMismatch);
+
+        if (sampleRow is not null && sampleInput is not null && sampleInput.RowId != sampleRow.RowId)
+            return new(WorkflowPreparationStatus.SampleRowMismatch);
+
+        if (!TryOrderSampleValues(sampleRow, sampleInput, out var fields, out var reason))
+            return new(receipt is null ? WorkflowPreparationStatus.InvalidSampleInput : WorkflowPreparationStatus.ResponseConflict,
+                Reason: reason);
+
+        if (receipt is not null)
         {
-            var expectedStatus = waitRow.Role == ChiantiWorkflow.ReviewRole
-                ? nameof(WorkflowRunStatus.WaitingForReview)
-                : nameof(WorkflowRunStatus.WaitingForPreparation);
-            if (row.CurrentNodeId != waitRow.NodeId || row.Status != expectedStatus)
-            {
-                return new(WorkflowPreparationStatus.WaitMismatch);
-            }
-
-            var nextStatus = StatusForStep(nextStep);
-            var scan = nextStep?.TypeId == ChiantiWorkflow.Scan && target is not null
-                ? CreateScan(target, nextStep.Scan!, nextStep.Id)
-                : null;
-            var existingScans = ReadScans(row);
-            var updatedScans = scan is null ? existingScans : [.. existingScans, scan];
-
-            await connection.OpenAsync(ct);
-            await using var transaction = await BeginDurableUpdateAsync(connection, ct);
-            var confirmedAt = await connection.QuerySingleOrDefaultAsync<DateTime?>(new CommandDefinition("""
-                UPDATE run_waits
-                SET response_key = @ResponseKey,
-                    operator_name = @OperatorName,
-                    confirmed_at_utc = NOW(),
-                    next_node_id = @NextNodeId
-                WHERE run_id = @RunId AND wait_id = @WaitId AND response_key IS NULL
-                RETURNING confirmed_at_utc;
-                """, new
-            {
-                RunId = runId,
-                WaitId = waitId,
-                ResponseKey = responseKey,
-                OperatorName = operatorName,
-                NextNodeId = nextNodeId,
-            }, transaction, cancellationToken: ct));
-
-            if (confirmedAt is { } timestamp)
-            {
-                if (nextStep?.TypeId == ChiantiWorkflow.Manual)
-                {
-                    await InsertWaitAsync(connection, transaction, runId, Guid.NewGuid(), nextStep, ct);
-                }
-
-                var updatedRuns = await connection.ExecuteAsync(new CommandDefinition("""
-                    UPDATE runs
-                    SET status = @NextStatus,
-                        current_node_id = @NextNodeId,
-                        preparation_response_key = CASE WHEN @IsPreparation THEN @ResponseKey ELSE preparation_response_key END,
-                        preparation_operator_name = CASE WHEN @IsPreparation THEN @OperatorName ELSE preparation_operator_name END,
-                        preparation_confirmed_at_utc = CASE WHEN @IsPreparation THEN @ConfirmedAtUtc ELSE preparation_confirmed_at_utc END,
-                        scan_execution = COALESCE(CAST(@Scan AS jsonb), scan_execution),
-                        scan_executions = CASE WHEN @HasNewScan THEN CAST(@Scans AS jsonb) ELSE scan_executions END
-                    WHERE run_id = @RunId AND current_node_id = @WaitNodeId AND status = @ExpectedStatus;
-                    """, new
-                {
-                    RunId = runId,
-                    NextStatus = nextStatus.ToString(),
-                    NextNodeId = nextNodeId,
-                    WaitNodeId = waitRow.NodeId,
-                    ExpectedStatus = expectedStatus,
-                    IsPreparation = waitRow.Role == ChiantiWorkflow.PreparationRole,
-                    ResponseKey = responseKey,
-                    OperatorName = operatorName,
-                    ConfirmedAtUtc = timestamp,
-                    Scan = scan is null ? null : JsonSerializer.Serialize(scan, JsonOptions),
-                    HasNewScan = scan is not null,
-                    Scans = JsonSerializer.Serialize(updatedScans, JsonOptions),
-                }, transaction, cancellationToken: ct));
-
-                if (updatedRuns != 1)
-                {
-                    await transaction.RollbackAsync(ct);
-                    return new(WorkflowPreparationStatus.WaitMismatch);
-                }
-
-                await transaction.CommitAsync(ct);
-                return new(WorkflowPreparationStatus.Confirmed,
-                    new(runId, waitId, responseKey, operatorName, new(timestamp), nextNodeId), scan);
-            }
-
-            await transaction.RollbackAsync(ct);
-            waitRow = await ReadWaitByIdAsync(connection, runId, waitId, ct);
-            if (waitRow is null)
-            {
-                return new(WorkflowPreparationStatus.WaitMismatch);
-            }
+            return receipt.SampleInput is null || receipt.SampleInput.Fields.SequenceEqual(fields)
+                ? new(WorkflowPreparationStatus.Confirmed, receipt)
+                : new(WorkflowPreparationStatus.ResponseConflict);
         }
 
-        var receipt = ToReceipt(waitRow, waitRow.NextNodeId ?? nextNodeId);
-        return receipt is not null && receipt.ResponseKey == responseKey && receipt.OperatorName == operatorName
-            ? new(WorkflowPreparationStatus.Confirmed, receipt)
-            : new(WorkflowPreparationStatus.ResponseConflict);
+        var nextStatus = StatusForStep(nextStep);
+        if (nextStep?.TypeId == ChiantiWorkflow.Scan && sampleRow is null)
+            await RequireConfirmedSampleInputAsync(connection, row, plan, ct, transaction);
+        var scan = nextStep?.TypeId == ChiantiWorkflow.Scan && target is not null
+            ? CreateScan(target, nextStep.Scan!, nextStep.Id)
+            : null;
+        var existingScans = ReadScans(row);
+        var updatedScans = scan is null ? existingScans : [.. existingScans, scan];
+
+        WorkflowConfirmedSampleInput? confirmedInput = null;
+        if (sampleRow is not null)
+        {
+            confirmedInput = new(sampleRow.RowId, Guid.NewGuid(), fields);
+            if (!await sampleInputs.TryAddAsync(new(runId, waitId, responseKey, confirmedInput), transaction, ct))
+                return new(WorkflowPreparationStatus.ResponseConflict);
+        }
+
+        var confirmedAt = await connection.QuerySingleOrDefaultAsync<DateTime?>(new CommandDefinition("""
+            UPDATE run_waits
+            SET response_key = @ResponseKey,
+                operator_name = @OperatorName,
+                confirmed_at_utc = NOW(),
+                next_node_id = @NextNodeId
+            WHERE run_id = @RunId AND wait_id = @WaitId AND response_key IS NULL
+            RETURNING confirmed_at_utc;
+            """, new
+        {
+            RunId = runId,
+            WaitId = waitId,
+            ResponseKey = responseKey,
+            OperatorName = operatorName,
+            NextNodeId = nextNodeId,
+        }, transaction, cancellationToken: ct));
+        if (confirmedAt is not { } timestamp) return new(WorkflowPreparationStatus.WaitMismatch);
+
+        if (nextStep?.TypeId == ChiantiWorkflow.Manual)
+            await InsertWaitAsync(connection, transaction, runId, Guid.NewGuid(), nextStep, ct);
+
+        var updatedRuns = await connection.ExecuteAsync(new CommandDefinition("""
+            UPDATE runs
+            SET status = @NextStatus,
+                current_node_id = @NextNodeId,
+                preparation_response_key = CASE WHEN @IsPreparation THEN @ResponseKey ELSE preparation_response_key END,
+                preparation_operator_name = CASE WHEN @IsPreparation THEN @OperatorName ELSE preparation_operator_name END,
+                preparation_confirmed_at_utc = CASE WHEN @IsPreparation THEN @ConfirmedAtUtc ELSE preparation_confirmed_at_utc END,
+                scan_execution = COALESCE(CAST(@Scan AS jsonb), scan_execution),
+                scan_executions = CASE WHEN @HasNewScan THEN CAST(@Scans AS jsonb) ELSE scan_executions END
+            WHERE run_id = @RunId AND current_node_id = @WaitNodeId AND status = @ExpectedStatus;
+            """, new
+        {
+            RunId = runId,
+            NextStatus = nextStatus.ToString(),
+            NextNodeId = nextNodeId,
+            WaitNodeId = waitRow.NodeId,
+            ExpectedStatus = expectedStatus,
+            IsPreparation = waitRow.Role == ChiantiWorkflow.PreparationRole,
+            ResponseKey = responseKey,
+            OperatorName = operatorName,
+            ConfirmedAtUtc = timestamp,
+            Scan = scan is null ? null : JsonSerializer.Serialize(scan, JsonOptions),
+            HasNewScan = scan is not null,
+            Scans = JsonSerializer.Serialize(updatedScans, JsonOptions),
+        }, transaction, cancellationToken: ct));
+        if (updatedRuns != 1) return new(WorkflowPreparationStatus.WaitMismatch);
+
+        await transaction.CommitAsync(ct);
+        return new(WorkflowPreparationStatus.Confirmed,
+            new(runId, waitId, responseKey, operatorName, new(timestamp), nextNodeId, confirmedInput), scan);
     }
 
     public async Task<WorkflowScanExecution?> TryClaimScanAsync(
@@ -284,6 +295,7 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
         {
             return null;
         }
+        await RequireConfirmedSampleInputAsync(connection, row, plan, ct);
 
         var previousScans = ReadScans(row);
         if (previousScans.Any(s => s.NodeId == currentStep.Id))
@@ -546,41 +558,43 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
     private static WorkflowScanExecution CreateScan(WorkflowScanTarget target, WorkflowScan parameters, string nodeId) =>
         new($"workflow-scan-{Guid.NewGuid():N}", target, parameters, WorkflowScanPhase.Submitting, DateTimeOffset.UtcNow, NodeId: nodeId);
 
-    private static async Task<RunRow?> ReadRunAsync(NpgsqlConnection connection, Guid runId, CancellationToken ct)
+    private static async Task<RunRow?> ReadRunAsync(NpgsqlConnection connection, Guid runId, CancellationToken ct,
+        NpgsqlTransaction? transaction = null)
     {
         var row = await connection.QuerySingleOrDefaultAsync<RunRow>(new CommandDefinition(
             "SELECT " + RunColumns + """
             , r.revision_id AS RevisionId, r.current_node_id AS CurrentNodeId, r.preparation_wait_id AS WaitId,
+              r.sample_row_id AS SampleRowId,
               r.preparation_response_key AS ResponseKey, r.preparation_operator_name AS OperatorName,
               r.preparation_confirmed_at_utc AS ConfirmedAtUtc, v.draft_version AS DraftVersion,
               v.published_at_utc AS PublishedAtUtc, v.published_by AS PublishedBy, v.execution_plan::text AS ExecutionPlan,
               r.scan_execution::text AS ScanExecution, r.scan_executions::text AS ScanExecutions,
               r.result_execution::text AS ResultExecution, r.calculation_executions::text AS CalculationExecutions,
               r.registration_execution::text AS RegistrationExecution
-            """ + "\n" + FromChiantiRuns + " AND r.run_id = @RunId;",
-            new { ChiantiWorkflow.DefinitionId, RunId = runId }, cancellationToken: ct));
+            """ + "\n" + FromChiantiRuns + " AND r.run_id = @RunId" +
+            (transaction is null ? ";" : " FOR UPDATE OF r;"),
+            new { ChiantiWorkflow.DefinitionId, RunId = runId }, transaction, cancellationToken: ct));
         if (row is not null) _ = ReadPlan(row);
         return row;
     }
 
-    private static async Task<IReadOnlyList<WaitRow>> ReadWaitsAsync(NpgsqlConnection connection, Guid runId, CancellationToken ct) =>
-        (await connection.QueryAsync<WaitRow>(new CommandDefinition("""
-            SELECT wait_id AS WaitId, run_id AS RunId, node_id AS NodeId, node_title AS NodeTitle,
-                   role AS Role, instruction AS Instruction, response_key AS ResponseKey,
-                   operator_name AS OperatorName, confirmed_at_utc AS ConfirmedAtUtc, next_node_id AS NextNodeId
-            FROM run_waits
-            WHERE run_id = @RunId
-            ORDER BY created_at_utc, wait_id;
-            """, new { RunId = runId }, cancellationToken: ct))).ToArray();
+    private const string WaitQuery = """
+        SELECT w.wait_id AS WaitId, w.run_id AS RunId, w.node_id AS NodeId, w.node_title AS NodeTitle,
+               w.role AS Role, w.instruction AS Instruction, w.response_key AS ResponseKey,
+               w.operator_name AS OperatorName, w.confirmed_at_utc AS ConfirmedAtUtc, w.next_node_id AS NextNodeId
+        FROM run_waits w
+        WHERE w.run_id = @RunId
+        """;
 
-    private static Task<WaitRow?> ReadWaitByIdAsync(NpgsqlConnection connection, Guid runId, Guid waitId, CancellationToken ct) =>
-        connection.QuerySingleOrDefaultAsync<WaitRow>(new CommandDefinition("""
-            SELECT wait_id AS WaitId, run_id AS RunId, node_id AS NodeId, node_title AS NodeTitle,
-                   role AS Role, instruction AS Instruction, response_key AS ResponseKey,
-                   operator_name AS OperatorName, confirmed_at_utc AS ConfirmedAtUtc, next_node_id AS NextNodeId
-            FROM run_waits
-            WHERE run_id = @RunId AND wait_id = @WaitId;
-            """, new { RunId = runId, WaitId = waitId }, cancellationToken: ct));
+    private static async Task<IReadOnlyList<WaitRow>> ReadWaitsAsync(NpgsqlConnection connection, Guid runId, CancellationToken ct,
+        NpgsqlTransaction? transaction = null) =>
+        (await connection.QueryAsync<WaitRow>(new CommandDefinition(WaitQuery + " ORDER BY w.created_at_utc, w.wait_id;",
+            new { RunId = runId }, transaction, cancellationToken: ct))).ToArray();
+
+    private static Task<WaitRow?> ReadWaitByIdAsync(NpgsqlConnection connection, Guid runId, Guid waitId, CancellationToken ct,
+        NpgsqlTransaction transaction) =>
+        connection.QuerySingleOrDefaultAsync<WaitRow>(new CommandDefinition(WaitQuery + " AND w.wait_id = @WaitId;",
+            new { RunId = runId, WaitId = waitId }, transaction, cancellationToken: ct));
 
     private static WorkflowExecutionPlan ReadPlan(RunRow row)
     {
@@ -590,16 +604,100 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
         return row.Plan = plan;
     }
 
-    private static WorkflowRunWait ToRunWait(WaitRow row, WorkflowExecutionPlan plan)
+    private static WorkflowRunWait ToRunWait(WaitRow row, RunRow run, WorkflowExecutionPlan plan, WorkflowSampleInputEvidence? evidence)
     {
         var nextNodeId = row.NextNodeId ?? NextStepAfter(plan, row.NodeId)?.Id ?? row.NodeId;
-        return new(row.WaitId, row.NodeId, row.NodeTitle, row.Role, row.Instruction, ToReceipt(row, nextNodeId));
+        var sampleRow = RequiredSampleRow(run, row, plan);
+        return new(row.WaitId, row.NodeId, row.NodeTitle, row.Role, row.Instruction,
+            ToReceipt(row, nextNodeId, sampleRow, evidence), sampleRow);
     }
 
-    private static WorkflowPreparationReceipt? ToReceipt(WaitRow row, string nextNodeId) =>
-        row.ResponseKey is { } responseKey
-            ? new(row.RunId, row.WaitId, responseKey, row.OperatorName!, new(row.ConfirmedAtUtc!.Value), nextNodeId)
-            : null;
+    private static WorkflowSampleRow? RequiredSampleRow(RunRow run, WaitRow wait, WorkflowExecutionPlan plan)
+    {
+        if (plan.SampleFields.Count == 0 || wait.NodeId != SamplePreparationNodeId(plan))
+            return null;
+
+        return new(run.RunId, run.SampleRowId ?? throw MissingSampleEvidence(), plan.SampleFields);
+    }
+
+    private static string? SamplePreparationNodeId(WorkflowExecutionPlan plan) =>
+        plan.Steps.FirstOrDefault(step => step.ManualConfirmation?.Role == ChiantiWorkflow.PreparationRole)?.Id;
+
+    private async Task RequireConfirmedSampleInputAsync(NpgsqlConnection connection, RunRow run, WorkflowExecutionPlan plan,
+        CancellationToken ct, NpgsqlTransaction? transaction = null)
+    {
+        if (plan.SampleFields.Count == 0) return;
+        var nodeId = SamplePreparationNodeId(plan);
+        var waits = await ReadWaitsAsync(connection, run.RunId, ct, transaction);
+        var wait = waits.SingleOrDefault(item => item.NodeId == nodeId);
+        var evidence = await sampleInputs.ReadAsync(run.RunId, transaction, ct);
+        if (wait is null || ToRunWait(wait, run, plan, evidence).Receipt?.SampleInput is null)
+            throw MissingSampleEvidence();
+    }
+
+    private static WorkflowPreparationReceipt? ToReceipt(WaitRow row, string nextNodeId, WorkflowSampleRow? sampleRow,
+        WorkflowSampleInputEvidence? evidence)
+    {
+        if (row.ResponseKey is not { } responseKey) return null;
+        WorkflowConfirmedSampleInput? input = null;
+        if (sampleRow is not null)
+        {
+            if (evidence is null || evidence.AnalysisScopeId != row.RunId || evidence.WaitId != row.WaitId ||
+                evidence.ResponseKey != responseKey || evidence.Input.RowId != sampleRow.RowId ||
+                !TryOrderSampleValues(sampleRow, new(evidence.Input.RowId, evidence.Input.Fields), out var fields, out _))
+                throw MissingSampleEvidence();
+            input = new(sampleRow.RowId, evidence.Input.InputRevisionId, fields);
+        }
+        return new(row.RunId, row.WaitId, responseKey, row.OperatorName!, new(row.ConfirmedAtUtc!.Value),
+            row.NextNodeId ?? nextNodeId, input);
+    }
+
+    private static WorkflowCompatibilityException MissingSampleEvidence() =>
+        new("WorkflowSampleInputEvidenceMissing", "缺少与制样确认对应的样品行输入依据。");
+
+    private static bool TryOrderSampleValues(WorkflowSampleRow? row, WorkflowSampleInputSubmission? submission,
+        out WorkflowSampleValue[] ordered, out string? reason)
+    {
+        ordered = [];
+        reason = null;
+        if (row is null)
+        {
+            if (submission is null) return true;
+            reason = "该待办不接受样品行字段。";
+            return false;
+        }
+
+        if (submission?.Fields is not { } fields)
+        {
+            reason = "请提交本次样品行的全部必填字段。";
+            return false;
+        }
+
+        var definitions = row.Fields.ToDictionary(field => field.Name, StringComparer.Ordinal);
+        var values = new Dictionary<string, WorkflowSampleValue>(StringComparer.Ordinal);
+        foreach (var field in fields)
+        {
+            if (field?.Name is null || !definitions.TryGetValue(field.Name, out var definition))
+            {
+                reason = "包含未声明的样品行字段。";
+                return false;
+            }
+            if (field.Unit != definition.Unit || !double.IsFinite(field.Value) || field.Value <= 0 ||
+                !values.TryAdd(field.Name, new(definition.Name, definition.Unit, field.Value)))
+            {
+                reason = $"样品行字段 {definition.Name} 的单位、数值或出现次数无效。";
+                return false;
+            }
+        }
+        foreach (var field in row.Fields)
+        {
+            if (values.ContainsKey(field.Name)) continue;
+            reason = $"缺少样品行字段 {field.Name}。";
+            return false;
+        }
+        ordered = row.Fields.Select(field => values[field.Name]).ToArray();
+        return true;
+    }
 
     private static WorkflowScanExecution[] ReadScans(RunRow row)
     {
@@ -654,6 +752,7 @@ internal sealed partial class PostgresWorkflowRuns(string connectionString, IWor
         public string CalculationExecutions { get; init; } = "[]";
         public string? RegistrationExecution { get; init; }
         public string CurrentNodeId { get; init; } = "";
+        public Guid? SampleRowId { get; init; }
         public Guid? WaitId { get; init; }
         public Guid? ResponseKey { get; init; }
         public string? OperatorName { get; init; }

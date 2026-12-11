@@ -572,6 +572,7 @@ export interface components {
       responseKey: string;
       operatorName: null | string;
       instrumentId?: null | string;
+      sampleInput?: null | components["schemas"]["WorkflowSampleInputSubmission"];
     };
     ConfirmRecoveryHttpRequest: {
       instrumentId?: null | string;
@@ -1103,6 +1104,11 @@ export interface components {
       pointCount: number;
       instrumentId: string;
     };
+    WorkflowConfirmedSampleInput: {
+      rowId: string;
+      inputRevisionId: string;
+      fields: components["schemas"]["WorkflowSampleValue"][];
+    };
     WorkflowDefinition: {
       schemaVersion: number;
       definitionId: string;
@@ -1205,6 +1211,7 @@ export interface components {
       operatorName: string;
       confirmedAtUtc: string;
       nextNodeId: string;
+      sampleInput?: null | components["schemas"]["WorkflowConfirmedSampleInput"];
     };
     WorkflowPreparationWait: {
       waitId: string;
@@ -1336,10 +1343,25 @@ export interface components {
       role: string;
       instruction: string;
       receipt?: null | components["schemas"]["WorkflowPreparationReceipt"];
+      sampleRow?: null | components["schemas"]["WorkflowSampleRow"];
+    };
+    WorkflowSampleInputSubmission: {
+      rowId: string;
+      fields: components["schemas"]["WorkflowSampleValue"][];
+    };
+    WorkflowSampleRow: {
+      analysisScopeId: string;
+      rowId: string;
+      fields: components["schemas"]["WorkflowNumericVariable"][];
     };
     WorkflowSampleSnapshot: {
       sampleId: string;
       name: string;
+    };
+    WorkflowSampleValue: {
+      name: string;
+      unit: null | string;
+      value: number;
     };
     WorkflowScan: {
       methodRevisionId: string;

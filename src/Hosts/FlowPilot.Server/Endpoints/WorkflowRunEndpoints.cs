@@ -309,7 +309,7 @@ internal static class WorkflowRunEndpoints
 
         return await WithTargetAsync(request.InstrumentId, services, async (target, coordinator) =>
         {
-            var result = await runs.ConfirmPreparationAsync(runId, waitId, request.ResponseKey, name, ct, target);
+            var result = await runs.ConfirmPreparationAsync(runId, waitId, request.ResponseKey, name, ct, target, request.SampleInput);
             if (result.ClaimedScan is { } scan)
             {
                 await coordinator.SubmitAsync(runId, run.Sample.Name, scan, ApplicationStopping(services));
@@ -328,7 +328,8 @@ internal static class WorkflowRunEndpoints
         }
 
         async Task<IResult> ConfirmWaitAsync() =>
-            PreparationResponse(await runs.ConfirmPreparationAsync(runId, waitId, request.ResponseKey, name, ct));
+            PreparationResponse(await runs.ConfirmPreparationAsync(runId, waitId, request.ResponseKey, name, ct,
+                sampleInput: request.SampleInput));
     }
 
     private static async Task<IResult> BeginScanAsync(Guid runId, BeginScanRequest request,
@@ -426,6 +427,10 @@ internal static class WorkflowRunEndpoints
         WorkflowPreparationStatus.RunNotFound => RunNotFound(),
         WorkflowPreparationStatus.WaitMismatch =>
             Results.Conflict(new ApiErrorResponse("PreparationWaitMismatch", "此待办确认不属于当前运行步骤。")),
+        WorkflowPreparationStatus.SampleRowMismatch =>
+            Results.Conflict(new ApiErrorResponse("PreparationSampleRowMismatch", "此样品行不属于当前运行。")),
+        WorkflowPreparationStatus.InvalidSampleInput =>
+            Results.BadRequest(new ApiErrorResponse("InvalidPreparationSampleInput", result.Reason!)),
         _ => Results.Conflict(new ApiErrorResponse("PreparationResponseConflict", "此待办确认已由另一响应结算。")),
     };
 
@@ -508,5 +513,6 @@ internal static class WorkflowRunEndpoints
     private sealed record BeginScanRequest(string? InstrumentId);
     private sealed record CreateSampleRequest(string? Name);
     private sealed record StartWorkflowRunRequest(Guid SampleId, Guid RevisionId);
-    private sealed record ConfirmPreparationRequest(Guid ResponseKey, string? OperatorName, string? InstrumentId = null);
+    private sealed record ConfirmPreparationRequest(Guid ResponseKey, string? OperatorName, string? InstrumentId = null,
+        WorkflowSampleInputSubmission? SampleInput = null);
 }

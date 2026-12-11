@@ -1856,7 +1856,7 @@ it('saves and reopens the live Chianti draft, configures method/config, locates 
   }
 }, 15_000);
 
-it('reopens the same Chianti run in the workbench, confirms preparation, and renders full /results traceability', async () => {
+it.each([false, true])('reopens the Chianti run, confirms preparation (dynamic fields: %s), and renders /results traceability', async (dynamicFields) => {
   const user = userEvent.setup();
   const sample = { sampleId: 'e6f8f642-dd2d-4d71-a565-111111111111', name: 'Chianti 1' };
   const revision = {
@@ -1891,6 +1891,17 @@ it('reopens the same Chianti run in the workbench, confirms preparation, and ren
     currentStep: { id: 'prepare', title: '制样确认', typeId: 'manual.confirm', typeVersion: '1.0.0' },
     preparation: { waitId: 'e6f8f642-dd2d-4d71-a565-555555555555', instruction: '清洗并装入 2 mm 比色皿。' },
   };
+  const sampleRow = {
+    analysisScopeId: started.runId,
+    rowId: 'bcaee312-ea6f-4d68-9952-bd454930e9a1',
+    fields: [{ name: 'PathLength', unit: 'mm' }, { name: 'Factor', unit: null }],
+  };
+  const wait = {
+    ...started.preparation, nodeId: 'prepare', nodeTitle: '制样确认', role: 'preparation', sampleRow,
+  };
+  const waitingRun = dynamicFields ? { ...started, currentWait: wait, waits: [wait] } : started;
+  const submittedFields = [{ name: 'PathLength', unit: 'mm', value: 1.25 }, { name: 'Factor', unit: null, value: 2 }];
+  const confirmations: unknown[] = [];
   const completedSample = { sampleId: 'e6f8f642-dd2d-4d71-a565-666666666666', name: 'Chianti Completed' };
   const completedRunId = 'e6f8f642-dd2d-4d71-a565-777777777777';
   const completedRun = {
@@ -1984,7 +1995,7 @@ it('reopens the same Chianti run in the workbench, confirms preparation, and ren
     if (path === runsPath) {
       if (request.method === 'POST') {
         expect(await request.json()).toEqual({ sampleId: sample.sampleId, revisionId: revision.revisionId });
-        run = started;
+        run = waitingRun;
         return Response.json(run, { status: 201 });
       }
       return Response.json([
@@ -1998,16 +2009,28 @@ it('reopens the same Chianti run in the workbench, confirms preparation, and ren
     if (path === runsPath + '/' + completedRunId + '/results') return Response.json(completedResults);
     if (path === runsPath + '/' + started.runId + '/waits/' + started.preparation.waitId + '/confirm') {
       const body = await request.json();
-      expect(body).toEqual({ responseKey: expect.any(String), operatorName: '李明' });
+      confirmations.push(body);
+      expect(body).toEqual({
+        responseKey: expect.any(String), operatorName: '李明',
+        ...(dynamicFields && { sampleInput: { rowId: sampleRow.rowId, fields: submittedFields } }),
+      });
+      if (dynamicFields && confirmations.length === 1) {
+        return Response.json({ code: 'Unavailable', message: '暂时无法确认。' }, { status: 503 });
+      }
       const receipt = {
-        ...body, runId: started.runId, waitId: started.preparation.waitId,
+        responseKey: body.responseKey, operatorName: body.operatorName,
+        runId: started.runId, waitId: started.preparation.waitId,
         nextNodeId: 'scan', confirmedAtUtc: '2026-12-04T00:35:00Z',
+        ...(dynamicFields && {
+          sampleInput: { rowId: sampleRow.rowId, inputRevisionId: '2a5c43eb-0a73-4949-b2d0-2151f032e15a', fields: submittedFields },
+        }),
       };
       run = {
         ...started,
         status: 'PendingScan',
         currentStep: scanStep,
         preparation: { ...started.preparation, ...{ receipt } },
+        ...(dynamicFields && { waits: [{ ...wait, receipt }] }),
       } as typeof started;
       return Response.json(receipt);
     }
@@ -2040,11 +2063,36 @@ it('reopens the same Chianti run in the workbench, confirms preparation, and ren
     await user.type(panel().getByLabelText('操作员姓名'), '李明');
     const confirmPreparation = panel().getByRole('button', { name: '确认制样' });
     await waitFor(() => expect(confirmPreparation).toBeEnabled());
+    if (dynamicFields) {
+      const pathLength = panel().getByLabelText(/PathLength \(mm\)/);
+      const factor = panel().getByLabelText(/^Factor/);
+      await user.type(factor, '0');
+      await user.click(confirmPreparation);
+      expect(pathLength).toHaveFocus();
+      expect(pathLength).toHaveAccessibleDescription('此字段必填。');
+      expect(factor).toHaveAccessibleDescription('请输入有限正数。');
+      expect(confirmations).toHaveLength(0);
+      await user.type(pathLength, '1.25');
+      await user.clear(factor);
+      await user.type(factor, '2');
+      await user.click(confirmPreparation);
+      expect(await panel().findByText('暂时无法确认。')).toBeInTheDocument();
+      await waitFor(() => expect(confirmPreparation).toBeEnabled());
+      expect(pathLength).toHaveValue('1.25');
+      expect(factor).toHaveValue('2');
+    }
     await user.click(confirmPreparation);
     expect(await panel().findByText('等待确认扫描目标')).toBeInTheDocument();
     expect(panel().getByText(/Chianti 可见光方法 · V1/)).toBeInTheDocument();
     expect(panel().queryByRole('button', { name: '启动扫描' })).not.toBeInTheDocument();
     expect(panel().getByText(started.runId)).toBeInTheDocument();
+    if (dynamicFields) {
+      expect(confirmations).toHaveLength(2);
+      expect(confirmations[0]).toEqual(confirmations[1]);
+      expect(panel().getByText('1.25 mm')).toBeInTheDocument();
+      expect(panel().getByText('2', { selector: 'dd' })).toBeInTheDocument();
+      expect(panel().queryByRole('textbox', { name: /PathLength/ })).not.toBeInTheDocument();
+    }
 
     // Open completed run from 结果历史 tab and verify /results traceability
     await user.click(screen.getByRole('tab', { name: '工作流运行' }));

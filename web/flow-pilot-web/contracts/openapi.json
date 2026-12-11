@@ -3265,6 +3265,16 @@
               "null",
               "string"
             ]
+          },
+          "sampleInput": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowSampleInputSubmission"
+              }
+            ]
           }
         }
       },
@@ -5870,6 +5880,30 @@
           }
         }
       },
+      "WorkflowConfirmedSampleInput": {
+        "required": [
+          "rowId",
+          "inputRevisionId",
+          "fields"
+        ],
+        "type": "object",
+        "properties": {
+          "rowId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "inputRevisionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowSampleValue"
+            }
+          }
+        }
+      },
       "WorkflowDefinition": {
         "required": [
           "schemaVersion",
@@ -6363,6 +6397,16 @@
           },
           "nextNodeId": {
             "type": "string"
+          },
+          "sampleInput": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowConfirmedSampleInput"
+              }
+            ]
           }
         }
       },
@@ -7027,6 +7071,59 @@
                 "$ref": "#/components/schemas/WorkflowPreparationReceipt"
               }
             ]
+          },
+          "sampleRow": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowSampleRow"
+              }
+            ]
+          }
+        }
+      },
+      "WorkflowSampleInputSubmission": {
+        "required": [
+          "rowId",
+          "fields"
+        ],
+        "type": "object",
+        "properties": {
+          "rowId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowSampleValue"
+            }
+          }
+        }
+      },
+      "WorkflowSampleRow": {
+        "required": [
+          "analysisScopeId",
+          "rowId",
+          "fields"
+        ],
+        "type": "object",
+        "properties": {
+          "analysisScopeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rowId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowNumericVariable"
+            }
           }
         }
       },
@@ -7043,6 +7140,29 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "WorkflowSampleValue": {
+        "required": [
+          "name",
+          "unit",
+          "value"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "unit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "value": {
+            "type": "number",
+            "format": "double"
           }
         }
       },

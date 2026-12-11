@@ -117,6 +117,7 @@ public sealed class PostgresMigrationTests : IDisposable
             "0018_drop_redundant_calculation_pending_index.sql",
             "0019_workflow_plan_execution.sql",
             "0020_workflow_formula_publication.sql",
+            "0021_workflow_confirmed_sample_inputs.sql",
         ];
 
         // First run applies all migrations.

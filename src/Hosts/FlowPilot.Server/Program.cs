@@ -145,6 +145,7 @@ using (singleInstanceLock)
         builder.Services.AddMethodsPersistence(storageOptions.ConnectionString);
         builder.Services.AddSingleton<IMethodRevisionLookupPort, MethodRevisionLookupPortAdapter>();
         builder.Services.AddSamplesPersistence(storageOptions.ConnectionString);
+        builder.Services.AddSingleton<IWorkflowSampleInputStore, WorkflowSampleInputStoreAdapter>();
         builder.Services.AddSingleton<WorkflowScanCoordinator>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<WorkflowScanCoordinator>());
         builder.Services.AddScientificCalculations(storageOptions.ConnectionString);
