@@ -68,7 +68,11 @@ internal sealed class FormulaValidator(string spectrumName, FormulaSpectrum? spe
     private static int SyntaxOffset(string text, string? message)
     {
         var match = Regex.Match(message ?? "", @"\((\d+):(\d+)\)");
-        if (!match.Success) return text.Length;
+        if (!match.Success)
+        {
+            var sequence = Regex.Match(text, @"[+*/-]\s*([*/])");
+            return sequence.Success ? sequence.Groups[1].Index : text.Length;
+        }
         var line = int.Parse(match.Groups[1].Value);
         var offset = text.Split('\n').Take(line - 1).Sum(s => s.Length + 1);
         return Math.Clamp(offset + int.Parse(match.Groups[2].Value) - 1, 0, text.Length);

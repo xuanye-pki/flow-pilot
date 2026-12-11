@@ -39,7 +39,9 @@ internal sealed class ExpressionEngine(FunctionRegistry functions)
         {
             return LogicalExpressionParser.Parse(formula, culture: CultureInfo.InvariantCulture);
         }
-        catch (NCalcParserException exception)
+        // NCalc reports malformed operator sequences without a parser location.
+        catch (Exception exception) when (exception is NCalcParserException or
+            InvalidOperationException { Message: "Unknown operator sequence." })
         {
             throw new ExpressionEvaluationException("Formula syntax is invalid.", exception);
         }
