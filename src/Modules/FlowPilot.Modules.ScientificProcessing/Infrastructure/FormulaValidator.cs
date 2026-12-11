@@ -97,7 +97,8 @@ internal sealed class FormulaValidator(string spectrumName, FormulaSpectrum? spe
             switch (node)
             {
                 case ValueExpression value when value.Value is int or long || value.Value is double d && double.IsFinite(d):
-                    while (cursor < text.Length && (char.IsAsciiLetterOrDigit(text[cursor]) || text[cursor] == '.'))
+                    while (cursor < text.Length && (char.IsAsciiLetterOrDigit(text[cursor]) || text[cursor] == '.' ||
+                        (cursor > 0 && text[cursor - 1] is 'e' or 'E' && text[cursor] is '+' or '-')))
                         cursor++;
                     return true;
                 case Identifier identifier:
@@ -160,7 +161,12 @@ internal sealed class FormulaValidator(string spectrumName, FormulaSpectrum? spe
                 SkipDelimiters();
                 if (args[0] is not Identifier id || id.Name != spectrumName ||
                     !text.AsSpan(cursor).StartsWith($"[{spectrumName}]", StringComparison.Ordinal))
-                    throw Error("SpectrumExpected", "YVal 的第一个参数须为预定义光谱变量。");
+                {
+                    var argumentStart = cursor;
+                    Visit(args[0], depth + 1);
+                    throw new StepError("SpectrumExpected", "YVal 的第一个参数须为预定义光谱变量。",
+                        argumentStart, cursor - argumentStart);
+                }
                 cursor += spectrumName.Length + 2;
             }
 
@@ -186,8 +192,9 @@ internal sealed class FormulaValidator(string spectrumName, FormulaSpectrum? spe
             if (x < Math.Min(scan.StartNm, scan.EndNm) || x > Math.Max(scan.StartNm, scan.EndNm) ||
                 scan.IntervalNm <= 0) return false;
             var index = Math.Round((x - scan.StartNm) / scan.IntervalNm);
-            var sampled = scan.StartNm + index * scan.IntervalNm;
-            return Math.Abs(x - sampled) <= 2 * Math.Abs(Math.BitIncrement(x) - x);
+            // Reconstruct the method's decimal grid before converting a point to binary64.
+            var sampled = (decimal)scan.StartNm + (decimal)index * (decimal)scan.IntervalNm;
+            return x == (double)sampled;
         }
 
         private void SkipDelimiters()

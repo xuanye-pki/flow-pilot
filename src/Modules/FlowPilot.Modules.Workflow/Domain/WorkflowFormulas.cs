@@ -15,46 +15,38 @@ internal static class WorkflowFormulas
         AllowDuplicateProperties = false,
     };
 
-    public static bool TryRead(JsonElement config, out WorkflowFormula? formula)
+    public static WorkflowFormula? Read(JsonElement config)
     {
         try
         {
-            formula = config.Deserialize<WorkflowFormula>(Json);
-            return formula is not null && !formula.SpectrumName.Contains('\0') &&
-                formula.NumericVariables.All(v => v is not null && v.Type == "number" &&
-                    !v.Name.Contains('\0') && v.Unit?.Contains('\0') != true) &&
-                formula.Steps.All(s => s is not null && !s.Name.Contains('\0') &&
-                    !s.Expression.Contains('\0') && s.Unit?.Contains('\0') != true);
+            var formula = config.Deserialize<WorkflowFormula>(Json);
+            if (formula is null || formula.SpectrumName.Contains('\0') ||
+                formula.NumericVariables.Any(v => v is null || v.Type != "number" ||
+                    v.Name.Contains('\0') || v.Unit?.Contains('\0') == true) ||
+                formula.Steps.Any(s => s is null || s.Name.Contains('\0') ||
+                    s.Expression.Contains('\0') || s.Unit?.Contains('\0') == true))
+                return null;
+
+            return formula with
+            {
+                NumericVariables = formula.NumericVariables.Select(v => v with { Unit = Unit(v.Unit) }).ToArray(),
+                Steps = formula.Steps.Select(s => s with { Unit = Unit(s.Unit) }).ToArray(),
+            };
         }
         catch (JsonException)
         {
-            formula = null;
-            return false;
+            return null;
         }
     }
 
-    public static WorkflowDefinition Normalize(WorkflowDefinition definition) =>
+    public static WorkflowDefinition Normalize(WorkflowDefinition definition,
+        IReadOnlyDictionary<string, WorkflowFormula> formulas) =>
         definition with
         {
-            Nodes = definition.Nodes.Select(node =>
-            {
-                if (node.TypeId != ChiantiWorkflow.Processing || node.Config.TryGetProperty("configId", out _))
-                    return node;
-
-                var formula = Read(node);
-                return node with { Config = JsonSerializer.SerializeToElement(formula, Json) };
-            }).ToArray(),
+            Nodes = definition.Nodes.Select(node => formulas.TryGetValue(node.Id, out var formula)
+                ? node with { Config = JsonSerializer.SerializeToElement(formula, Json) }
+                : node).ToArray(),
         };
-
-    public static WorkflowFormula Read(WorkflowNode node)
-    {
-        var formula = node.Config.Deserialize<WorkflowFormula>(Json)!;
-        return formula with
-        {
-            NumericVariables = formula.NumericVariables.Select(v => v with { Unit = Unit(v.Unit) }).ToArray(),
-            Steps = formula.Steps.Select(s => s with { Unit = Unit(s.Unit) }).ToArray(),
-        };
-    }
 
     public static IEnumerable<WorkflowIssue> CheckSampleFields(IReadOnlyDictionary<string, WorkflowFormula> formulas)
     {

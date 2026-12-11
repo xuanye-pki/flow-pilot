@@ -44,13 +44,12 @@ internal sealed class PostgresWorkflowDefinitions(
 
     public async Task<WorkflowDraftResult> SaveDraftAsync(SaveWorkflowDraft request, CancellationToken ct = default)
     {
-        var issues = WorkflowDefinitionRules.CheckDraft(request);
+        var issues = WorkflowDefinitionRules.CheckDraft(request, out var definition);
         if (issues.Count > 0)
         {
             return new(Issues: issues);
         }
 
-        var definition = WorkflowFormulas.Normalize(request.Definition);
         await using var connection = new NpgsqlConnection(connectionString);
         var version = await connection.QuerySingleOrDefaultAsync<long?>(new CommandDefinition("""
             UPDATE definition_drafts
@@ -104,12 +103,10 @@ internal sealed class PostgresWorkflowDefinitions(
         }
 
         var definition = Deserialize<WorkflowDefinition>(draft.Definition);
-        var (plan, issues) = await WorkflowDefinitionRules.CompileAsync(definition, dependencies, ct);
+        var (plan, issues) = await WorkflowDefinitionRules.CompileAsync(definition, dependencies, ct, publishing: true);
         if (plan is null)
         {
-            return new(Issues: issues.Count > 0 ? issues : definition.Nodes
-                .Where(n => n.TypeId == ChiantiWorkflow.Processing && !n.Config.TryGetProperty("configId", out _))
-                .Select(n => new WorkflowIssue("InlinePublicationUnavailable", "内联方程暂不支持发布。", n.Id)).ToArray());
+            return new(Issues: issues);
         }
 
         var revisionId = Guid.NewGuid();

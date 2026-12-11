@@ -16,6 +16,7 @@ public sealed class ExpressionEngineTests
     [InlineData("p + 1", "InvalidReference")]
     [InlineData("[S] * 2", "PlannedFunction")]
     [InlineData("YVal([p], 420)", "SpectrumExpected")]
+    [InlineData("YVal([S] * 2, 420)", "PlannedFunction")]
     [InlineData("YVal([S])", "SpectrumNotNumeric")]
     [InlineData("sqrt([S])", "SpectrumNotNumeric")]
     [InlineData("min(1)", "InvalidArity")]
@@ -68,15 +69,30 @@ public sealed class ExpressionEngineTests
     }
 
     [Fact]
-    public void InlineEquationReportsTheExactForwardReferenceAndDefinitionStep()
+    public void DecimalSamplingAndSignedExponentsPreservePositions()
+    {
+        var issues = FormulaValidation.Validate("S", ["p"],
+            [new("A", "YVal(255.6) + 1e-3 * [p]", null, true),
+             new("B", "YVal(4.191e+2)", null, true)], new(1100, 190, 0.2, "Abs"));
+        var issue = Assert.Single(issues);
+        Assert.Equal("NotSampled", issue.Code);
+        Assert.Equal(2, issue.StepNumber);
+        Assert.Equal(5, issue.Start);
+        Assert.Equal(8, issue.Length);
+    }
+
+    [Theory]
+    [InlineData("[path] + [B]", 9)]
+    [InlineData("YVal([B], 420)", 5)]
+    public void InlineEquationReportsTheExactForwardReferenceAndDefinitionStep(string expression, int start)
     {
         var issues = FormulaValidation.Validate("Spectrum", ["path"],
-            [new("A", "[path] + [B]", null, true), new("B", "42", null, false)], new(780, 380, 1, "Abs"));
+            [new("A", expression, null, true), new("B", "42", null, false)], new(780, 380, 1, "Abs"));
         var issue = Assert.Single(issues);
         Assert.Equal("ForwardReference", issue.Code);
         Assert.Equal(1, issue.StepNumber);
         Assert.Equal("expression", issue.Field);
-        Assert.Equal(9, issue.Start);
+        Assert.Equal(start, issue.Start);
         Assert.Equal(3, issue.Length);
         Assert.Contains("第 2 步", issue.Message);
     }

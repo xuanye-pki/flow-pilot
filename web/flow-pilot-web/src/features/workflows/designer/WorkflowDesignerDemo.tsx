@@ -263,6 +263,7 @@ function NodeInspector({
       {step.typeId === 'processing.scientific' && 'steps' in step.config && (
         <Stack spacing={0.5}>
           <Typography variant="body2">{stepSummary(step, methodRevisions, processingConfigs, definition.bindings)}</Typography>
+          <Typography variant="caption" color="text.secondary">当前版本仅支持查看方程，修改请使用草稿 API。</Typography>
           {step.config.steps.map((item, index) => (
             <Typography key={index} variant="body2" sx={{ overflowWrap: 'anywhere' }}>
               {index + 1}. {item.name} = {item.expression} {item.unit}{item.registerResult ? ' · 登记' : ''}

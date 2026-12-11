@@ -13,9 +13,10 @@ internal static class WorkflowDefinitionRules
 
     private sealed record PortSpec(string Id, PortType Type, bool Required = true, bool Multiple = false);
 
-    public static IReadOnlyList<WorkflowIssue> CheckDraft(SaveWorkflowDraft request)
+    public static IReadOnlyList<WorkflowIssue> CheckDraft(SaveWorkflowDraft request, out WorkflowDefinition definition)
     {
-        var issues = CheckStructure(request.Definition);
+        var issues = CheckStructure(request.Definition, out var formulas);
+        definition = request.Definition;
         if (request.Positions is null)
         {
             issues.Add(new("InvalidPositions", "提供节点的画布位置。"));
@@ -32,15 +33,18 @@ internal static class WorkflowDefinitionRules
             }
         }
 
+        if (issues.Count == 0 && formulas.Count > 0)
+            definition = WorkflowFormulas.Normalize(definition, formulas);
         return issues;
     }
 
     public static async Task<(WorkflowExecutionPlan? Plan, IReadOnlyList<WorkflowIssue> Issues)> CompileAsync(
         WorkflowDefinition definition,
         IWorkflowDependencyLookup dependencies,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool publishing = false)
     {
-        var issues = CheckStructure(definition);
+        var issues = CheckStructure(definition, out var formulas);
         if (issues.Count > 0)
         {
             return (null, issues);
@@ -52,7 +56,6 @@ internal static class WorkflowDefinitionRules
         }
 
         var steps = new Dictionary<string, WorkflowPlanStep>(StringComparer.Ordinal);
-        var formulas = new Dictionary<string, WorkflowFormula>(StringComparer.Ordinal);
         foreach (var node in definition.Nodes)
         {
             if (string.IsNullOrWhiteSpace(node.Title))
@@ -65,9 +68,8 @@ internal static class WorkflowDefinitionRules
                 issues.Add(new("UnknownNodeVersion", $"此节点类型只支持 {ChiantiWorkflow.NodeVersion}。", NodeId: node.Id));
             }
 
-            if (node.TypeId == ChiantiWorkflow.Processing && !node.Config.TryGetProperty("configId", out _))
+            if (formulas.ContainsKey(node.Id))
             {
-                formulas.Add(node.Id, WorkflowFormulas.Read(node));
                 continue;
             }
 
@@ -95,6 +97,9 @@ internal static class WorkflowDefinitionRules
             }
 
             // Inline drafts can validate, but cannot produce a legacy execution plan.
+            if (publishing && issues.Count == 0)
+                issues.AddRange(formulas.Keys.Select(id =>
+                    new WorkflowIssue("InlinePublicationUnavailable", "内联方程暂不支持发布。", id)));
             return (null, issues);
         }
 
@@ -106,8 +111,10 @@ internal static class WorkflowDefinitionRules
             : (null, issues);
     }
 
-    private static List<WorkflowIssue> CheckStructure(WorkflowDefinition? definition)
+    private static List<WorkflowIssue> CheckStructure(WorkflowDefinition? definition,
+        out Dictionary<string, WorkflowFormula> formulas)
     {
+        formulas = new(StringComparer.Ordinal);
         List<WorkflowIssue> issues = [];
         if (definition is null || definition.SchemaVersion != 1 || definition.DefinitionId != ChiantiWorkflow.DefinitionId ||
             !IsDraftText(definition.Title) || definition.Nodes is null || definition.Edges is null || definition.Bindings is null)
@@ -128,7 +135,7 @@ internal static class WorkflowDefinitionRules
                 issues.Add(new("UnknownNodeType", "此工作流不支持该节点类型。", NodeId: node.Id));
             }
             else if (!IsDraftText(node.Title) || string.IsNullOrWhiteSpace(node.TypeVersion) || node.TypeVersion.Contains('\0') ||
-                !HasConfigShape(node))
+                !HasConfigShape(node, formulas))
             {
                 issues.Add(new("InvalidNodeParameters", "提供节点名称、类型版本及匹配的参数字段。", NodeId: node.Id));
             }
@@ -163,20 +170,26 @@ internal static class WorkflowDefinitionRules
 
     private static bool IsDraftText(string? value) => value is not null && !value.Contains('\0');
 
-    private static bool HasConfigShape(WorkflowNode node)
+    private static bool HasConfigShape(WorkflowNode node, Dictionary<string, WorkflowFormula> formulas)
     {
         if (node.Config.ValueKind != JsonValueKind.Object)
         {
             return false;
         }
 
+        if (node.TypeId == ChiantiWorkflow.Processing && !node.Config.TryGetProperty("configId", out _))
+        {
+            if (WorkflowFormulas.Read(node.Config) is not { } formula) return false;
+            formulas.Add(node.Id, formula);
+            return true;
+        }
+
         return node.TypeId switch
         {
             ChiantiWorkflow.Manual => HasManualConfigShape(node.Config),
             ChiantiWorkflow.Scan => HasExactFields(node.Config, ("methodRevisionId", false, true)),
-            ChiantiWorkflow.Processing => node.Config.TryGetProperty("configId", out _)
-                ? HasExactFields(node.Config, ("configId", false, true), ("pathlengthMm", true, false))
-                : WorkflowFormulas.TryRead(node.Config, out _),
+            ChiantiWorkflow.Processing => HasExactFields(node.Config,
+                ("configId", false, true), ("pathlengthMm", true, false)),
             ChiantiWorkflow.Register => !node.Config.EnumerateObject().Any(),
             _ => false,
         };
