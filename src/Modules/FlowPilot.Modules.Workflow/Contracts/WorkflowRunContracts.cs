@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Text.Json.Serialization;
 
 namespace FlowPilot.Modules.Workflow.Contracts;
@@ -18,13 +19,27 @@ public enum WorkflowRunStatus
 public sealed record WorkflowSampleSnapshot(Guid SampleId, string Name);
 public sealed record WorkflowPreparationWait(Guid WaitId, string Instruction, WorkflowPreparationReceipt? Receipt = null);
 
+public sealed record WorkflowSampleRow(Guid AnalysisScopeId, Guid RowId, IReadOnlyList<WorkflowNumericVariable> Fields);
+public sealed record WorkflowSampleValue(string Name, string? Unit,
+    [property: JsonNumberHandling(JsonNumberHandling.Strict)] double Value);
+public sealed record WorkflowSampleInputSubmission(Guid RowId, IReadOnlyList<WorkflowSampleValue> Fields);
+public sealed record WorkflowConfirmedSampleInput(Guid RowId, Guid InputRevisionId, IReadOnlyList<WorkflowSampleValue> Fields);
+public sealed record WorkflowSampleInputEvidence(Guid AnalysisScopeId, Guid WaitId, Guid ResponseKey, WorkflowConfirmedSampleInput Input);
+
+public interface IWorkflowSampleInputStore
+{
+    Task<WorkflowSampleInputEvidence?> ReadAsync(Guid analysisScopeId, DbTransaction? transaction, CancellationToken ct);
+    Task<bool> TryAddAsync(WorkflowSampleInputEvidence evidence, DbTransaction transaction, CancellationToken ct);
+}
+
 public sealed record WorkflowRunWait(
     Guid WaitId,
     string NodeId,
     string NodeTitle,
     string Role,
     string Instruction,
-    WorkflowPreparationReceipt? Receipt = null);
+    WorkflowPreparationReceipt? Receipt = null,
+    WorkflowSampleRow? SampleRow = null);
 
 public sealed record WorkflowPreparationReceipt(
     Guid RunId,
@@ -32,7 +47,8 @@ public sealed record WorkflowPreparationReceipt(
     Guid ResponseKey,
     string OperatorName,
     DateTimeOffset ConfirmedAtUtc,
-    string NextNodeId);
+    string NextNodeId,
+    WorkflowConfirmedSampleInput? SampleInput = null);
 
 public enum WorkflowPreparationStatus
 {
@@ -40,12 +56,15 @@ public enum WorkflowPreparationStatus
     RunNotFound,
     WaitMismatch,
     ResponseConflict,
+    SampleRowMismatch,
+    InvalidSampleInput,
 }
 
 public sealed record WorkflowPreparationResult(
     WorkflowPreparationStatus Status,
     WorkflowPreparationReceipt? Receipt = null,
-    WorkflowScanExecution? ClaimedScan = null);
+    WorkflowScanExecution? ClaimedScan = null,
+    string? Reason = null);
 
 [JsonConverter(typeof(JsonStringEnumConverter<WorkflowScanPhase>))]
 public enum WorkflowScanPhase
@@ -91,7 +110,7 @@ public sealed record WorkflowCalculationExecution(
     string NodeId,
     string NodeTitle,
     string ConfigId,
-    double PathLengthMm,
+    double? PathLengthMm,
     string SourceNodeId,
     Guid? CalculationId,
     string Status,
@@ -101,7 +120,10 @@ public sealed record WorkflowCalculationExecution(
 public sealed record WorkflowRegistrationExecution(
     string NodeId,
     DateTimeOffset RegisteredAtUtc,
-    IReadOnlyList<Guid> CalculationIds);
+    IReadOnlyList<Guid> CalculationIds,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorkflowRegisteredStep>? Steps = null);
+
+public sealed record WorkflowRegisteredStep(Guid CalculationId, string CalculationNodeId, int StepNumber, string VariableName);
 
 public sealed record WorkflowRun(
     Guid RunId,
@@ -126,12 +148,13 @@ public sealed record WorkflowBoundCalculationInput(
     string CalculationNodeId,
     string CalculationNodeTitle,
     string ConfigId,
-    double PathLengthMm,
+    double? PathLengthMm,
     string SourceNodeId,
     WorkflowScanTarget Target,
     WorkflowScanOutput ScanOutput,
     WorkflowScanEvidence ScanEvidence,
-    WorkflowCalculationExecution? Execution);
+    WorkflowCalculationExecution? Execution,
+    WorkflowProcessingConfigSnapshot? Snapshot = null);
 
 public sealed record WorkflowResultWork(
     Guid RunId,
@@ -154,7 +177,7 @@ public interface IWorkflowRuns
     Task<IReadOnlyList<WorkflowRunSummary>> ListRunsAsync(CancellationToken ct = default);
     Task<WorkflowPreparationResult> ConfirmPreparationAsync(
         Guid runId, Guid waitId, Guid responseKey, string operatorName, CancellationToken ct = default,
-        WorkflowScanTarget? target = null);
+        WorkflowScanTarget? target = null, WorkflowSampleInputSubmission? sampleInput = null);
     Task<WorkflowScanExecution?> TryClaimScanAsync(Guid runId, WorkflowScanTarget target, CancellationToken ct = default);
     Task RejectScanSubmissionAsync(Guid runId, string idempotencyKey, string failureCode, string reason,
         CancellationToken ct = default);
@@ -165,5 +188,6 @@ public interface IWorkflowRuns
     Task<WorkflowResultWork?> GetPendingResultWorkAsync(Guid runId, CancellationToken ct = default);
     Task SaveCalculationOutcomeAsync(WorkflowResultWork work, string calculationNodeId, WorkflowResultExecution result,
         CancellationToken ct = default);
-    Task RegisterResultAsync(WorkflowResultWork work, IReadOnlyList<Guid> calculationIds, CancellationToken ct = default);
+    Task RegisterResultAsync(WorkflowResultWork work, IReadOnlyList<Guid> calculationIds,
+        IReadOnlyList<WorkflowRegisteredStep>? steps, CancellationToken ct = default);
 }

@@ -57,7 +57,7 @@ public sealed class PublishedConfigCatalogTests
 
     private sealed class UnusedSpectrumSource : ICalculationSpectrumSource
     {
-        public Task<FrozenSpectrum> ReadAsync(Guid artifactId, double pathLengthMm, WorkflowCalculationOrigin? workflow,
+        public Task<FrozenSpectrum> ReadAsync(Guid artifactId, double? pathLengthMm, WorkflowCalculationOrigin? workflow,
             CancellationToken ct) => throw new NotSupportedException();
     }
 

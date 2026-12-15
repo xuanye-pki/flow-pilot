@@ -39,15 +39,17 @@ internal static class WorkflowRunEndpoints
 
     public static void MapWorkflowRunApi(this IEndpointRouteBuilder app)
     {
-        var group = app.MapGroup("/api/workflows/chianti/runs");
+        var group = WorkflowEndpoints.WithCompatibilityErrors(app.MapGroup("/api/workflows/chianti/runs"));
         group.MapGet("/scan-target", GetScanTargetAsync)
             .WithName("GetChiantiWorkflowScanTarget").Produces<ScanTargetResponse>();
         group.MapGet("", async ([FromServices] IWorkflowRuns runs, CancellationToken ct) => Results.Ok(await runs.ListRunsAsync(ct)))
-            .WithName("ListChiantiWorkflowRuns").Produces<IReadOnlyList<WorkflowRunSummary>>();
+            .WithName("ListChiantiWorkflowRuns").Produces<IReadOnlyList<WorkflowRunSummary>>()
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
         group.MapGet("/{runId:guid}", async (Guid runId, [FromServices] IWorkflowRuns runs, CancellationToken ct) =>
             await runs.GetRunAsync(runId, ct) is { } run ? Results.Ok(run) : RunNotFound())
             .WithName("GetChiantiWorkflowRun").Produces<WorkflowRun>()
-            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
         group.MapGet("/{runId:guid}/result", GetResultAsync)
             .AddEndpointFilter(ScientificCalculationEndpoints.LocalDevelopmentOnlyAsync)
             .WithName("GetChiantiWorkflowResult").Produces<ColourIntensityCalculation>()
@@ -60,10 +62,12 @@ internal static class WorkflowRunEndpoints
             .Produces<ApiErrorResponse>(StatusCodes.Status403Forbidden)
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
             .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
+        WorkflowFormulaTraceEndpoints.MapRunFormulaTrace(group);
         group.MapPost("", StartAsync)
             .WithName("StartChiantiWorkflowRun").Produces<WorkflowRun>(StatusCodes.Status201Created)
             .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
-            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
         group.MapPost("/{runId:guid}/scan", BeginScanAsync)
             .WithName("BeginChiantiWorkflowScan").Produces<WorkflowRun>()
             .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
@@ -111,10 +115,12 @@ internal static class WorkflowRunEndpoints
 
         var (calculation, workflow, result, manifest) = loaded!;
         var input = calculation.Input;
+        if (input.PathLengthMm is not double path || calculation.Config.ReferencePathLengthMm is not double reference)
+            return WorkflowResultNotFound();
         return Results.Ok(new ColourIntensityCalculation(targetId,
             new(workflow.RunId, workflow.CalculationNodeId, input.AcquisitionId, input.ArtifactId, input.OperationId,
-                input.ContentSha256, input.PointCount, input.PathLengthMm),
-            calculation.Config.FormulaRevision, calculation.Config.ReferencePathLengthMm, result.Readings, result.Value,
+                input.ContentSha256, input.PointCount, path),
+            calculation.Config.FormulaRevision, reference, result.Readings, result.Value,
             calculation.Config, manifest));
     }
 
@@ -187,15 +193,20 @@ internal static class WorkflowRunEndpoints
                 ? calcExec.NodeTitle
                 : stepTitles.GetValueOrDefault(workflow.CalculationNodeId, workflow.CalculationNodeId);
 
-            registeredResults.Add(new(
-                workflow.CalculationNodeId,
-                nodeTitle,
-                calculationId,
-                calculation.Input,
-                calculation.Config,
-                result,
-                manifest,
-                calculation.Provenance));
+            if (result.Outputs is { } outputs)
+            {
+                var registered = (registration.Steps ?? []).Where(step => step.CalculationId == calculationId).ToArray();
+                if (!registered.SequenceEqual(outputs.Select(output => new WorkflowRegisteredStep(calculationId,
+                        workflow.CalculationNodeId, output.StepNumber, output.VariableName))))
+                    return Results.Conflict(new ApiErrorResponse("CalculationRegistrationInputMismatch", "缺少匹配的已登记计算步骤。"));
+                foreach (var output in outputs)
+                    registeredResults.Add(new(workflow.CalculationNodeId, nodeTitle, calculationId, calculation.Input,
+                        calculation.Config, result with { Value = output.Value, Unit = output.Unit, Outputs = null, ScalarValues =
+                            new Dictionary<string, double>() }, manifest, calculation.Provenance, output.StepNumber, output.VariableName));
+            }
+            else
+                registeredResults.Add(new(workflow.CalculationNodeId, nodeTitle, calculationId, calculation.Input,
+                    calculation.Config, ScientificCalculationEndpoints.DisplayResult(result), manifest, calculation.Provenance));
         }
 
         var confirmations = (run.Waits ?? [])
@@ -306,7 +317,7 @@ internal static class WorkflowRunEndpoints
 
         return await WithTargetAsync(request.InstrumentId, services, async (target, coordinator) =>
         {
-            var result = await runs.ConfirmPreparationAsync(runId, waitId, request.ResponseKey, name, ct, target);
+            var result = await runs.ConfirmPreparationAsync(runId, waitId, request.ResponseKey, name, ct, target, request.SampleInput);
             if (result.ClaimedScan is { } scan)
             {
                 await coordinator.SubmitAsync(runId, run.Sample.Name, scan, ApplicationStopping(services));
@@ -325,7 +336,8 @@ internal static class WorkflowRunEndpoints
         }
 
         async Task<IResult> ConfirmWaitAsync() =>
-            PreparationResponse(await runs.ConfirmPreparationAsync(runId, waitId, request.ResponseKey, name, ct));
+            PreparationResponse(await runs.ConfirmPreparationAsync(runId, waitId, request.ResponseKey, name, ct,
+                sampleInput: request.SampleInput));
     }
 
     private static async Task<IResult> BeginScanAsync(Guid runId, BeginScanRequest request,
@@ -423,6 +435,10 @@ internal static class WorkflowRunEndpoints
         WorkflowPreparationStatus.RunNotFound => RunNotFound(),
         WorkflowPreparationStatus.WaitMismatch =>
             Results.Conflict(new ApiErrorResponse("PreparationWaitMismatch", "此待办确认不属于当前运行步骤。")),
+        WorkflowPreparationStatus.SampleRowMismatch =>
+            Results.Conflict(new ApiErrorResponse("PreparationSampleRowMismatch", "此样品行不属于当前运行。")),
+        WorkflowPreparationStatus.InvalidSampleInput =>
+            Results.BadRequest(new ApiErrorResponse("InvalidPreparationSampleInput", result.Reason!)),
         _ => Results.Conflict(new ApiErrorResponse("PreparationResponseConflict", "此待办确认已由另一响应结算。")),
     };
 
@@ -477,7 +493,9 @@ internal static class WorkflowRunEndpoints
         ProcessingConfigSnapshot Config,
         CalculationResult Result,
         CalculationResultManifest ResultManifest,
-        CalculationProvenance? Provenance);
+        CalculationProvenance? Provenance,
+        int? StepNumber = null,
+        string? VariableName = null);
 
     public sealed record WorkflowRegisteredConfirmation(
         string NodeId,
@@ -505,5 +523,6 @@ internal static class WorkflowRunEndpoints
     private sealed record BeginScanRequest(string? InstrumentId);
     private sealed record CreateSampleRequest(string? Name);
     private sealed record StartWorkflowRunRequest(Guid SampleId, Guid RevisionId);
-    private sealed record ConfirmPreparationRequest(Guid ResponseKey, string? OperatorName, string? InstrumentId = null);
+    private sealed record ConfirmPreparationRequest(Guid ResponseKey, string? OperatorName, string? InstrumentId = null,
+        WorkflowSampleInputSubmission? SampleInput = null);
 }

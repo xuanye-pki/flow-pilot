@@ -1,3 +1,5 @@
+using System.Text.Json;
+using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.ScientificData.Contracts.SpFormat;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
 using FlowPilot.Modules.ScientificProcessing.Contracts;
@@ -7,7 +9,9 @@ namespace FlowPilot.Server;
 internal sealed class ManagedCalculationSpectrumSource(IManagedSpectrumStorage storage, ISpSpectrumCodec codec)
     : ICalculationSpectrumSource
 {
-    public async Task<FrozenSpectrum> ReadAsync(Guid artifactId, double pathLengthMm, WorkflowCalculationOrigin? workflow,
+    private static readonly JsonSerializerOptions MethodJson = new(JsonSerializerDefaults.Web);
+
+    public async Task<FrozenSpectrum> ReadAsync(Guid artifactId, double? pathLengthMm, WorkflowCalculationOrigin? workflow,
         CancellationToken ct)
     {
         (ArtifactRecord Artifact, byte[] Content)? published;
@@ -63,9 +67,38 @@ internal sealed class ManagedCalculationSpectrumSource(IManagedSpectrumStorage s
             return new(input, "", "", [], []);
         }
 
+        var unit = spectrum.Y.UnitType switch
+        {
+            SpUnitType.Absorbance => "Abs",
+            SpUnitType.PercentTransmittance => "%T",
+            SpUnitType.Intensity => "Energy",
+            _ => spectrum.Y.UnitType.ToString(),
+        };
         return new(input, spectrum.X.UnitType == SpUnitType.Nanometer ? "nm" : spectrum.X.UnitType.ToString(),
-            spectrum.Y.UnitType == SpUnitType.Absorbance ? "Abs" : spectrum.Y.UnitType.ToString(),
-            spectrum.X.Values, spectrum.Y.Values);
+            unit, spectrum.X.Values, spectrum.Y.Values, workflow is null ? null : ReadPhoenixGrid(metadata, unit));
+    }
+
+    private static FormulaSpectrum? ReadPhoenixGrid(SpAcquisitionMetadata metadata, string unit)
+    {
+        if (metadata.WavelengthEncoding is null)
+            return null;
+        if (metadata.WavelengthEncoding != SpAcquisitionMetadata.PhoenixBinary32WavelengthEncoding)
+            throw new InvalidDataException("正式原谱包含不支持的波长坐标编码。");
+
+        try
+        {
+            if (metadata.MethodSnapshotJson is { } json &&
+                JsonSerializer.Deserialize<PassiveScanMethodSnapshot>(json, MethodJson) is { } method &&
+                method.StartWavelengthNm is >= 190 and <= 1100 && method.EndWavelengthNm is >= 190 and <= 1100 &&
+                method.IntervalNm is >= 0.05 and <= 10)
+                return new(method.StartWavelengthNm, method.EndWavelengthNm, method.IntervalNm, unit);
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException("正式 Phoenix 原谱的冻结采样网格无法读取。", ex);
+        }
+
+        throw new InvalidDataException("正式 Phoenix 原谱缺少有效的冻结采样网格。");
     }
 }
 
@@ -91,7 +124,7 @@ internal sealed class ScientificCalculationRecovery(IScientificCalculations calc
         {
             try
             {
-                foreach (var id in await calculations.ListPendingAsync(stoppingToken))
+                foreach (var id in await calculations.ListPendingIndependentAsync(stoppingToken))
                 {
                     try
                     {

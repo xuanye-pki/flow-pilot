@@ -218,11 +218,6 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
         Assert.Equal(1, harness.Simulator.Faults.ObservedPassiveScanCommands);
         Assert.Equal(0, _resultCoordinatorLogger.LimitWarnings);
 
-        var legacyResult = (await harness.HttpClient.GetFromJsonAsync<JsonObject>($"/api/workflows/chianti/runs/{runId}/result"))!;
-        Assert.Equal(7.7, legacyResult["value"]!.GetValue<double>(), precision: 3);
-        Assert.Equal(2.0, legacyResult["input"]!["pathLengthMm"]!.GetValue<double>());
-        Assert.Equal(10.0, legacyResult["referencePathLengthMm"]!.GetValue<double>());
-
         var registration = (await harness.HttpClient.GetFromJsonAsync<JsonObject>($"/api/workflows/chianti/runs/{runId}/results"))!;
         Assert.Equal(runId, registration["runId"]!.GetValue<Guid>());
         Assert.Equal(workflowV1Id, registration["revision"]!["revisionId"]!.GetValue<Guid>());
@@ -244,7 +239,8 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
         var calc = Assert.Single(registration["results"]!.AsArray())!;
         var calculationId = calc["calculationId"]!.GetValue<Guid>();
         Assert.Equal("colour", calc["calculationNodeId"]!.GetValue<string>());
-        Assert.Equal("wine-colour-intensity/v1", calc["config"]!["configId"]!.GetValue<string>());
+        Assert.Equal("workflow/chianti-colour-analysis/colour", calc["config"]!["configId"]!.GetValue<string>());
+        Assert.Equal("ColourIntensity", calc["variableName"]!.GetValue<string>());
         Assert.Equal(7.7, calc["result"]!["value"]!.GetValue<double>(), precision: 3);
         Assert.Equal(calculationId, calc["provenance"]!["calculationId"]!.GetValue<Guid>());
         var calcArtifact = await harness.HttpClient.GetByteArrayAsync($"/api/scientific-calculations/{calculationId}/artifact");
@@ -258,13 +254,14 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
     }
 
     [PostgresRequiredFact]
-    public async Task PercentTransmittanceSpectrumRetainsEvidenceAndFailedCalculationWithoutRegistration()
+    public async Task FractionalPercentTransmittanceUsesTheExactRecordedPhoenixPoint()
     {
         var connectionString = GetPostgresConnectionString()!;
         var harness = await StartFullStackAsync(connectionString);
 
-        var (_, percentTMethodRevId) = await CreateAndPublishChiantiMethodAsync(harness.HttpClient, "PercentTransmittance");
-        var workflowRevId = await SaveAndPublishChiantiV1Async(harness.HttpClient, percentTMethodRevId);
+        var (_, percentTMethodRevId) = await CreateAndPublishChiantiMethodAsync(harness.HttpClient, "PercentTransmittance",
+            startNm: 421, endNm: 420, intervalNm: 0.1);
+        var workflowRevId = await SaveAndPublishChiantiV1Async(harness.HttpClient, percentTMethodRevId, WorkflowFormulaFixtures.PercentTransmittance);
         var sampleId = await CreateSampleAsync(harness.HttpClient, "Chianti 1");
 
         using var startRunResp = await harness.HttpClient.PostAsJsonAsync("/api/workflows/chianti/runs",
@@ -278,24 +275,19 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
             new { responseKey = Guid.NewGuid(), operatorName = "Operator Chen", instrumentId = harness.InstrumentId });
         Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
 
-        var attention = await WaitForRunStatusAsync(harness.HttpClient, $"/api/workflows/chianti/runs/{runId}", "CalculationNeedsAttention");
-        Assert.Equal("InvalidScientificInput", attention["result"]!["failureCode"]!.GetValue<string>());
-        var failedCalcId = attention["result"]!["calculationId"]!.GetValue<Guid>();
-        Assert.NotEqual(Guid.Empty, failedCalcId);
-
-        var calc = await harness.HttpClient.GetFromJsonAsync<CalculationExecution>($"/api/scientific-calculations/{failedCalcId}");
-        Assert.Equal("Failed", calc!.Status);
-        Assert.Equal("InvalidScientificInput", calc.Diagnostic!.Code);
-
-        var acqId = attention["scan"]!["output"]!["acquisitionId"]!.GetValue<Guid>();
+        var runUrl = $"/api/workflows/chianti/runs/{runId}";
+        var completed = await WaitForRunStatusAsync(harness.HttpClient, runUrl, "Completed");
+        var acqId = completed["scan"]!["output"]!["acquisitionId"]!.GetValue<Guid>();
         var spBytes = await harness.HttpClient.GetByteArrayAsync($"/api/acquisitions/{acqId}/sp");
         var decoded = harness.SpCodec.Decode(spBytes);
-        Assert.Equal(SpUnitType.PercentTransmittance, decoded.DSets["Spectrum"].Y.UnitType);
-
-        using var resultResp = await harness.HttpClient.GetAsync($"/api/workflows/chianti/runs/{runId}/result");
-        Assert.Equal(HttpStatusCode.NotFound, resultResp.StatusCode);
-        using var resultsResp = await harness.HttpClient.GetAsync($"/api/workflows/chianti/runs/{runId}/results");
-        Assert.Equal(HttpStatusCode.NotFound, resultsResp.StatusCode);
+        var spectrum = decoded.DSets["Spectrum"];
+        Assert.Equal(SpUnitType.PercentTransmittance, spectrum.Y.UnitType);
+        Assert.Equal(SpAcquisitionMetadata.PhoenixBinary32WavelengthEncoding, decoded.AcquisitionMetadata!.WavelengthEncoding);
+        var point = Assert.Single(spectrum.X.Values.Zip(spectrum.Y.Values), pair => pair.First == (double)420.1f);
+        var registration = (await harness.HttpClient.GetFromJsonAsync<JsonObject>(runUrl + "/results"))!;
+        var result = Assert.Single(registration["results"]!.AsArray())!;
+        Assert.Equal("%T", result["result"]!["unit"]!.GetValue<string>());
+        Assert.Equal(point.Second, result["result"]!["value"]!.GetValue<double>());
         Assert.Equal(1, harness.Simulator.Faults.ObservedPassiveScanCommands);
     }
 
@@ -335,15 +327,15 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
         var colour = results[0]!;
         var hue = results[1]!;
         Assert.Equal("colour", colour["calculationNodeId"]!.GetValue<string>());
-        Assert.Equal("wine-colour-intensity/v1", colour["config"]!["configId"]!.GetValue<string>());
+        Assert.Equal("workflow/chianti-colour-analysis/colour", colour["config"]!["configId"]!.GetValue<string>());
         Assert.Equal(7.7, colour["result"]!["value"]!.GetValue<double>(), precision: 3);
         Assert.Equal("Abs", colour["result"]!["unit"]!.GetValue<string>());
         Assert.Equal(spectrumArtifactId, colour["input"]!["artifactId"]!.GetValue<Guid>());
 
         Assert.Equal("hue", hue["calculationNodeId"]!.GetValue<string>());
-        Assert.Equal("wine-hue/v1", hue["config"]!["configId"]!.GetValue<string>());
+        Assert.Equal("workflow/chianti-colour-analysis/hue", hue["config"]!["configId"]!.GetValue<string>());
         Assert.Equal(0.9, hue["result"]!["value"]!.GetValue<double>(), precision: 3);
-        Assert.Equal("1", hue["result"]!["unit"]!.GetValue<string>());
+        Assert.Null(hue["result"]!["unit"]);
         Assert.Equal(spectrumArtifactId, hue["input"]!["artifactId"]!.GetValue<Guid>());
 
         var colourId = colour["calculationId"]!.GetValue<Guid>();
@@ -459,10 +451,10 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
         var spectrumArtifactId = v2Acq["artifactId"]!.GetValue<Guid>();
         var v2Results = v2Registration["results"]!.AsArray();
         Assert.Equal(2, v2Results.Count);
-        Assert.Equal("wine-colour-intensity/v1", v2Results[0]!["config"]!["configId"]!.GetValue<string>());
+        Assert.Equal("workflow/chianti-colour-analysis/colour", v2Results[0]!["config"]!["configId"]!.GetValue<string>());
         Assert.Equal(7.7, v2Results[0]!["result"]!["value"]!.GetValue<double>(), precision: 3);
         Assert.Equal(spectrumArtifactId, v2Results[0]!["input"]!["artifactId"]!.GetValue<Guid>());
-        Assert.Equal("wine-hue/v1", v2Results[1]!["config"]!["configId"]!.GetValue<string>());
+        Assert.Equal("workflow/chianti-colour-analysis/hue", v2Results[1]!["config"]!["configId"]!.GetValue<string>());
         Assert.Equal(0.9, v2Results[1]!["result"]!["value"]!.GetValue<double>(), precision: 3);
         Assert.Equal(spectrumArtifactId, v2Results[1]!["input"]!["artifactId"]!.GetValue<Guid>());
         Assert.NotEqual(
@@ -498,7 +490,7 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
         var v1Registration = (await harness.HttpClient.GetFromJsonAsync<JsonObject>(
             $"/api/workflows/chianti/runs/{v1RunId}/results"))!;
         var v1SingleResult = Assert.Single(v1Registration["results"]!.AsArray())!;
-        Assert.Equal("wine-colour-intensity/v1", v1SingleResult["config"]!["configId"]!.GetValue<string>());
+        Assert.Equal("workflow/chianti-colour-analysis/colour", v1SingleResult["config"]!["configId"]!.GetValue<string>());
         var v1SingleConfirmation = Assert.Single(v1Registration["confirmations"]!.AsArray())!;
         Assert.Equal("preparation", v1SingleConfirmation["role"]!.GetValue<string>());
     }
@@ -721,6 +713,7 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
         builder.Services.AddMethodsPersistence(connectionString);
         builder.Services.AddSingleton<IMethodRevisionLookupPort, MethodRevisionLookupPortAdapter>();
         builder.Services.AddSamplesPersistence(connectionString);
+        builder.Services.AddSingleton<IWorkflowSampleInputStore, WorkflowSampleInputStoreAdapter>();
         builder.Services.AddScientificCalculations(connectionString);
         builder.Services.AddCalculationArtifactStorage(connectionString);
         builder.Services.AddSingleton<ICalculationSpectrumSource, ManagedCalculationSpectrumSource>();
@@ -884,18 +877,17 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
     }
 
     private static async Task<(Guid MethodId, Guid RevisionId)> CreateAndPublishChiantiMethodAsync(
-        HttpClient client, string measurementMode)
+        HttpClient client, string measurementMode, double startNm = 780, double endNm = 380, double intervalNm = 1)
     {
         using var createResp = await client.PostAsJsonAsync("/api/methods", new
         {
             name = $"Chianti 可见光 ({measurementMode})",
-            description = "780-380 nm 1 nm",
             parameters = new
             {
-                startWavelengthNm = 780.0,
-                endWavelengthNm = 380.0,
-                intervalNm = 1.0,
-                scanSpeedCode = 7,
+                startWavelengthNm = startNm,
+                endWavelengthNm = endNm,
+                intervalNm,
+                scanSpeedCode = intervalNm < 0.2 ? 5 : 7,
                 measurementMode,
                 slitBandwidthNm = 1.0,
                 uvLampEnabled = false,
@@ -912,12 +904,14 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
         return (methodId, revisionId);
     }
 
-    private static async Task<Guid> SaveAndPublishChiantiV1Async(HttpClient client, Guid methodRevisionId)
+    private static async Task<Guid> SaveAndPublishChiantiV1Async(HttpClient client, Guid methodRevisionId,
+        string formula = WorkflowFormulaFixtures.Colour)
     {
         var draft = (await client.GetFromJsonAsync<JsonObject>("/api/workflows/chianti/draft"))!;
         var definition = draft["definition"]!.AsObject();
         var scanNode = definition["nodes"]!.AsArray().Single(node => node!["typeId"]!.GetValue<string>() == "measurement.scan")!;
         scanNode["config"]!["methodRevisionId"] = methodRevisionId.ToString();
+        definition["nodes"]![2]!["config"] = JsonNode.Parse(formula);
 
         using var saved = await client.PutAsJsonAsync("/api/workflows/chianti/draft", new
         {
@@ -944,8 +938,8 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
               "nodes": [
                 {"id":"prepare","title":"制样确认","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"完成制样并确认样品已就绪。"}},
                 {"id":"scan","title":"可见光扫描","typeId":"measurement.scan","typeVersion":"1.0.0","config":{"methodRevisionId":"{{{methodRevisionId}}}"}},
-                {"id":"colour","title":"色强计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-colour-intensity/v1","pathlengthMm":2}},
-                {"id":"hue","title":"色调计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-hue/v1","pathlengthMm":2}},
+                {"id":"colour","title":"色强计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{{{WorkflowFormulaFixtures.Colour}}}},
+                {"id":"hue","title":"色调计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{{{WorkflowFormulaFixtures.Hue}}}},
                 {"id":"register","title":"结果登记","typeId":"result.register","typeVersion":"1.0.0","config":{}}
               ],
               "edges": [
@@ -988,8 +982,8 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
               "nodes": [
                 {"id":"prepare","title":"制样确认","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"完成制样并确认样品已就绪。","role":"preparation"}},
                 {"id":"scan","title":"可见光扫描","typeId":"measurement.scan","typeVersion":"1.0.0","config":{"methodRevisionId":"{{{methodRevisionId}}}"}},
-                {"id":"colour","title":"色强计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-colour-intensity/v1","pathlengthMm":2}},
-                {"id":"hue","title":"色调计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-hue/v1","pathlengthMm":2}},
+                {"id":"colour","title":"色强计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{{{WorkflowFormulaFixtures.Colour}}}},
+                {"id":"hue","title":"色调计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{{{WorkflowFormulaFixtures.Hue}}}},
                 {"id":"review","title":"结果复核","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"复核色强与色调结果，确认后再登记。","role":"review"}},
                 {"id":"register","title":"结果登记","typeId":"result.register","typeVersion":"1.0.0","config":{}}
               ],

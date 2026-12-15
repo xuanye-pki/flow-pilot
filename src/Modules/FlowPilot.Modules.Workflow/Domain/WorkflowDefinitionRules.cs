@@ -42,8 +42,7 @@ internal static class WorkflowDefinitionRules
         WorkflowDefinition definition,
         IWorkflowDependencyLookup dependencies,
         IWorkflowFormulaValidator formulaValidator,
-        CancellationToken ct = default,
-        bool publishing = false)
+        CancellationToken ct = default)
     {
         var issues = CheckStructure(definition, out var formulas);
         if (issues.Count > 0)
@@ -94,23 +93,33 @@ internal static class WorkflowDefinitionRules
                     b.From.PortId == "spectrum" && order.TryGetValue(b.From.NodeId, out var from) &&
                     order.TryGetValue(id, out var to) && from < to).ToArray();
                 var source = sources.Length == 1 ? steps.GetValueOrDefault(sources[0].From.NodeId) : null;
-                var diagnostics = formulaValidator.Validate(id, formula, source?.Scan);
+                var analysis = formulaValidator.Analyze(id, formula, source?.Scan);
                 // Binding, ordering and method lookup failures already identify the missing source.
-                issues.AddRange(source is null ? diagnostics.Where(i => i.Code != "SpectrumRequired") : diagnostics);
-            }
+                issues.AddRange(source is null ? analysis.Issues.Where(i => i.Code != "SpectrumRequired") : analysis.Issues);
+                if (source?.Scan is null) continue;
 
-            // Inline drafts can validate, but cannot produce a legacy execution plan.
-            if (publishing && issues.Count == 0)
-                issues.AddRange(formulas.Keys.Select(id =>
-                    new WorkflowIssue("InlinePublicationUnavailable", "内联方程暂不支持发布。", id)));
-            return (null, issues);
+                if (formula.NumericVariables.Count > 0 && !steps.Values.Any(step =>
+                    step.ManualConfirmation?.Role == ChiantiWorkflow.PreparationRole && order[step.Id] < order[source.Id]))
+                    issues.Add(new("SamplePreparationRequired",
+                        "使用样品行字段时，关联采集之前必须经过制样确认。", NodeId: id));
+
+                if (analysis.Issues.Count > 0) continue;
+
+                var node = definition.Nodes.Single(n => n.Id == id);
+                var snapshot = WorkflowFormulas.Freeze(definition.DefinitionId, id, formula, sources[0].From, analysis);
+                steps.Add(id, new(node.Id, node.Title, node.TypeId, node.TypeVersion,
+                    Processing: new(snapshot.ConfigId, node.Title, snapshot.FormulaRevision, null, null, snapshot)));
+            }
         }
 
         return issues.Count == 0
             ? (new WorkflowExecutionPlan(
                 definition.Title,
                 order.OrderBy(pair => pair.Value).Select(pair => steps[pair.Key]).ToArray(),
-                definition.Bindings), issues)
+                definition.Bindings,
+                WorkflowFormulas.FormatVersion,
+                formulas.Values.SelectMany(formula => formula.NumericVariables)
+                    .DistinctBy(field => field.Name, StringComparer.Ordinal).ToArray()), issues)
             : (null, issues);
     }
 
@@ -304,37 +313,9 @@ internal static class WorkflowDefinitionRules
             }
 
             case ChiantiWorkflow.Processing:
-            {
-                var pathlength = config.GetProperty("pathlengthMm").GetDouble();
-                var configId = config.GetProperty("configId").GetString();
-                var valid = true;
-
-                if (!double.IsFinite(pathlength) || pathlength <= 0)
-                {
-                    issues.Add(new("InvalidNodeParameters", $"「{node.Title}」的光程须大于 0。", NodeId: node.Id));
-                    valid = false;
-                }
-
-                if (string.IsNullOrWhiteSpace(configId))
-                {
-                    issues.Add(new("ProcessingConfigRequired", $"请为「{node.Title}」选择处理配置。", NodeId: node.Id));
-                    return null;
-                }
-
-                var summary = await dependencies.LookupProcessingConfigAsync(configId, ct);
-                if (summary is null)
-                {
-                    issues.Add(new("ProcessingConfigUnavailable", $"处理配置「{configId}」当前不可用。", NodeId: node.Id));
-                    return null;
-                }
-
-                return valid
-                    ? step with
-                    {
-                        Processing = new(summary.ConfigId, summary.DisplayName, summary.FormulaRevision, summary.OutputUnit, pathlength),
-                    }
-                    : null;
-            }
+                issues.Add(new("WorkflowLegacyProcessingUnsupported",
+                    $"「{node.Title}」的旧目录处理配置仅支持独立重处理，请改用工作流处理步骤。", NodeId: node.Id));
+                return null;
 
             default:
                 return step;

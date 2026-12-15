@@ -170,6 +170,8 @@ flowchart TB
 
 首发运行中修改扫描参数只产生批内快照，适用于全部未扫描行；显式手动保存才会形成可供外部使用的方法新版本。
 
+首发自定义工作流按发布修订中的 `processing.processingConfigSnapshot` 执行。每个处理节点只有一个正式计算身份，`CalculationInput.SampleInput` 只记录该节点使用的确认值及来源行与输入修订。`CalculationExecution.Config` 保存冻结步骤及解释器依据；`CalculationExecution.Provenance.Steps` 按原步骤顺序记录实际 Processor、解析器、语义与函数版本。`WorkflowRegistrationExecution.Steps` 以计算和步骤标识关联选中输出；中间值只保存在计算产物。恢复先核验原计算的已提交产物，无产物且原实现不可用时保留阻塞诊断。独立重处理仍按 `configId` 和显式光程使用 v1；无量纲旧记录只在响应显示中省略单位，不改原产物。
+
 ## 数据绑定、科学值与消费资格
 
 | 模型 | 含义 | 权威 |

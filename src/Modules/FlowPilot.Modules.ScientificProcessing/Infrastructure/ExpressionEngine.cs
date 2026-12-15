@@ -16,16 +16,20 @@ internal sealed class ExpressionEngine(FunctionRegistry functions)
 
     public const string SemanticsVersion = "1";
 
-    public double Evaluate(string formula, IReadOnlyDictionary<string, double> variables)
+    public double Evaluate(string formula, IReadOnlyDictionary<string, double> variables,
+        string? spectrumName = null, ExactSpectrum? spectrum = null) =>
+        Evaluate(Parse(formula), variables, spectrumName, spectrum);
+
+    internal double Evaluate(LogicalExpression expression, IReadOnlyDictionary<string, double> variables,
+        string? spectrumName, ExactSpectrum? spectrum)
     {
-        var expression = Parse(formula);
         var bindings = new Dictionary<string, double>(variables.Count, StringComparer.Ordinal);
         foreach (var (name, value) in variables)
         {
             bindings.Add(name, RequireFinite(value, $"Variable '{name}'"));
         }
 
-        return EvaluateNode(expression, bindings, 1);
+        return EvaluateNode(expression, new(bindings, spectrumName, spectrum), 1);
     }
 
     internal static LogicalExpression Parse(string formula)
@@ -47,9 +51,19 @@ internal sealed class ExpressionEngine(FunctionRegistry functions)
         }
     }
 
-    internal double EvaluateConstant(LogicalExpression node) => EvaluateNode(node, [], 1);
+    internal double EvaluateConstant(LogicalExpression node) => EvaluateNode(node, new(new Dictionary<string, double>(), null, null), 1);
 
-    private double EvaluateNode(LogicalExpression node, Dictionary<string, double> bindings, int depth)
+    internal static IEnumerable<(string Name, int Arity)> FunctionSignatures(LogicalExpression node) => node switch
+    {
+        Function f => new[] { (f.Identifier.Name, f.Parameters.Count) }.Concat(f.Parameters.SelectMany(FunctionSignatures)),
+        BinaryExpression b => FunctionSignatures(b.LeftExpression).Concat(FunctionSignatures(b.RightExpression)),
+        UnaryExpression u => FunctionSignatures(u.Expression),
+        _ => [],
+    };
+
+    private sealed record Bindings(IReadOnlyDictionary<string, double> Numbers, string? SpectrumName, ExactSpectrum? Spectrum);
+
+    private double EvaluateNode(LogicalExpression node, Bindings bindings, int depth)
     {
         if (depth > MaxNodeDepth)
         {
@@ -61,7 +75,7 @@ internal sealed class ExpressionEngine(FunctionRegistry functions)
             ValueExpression { Value: int value } => value,
             ValueExpression { Value: long value } => value,
             ValueExpression { Value: double value } => RequireFinite(value, "Numeric literal"),
-            Identifier identifier => bindings.TryGetValue(identifier.Name, out var value)
+            Identifier identifier => bindings.Numbers.TryGetValue(identifier.Name, out var value)
                 ? value
                 : throw new ExpressionEvaluationException($"Variable '{identifier.Name}' is not bound."),
             UnaryExpression { Type: UnaryExpressionType.Positive } unary =>
@@ -74,7 +88,7 @@ internal sealed class ExpressionEngine(FunctionRegistry functions)
         };
     }
 
-    private double EvaluateBinary(BinaryExpression node, Dictionary<string, double> bindings, int depth)
+    private double EvaluateBinary(BinaryExpression node, Bindings bindings, int depth)
     {
         if (node.Type is not (BinaryExpressionType.Plus or BinaryExpressionType.Minus or BinaryExpressionType.Times or BinaryExpressionType.Div))
         {
@@ -95,9 +109,18 @@ internal sealed class ExpressionEngine(FunctionRegistry functions)
         return RequireFinite(result, $"Operator '{node.Type}'");
     }
 
-    private double EvaluateFunction(Function node, Dictionary<string, double> bindings, int depth)
+    private double EvaluateFunction(Function node, Bindings bindings, int depth)
     {
         var function = functions.Resolve(node.Identifier.Name, node.Parameters.Count);
+        if (function.EvaluateSpectrum is { } evaluateSpectrum)
+        {
+            if (bindings.Spectrum is null || (function.Arity == 2 &&
+                (node.Parameters[0] is not Identifier input || input.Name != bindings.SpectrumName)))
+                throw new ExpressionEvaluationException($"Function '{function.Name}' requires the predefined input spectrum.");
+            var x = EvaluateNode(node.Parameters[function.Arity - 1], bindings, depth + 1);
+            return RequireFinite(evaluateSpectrum(bindings.Spectrum, x), $"Function '{function.Name}'");
+        }
+
         var arguments = new double[node.Parameters.Count];
         for (var i = 0; i < arguments.Length; i++)
         {
@@ -106,7 +129,7 @@ internal sealed class ExpressionEngine(FunctionRegistry functions)
 
         try
         {
-            return RequireFinite(function.Evaluate(arguments), $"Function '{function.Name}'");
+            return RequireFinite(function.Evaluate!(arguments), $"Function '{function.Name}'");
         }
         catch (ArithmeticException exception)
         {

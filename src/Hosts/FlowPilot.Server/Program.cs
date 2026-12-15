@@ -77,6 +77,15 @@ using (singleInstanceLock)
     {
         // ADR-0005: Run embedded versioned SQL migrations ONLY after acquiring Server lock.
         await DatabaseMigrationRunner.MigrateAsync(singleInstanceLock, connectionString);
+        try
+        {
+            await WorkflowModule.VerifyWorkflowStorageAsync(connectionString);
+        }
+        catch (WorkflowCompatibilityException ex)
+        {
+            Console.Error.WriteLine($"[FlowPilot.Server] Fatal: {ex.Code}: {ex.Message}");
+            return 1;
+        }
     }
 
     var gateState = new RuntimeGateState();
@@ -136,6 +145,7 @@ using (singleInstanceLock)
         builder.Services.AddMethodsPersistence(storageOptions.ConnectionString);
         builder.Services.AddSingleton<IMethodRevisionLookupPort, MethodRevisionLookupPortAdapter>();
         builder.Services.AddSamplesPersistence(storageOptions.ConnectionString);
+        builder.Services.AddSingleton<IWorkflowSampleInputStore, WorkflowSampleInputStoreAdapter>();
         builder.Services.AddSingleton<WorkflowScanCoordinator>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<WorkflowScanCoordinator>());
         builder.Services.AddScientificCalculations(storageOptions.ConnectionString);

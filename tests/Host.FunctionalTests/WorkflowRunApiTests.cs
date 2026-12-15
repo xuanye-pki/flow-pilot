@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Globalization;
 using FlowPilot.DeviceHost.Instrument;
 using FlowPilot.DeviceHost.Protocol;
 using FlowPilot.DeviceHost.Storage;
@@ -38,6 +39,633 @@ public sealed class WorkflowRunApiTests
     private const string SamplesUrl = "/api/samples";
     private static readonly Guid TestMethodRevisionId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaa001");
     private static readonly Guid TestMethodId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbb001");
+
+    [PostgresRequiredFact]
+    public async Task DefaultInlineDraftPublishesAndStartsWithItsFrozenSampleFields()
+    {
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(
+            Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")!);
+        await using var app = await storage.StartServerAsync();
+        using var client = app.GetTestClient();
+        var draft = (await client.GetFromJsonAsync<JsonObject>(WorkflowUrl + "/draft"))!;
+        var definition = draft["definition"]!;
+        definition["nodes"]![1]!["config"]!["methodRevisionId"] = TestMethodRevisionId;
+        using var saved = await client.PutAsJsonAsync(WorkflowUrl + "/draft",
+            new { expectedVersion = draft["version"]!.GetValue<long>(), definition, positions = draft["positions"] });
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        var revisionId = await PublishAsync(client, (await saved.Content.ReadFromJsonAsync<JsonObject>())!["version"]!.GetValue<long>());
+        var sampleId = await CreateSampleAsync(client);
+        var run = await StartRunAsync(client, sampleId, revisionId);
+        Assert.Equal("WaitingForPreparation", run["status"]!.GetValue<string>());
+        var field = Assert.Single(run["currentWait"]!["sampleRow"]!["fields"]!.AsArray());
+        Assert.Equal("PathLength", field!["name"]!.GetValue<string>());
+        Assert.Equal("mm", field["unit"]!.GetValue<string>());
+    }
+
+    [PostgresRequiredFact]
+    public async Task PublishedFormulaTraceContainsOnlyFrozenDeclarationsAndVersionEvidence()
+    {
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(
+            Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")!);
+        await using var app = await storage.StartServerAsync();
+        using var client = app.GetTestClient();
+        var revisionId = await PublishGoldenAsync(client);
+        var url = $"{WorkflowUrl}/revisions/{revisionId}/nodes/colour/formula-trace";
+        var trace = (await client.GetFromJsonAsync<JsonObject>(url))!;
+        AssertGoldenFormulaTrace(trace);
+
+        await EditGoldenDraftAsync(client);
+        Assert.True(JsonNode.DeepEquals(trace, await client.GetFromJsonAsync<JsonObject>(url)));
+    }
+
+    private static void AssertFormulaTraceKeys(JsonNode node, params string[] keys) =>
+        Assert.Equal(keys.Order(StringComparer.Ordinal), node.AsObject().Select(pair => pair.Key).Order(StringComparer.Ordinal));
+
+    private static void AssertGoldenFormulaTrace(JsonObject trace, params string[] executionKeys)
+    {
+        AssertFormulaTraceKeys(trace, ["nodeId", "spectrum", "sampleFields", "steps", "formulaRevision",
+            "formatVersion", "numericPolicy", "frozenVersion", .. executionKeys]);
+        Assert.Equal("colour", trace["nodeId"]!.GetValue<string>());
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""
+            {"name":"Spectrum","type":"spectrum","unit":"Abs","sourceNodeId":"scan","sourcePortId":"spectrum"}
+            """), trace["spectrum"]));
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""
+            [{"name":"PathLength","type":"number","unit":"mm","source":"sampleRow","fieldName":"PathLength"}]
+            """), trace["sampleFields"]));
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""
+            [{"name":"A420","expression":"YVal(420)","unit":"Abs","registerResult":false},
+             {"name":"A520","expression":"YVal([Spectrum], 520)","unit":"Abs","registerResult":false},
+             {"name":"A620","expression":"YVal(620)","unit":"Abs","registerResult":false},
+             {"name":"Factor","expression":"10 / [PathLength]","unit":null,"registerResult":false},
+             {"name":"ColourIntensity","expression":"0 + [A420]*[Factor] + [A520]*[Factor] + [A620]*[Factor]","unit":"Abs","registerResult":true},
+             {"name":"Hue","expression":"[A420] / [A520]","unit":null,"registerResult":true}]
+            """), trace["steps"]));
+        var version = trace["frozenVersion"]!;
+        AssertFormulaTraceKeys(version, "processorId", "processorVersion", "parserVersion", "expressionSemanticsVersion", "functions");
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""
+            [{"name":"YVal","arity":1,"version":"1"},{"name":"YVal","arity":2,"version":"1"}]
+            """), version["functions"]));
+    }
+
+    [PostgresRequiredFact]
+    public async Task InlineNodesShareOneFormalSpectrumAndPublishOnlyTheirSelectedSteps()
+    {
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(
+            Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")!, managedSpectra: true);
+        var boundary = new SimulatedScanBoundary();
+        await using var app = await storage.StartServerAsync(boundary, enableResults: true);
+        using var client = app.GetTestClient();
+        var revisionId = await PublishDualProcessingAsync(client, inline: true);
+        var started = await StartRunAsync(client, await CreateSampleAsync(client), revisionId);
+        var url = $"{RunsUrl}/{started["runId"]!.GetValue<Guid>()}";
+        var waitId = started["preparation"]!["waitId"]!.GetValue<Guid>();
+        using var confirmed = await client.PostAsJsonAsync($"{url}/waits/{waitId}/confirm", new
+        {
+            responseKey = Guid.NewGuid(), operatorName = "Operator Chen", instrumentId = "chianti-simulator",
+        });
+        confirmed.EnsureSuccessStatusCode();
+        await boundary.PublishSpectrumAsync(app.Services.GetRequiredService<IManagedSpectrumStorage>(), null);
+        await WaitForStatusAsync(client, url, "Completed");
+        var record = (await client.GetFromJsonAsync<JsonObject>(url + "/results"))!;
+        var artifactId = Assert.Single(record["acquisitions"]!.AsArray())!["artifactId"]!.GetValue<Guid>();
+        var results = record["results"]!.AsArray();
+        Assert.Collection(results, item => Check(item!, "colour", 3, "Diff"), item => Check(item!, "hue", 1, "Point"));
+        Assert.Equal(0.34 - 1, results[0]!["result"]!["value"]!.GetValue<double>());
+        Assert.Null(results[0]!["result"]!["unit"]);
+        Assert.NotEqual(results[0]!["calculationId"]!.GetValue<Guid>(), results[1]!["calculationId"]!.GetValue<Guid>());
+        Assert.Single(boundary.Requests);
+
+        foreach (var (environment, remote) in new[] { ("Development", IPAddress.Parse("192.0.2.10")), ("Production", IPAddress.Loopback) })
+        {
+            await using var reviewer = await storage.StartServerAsync(SavedSpectrumFixture(), enableResults: true,
+                remoteAddress: remote, environmentName: environment);
+            using var reader = reviewer.GetTestClient();
+            foreach (var (index, node, step, name) in new[] { (0, "colour", 3, "Diff"), (1, "hue", 1, "Point") })
+            {
+                var calculationId = results[index]!["calculationId"]!.GetValue<Guid>();
+                var runTrace = await reader.GetFromJsonAsync<JsonObject>($"{url}/nodes/{node}/formula-trace");
+                var resultTrace = (await reader.GetFromJsonAsync<JsonObject>(
+                    $"{url}/results/{calculationId}/steps/{step}/formula-trace"))!;
+                Assert.True(JsonNode.DeepEquals(runTrace, resultTrace));
+                AssertFormulaTraceKeys(resultTrace, "nodeId", "spectrum", "sampleFields", "steps", "formulaRevision",
+                    "formatVersion", "numericPolicy", "frozenVersion", "status", "actualInputs", "executedVersions");
+                Assert.Equal(node, resultTrace["nodeId"]!.GetValue<string>());
+                Assert.Equal(name, resultTrace["steps"]![step - 1]!["name"]!.GetValue<string>());
+                Assert.Empty(resultTrace["actualInputs"]!.AsArray());
+                var revisionTrace = await reader.GetFromJsonAsync<JsonObject>(
+                    $"{WorkflowUrl}/revisions/{revisionId}/nodes/{node}/formula-trace");
+                Assert.True(JsonNode.DeepEquals(revisionTrace!["steps"], resultTrace["steps"]));
+                using var artifact = await reader.GetAsync($"/api/scientific-calculations/{calculationId}/artifact");
+                Assert.Equal(HttpStatusCode.Forbidden, artifact.StatusCode);
+            }
+            using var fullResults = await reader.GetAsync(url + "/results");
+            using var fullResult = await reader.GetAsync(url + "/result");
+            var id = results[0]!["calculationId"]!.GetValue<Guid>();
+            using var configList = await reader.GetAsync("/api/scientific-calculations/configs");
+            using var calculation = await reader.GetAsync($"/api/scientific-calculations/{id}");
+            using var submit = await reader.PostAsJsonAsync("/api/scientific-calculations",
+                new IndependentCalculationRequest(Guid.NewGuid(), artifactId, "wine-hue/v1", 1));
+            Assert.All(new[] { fullResults, fullResult, configList, calculation, submit },
+                response => Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode));
+        }
+
+        var damagedId = results[0]!["calculationId"]!.GetValue<Guid>();
+        await storage.SwapCalculationFunctionsAsync(damagedId);
+        using (var swapped = await client.GetAsync($"{url}/nodes/colour/formula-trace"))
+            await AssertCompatibilityErrorAsync(swapped, HttpStatusCode.Conflict, "WorkflowFormulaTraceEvidenceUnavailable");
+        await storage.RemoveCalculationProvenanceAsync(damagedId);
+        foreach (var path in new[] { $"{url}/nodes/colour/formula-trace", $"{url}/results/{damagedId}/steps/3/formula-trace" })
+        {
+            using var response = await client.GetAsync(path);
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            var error = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+            Assert.Equal("WorkflowFormulaTraceEvidenceUnavailable", error["code"]!.GetValue<string>());
+        }
+
+        void Check(JsonNode item, string node, int step, string name)
+        {
+            Assert.Equal(artifactId, item["input"]!["artifactId"]!.GetValue<Guid>());
+            Assert.Equal(node, item["calculationNodeId"]!.GetValue<string>());
+            Assert.Equal(step, item["stepNumber"]!.GetValue<int>());
+            Assert.Equal(name, item["variableName"]!.GetValue<string>());
+            Assert.Null(item["input"]!["sampleInput"]);
+        }
+    }
+
+    [PostgresRequiredTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FrozenGoldenFormulaUsesEachConfirmedInputAndRegistersTheOriginalOutputsAfterRestart(bool afterPublication)
+    {
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(
+            Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")!, managedSpectra: true);
+        var fixture = ReadGoldenChianti();
+        var one = new SimulatedScanBoundary { FrozenValues = fixture };
+        var two = new SimulatedScanBoundary { FrozenValues = fixture };
+        Guid revisionId;
+        Guid sampleId;
+        WorkflowPreparationReceipt oneReceipt;
+        string oneUrl;
+        await using (var app = await storage.StartServerAsync(one, enableResults: true))
+        {
+            using var client = app.GetTestClient();
+            revisionId = await PublishGoldenAsync(client);
+            sampleId = await CreateSampleAsync(client);
+            (oneUrl, oneReceipt) = await ConfirmAsync(client, sampleId, revisionId, 1);
+            var trace = await ReadRunTrace(client, oneUrl);
+            AssertGoldenFormulaTrace(trace, "status");
+            Assert.Equal("Pending", trace["status"]!.GetValue<string>());
+        }
+
+        CalculationExecution oneCalculation;
+        var equivalents = new Dictionary<(string ConfigId, int Path), long>();
+        await using (var app = await storage.StartServerAsync(one, enableResults: true))
+        {
+            using var client = app.GetTestClient();
+            var spectra = app.Services.GetRequiredService<IManagedSpectrumStorage>();
+            await one.PublishSpectrumAsync(spectra, null);
+            var completed = await AwaitGoldenStatusAsync(client, oneUrl, "Completed");
+            oneCalculation = await VerifyEvidenceAsync(client, completed, oneReceipt, 1);
+            var artifactId = oneCalculation.Input.ArtifactId;
+            foreach (var config in new[] { "wine-colour-intensity/v1", "wine-hue/v1" })
+                foreach (var path in new[] { 1, 2 })
+                {
+                    var independent = await SubmitCalculationAsync(client, new(Guid.NewGuid(), artifactId, config, path));
+                    equivalents[(config, path)] = Bits(independent.Result!.Value);
+                }
+        }
+
+        var interruption = new InterruptedPublication(afterPublication);
+        WorkflowPreparationReceipt twoReceipt;
+        string twoUrl;
+        Guid acceptedId;
+        await using (var app = await storage.StartServerAsync(two, enableResults: true, enableRecovery: false,
+            wrapArtifacts: interruption.Wrap))
+        {
+            using var client = app.GetTestClient();
+            (twoUrl, twoReceipt) = await ConfirmAsync(client, sampleId, revisionId, 2);
+            await two.PublishSpectrumAsync(app.Services.GetRequiredService<IManagedSpectrumStorage>(), null);
+            acceptedId = await interruption.Interrupted.Task.WaitAsync(TimeSpan.FromSeconds(8));
+            var accepted = await client.GetFromJsonAsync<CalculationExecution>($"/api/scientific-calculations/{acceptedId}");
+            Assert.Equal("Accepted", accepted!.Status);
+            Assert.Equal(twoReceipt.SampleInput!.InputRevisionId, accepted.Input.SampleInput!.InputRevisionId);
+            var trace = await ReadRunTrace(client, twoUrl);
+            AssertGoldenFormulaTrace(trace, "status", "actualInputs");
+            AssertActualPath(trace, 2);
+        }
+
+        if (!afterPublication)
+        {
+            await using var app = await storage.StartServerAsync(two, enableResults: true, executorUnavailable: true);
+            using var client = app.GetTestClient();
+            var blocked = await AwaitGoldenStatusAsync(client, twoUrl, "CalculationNeedsAttention");
+            Assert.Equal("FrozenVersionUnavailable", blocked["result"]!["failureCode"]!.GetValue<string>());
+            Assert.Equal(acceptedId, blocked["result"]!["calculationId"]!.GetValue<Guid>());
+        }
+
+        await using (var app = await storage.StartServerAsync(two, enableResults: true,
+            spectrumUnavailable: afterPublication, executorUnavailable: afterPublication))
+        {
+            using var client = app.GetTestClient();
+            var completed = await AwaitGoldenStatusAsync(client, twoUrl, "Completed");
+            var twoCalculation = await VerifyEvidenceAsync(client, completed, twoReceipt, 2);
+            Assert.Equal(acceptedId, twoCalculation.CalculationId);
+            Assert.NotEqual(oneCalculation.Input.SampleInput!.RowId, twoCalculation.Input.SampleInput!.RowId);
+            Assert.NotEqual(oneCalculation.Input.SampleInput.InputRevisionId, twoCalculation.Input.SampleInput.InputRevisionId);
+            Assert.Equal(oneCalculation.Config.FormulaRevision, twoCalculation.Config.FormulaRevision);
+            foreach (var (calculation, path) in new[] { (oneCalculation, 1), (twoCalculation, 2) })
+            {
+                var outputs = calculation.Result!.Outputs!;
+                Assert.Equal(equivalents[("wine-colour-intensity/v1", path)], Bits(outputs[0].Value));
+                Assert.Equal(equivalents[("wine-hue/v1", path)], Bits(outputs[1].Value));
+            }
+            Assert.Equal(Bits(oneCalculation.Result!.Outputs![0].Value / 2), Bits(twoCalculation.Result!.Outputs![0].Value));
+            Assert.Equal(Bits(oneCalculation.Result.Outputs[1].Value), Bits(twoCalculation.Result.Outputs[1].Value));
+
+            var results = (await client.GetFromJsonAsync<JsonObject>(twoUrl + "/results"))!["results"]!.AsArray();
+            Assert.Collection(results, row => CheckRegistration(row!, 5, "ColourIntensity", "Abs"),
+                row => CheckRegistration(row!, 6, "Hue", null));
+            Assert.Equal(2, completed["registration"]!["steps"]!.AsArray().Count);
+            Assert.Single(completed["registration"]!["calculationIds"]!.AsArray());
+            await EditGoldenDraftAsync(client);
+            foreach (var step in new[] { 5, 6 })
+            {
+                var resultTrace = (await client.GetFromJsonAsync<JsonObject>(
+                    $"{twoUrl}/results/{acceptedId}/steps/{step}/formula-trace"))!;
+                AssertGoldenFormulaTrace(resultTrace, "status", "actualInputs", "executedVersions");
+                AssertActualPath(resultTrace, 2);
+                Assert.Equal("Completed", resultTrace["status"]!.GetValue<string>());
+                Assert.True(JsonNode.DeepEquals(await ReadRunTrace(client, twoUrl), resultTrace));
+            }
+            using var intermediate = await client.GetAsync($"{twoUrl}/results/{acceptedId}/steps/1/formula-trace");
+            using var otherRun = await client.GetAsync($"{oneUrl}/results/{acceptedId}/steps/5/formula-trace");
+            Assert.Equal(HttpStatusCode.NotFound, intermediate.StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, otherRun.StatusCode);
+            foreach (var (url, path) in new[] { (oneUrl, 1), (twoUrl, 2) })
+            {
+                var trace = await ReadRunTrace(client, url);
+                AssertGoldenFormulaTrace(trace, "status", "actualInputs", "executedVersions");
+                AssertActualPath(trace, path);
+                Assert.Equal("Completed", trace["status"]!.GetValue<string>());
+                var versions = trace["executedVersions"]!.AsArray();
+                Assert.Equal(6, versions.Count);
+                Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""[{"name":"YVal","arity":2,"version":"1"}]"""),
+                    versions[1]!["functions"]));
+                Assert.Empty(versions[4]!["functions"]!.AsArray());
+                Assert.All(versions, version => AssertFormulaTraceKeys(version!, "processorId", "processorVersion",
+                    "parserVersion", "expressionSemanticsVersion", "functions"));
+            }
+            if (afterPublication)
+            {
+                Assert.Equal(interruption.Receipt, twoCalculation.ResultManifest);
+                Assert.Equal(interruption.AttemptId, twoCalculation.Provenance!.AttemptId);
+            }
+
+            var calculations = app.Services.GetRequiredService<IScientificCalculations>();
+            var replay = await calculations.AcceptWorkflowFormulaAsync(twoCalculation.Input.ArtifactId,
+                twoCalculation.Workflow!, twoCalculation.Config, twoCalculation.Input.SampleInput);
+            Assert.Equal(twoCalculation.ResultManifest, replay.ResultManifest);
+            await Assert.ThrowsAsync<CalculationRequestConflictException>(() =>
+                calculations.AcceptWorkflowFormulaAsync(twoCalculation.Input.ArtifactId, twoCalculation.Workflow!,
+                    twoCalculation.Config, twoCalculation.Input.SampleInput with { Fields = [new("PathLength", "mm", 1)] }));
+
+            void CheckRegistration(JsonNode item, int step, string name, string? unit)
+            {
+                Assert.Equal(twoCalculation.Workflow!.CalculationNodeId, item["calculationNodeId"]!.GetValue<string>());
+                Assert.Equal(acceptedId, item["calculationId"]!.GetValue<Guid>());
+                Assert.Equal(step, item["stepNumber"]!.GetValue<int>());
+                Assert.Equal(name, item["variableName"]!.GetValue<string>());
+                Assert.Equal(unit, item["result"]!["unit"]?.GetValue<string>());
+                Assert.Empty(item["result"]!["scalarValues"]!.AsObject());
+            }
+        }
+        Assert.Single(one.Requests);
+        Assert.Single(two.Requests);
+
+        static long Bits(double value) => BitConverter.DoubleToInt64Bits(value);
+
+        static async Task<JsonObject> ReadRunTrace(HttpClient client, string url) =>
+            (await client.GetFromJsonAsync<JsonObject>(url + "/nodes/colour/formula-trace"))!;
+
+        static void AssertActualPath(JsonObject trace, double path)
+        {
+            var input = Assert.Single(trace["actualInputs"]!.AsArray())!;
+            AssertFormulaTraceKeys(input, "name", "unit", "value");
+            Assert.Equal("PathLength", input["name"]!.GetValue<string>());
+            Assert.Equal("mm", input["unit"]!.GetValue<string>());
+            Assert.Equal(path, input["value"]!.GetValue<double>());
+        }
+
+        static async Task<JsonObject> AwaitGoldenStatusAsync(HttpClient client, string url, string expected)
+        {
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            JsonObject state;
+            do
+            {
+                state = (await client.GetFromJsonAsync<JsonObject>(url))!;
+                if (state["status"]?.GetValue<string>() == expected) return state;
+                await Task.Delay(250);
+            }
+            while (elapsed.Elapsed < TimeSpan.FromSeconds(25));
+            throw new InvalidOperationException($"Expected {expected}; last state was {state["status"]} " +
+                $"(scan: {state["scan"]?["failureCode"]}; calculation: {state["result"]?["failureCode"]}).");
+        }
+
+        static async Task<(string Url, WorkflowPreparationReceipt Receipt)> ConfirmAsync(
+            HttpClient client, Guid sampleId, Guid revisionId, double path)
+        {
+            var run = await StartRunAsync(client, sampleId, revisionId);
+            var url = $"{RunsUrl}/{run["runId"]!.GetValue<Guid>()}";
+            var wait = run["currentWait"]!;
+            var rowId = wait["sampleRow"]!["rowId"]!.GetValue<Guid>();
+            using var response = await client.PostAsJsonAsync($"{url}/waits/{wait["waitId"]!.GetValue<Guid>()}/confirm", new
+            {
+                responseKey = Guid.NewGuid(), operatorName = "Operator Chen", instrumentId = "chianti-simulator",
+                sampleInput = new { rowId, fields = new[] { new { name = "PathLength", unit = "mm", value = path } } },
+            });
+            response.EnsureSuccessStatusCode();
+            var confirmed = (await client.GetFromJsonAsync<JsonObject>(url))!;
+            var receipt = confirmed["preparation"]!["receipt"]!.Deserialize<WorkflowPreparationReceipt>(JsonSerializerOptions.Web)!;
+            return (url, receipt);
+        }
+
+        static async Task<CalculationExecution> VerifyEvidenceAsync(
+            HttpClient client, JsonObject completed, WorkflowPreparationReceipt receipt, double path)
+        {
+            var id = completed["result"]!["calculationId"]!.GetValue<Guid>();
+            var calculation = (await client.GetFromJsonAsync<CalculationExecution>($"/api/scientific-calculations/{id}"))!;
+            var actual = calculation.Input.SampleInput!;
+            Assert.Equal(receipt.RunId, actual.AnalysisScopeId);
+            Assert.Equal(receipt.SampleInput!.RowId, actual.RowId);
+            Assert.Equal(receipt.SampleInput.InputRevisionId, actual.InputRevisionId);
+            Assert.Equal(new CalculationSampleValue("PathLength", "mm", path), Assert.Single(actual.Fields));
+            Assert.Equal(calculation.CalculationId, calculation.Provenance!.CalculationId);
+            Assert.Equal(new FunctionVersion("YVal", 1, "1"), Assert.Single(calculation.Provenance.Steps[0].Functions));
+            Assert.Equal(new FunctionVersion("YVal", 2, "1"), Assert.Single(calculation.Provenance.Steps[1].Functions));
+            Assert.Empty(calculation.Provenance.Steps[4].Functions);
+            return calculation;
+        }
+    }
+
+    private static double[] ReadGoldenChianti()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "FlowPilot.sln")))
+            root = root.Parent;
+        var fixture = Path.Combine(root!.FullName, "tests", "fixtures", "wine-analysis", "samples", "chianti-1.csv");
+        return File.ReadLines(fixture).Skip(1).Select(line => double.Parse(line.Split(',')[1], CultureInfo.InvariantCulture)).ToArray();
+    }
+
+    [PostgresRequiredTheory]
+    [InlineData(false, "rowId")]
+    [InlineData(false, "value")]
+    [InlineData(true, "inputRevisionId")]
+    [InlineData(true, "unit")]
+    public async Task WorkflowRejectsCalculationInputThatDisagreesWithTheConfirmedReceipt(bool atRegistration, string field)
+    {
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(
+            Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")!, managedSpectra: true);
+        var boundary = new SimulatedScanBoundary { FrozenValues = ReadGoldenChianti() };
+        var interruption = new InterruptedPublication(afterPublication: false);
+        string runUrl;
+        Guid calculationId;
+        Guid? reviewWaitId = null;
+        Func<ICalculationArtifactStore, ICalculationArtifactStore>? wrap = atRegistration ? null : interruption.Wrap;
+        await using (var app = await storage.StartServerAsync(boundary, enableResults: true, enableRecovery: false, wrapArtifacts: wrap))
+        {
+            using var client = app.GetTestClient();
+            var revision = await PublishGoldenAsync(client, review: atRegistration);
+            var run = await StartRunAsync(client, await CreateSampleAsync(client), revision);
+            runUrl = $"{RunsUrl}/{run["runId"]!.GetValue<Guid>()}";
+            var waitId = run["preparation"]!["waitId"]!.GetValue<Guid>();
+            var rowId = run["currentWait"]!["sampleRow"]!["rowId"]!.GetValue<Guid>();
+            using var confirmed = await client.PostAsJsonAsync($"{runUrl}/waits/{waitId}/confirm", new
+            {
+                responseKey = Guid.NewGuid(), operatorName = "Operator Chen", instrumentId = "chianti-simulator",
+                sampleInput = new { rowId, fields = new[] { new { name = "PathLength", unit = "mm", value = 2 } } },
+            });
+            confirmed.EnsureSuccessStatusCode();
+            await boundary.PublishSpectrumAsync(app.Services.GetRequiredService<IManagedSpectrumStorage>(), null);
+            if (atRegistration)
+            {
+                var waiting = await WaitForStatusAsync(client, runUrl, "WaitingForReview");
+                calculationId = waiting["calculations"]![0]!["calculationId"]!.GetValue<Guid>();
+                reviewWaitId = waiting["currentWait"]!["waitId"]!.GetValue<Guid>();
+            }
+            else
+                calculationId = await interruption.Interrupted.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        }
+
+        await storage.CorruptCalculationSampleInputAsync(calculationId, atRegistration, field);
+        await using var restarted = await storage.StartServerAsync(boundary, enableResults: true);
+        using var reader = restarted.GetTestClient();
+        if (reviewWaitId is { } review)
+            await ConfirmReviewAsync(reader, $"{runUrl}/waits/{review}/confirm", Guid.NewGuid(), "Reviewer Wang");
+
+        var blocked = await WaitForStatusAsync(reader, runUrl, "CalculationNeedsAttention");
+        Assert.Equal(atRegistration ? "CalculationRegistrationInputMismatch" : "CalculationRequestConflict",
+            blocked["result"]!["failureCode"]!.GetValue<string>());
+        using var registration = await reader.GetAsync(runUrl + "/results");
+        Assert.Equal(HttpStatusCode.NotFound, registration.StatusCode);
+        var execution = await reader.GetFromJsonAsync<CalculationExecution>($"/api/scientific-calculations/{calculationId}");
+        Assert.Equal(atRegistration ? "Completed" : "Accepted", execution!.Status);
+        Assert.Single(boundary.Requests);
+    }
+
+    private static async Task<Guid> PublishGoldenAsync(HttpClient client, bool review = false)
+    {
+        var draft = (await client.GetFromJsonAsync<JsonObject>(WorkflowUrl + "/draft"))!;
+        var definition = draft["definition"]!;
+        definition["nodes"]![1]!["config"]!["methodRevisionId"] = TestMethodRevisionId;
+        definition["nodes"]![2]!["config"] = JsonNode.Parse("""
+            {"numericVariables":[{"name":"PathLength","type":"number","unit":"mm"}],"steps":[
+             {"name":"A420","expression":"YVal(420)","unit":"Abs","registerResult":false},
+             {"name":"A520","expression":"YVal([Spectrum], 520)","unit":"Abs","registerResult":false},
+             {"name":"A620","expression":"YVal(620)","unit":"Abs","registerResult":false},
+             {"name":"Factor","expression":"10 / [PathLength]","registerResult":false},
+             {"name":"ColourIntensity","expression":"0 + [A420]*[Factor] + [A520]*[Factor] + [A620]*[Factor]","unit":"Abs","registerResult":true},
+             {"name":"Hue","expression":"[A420] / [A520]","registerResult":true}]}
+            """);
+        if (review)
+        {
+            definition["nodes"]!.AsArray().Add(JsonNode.Parse("""
+                {"id":"review","title":"Review","typeId":"manual.confirm","typeVersion":"1.0.0",
+                 "config":{"instruction":"Review.","role":"review"}}
+                """));
+            definition["edges"]![2]!["target"] = "review";
+            definition["edges"]!.AsArray().Add(JsonNode.Parse("""
+                {"id":"review-register","source":"review","target":"register"}
+                """));
+        }
+        using var saved = await client.PutAsJsonAsync(WorkflowUrl + "/draft",
+            new { expectedVersion = draft["version"]!.GetValue<long>(), definition, positions = draft["positions"] });
+        saved.EnsureSuccessStatusCode();
+        return await PublishAsync(client, (await saved.Content.ReadFromJsonAsync<JsonObject>())!["version"]!.GetValue<long>());
+    }
+
+    private static async Task EditGoldenDraftAsync(HttpClient client)
+    {
+        var draft = (await client.GetFromJsonAsync<JsonObject>(WorkflowUrl + "/draft"))!;
+        var definition = draft["definition"]!;
+        definition["nodes"]![2]!["config"]!["steps"]![0]!["expression"] = "YVal(430)";
+        using var saved = await client.PutAsJsonAsync(WorkflowUrl + "/draft",
+            new { expectedVersion = draft["version"]!.GetValue<long>(), definition, positions = draft["positions"] });
+        saved.EnsureSuccessStatusCode();
+    }
+
+    [PostgresRequiredFact]
+    public async Task PreparationFreezesOnlyThisRunsExactSampleFieldsAndReplaysAfterRestart()
+    {
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(
+            Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")!);
+        Guid runId;
+        Guid otherRunId;
+        Guid waitId;
+        Guid rowId;
+        var responseKey = Guid.NewGuid();
+        JsonObject receipt;
+        await using (var app = await storage.StartServerAsync())
+        {
+            using var client = app.GetTestClient();
+            var sampleId = await CreateSampleAsync(client);
+            var revisionId = await PublishStandardAsync(client);
+            await storage.SeedSampleFieldsAsync(revisionId);
+            var run = await StartRunAsync(client, sampleId, revisionId);
+            var other = await StartRunAsync(client, sampleId, revisionId);
+            runId = run["runId"]!.GetValue<Guid>();
+            otherRunId = other["runId"]!.GetValue<Guid>();
+            waitId = run["currentWait"]!["waitId"]!.GetValue<Guid>();
+            var sampleRow = run["currentWait"]!["sampleRow"]!;
+            var otherWait = other["currentWait"]!;
+            rowId = sampleRow["rowId"]!.GetValue<Guid>();
+            var otherRowId = otherWait["sampleRow"]!["rowId"]!.GetValue<Guid>();
+            Assert.NotEqual(rowId, otherRowId);
+            Assert.Equal(runId, sampleRow["analysisScopeId"]!.GetValue<Guid>());
+            Assert.Null(sampleRow["fields"]![1]!["unit"]);
+            var path = $"{RunsUrl}/{runId}/waits/{waitId}/confirm";
+            using var noInput = await client.PostAsJsonAsync(path, new { responseKey, operatorName = "Operator Chen" });
+            Assert.Equal(HttpStatusCode.BadRequest, noInput.StatusCode);
+            using var wrongWait = await Submit(client, $"{RunsUrl}/{otherRunId}/waits/{waitId}/confirm", otherRowId, responseKey, 1);
+            Assert.Equal(HttpStatusCode.Conflict, wrongWait.StatusCode);
+            foreach (var fields in new[]
+            {
+                """[]""",
+                """[{"name":"pathLength","unit":"mm","value":1},{"name":"Factor","value":1}]""",
+                """[{"name":"PathLength","unit":"cm","value":1},{"name":"Factor","value":1}]""",
+                """[{"name":"PathLength","unit":"mm","value":1},{"name":"Factor","unit":"","value":1}]""",
+                """[{"name":"PathLength","unit":"mm","value":1},{"name":"Factor","value":0}]""",
+                """[{"name":"PathLength","unit":"mm","value":1},{"name":"Factor","value":1e999}]""",
+                """[{"name":"PathLength","unit":"mm","value":"1"},{"name":"Factor","value":1}]""",
+                """[{"name":"PathLength","unit":"mm","value":1},{"name":"PathLength","unit":"mm","value":1}]""",
+                """[{"name":"PathLength","unit":"mm","value":1},{"name":"Factor","value":1},{"name":"Extra","value":1}]""",
+            })
+            {
+                using var invalid = await client.PostAsJsonAsync(path, new
+                {
+                    responseKey, operatorName = "Operator Chen",
+                    sampleInput = new { rowId, fields = JsonNode.Parse(fields) },
+                });
+                Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+            }
+            using var wrongRow = await Submit(client, path, otherRowId, responseKey, 1);
+            Assert.Equal(HttpStatusCode.Conflict, wrongRow.StatusCode);
+            var pending = (await client.GetFromJsonAsync<JsonObject>($"{RunsUrl}/{runId}"))!;
+            Assert.Equal("WaitingForPreparation", pending["status"]!.GetValue<string>());
+            Assert.Null(pending["scan"]);
+
+            var submissions = await Task.WhenAll(Submit(client, path, rowId, responseKey, 1),
+                Submit(client, path, rowId, responseKey, 1));
+            using var first = submissions[0];
+            using var duplicate = submissions[1];
+            Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, duplicate.StatusCode);
+            receipt = (await first.Content.ReadFromJsonAsync<JsonObject>())!;
+            Assert.True(JsonNode.DeepEquals(receipt, await duplicate.Content.ReadFromJsonAsync<JsonObject>()));
+
+            var otherPath = $"{RunsUrl}/{otherRunId}/waits/{otherWait["waitId"]!.GetValue<Guid>()}/confirm";
+            using var crossRunKey = await Submit(client, otherPath, otherRowId, responseKey, 2);
+            Assert.Equal(HttpStatusCode.Conflict, crossRunKey.StatusCode);
+            using var otherSubmission = await Submit(client, otherPath, otherRowId, Guid.NewGuid(), 2);
+            Assert.Equal(HttpStatusCode.OK, otherSubmission.StatusCode);
+        }
+
+        await using var restarted = await storage.StartServerAsync();
+        using var reopened = restarted.GetTestClient();
+        var originalPath = $"{RunsUrl}/{runId}/waits/{waitId}/confirm";
+        using var replay = await Submit(reopened, originalPath, rowId, responseKey, 1);
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+        Assert.True(JsonNode.DeepEquals(receipt, await replay.Content.ReadFromJsonAsync<JsonObject>()));
+        using var changed = await Submit(reopened, originalPath, rowId, responseKey, 2);
+        Assert.Equal(HttpStatusCode.Conflict, changed.StatusCode);
+        using var expired = await Submit(reopened, originalPath, rowId, Guid.NewGuid(), 1);
+        Assert.Equal(HttpStatusCode.Conflict, expired.StatusCode);
+        foreach (var (id, value) in new[] { (runId, 1), (otherRunId, 2) })
+        {
+            var persisted = (await reopened.GetFromJsonAsync<JsonObject>($"{RunsUrl}/{id}"))!;
+            Assert.Equal("PendingScan", persisted["status"]!.GetValue<string>());
+            Assert.Null(persisted["scan"]);
+            var input = persisted["waits"]![0]!["receipt"]!["sampleInput"]!;
+            Assert.Equal(value, input["fields"]![0]!["value"]!.GetValue<int>());
+            Assert.Equal("mm", input["fields"]![0]!["unit"]!.GetValue<string>());
+            Assert.Null(input["fields"]![1]!["unit"]);
+            if (id == runId) Assert.True(JsonNode.DeepEquals(receipt["sampleInput"], input));
+        }
+
+        static Task<HttpResponseMessage> Submit(HttpClient client, string path, Guid rowId, Guid responseKey, double value) =>
+            client.PostAsJsonAsync(path, new
+            {
+                responseKey, operatorName = "Operator Chen",
+                sampleInput = new
+                {
+                    rowId,
+                    fields = new[] { new { name = "Factor", unit = (string?)null, value = 2d },
+                        new { name = "PathLength", unit = (string?)"mm", value } },
+                },
+            });
+    }
+
+    [PostgresRequiredFact]
+    public async Task LegacyStoredPlanAndSingleExpressionDraftAreRejectedWithoutRewritingHistory()
+    {
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(
+            Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")!);
+        await using var app = await storage.StartServerAsync();
+        using var client = app.GetTestClient();
+        var sampleId = await CreateSampleAsync(client);
+        var revisionId = await PublishStandardAsync(client);
+        var run = await StartRunAsync(client, sampleId, revisionId);
+        var runId = run["runId"]!.GetValue<Guid>();
+        await storage.SeedLegacyCatalogSnapshotAsync();
+        using var readableLegacy = await client.GetAsync($"{WorkflowUrl}/revisions/{revisionId}");
+        Assert.Equal(HttpStatusCode.OK, readableLegacy.StatusCode);
+        using var legacyStart = await client.PostAsJsonAsync(RunsUrl, new { sampleId, revisionId });
+        await AssertCompatibilityErrorAsync(legacyStart, HttpStatusCode.Conflict, "WorkflowLegacyProcessingUnsupported");
+        await storage.SeedLegacyPlanAsync();
+
+        using var revision = await client.GetAsync($"{WorkflowUrl}/revisions/{revisionId}");
+        await AssertCompatibilityErrorAsync(revision, HttpStatusCode.UnprocessableEntity, "UnsupportedWorkflowFormat");
+        using var execution = await client.GetAsync($"{RunsUrl}/{runId}");
+        await AssertCompatibilityErrorAsync(execution, HttpStatusCode.Conflict, "UnsupportedWorkflowFormat");
+        using var admission = await client.PostAsJsonAsync(RunsUrl, new { sampleId, revisionId });
+        await AssertCompatibilityErrorAsync(admission, HttpStatusCode.Conflict, "UnsupportedWorkflowFormat");
+        var runs = app.Services.GetRequiredService<IWorkflowRuns>();
+        var recovery = await Assert.ThrowsAsync<WorkflowCompatibilityException>(() => runs.GetPendingResultWorkAsync(runId));
+        Assert.Equal("UnsupportedWorkflowFormat", recovery.Code);
+        Assert.Equal("UnsupportedWorkflowFormat", (await Assert.ThrowsAsync<WorkflowCompatibilityException>(
+            storage.VerifyWorkflowStorageAsync)).Code);
+
+        await storage.SeedLegacyDraftAsync();
+        using var draft = await client.GetAsync(WorkflowUrl + "/draft");
+        await AssertCompatibilityErrorAsync(draft, HttpStatusCode.UnprocessableEntity, "UnsupportedWorkflowFormat");
+        Assert.Contains("草稿", (await Assert.ThrowsAsync<WorkflowCompatibilityException>(storage.VerifyWorkflowStorageAsync)).Message);
+        await storage.AssertLegacyRecordsRemainAsync();
+    }
+
+    private static async Task AssertCompatibilityErrorAsync(HttpResponseMessage response, HttpStatusCode status, string code)
+    {
+        Assert.Equal(status, response.StatusCode);
+        Assert.Equal(code, (await response.Content.ReadFromJsonAsync<JsonObject>())!["code"]!.GetValue<string>());
+    }
 
     [Fact]
     public async Task PublishedRevisionAndPreparationWaitSurviveReopeningAndServerRestart()
@@ -163,10 +791,10 @@ public sealed class WorkflowRunApiTests
         await using var connection = storage.OpenWorkflowConnection();
         await connection.OpenAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
-        await using var lockWait = new NpgsqlCommand(
-            "SELECT wait_id FROM run_waits WHERE wait_id = @id FOR UPDATE;", connection, transaction);
-        lockWait.Parameters.AddWithValue("id", waitId);
-        Assert.Equal(waitId, await lockWait.ExecuteScalarAsync(ct));
+        await using var lockRun = new NpgsqlCommand(
+            "SELECT run_id FROM runs WHERE run_id = @id FOR UPDATE;", connection, transaction);
+        lockRun.Parameters.AddWithValue("id", runId);
+        Assert.Equal(runId, await lockRun.ExecuteScalarAsync(ct));
 
         var confirmation = app.Services.GetRequiredService<IWorkflowRuns>()
             .ConfirmPreparationAsync(runId, waitId, Guid.NewGuid(), "Operator Chen", ct);
@@ -620,7 +1248,7 @@ public sealed class WorkflowRunApiTests
                 Assert.Contains(inputProblem switch
                 {
                     "WrongArtifact" => "交接记录",
-                    "WrongUnit" => "吸光度",
+                    "WrongUnit" => "nm/Abs",
                     _ => "520 nm",
                 }, blocked["result"]!["reason"]!.GetValue<string>());
                 if (inputProblem == "WrongArtifact")
@@ -644,8 +1272,8 @@ public sealed class WorkflowRunApiTests
             }
 
             var completed = await WaitForStatusAsync(client, runUrl, "Completed");
-            expected = (await client.GetFromJsonAsync<JsonObject>(runUrl + "/result"))!;
             var resultsRecord = (await client.GetFromJsonAsync<JsonObject>(runUrl + "/results"))!;
+            expected = Assert.Single(resultsRecord["results"]!.AsArray())!.AsObject();
             Assert.Equal("register", resultsRecord["registrationNodeId"]!.GetValue<string>());
             Assert.Equal("register", completed["currentStep"]!["id"]!.GetValue<string>());
             Assert.Equal(revisionId, completed["revision"]!["revisionId"]!.GetValue<Guid>());
@@ -653,9 +1281,8 @@ public sealed class WorkflowRunApiTests
             Assert.True(completed["scan"]!["target"]!["isSimulated"]!.GetValue<bool>());
             Assert.Equal(boundary.Acquisition!.ArtifactId, expected["input"]!["artifactId"]!.GetValue<Guid>());
             Assert.Equal(boundary.Acquisition.AcquisitionId, expected["input"]!["acquisitionId"]!.GetValue<Guid>());
-            Assert.Equal(2, expected["input"]!["pathLengthMm"]!.GetValue<double>());
-            Assert.Equal("wine-colour-intensity/v1", expected["algorithmVersion"]!.GetValue<string>());
-            Assert.Equal(7.7, expected["value"]!.GetValue<double>(), 10);
+            Assert.Equal("ColourIntensity", expected["variableName"]!.GetValue<string>());
+            Assert.Equal(7.7, expected["result"]!["value"]!.GetValue<double>(), 10);
             Assert.Equal(expected["calculationId"]!.GetValue<Guid>(), completed["result"]!["calculationId"]!.GetValue<Guid>());
             var registeredAcq = Assert.Single(resultsRecord["acquisitions"]!.AsArray())!;
             Assert.Equal("scan", registeredAcq["scanNodeId"]!.GetValue<string>());
@@ -663,7 +1290,7 @@ public sealed class WorkflowRunApiTests
             var registeredRes = Assert.Single(resultsRecord["results"]!.AsArray())!;
             Assert.Equal("colour", registeredRes["calculationNodeId"]!.GetValue<string>());
             Assert.Equal(expected["calculationId"]!.GetValue<Guid>(), registeredRes["calculationId"]!.GetValue<Guid>());
-            Assert.Equal("wine-colour-intensity/v1", registeredRes["config"]!["configId"]!.GetValue<string>());
+            Assert.Equal("workflow/chianti-colour-analysis/colour", registeredRes["config"]!["configId"]!.GetValue<string>());
             Assert.Equal(7.7, registeredRes["result"]!["value"]!.GetValue<double>(), 10);
             Assert.NotNull(registeredRes["provenance"]);
             Assert.NotNull(registeredRes["resultManifest"]);
@@ -676,7 +1303,8 @@ public sealed class WorkflowRunApiTests
 
         await using var reopened = await storage.StartServerAsync(boundary, enableResults: true, enableRecovery: false);
         using var history = reopened.GetTestClient();
-        Assert.True(JsonNode.DeepEquals(expected, await history.GetFromJsonAsync<JsonObject>(runUrl + "/result")));
+        var historicalResults = (await history.GetFromJsonAsync<JsonObject>(runUrl + "/results"))!;
+        Assert.True(JsonNode.DeepEquals(expected, Assert.Single(historicalResults["results"]!.AsArray())));
         var entry = Assert.Single((await history.GetFromJsonAsync<JsonArray>(RunsUrl))!)!;
         Assert.Equal("Completed", entry["status"]!.GetValue<string>());
         using var downloaded = await history.GetAsync($"/api/acquisitions/{boundary.Acquisition!.AcquisitionId}/sp");
@@ -805,7 +1433,7 @@ public sealed class WorkflowRunApiTests
 
         // The fixture gives 10/17; 1e-12 covers binary64 rounding, not method uncertainty.
         Assert.Equal(0.5882352941176471, queriedHue.Result!.Value, 1e-12);
-        Assert.Equal("1", queriedHue.Result.Unit);
+        Assert.Null(queriedHue.Result.Unit);
         Assert.Equal(0.2, queriedHue.Result.ScalarValues["value.A420"]);
         Assert.Equal(0.34, queriedHue.Result.ScalarValues["value.A520"]);
         Assert.Equal([420, 520], queriedHue.Result.Readings.Select(reading => reading.WavelengthNm));
@@ -814,7 +1442,10 @@ public sealed class WorkflowRunApiTests
         var hueArtifact = await client.GetByteArrayAsync(hueUrl + "/artifact");
         Assert.NotEqual(intensity.ResultManifest!.ArtifactId, queriedHue.ResultManifest!.ArtifactId);
         Assert.Equal(codec.ComputeSha256Hex(hueArtifact), queriedHue.ResultManifest.ContentSha256);
-        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(queriedHueJson)!["result"], JsonNode.Parse(hueArtifact)));
+        var storedHue = JsonNode.Parse(hueArtifact)!;
+        Assert.Equal("1", storedHue["unit"]!.GetValue<string>());
+        storedHue["unit"] = null;
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(queriedHueJson)!["result"], storedHue));
         Assert.Equal(originalCalculation, await client.GetStringAsync(intensityUrl));
         Assert.Equal(originalArtifact, await client.GetByteArrayAsync(intensityUrl + "/artifact"));
         Assert.Equal(raw, (await spectra.ReadArtifactBytesAsync(request.ArtifactId))!.Value.Content);
@@ -902,7 +1533,7 @@ public sealed class WorkflowRunApiTests
         var registered = await WaitForStatusAsync(history, runUrl, "Completed", TimeSpan.FromSeconds(12));
         Assert.Equal(calculationId, registered["result"]!["calculationId"]!.GetValue<Guid>());
         var completed = await history.GetFromJsonAsync<CalculationExecution>($"/api/scientific-calculations/{calculationId}");
-        Assert.Equal("wine-colour-intensity/v1", completed!.Config.ConfigId);
+        Assert.Equal("workflow/chianti-colour-analysis/colour", completed!.Config.ConfigId);
         Assert.Equal(7.7, completed.Result!.Value, 1e-12);
         Assert.Equal(calculationId, completed.Provenance!.CalculationId);
         if (afterPublication)
@@ -1115,7 +1746,7 @@ public sealed class WorkflowRunApiTests
               "title": "Direct Chianti Scan",
               "nodes": [
                 {"id":"scan","title":"可见光扫描","typeId":"measurement.scan","typeVersion":"1.0.0","config":{"methodRevisionId":"{{{TestMethodRevisionId}}}"}},
-                {"id":"colour","title":"色强计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-colour-intensity/v1","pathlengthMm":2}},
+                {"id":"colour","title":"色强计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{{{WorkflowFormulaFixtures.Colour}}}},
                 {"id":"register","title":"结果登记","typeId":"result.register","typeVersion":"1.0.0","config":{}}
               ],
               "edges": [
@@ -1213,23 +1844,22 @@ public sealed class WorkflowRunApiTests
         var colour = results[0]!;
         var hue = results[1]!;
         Assert.Equal("colour", colour["calculationNodeId"]!.GetValue<string>());
-        Assert.Equal("wine-colour-intensity/v1", colour["config"]!["configId"]!.GetValue<string>());
+        Assert.Equal("workflow/chianti-colour-analysis/colour", colour["config"]!["configId"]!.GetValue<string>());
         Assert.Equal(7.7, colour["result"]!["value"]!.GetValue<double>(), 1e-12);
         Assert.Equal("Abs", colour["result"]!["unit"]!.GetValue<string>());
         Assert.Equal(spectrumArtifactId, colour["input"]!["artifactId"]!.GetValue<Guid>());
 
         Assert.Equal("hue", hue["calculationNodeId"]!.GetValue<string>());
-        Assert.Equal("wine-hue/v1", hue["config"]!["configId"]!.GetValue<string>());
+        Assert.Equal("workflow/chianti-colour-analysis/hue", hue["config"]!["configId"]!.GetValue<string>());
         Assert.Equal(0.2 / 0.34, hue["result"]!["value"]!.GetValue<double>(), 1e-12);
-        Assert.Equal("1", hue["result"]!["unit"]!.GetValue<string>());
+        Assert.Null(hue["result"]!["unit"]);
         Assert.Equal(spectrumArtifactId, hue["input"]!["artifactId"]!.GetValue<Guid>());
 
         Assert.NotEqual(colour["calculationId"]!.GetValue<Guid>(), hue["calculationId"]!.GetValue<Guid>());
         Assert.NotEqual(colour["resultManifest"]!["artifactId"]!.GetValue<Guid>(), hue["resultManifest"]!["artifactId"]!.GetValue<Guid>());
 
-        var legacy = (await client.GetFromJsonAsync<JsonObject>(runUrl + "/result"))!;
-        Assert.Equal(colour["calculationId"]!.GetValue<Guid>(), legacy["calculationId"]!.GetValue<Guid>());
-        Assert.Equal(7.7, legacy["value"]!.GetValue<double>(), 1e-12);
+        using var legacy = await client.GetAsync(runUrl + "/result");
+        Assert.Equal(HttpStatusCode.NotFound, legacy.StatusCode);
     }
 
     [PostgresRequiredFact]
@@ -1705,7 +2335,7 @@ public sealed class WorkflowRunApiTests
 
     private sealed class UnavailableCalculationSpectrum : ICalculationSpectrumSource
     {
-        public Task<FrozenSpectrum> ReadAsync(Guid artifactId, double pathLengthMm, WorkflowCalculationOrigin? workflow,
+        public Task<FrozenSpectrum> ReadAsync(Guid artifactId, double? pathLengthMm, WorkflowCalculationOrigin? workflow,
             CancellationToken ct) => throw new IOException("Simulated unavailable spectrum storage after publication.");
     }
 
@@ -1756,6 +2386,7 @@ public sealed class WorkflowRunApiTests
         if (scanNode["config"]!["methodRevisionId"]?.GetValue<string?>() is null)
         {
             scanNode["config"]!["methodRevisionId"] = TestMethodRevisionId.ToString();
+            definition["nodes"]![2]!["config"] = JsonNode.Parse(WorkflowFormulaFixtures.Colour);
             using var saved = await client.PutAsJsonAsync(WorkflowUrl + "/draft",
                 new { expectedVersion = draft["version"]!.GetValue<long>(), definition, positions = draft["positions"] });
             Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
@@ -1766,7 +2397,7 @@ public sealed class WorkflowRunApiTests
         return await PublishAsync(client, draft["version"]!.GetValue<long>());
     }
 
-    private static async Task<Guid> PublishDualProcessingAsync(HttpClient client)
+    private static async Task<Guid> PublishDualProcessingAsync(HttpClient client, bool inline = false)
     {
         var draft = (await client.GetFromJsonAsync<JsonObject>(WorkflowUrl + "/draft"))!;
         var definition = JsonNode.Parse($$$"""
@@ -1777,8 +2408,8 @@ public sealed class WorkflowRunApiTests
               "nodes": [
                 {"id":"prepare","title":"制样确认","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"完成制样并确认样品已就绪。"}},
                 {"id":"scan","title":"可见光扫描","typeId":"measurement.scan","typeVersion":"1.0.0","config":{"methodRevisionId":"{{{TestMethodRevisionId}}}"}},
-                {"id":"colour","title":"色强计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-colour-intensity/v1","pathlengthMm":2}},
-                {"id":"hue","title":"色调计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-hue/v1","pathlengthMm":2}},
+                {"id":"colour","title":"色强计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{{{WorkflowFormulaFixtures.Colour}}}},
+                {"id":"hue","title":"色调计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{{{WorkflowFormulaFixtures.Hue}}}},
                 {"id":"register","title":"结果登记","typeId":"result.register","typeVersion":"1.0.0","config":{}}
               ],
               "edges": [
@@ -1795,6 +2426,18 @@ public sealed class WorkflowRunApiTests
               ]
             }
             """)!;
+        if (inline)
+        {
+            definition["nodes"]![2]!["config"] = JsonNode.Parse("""
+                {"numericVariables":[],"steps":[
+                 {"name":"A520","expression":"YVal(520)","registerResult":false},
+                 {"name":"A620","expression":"YVal([Spectrum], 620)","registerResult":false},
+                 {"name":"Diff","expression":"[A520] - [A620]","registerResult":true}]}
+                """);
+            definition["nodes"]![3]!["config"] = JsonNode.Parse("""
+                {"numericVariables":[],"steps":[{"name":"Point","expression":"YVal([Spectrum], 520)","unit":"Abs","registerResult":true}]}
+                """);
+        }
         using var saved = await client.PutAsJsonAsync(WorkflowUrl + "/draft",
             new { expectedVersion = draft["version"]!.GetValue<long>(), definition, positions = draft["positions"] });
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
@@ -1813,8 +2456,8 @@ public sealed class WorkflowRunApiTests
               "nodes": [
                 {"id":"prepare","title":"制样确认","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"完成制样并确认样品已就绪。","role":"preparation"}},
                 {"id":"scan","title":"可见光扫描","typeId":"measurement.scan","typeVersion":"1.0.0","config":{"methodRevisionId":"{{{TestMethodRevisionId}}}"}},
-                {"id":"colour","title":"色强计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-colour-intensity/v1","pathlengthMm":2}},
-                {"id":"hue","title":"色调计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{"configId":"wine-hue/v1","pathlengthMm":2}},
+                {"id":"colour","title":"色强计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{{{WorkflowFormulaFixtures.Colour}}}},
+                {"id":"hue","title":"色调计算","typeId":"processing.scientific","typeVersion":"1.0.0","config":{{{WorkflowFormulaFixtures.Hue}}}},
                 {"id":"review","title":"结果复核","typeId":"manual.confirm","typeVersion":"1.0.0","config":{"instruction":"复核色强与色调结果，确认后登记。","role":"review"}},
                 {"id":"register","title":"结果登记","typeId":"result.register","typeVersion":"1.0.0","config":{}}
               ],
@@ -1868,6 +2511,7 @@ public sealed class WorkflowRunApiTests
         public Func<StartAcquisitionRequest, AcquisitionRecord, CancellationToken, Task>? Dispatch { get; init; }
         public Func<CancellationToken, Task<StartAcquisitionResult>>? AdmissionOverride { get; init; }
         public Guid? OverrideMethodRevisionId { get; init; }
+        public double[]? FrozenValues { get; init; }
         private ArtifactRecord? _publishedArtifact;
         private byte[]? _publishedContent;
 
@@ -1875,10 +2519,13 @@ public sealed class WorkflowRunApiTests
         {
             var acquisition = Acquisition ?? throw new InvalidOperationException("Start the scan before publishing.");
             var wavelengths = Enumerable.Range(0, 401).Select(index => 780d - index).ToArray();
-            var values = new double[401];
-            values[360] = 0.2;
-            values[260] = absorbanceAt520 ?? 0.34;
-            values[160] = 1;
+            var values = FrozenValues ?? new double[401];
+            if (FrozenValues is null)
+            {
+                values[360] = 0.2;
+                values[260] = absorbanceAt520 ?? 0.34;
+                values[160] = 1;
+            }
             if (inputProblem == "MissingWavelength")
             {
                 wavelengths[260] = 520.25;
@@ -2023,6 +2670,8 @@ public sealed class WorkflowRunApiTests
                 await storage.ApplyMigrationAsync("0009_workflow_scan_execution.sql");
                 await storage.ApplyMigrationAsync("0010_workflow_colour_results.sql");
                 await storage.ApplyMigrationAsync("0019_workflow_plan_execution.sql");
+                await storage.ApplyMigrationAsync("0020_workflow_formula_publication.sql");
+                await storage.ApplyMigrationAsync("0021_workflow_confirmed_sample_inputs.sql");
                 await storage.ExecuteAsync($"CREATE SCHEMA {storage._scientificDataSchema};");
                 await storage.ApplyMigrationAsync("0016_formal_scientific_calculations.sql");
                 await storage.ApplyMigrationAsync("0017_scientific_calculation_recovery.sql");
@@ -2065,10 +2714,10 @@ public sealed class WorkflowRunApiTests
         public async Task<WebApplication> StartServerAsync(SimulatedScanBoundary? boundary = null, bool enableResults = false,
             bool enableRecovery = true, bool spectrumUnavailable = false,
             bool executorUnavailable = false, IPAddress? remoteAddress = null,
-            Func<ICalculationArtifactStore, ICalculationArtifactStore>? wrapArtifacts = null)
+            Func<ICalculationArtifactStore, ICalculationArtifactStore>? wrapArtifacts = null, string environmentName = "Development")
         {
             var settings = new NpgsqlConnectionStringBuilder(connectionString) { SearchPath = _workflowSchema, Pooling = false };
-            var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+            var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environmentName });
             builder.WebHost.UseTestServer();
             builder.Logging.ClearProviders();
             builder.Services.AddSingleton<IWorkflowDependencyLookup>(sp =>
@@ -2076,7 +2725,8 @@ public sealed class WorkflowRunApiTests
             builder.Services.AddSingleton<IWorkflowFormulaValidator, FlowPilot.Server.WorkflowFormulaAdapter>();
             builder.Services.AddWorkflowDefinitions(settings.ConnectionString);
             settings.SearchPath = _samplesSchema;
-            builder.Services.AddSamplesPersistence(settings.ConnectionString);
+            builder.Services.AddSamplesPersistence(settings.ConnectionString, _samplesSchema);
+            builder.Services.AddSingleton<IWorkflowSampleInputStore, FlowPilot.Server.WorkflowSampleInputStoreAdapter>();
             settings.SearchPath = _processingSchema;
             builder.Services.AddScientificCalculations(settings.ConnectionString);
             if (executorUnavailable)
@@ -2142,6 +2792,84 @@ public sealed class WorkflowRunApiTests
 
         public async ValueTask DisposeAsync() => await ExecuteAsync(
             $"DROP SCHEMA IF EXISTS {_workflowSchema}, {_samplesSchema}, {_processingSchema}, {_scientificDataSchema} CASCADE;");
+
+        public Task VerifyWorkflowStorageAsync() =>
+            WorkflowModule.VerifyWorkflowStorageAsync(new NpgsqlConnectionStringBuilder(connectionString)
+            {
+                SearchPath = _workflowSchema,
+                Pooling = false,
+            }.ConnectionString);
+
+        public async Task SeedSampleFieldsAsync(Guid revisionId)
+        {
+            await using var connection = new NpgsqlConnection(connectionString);
+            await connection.OpenAsync();
+            await using var command = new NpgsqlCommand($$"""
+                UPDATE {{_workflowSchema}}.definition_revisions
+                SET execution_plan = jsonb_set(execution_plan, '{sampleFields}',
+                    '[{"name":"PathLength","type":"number","unit":"mm"},{"name":"Factor","type":"number","unit":null}]'::jsonb)
+                WHERE revision_id = @revision;
+                """, connection);
+            command.Parameters.AddWithValue("revision", revisionId);
+            Assert.Equal(1, await command.ExecuteNonQueryAsync());
+        }
+
+        public Task SeedLegacyPlanAsync() => ExecuteAsync($"""
+            UPDATE {_workflowSchema}.definition_revisions SET execution_plan = execution_plan - 'formatVersion';
+            """);
+
+        public Task SeedLegacyCatalogSnapshotAsync() => ExecuteAsync($$"""
+            UPDATE {{_workflowSchema}}.definition_revisions SET execution_plan = jsonb_set(execution_plan,
+                '{steps,2,processing}', '{"configId":"wine-colour-intensity/v1","displayName":"Wine colour",
+                "formulaRevision":"wine-colour-intensity/v1","outputUnit":"Abs","pathlengthMm":2}');
+            """);
+
+        public Task SeedLegacyDraftAsync() => ExecuteAsync($$"""
+            UPDATE {{_workflowSchema}}.definition_drafts SET format_version = NULL, definition = jsonb_set(
+                definition, '{nodes,2,config}', '{"expression":"[A420]", "bindings":[{"name":"A420","wavelengthNm":420}]}'::jsonb);
+            """);
+
+        public Task AssertLegacyRecordsRemainAsync() => ExecuteAsync($$"""
+            DO $$ BEGIN
+                IF (SELECT count(*) FROM {{_workflowSchema}}.runs WHERE status = 'WaitingForPreparation') <> 1
+                    OR (SELECT count(*) FROM {{_workflowSchema}}.definition_revisions WHERE NOT (execution_plan ? 'formatVersion')) <> 1
+                    OR (SELECT count(*) FROM {{_workflowSchema}}.definition_drafts
+                        WHERE format_version IS NULL AND definition #>> '{nodes,2,config,expression}' = '[A420]') <> 1
+                THEN RAISE EXCEPTION 'Expected legacy workflow data and pending responsibility to remain untouched';
+                END IF;
+            END $$;
+            """);
+
+        public Task RemoveCalculationProvenanceAsync(Guid calculationId) => ExecuteAsync($"""
+            UPDATE {_processingSchema}.calculation_executions
+            SET settlement = settlement - 'provenance'
+            WHERE calculation_id = '{calculationId:D}';
+            """);
+
+        public Task SwapCalculationFunctionsAsync(Guid calculationId) => ExecuteAsync($$"""
+            UPDATE {{_processingSchema}}.calculation_executions
+            SET settlement = jsonb_set(
+                jsonb_set(settlement, '{provenance,steps,0,functions}', settlement #> '{provenance,steps,1,functions}'),
+                '{provenance,steps,1,functions}', settlement #> '{provenance,steps,0,functions}')
+            WHERE calculation_id = '{{calculationId:D}}';
+            """);
+
+        public Task CorruptCalculationSampleInputAsync(Guid calculationId, bool settled, string field)
+        {
+            var column = settled ? "settlement" : "basis";
+            var path = field is "unit" or "value" ? $"input,sampleInput,fields,0,{field}" : $"input,sampleInput,{field}";
+            var json = field switch
+            {
+                "unit" => "\"cm\"",
+                "value" => "3",
+                _ => JsonSerializer.Serialize(Guid.NewGuid()),
+            };
+            return ExecuteAsync($$"""
+                UPDATE {{_processingSchema}}.calculation_executions
+                SET {{column}} = jsonb_set({{column}}, '{{{path}}}', '{{json}}')
+                WHERE calculation_id = '{{calculationId:D}}';
+                """);
+        }
 
         public Task RejectFirstCalculationSettlementAsync() => ExecuteAsync($"""
             CREATE SEQUENCE {_processingSchema}.settlement_attempt;

@@ -18,30 +18,73 @@ internal sealed class PostgresScientificCalculations(string connectionString, IC
     public PublishedProcessingConfigSummary? FindPublishedConfig(string configId) =>
         string.IsNullOrWhiteSpace(configId) ? null : PublishedProcessingConfigs.FindSummary(configId);
 
-    public async Task<CalculationExecution> AcceptAsync(IndependentCalculationRequest request, WorkflowCalculationOrigin? workflow,
+    public Task<CalculationExecution> AcceptAsync(IndependentCalculationRequest request, WorkflowCalculationOrigin? workflow,
         CancellationToken ct = default)
     {
-        if (request.ArtifactId == Guid.Empty || (request.RequestId == Guid.Empty && workflow is null) ||
-            (workflow is null && string.IsNullOrWhiteSpace(request.ConfigId)) || !double.IsFinite(request.PathLengthMm))
+        if (workflow is not null)
+            throw new CalculationRequestException("WorkflowLegacyProcessingUnsupported", "旧目录处理配置仅支持独立重处理。");
+        if (request.ArtifactId == Guid.Empty || request.RequestId == Guid.Empty ||
+            string.IsNullOrWhiteSpace(request.ConfigId) || !double.IsFinite(request.PathLengthMm))
         {
             throw new CalculationRequestException("InvalidCalculationRequest", "需提供请求身份、原谱、处理配置与有限光程。");
         }
 
-        var key = workflow is null ? $"independent:{request.RequestId:D}" : $"workflow:{workflow.RunId:D}:{workflow.CalculationNodeId}";
+        return AcceptCoreAsync($"independent:{request.RequestId:D}", request.RequestId, request.ArtifactId, request.PathLengthMm,
+            null, () => PublishedProcessingConfigs.Find(request.ConfigId)
+                ?? throw new CalculationRequestException("ProcessingConfigNotFound", "未找到指定的正式处理配置。"),
+            null, original => original.Config.Spectrum is null && original.Config.ConfigId == request.ConfigId, ct);
+    }
+
+    public Task<CalculationExecution> AcceptWorkflowFormulaAsync(Guid artifactId, WorkflowCalculationOrigin origin,
+        ProcessingConfigSnapshot config, CalculationSampleInput? sampleInput, CancellationToken ct = default)
+    {
+        var input = CheckSampleInput(origin, config, sampleInput);
+        return AcceptCoreAsync(WorkflowKey(origin.RunId, origin.CalculationNodeId), null, artifactId, null, origin,
+            () => config, input, original => JsonSerializer.Serialize(original.Config, Json) == JsonSerializer.Serialize(config, Json), ct);
+    }
+
+    public async Task<CalculationExecution?> FindWorkflowCalculationAsync(Guid runId, string nodeId, CancellationToken ct = default)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        var execution = await FindByKeyAsync(connection, WorkflowKey(runId, nodeId), ct);
+        return execution is null ? null : await ReadPublishedResultAsync(execution, ct);
+    }
+
+    private static string WorkflowKey(Guid runId, string nodeId) => $"workflow:{runId:D}:{nodeId}";
+
+    private static CalculationSampleInput? CheckSampleInput(WorkflowCalculationOrigin origin, ProcessingConfigSnapshot config,
+        CalculationSampleInput? input)
+    {
+        var declarations = config.SampleFields
+            ?? throw new CalculationRequestException("InvalidWorkflowFormula", "冻结配置缺少样品字段声明。");
+        if (declarations.Count == 0 && input is null) return null;
+        if (declarations.Count == 0 || input is null || input.AnalysisScopeId != origin.RunId ||
+            input.RowId == Guid.Empty || input.InputRevisionId == Guid.Empty || input.Fields.Count != declarations.Count)
+            throw new CalculationRequestException("WorkflowSampleInputEvidenceMissing", "缺少匹配的已确认样品行或输入修订。");
+        foreach (var (declaration, field) in declarations.Zip(input.Fields))
+            if (declaration.Name != field.Name || declaration.Unit != field.Unit || declaration.Type != "number" ||
+                !double.IsFinite(field.Value) || field.Value <= 0)
+                throw new CalculationRequestException("InvalidWorkflowSampleInput", $"已确认样品字段 {declaration.Name} 不匹配或数值无效。");
+        return input;
+    }
+
+    private async Task<CalculationExecution> AcceptCoreAsync(string key, Guid? requestId, Guid artifactId, double? pathLengthMm,
+        WorkflowCalculationOrigin? workflow, Func<ProcessingConfigSnapshot> getConfig, CalculationSampleInput? sampleInput,
+        Func<CalculationExecution, bool> matchesConfig, CancellationToken ct)
+    {
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
         var existing = await FindByKeyAsync(connection, key, ct);
         if (existing is not null)
         {
-            return await ReadPublishedResultAsync(CheckReplay(existing, request, workflow), ct);
+            return await ReadPublishedResultAsync(CheckReplay(existing), ct);
         }
 
-        var config = (string.IsNullOrWhiteSpace(request.ConfigId) ? null : PublishedProcessingConfigs.Find(request.ConfigId))
-            ?? throw new CalculationRequestException("ProcessingConfigNotFound", "未找到指定的正式处理配置。");
+        var config = getConfig();
         FrozenSpectrum spectrum;
         try
         {
-            spectrum = await spectra.ReadAsync(request.ArtifactId, request.PathLengthMm, workflow, ct);
+            spectrum = await spectra.ReadAsync(artifactId, pathLengthMm, workflow, ct);
         }
         catch (InvalidDataException ex)
         {
@@ -51,8 +94,8 @@ internal sealed class PostgresScientificCalculations(string connectionString, IC
         {
             throw new CalculationRequestException("SpectrumCorrupt", ex.Message);
         }
-        var basis = new CalculationExecution(Guid.NewGuid(), workflow is null ? request.RequestId : null, workflow,
-            spectrum.Input, config, "Accepted");
+        var basis = new CalculationExecution(Guid.NewGuid(), requestId, workflow,
+            spectrum.Input with { SampleInput = sampleInput }, config, "Accepted");
         await using var transaction = await connection.BeginTransactionAsync(ct);
         await connection.ExecuteAsync(new CommandDefinition("SET LOCAL synchronous_commit = on;", transaction: transaction,
             cancellationToken: ct));
@@ -63,8 +106,13 @@ internal sealed class PostgresScientificCalculations(string connectionString, IC
             transaction, cancellationToken: ct));
         await transaction.CommitAsync(ct);
         return inserted == 1 ? basis : await ReadPublishedResultAsync(CheckReplay(
-            await FindByKeyAsync(connection, key, ct) ?? throw new InvalidDataException("已受理的计算记录无法读取。"),
-            request, workflow), ct);
+            await FindByKeyAsync(connection, key, ct) ?? throw new InvalidDataException("已受理的计算记录无法读取。")), ct);
+
+        CalculationExecution CheckReplay(CalculationExecution original) =>
+            original.Input.ArtifactId == artifactId && original.Input.PathLengthMm == pathLengthMm &&
+            original.Workflow == workflow && CalculationEvidence.MatchesSampleInput(original.Input.SampleInput, sampleInput) && matchesConfig(original)
+                ? original
+                : throw new CalculationRequestConflictException();
     }
 
     public async Task<CalculationExecution> ResumeAsync(Guid calculationId, CancellationToken ct = default)
@@ -122,11 +170,11 @@ internal sealed class PostgresScientificCalculations(string connectionString, IC
             try
             {
                 var spectrum = await spectra.ReadAsync(current.Input.ArtifactId, current.Input.PathLengthMm, current.Workflow, ct);
-                if (spectrum.Input != current.Input)
+                if (spectrum.Input != (current.Input with { SampleInput = null }))
                 {
                     return Defer(current, "Attention", "FrozenInputMismatch", "正式原谱与冻结输入不一致。", retries, null);
                 }
-                result = execute(spectrum);
+                result = execute(spectrum with { Input = current.Input });
             }
             catch (CalculationRequestException ex) when (ex.Code == "SpectrumNotFound")
             {
@@ -209,12 +257,12 @@ internal sealed class PostgresScientificCalculations(string connectionString, IC
     public async Task<CalculationArtifactDownload> DownloadAsync(Guid calculationId, CancellationToken ct = default) =>
         await ReadArtifactAsync(await FindByIdAsync(calculationId, ct), ct);
 
-    public async Task<IReadOnlyList<Guid>> ListPendingAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<Guid>> ListPendingIndependentAsync(CancellationToken ct = default)
     {
         await using var connection = new NpgsqlConnection(connectionString);
         return (await connection.QueryAsync<Guid>(new CommandDefinition("""
             SELECT calculation_id FROM calculation_executions
-            WHERE settlement IS NULL AND (recovery IS NULL OR next_attempt_at IS NOT NULL)
+            WHERE request_key LIKE 'independent:%' AND settlement IS NULL AND (recovery IS NULL OR next_attempt_at IS NOT NULL)
                 AND (next_attempt_at IS NULL OR next_attempt_at <= now())
             ORDER BY COALESCE(next_attempt_at, accepted_at), calculation_id LIMIT 100;
             """, cancellationToken: ct))).AsList();
@@ -226,33 +274,38 @@ internal sealed class PostgresScientificCalculations(string connectionString, IC
             FROM calculation_executions WHERE request_key = @Key;
             """, new { Key = key }, cancellationToken: ct)));
 
-    private static CalculationExecution CheckReplay(CalculationExecution original, IndependentCalculationRequest request,
-        WorkflowCalculationOrigin? workflow) =>
-        original.Input.ArtifactId == request.ArtifactId && original.Input.PathLengthMm == request.PathLengthMm &&
-        original.Workflow == workflow && (workflow is not null || original.Config.ConfigId == request.ConfigId)
-            ? original
-            : throw new CalculationRequestConflictException();
-
     private static CalculationResult DecodeResult(CalculationExecution execution, byte[] content)
     {
         var result = JsonSerializer.Deserialize<CalculationResult>(content, Json);
-        if (result is not { Readings: not null, ScalarValues: not null, Unit: not null } ||
-            (execution.Provenance is { } recorded && result.Provenance?.AttemptId != recorded.AttemptId) ||
-            (result.Provenance is { } provenance && !MatchesBasis(execution, provenance)))
+        if (result is not { Readings: not null, ScalarValues: not null } ||
+            (execution.Provenance is { } recorded && (result.Provenance?.AttemptId != recorded.AttemptId ||
+                !CalculationEvidence.MatchesVersionBasis(execution, recorded))) ||
+            (result.Provenance is { } provenance && !CalculationEvidence.MatchesVersionBasis(execution, provenance)) ||
+            (execution.Config.Spectrum is null ? result.Unit is null : !MatchesOutputs(execution.Config, result)))
         {
             throw new InvalidDataException("已提交的科学计算产物无法读取。");
         }
         return result;
     }
 
-    private static bool MatchesBasis(CalculationExecution execution, CalculationProvenance provenance) =>
-        provenance.CalculationId == execution.CalculationId && provenance.AttemptId != Guid.Empty &&
-        provenance.NumericPolicy == execution.Config.NumericPolicy && provenance.Steps is { } steps &&
-        steps.Count == execution.Config.Steps.Count &&
-        steps.Zip(execution.Config.Steps).All(pair => pair.First is { } actual &&
-            actual.ProcessorId == pair.Second.ProcessorId && actual.ProcessorVersion == pair.Second.ProcessorVersion &&
-            actual.ParserVersion == pair.Second.ParserVersion && actual.ExpressionSemanticsVersion == pair.Second.ExpressionSemanticsVersion &&
-            actual.Functions is { } used && used.SequenceEqual(pair.Second.Functions));
+    private static bool MatchesOutputs(ProcessingConfigSnapshot config, CalculationResult result)
+    {
+        if (result.Provenance is null || result.Outputs is not { Count: > 0 } outputs ||
+            result.ScalarValues.Count != config.Steps.Count) return false;
+        var registered = 0;
+        for (var index = 0; index < config.Steps.Count; index++)
+        {
+            var step = config.Steps[index];
+            if (!result.ScalarValues.TryGetValue(step.Output, out var value) || !double.IsFinite(value)) return false;
+            if (step.RegisterResult != true) continue;
+            if (registered >= outputs.Count || outputs[registered++] is not { } output ||
+                output.StepNumber != index + 1 || output.VariableName != step.Output || output.Unit != step.OutputUnit ||
+                !SameBits(output.Value, value)) return false;
+        }
+        return registered == outputs.Count && SameBits(result.Value, outputs[0].Value) && result.Unit == outputs[0].Unit;
+
+        static bool SameBits(double left, double right) => BitConverter.DoubleToInt64Bits(left) == BitConverter.DoubleToInt64Bits(right);
+    }
 
     private async Task<CalculationExecution> ReadPublishedResultAsync(CalculationExecution execution, CancellationToken ct)
     {

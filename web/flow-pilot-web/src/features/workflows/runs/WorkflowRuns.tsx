@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -15,8 +15,10 @@ import Typography from '@mui/material/Typography';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../../infrastructure/http/apiError';
 import { typography } from '../../../shared/tokens/designTokens';
+import { WorkflowFormulaTraceDialog } from './WorkflowFormulaTrace';
 import type {
-  WorkflowRegistrationRecord, WorkflowRun, WorkflowRunClient, WorkflowRunSummary, WorkflowRunWait, WorkflowScanTarget,
+  WorkflowRegisteredStep, WorkflowRegistrationRecord, WorkflowRun, WorkflowRunClient, WorkflowRunSummary, WorkflowRunWait,
+  WorkflowSampleInputSubmission, WorkflowScanTarget,
 } from './workflowRunClient';
 
 const samplesKey = ['samples'] as const;
@@ -200,6 +202,15 @@ function manualRoleLabel(role: string) {
   return role === 'review' ? '结果复核' : '制样确认';
 }
 
+function validateSampleValue(raw: string) {
+  const text = raw.trim();
+  if (!text) return '此字段必填。';
+  const number = Number(text);
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text) || !Number.isFinite(number) || number <= 0) {
+    return '请输入有限正数。';
+  }
+}
+
 function WaitActionForm({ client, runId, wait, isPreparation, target, targetLoading }: {
   client: WorkflowRunClient;
   runId: string;
@@ -210,10 +221,22 @@ function WaitActionForm({ client, runId, wait, isPreparation, target, targetLoad
 }) {
   const query = useQueryClient();
   const [operatorName, setOperatorName] = useState('');
-  const pending = useRef<{ operatorName: string; responseKey: string } | null>(null);
+  const [values, setValues] = useState(() => new Map<string, string>());
+  const [invalidFocus, setInvalidFocus] = useState<{ name: string }>();
+  const inputRefs = useRef(new Map<string, HTMLInputElement>());
+  const pending = useRef<{ content: string; responseKey: string } | null>(null);
+  const sampleRow = wait.sampleRow;
+  const fieldInputs = (sampleRow?.fields ?? []).map(({ name, unit }) => {
+    const raw = values.get(name) ?? '';
+    return { name, unit: unit ?? null, raw, error: validateSampleValue(raw) };
+  });
+  useEffect(() => {
+    if (invalidFocus) inputRefs.current.get(invalidFocus.name)?.focus();
+  }, [invalidFocus]);
   const confirmation = useMutation({
-    mutationFn: ({ operatorName, responseKey, instrumentId }: NonNullable<typeof pending.current> & { instrumentId?: string }) =>
-      client.confirm(runId, wait.waitId, responseKey, operatorName, instrumentId),
+    mutationFn: ({ operatorName, responseKey, instrumentId, sampleInput }: {
+      operatorName: string; responseKey: string; instrumentId?: string; sampleInput?: WorkflowSampleInputSubmission;
+    }) => client.confirm(runId, wait.waitId, responseKey, operatorName, instrumentId, sampleInput),
     onSettled: async () => {
       await Promise.all([
         query.invalidateQueries({ queryKey: runKey(runId) }),
@@ -229,21 +252,54 @@ function WaitActionForm({ client, runId, wait, isPreparation, target, targetLoad
     </Alert>
     <Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{wait.instruction}</Typography>
     {isPreparation && (targetLoading ? <Typography>正在查询扫描目标…</Typography> : <InstrumentLabel target={target} />)}
-    <Box component="form" sx={actions} onSubmit={(event) => {
+    <Box component="form" sx={{ display: 'grid', gap: 'var(--wb-form-gap)' }} onSubmit={(event) => {
       event.preventDefault();
       const name = operatorName.trim();
       if (!name || (isPreparation && targetLoading) || confirmation.isPending) return;
-      if (pending.current?.operatorName !== name) {
-        pending.current = { operatorName: name, responseKey: crypto.randomUUID() };
+      const firstInvalid = fieldInputs.find((field) => field.error);
+      if (firstInvalid) {
+        setInvalidFocus({ name: firstInvalid.name });
+        return;
       }
-      confirmation.mutate({ ...pending.current, instrumentId: isPreparation ? target?.instrumentId : undefined });
+      const sampleInput = sampleRow ? {
+        rowId: sampleRow.rowId,
+        fields: fieldInputs.map((field) => ({ name: field.name, unit: field.unit, value: Number(field.raw) })),
+      } : undefined;
+      const content = JSON.stringify([name, sampleInput]);
+      if (pending.current?.content !== content) {
+        pending.current = { content, responseKey: crypto.randomUUID() };
+      }
+      confirmation.mutate({
+        operatorName: name, responseKey: pending.current.responseKey, sampleInput,
+        instrumentId: isPreparation ? target?.instrumentId : undefined,
+      });
     }}>
-      <TextField label="操作员姓名" slotProps={textLimit} value={operatorName} disabled={confirmation.isPending}
-        onChange={(event) => setOperatorName(event.target.value)} />
-      <Button type="submit" variant="contained"
-        disabled={!operatorName.trim() || (isPreparation && targetLoading) || confirmation.isPending}>
-        {isPreparation ? (target ? '确认制样并扫描' : '确认制样') : '确认复核并登记'}
-      </Button>
+      {fieldInputs.length > 0 && (
+        <Box sx={{ ...actions, alignItems: 'flex-start' }}>
+          {fieldInputs.map(({ name, unit, raw, error }) => (
+            <TextField key={name} label={unit ? `${name} (${unit})` : name}
+              value={raw} disabled={confirmation.isPending}
+              slotProps={{ htmlInput: { inputMode: 'decimal', 'aria-required': true } }}
+              inputRef={(input: HTMLInputElement | null) => {
+                if (input) inputRefs.current.set(name, input);
+                else inputRefs.current.delete(name);
+              }}
+              error={Boolean(invalidFocus && error)} helperText={invalidFocus && error}
+              onChange={(event) => {
+                const text = event.target.value;
+                setValues((previous) => new Map(previous).set(name, text));
+              }} />
+          ))}
+        </Box>
+      )}
+      <Box sx={actions}>
+        <TextField label="操作员姓名" slotProps={textLimit} value={operatorName} disabled={confirmation.isPending}
+          onChange={(event) => setOperatorName(event.target.value)} />
+        <Button type="submit" variant="contained" loading={confirmation.isPending}
+          disabled={!operatorName.trim() || (isPreparation && targetLoading) || confirmation.isPending}>
+          {isPreparation ? (target ? '确认制样并扫描' : '确认制样') : '确认复核并登记'}
+        </Button>
+      </Box>
     </Box>
     <WorkflowError error={confirmation.error} fallback="未能确认提交结果，请刷新状态或重试。" />
   </Box>;
@@ -334,7 +390,7 @@ function CalculationSteps({ calculations }: { calculations: NonNullable<Workflow
         </Typography>
         <Box component="dl" sx={{ ...sectionContent, m: 0, p: 0, gridTemplateColumns: { sm: 'repeat(2, minmax(0, 1fr))' } }}>
           <RunFact label="处理配置" value={calc.configId} mono />
-          <RunFact label="实际光程" value={`${calc.pathLengthMm} mm`} />
+          {calc.pathLengthMm != null && <RunFact label="实际光程" value={`${calc.pathLengthMm} mm`} />}
           <RunFact label="输入原谱节点" value={calc.sourceNodeId} mono />
           {calc.calculationId && <RunFact label="计算 ID" value={calc.calculationId} mono />}
         </Box>
@@ -356,7 +412,9 @@ function CalculationSteps({ calculations }: { calculations: NonNullable<Workflow
   </Box>;
 }
 
-function RegisteredResults({ record }: { record: WorkflowRegistrationRecord }) {
+function RegisteredResults({ record, openTrace }: {
+  record: WorkflowRegistrationRecord; openTrace: (step: WorkflowRegisteredStep) => void;
+}) {
   return <Box sx={sectionContent}>
     <Alert severity="success" role="status">
       已完成结果登记（{record.results.length} 项正式结果 · {dateFormat.format(new Date(record.registeredAtUtc))}）
@@ -396,13 +454,25 @@ function RegisteredResults({ record }: { record: WorkflowRegistrationRecord }) {
         </Box>
       </Box>
     ))}
-    {record.results.map((item) => (
-      <Box key={item.calculationId} sx={{ borderTop: 1, borderColor: 'divider', pt: 1.5 }}>
-        <Typography variant="h3" sx={{ mb: 1 }}>{item.calculationNodeTitle}</Typography>
+    {record.results.map((item) => {
+      const { calculationId, calculationNodeId, stepNumber, variableName } = item;
+      return (
+      <Box key={`${item.calculationId}:${item.stepNumber ?? 'legacy'}`} sx={{ borderTop: 1, borderColor: 'divider', pt: 1.5 }}>
+        <Typography variant="h3" sx={{ mb: 1 }}>
+          {item.variableName ? `${item.calculationNodeTitle} · ${item.variableName}` : item.calculationNodeTitle}
+        </Typography>
+        {stepNumber != null && variableName && (
+          <Button size="small" variant="outlined" sx={{ mb: 1 }}
+            onClick={() => openTrace({ calculationId, calculationNodeId, stepNumber, variableName })}>
+            查看 {variableName} 公式追溯
+          </Button>
+        )}
         <Box component="dl" sx={{ ...sectionContent, m: 0, p: 0, gridTemplateColumns: { sm: 'repeat(2, minmax(0, 1fr))' } }}>
-          <RunFact label="结果数值（未舍入）" value={`${item.result.value} ${item.result.unit}`} mono />
+          <RunFact label="结果数值（未舍入）" value={item.result.unit && (item.result.unit !== '1' || item.stepNumber != null)
+            ? `${item.result.value} ${item.result.unit}` : String(item.result.value)} mono />
           <RunFact label="处理配置" value={`${item.config.configId} (${item.config.formulaRevision})`} mono />
-          <RunFact label="实际光程 / 归一化光程" value={`${item.input.pathLengthMm} mm / ${item.config.referencePathLengthMm} mm`} />
+          {item.input.pathLengthMm != null && item.config.referencePathLengthMm != null &&
+            <RunFact label="实际光程 / 归一化光程" value={`${item.input.pathLengthMm} mm / ${item.config.referencePathLengthMm} mm`} />}
           <RunFact label="计算 ID" value={item.calculationId} mono />
           <RunFact label="输入原谱 Artifact ID" value={item.input.artifactId} mono />
           <RunFact label="输入原谱 SHA-256" value={item.input.contentSha256} mono />
@@ -410,7 +480,7 @@ function RegisteredResults({ record }: { record: WorkflowRegistrationRecord }) {
           <RunFact label="结果 Artifact SHA-256" value={item.resultManifest.contentSha256} mono />
           {item.provenance && <RunFact label="执行尝试 ID" value={item.provenance.attemptId} mono />}
         </Box>
-        <TableContainer sx={{ mt: 1 }}>
+        {item.result.readings.length > 0 && <TableContainer sx={{ mt: 1 }}>
           <Table size="small" aria-label={`${item.calculationNodeTitle} 吸光度读数`}>
             <TableHead><TableRow>
               <TableCell scope="col">波长（nm）</TableCell>
@@ -423,9 +493,10 @@ function RegisteredResults({ record }: { record: WorkflowRegistrationRecord }) {
               <TableCell align="right" sx={typography.code}>{String(reading.normalizedAbsorbance)}</TableCell>
             </TableRow>)}</TableBody>
           </Table>
-        </TableContainer>
+        </TableContainer>}
       </Box>
-    ))}
+      );
+    })}
   </Box>;
 }
 
@@ -445,6 +516,11 @@ function resolveWaits(run: WorkflowRun): WorkflowRunWait[] {
 }
 
 export function WorkflowRunDetails({ client, runId }: { client: WorkflowRunClient; runId: string }) {
+  return <WorkflowRunDetailsContent key={runId} client={client} runId={runId} />;
+}
+
+function WorkflowRunDetailsContent({ client, runId }: { client: WorkflowRunClient; runId: string }) {
+  const [trace, setTrace] = useState<{ result?: WorkflowRegisteredStep }>();
   const state = useQuery({
     queryKey: runKey(runId), queryFn: ({ signal }) => client.get(runId, signal), staleTime: 0,
     refetchInterval: ({ state: { data } }) => {
@@ -484,15 +560,20 @@ export function WorkflowRunDetails({ client, runId }: { client: WorkflowRunClien
       <div><h1>{run?.sample.name ?? '工作流运行详情'}</h1>
         {run && <p>{run.workflowTitle} · V{run.revision.revisionNumber} · {statusLabels[run.status]}</p>}
       </div>
-      <Button variant="outlined" disabled={state.isFetching || results.isFetching}
-        onClick={() => void Promise.all([
-          state.refetch(), needsTarget ? target.refetch() : undefined, completed ? results.refetch() : undefined,
-        ])}>刷新状态</Button>
+      <Box sx={actions}>
+        {run && <Button variant="outlined" onClick={() => setTrace({})}>查看公式追溯</Button>}
+        <Button variant="outlined" disabled={state.isFetching || results.isFetching}
+          onClick={() => void Promise.all([
+            state.refetch(), needsTarget ? target.refetch() : undefined, completed ? results.refetch() : undefined,
+          ])}>刷新状态</Button>
+      </Box>
     </header>
     <WorkflowError error={state.error} fallback="无法读取运行详情。" />
     {needsTarget && <WorkflowError error={target.error} fallback="无法查询当前扫描目标。" />}
     {state.isPending && <p className="wb-empty" role="status">正在读取运行详情…</p>}
     {run && <>
+      {trace && <WorkflowFormulaTraceDialog client={client} run={run} initialResult={trace.result}
+        onClose={() => setTrace(undefined)} />}
       <Box component="dl" sx={{ ...sectionContent, m: 0, gridTemplateColumns: { sm: 'repeat(2, minmax(0, 1fr))' } }}>
         <RunFact label="运行 ID" value={run.runId} mono />
         <RunFact label="样品 ID" value={run.sample.sampleId} mono />
@@ -534,6 +615,9 @@ export function WorkflowRunDetails({ client, runId }: { client: WorkflowRunClien
                       <RunFact label="确认阶段" value={roleLabel} />
                       <RunFact label="操作员" value={wait.receipt.operatorName} />
                       <RunFact label="确认时间" value={dateFormat.format(new Date(wait.receipt.confirmedAtUtc))} />
+                      {wait.receipt.sampleInput?.fields.map(({ name, value, unit }) => (
+                        <RunFact key={name} label={name} value={unit ? `${value} ${unit}` : String(value)} />
+                      ))}
                     </Box>
                   )}
                 </>
@@ -548,7 +632,7 @@ export function WorkflowRunDetails({ client, runId }: { client: WorkflowRunClien
       </section>}
       {(run.scan?.output || completed || run.status === 'CalculationNeedsAttention' || (run.calculations?.length ?? 0) > 0) && <section aria-label="计算与登记结果">
         <div className="wb-section-head"><h2>计算与登记结果</h2></div>
-        {results.data ? <RegisteredResults record={results.data} /> : <>
+        {results.data ? <RegisteredResults record={results.data} openTrace={(result) => setTrace({ result })} /> : <>
           {(run.calculations?.length ?? 0) > 0 && <CalculationSteps calculations={run.calculations!} />}
           <Box sx={sectionContent}>
             <WorkflowError error={results.error} fallback="无法读取已登记的正式结果。" />

@@ -8,6 +8,10 @@ internal sealed class FormulaValidator(string spectrumName, FormulaSpectrum? spe
 {
     private readonly Dictionary<string, int> definitions = new(StringComparer.Ordinal);
     private readonly List<FormulaDiagnostic> issues = [];
+    private readonly HashSet<FunctionVersion> usedFunctions = [];
+
+    public IReadOnlyList<FunctionVersion> UsedFunctions =>
+        usedFunctions.OrderBy(f => f.Name, StringComparer.Ordinal).ThenBy(f => f.Arity).ToArray();
 
     public IReadOnlyList<FormulaDiagnostic> Validate(IReadOnlyList<string> numericNames, IReadOnlyList<FormulaStep> steps)
     {
@@ -47,7 +51,7 @@ internal sealed class FormulaValidator(string spectrumName, FormulaSpectrum? spe
         try
         {
             var root = ExpressionEngine.Parse(text);
-            new StepCheck(text, definitions, spectrumName, spectrum, number).Visit(root);
+            new StepCheck(text, definitions, spectrumName, spectrum, number, usedFunctions).Visit(root);
             if (root is Function { Identifier.Name: "YVal" } && spectrum is not null &&
                 !string.IsNullOrWhiteSpace(step.Unit) && step.Unit != spectrum.Unit)
                 issues.Add(new("UnitMismatch", $"取点单位应为 {spectrum.Unit}。", "unit", number));
@@ -86,7 +90,7 @@ internal sealed class FormulaValidator(string spectrumName, FormulaSpectrum? spe
     }
 
     private sealed class StepCheck(string text, IReadOnlyDictionary<string, int> definitions,
-        string spectrumName, FormulaSpectrum? spectrum, int number)
+        string spectrumName, FormulaSpectrum? spectrum, int number, HashSet<FunctionVersion> usedFunctions)
     {
         private static readonly ExpressionEngine Engine = new(FunctionRegistry.ScalarFunctions);
         private int cursor;
@@ -146,13 +150,14 @@ internal sealed class FormulaValidator(string spectrumName, FormulaSpectrum? spe
             var args = function.Parameters;
             if (FunctionRegistry.PlannedFunctions.Contains(name))
                 throw Error("PlannedFunction", $"{name} 已规划、尚未开放（阶段 2）。", name.Length);
-            var scalar = FunctionRegistry.ScalarFunctions.Find(name);
-            if (name != "YVal" && scalar is null)
+            var registry = FunctionRegistry.FormulaFunctions;
+            if (!registry.Contains(name))
                 throw Error("UnknownFunction", $"未开放函数 {name}。", name.Length);
-            if (name == "YVal" ? args.Count is not (1 or 2) : args.Count != scalar!.Arity)
+            if (registry.Find(name, args.Count) is not { } registered)
                 throw Error("InvalidArity", $"{name} 的参数个数不正确。", name.Length);
+            usedFunctions.Add(new(registered.Name, registered.Arity, registered.Version));
             cursor = text.IndexOf('(', cursor) + 1;
-            if (name != "YVal")
+            if (registered.EvaluateSpectrum is null)
             {
                 var constant = true;
                 foreach (var arg in args) constant &= Visit(arg, depth + 1);
@@ -184,20 +189,10 @@ internal sealed class FormulaValidator(string spectrumName, FormulaSpectrum? spe
                 {
                     throw new StepError("InvalidCoordinate", "坐标必须为有限数值。", start, cursor - start);
                 }
-                if (!IsSampled(spectrum, x))
+                if (!spectrum.ContainsSample(x))
                     throw new StepError("NotSampled", "坐标不在绑定方法的采样点上。", start, cursor - start);
             }
             return false;
-        }
-
-        private static bool IsSampled(FormulaSpectrum scan, double x)
-        {
-            if (x < Math.Min(scan.StartNm, scan.EndNm) || x > Math.Max(scan.StartNm, scan.EndNm) ||
-                scan.IntervalNm <= 0) return false;
-            var index = Math.Round((x - scan.StartNm) / scan.IntervalNm);
-            // Reconstruct the method's decimal grid before converting a point to binary64.
-            var sampled = (decimal)scan.StartNm + (decimal)index * (decimal)scan.IntervalNm;
-            return x == (double)sampled;
         }
 
         private void SkipDelimiters()

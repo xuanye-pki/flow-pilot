@@ -1,3 +1,4 @@
+using System.Text.Json;
 using FlowPilot.Modules.ScientificProcessing.Contracts;
 using FlowPilot.Modules.Workflow.Contracts;
 
@@ -80,14 +81,11 @@ internal sealed class WorkflowResultCoordinator(
         WorkflowBoundCalculationInput input,
         CancellationToken ct)
     {
-        var origin = Origin(work.RunId, input);
         WorkflowResultExecution outcome;
         try
         {
-            var accepted = await calculations.AcceptAsync(
-                new(Guid.Empty, input.ScanOutput.ArtifactId, input.ConfigId, input.PathLengthMm),
-                origin,
-                ct);
+            var origin = Origin(work.RunId, input);
+            var accepted = await AcceptAsync(origin, input, ct);
             var calculation = accepted.Status == "Accepted"
                 ? await calculations.ResumeAsync(accepted.CalculationId, ct)
                 : accepted;
@@ -118,6 +116,10 @@ internal sealed class WorkflowResultCoordinator(
         {
             outcome = new(null, ex.Code, ex.Message);
         }
+        catch (WorkflowCompatibilityException ex)
+        {
+            outcome = new(null, ex.Code, ex.Message);
+        }
 
         var existing = input.Execution;
         var unchanged = existing is not null &&
@@ -133,12 +135,30 @@ internal sealed class WorkflowResultCoordinator(
         return outcome.FailureCode is null;
     }
 
+    private async Task<CalculationExecution> AcceptAsync(WorkflowCalculationOrigin origin,
+        WorkflowBoundCalculationInput input, CancellationToken ct)
+    {
+        if (input.Snapshot is not { } snapshot)
+            throw new WorkflowCompatibilityException("WorkflowLegacyProcessingUnsupported",
+                "旧目录处理配置仅支持独立重处理。请发布包含处理步骤的新工作流修订。");
+
+        var config = WorkflowFormulaAdapter.MapSnapshot(snapshot);
+        var sampleInput = await ReadConfirmedInputAsync(origin.RunId, snapshot, ct);
+        return await calculations.AcceptWorkflowFormulaAsync(input.ScanOutput.ArtifactId, origin, config, sampleInput, ct);
+    }
+
+    private async Task<CalculationSampleInput?> ReadConfirmedInputAsync(Guid runId,
+        WorkflowProcessingConfigSnapshot snapshot, CancellationToken ct) =>
+        WorkflowFormulaAdapter.MapSampleInput(runId, snapshot,
+            snapshot.SampleFields.Count == 0 ? null : await runs.GetRunAsync(runId, ct));
+
     private async Task CompleteRegistrationAsync(
         WorkflowResultWork work,
         IReadOnlyList<WorkflowBoundCalculationInput> inputs,
         CancellationToken ct)
     {
         var calculationIds = new List<Guid>(inputs.Count);
+        var steps = new List<WorkflowRegisteredStep>();
         foreach (var input in inputs)
         {
             if (input.Execution is not { CalculationId: { } calculationId, FailureCode: null })
@@ -150,11 +170,9 @@ internal sealed class WorkflowResultCoordinator(
             }
 
             var calculation = await calculations.GetAsync(calculationId, ct);
-            if (calculation is not { Status: "Completed" } ||
-                calculation.Workflow != Origin(work.RunId, input) ||
-                calculation.Input.ArtifactId != input.ScanOutput.ArtifactId ||
-                calculation.Input.PathLengthMm != input.PathLengthMm ||
-                calculation.Config.ConfigId != input.ConfigId)
+            if (calculation is not { Status: "Completed" } || input.Snapshot is not { } snapshot ||
+                !Matches(calculation, Origin(work.RunId, input), input, WorkflowFormulaAdapter.MapSnapshot(snapshot)) ||
+                !await MatchesConfirmedInputAsync(calculation, work.RunId, snapshot, ct))
             {
                 await runs.SaveCalculationOutcomeAsync(work, input.CalculationNodeId,
                     new(calculationId, "CalculationRegistrationInputMismatch",
@@ -169,10 +187,33 @@ internal sealed class WorkflowResultCoordinator(
             }
 
             calculationIds.Add(calculationId);
+            if (calculation.Result?.Outputs is { } outputs)
+                steps.AddRange(outputs.Select(output => new WorkflowRegisteredStep(calculationId,
+                    input.CalculationNodeId, output.StepNumber, output.VariableName)));
         }
 
-        await runs.RegisterResultAsync(work, calculationIds, ct);
+        await runs.RegisterResultAsync(work, calculationIds, steps.Count == 0 ? null : steps, ct);
     }
+
+    private async Task<bool> MatchesConfirmedInputAsync(CalculationExecution calculation, Guid runId,
+        WorkflowProcessingConfigSnapshot snapshot, CancellationToken ct)
+    {
+        try
+        {
+            return CalculationEvidence.MatchesSampleInput(calculation.Input.SampleInput,
+                await ReadConfirmedInputAsync(runId, snapshot, ct));
+        }
+        catch (Exception ex) when (ex is CalculationRequestException or WorkflowCompatibilityException)
+        {
+            return false;
+        }
+    }
+
+    private static bool Matches(CalculationExecution calculation, WorkflowCalculationOrigin origin,
+        WorkflowBoundCalculationInput input, ProcessingConfigSnapshot config) =>
+        calculation.Workflow == origin && calculation.Input.ArtifactId == input.ScanOutput.ArtifactId &&
+        calculation.Input.PathLengthMm == input.PathLengthMm && calculation.Config.ConfigId == input.ConfigId &&
+        JsonSerializer.Serialize(calculation.Config) == JsonSerializer.Serialize(config);
 
     private static WorkflowResultExecution? ArtifactIssue(CalculationExecution calculation) => calculation switch
     {

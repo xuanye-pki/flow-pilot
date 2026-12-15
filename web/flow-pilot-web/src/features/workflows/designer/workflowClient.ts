@@ -7,6 +7,7 @@ import { chiantiDefinition, type WorkflowDefinition, type WorkflowNode } from '.
 type Schemas = components['schemas'];
 export type WorkflowIssue = Schemas['WorkflowIssue'];
 export type WorkflowRevisionSummary = Schemas['WorkflowRevisionSummary'];
+export type WorkflowRevision = Schemas['WorkflowRevision'];
 export type MethodRevisionSummary = Schemas['WavelengthScanMethodRevisionSummary'];
 export type PublishedProcessingConfigSummary = Schemas['PublishedProcessingConfigSummary'];
 export type WorkflowContent = Pick<Schemas['WorkflowDraft'], 'positions'> & { definition: WorkflowDefinition };
@@ -145,6 +146,10 @@ export function createWorkflowClient(http: ApiHttpClient = createApiClient()) {
       workflowCommand(http.POST('/api/workflows/chianti/validate', { body: definition })),
     publish: (expectedVersion: number) =>
       workflowCommand(http.POST('/api/workflows/chianti/revisions', { body: { expectedVersion } })),
+    listRevisions: () => workflowCommand(http.GET('/api/workflows/chianti/revisions')),
+    getRevision: (revisionId: string) => workflowCommand(http.GET('/api/workflows/chianti/revisions/{revisionId}', {
+      params: { path: { revisionId } },
+    })),
     listMethodRevisions: async () => {
       const { data } = await http.GET('/api/methods/revisions');
       return requireData(data);
@@ -156,4 +161,5 @@ export function createWorkflowClient(http: ApiHttpClient = createApiClient()) {
   };
 }
 
-export type WorkflowClient = ReturnType<typeof createWorkflowClient>;
+type Client = ReturnType<typeof createWorkflowClient>;
+export type WorkflowClient = Omit<Client, 'listRevisions' | 'getRevision'> & Partial<Pick<Client, 'listRevisions' | 'getRevision'>>;

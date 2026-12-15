@@ -1,10 +1,10 @@
 using FlowPilot.Modules.ScientificProcessing.Contracts;
+using NCalc;
 
 namespace FlowPilot.Modules.ScientificProcessing.Infrastructure;
 
 internal static class PublishedProcessingConfigs
 {
-    // TODO: Replace this temporary catalog for workflows with formulas frozen in the workflow revision.
     private sealed record PublishedConfigEntry(ProcessingConfigSnapshot Snapshot, PublishedProcessingConfigSummary Summary);
 
     private static readonly IReadOnlyList<PublishedConfigEntry> Entries =
@@ -34,7 +34,8 @@ internal static class PublishedProcessingConfigs
         Entries.Select(entry => entry.Summary).ToArray();
 
     private static PublishedConfigEntry Entry(string configId, string displayName, ProcessingConfigSnapshot snapshot) =>
-        new(snapshot, new(configId, displayName, snapshot.FormulaRevision, snapshot.Steps[^1].OutputUnit, snapshot.ReferencePathLengthMm));
+        new(snapshot, new(configId, displayName, snapshot.FormulaRevision, snapshot.Steps[^1].OutputUnit!,
+            snapshot.ReferencePathLengthMm!.Value));
 
     public static ProcessingConfigSnapshot? Find(string configId) => ById.GetValueOrDefault(configId)?.Snapshot;
 
@@ -50,7 +51,8 @@ internal interface IScientificProcessor
     PreparedStep Prepare(ExpressionStepSnapshot step);
 }
 
-internal sealed record PreparedStep(ExecutedStepVersion Version, Func<IReadOnlyDictionary<string, double>, double> Execute);
+internal sealed record PreparedStep(ExecutedStepVersion Version,
+    Func<IReadOnlyDictionary<string, double>, string?, ExactSpectrum?, double> Execute);
 
 internal sealed class ExpressionProcessor(FunctionRegistry functions) : IScientificProcessor
 {
@@ -76,16 +78,27 @@ internal sealed class ExpressionProcessor(FunctionRegistry functions) : IScienti
                 "FrozenVersionUnavailable", $"冻结的函数版本 {identity.Name}/{identity.Version} 不可用。"));
         }
 
-        var engine = new ExpressionEngine(new FunctionRegistry(allowed));
+        var registry = new FunctionRegistry(allowed);
+        var engine = new ExpressionEngine(registry);
+        var parsed = ExpressionEngine.Parse(step.Formula);
         return new(new(ProcessorId, ProcessorVersion, ExpressionEngine.ParserVersion, ExpressionEngine.SemanticsVersion,
-            allowed.Select(function => new FunctionVersion(function.Name, function.Arity, function.Version)).ToArray()),
-            scalars => engine.Evaluate(step.Formula, scalars));
+            UsedFunctions(step, parsed)),
+            (scalars, spectrumName, spectrum) => engine.Evaluate(parsed, scalars, spectrumName, spectrum));
     }
+
+    internal static IReadOnlyList<FunctionVersion> UsedFunctions(ExpressionStepSnapshot step, LogicalExpression parsed) =>
+        step.RegisterResult is null ? step.Functions :
+        ExpressionEngine.FunctionSignatures(parsed).Distinct().OrderBy(key => key.Name, StringComparer.Ordinal)
+            .ThenBy(key => key.Arity).Select(key =>
+                step.Functions.Where(function => function.Name == key.Name && function.Arity == key.Arity).ToArray() is [var match]
+                    ? match
+                    : throw new CalculationRequestException("FrozenVersionUnavailable", $"缺少唯一的冻结函数 {key.Name}/{key.Arity}。")).ToArray();
 }
 
 internal sealed class SequentialPipeline(IEnumerable<IScientificProcessor> processors)
 {
     public const string NumericPolicy = "finite-binary64/as-written/v1";
+    public static SequentialPipeline Current { get; } = new([new ExpressionProcessor(FunctionRegistry.FormulaFunctions)]);
 
     private readonly Dictionary<(string, string), IScientificProcessor> registered =
         processors.ToDictionary(processor => (processor.ProcessorId, processor.ProcessorVersion));
@@ -96,6 +109,9 @@ internal sealed class SequentialPipeline(IEnumerable<IScientificProcessor> proce
         {
             throw new CalculationRequestException("FrozenVersionUnavailable", "冻结的数值策略不可用。");
         }
+        if (config.Spectrum is not null && (config.FormatVersion != 2 || config.SampleFields is null ||
+            !config.Steps.Any(step => step.RegisterResult == true)))
+            throw new CalculationRequestException("FrozenVersionUnavailable", "冻结的工作流处理配置格式不可用。");
 
         var prepared = config.Steps.Select(step =>
             registered.TryGetValue((step.ProcessorId, step.ProcessorVersion), out var processor)
@@ -104,11 +120,40 @@ internal sealed class SequentialPipeline(IEnumerable<IScientificProcessor> proce
         return spectrum =>
         {
             var attemptId = Guid.NewGuid();
-            return Execute(config, spectrum, prepared) with
+            return (config.Spectrum is { } declaration ? ExecuteFormula(config, spectrum, declaration, prepared) :
+                Execute(config, spectrum, prepared)) with
             {
                 Provenance = new(calculationId, attemptId, NumericPolicy, prepared.Select(step => step.Version).ToArray()),
             };
         };
+    }
+
+    private static CalculationResult ExecuteFormula(ProcessingConfigSnapshot config, FrozenSpectrum spectrum,
+        CalculationSpectrumDeclaration declaration, PreparedStep[] prepared)
+    {
+        if (spectrum.WavelengthUnit != "nm" || spectrum.SignalUnit != declaration.Unit)
+            throw new InvalidDataException($"正式原谱的坐标单位与冻结声明 nm/{declaration.Unit} 不一致。");
+        if (spectrum.Wavelengths.Count != spectrum.Input.PointCount || spectrum.Signal.Count != spectrum.Input.PointCount)
+            throw new InvalidDataException("原谱实际点数与登记的点数不一致。");
+
+        var input = new ExactSpectrum(spectrum.Wavelengths, spectrum.Signal, spectrum.PhoenixSamplingGrid);
+        var variables = new Dictionary<string, double>(StringComparer.Ordinal);
+        foreach (var field in spectrum.Input.SampleInput?.Fields ?? [])
+            variables.Add(field.Name, field.Value);
+        var intermediate = new Dictionary<string, double>(StringComparer.Ordinal);
+        var outputs = new List<CalculationOutput>();
+        for (var index = 0; index < prepared.Length; index++)
+        {
+            var step = config.Steps[index];
+            var value = prepared[index].Execute(variables, declaration.Name, input);
+            variables.Add(step.Output, value);
+            intermediate.Add(step.Output, value);
+            if (step.RegisterResult == true)
+                outputs.Add(new(index + 1, step.Output, step.OutputUnit, value));
+        }
+
+        var first = outputs[0];
+        return new(first.Value, first.Unit, [], intermediate, Outputs: outputs);
     }
 
     private static CalculationResult Execute(ProcessingConfigSnapshot config, FrozenSpectrum spectrum, PreparedStep[] prepared)
@@ -118,8 +163,8 @@ internal sealed class SequentialPipeline(IEnumerable<IScientificProcessor> proce
             throw new InvalidDataException("正式原谱需要以 nm 表示波长并包含吸光度。");
         }
 
-        var path = spectrum.Input.PathLengthMm;
-        if (!double.IsFinite(path) || path <= 0 || !double.IsFinite(config.ReferencePathLengthMm / path))
+        if (spectrum.Input.PathLengthMm is not double path || config.ReferencePathLengthMm is not double reference ||
+            !double.IsFinite(path) || path <= 0 || !double.IsFinite(reference / path))
         {
             throw new InvalidDataException("正式计算需要有效的实际光程。");
         }
@@ -141,7 +186,7 @@ internal sealed class SequentialPipeline(IEnumerable<IScientificProcessor> proce
                 var scalar = binding switch
                 {
                     { Source: "absorbance", Unit: "Abs", WavelengthNm: int wavelength } => Read(wavelength),
-                    { Source: "referencePath", Unit: "mm" } => config.ReferencePathLengthMm,
+                    { Source: "referencePath", Unit: "mm" } => reference,
                     { Source: "actualPath", Unit: "mm" } => path,
                     _ => throw new InvalidDataException($"变量 {binding.Name} 的标量绑定无效。"),
                 };
@@ -149,7 +194,7 @@ internal sealed class SequentialPipeline(IEnumerable<IScientificProcessor> proce
                 values.Add($"{step.Output}.{binding.Name}", scalar);
             }
 
-            value = prepared[index].Execute(scalars);
+            value = prepared[index].Execute(scalars, null, null);
         }
 
         return new(value, config.Steps[^1].OutputUnit, readings.Values.ToArray(), values);
@@ -170,7 +215,7 @@ internal sealed class SequentialPipeline(IEnumerable<IScientificProcessor> proce
                 }
 
                 var raw = spectrum.Signal[index];
-                var normalized = raw * (config.ReferencePathLengthMm / path);
+                var normalized = raw * (reference / path);
                 if (reading is not null || !double.IsFinite(raw) || !double.IsFinite(normalized))
                 {
                     throw new InvalidDataException($"正式原谱在 {wavelength} nm 处没有唯一的有效吸光度。");

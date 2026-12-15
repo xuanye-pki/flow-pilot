@@ -116,12 +116,15 @@ public sealed class PostgresMigrationTests : IDisposable
             "0017_scientific_calculation_recovery.sql",
             "0018_drop_redundant_calculation_pending_index.sql",
             "0019_workflow_plan_execution.sql",
+            "0020_workflow_formula_publication.sql",
+            "0021_workflow_confirmed_sample_inputs.sql",
         ];
 
         // First run applies all migrations.
         var firstRun = await DatabaseMigrationRunner.MigrateAsync(serverLock, connectionString, NullLogger.Instance);
         Assert.Equal(expectedVersions, firstRun.AppliedVersions);
         Assert.Empty(firstRun.SkippedVersions);
+        await FlowPilot.Modules.Workflow.WorkflowModule.VerifyWorkflowStorageAsync(connectionString);
 
         // Second run is a clean idempotent no-op.
         var secondRun = await DatabaseMigrationRunner.MigrateAsync(serverLock, connectionString, NullLogger.Instance);

@@ -86,6 +86,7 @@ internal sealed class ScientificDataAcquisitionPortAdapter(
             YUnitType = yUnitType,
             AcquisitionMetadata = new SpAcquisitionMetadata
             {
+                WavelengthEncoding = SpAcquisitionMetadata.PhoenixBinary32WavelengthEncoding,
                 IsPartial = command.IsPartial,
                 ExpectedPointCount = command.MethodSnapshot.ExpectedPointCount,
                 NominalStartWavelengthNm = command.MethodSnapshot.StartWavelengthNm,

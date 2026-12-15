@@ -64,15 +64,61 @@ internal sealed class WorkflowDependencyLookupAdapter(
 
 internal sealed class WorkflowFormulaAdapter : IWorkflowFormulaValidator
 {
-    public IReadOnlyList<WorkflowIssue> Validate(string nodeId, WorkflowFormula formula, WorkflowScan? scan)
+    public void RequireExecutable(WorkflowProcessingConfigSnapshot snapshot)
+    {
+        try
+        {
+            FormulaValidation.RequireSupportedSnapshot(MapSnapshot(snapshot));
+        }
+        catch (CalculationRequestException ex)
+        {
+            throw new WorkflowCompatibilityException("WorkflowFormulaExecutionUnavailable", ex.Message);
+        }
+    }
+
+    internal static ProcessingConfigSnapshot MapSnapshot(WorkflowProcessingConfigSnapshot snapshot)
+    {
+        var functions = snapshot.Functions.Select(f => new FunctionVersion(f.Name, f.Arity, f.Version)).ToArray();
+        return new(snapshot.ConfigId, snapshot.FormulaRevision, snapshot.NumericPolicy, null,
+            snapshot.Steps.Select(step => new ExpressionStepSnapshot(snapshot.ProcessorId, snapshot.ProcessorVersion,
+                snapshot.FormulaRevision, step.Expression, snapshot.ParserVersion, snapshot.ExpressionSemanticsVersion,
+                functions, [], step.Name, step.Unit, step.RegisterResult)).ToArray(),
+            snapshot.FormatVersion, new(snapshot.Spectrum.Name, snapshot.Spectrum.Type, snapshot.Spectrum.Unit,
+                snapshot.Spectrum.Source.NodeId, snapshot.Spectrum.Source.PortId),
+            snapshot.SampleFields.Select(field => new CalculationSampleField(field.Name, field.Type, field.Unit)).ToArray());
+    }
+
+    internal static CalculationSampleInput? MapSampleInput(Guid runId, WorkflowProcessingConfigSnapshot snapshot, WorkflowRun? run)
+    {
+        if (snapshot.SampleFields.Count == 0) return null;
+        var waits = (run?.Waits ?? []).Where(wait => wait.SampleRow is not null).ToArray();
+        if (waits is not [{ SampleRow: { } row, Receipt: { SampleInput: { } confirmed } receipt } wait] ||
+            run?.RunId != runId || row.AnalysisScopeId != runId || row.RowId == Guid.Empty || row.RowId != confirmed.RowId ||
+            receipt.RunId != runId || receipt.WaitId != wait.WaitId || confirmed.InputRevisionId == Guid.Empty)
+            throw new CalculationRequestException("WorkflowSampleInputEvidenceMissing", "缺少匹配的已确认样品行或输入修订。");
+
+        var fields = snapshot.SampleFields.Select(declaration =>
+        {
+            var matches = confirmed.Fields.Where(field => field.Name == declaration.Name).ToArray();
+            if (matches is not [var matched] || matched.Unit != declaration.Unit || !double.IsFinite(matched.Value) || matched.Value <= 0)
+                throw new CalculationRequestException("InvalidWorkflowSampleInput", $"已确认样品字段 {declaration.Name} 不匹配或数值无效。");
+            return new CalculationSampleValue(matched.Name, matched.Unit, matched.Value);
+        }).ToArray();
+        return new(row.AnalysisScopeId, confirmed.RowId, confirmed.InputRevisionId, fields);
+    }
+
+    public WorkflowFormulaAnalysis Analyze(string nodeId, WorkflowFormula formula, WorkflowScan? scan)
     {
         var spectrum = scan is null ? null : new FormulaSpectrum(scan.StartNm, scan.EndNm, scan.IntervalNm,
             scan.MeasurementMode == WavelengthScanMethodConstants.AbsorbanceMode ? "Abs" : scan.ResultUnit);
-        return FormulaValidation.Validate(formula.SpectrumName,
-                formula.NumericVariables.Select(v => v.Name).ToArray(),
-                formula.Steps.Select(s => new FormulaStep(s.Name, s.Expression, s.Unit, s.RegisterResult)).ToArray(),
-                spectrum)
-            .Select(i => new WorkflowIssue(i.Code, i.Message, nodeId, StepNumber: i.StepNumber,
+        var analysis = FormulaValidation.Analyze(formula.SpectrumName,
+            formula.NumericVariables.Select(v => v.Name).ToArray(),
+            formula.Steps.Select(s => new FormulaStep(s.Name, s.Expression, s.Unit, s.RegisterResult)).ToArray(), spectrum);
+        var issues = analysis.Issues.Select(i => new WorkflowIssue(i.Code, i.Message, nodeId, StepNumber: i.StepNumber,
                 VariableRow: i.VariableRow, Field: i.Field, Start: i.Start, Length: i.Length)).ToArray();
+        var version = analysis.Version;
+        return new(issues, spectrum?.Unit, analysis.NumericPolicy, version.ProcessorId, version.ProcessorVersion,
+            version.ParserVersion, version.ExpressionSemanticsVersion,
+            version.Functions.Select(f => new WorkflowFunctionVersion(f.Name, f.Arity, f.Version)).ToArray());
     }
 }

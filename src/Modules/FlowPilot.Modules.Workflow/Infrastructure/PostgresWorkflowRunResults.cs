@@ -103,7 +103,7 @@ internal sealed partial class PostgresWorkflowRuns
 
         await using var connection = new NpgsqlConnection(connectionString);
         var row = await ReadRunAsync(connection, work.RunId, ct);
-        if (row is null)
+        if (row is null || row.CurrentNodeId != work.CurrentStep.Id || row.Status == nameof(WorkflowRunStatus.Completed))
         {
             return;
         }
@@ -185,11 +185,13 @@ internal sealed partial class PostgresWorkflowRuns
         await transaction.CommitAsync(ct);
     }
 
-    public async Task RegisterResultAsync(WorkflowResultWork work, IReadOnlyList<Guid> calculationIds, CancellationToken ct = default)
+    public async Task RegisterResultAsync(WorkflowResultWork work, IReadOnlyList<Guid> calculationIds,
+        IReadOnlyList<WorkflowRegisteredStep>? steps, CancellationToken ct = default)
     {
-        var registration = new WorkflowRegistrationExecution(work.CurrentStep.Id, DateTimeOffset.UtcNow, calculationIds);
+        var registration = new WorkflowRegistrationExecution(work.CurrentStep.Id, DateTimeOffset.UtcNow, calculationIds, steps);
 
         await using var connection = new NpgsqlConnection(connectionString);
+        if (await ReadRunAsync(connection, work.RunId, ct) is null) return;
         await connection.OpenAsync(ct);
         await using var transaction = await BeginDurableUpdateAsync(connection, ct);
         var rows = await connection.ExecuteAsync(new CommandDefinition("""
@@ -241,6 +243,9 @@ internal sealed partial class PostgresWorkflowRuns
         var existing = calculations.SingleOrDefault(c => c.NodeId == processingStep.Id);
         var processing = processingStep.Processing
             ?? throw new InvalidDataException($"Processing step '{processingStep.Id}' is missing frozen processing configuration.");
+        var snapshot = processing.ProcessingConfigSnapshot;
+        if (snapshot is not null && snapshot.Spectrum.Source != spectrumBinding.From)
+            throw new InvalidDataException("The frozen spectrum declaration does not match the formal scan binding.");
 
         return new(
             processingStep.Id,
@@ -251,7 +256,8 @@ internal sealed partial class PostgresWorkflowRuns
             scan.Target,
             output,
             evidence,
-            existing);
+            existing,
+            snapshot);
     }
 
     private static WorkflowResultExecution? ReadResult(RunRow row) =>

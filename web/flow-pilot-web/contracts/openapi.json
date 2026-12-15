@@ -1082,6 +1082,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -1127,6 +1137,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/WorkflowDraftConflict"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
                 }
               }
             }
@@ -1220,6 +1240,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -1238,6 +1268,16 @@
                   "items": {
                     "$ref": "#/components/schemas/WorkflowRevisionSummary"
                   }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
                 }
               }
             }
@@ -1264,6 +1304,16 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
             "content": {
               "application/json": {
                 "schema": {
@@ -1305,6 +1355,87 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workflows/chianti/revisions/{revisionId}/nodes/{nodeId}/formula-trace": {
+      "get": {
+        "tags": [
+          "WorkflowFormulaTraceEndpoints"
+        ],
+        "summary": "D7 frozen formula trace: node, declarations, ordered equations and frozen versions only.",
+        "description": "Spectrum unit is its ordinate type. Sample field source is sampleRow and fieldName matches name exactly. Equations are in frozen order and only registerResult steps are eligible for result registration. The frozen version lists only functions used by the formula.",
+        "operationId": "GetWorkflowRevisionFormulaTrace",
+        "parameters": [
+          {
+            "name": "revisionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "nodeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowFormulaTrace"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
             "content": {
               "application/json": {
                 "schema": {
@@ -1857,6 +1988,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -1905,6 +2046,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -1939,6 +2090,16 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "application/json": {
                 "schema": {
@@ -2045,6 +2206,139 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workflows/chianti/runs/{runId}/nodes/{nodeId}/formula-trace": {
+      "get": {
+        "tags": [
+          "WorkflowFormulaTraceEndpoints"
+        ],
+        "summary": "D7 node trace with status; inputs only after acceptance, versions only from execution evidence.",
+        "description": "Projects the frozen formula and node status. Omits actualInputs until this node\u0027s calculation is accepted. Omits executedVersions until execution evidence is recorded; entries align with equations by position. Returns 409 if required evidence is missing or inconsistent.",
+        "operationId": "GetWorkflowRunFormulaTrace",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "nodeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowExecutionFormulaTrace"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workflows/chianti/runs/{runId}/results/{calculationId}/steps/{stepNumber}/formula-trace": {
+      "get": {
+        "tags": [
+          "WorkflowFormulaTraceEndpoints"
+        ],
+        "summary": "D7 trace for the node of a registered calculation step, without result values.",
+        "description": "Uses the run\u0027s persisted registration to identify a one-based step of the specified calculation. Returns that node\u0027s full frozen equation sequence, accepted inputs, status and recorded execution versions, without registered or intermediate values. Returns 409 if required evidence is missing or inconsistent.",
+        "operationId": "GetWorkflowRegisteredResultFormulaTrace",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "calculationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "stepNumber",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowExecutionFormulaTrace"
                 }
               }
             }
@@ -2927,6 +3221,47 @@
             "format": "int32"
           },
           "pathLengthMm": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "sampleInput": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CalculationSampleInput"
+              }
+            ]
+          }
+        }
+      },
+      "CalculationOutput": {
+        "required": [
+          "stepNumber",
+          "variableName",
+          "unit",
+          "value"
+        ],
+        "type": "object",
+        "properties": {
+          "stepNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "variableName": {
+            "type": "string"
+          },
+          "unit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "value": {
             "type": "number",
             "format": "double"
           }
@@ -3011,7 +3346,10 @@
             "format": "double"
           },
           "unit": {
-            "type": "string"
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "readings": {
             "type": "array",
@@ -3035,6 +3373,15 @@
                 "$ref": "#/components/schemas/CalculationProvenance"
               }
             ]
+          },
+          "outputs": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/CalculationOutput"
+            }
           }
         }
       },
@@ -3060,6 +3407,107 @@
           "byteLength": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "CalculationSampleField": {
+        "required": [
+          "name",
+          "type",
+          "unit"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "unit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "CalculationSampleInput": {
+        "required": [
+          "analysisScopeId",
+          "rowId",
+          "inputRevisionId",
+          "fields"
+        ],
+        "type": "object",
+        "properties": {
+          "analysisScopeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rowId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "inputRevisionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CalculationSampleValue"
+            }
+          }
+        }
+      },
+      "CalculationSampleValue": {
+        "required": [
+          "name",
+          "unit",
+          "value"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "unit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "value": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "CalculationSpectrumDeclaration": {
+        "required": [
+          "name",
+          "type",
+          "unit",
+          "sourceNodeId",
+          "sourcePortId"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "sourceNodeId": {
+            "type": "string"
+          },
+          "sourcePortId": {
+            "type": "string"
           }
         }
       },
@@ -3174,6 +3622,16 @@
             "type": [
               "null",
               "string"
+            ]
+          },
+          "sampleInput": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowSampleInputSubmission"
+              }
             ]
           }
         }
@@ -3554,9 +4012,180 @@
             "type": "string"
           },
           "outputUnit": {
-            "type": "string"
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "registerResult": {
+            "type": [
+              "null",
+              "boolean"
+            ]
           }
         }
+      },
+      "FormulaTraceActualInput": {
+        "required": [
+          "name",
+          "unit",
+          "value"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "unit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "value": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FormulaTraceEquation": {
+        "required": [
+          "name",
+          "expression",
+          "unit",
+          "registerResult"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "expression": {
+            "type": "string"
+          },
+          "unit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "registerResult": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FormulaTraceFunction": {
+        "required": [
+          "name",
+          "arity",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "arity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FormulaTraceSampleField": {
+        "required": [
+          "name",
+          "type",
+          "unit",
+          "source",
+          "fieldName"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "unit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "fieldName": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FormulaTraceSpectrum": {
+        "required": [
+          "name",
+          "type",
+          "unit",
+          "sourceNodeId",
+          "sourcePortId"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "sourceNodeId": {
+            "type": "string"
+          },
+          "sourcePortId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FormulaTraceVersion": {
+        "required": [
+          "processorId",
+          "processorVersion",
+          "parserVersion",
+          "expressionSemanticsVersion",
+          "functions"
+        ],
+        "type": "object",
+        "properties": {
+          "processorId": {
+            "type": "string"
+          },
+          "processorVersion": {
+            "type": "string"
+          },
+          "parserVersion": {
+            "type": "string"
+          },
+          "expressionSemanticsVersion": {
+            "type": "string"
+          },
+          "functions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormulaTraceFunction"
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "FunctionVersion": {
         "required": [
@@ -4586,13 +5215,42 @@
             "type": "string"
           },
           "referencePathLengthMm": {
-            "type": "number",
+            "type": [
+              "null",
+              "number"
+            ],
             "format": "double"
           },
           "steps": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ExpressionStepSnapshot"
+            }
+          },
+          "formatVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "spectrum": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CalculationSpectrumDeclaration"
+              }
+            ]
+          },
+          "sampleFields": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/CalculationSampleField"
             }
           }
         }
@@ -5715,7 +6373,10 @@
             "type": "string"
           },
           "pathLengthMm": {
-            "type": "number",
+            "type": [
+              "null",
+              "number"
+            ],
             "format": "double"
           },
           "sourceNodeId": {
@@ -5777,6 +6438,30 @@
           },
           "instrumentId": {
             "type": "string"
+          }
+        }
+      },
+      "WorkflowConfirmedSampleInput": {
+        "required": [
+          "rowId",
+          "inputRevisionId",
+          "fields"
+        ],
+        "type": "object",
+        "properties": {
+          "rowId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "inputRevisionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowSampleValue"
+            }
           }
         }
       },
@@ -5933,11 +6618,76 @@
           }
         }
       },
+      "WorkflowExecutionFormulaTrace": {
+        "required": [
+          "status",
+          "nodeId",
+          "spectrum",
+          "sampleFields",
+          "steps",
+          "formulaRevision",
+          "formatVersion",
+          "numericPolicy",
+          "frozenVersion"
+        ],
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "actualInputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormulaTraceActualInput"
+            }
+          },
+          "executedVersions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormulaTraceVersion"
+            }
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "spectrum": {
+            "$ref": "#/components/schemas/FormulaTraceSpectrum"
+          },
+          "sampleFields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormulaTraceSampleField"
+            }
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormulaTraceEquation"
+            }
+          },
+          "formulaRevision": {
+            "type": "string"
+          },
+          "formatVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "numericPolicy": {
+            "type": "string"
+          },
+          "frozenVersion": {
+            "$ref": "#/components/schemas/FormulaTraceVersion"
+          }
+        },
+        "additionalProperties": false
+      },
       "WorkflowExecutionPlan": {
         "required": [
           "title",
           "steps",
-          "bindings"
+          "bindings",
+          "formatVersion",
+          "sampleFields"
         ],
         "type": "object",
         "properties": {
@@ -5954,6 +6704,16 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/WorkflowBinding"
+            }
+          },
+          "formatVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "sampleFields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowNumericVariable"
             }
           }
         }
@@ -5980,6 +6740,73 @@
           "spectrumName": {
             "type": "string",
             "default": "Spectrum"
+          }
+        }
+      },
+      "WorkflowFormulaTrace": {
+        "required": [
+          "nodeId",
+          "spectrum",
+          "sampleFields",
+          "steps",
+          "formulaRevision",
+          "formatVersion",
+          "numericPolicy",
+          "frozenVersion"
+        ],
+        "type": "object",
+        "properties": {
+          "nodeId": {
+            "type": "string"
+          },
+          "spectrum": {
+            "$ref": "#/components/schemas/FormulaTraceSpectrum"
+          },
+          "sampleFields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormulaTraceSampleField"
+            }
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormulaTraceEquation"
+            }
+          },
+          "formulaRevision": {
+            "type": "string"
+          },
+          "formatVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "numericPolicy": {
+            "type": "string"
+          },
+          "frozenVersion": {
+            "$ref": "#/components/schemas/FormulaTraceVersion"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkflowFunctionVersion": {
+        "required": [
+          "name",
+          "arity",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "arity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "version": {
+            "type": "string"
           }
         }
       },
@@ -6241,6 +7068,16 @@
           },
           "nextNodeId": {
             "type": "string"
+          },
+          "sampleInput": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowConfirmedSampleInput"
+              }
+            ]
           }
         }
       },
@@ -6275,8 +7112,7 @@
           "configId",
           "displayName",
           "formulaRevision",
-          "outputUnit",
-          "pathlengthMm"
+          "outputUnit"
         ],
         "type": "object",
         "properties": {
@@ -6290,11 +7126,92 @@
             "type": "string"
           },
           "outputUnit": {
-            "type": "string"
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "pathlengthMm": {
-            "type": "number",
+            "type": [
+              "null",
+              "number"
+            ],
             "format": "double"
+          },
+          "processingConfigSnapshot": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowProcessingConfigSnapshot"
+              }
+            ]
+          }
+        }
+      },
+      "WorkflowProcessingConfigSnapshot": {
+        "required": [
+          "formatVersion",
+          "configId",
+          "formulaRevision",
+          "spectrum",
+          "sampleFields",
+          "steps",
+          "numericPolicy",
+          "processorId",
+          "processorVersion",
+          "parserVersion",
+          "expressionSemanticsVersion",
+          "functions"
+        ],
+        "type": "object",
+        "properties": {
+          "formatVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "configId": {
+            "type": "string"
+          },
+          "formulaRevision": {
+            "type": "string"
+          },
+          "spectrum": {
+            "$ref": "#/components/schemas/WorkflowSpectrumDeclaration"
+          },
+          "sampleFields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowNumericVariable"
+            }
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEquation"
+            }
+          },
+          "numericPolicy": {
+            "type": "string"
+          },
+          "processorId": {
+            "type": "string"
+          },
+          "processorVersion": {
+            "type": "string"
+          },
+          "parserVersion": {
+            "type": "string"
+          },
+          "expressionSemanticsVersion": {
+            "type": "string"
+          },
+          "functions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowFunctionVersion"
+            }
           }
         }
       },
@@ -6447,6 +7364,44 @@
                 "$ref": "#/components/schemas/CalculationProvenance"
               }
             ]
+          },
+          "stepNumber": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "variableName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "WorkflowRegisteredStep": {
+        "required": [
+          "calculationId",
+          "calculationNodeId",
+          "stepNumber",
+          "variableName"
+        ],
+        "type": "object",
+        "properties": {
+          "calculationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "calculationNodeId": {
+            "type": "string"
+          },
+          "stepNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "variableName": {
+            "type": "string"
           }
         }
       },
@@ -6470,6 +7425,15 @@
             "items": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          "steps": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/WorkflowRegisteredStep"
             }
           }
         }
@@ -6587,6 +7551,12 @@
           },
           "plan": {
             "$ref": "#/components/schemas/WorkflowExecutionPlan"
+          },
+          "publishedBy": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -6618,6 +7588,12 @@
           "publishedAtUtc": {
             "type": "string",
             "format": "date-time"
+          },
+          "publishedBy": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -6813,6 +7789,59 @@
                 "$ref": "#/components/schemas/WorkflowPreparationReceipt"
               }
             ]
+          },
+          "sampleRow": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowSampleRow"
+              }
+            ]
+          }
+        }
+      },
+      "WorkflowSampleInputSubmission": {
+        "required": [
+          "rowId",
+          "fields"
+        ],
+        "type": "object",
+        "properties": {
+          "rowId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowSampleValue"
+            }
+          }
+        }
+      },
+      "WorkflowSampleRow": {
+        "required": [
+          "analysisScopeId",
+          "rowId",
+          "fields"
+        ],
+        "type": "object",
+        "properties": {
+          "analysisScopeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rowId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowNumericVariable"
+            }
           }
         }
       },
@@ -6829,6 +7858,29 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "WorkflowSampleValue": {
+        "required": [
+          "name",
+          "unit",
+          "value"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "unit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "value": {
+            "type": "number",
+            "format": "double"
           }
         }
       },
@@ -7062,6 +8114,29 @@
           }
         }
       },
+      "WorkflowSpectrumDeclaration": {
+        "required": [
+          "name",
+          "type",
+          "unit",
+          "source"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/WorkflowPortReference"
+          }
+        }
+      },
       "WorkflowValidationResult": {
         "required": [
           "issues"
@@ -7117,6 +8192,9 @@
     },
     {
       "name": "WorkflowEndpoints"
+    },
+    {
+      "name": "WorkflowFormulaTraceEndpoints"
     },
     {
       "name": "WorkflowRunEndpoints"

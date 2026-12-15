@@ -207,6 +207,11 @@ public sealed class SpMetadataValue
 
 public sealed record SpAcquisitionMetadata
 {
+    public const string PhoenixBinary32WavelengthEncoding = "phoenix/ieee754-binary32-nm";
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? WavelengthEncoding { get; init; }
+
     public bool IsPartial { get; init; }
     public int ReceivedPointCount { get; init; }
     public int? ExpectedPointCount { get; init; }

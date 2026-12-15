@@ -15,6 +15,7 @@ internal static class ChiantiWorkflow
     public const string ReviewRole = WorkflowStepRoles.Review;
 
     public static readonly IReadOnlyList<string> NodeTypes = [Manual, Scan, Processing, Register];
+    private static readonly JsonSerializerOptions NodeJson = new(JsonSerializerDefaults.Web);
 
     public static readonly WorkflowDraft InitialDraft = new(
         1,
@@ -22,7 +23,15 @@ internal static class ChiantiWorkflow
             [
                 Node("prepare", "制样确认", Manual, new { instruction = "完成制样并确认样品已就绪。", role = PreparationRole }),
                 Node("scan", "可见光扫描", Scan, new { methodRevisionId = (string?)null }),
-                Node("colour", "色强计算", Processing, new { configId = "wine-colour-intensity/v1", pathlengthMm = 2 }),
+                Node("colour", "色强计算", Processing, new WorkflowFormula(
+                    [new("PathLength", "number", "mm")],
+                    [
+                        new("A420", "YVal(420)", false, "Abs"),
+                        new("A520", "YVal(520)", false, "Abs"),
+                        new("A620", "YVal(620)", false, "Abs"),
+                        new("Factor", "10 / [PathLength]", false),
+                        new("ColourIntensity", "0 + [A420]*[Factor] + [A520]*[Factor] + [A620]*[Factor]", true, "Abs"),
+                    ])),
                 Node("register", "结果登记", Register, new { }),
             ],
             [
@@ -44,5 +53,5 @@ internal static class ChiantiWorkflow
         null);
 
     private static WorkflowNode Node(string id, string title, string type, object config) =>
-        new(id, title, type, NodeVersion, JsonSerializer.SerializeToElement(config));
+        new(id, title, type, NodeVersion, JsonSerializer.SerializeToElement(config, NodeJson));
 }

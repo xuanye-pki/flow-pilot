@@ -232,6 +232,38 @@ dotnet run --project src\Hosts\FlowPilot.DeviceHost -- cli stop `
 
 The CLI cannot start scans, clear Unknown, access SQLite directly or open a second instrument connection. A stop request alone does not prove physical termination.
 
+## Read-only workflow formula trace
+
+These `GET` routes under `/api/workflows/chianti` use separate D7 response DTOs in the
+[OpenAPI snapshot](../web/flow-pilot-web/contracts/openapi.json), available as generated TypeScript schemas:
+
+| Route suffix | DTO | Evidence |
+| --- | --- | --- |
+| `/revisions/{revisionId}/nodes/{nodeId}/formula-trace` | `WorkflowFormulaTrace` | Published node snapshot only. |
+| `/runs/{runId}/nodes/{nodeId}/formula-trace` | `WorkflowExecutionFormulaTrace` | The run's published snapshot and status. `actualInputs` is omitted before acceptance; `executedVersions` is omitted until execution evidence is recorded. |
+| `/runs/{runId}/results/{calculationId}/steps/{stepNumber}/formula-trace` | `WorkflowExecutionFormulaTrace` | The node selected by the run's persisted registration for that calculation and one-based step. The entire ordered formula is returned, not the result value. |
+
+`nodeId`, `spectrum` (including source node, port and ordinate unit), `sampleFields`
+(name, type, unit and same-name sample row source), and ordered `steps` (name, original
+expression, nullable unit and registration flag) identify the frozen formula.
+`formulaRevision`, `formatVersion`, `numericPolicy` and `frozenVersion` record its
+versions. `actualInputs` contains only the accepted field names, units and values;
+`executedVersions` aligns with the equations and identifies each step's Processor,
+parser, semantics and used function versions. No trace DTO includes raw spectra,
+step or result values, sample row identity/revision, operator details or artifact links.
+
+Unknown nodes or registrations return 404. Missing or inconsistent required evidence
+(including an existing compatibility workflow without an inline snapshot) returns
+409 instead of reconstructing history from the current configuration catalog.
+The trace routes are environment-independent; full `/result` and `/results` responses,
+the independent calculation and config APIs, and calculation artifact downloads
+remain restricted to loopback clients in Development.
+
+In the workbench, open **查看公式追溯** from a run and select a processing node or a
+registered step. The run's registration metadata supplies the step choices even when
+`/results` is forbidden. When full results are available, the corresponding registered
+result also opens its trace directly. Neither entry displays formal result values in the trace.
+
 ## Verify
 
 Run individual checks from the repository root after [restoring dependencies](#restore-dependencies).
@@ -263,6 +295,22 @@ The reusable entry points are [form layout](../web/flow-pilot-web/src/shared/ui/
 Run `pnpm --dir web/flow-pilot-web storybook:build` to generate the static site in `web/flow-pilot-web/artifacts/storybook`.
 
 For physical-device and target-platform acceptance, use the [DP-01 acquisition acceptance criteria](architecture/04-verification-and-release.md#dp-01-独立采集现场门禁). Record applicable evidence in the [MVP acceptance checklist](product/mvp-quick-checklist.md).
+
+### Workflow formula publication (0020)
+
+**Merge Danger — one-way persistence change.** When moving from pre-format-2 Workflow storage, use a fresh, isolated database and apply the full migration chain. Startup rejects databases containing unsupported workflow draft or revision formats, including plans referenced by runs. It does not migrate formula content, discard records, or bypass outstanding instrument responsibilities. Reconcile those responsibilities in the original environment before switching databases.
+
+Published revision plans identify format 2. Custom processing executes from `processing.processingConfigSnapshot`, which freezes the declarations, ordered equations and trusted versions. Starting a revision whose snapshot cannot be executed with the available frozen versions returns `WorkflowFormulaExecutionUnavailable` without creating a run. Unsupported stored plan formats are rejected separately as `UnsupportedWorkflowFormat`. For an already accepted inline calculation, recovery can settle a matching committed artifact without rerunning the formula; if no artifact exists and a frozen execution version is unavailable, the calculation remains blocked. Format-2 legacy catalog nodes are still readable for inspection but cannot be newly published or started; use inline processing steps instead. Standalone wine v1 catalog processing by `configId` and its `"1"` unit compatibility are unchanged.
+
+`plan.sampleFields` is the de-duplicated set for sample preparation, and each snapshot lists the subset needed by that node. Neither contains a sample row or its values. The default Chianti draft uses inline steps and confirms the actual `PathLength` in mm during sample preparation. Publication records `publishedAtUtc`, and records `publishedBy` only when the host supplies an authenticated identity. Production publication authorization remains out of scope.
+
+### Workflow sample preparation (0021)
+
+The first preparation wait exposes `sampleRow` with `analysisScopeId` (`runId`), `rowId` and the frozen field declarations. Its confirmation accepts `sampleInput: { rowId, fields: [{ name, unit, value }] }`; no unit is `null`, and names and units match the declarations exactly. Confirmation locks the Workflow run first. The Server adapter enlists the Samples input store in the same durable transaction as the Workflow wait receipt and run transition, before any device submission. Samples owns the input revision and does not change the physical sample master. The same confirmation key, operator and equivalent field values replay the original receipt.
+
+The stable read contract for calculation admission, replay and registration is `IWorkflowRuns.GetRunAsync(...).Waits` → the preparation `Receipt.SampleInput` (`rowId`, `inputRevisionId`, `fields`). Each node's required subset, including row and revision, is frozen into `CalculationInput` and checked against the receipt before reuse or registration. Confirmation alone does not admit a calculation. Migration 0021 creates storage for new confirmed inputs; it does not backfill older records.
+
+`YVal` reads an exact point from the bound formal spectrum. For a managed Phoenix spectrum marked with native binary32 wavelength encoding, a coordinate exactly on the frozen decimal method grid is encoded as binary32 before comparison. Recorded coordinates and signal values are unchanged. Phoenix scan publication supports Abs and %T only; the scientific reader can identify Energy in a saved intensity spectrum, but this does not enable Energy acquisition.
 
 ## Implementation entry points
 
