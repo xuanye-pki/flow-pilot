@@ -1840,7 +1840,7 @@ it('saves and reopens the live Chianti draft, configures method/config, locates 
     expect(await screen.findByText('请为「可见光扫描」选择已发布的采集方法修订。')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '发布修订' })).toBeDisabled();
     const validation = screen.getByRole('tabpanel', { name: /校验/ });
-    await user.click(within(validation).getByRole('button', { name: '定位' }));
+    await user.click(within(validation).getByRole('button', { name: /定位 · 可见光扫描/ }));
     expect(screen.getByRole('combobox', { name: '已发布采集方法' })).toHaveFocus();
 
     await selectMethodAndSave(methodRev1, 4);

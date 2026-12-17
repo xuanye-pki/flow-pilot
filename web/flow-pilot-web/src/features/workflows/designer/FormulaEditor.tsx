@@ -96,6 +96,7 @@ export function FormulaEditor({ title, initial, spectrum, issues = [], location,
     const target = location.variableRow != null
       ? field === 'binding' ? 'spectrum-binding'
         : location.variableRow === 1 ? 'spectrum-name' : `variable-${location.variableRow - 2}-${field === 'unit' ? 'unit' : 'name'}`
+      : location.code === 'ResultRequired' && !step ? 'add-step'
       : location.stepNumber != null ? `step-${field ?? 'expression'}` : undefined;
     const input = target ? window.document.getElementById(`${id}-${target}`) : null;
     if (!input || !content.current?.contains(input)) return;
@@ -406,7 +407,7 @@ export function FormulaEditor({ title, initial, spectrum, issues = [], location,
             {!readOnly && <div role="toolbar" aria-label="步骤命令" className="equation-tools">
               <Button size="small" className="eq-icon" aria-label="撤销" title="撤销 (Ctrl+Z)" disabled={!history.previous.length} onClick={() => travel('previous')}>↶</Button>
               <Button size="small" className="eq-icon" aria-label="重做" title="重做 (Ctrl+Y)" disabled={!history.next.length} onClick={() => travel('next')}>↷</Button>
-              <Button size="small" aria-label="新步骤" onClick={() => setSteps([...formula.steps, {
+              <Button size="small" id={`${id}-add-step`} aria-label="新步骤" onClick={() => setSteps([...formula.steps, {
                 name: nextName(formula, `Step${formula.steps.length + 1}`), expression: '', unit: null, registerResult: false,
               }], formula.steps.length)}>+ 新步骤</Button>
               <Button size="small" aria-label="读取光谱值…" aria-expanded={helper === 'batch'} onClick={() => openHelper('batch')}>+ 读取光谱值…</Button>
