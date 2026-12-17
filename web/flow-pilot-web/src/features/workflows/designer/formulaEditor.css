@@ -55,13 +55,20 @@
 .equation-variable {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  line-height: 18px;
   gap: 0 6px;
   padding: 4px 6px;
   border: 1px solid transparent;
   border-radius: 2px;
   text-align: left;
 }
-.equation-variable :is(code, small) { overflow-wrap: anywhere; }
+.equation-variable :is(code, small) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .equation-variable small { grid-column: 1 / -1; }
 .equation-paper .equation-variable:hover:not(:disabled), .equation-paper .equation-step[aria-current="step"] { background: var(--eq-accent-fill); }
 .equation-paper .equation-variable:disabled { opacity: .56; cursor: default; }

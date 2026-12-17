@@ -362,14 +362,18 @@ export function FormulaEditor({ title, initial, spectrum, issues = [], location,
           <section className="equation-variables" aria-label="变量">
             <h3>可用变量 {!readOnly && <small>点击插入</small>}</h3>
             <div id={`${id}-spectrum-binding`} tabIndex={-1} className="equation-variable-list">
-              {availableVariables(formula, index).map(({ name, detail, available }, i) => (
-                <button type="button" className="equation-variable" key={i} id={i === 0 ? `${id}-spectrum-name` : undefined}
-                  disabled={readOnly || !available || !step || !formulaName.test(name)}
-                  onMouseDown={event => event.preventDefault()} onClick={() => insert(`[${name}]`)}>
-                  <code>[{name}]</code><span className="equation-type" data-spectrum={i === 0}>{i === 0 ? '光谱' : '数值'}</span>
-                  <small>{i === 0 && spectrum?.source ? spectrum.source : available ? detail : `${detail}（不可在此引用）`}</small>
-                </button>
-              ))}
+              {availableVariables(formula, index).map(({ name, detail, available }, i) => {
+                const description = i === 0 && spectrum?.source ? spectrum.source
+                  : available ? detail : `${detail}（不可在此引用）`;
+                return (
+                  <button type="button" className="equation-variable" key={i} id={i === 0 ? `${id}-spectrum-name` : undefined}
+                    disabled={readOnly || !available || !step || !formulaName.test(name)}
+                    onMouseDown={event => event.preventDefault()} onClick={() => insert(`[${name}]`)}>
+                    <code title={name}>[{name}]</code><span className="equation-type" data-spectrum={i === 0}>{i === 0 ? '光谱' : '数值'}</span>
+                    <small title={description}>{description}</small>
+                  </button>
+                );
+              })}
             </div>
             <h3 className="equation-input-title">运行输入 {!readOnly && <Button size="small" aria-label="添加数值变量" onClick={() => commit({ ...formula,
               numericVariables: [...formula.numericVariables, { name: nextName(formula, 'Input'), type: 'number', unit: null }],

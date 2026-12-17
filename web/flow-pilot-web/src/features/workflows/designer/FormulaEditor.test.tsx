@@ -165,3 +165,19 @@ it('keeps the prototype columns distinct and places each helper with its editing
   expect(within(columns[2]).getByRole('form', { name: 'YVal 取值' })).toBeVisible();
   expect(onApply).not.toHaveBeenCalled();
 });
+
+
+it('keeps the original long variable identifier in the row and inserts it in full', async () => {
+  const name = 'ColourIntensityFromTheFullAbsorbanceSpectrum';
+  const { user, button, field } = open({ initial: { ...initial, steps: [
+    { ...initial.steps[0], name },
+    initial.steps[1],
+  ] } });
+  const variables = within(screen.getByRole('region', { name: '变量' }));
+  expect(variables.getByRole('button', { name: new RegExp(name) })).toBeDisabled();
+  expect(variables.getByTitle(name)).toHaveTextContent(`[${name}]`);
+  await user.click(button(/^2\. Result/));
+  await user.clear(field('表达式'));
+  await user.click(variables.getByRole('button', { name: new RegExp(name) }));
+  expect(field('表达式')).toHaveValue(`[${name}]`);
+});
