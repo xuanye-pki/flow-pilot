@@ -187,6 +187,7 @@ it('opens single-entry live workspaces without a sidebar', async () => {
   render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
 
   const activity = within(screen.getByRole('navigation', { name: '工作台活动栏' }));
+  expect(activity.getAllByRole('button').at(-1)).toHaveAccessibleName('打开 仪器管理');
   expect(screen.queryByRole('complementary', { name: '工作区导航' })).not.toBeInTheDocument();
   for (const title of ['采集历史', '仪器管理', '状态与恢复', '独立测量']) {
     const entry = activity.getByRole('button', { name: `打开 ${title}` });
@@ -1838,7 +1839,9 @@ it('saves and reopens the live Chianti draft, configures method/config, locates 
     expect(await screen.findByText('工作流定义需要修正。')).toBeInTheDocument();
     expect(await screen.findByText('请为「可见光扫描」选择已发布的采集方法修订。')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '发布修订' })).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: '可见光扫描' }));
+    const validation = screen.getByRole('tabpanel', { name: /校验/ });
+    await user.click(within(validation).getByRole('button', { name: '定位' }));
+    expect(screen.getByRole('combobox', { name: '已发布采集方法' })).toHaveFocus();
 
     await selectMethodAndSave(methodRev1, 4);
     await user.click(screen.getByRole('button', { name: '发布修订' }));
@@ -2215,12 +2218,12 @@ it('configures dual processing nodes sharing the scan spectrum, inserts into the
     await user.click(screen.getByRole('button', { name: '断开后继' }));
     await user.click(screen.getByRole('combobox', { name: '控制后继节点' }));
     await user.click(await screen.findByRole('option', { name: '结果登记' }));
-    fireEvent.click(screen.getByText('色强计算'));
+    fireEvent.click(within(screen.getByRole('region', { name: '流程画布' })).getByText('色强计算'));
     await user.click(screen.getByRole('combobox', { name: '控制后继节点' }));
     await user.click(await screen.findByRole('option', { name: '色调计算' }));
 
     // Select 结果登记 on canvas and bind both colour and hue
-    fireEvent.click(screen.getByText('result.register'));
+    fireEvent.click(within(screen.getByRole('region', { name: '流程画布' })).getByText('result.register'));
     const colourCheckbox = await screen.findByRole('checkbox', { name: '色强计算' });
     const hueCheckbox = screen.getByRole('checkbox', { name: '色调计算' });
     expect(colourCheckbox).toBeChecked();

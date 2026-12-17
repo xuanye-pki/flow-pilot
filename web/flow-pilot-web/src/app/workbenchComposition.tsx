@@ -1,4 +1,5 @@
 import { lazy, useCallback, useEffect, useState, type ReactNode } from 'react';
+import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
 import DeveloperBoardOutlinedIcon from '@mui/icons-material/DeveloperBoardOutlined';
 import FolderOpenOutlinedIcon from '@mui/icons-material/FolderOpenOutlined';
 import HistoryIcon from '@mui/icons-material/History';
@@ -106,13 +107,6 @@ export const liveDocuments = {
     render: ({ runtime }) => <RecoveryWorkspace runtime={runtime} />,
   },
 } satisfies Record<string, WorkbenchDocument>;
-
-const liveNavigation = [
-  { document: liveDocuments.measurement, icon: ShowChartIcon },
-  { document: liveDocuments.history, icon: HistoryIcon },
-  { document: liveDocuments.instruments, icon: DeveloperBoardOutlinedIcon },
-  { document: liveDocuments.recovery, icon: SettingsInputComponentOutlinedIcon },
-];
 
 function createWorkbenchComposition(
   offlineWorkflow: boolean,
@@ -261,15 +255,17 @@ function createWorkbenchComposition(
       render: () => <WorkflowRunDetails client={runClient} runId={run.runId} />,
     })} />,
   };
+  const designerEntry = { document: workflowDesigner, icon: AccountTreeOutlinedIcon };
   return {
     query, documents, workflowDesigner,
-    liveNavigation: [
+    navigation: offlineWorkflow ? [designerEntry] : [
       { document: measurementDocument, icon: ShowChartIcon },
       { document: historyDocument, icon: HistoryIcon },
       { document: methodsLibrary, icon: FolderOpenOutlinedIcon },
-      liveNavigation[2],
-      liveNavigation[3],
+      { document: liveDocuments.recovery, icon: SettingsInputComponentOutlinedIcon },
       { document: workflowRuns, icon: PlayCircleOutlinedIcon },
+      designerEntry,
+      { document: liveDocuments.instruments, icon: DeveloperBoardOutlinedIcon },
     ],
   };
 }
