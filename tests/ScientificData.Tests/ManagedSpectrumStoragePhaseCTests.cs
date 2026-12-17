@@ -46,6 +46,7 @@ public sealed class ManagedSpectrumStoragePhaseCTests
         }
     }
 
+    [Trait("RequiresPostgres", "true")]
     [Fact]
     public async Task CleanupRefusesBeforeGateClosedOrWhileRawDataRetentionObligationRemains()
     {
@@ -100,6 +101,7 @@ public sealed class ManagedSpectrumStoragePhaseCTests
         Assert.True(File.Exists(finalPath));
     }
 
+    [Trait("RequiresPostgres", "true")]
     [Fact]
     public async Task CloseFailedAllowsStagingCleanupAndRejectsLatePublish()
     {
@@ -138,6 +140,7 @@ public sealed class ManagedSpectrumStoragePhaseCTests
         Assert.False(File.Exists(stagingFile));
     }
 
+    [Trait("RequiresPostgres", "true")]
     [Fact]
     public async Task PublishedFileWithUnknownDbCommitEntersReconciliationAndIsNeverDeletedAsOrphan()
     {
@@ -192,6 +195,7 @@ public sealed class ManagedSpectrumStoragePhaseCTests
         Assert.Equal(2, artifact.PointCount);
     }
 
+    [Trait("RequiresPostgres", "true")]
     [Fact]
     public async Task UnverifiedWindowsPublisherUsesDatabaseStagingFallbackAndBlocksFormalPublishUntilProbePasses()
     {

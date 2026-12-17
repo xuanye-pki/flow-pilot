@@ -18,6 +18,7 @@ public sealed class ManagedSpectrumStorageCrashWindowTests
         new(202.00390625, 0.333),
     ];
 
+    [Trait("RequiresPostgres", "true")]
     [Fact]
     public async Task CrashWindow1_SigkillAfterFileFlushBeforeDbCommit_LeavesNoFalseAckAndRecoversCleanlyOnRetry()
     {
@@ -57,6 +58,7 @@ public sealed class ManagedSpectrumStorageCrashWindowTests
         Assert.Equal(0, retry.Ack!.ByteOffset);
     }
 
+    [Trait("RequiresPostgres", "true")]
     [Fact]
     public async Task CrashWindow2_SigkillAfterDbChunkCommitBeforeAck_ReplaysOriginalDurableAckIdempotently()
     {
@@ -85,6 +87,7 @@ public sealed class ManagedSpectrumStorageCrashWindowTests
         Assert.Equal(3, replay.Ack.PointCount);
     }
 
+    [Trait("RequiresPostgres", "true")]
     [Fact]
     public async Task CrashWindow3_SigkillAfterTmpFlushBeforeRename_ResumesAndPublishesUnderOriginalCommitOperation()
     {
@@ -126,6 +129,7 @@ public sealed class ManagedSpectrumStorageCrashWindowTests
         Assert.Equal(3, decoded.DSets[SpDSetNames.Spectrum].PointCount);
     }
 
+    [Trait("RequiresPostgres", "true")]
     [Fact]
     public async Task CrashWindow4_SigkillAfterRenameBeforeDbCommit_ReconcilesWithoutDeletingFileOrCreatingSecondArtifact()
     {
@@ -180,6 +184,7 @@ public sealed class ManagedSpectrumStorageCrashWindowTests
         Assert.Equal(1, artifactCount);
     }
 
+    [Trait("RequiresPostgres", "true")]
     [Fact]
     public async Task CrashWindow1And4Recovery_AlwaysEnforceParentDirectorySyncBarrier()
     {
@@ -223,6 +228,7 @@ public sealed class ManagedSpectrumStorageCrashWindowTests
         }
     }
 
+    [Trait("RequiresPostgres", "true")]
     [Fact]
     public async Task CrashWindow5_SigkillAfterDbCommitBeforeReceipt_ReturnsOriginalArtifactOnCommitOperationQueryOrReplay()
     {
@@ -259,6 +265,7 @@ public sealed class ManagedSpectrumStorageCrashWindowTests
         Assert.Equal(artifact.ContentSha256, replay.Receipt.Artifact.ContentSha256);
     }
 
+    [Trait("RequiresPostgres", "true")]
     [Fact]
     public async Task CrashWindow6_Ft18_CleanupAndLatePublisherRaceIsLinearizedByCasFenceWithNoDualWin()
     {
@@ -309,6 +316,7 @@ public sealed class ManagedSpectrumStorageCrashWindowTests
         Assert.Null(await cleanerStorage.GetArtifactByCommitOperationAsync(commitId));
     }
 
+    [Trait("RequiresPostgres", "true")]
     [Fact]
     public async Task LinuxDurableFilePublisherRenameNoReplaceNeverOverwritesExistingArtifact()
     {

@@ -34,6 +34,7 @@ using Npgsql;
 namespace FlowPilot.Tests.Host;
 
 [Collection("Postgres")]
+[Trait("RequiresPostgres", "true")]
 public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);

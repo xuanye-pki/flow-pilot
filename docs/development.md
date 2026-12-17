@@ -272,19 +272,42 @@ Run individual checks from the repository root after [restoring dependencies](#r
 | --- | --- |
 | Build all .NET projects | `dotnet build FlowPilot.sln --no-restore` |
 | Module boundaries | `dotnet test tests/ArchitectureTests/ArchitectureTests.csproj --no-restore` |
-| Server host behavior | `dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-restore` |
-| All .NET tests after building the current source | `dotnet test FlowPilot.sln --no-build --no-restore` |
+| Regular frontend and backend checks (no PostgreSQL/S1 acceptance) | `bash scripts/check.sh` |
+| PostgreSQL/S1 acceptance with simulated instruments | `bash scripts/check-postgres.sh` |
 | Frontend types | `pnpm --dir web/flow-pilot-web check` |
 | Frontend types and production build | `pnpm --dir web/flow-pilot-web build` |
 | Synthetic wine-analysis fixtures | `python3 tests/fixtures/wine-analysis/verify.py` |
 
-For the combined check, set `FLOWPILOT_TEST_POSTGRES` in your environment to point to a dedicated disposable test database, then run:
+The regular lane builds .NET, runs .NET and Vitest tests, checks and builds the
+web client, and compares the synthetic wine-analysis fixtures. It deliberately
+unsets the test database configuration and excludes tests marked
+`RequiresPostgres=true` instead of counting their early returns as passes.
+Mark new tests that require a live database with the same trait.
+Quick results are **not** PostgreSQL or end-to-end evidence.
+
+Run the acceptance lane in Bash (WSL/Linux recommended) with a local Docker daemon
+and Compose v2 (`up --wait` support). If running the tests on Windows, first stop
+any development Server and DeviceHost: the actual startup tests take the same
+machine-wide mutexes as the running application.
 
 ```sh
-bash scripts/check.sh
+bash scripts/check-postgres.sh
 ```
 
-The script builds .NET, runs .NET tests, type-checks/builds the web client, runs Vitest, and checks synthetic wine-analysis fixtures. S1 PostgreSQL-dependent tests require `FLOWPILOT_TEST_POSTGRES`; a run without it does not establish database or end-to-end coverage. Automated tests cover simulator acquisition, protocol/storage behavior, recovery and module boundaries; they do not prove physical-device behavior, target-storage durability or production readiness.
+Do **not** supply a connection string, development database, or DeviceHost binary.
+The lane starts a separate Compose project using the existing PostgreSQL service
+definition. Its volume, database, role, password and loopback port are separate
+from the persistent development database. It verifies the disposable identity
+inside the database container and then from the .NET test process, before tests run
+that reset schemas. On exit it removes only that project's resources.
+Acceptance requires passing TRX results for the migration, startup, workflow
+publication and simulator, DeviceHost recovery, and managed spectrum storage
+coverage markers. Missing or skipped markers fail the lane.
+
+The tests can reset schemas, so do not run the raw database-dependent suites
+against a development database, an instrument workstation, or production.
+Automated acceptance does not establish physical-device behavior, target-storage
+durability, or production readiness.
 
 ### Form controls
 
