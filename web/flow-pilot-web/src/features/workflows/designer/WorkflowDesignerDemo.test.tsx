@@ -53,15 +53,20 @@ describe('WorkflowDesigner', () => {
     render(<><WorkflowExplorer document={doc} /><WorkflowDesigner document={doc} /></>);
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: '添加科学计算' }));
-    await user.click(await screen.findByRole('button', { name: '编辑处理步骤…' }));
+    expect(screen.queryByLabelText('调整流程画布和检查器空间')).toBeNull();
+    expect(screen.getByText('草稿提示：至少将一个步骤登记为结果。')).toBeVisible();
+    await user.click(await screen.findByRole('button', { name: '去登记' }));
     const editor = screen.getByRole('dialog');
     expect(within(editor).getByText('至少将一个步骤登记为结果。')).toBeInTheDocument();
-    await user.click(within(editor).getByRole('button', { name: '新步骤' }));
+    const add = within(editor).getByRole('button', { name: '新步骤' });
+    await waitFor(() => expect(add).toHaveFocus());
+    await user.click(add);
     await user.type(within(editor).getByRole('combobox', { name: '表达式' }), '42');
     await user.click(within(editor).getByRole('checkbox', { name: '登记为结果' }));
     expect(within(editor).queryByText('至少将一个步骤登记为结果。')).not.toBeInTheDocument();
-    expect(screen.getByText('无登记结果')).toBeInTheDocument();
+    expect(screen.getByText('草稿提示：至少将一个步骤登记为结果。')).toBeInTheDocument();
     await user.click(within(editor).getByRole('button', { name: '应用到草稿' }));
+    expect(screen.queryByText('草稿提示：至少将一个步骤登记为结果。')).toBeNull();
     expect(screen.getByRole('region', { name: '处理过程摘要' })).toHaveTextContent('Step1');
     await user.click(screen.getByRole('button', { name: '编辑处理步骤…' }));
     expect(screen.getByRole('combobox', { name: '表达式' })).toHaveValue('42');
@@ -198,12 +203,12 @@ describe('WorkflowDesigner', () => {
     expect(await inspector.findByRole('tab', { name: /校验.*1/ })).toBeVisible();
     await user.click(inspector.getByRole('tab', { name: '属性' }));
     expect(inspector.getByText('请选择采集方法。')).toBeVisible();
-    await user.click(inspector.getByRole('button', { name: '定位' }));
+    await user.click(inspector.getByRole('button', { name: /定位.*请选择采集方法/ }));
     await waitFor(() => expect(inspector.getByRole('combobox', { name: '已发布采集方法' })).toHaveFocus());
 
     fireEvent.click(within(screen.getByRole('region', { name: '流程画布' })).getByText('色强计算'));
     expect(inspector.getByText('变量不存在。')).toBeVisible();
-    await user.click(inspector.getByRole('button', { name: '定位' }));
+    await user.click(inspector.getByRole('button', { name: /定位.*变量不存在/ }));
     const expression = screen.getByRole('combobox', { name: '表达式' }) as HTMLTextAreaElement;
     await waitFor(() => expect(expression).toHaveFocus());
     expect(expression.value.slice(expression.selectionStart, expression.selectionEnd)).toBe('[Missing]');
@@ -217,6 +222,47 @@ describe('WorkflowDesigner', () => {
     fireEvent.change(inspector.getByLabelText('节点名称'), { target: { value: '新计算' } });
     expect(inspector.getByText('需重新校验')).toBeVisible();
     expect(inspector.queryByText('校验通过')).not.toBeInTheDocument();
+  });
+
+  it('keeps the registration hint local until validation, then shows the server diagnosis once and locates its control', async () => {
+    const definition = structuredClone(chiantiDefinition);
+    definition.nodes[2].config = {
+      numericVariables: [], steps: [{ name: 'A', expression: '1', registerResult: false }],
+    };
+    const message = '至少将一个步骤登记为结果。';
+    const issues = [
+      { code: 'MethodRequired', message: '请选择采集方法。', nodeId: 'scan', field: 'methodRevisionId' },
+      { code: 'ResultRequired', message, nodeId: 'colour', stepNumber: 1, field: 'registerResult' },
+    ];
+    const client = createWorkflowClient(createApiClient({ fetchImpl: async input => {
+      const path = new URL((input as Request).url).pathname;
+      if (path.endsWith('/draft')) return Response.json({ version: 1, definition, positions: {}, latestRevision: null });
+      if (path.endsWith('/validate')) return Response.json({ issues });
+      return Response.json([]);
+    } }));
+    render(<WorkflowDesigner document={createWorkflowDocument(client)} />);
+    const user = userEvent.setup();
+    const inspector = within(await screen.findByRole('complementary', { name: '流程检查器' }));
+    fireEvent.click(within(screen.getByRole('region', { name: '流程画布' })).getByText('色强计算'));
+    expect(inspector.getByText('未校验')).toBeVisible();
+    expect(inspector.getByRole('tab', { name: '校验' })).toBeVisible();
+    expect(inspector.getByText(`草稿提示：${message}`)).toBeVisible();
+    await user.click(inspector.getByRole('button', { name: '去登记' }));
+    let editor = within(screen.getByRole('dialog'));
+    await waitFor(() => expect(editor.getByRole('checkbox', { name: '登记为结果' })).toHaveFocus());
+    await user.click(editor.getByRole('button', { name: '关闭' }));
+
+    await user.click(screen.getByRole('button', { name: '校验定义' }));
+    await user.click(await inspector.findByRole('tab', { name: '校验 (1)' }));
+    expect(inspector.getByRole('button', { name: /定位 · 色强计算.*登记为结果/ })).toBeVisible();
+    expect(inspector.getByRole('button', { name: /定位 · .*请选择采集方法/ })).toBeVisible();
+    await user.click(inspector.getByRole('tab', { name: '属性' }));
+    expect(inspector.queryByText(`草稿提示：${message}`)).toBeNull();
+    expect(inspector.queryByRole('button', { name: '去登记' })).toBeNull();
+    expect(inspector.getAllByText(message)).toHaveLength(1);
+    await user.click(inspector.getByRole('button', { name: /定位 · 色强计算.*登记为结果/ }));
+    editor = within(screen.getByRole('dialog'));
+    await waitFor(() => expect(editor.getByRole('checkbox', { name: '登记为结果' })).toHaveFocus());
   });
 
   it('keeps pathlengthDraft as a string when typing 0, decimals, or invalid text without snapping', async () => {

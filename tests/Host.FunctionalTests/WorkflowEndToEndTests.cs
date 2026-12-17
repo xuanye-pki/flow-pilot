@@ -41,6 +41,7 @@ using Npgsql;
 namespace FlowPilot.Tests.Host;
 
 [Collection("Postgres")]
+[Trait("RequiresPostgres", "true")]
 public sealed class WorkflowEndToEndTests : IAsyncLifetime
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);

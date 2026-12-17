@@ -14,6 +14,7 @@ using Npgsql;
 namespace FlowPilot.Tests.Host;
 
 [Collection("Postgres")]
+[Trait("RequiresPostgres", "true")]
 public sealed class WorkflowDefinitionApiTests
 {
     private const string WorkflowUrl = "/api/workflows/chianti";

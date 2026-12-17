@@ -189,6 +189,7 @@ function NodeInspector({
   onLocateSource,
   formulaRevision,
   onEditFormula,
+  onLocateRegistration,
   linearPosition,
   linearLength,
   onUpdate,
@@ -207,6 +208,7 @@ function NodeInspector({
   onLocateSource: (nodeId: string) => void;
   formulaRevision?: string;
   onEditFormula: () => void;
+  onLocateRegistration?: () => void;
   linearPosition: number | null;
   linearLength: number;
   onUpdate: (step: WorkflowNode) => void;
@@ -448,7 +450,8 @@ function NodeInspector({
       )}
 
       {step.typeId === 'processing.scientific' && 'steps' in step.config
-        ? <FormulaSummary compact formula={step.config} spectrum={draftSpectrum(definition, methodRevisions, step.id)} revision={formulaRevision} />
+        ? <FormulaSummary compact formula={step.config} spectrum={draftSpectrum(definition, methodRevisions, step.id)}
+            revision={formulaRevision} onLocateRegistration={onLocateRegistration} />
         : outputPort && <Typography variant="body2" color="text.secondary">输出 · {outputPort.label}</Typography>}
 
       <Typography variant="h3" sx={{ borderTop: 1, borderColor: 'divider', pt: 1 }}>控制流</Typography>
@@ -687,7 +690,8 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
     : selectedEdge ? issue.edgeId === selectedEdge.id : true;
   const selectedIssues = issues?.filter(affectsSelection) ?? [];
   const issueCount = selectedIssues.length;
-  const firstIssue = selectedIssues[0];
+  const registrationIssue = selectedIssues.find(issue => issue.code === 'ResultRequired');
+  const firstIssue = registrationIssue ?? selectedIssues[0];
   const validationLabel = busy === 'validate' ? '校验中' : !issues ? validation ? '需重新校验' : '未校验'
     : issueCount ? `${issueCount} 项问题` : issues.length ? '流程有问题' : serverBacked ? '校验通过' : '拓扑通过';
   const StatusIcon = busy === 'validate' || !issues ? CircleDashed : issues.length ? CircleAlert : CheckCircle2;
@@ -878,10 +882,11 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
           </Box>
         </Box>
         </Panel>
-        <Separator className="wb-splitter" aria-label="调整流程画布和检查器空间" />
+        {wide && <Separator className="wb-splitter" aria-label="调整流程画布和检查器空间" />}
         <Panel defaultSize={shell.inspectorWidth} minSize={wide ? 280 : 260} maxSize={wide ? '50%' : '65%'}
           groupResizeBehavior="preserve-pixel-size">
-        <Box component="aside" aria-label="流程检查器" sx={{ height: '100%', bgcolor: 'background.paper', display: 'flex', flexDirection: 'column' }}>
+        <Box component="aside" aria-label="流程检查器" sx={{ height: '100%', bgcolor: 'background.paper', display: 'flex',
+          flexDirection: 'column', borderTop: wide ? 0 : 1, borderColor: 'divider' }}>
           <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexShrink: 0, px: 1.5, py: 1,
             bgcolor: palette.surfaceSubtle, borderBottom: 1, borderColor: 'divider' }}>
             <Typography component="h2" variant="h3" noWrap title={selected?.title} sx={{ flex: 1 }}>{selected
@@ -906,7 +911,8 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
             {tab === 0 && firstIssue && (
               <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', mb: 1.5, color: 'error.main' }}>
                 <Typography variant="body2" sx={{ flex: 1 }}>{firstIssue.message}</Typography>
-                {issueLocation(firstIssue) && <Button onClick={() => locateIssue(firstIssue)}>定位</Button>}
+                {issueLocation(firstIssue) && <Button aria-label={`定位 · ${issueLocation(firstIssue)} · ${firstIssue.message}`}
+                  onClick={() => locateIssue(firstIssue)}>定位</Button>}
               </Stack>
             )}
             {tab === 0 && (selected ? <NodeInspector
@@ -917,6 +923,9 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
               onLocateSource={nodeId => { pendingFocus.current = 'title'; selectTarget(nodeId); }}
               formulaRevision={savedFormulaRevision}
               onEditFormula={() => setFormulaDialog({ nodeId: selected.id })}
+              onLocateRegistration={!registrationIssue && selected.typeId === 'processing.scientific' && 'steps' in selected.config ? () =>
+                locateIssue({ code: 'ResultRequired', message: '至少将一个步骤登记为结果。', nodeId: selected.id,
+                  stepNumber: 1, field: 'registerResult' }) : undefined}
               linearPosition={orderMap?.get(selected.id) ?? null}
               linearLength={definition.nodes.length}
               onUpdate={(step) => store.setState(({ nodes }) => ({ nodes: nodes.map((node) => node.id === step.id
@@ -956,7 +965,7 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
                       <Box component="li" key={`${issue.code}-${index}`} sx={{ mb: 1 }}>
                         {location && <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
                           <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>{location}</Typography>
-                          <Button onClick={() => locateIssue(issue)}>定位</Button>
+                          <Button aria-label={`定位 · ${location} · ${issue.message}`} onClick={() => locateIssue(issue)}>定位</Button>
                         </Stack>}
                         <Typography variant="body2">{issue.message}</Typography>
                       </Box>

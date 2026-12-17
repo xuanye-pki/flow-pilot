@@ -101,6 +101,7 @@ public sealed class SignalRHubIntegrationTests : IAsyncLifetime
     private static string? GetPostgresConnectionString() =>
         Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
 
+    [Trait("RequiresPostgres", "true")]
     [Fact]
     public async Task WebSocketSignalR_DeliversAcquisitionUpdatesSpectrumChunksAndGateChanges()
     {

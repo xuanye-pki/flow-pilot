@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace FlowPilot.Tests.ScientificData;
 
 [Collection("ScientificDataPostgres")]
+[Trait("RequiresPostgres", "true")]
 public sealed class ManagedSpectrumStoragePhaseBTests
 {
     [Fact]

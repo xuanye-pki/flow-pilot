@@ -39,6 +39,21 @@ describe('FormulaSummary', () => {
     }
   });
 
+  it('unwraps full field names and units with the details control when a group has only one row', () => {
+    const longUnit = 'very_long_calibrated_absorbance_unit';
+    render(<FormulaSummary compact formula={{ numericVariables: [], steps: [{
+      name: longName, expression: '1', unit: longUnit, registerResult: true,
+    }] }} />);
+    const results = within(screen.getByRole('group', { name: '登记结果' }));
+    expect(results.getByTitle(longName)).toHaveStyle({ whiteSpace: 'nowrap' });
+    expect(results.getByTitle(`数值（${longUnit}）`)).toHaveStyle({ whiteSpace: 'nowrap' });
+    expect(results.queryByRole('button')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '处理详情' }));
+    expect(results.getByText(longName)).not.toHaveStyle({ whiteSpace: 'nowrap' });
+    expect(results.getByText(`数值（${longUnit}）`)).not.toHaveStyle({ whiteSpace: 'nowrap' });
+    expect(results.queryByTitle(longName)).toBeNull();
+  });
+
   it('does not invent results, a source, or a validation outcome for an empty formula', () => {
     render(<FormulaSummary formula={{ numericVariables: [], steps: [] }} />);
     expect(screen.getByText(/未校验/)).toBeVisible();

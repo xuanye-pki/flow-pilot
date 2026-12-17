@@ -1,29 +1,32 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Box, Button, Stack, Typography } from '@mui/material';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { readPositions, type Formula, type FormulaSpectrum } from './formulaEditing';
 
 type Field = { name: string; type?: string; unit?: string | null };
 
-function FieldPreview({ label, items }: { label: string; items: Field[] }) {
+function FieldPreview({ label, items, showDetails, empty }: {
+  label: string; items: Field[]; showDetails: boolean; empty?: ReactNode;
+}) {
   const [expanded, setExpanded] = useState(false);
+  const showAll = expanded || showDetails;
   return (
     <Box role="group" aria-label={label} sx={{ display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)', gap: 1 }}>
       <Typography variant="body2" color="text.secondary" sx={{ minWidth: '6em' }}>{label} ({items.length})</Typography>
       <Box>
-        {!items.length && <Typography variant="body2" color="text.secondary">无登记结果</Typography>}
-        {(expanded ? items : items.slice(0, 2)).map(({ name, type, unit }, index) => {
+        {!items.length && (empty ?? <Typography variant="body2" color="text.secondary">无登记结果</Typography>)}
+        {(showAll ? items : items.slice(0, 2)).map(({ name, type, unit }, index) => {
           const kind = type === 'spectrum' ? '光谱' : '数值';
           const description = unit ? `${kind}（${unit}）` : kind;
           return (
-            <Stack key={index} direction="row" spacing={1} sx={{ justifyContent: 'space-between', alignItems: 'baseline' }}>
-              <Typography variant="body2" noWrap title={name}>{name || '未命名'}</Typography>
-              <Typography variant="body2" noWrap title={description} color="text.secondary"
+            <Stack key={index} direction="row" spacing={1} sx={{ justifyContent: 'space-between', alignItems: 'baseline', overflowWrap: 'anywhere' }}>
+              <Typography variant="body2" noWrap={!showAll} title={showAll ? undefined : name}>{name || '未命名'}</Typography>
+              <Typography variant="body2" noWrap={!showAll} title={showAll ? undefined : description} color="text.secondary"
                 sx={{ flexShrink: 0, maxWidth: '48%' }}>{description}</Typography>
             </Stack>
           );
         })}
-        {items.length > 2 && <Button size="small" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {!showDetails && items.length > 2 && <Button size="small" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
           {expanded ? '收起' : `另有 ${items.length - 2} 项`}
         </Button>}
       </Box>
@@ -54,12 +57,13 @@ function Revision({ value }: { value: string }) {
   );
 }
 
-export function FormulaSummary({ formula, spectrum, diagnosticCount, revision, compact = false }: {
+export function FormulaSummary({ formula, spectrum, diagnosticCount, revision, compact = false, onLocateRegistration }: {
   formula: Formula;
   spectrum?: FormulaSpectrum;
   diagnosticCount?: number;
   revision?: string;
   compact?: boolean;
+  onLocateRegistration?: () => void;
 }) {
   const [details, setDetails] = useState(false);
   const { steps, numericVariables } = formula;
@@ -83,8 +87,13 @@ export function FormulaSummary({ formula, spectrum, diagnosticCount, revision, c
         </Typography>
         <Typography variant="body2" noWrap title={source}>光谱来源 · {source}</Typography>
       </>}
-      <FieldPreview label="输入" items={inputs} />
-      <FieldPreview label="登记结果" items={registered} />
+      <FieldPreview label="输入" items={inputs} showDetails={details} />
+      <FieldPreview label="登记结果" items={registered} showDetails={details} empty={onLocateRegistration && (
+        <Box>
+          <Typography variant="body2" color="warning.main">草稿提示：至少将一个步骤登记为结果。</Typography>
+          <Button size="small" onClick={onLocateRegistration}>去登记</Button>
+        </Box>
+      )} />
       <Button size="small" sx={{ alignSelf: 'start' }} aria-expanded={details} onClick={() => setDetails(!details)}
         startIcon={details ? <ChevronDown size={16} /> : <ChevronRight size={16} />}>处理详情</Button>
       {details && <Box component="dl" sx={{ m: 0, display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)',

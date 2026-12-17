@@ -78,6 +78,7 @@ public sealed class PostgresMigrationTests : IDisposable
             DatabaseMigrationRunner.MigrateAsync(hostLock, "Host=127.0.0.1;Port=55433;Database=unused", NullLogger.Instance));
     }
 
+    [Trait("RequiresPostgres", "true")]
     [Fact]
     public async Task MigrationsIdempotentlyCreateS1SchemasTablesAndConstraints()
     {
@@ -392,6 +393,7 @@ public sealed class PostgresMigrationTests : IDisposable
         Assert.False(DatabaseMigrationRunner.IsMatchingChecksum(new string('0', 64), sql));
     }
 
+    [Trait("RequiresPostgres", "true")]
     [Fact]
     public async Task MigrationsAcceptLegacyCrlfChecksumAndRejectTamperedChecksum()
     {

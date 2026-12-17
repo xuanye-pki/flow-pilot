@@ -24,6 +24,7 @@ using Npgsql;
 namespace FlowPilot.Tests.Host;
 
 [Collection("Postgres")]
+[Trait("RequiresPostgres", "true")]
 public sealed class MethodRevisionSelectionApiTests
 {
     private const string MethodsUrl = "/api/methods";
