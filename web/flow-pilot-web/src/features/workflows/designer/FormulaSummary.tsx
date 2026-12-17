@@ -1,41 +1,103 @@
-import { Box, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
+import { useState } from 'react';
+import { Box, Button, Stack, Typography } from '@mui/material';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { readPositions, type Formula, type FormulaSpectrum } from './formulaEditing';
 
-export function FormulaSummary({ formula, spectrum, diagnosticCount, revision }: {
+type Field = { name: string; type?: string; unit?: string | null };
+
+function FieldPreview({ label, items }: { label: string; items: Field[] }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <Box role="group" aria-label={label} sx={{ display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)', gap: 1 }}>
+      <Typography variant="body2" color="text.secondary" sx={{ minWidth: '6em' }}>{label} ({items.length})</Typography>
+      <Box>
+        {!items.length && <Typography variant="body2" color="text.secondary">无登记结果</Typography>}
+        {(expanded ? items : items.slice(0, 2)).map(({ name, type, unit }, index) => {
+          const kind = type === 'spectrum' ? '光谱' : '数值';
+          const description = unit ? `${kind}（${unit}）` : kind;
+          return (
+            <Stack key={index} direction="row" spacing={1} sx={{ justifyContent: 'space-between', alignItems: 'baseline' }}>
+              <Typography variant="body2" noWrap title={name}>{name || '未命名'}</Typography>
+              <Typography variant="body2" noWrap title={description} color="text.secondary"
+                sx={{ flexShrink: 0, maxWidth: '48%' }}>{description}</Typography>
+            </Stack>
+          );
+        })}
+        {items.length > 2 && <Button size="small" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? '收起' : `另有 ${items.length - 2} 项`}
+        </Button>}
+      </Box>
+    </Box>
+  );
+}
+
+function Revision({ value }: { value: string }) {
+  const [copied, setCopied] = useState<boolean>();
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  }
+  return (
+    <Box>
+      <Typography component="code" variant="body2" title={value} sx={{ userSelect: copied === false ? 'all' : 'auto' }}>
+        {value.length > 20 && copied !== false ? `${value.slice(0, 10)}…${value.slice(-6)}` : value}
+      </Typography>
+      <Button size="small" aria-label="复制完整 FormulaRevision" onClick={copy}>复制</Button>
+      <Typography component="span" variant="caption" role="status">
+        {copied !== undefined && (copied ? '已复制' : '复制失败，请手动复制')}
+      </Typography>
+    </Box>
+  );
+}
+
+export function FormulaSummary({ formula, spectrum, diagnosticCount, revision, compact = false }: {
   formula: Formula;
   spectrum?: FormulaSpectrum;
   diagnosticCount?: number;
   revision?: string;
+  compact?: boolean;
 }) {
+  const [details, setDetails] = useState(false);
   const { steps, numericVariables } = formula;
   const registered = steps.filter(step => step.registerResult);
-  const rows = [
-    ['光谱来源', `[${formula.spectrumName ?? 'Spectrum'}] · ${spectrum?.source ?? '未绑定'}`],
-    ['纵坐标', spectrum?.unit ?? '—'],
-    ['采样范围', spectrum?.start == null ? '—' : `${spectrum.start} → ${spectrum.end} nm · 间隔 ${spectrum.interval} nm`],
+  const inputs = [{ name: formula.spectrumName ?? 'Spectrum', type: 'spectrum', unit: spectrum?.unit }, ...numericVariables];
+  const source = spectrum?.source ?? '未绑定';
+  const rows = details ? [
+    ['光谱来源', source],
+    ['采样范围', spectrum?.start == null || spectrum.end == null ? '—' :
+      `${spectrum.start} → ${spectrum.end} nm${spectrum.interval == null ? '' : ` · 间隔 ${spectrum.interval} nm`}`],
     ['样品行字段', numericVariables.map(({ name, unit }) => unit ? `${name} (${unit})` : name).join('、') || '—'],
     ['读取位置', readPositions(steps).join('、') || '—'],
     ['中间变量', steps.filter(step => !step.registerResult).map(({ name }) => name).join('、') || '—'],
-    ['诊断数', diagnosticCount ?? '未校验'],
-    ['FormulaRevision', revision ?? '未冻结'],
-  ];
+  ] : [];
+
   return (
     <Stack component="section" aria-label="处理过程摘要" spacing={1} sx={{ minWidth: 0 }}>
-      <Typography component="h3" variant="subtitle2">处理过程摘要</Typography>
-      <Box component="dl" sx={{ m: 0, display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)', gap: 0.5 }}>
+      {!compact && <>
+        <Typography variant="subtitle2">
+          {steps.length} 个步骤 · {registered.length} 项登记结果 · {diagnosticCount == null ? '未校验' : `${diagnosticCount} 项诊断`}
+        </Typography>
+        <Typography variant="body2" noWrap title={source}>光谱来源 · {source}</Typography>
+      </>}
+      <FieldPreview label="输入" items={inputs} />
+      <FieldPreview label="登记结果" items={registered} />
+      <Button size="small" sx={{ alignSelf: 'start' }} aria-expanded={details} onClick={() => setDetails(!details)}
+        startIcon={details ? <ChevronDown size={16} /> : <ChevronRight size={16} />}>处理详情</Button>
+      {details && <Box component="dl" sx={{ m: 0, display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)',
+        gap: 0.5, '& dd': { m: 0, overflowWrap: 'anywhere' } }}>
         {rows.map(([label, value]) => (
           <Box key={label} sx={{ display: 'contents' }}>
             <Typography component="dt" variant="body2" color="text.secondary">{label}</Typography>
-            <Typography component="dd" variant="body2" sx={{ m: 0, overflowWrap: 'anywhere' }}>{value}</Typography>
+            <Typography component="dd" variant="body2">{value}</Typography>
           </Box>
         ))}
-      </Box>
-      <Table size="small" aria-label="登记结果" sx={{ '& td, & th': { px: 0.5, overflowWrap: 'anywhere' }, tableLayout: 'fixed' }}>
-        <TableHead><TableRow><TableCell>结果</TableCell><TableCell>单位</TableCell><TableCell>表达式</TableCell></TableRow></TableHead>
-        <TableBody>{registered.length ? registered.map((step, index) => (
-          <TableRow key={index}><TableCell>{step.name}</TableCell><TableCell>{step.unit || '—'}</TableCell><TableCell>{step.expression}</TableCell></TableRow>
-        )) : <TableRow><TableCell colSpan={3}>无登记结果</TableCell></TableRow>}</TableBody>
-      </Table>
+        <Typography component="dt" variant="body2" color="text.secondary">FormulaRevision</Typography>
+        <Box component="dd">{revision ? <Revision key={revision} value={revision} /> : '未冻结'}</Box>
+      </Box>}
     </Stack>
   );
 }

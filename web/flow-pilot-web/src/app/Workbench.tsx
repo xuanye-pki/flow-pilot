@@ -13,7 +13,6 @@ import Stack from '@mui/material/Stack';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { ThemeProvider } from '@mui/material/styles';
-import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
 import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
 import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
 import WarningAmberOutlinedIcon from '@mui/icons-material/WarningAmberOutlined';
@@ -40,7 +39,7 @@ const signalLabels = { connecting: '连接中', connected: '已连接', reconnec
 const cssPixels = (value: number) => `${value}px`;
 
 export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProps) {
-  const { query, documents: documentsStore, liveNavigation, workflowDesigner, runtime } =
+  const { query, documents: documentsStore, navigation, workflowDesigner, runtime } =
     useWorkbenchComposition(offlineWorkflow, clients);
   const [dark, setDark] = useState(() => (preference('theme') ?? (offlineWorkflow ? 'dark' : 'light')) === 'dark');
   const [dense, setDense] = useState(() => preference('density') === 'compact');
@@ -63,7 +62,6 @@ export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProp
   const { systemStatus, serverReachable, statusError, realtimeState } = runtime;
   const status = systemStatus?.deviceHostReadiness;
   const current = systemStatus?.currentInstrument;
-  const workflowActive = active.navigationKey === workflowDesigner.navigationKey;
   const renderExplorer = active.renderExplorer;
 
   return <ThemeProvider theme={theme}><QueryClientProvider client={query}>
@@ -109,12 +107,9 @@ export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProp
           save={active.session ? async () => { await active.session?.save(); } : undefined}
           closeDocument={() => requestClose(active)}
           canClose={canCloseDesktop}
-          view={[
-            ...(!offlineWorkflow ? liveNavigation.map(({ document }) => ({
-              label: document.title, run: () => activate(document),
-            })) : []),
-            { label: workflowDesigner.title, run: () => activate(workflowDesigner) },
-          ]} />}
+          view={navigation.map(({ document }) => ({
+            label: document.title, run: () => activate(document),
+          }))} />}
         {desktop && <div className="wb-desktop-drag" aria-hidden="true" />}
         <div className="wb-top-actions">
           {offlineWorkflow && <span className="wb-pill">模拟环境</span>}
@@ -126,16 +121,13 @@ export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProp
         {desktop && <DesktopChrome area="controls" canClose={canCloseDesktop} />}
       </header>
       <nav className="wb-activity" aria-label="工作台活动栏">
-        {!offlineWorkflow && liveNavigation.map(({ document, icon: Icon }) => (
+        {navigation.map(({ document, icon: Icon }) => (
           <Tooltip key={document.key} title={document.title} placement="right" disableInteractive>
-            <IconButton aria-label={`打开 ${document.title}`} aria-pressed={active.navigationKey === document.navigationKey}
+            <IconButton aria-label={document === workflowDesigner ? `打开${document.title}` : `打开 ${document.title}`}
+              aria-pressed={active.navigationKey === document.navigationKey}
               onClick={() => activate(document)}><Icon /></IconButton>
           </Tooltip>
         ))}
-        <Tooltip title={workflowDesigner.title} placement="right" disableInteractive>
-          <IconButton aria-label={`打开${workflowDesigner.title}`} aria-pressed={workflowActive}
-            onClick={() => activate(workflowDesigner)}><AccountTreeOutlinedIcon /></IconButton>
-        </Tooltip>
       </nav>
       {renderExplorer && <aside className="wb-side" aria-label="工作区导航">
         <Suspense fallback={<p className="wb-empty" aria-busy="true">正在打开资源…</p>}>{renderExplorer()}</Suspense>
