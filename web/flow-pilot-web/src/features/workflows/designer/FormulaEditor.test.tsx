@@ -20,7 +20,7 @@ function open(overrides: Partial<Parameters<typeof FormulaEditor>[0]> = {}) {
   render(<FormulaEditor initial={initial} title="计算" onApply={onApply} onClose={onClose}
     spectrum={{ source: '扫描', unit: 'Abs', start: 780.2, end: 380.2, interval: 0.1 }} {...overrides} />);
   const button = (name: string | RegExp) => screen.getByRole('button', { name });
-  const field = (name: string) => screen.getByRole(name === '表达式' && !overrides.readOnly ? 'combobox' : 'textbox', { name }) as HTMLInputElement;
+  const field = (name: string) => screen.getByLabelText(name, { selector: 'input,textarea' }) as HTMLInputElement | HTMLTextAreaElement;
   return { onApply, onClose, user, button, field };
 }
 
@@ -72,7 +72,7 @@ it('completes available variables and functions, and handles paired delimiters',
   await user.keyboard('{Tab}');
   expect(expression).toHaveValue('sqrt()');
   expect(expression.selectionStart).toBe(5);
-  expect(screen.getByText('sqrt(x) · 平方根')).toBeInTheDocument();
+  expect(expression).toHaveAccessibleDescription('sqrt(x) · 平方根');
   await user.keyboard('{Backspace}');
   expect(expression).toHaveValue('sqrt');
   await user.clear(expression);
@@ -146,4 +146,38 @@ it('lets published formulas navigate steps without permitting any edits', async 
   expect(screen.getByText('登记为结果')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /应用到草稿|新步骤|读取光谱值/ })).not.toBeInTheDocument();
   expect(onApply).not.toHaveBeenCalled();
+});
+
+it('keeps the prototype columns distinct and places each helper with its editing action', async () => {
+  const { user, button, field, onApply } = open();
+  const dialog = screen.getByRole('dialog', { name: '编辑处理步骤 · 计算' });
+  const columns = within(dialog).getAllByRole('region');
+  expect(columns.map(column => column.getAttribute('aria-label'))).toEqual(['变量', '有序步骤', '步骤详情']);
+  expect(within(columns[0]).getByRole('textbox', { name: '样品行字段名' })).toHaveValue('PathLength');
+  expect(within(columns[1]).getByRole('button', { name: /^1\. A420/ })).toHaveAttribute('aria-current', 'step');
+  expect(field('表达式').tagName).toBe('TEXTAREA');
+  await user.click(button('读取光谱值…'));
+  const batch = within(columns[1]).getByRole('form', { name: '读取光谱值' });
+  fireEvent.change(within(batch).getByRole('textbox', { name: '采样位置列表' }), { target: { value: '520.1 620' } });
+  await user.click(within(batch).getByRole('button', { name: '生成步骤' }));
+  expect(within(columns[1]).getByRole('button', { name: /A620.*YVal\(620\)/ })).toBeVisible();
+  await user.click(button('YVal 取值…'));
+  expect(within(columns[2]).getByRole('form', { name: 'YVal 取值' })).toBeVisible();
+  expect(onApply).not.toHaveBeenCalled();
+});
+
+
+it('keeps the original long variable identifier in the row and inserts it in full', async () => {
+  const name = 'ColourIntensityFromTheFullAbsorbanceSpectrum';
+  const { user, button, field } = open({ initial: { ...initial, steps: [
+    { ...initial.steps[0], name },
+    initial.steps[1],
+  ] } });
+  const variables = within(screen.getByRole('region', { name: '变量' }));
+  expect(variables.getByRole('button', { name: new RegExp(name) })).toBeDisabled();
+  expect(variables.getByTitle(name)).toHaveTextContent(`[${name}]`);
+  await user.click(button(/^2\. Result/));
+  await user.clear(field('表达式'));
+  await user.click(variables.getByRole('button', { name: new RegExp(name) }));
+  expect(field('表达式')).toHaveValue(`[${name}]`);
 });

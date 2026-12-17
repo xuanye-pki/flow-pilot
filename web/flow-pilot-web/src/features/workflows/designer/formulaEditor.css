@@ -1,0 +1,149 @@
+/* The Equation editor is a dense desktop dialog, not a page-level form. */
+.equation-paper.MuiDialog-paper {
+  width: min(1180px, 96vw);
+  height: min(760px, 94vh);
+  max-height: 94vh;
+  margin: 0;
+  border: 1px solid var(--eq-line);
+  border-radius: 4px;
+  color: var(--eq-text);
+  background: var(--eq-surface);
+}
+.equation-paper :is(code, input:not([type="checkbox"]), textarea, kbd) { font-family: var(--eq-code); }
+.equation-paper small { color: var(--eq-muted); font-size: 11px; line-height: 16px; }
+.equation-paper :is(.equation-title, .equation-footer) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  background: color-mix(in srgb, var(--eq-hover) 55%, var(--eq-surface));
+}
+.equation-paper .equation-title { border-bottom: 1px solid var(--eq-line); }
+.equation-title h2 { margin: 0; margin-inline-end: auto; font-size: 14px; line-height: 20px; }
+.equation-paper .equation-footer { justify-content: flex-start; border-top: 1px solid var(--eq-line); }
+.equation-paper .equation-footer > :not(style) ~ :not(style) { margin-left: 0; }
+.equation-spacer { flex: 1; }
+.equation-paper .equation-body {
+  display: grid;
+  grid-template-columns: 230px minmax(0, 1fr) 400px;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.equation-body > section { min-width: 0; overflow: auto; padding: 10px 12px; }
+.equation-body > section + section { border-inline-start: 1px solid var(--eq-line); }
+.equation-body h3 {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  margin: 0 0 6px;
+  color: var(--eq-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+.equation-body :is(.equation-variable-list, .equation-inputs) { display: grid; gap: 4px; }
+.equation-paper button:is(.equation-variable, .equation-step) {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.equation-paper :is(button, input, select, textarea):focus-visible { outline: 2px solid var(--eq-accent); outline-offset: -2px; }
+.equation-variable {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  line-height: 18px;
+  gap: 0 6px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  text-align: left;
+}
+.equation-variable :is(code, small) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.equation-variable small { grid-column: 1 / -1; }
+.equation-paper .equation-variable:hover:not(:disabled), .equation-paper .equation-step[aria-current="step"] { background: var(--eq-accent-fill); }
+.equation-paper .equation-variable:disabled { opacity: .56; cursor: default; }
+.equation-type {
+  padding: 1px 5px; border: 1px solid currentColor; border-radius: 2px;
+  color: var(--eq-muted); font-size: 10px; line-height: 14px; white-space: nowrap;
+}
+.equation-type[data-spectrum="true"] { color: var(--eq-info); }
+.equation-body .equation-input-title { margin-top: 12px; }
+.equation-input-row { display: grid; grid-template-columns: minmax(0, 1fr) 52px auto; gap: 4px; align-items: start; }
+.equation-input-row small { grid-column: 1 / -1; }
+.equation-paper :is(.equation-input-row input, .equation-field input, select, textarea) {
+  min-width: 0; min-height: 28px; width: 100%; padding: 3px 6px;
+  border: 1px solid var(--eq-line); border-radius: 2px;
+  background: var(--eq-surface); color: var(--eq-text); font-size: 12px;
+}
+.equation-paper :is(input, textarea)[aria-invalid="true"] { border-color: var(--eq-error); }
+.equation-variables :is(.equation-input-row, .equation-variable) code { font-size: 12px; }
+.equation-paper .eq-icon.MuiButton-root {
+  min-width: 24px; width: 24px; height: 24px; padding: 0; border-color: transparent;
+  background: transparent; color: var(--eq-muted); font-size: 15px;
+}
+.equation-paper .eq-icon:hover:not(:disabled) { background: var(--eq-hover); }
+.equation-paper :is(.equation-body, .equation-footer) .MuiButton-root {
+  min-height: 26px; min-width: 0; padding: 0 7px; font-size: 12px; line-height: 18px; white-space: nowrap;
+}
+.equation-paper :is(.equation-tools, .equation-expression-tools, .equation-footer) .MuiButton-text:not(.eq-icon) { border: 1px solid var(--eq-line); color: var(--eq-text); }
+.equation-paper .eq-danger, .equation-paper .eq-icon.eq-danger { color: var(--eq-error); }
+.equation-paper .MuiButton-root:disabled { opacity: .45; }
+.equation-paper .equation-steps { padding-inline: 0; }
+.equation-steps > :is(h3, .equation-tools, .equation-helper) { margin-inline: 12px; }
+.equation-tools, .equation-expression-tools { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 8px; }
+.equation-expression-tools { margin-bottom: 0; }
+.equation-expression-tools select { width: auto; max-width: 100%; }
+.equation-step-list { display: grid; border-top: 1px solid var(--eq-line); }
+.equation-paper .equation-step {
+  display: grid; grid-template-columns: 22px minmax(56px, 140px) minmax(0, 1fr) 36px 28px 6px;
+  align-items: center; gap: 6px; min-height: 34px; text-align: left; font-size: 12px;
+  padding: 0 12px; border: 0; border-bottom: 1px solid var(--eq-line);
+}
+.equation-paper .equation-step:hover { background: var(--eq-hover); }
+.equation-paper .equation-step[aria-current="step"] { box-shadow: inset 2px 0 var(--eq-accent); }
+.equation-step :is(span, code) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.equation-step span, .equation-step code:nth-of-type(2) { color: var(--eq-muted); }
+.equation-step strong { color: var(--eq-good); }
+.equation-step i { width: 6px; height: 6px; border-radius: 50%; background: var(--eq-line); }
+.equation-step i[data-checked="true"] { background: var(--eq-good); }
+.equation-step i[data-issue="true"] { background: var(--eq-error); }
+.equation-empty { padding: 8px 12px; }
+.equation-detail { display: flex; flex-direction: column; gap: 6px; }
+.equation-detail h3 { margin-bottom: 0; }
+.equation-field { display: grid; flex: 0 0 auto; gap: 4px; }
+.equation-field, .equation-label { font-size: 12px; font-weight: 600; }
+.equation-detail textarea { flex-shrink: 0; min-height: 72px; resize: vertical; font-size: 13px; line-height: 20px; }
+.equation-output { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.equation-output .equation-field { width: 120px; }
+.equation-output > :is(.equation-type, small) { margin-bottom: 5px; }
+.equation-registration { min-height: 28px; display: flex; align-items: center; gap: 3px; font-size: 12px; }
+.equation-registration .MuiCheckbox-root { padding: 2px; }
+.equation-helper { display: grid; gap: 4px; padding: 8px; margin-bottom: 8px; border: 1px dashed var(--eq-line); border-radius: 2px; background: var(--eq-hover); }
+.equation-helper-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.equation-helper-fields > .MuiTextField-root:first-child { flex: 1 1 130px; }
+.equation-helper-fields > .MuiTextField-root:nth-child(2) { width: 80px; }
+.equation-helper-fields .MuiInputBase-input { padding: 5px 7px; }
+.equation-paper .equation-signature { padding: 5px 8px; border-inline-start: 2px solid var(--eq-info); background: var(--eq-hover); }
+.equation-paper .equation-completions { flex-shrink: 0; max-height: 10rem; overflow: auto; border: 1px solid var(--eq-line); }
+.equation-completions [role="option"] { justify-content: space-between; padding: 3px 8px; }
+.equation-error-span { display: block; overflow-wrap: anywhere; white-space: pre-wrap; }
+.equation-error-span mark { background: transparent; color: inherit; text-decoration: underline wavy; text-underline-offset: 3px; }
+@media (min-width: 961px) and (max-width: 1120px) {
+  .equation-paper .equation-body { grid-template-columns: 190px minmax(0, 1fr) 310px; }
+  .equation-paper .equation-step { grid-template-columns: 18px minmax(60px, 104px) minmax(0, 1fr) 34px 26px 6px; }
+}
+@media (max-width: 960px) {
+  .equation-paper .equation-body { grid-template-columns: minmax(0, 1fr); overflow: auto; }
+  .equation-body > section { overflow: visible; }
+  .equation-body > section + section { border-inline-start: 0; border-top: 1px solid var(--eq-line); }
+}

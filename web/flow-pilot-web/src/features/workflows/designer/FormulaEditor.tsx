@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
-  Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel,
-  List, ListItemButton, ListItemText, MenuItem, Stack, TextField, Typography,
+  Alert, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle,
+  List, ListItemButton, TextField, Typography,
 } from '@mui/material';
 import { typography } from '../../../shared/tokens/designTokens';
 import {
@@ -10,6 +10,7 @@ import {
   type Equation, type Formula, type FormulaSpectrum, type TextRange,
 } from './formulaEditing';
 import type { WorkflowIssue } from './workflowClient';
+import './formulaEditor.css';
 
 type Frame = { formula: Formula; index: number };
 type History = {
@@ -48,7 +49,8 @@ export function FormulaEditor({ title, initial, spectrum, issues = [], location,
   const [completing, setCompleting] = useState(false);
   const [choice, setChoice] = useState(0);
   const content = useRef<HTMLDivElement>(null);
-  const expression = useRef<HTMLInputElement>(null);
+  const expression = useRef<HTMLTextAreaElement>(null);
+  const selectedRow = useRef<HTMLButtonElement>(null);
   const coordinateInput = useRef<HTMLInputElement>(null);
   const prefixInput = useRef<HTMLInputElement>(null);
   const rename = useRef<{ field: string; baseline: Formula; previous: string; unique: boolean } | null>(null);
@@ -84,6 +86,10 @@ export function FormulaEditor({ title, initial, spectrum, issues = [], location,
     pendingCaret.current = null;
   });
 
+  useLayoutEffect(() => {
+    selectedRow.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [index, formula.steps.length]);
+
   function focusIssue() {
     if (!location) return;
     const field = location.field;
@@ -94,7 +100,7 @@ export function FormulaEditor({ title, initial, spectrum, issues = [], location,
     const input = target ? window.document.getElementById(`${id}-${target}`) : null;
     if (!input || !content.current?.contains(input)) return;
     input.focus();
-    if (field === 'expression' && location.start != null && input instanceof HTMLInputElement) {
+    if (field === 'expression' && location.start != null && input instanceof HTMLTextAreaElement) {
       const start = Math.max(0, location.start);
       input.setSelectionRange(start, start + (location.length ?? 0));
     }
@@ -248,7 +254,7 @@ export function FormulaEditor({ title, initial, spectrum, issues = [], location,
   }
 
   function applyHelper() {
-    const tokens = coordinate.split(/[,，]/).map(value => value.trim());
+    const tokens = coordinate.split(/[,，]/u).flatMap(part => part.trim().split(/\s+/u));
     const points = tokens.map(value => sampleCoordinate(value, spectrum));
     const invalid = tokens.filter((_, i) => points[i] === undefined);
     if (invalid.length || (helper === 'point' && points.length !== 1)) {
@@ -302,178 +308,221 @@ export function FormulaEditor({ title, initial, spectrum, issues = [], location,
   const messageForVariable = (row: number, field: string) => displayedIssues
     .filter(issue => issue.variableRow === row + 2 && issue.field === field).map(issue => issue.message).join(' ');
   const expressionIssue = messageForStep('expression');
-  const columns = { minWidth: 0, p: 1.5, borderColor: 'divider' };
+  const span = stepIssues.find(issue => issue.field === 'expression' && issue.start != null && issue.length);
+  const start = span?.start == null || !step ? undefined : Math.min(step.expression.length, Math.max(0, span.start));
+  const end = start == null ? undefined : start + (span?.length ?? 0);
+  const spectrumRange = spectrum?.start != null && spectrum.end != null && spectrum.interval != null
+    ? `${Math.min(spectrum.start, spectrum.end)}–${Math.max(spectrum.start, spectrum.end)} nm，间隔 ${spectrum.interval} nm · 纵坐标 ${spectrum.unit ?? '未知'}`
+    : '请先绑定已发布的采集方法。';
+  const checking = !!validate && validation?.formula !== formula;
+  const helperPanel = helper && !readOnly && (
+    <form className="equation-helper" aria-label={helper === 'batch' ? '读取光谱值' : 'YVal 取值'}
+      onSubmit={event => { event.preventDefault(); applyHelper(); }}>
+      <div className="equation-helper-fields">
+        <TextField autoFocus size="small" label={helper === 'batch' ? '采样位置列表' : '采样位置'}
+          placeholder={helper === 'batch' ? '例如 420, 520, 620' : undefined}
+          inputRef={coordinateInput} value={coordinate} error={helperError?.field === 'coordinate'}
+          helperText={helperError?.field === 'coordinate' ? helperError.message : undefined}
+          onChange={event => { setCoordinate(event.target.value); setHelperError(undefined); }} />
+        {helper === 'batch' ? <TextField size="small" label="变量名前缀" value={prefix}
+          inputRef={prefixInput} error={helperError?.field === 'prefix'}
+          helperText={helperError?.field === 'prefix' ? helperError.message : undefined}
+          onChange={event => { setPrefix(event.target.value); setHelperError(undefined); }} />
+          : <label className="equation-field">取值光谱
+            <select value={explicitSpectrum ? 'explicit' : 'default'} onChange={event => setExplicitSpectrum(event.target.value === 'explicit')}>
+              <option value="default">默认 [{spectrumName}]</option><option value="explicit">显式 [{spectrumName}]</option>
+            </select>
+          </label>}
+        <Button type="submit" variant="contained" size="small">{helper === 'batch' ? '生成步骤' : '插入 YVal'}</Button>
+        <Button size="small" onClick={() => setHelper(undefined)}>取消取值</Button>
+      </div>
+      <small>{spectrumRange}</small>
+    </form>
+  );
 
   return (
     <>
-      <Dialog open fullWidth maxWidth="xl" aria-labelledby={`${id}-title`} onClose={close}
-        onKeyDown={historyKey} slotProps={{ transition: { onEntered: focusIssue } }}>
-        <DialogTitle id={`${id}-title`}>{readOnly ? '查看处理步骤' : '编辑处理步骤'} · {title}</DialogTitle>
-        <DialogContent ref={content} dividers sx={{ p: 0 }}>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.5fr)' } }}>
-            <Stack component="section" aria-label="变量" spacing={1} sx={columns}>
-              <Typography component="h3" variant="subtitle2">可用变量</Typography>
-              <List dense disablePadding id={`${id}-spectrum-binding`} tabIndex={-1}>
-                {availableVariables(formula, index).map(({ name, detail, available }, i) => (
-                  <ListItemButton key={i} id={i === 0 ? `${id}-spectrum-name` : undefined}
-                    component="button" disabled={readOnly || !available || !step || !formulaName.test(name)}
-                    onMouseDown={event => event.preventDefault()} onClick={() => insert(`[${name}]`)} sx={{ width: '100%', overflowWrap: 'anywhere' }}>
-                    <ListItemText primary={`[${name}]`} secondary={available ? detail : `${detail}（不可在此引用）`} />
-                  </ListItemButton>
-                ))}
-              </List>
-              <Typography component="h3" variant="subtitle2">预定义数值变量</Typography>
-              {(!readOnly || formula.numericVariables.length > 0) && (
-                <Typography variant="caption" color="text.secondary">制样确认时从同名样品行字段录入。</Typography>
-              )}
+      <Dialog open maxWidth={false} aria-labelledby={`${id}-title`} aria-describedby={`${id}-subtitle`} onClose={close} onKeyDown={historyKey}
+        slotProps={{ transition: { onEntered: focusIssue }, paper: { className: 'equation-paper', sx: (theme) => ({
+          '--eq-surface': theme.palette.background.paper, '--eq-text': theme.palette.text.primary,
+          '--eq-muted': theme.palette.text.secondary, '--eq-line': theme.palette.divider,
+          '--eq-accent': theme.palette.primary.main, '--eq-accent-text': theme.palette.primary.contrastText,
+          '--eq-accent-fill': theme.palette.action.selected, '--eq-hover': theme.palette.action.hover,
+          '--eq-error': theme.palette.error.main, '--eq-good': theme.palette.success.main, '--eq-info': theme.palette.info.main,
+          '--eq-code': typography.code.fontFamily,
+        }) } }}>
+        <DialogTitle id={`${id}-titlebar`} className="equation-title" component="div">
+          <h2 id={`${id}-title`}>{readOnly ? '查看处理步骤' : '编辑处理步骤'} · {title}</h2>
+          <small id={`${id}-subtitle`}>{readOnly ? '已发布修订 · 只读' : '修改仅在“应用到草稿”后生效'}</small>
+          <Button className="eq-icon" aria-label="关闭弹窗" onClick={close}>×</Button>
+        </DialogTitle>
+        {!readOnly && <datalist id={`${id}-units`}>{['Abs','%T','%R','1','mm','mg/L','g/L','mol/L','nm']
+          .map(unit => <option key={unit} value={unit} />)}</datalist>}
+        <DialogContent ref={content} className="equation-body">
+          <section className="equation-variables" aria-label="变量">
+            <h3>可用变量 {!readOnly && <small>点击插入</small>}</h3>
+            <div id={`${id}-spectrum-binding`} tabIndex={-1} className="equation-variable-list">
+              {availableVariables(formula, index).map(({ name, detail, available }, i) => {
+                const description = i === 0 && spectrum?.source ? spectrum.source
+                  : available ? detail : `${detail}（不可在此引用）`;
+                return (
+                  <button type="button" className="equation-variable" key={i} id={i === 0 ? `${id}-spectrum-name` : undefined}
+                    disabled={readOnly || !available || !step || !formulaName.test(name)}
+                    onMouseDown={event => event.preventDefault()} onClick={() => insert(`[${name}]`)}>
+                    <code title={name}>[{name}]</code><span className="equation-type" data-spectrum={i === 0}>{i === 0 ? '光谱' : '数值'}</span>
+                    <small title={description}>{description}</small>
+                  </button>
+                );
+              })}
+            </div>
+            <h3 className="equation-input-title">运行输入 {!readOnly && <Button size="small" aria-label="添加数值变量" onClick={() => commit({ ...formula,
+              numericVariables: [...formula.numericVariables, { name: nextName(formula, 'Input'), type: 'number', unit: null }],
+            })}>+ 添加</Button>}</h3>
+            <div className="equation-inputs">
               {formula.numericVariables.map((variable, row) => (
-                <Stack key={row} spacing={0.5} sx={{ borderTop: 1, borderColor: 'divider', pt: 1 }}>
-                  <TextField size="small" label="样品行字段名" id={`${id}-variable-${row}-name`} value={variable.name}
-                    error={!!messageForVariable(row, 'name')} helperText={messageForVariable(row, 'name')}
-                    slotProps={{ input: { readOnly } }} onBlur={sealGroup}
+                <div key={row} className="equation-input-row">
+                  <input aria-label="样品行字段名" id={`${id}-variable-${row}-name`} value={variable.name}
+                    aria-invalid={!!messageForVariable(row, 'name')} readOnly={readOnly} onBlur={sealGroup}
                     onChange={event => changeName(variable.name, event.target.value, 'variable', row)} />
-                  <TextField size="small" label="字段单位" id={`${id}-variable-${row}-unit`} value={variable.unit ?? ''}
-                    error={!!messageForVariable(row, 'unit')} helperText={messageForVariable(row, 'unit')}
-                    slotProps={{ input: { readOnly } }} onBlur={sealGroup}
+                  <input aria-label="字段单位" id={`${id}-variable-${row}-unit`} value={variable.unit ?? ''} placeholder="单位" list={readOnly ? undefined : `${id}-units`}
+                    aria-invalid={!!messageForVariable(row, 'unit')} readOnly={readOnly} onBlur={sealGroup}
                     onChange={event => commit({ ...formula, numericVariables: formula.numericVariables.map((item, i) =>
                       i === row ? { ...item, unit: event.target.value || null } : item) }, `variable-${row}-unit`)} />
-                  {!readOnly && <Button size="small" color="error" onClick={() => commit({
+                  {!readOnly && <Button size="small" className="eq-icon eq-danger" aria-label={`删除字段 ${row + 1}`} onClick={() => commit({
                     ...formula, numericVariables: formula.numericVariables.filter((_, i) => i !== row),
-                  })}>删除字段 {row + 1}</Button>}
-                </Stack>
+                  })}>×</Button>}
+                  {['name', 'unit'].map(field => {
+                    const message = messageForVariable(row, field);
+                    return message ? <small className="eq-danger" key={field}>{message}</small> : null;
+                  })}
+                </div>
               ))}
-              {!readOnly && <Button size="small" onClick={() => commit({ ...formula,
-                numericVariables: [...formula.numericVariables, { name: nextName(formula, 'Input'), type: 'number', unit: null }],
-              })}>添加数值变量</Button>}
-            </Stack>
-            <Stack component="section" aria-label="有序步骤" spacing={1} sx={{ ...columns, borderInlineStart: { md: 1 }, borderTop: { xs: 1, md: 0 }, borderColor: 'divider' }}>
-              <Typography component="h3" variant="subtitle2">步骤</Typography>
-              {!readOnly && (
-                <Box role="toolbar" aria-label="步骤命令" sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
-                  <Button size="small" disabled={!history.previous.length} onClick={() => travel('previous')}>撤销</Button>
-                  <Button size="small" disabled={!history.next.length} onClick={() => travel('next')}>重做</Button>
-                  <Button size="small" onClick={() => setSteps([...formula.steps, {
-                    name: nextName(formula, `Step${formula.steps.length + 1}`), expression: '', unit: null, registerResult: false,
-                  }], formula.steps.length)}>新步骤</Button>
-                  <Button size="small" onClick={() => openHelper('batch')}>读取光谱值…</Button>
-                  <Button size="small" disabled={!step || index === 0} onClick={() => move(-1)}>上移</Button>
-                  <Button size="small" disabled={!step || index >= formula.steps.length - 1} onClick={() => move(1)}>下移</Button>
-                  <Button size="small" disabled={!step} onClick={() => step && setSteps([
-                    ...formula.steps.slice(0, index + 1), { ...step, name: nextName(formula, `${step.name}_Copy`) }, ...formula.steps.slice(index + 1),
-                  ], index + 1)}>复制</Button>
-                  <Button size="small" color="error" disabled={!step} onClick={() =>
-                    setSteps(formula.steps.filter((_, i) => i !== index), Math.max(0, Math.min(index, formula.steps.length - 2)))}>删除</Button>
-                </Box>
-              )}
-              <List dense disablePadding>
-                {formula.steps.map((item, i) => (
-                  <ListItemButton key={i} component="button" selected={i === index} aria-current={i === index ? 'step' : undefined}
-                    onClick={() => select(i)} sx={{ width: '100%', overflowWrap: 'anywhere' }}>
-                    <ListItemText primary={`${i + 1}. ${item.name || '未命名'}`}
-                      secondary={[item.expression, item.unit, item.registerResult ? '结果' : ''].filter(Boolean).join(' · ')} />
-                  </ListItemButton>
+              {!formula.numericVariables.length && <small>无</small>}
+              <small>运行时由制样确认提供同名样品行字段的值，例如光程或稀释倍数。</small>
+            </div>
+          </section>
+          <section className="equation-steps" aria-label="有序步骤">
+            <h3>步骤（{formula.steps.length}）<small>自上而下执行</small></h3>
+            {!readOnly && <div role="toolbar" aria-label="步骤命令" className="equation-tools">
+              <Button size="small" className="eq-icon" aria-label="撤销" title="撤销 (Ctrl+Z)" disabled={!history.previous.length} onClick={() => travel('previous')}>↶</Button>
+              <Button size="small" className="eq-icon" aria-label="重做" title="重做 (Ctrl+Y)" disabled={!history.next.length} onClick={() => travel('next')}>↷</Button>
+              <Button size="small" aria-label="新步骤" onClick={() => setSteps([...formula.steps, {
+                name: nextName(formula, `Step${formula.steps.length + 1}`), expression: '', unit: null, registerResult: false,
+              }], formula.steps.length)}>+ 新步骤</Button>
+              <Button size="small" aria-label="读取光谱值…" aria-expanded={helper === 'batch'} onClick={() => openHelper('batch')}>+ 读取光谱值…</Button>
+              <span className="equation-spacer" />
+              <Button size="small" className="eq-icon" aria-label="上移" title="上移" disabled={!step || index === 0} onClick={() => move(-1)}>↑</Button>
+              <Button size="small" className="eq-icon" aria-label="下移" title="下移" disabled={!step || index >= formula.steps.length - 1} onClick={() => move(1)}>↓</Button>
+              <Button size="small" disabled={!step} onClick={() => step && setSteps([
+                ...formula.steps.slice(0, index + 1), { ...step, name: nextName(formula, `${step.name}_Copy`) }, ...formula.steps.slice(index + 1),
+              ], index + 1)}>复制</Button>
+              <Button size="small" className="eq-icon eq-danger" aria-label="删除" title="删除" disabled={!step} onClick={() =>
+                setSteps(formula.steps.filter((_, i) => i !== index), Math.max(0, Math.min(index, formula.steps.length - 2)))}>×</Button>
+            </div>}
+            {helper === 'batch' && helperPanel}
+            <div className="equation-step-list">
+              {formula.steps.map((item, i) => {
+                const problem = displayedIssues.some(issue => issue.stepNumber === i + 1);
+                const name = item.name || '未命名';
+                return <button type="button" className="equation-step" key={i} ref={i === index ? selectedRow : undefined} aria-current={i === index ? 'step' : undefined}
+                  aria-label={`${i + 1}. ${name} ${item.expression} ${item.unit ?? ''}${item.registerResult ? ' 结果' : ''}${problem ? ' 有问题' : ''}`}
+                  onClick={() => select(i)}>
+                  <span>{i + 1}</span><code title={name}>{name}</code><code title={item.expression}>= {item.expression || '…'}</code>
+                  <span title={item.unit ?? ''}>{item.unit}</span><strong>{item.registerResult ? '结果' : ''}</strong>
+                  <i aria-hidden="true" data-issue={problem} data-checked={!checking && !!validate && !!validation?.issues} />
+                </button>;
+              })}
+              {!formula.steps.length && <small className="equation-empty">暂无步骤，点击“新步骤”或“读取光谱值”开始。</small>}
+            </div>
+          </section>
+          <section className="equation-detail" aria-label="步骤详情">
+            <h3>{step ? `第 ${index + 1} 步` : '步骤详情'}</h3>
+            {!step && <small>选择或新建一个步骤。</small>}
+            {step && <>
+              <label className="equation-field">输出变量名
+                <input id={`${id}-step-name`} value={step.name} readOnly={readOnly}
+                  aria-invalid={!!messageForStep('name')} onBlur={sealGroup}
+                  onChange={event => changeName(step.name, event.target.value, 'step', index)} />
+              </label>
+              {messageForStep('name') ? <small className="eq-danger">{messageForStep('name')}</small>
+                : !readOnly && <small>后续步骤用 [{step.name || '变量名'}] 引用；改名会同步更新引用。</small>}
+              <label className="equation-label" htmlFor={`${id}-step-expression`}>表达式</label>
+              {!readOnly && <div className="equation-expression-tools" role="toolbar" aria-label="插入">
+                <Button size="small" aria-expanded={helper === 'point'} onMouseDown={event => event.preventDefault()} onClick={() => openHelper('point')}>YVal 取值…</Button>
+                {['+', '-', '*', '/', '(', ')'].map(token => (
+                  <Button key={token} size="small" aria-label={`插入 ${token}`} onMouseDown={event => event.preventDefault()}
+                    onClick={() => operator(token)}>{({ '-': '−', '*': '×', '/': '÷' } as Record<string, string>)[token] ?? token}</Button>
                 ))}
-              </List>
-              {formula.steps.length === 0 && <Typography color="text.secondary" variant="body2">无步骤</Typography>}
-            </Stack>
-            <Stack component="section" aria-label="步骤详情" spacing={1} sx={{ ...columns, borderInlineStart: { md: 1 }, borderTop: { xs: 1, md: 0 }, borderColor: 'divider' }}>
-              <Typography component="h3" variant="subtitle2">步骤详情{step ? ` · 第 ${index + 1} 步` : ''}</Typography>
-              {helper && !readOnly && (
-                <Stack component="form" aria-label={helper === 'batch' ? '读取光谱值' : 'YVal 取值'} spacing={1}
-                  onSubmit={event => { event.preventDefault(); applyHelper(); }}
-                  sx={{ p: 1, border: 1, borderColor: 'divider', bgcolor: 'action.hover' }}>
-                  <TextField autoFocus size="small" label={helper === 'batch' ? '采样位置列表' : '采样位置'}
-                    inputRef={coordinateInput} value={coordinate} error={helperError?.field === 'coordinate'}
-                    helperText={helperError?.field === 'coordinate' ? helperError.message : undefined}
-                    onChange={event => { setCoordinate(event.target.value); setHelperError(undefined); }} />
-                  {helper === 'batch' ? <TextField size="small" label="变量名前缀" value={prefix}
-                    inputRef={prefixInput} error={helperError?.field === 'prefix'}
-                    helperText={helperError?.field === 'prefix' ? helperError.message : undefined}
-                    onChange={event => { setPrefix(event.target.value); setHelperError(undefined); }} />
-                    : <TextField size="small" select label="取值光谱" value={explicitSpectrum ? 'explicit' : 'default'}
-                      onChange={event => setExplicitSpectrum(event.target.value === 'explicit')}>
-                      <MenuItem value="default">默认 [{spectrumName}]</MenuItem>
-                      <MenuItem value="explicit">显式 [{spectrumName}]</MenuItem>
-                    </TextField>}
-                  <Stack direction="row" spacing={1}>
-                    <Button type="submit" variant="contained" size="small">{helper === 'batch' ? '生成步骤' : '插入 YVal'}</Button>
-                    <Button size="small" onClick={() => setHelper(undefined)}>取消取值</Button>
-                  </Stack>
-                </Stack>
+                <select aria-label="插入函数" value="" onChange={event => insert(`${event.target.value}()`, true)}>
+                  <option value="" disabled>函数…</option>
+                  <optgroup label="数学">{formulaFunctions.filter(fn => fn.name !== 'YVal')
+                    .map(fn => <option value={fn.name} key={fn.name}>{fn.signature} · {fn.description}</option>)}</optgroup>
+                  <optgroup label="规划中（阶段 2）">{plannedFunctions.map(fn => <option key={fn} disabled>{fn}</option>)}</optgroup>
+                </select>
+              </div>}
+              {helper === 'point' && helperPanel}
+              <textarea rows={3} id={`${id}-step-expression`} ref={expression} value={step.expression} readOnly={readOnly} autoFocus={!readOnly && !location}
+                role={readOnly ? undefined : 'combobox'} aria-expanded={readOnly ? undefined : choices.length > 0}
+                aria-autocomplete={readOnly ? undefined : 'list'} aria-controls={choices.length ? `${id}-choices` : undefined}
+                aria-activedescendant={choices.length ? `${id}-choice-${suggestion}` : undefined}
+                aria-invalid={!!expressionIssue}
+                aria-describedby={[expressionIssue && `${id}-step-expression-helper-text`, signature && `${id}-signature`].filter(Boolean).join(' ') || undefined}
+                spellCheck={false} autoComplete="off" onSelect={() => setRange(inputRange())} onKeyDown={expressionKey}
+                onBlur={() => { sealGroup(); setCompleting(false); }}
+                onChange={event => {
+                  replaceStep({ expression: event.target.value }, `step-${index}-expression`);
+                  setRange(inputRange());
+                  setCompleting(!('isComposing' in event.nativeEvent && event.nativeEvent.isComposing));
+                  setChoice(0);
+                }} />
+              {choices.length > 0 && <List id={`${id}-choices`} role="listbox" aria-label="表达式补全" dense disablePadding className="equation-completions">
+                {choices.map((item, i) => <ListItemButton key={`${item.label}-${i}`} id={`${id}-choice-${i}`} role="option"
+                  aria-selected={i === suggestion} selected={i === suggestion} tabIndex={-1}
+                  onMouseDown={event => event.preventDefault()} onClick={() => replace(item)}><code>{item.label}</code>
+                  {i === suggestion && <kbd aria-hidden="true">Tab / Enter</kbd>}</ListItemButton>)}
+              </List>}
+              {signature ? <small className="equation-signature" id={`${id}-signature`}>{signature.signature} · {signature.description}</small>
+                : !readOnly && <small>输入 [ 补全变量，输入函数名前缀可补全函数；↑↓ 选择，Tab / Enter 接受。</small>}
+              <div className="equation-output">
+                <label className="equation-field">单位
+                  <input id={`${id}-step-unit`} value={step.unit ?? ''} readOnly={readOnly}
+                    placeholder={singleYVal(step.expression) ? spectrum?.unit : '如 1'} list={readOnly ? undefined : `${id}-units`} aria-invalid={!!messageForStep('unit')}
+                    onBlur={sealGroup} onChange={event => replaceStep({ unit: event.target.value || null }, `step-${index}-unit`)} />
+                </label>
+                <span className="equation-type">数值</span>
+                {readOnly ? <small>{step.registerResult ? '登记为结果' : '中间变量'}</small>
+                  : <label className="equation-registration"><Checkbox id={`${id}-step-registerResult`} size="small" checked={step.registerResult}
+                    onChange={event => replaceStep({ registerResult: event.target.checked })} />登记为结果</label>}
+              </div>
+              {messageForStep('unit') && <small className="eq-danger">{messageForStep('unit')}</small>}
+              {!readOnly && !step.unit?.trim() && spectrum?.unit && singleYVal(step.expression) && (
+                <Button size="small" onClick={() => replaceStep({ unit: spectrum.unit })}>使用光谱纵坐标单位</Button>
               )}
-              {step && (
-                <>
-                  <TextField size="small" label="输出变量名" id={`${id}-step-name`} value={step.name}
-                    error={!!messageForStep('name')} helperText={messageForStep('name')}
-                    slotProps={{ input: { readOnly } }} onBlur={sealGroup}
-                    onChange={event => changeName(step.name, event.target.value, 'step', index)} />
-                  <Typography variant="body2" color="text.secondary">输出类型：数值</Typography>
-                  {!readOnly && <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.5 }}>
-                    <Button size="small" onMouseDown={event => event.preventDefault()} onClick={() => openHelper('point')}>YVal 取值…</Button>
-                    {['+', '-', '*', '/', '(', ')'].map(token => (
-                      <Button key={token} size="small" aria-label={`插入 ${token}`} sx={{ minWidth: 0 }}
-                        onMouseDown={event => event.preventDefault()} onClick={() => operator(token)}>{token}</Button>
-                    ))}
-                    <TextField size="small" select label="插入函数" value="" sx={{ minWidth: '9rem' }}
-                      onChange={event => insert(`${event.target.value}()`, true)}>
-                      <MenuItem value="" disabled>选择函数</MenuItem>
-                      {formulaFunctions.map(fn => <MenuItem key={fn.name} value={fn.name}>{fn.signature}</MenuItem>)}
-                      {plannedFunctions.map(fn => <MenuItem key={fn} value={fn} disabled>{fn}（阶段 2）</MenuItem>)}
-                    </TextField>
-                  </Box>}
-                  <TextField size="small" label="表达式" id={`${id}-step-expression`} inputRef={expression} value={step.expression}
-                    error={!!expressionIssue} helperText={expressionIssue}
-                    onKeyDown={expressionKey}
-                    onChange={event => {
-                      replaceStep({ expression: event.target.value }, `step-${index}-expression`);
-                      setRange(inputRange());
-                      setCompleting(!('isComposing' in event.nativeEvent && event.nativeEvent.isComposing));
-                      setChoice(0);
-                    }}
-                    onBlur={() => { sealGroup(); setCompleting(false); }}
-                    slotProps={{ input: { readOnly, sx: typography.code }, htmlInput: {
-                      role: readOnly ? undefined : 'combobox',
-                      'aria-expanded': readOnly ? undefined : choices.length > 0,
-                      'aria-autocomplete': readOnly ? undefined : 'list',
-                      'aria-controls': choices.length ? `${id}-choices` : undefined,
-                      'aria-activedescendant': choices.length ? `${id}-choice-${suggestion}` : undefined,
-                      'aria-describedby': [expressionIssue && `${id}-step-expression-helper-text`, signature && `${id}-signature`].filter(Boolean).join(' ') || undefined,
-                      onSelect: () => setRange(inputRange()),
-                    } }} />
-                  {choices.length > 0 && <List id={`${id}-choices`} role="listbox" aria-label="表达式补全" dense disablePadding
-                    sx={{ maxHeight: '12rem', overflowY: 'auto', bgcolor: 'action.hover' }}>
-                    {choices.map((item, i) => <ListItemButton key={`${item.label}-${i}`} id={`${id}-choice-${i}`} role="option"
-                      aria-selected={i === suggestion} selected={i === suggestion} tabIndex={-1}
-                      onMouseDown={event => event.preventDefault()} onClick={() => replace(item)}>{item.label}</ListItemButton>)}
-                  </List>}
-                  {signature && <Typography id={`${id}-signature`} variant="caption">{signature.signature} · {signature.description}</Typography>}
-                  <TextField size="small" label="单位" id={`${id}-step-unit`} value={step.unit ?? ''}
-                    error={!!messageForStep('unit')} helperText={messageForStep('unit')}
-                    slotProps={{ input: { readOnly } }} onBlur={sealGroup}
-                    onChange={event => replaceStep({ unit: event.target.value || null }, `step-${index}-unit`)} />
-                  {!readOnly && !step.unit?.trim() && spectrum?.unit && singleYVal(step.expression) && (
-                    <Button size="small" onClick={() => replaceStep({ unit: spectrum.unit })}>使用光谱纵坐标单位</Button>
-                  )}
-                  {readOnly ? <Typography variant="body2">{step.registerResult ? '登记为结果' : '中间变量'}</Typography>
-                    : <FormControlLabel label="登记为结果" control={<Checkbox id={`${id}-step-registerResult`} checked={step.registerResult}
-                      onChange={event => replaceStep({ registerResult: event.target.checked })} />} />}
-                </>
-              )}
-              {displayedIssues.filter(issue => {
-                if (issue.stepNumber != null && issue.stepNumber !== index + 1) return false;
-                if (issue.stepNumber != null) return !['name', 'expression', 'unit'].includes(issue.field ?? '');
-                return issue.variableRow == null || issue.variableRow === 1 || !['name', 'unit'].includes(issue.field ?? '');
-              }).map((issue, i) => (
-                <Typography key={`${issue.code}-${i}`} variant="body2" color="error.main">
-                  {issue.variableRow != null ? `${issue.variableRow === 1 ? '光谱' : `字段 ${issue.variableRow - 1}`}：` : ''}{issue.message}
-                </Typography>
-              ))}
-              {validation?.formula === formula && !validation.issues && <Alert severity="warning">无法校验工作副本。</Alert>}
-              <Typography variant="caption" role="status">{notice}</Typography>
-            </Stack>
-          </Box>
+              {expressionIssue && <small className="eq-danger" id={`${id}-step-expression-helper-text`}>{expressionIssue}
+                {start != null && end != null && <code className="equation-error-span" aria-hidden="true">
+                  {step.expression.slice(0, start)}<mark>{step.expression.slice(start, end) || ' '}</mark>{step.expression.slice(end)}
+                </code>}
+              </small>}
+            </>}
+            {displayedIssues.filter(issue => {
+              if (issue.stepNumber != null && issue.stepNumber !== index + 1) return false;
+              if (issue.stepNumber != null) return !['name', 'expression', 'unit'].includes(issue.field ?? '');
+              return issue.variableRow == null || issue.variableRow === 1 || !['name', 'unit'].includes(issue.field ?? '');
+            }).map((issue, i) => (
+              <Typography key={`${issue.code}-${i}`} variant="body2" color="error.main">
+                {issue.variableRow != null ? `${issue.variableRow === 1 ? '光谱' : `字段 ${issue.variableRow - 1}`}：` : ''}{issue.message}
+              </Typography>
+            ))}
+            {validation?.formula === formula && !validation.issues && <Alert severity="warning">无法校验工作副本。</Alert>}
+          </section>
         </DialogContent>
-        <DialogActions>
+        <DialogActions className="equation-footer">
+          <small className={displayedIssues.length ? 'eq-danger' : undefined}>{displayedIssues.length
+            ? `${displayedIssues.length} 项问题（可先应用到草稿，发布前须修正）`
+            : readOnly ? '只读，不会修改已发布修订。' : checking ? '正在校验…'
+              : currentIssues ? '所有步骤有效' : '发布前由服务端校验。'}</small>
+          <small role="status">{notice}</small>
+          <span className="equation-spacer" />
           <Button onClick={close}>关闭</Button>
           {!readOnly && <Button variant="contained" disabled={!dirty} onClick={apply}>应用到草稿</Button>}
         </DialogActions>
