@@ -41,11 +41,21 @@ const entryFocusStyle = {
   cursor: 'pointer',
   '&:focus-visible': { outline: '2px solid var(--wb-focus)', outlineOffset: '-2px' },
 } as const;
-const cardStyle = { ...entryFocusStyle, p: '10px 11px 8px', display: 'flex', flexDirection: 'column',
-  alignItems: 'stretch', minWidth: 0, minHeight: 100, gap: '7px', borderRadius: '4px',
+const cardStyle = { ...entryFocusStyle, p: '10px 11px 8px', display: 'grid',
+  gridTemplateRows: '36px 20px 28px 34px', gridTemplateColumns: 'minmax(0, 1fr)',
+  minWidth: 0, gap: '6px', borderRadius: '4px',
   '&:hover': { borderColor: 'var(--wb-rule-strong)' },
   '&[data-selected="true"]': { bgcolor: 'var(--wb-selection)', boxShadow: 'inset 3px 0 var(--wb-accent)' },
 } as const;
+const cardNameStyle = {
+  ...entryNameStyle, alignItems: 'flex-start', alignSelf: 'start',
+  '& .MuiButton-startIcon': { ...entryNameStyle['& .MuiButton-startIcon'], mt: '2px', flexShrink: 0 },
+  '& .method-library-card-label': {
+    minWidth: 0, display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2,
+    overflow: 'hidden', overflowWrap: 'anywhere',
+  },
+} as const;
+const cardSingleLine = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } as const;
 const compactControl = {
   '& .MuiInputBase-root': { height: 31, borderRadius: 'var(--wb-radius)', fontSize: 12 },
   '& .MuiOutlinedInput-input': { py: 0.75, px: 1.125 },
@@ -252,13 +262,20 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     setFilter: (value) => { setDestinationFilter(value); setShowPath(false); }, select: setDestination, disabledReason, showPath,
   });
   const open = (row: WavelengthScanMethodSummary) => onOpenMethod({ methodId: row.methodId, name: row.name });
-  const folderButton = (folder: MethodFolder) => (
+  const entryLabel = (label: string, card: boolean) => card
+    ? <Box component="span" className="method-library-card-label">{label}</Box> : label;
+  const folderButton = (folder: MethodFolder, card = false) => (
     <Button startIcon={<FolderOutlinedIcon fontSize="small" />} onClick={(event) => { event.stopPropagation(); openFolder(folder.folderId); }}
-      aria-label={`打开文件夹 ${folder.name}`} sx={entryNameStyle}>{folder.name}</Button>
+      aria-label={`打开文件夹 ${folder.name}`} title={card ? folder.name : undefined} sx={card ? cardNameStyle : entryNameStyle}>
+      {entryLabel(folder.name, card)}
+    </Button>
   );
-  const methodName = (row: WavelengthScanMethodSummary) => (
+  const methodName = (row: WavelengthScanMethodSummary, card = false) => (
     <Button startIcon={<DescriptionOutlinedIcon fontSize="small" />} aria-label={`打开 ${row.name}`}
-      onClick={(event) => { event.stopPropagation(); selectMethod(row.methodId); open(row); }} sx={entryNameStyle}>{row.name}</Button>
+      title={card ? row.name : undefined} onClick={(event) => { event.stopPropagation(); selectMethod(row.methodId); open(row); }}
+      sx={card ? cardNameStyle : entryNameStyle}>
+      {entryLabel(row.name, card)}
+    </Button>
   );
   const methodMeta = (row: WavelengthScanMethodSummary) => (
     <Stack direction="row" sx={{ flexWrap: 'wrap', columnGap: 0.75, pl: '23px', overflowWrap: 'anywhere', color: 'text.secondary' }}>
@@ -279,11 +296,11 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     const date = new Date(row.updatedAtUtc);
     return (
       <Stack direction={inline ? 'row' : 'column'} sx={{ overflowWrap: 'anywhere',
-        ...(inline && { alignItems: 'baseline', flexWrap: 'wrap', gap: '2px 7px' }) }}>
+        ...(inline && { alignItems: 'baseline', gap: '7px', minWidth: 0 }) }}>
         <Typography component="time" dateTime={Number.isNaN(date.getTime()) ? undefined : row.updatedAtUtc}
-          sx={{ fontSize: inline ? 11 : 12, lineHeight: 1.3 }}>{Number.isNaN(date.getTime()) ? '—' : methodDate.format(date)}</Typography>
+          sx={{ fontSize: inline ? 11 : 12, lineHeight: 1.3, ...(inline && { whiteSpace: 'nowrap', flexShrink: 0 }) }}>{Number.isNaN(date.getTime()) ? '—' : methodDate.format(date)}</Typography>
         <Typography variant="caption" color="text.secondary" sx={{ fontSize: 11, lineHeight: 1.25,
-          ...(inline && { '&::before': { content: '"·"', pr: '6px' } }) }}>{row.updatedBy || '未记录'}</Typography>
+          ...(inline && { ...cardSingleLine, '&::before': { content: '"·"', pr: '6px' } }) }}>{row.updatedBy || '未记录'}</Typography>
       </Stack>
     );
   };
@@ -486,10 +503,10 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                           return (
                             <Card component="article" key={folder.folderId} variant="outlined" sx={cardStyle} data-selected={detailFolderId === folder.folderId}
                               {...rowSelect(folder.name, () => selectFolder(folder.folderId))}>
-                              {folderButton(folder)}
+                              {folderButton(folder, true)}
                               <Typography variant="caption" color="text.secondary">文件夹</Typography>
-                              <Stack direction="row" sx={{ mt: 'auto', alignItems: 'center', justifyContent: 'space-between', gap: 0.5 }}>
-                                <Typography variant="caption" color="text.secondary">
+                              <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 0.5 }}>
+                                <Typography variant="caption" color="text.secondary" sx={cardSingleLine}>
                                   {childFolders(folder.folderId).length} 个子文件夹{methodCount !== undefined && ` · ${methodCount} 个方法`}
                                 </Typography>
                                 {rowActions(undefined, folder)}
@@ -499,17 +516,23 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                         })}
                         {rows.map((row) => <Card component="article" key={row.methodId} variant="outlined" sx={cardStyle} data-selected={detailId === row.methodId}
                           {...rowSelect(row.name, () => selectMethod(row.methodId))}>
-                          {methodName(row)}
-                          <Stack direction="row" sx={{ alignItems: 'center', flexWrap: 'wrap', gap: '5px' }}>
+                          {methodName(row, true)}
+                          <Stack direction="row" sx={{ alignItems: 'center', minWidth: 0, gap: '5px' }}>
                             <Chip size="small" label={methodTypeLabel(row.methodType)} sx={{ height: 20, borderRadius: '3px', fontSize: 11,
-                              bgcolor: 'var(--wb-chrome)', color: 'text.secondary', '& .MuiChip-label': { px: '6px' } }} />
-                            {badge(row)}<Typography variant="caption" color="text.secondary">{version(row)}</Typography>
+                              bgcolor: 'var(--wb-chrome)', color: 'text.secondary', minWidth: 0, '& .MuiChip-label': { px: '6px' } }} />
+                            {badge(row)}<Typography variant="caption" color="text.secondary" sx={{ ...cardSingleLine, flexShrink: 0 }}>{version(row)}</Typography>
                           </Stack>
-                          <Stack direction="row" sx={{ mt: 'auto', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between', gap: 0.25 }}>
-                            <Typography variant="caption" color="text.secondary">{model}</Typography>{rowActions(row)}
+                          <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', minWidth: 0, gap: 0.25 }}>
+                            <Typography variant="caption" color="text.secondary" title={model} sx={cardSingleLine}>{model}</Typography>{rowActions(row)}
                           </Stack>
-                          {(global || query) && methodMeta(row)}
-                          <Box sx={{ borderTop: '1px solid var(--wb-rule)', pt: '6px' }}>{modified(row, true)}</Box>
+                          <Box sx={{ borderTop: '1px solid var(--wb-rule)', pt: '4px', minWidth: 0 }}>
+                            {modified(row, true)}
+                            {(global || query) && <Typography variant="caption" color="text.secondary"
+                              title={global ? folderPath(folders, row.folderId ?? null) : undefined}
+                              sx={{ ...cardSingleLine, display: 'block', fontSize: 11, lineHeight: 1.25 }}>
+                              {query && row.methodCode}{query && global && ' · '}{global && folderPath(folders, row.folderId ?? null)}
+                            </Typography>}
+                          </Box>
                         </Card>)}
                       </Box>
                     )}
