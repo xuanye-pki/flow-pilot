@@ -827,8 +827,16 @@ describe('Method Library and Editor Workspaces', () => {
     // Method Library lists M-002 and M-001 (with V1 intact)
     await user.click(screen.getByRole('tab', { name: '方法库' }));
     const libTable = await within(activePanel()).findByRole('table', { name: '方法库列表' });
-    expect(within(libTable).getByText('M-002')).toBeInTheDocument();
-    expect(within(libTable).getByText('M-001')).toBeInTheDocument();
+    expect(within(libTable).getAllByRole('row')).toHaveLength(3);
+    const librarySearch = within(activePanel()).getByRole('textbox', { name: '搜索方法' });
+    librarySearch.focus();
+    await user.keyboard('M-002');
+    const resultsTable = () => within(within(activePanel()).getByRole('table', { name: '方法库列表' }));
+    await waitFor(() => expect(resultsTable().getByText('M-002')).toBeInTheDocument());
+    await user.clear(librarySearch);
+    librarySearch.focus();
+    await user.keyboard('M-001');
+    await waitFor(() => expect(resultsTable().getByText('M-001')).toBeInTheDocument());
 
     // 3) Confirmed reload on M-001 requires explicit second confirmation before overwriting
     await user.click(screen.getByRole('tab', { name: '基准方法-服务端V2草稿' }));
