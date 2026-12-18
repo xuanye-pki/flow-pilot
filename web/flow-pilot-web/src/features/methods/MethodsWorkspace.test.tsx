@@ -323,6 +323,11 @@ describe('Method Library and Editor Workspaces', () => {
     expect(screen.getByRole('tree', { name: '方法库目录树' })).toBeInTheDocument();
     expect(screen.getByRole('separator', { name: '调整目录和方法列表宽度' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '卡片' }));
+    screen.getByRole('combobox', { name: '搜索范围' }).focus();
+    await user.keyboard('{Enter}');
+    const allMethods = await screen.findByRole('option', { name: '全部方法' });
+    allMethods.focus();
+    await user.keyboard('{Enter}');
     await user.click(screen.getByRole('button', { name: '新建方法' }));
     const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
     expect(dialog.getByRole('status')).toHaveTextContent('方法库 / 区域 / 质控');
@@ -338,10 +343,21 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(screen.getByRole('tab', { name: '方法库' }));
     expect(await screen.findByRole('button', { name: '打开 嵌套目录方法' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '卡片' })).toHaveAttribute('aria-pressed', 'true');
-    await user.click(screen.getByRole('button', { name: '查看详情 嵌套目录方法' }));
-    expect(screen.getByLabelText('方法详情')).toBeInTheDocument();
-    await user.click(within(screen.getByLabelText('当前目录路径')).getByRole('button', { name: '方法库' }));
+    const card = screen.getByRole('button', { name: '打开 嵌套目录方法' }).closest('[tabindex="0"]:not(button)') as HTMLElement;
+    card.focus();
+    await user.keyboard('{Enter}');
+    const details = () => within(screen.getByLabelText('方法详情'));
+    expect(details().getByRole('heading', { name: '嵌套目录方法' })).toBeInTheDocument();
+    await user.click(details().getByRole('button', { name: '关闭详情' }));
     expect(screen.queryByLabelText('方法详情')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '详情' }));
+    expect(details().getByRole('heading', { name: '嵌套目录方法' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '收藏 嵌套目录方法' }));
+    expect(screen.getByRole('button', { name: '取消收藏 嵌套目录方法' })).toHaveAttribute('aria-pressed', 'true');
+    localStorage.removeItem('flow-pilot-method-favorites');
+    await user.click(within(screen.getByLabelText('当前目录路径')).getByRole('button', { name: '方法库' }));
+    expect(details().getByText('选择一个方法或文件夹查看详情。')).toBeInTheDocument();
   }, 15000);
 
   it('handles library error+retry, empty state, search by name or code, and no-match state', async () => {
@@ -424,7 +440,9 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(screen.getByRole('tab', { name: '方法库' }));
     const libraryPanel = () => screen.getByRole('tabpanel');
     const search = within(libraryPanel()).getByRole('textbox', { name: '搜索方法' });
-    await user.type(search, 'M-002');
+    search.focus();
+    await user.keyboard('M-002');
+    expect(search).toHaveValue('M-002');
     await waitFor(() => {
       const table = within(libraryPanel()).getByRole('table', { name: '方法库列表' });
       expect(within(table).getByText('M-002')).toBeInTheDocument();
@@ -432,7 +450,7 @@ describe('Method Library and Editor Workspaces', () => {
     });
 
     await user.clear(search);
-    await user.type(search, '不存在的方法');
+    await user.keyboard('不存在的方法');
     expect(await within(libraryPanel()).findByText(/未找到匹配的方法/)).toBeInTheDocument();
   }, 25_000);
 

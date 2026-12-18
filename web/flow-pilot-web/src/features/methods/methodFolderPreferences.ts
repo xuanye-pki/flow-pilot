@@ -17,3 +17,22 @@ export function rememberFolder(id: FolderId) {
     // Persisting a preference is not part of the server mutation.
   }
 }
+
+const favoriteKey = 'flow-pilot-method-favorites';
+
+export function readFavoriteMethods(): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(favoriteKey) ?? '[]');
+    return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeFavoriteMethods(ids: string[]) {
+  try {
+    localStorage.setItem(favoriteKey, JSON.stringify(ids));
+  } catch {
+    // The current session can still use its favorites.
+  }
+}
