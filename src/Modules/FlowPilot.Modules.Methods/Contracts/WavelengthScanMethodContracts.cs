@@ -58,7 +58,9 @@ public sealed record WavelengthScanMethodSummary(
     DateTimeOffset? LatestPublishedAtUtc,
     bool HasUnpublishedChanges,
     DateTimeOffset UpdatedAtUtc,
-    string MethodType = WavelengthScanMethodConstants.DefaultMethodType);
+    string MethodType = WavelengthScanMethodConstants.DefaultMethodType,
+    Guid? FolderId = null,
+    string? UpdatedBy = null);
 
 public sealed record WavelengthScanMethodDetail(
     Guid MethodId,
@@ -74,7 +76,9 @@ public sealed record WavelengthScanMethodDetail(
     IReadOnlyList<WavelengthScanMethodRevisionSummary> Revisions,
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset UpdatedAtUtc,
-    string MethodType = WavelengthScanMethodConstants.DefaultMethodType);
+    string MethodType = WavelengthScanMethodConstants.DefaultMethodType,
+    Guid? FolderId = null,
+    string? UpdatedBy = null);
 
 public sealed record WavelengthScanMethodRevision(
     Guid RevisionId,
@@ -98,7 +102,8 @@ public sealed record CreateWavelengthScanMethodRequest(
     string? Name = null,
     string? Description = null,
     MpWavelengthScanParameters? Parameters = null,
-    string? MethodType = null);
+    string? MethodType = null,
+    Guid? FolderId = null);
 
 public sealed record SaveWavelengthScanMethodDraftRequest(
     long ExpectedDraftVersion,
@@ -170,11 +175,16 @@ public interface IWavelengthScanMethods
     MethodValidationResult ValidateDraft(ValidateWavelengthScanMethodRequest request);
     bool TryResolveSlitPositionIndex(double slitBandwidthNm, out int positionIndex);
     Task<IReadOnlyList<WavelengthScanMethodSummary>> ListAsync(string? query = null, CancellationToken ct = default);
-    Task<CreateWavelengthScanMethodResult> CreateAsync(CreateWavelengthScanMethodRequest request, CancellationToken ct = default);
+    Task<CreateWavelengthScanMethodResult> CreateAsync(CreateWavelengthScanMethodRequest request, CancellationToken ct = default, string? updatedBy = null);
     Task<WavelengthScanMethodDetail?> GetMethodAsync(Guid methodId, CancellationToken ct = default);
-    Task<SaveWavelengthScanMethodDraftResult> SaveDraftAsync(Guid methodId, SaveWavelengthScanMethodDraftRequest request, CancellationToken ct = default);
+    Task<SaveWavelengthScanMethodDraftResult> SaveDraftAsync(Guid methodId, SaveWavelengthScanMethodDraftRequest request, CancellationToken ct = default, string? updatedBy = null);
     Task<MethodValidationResult?> ValidateMethodDraftAsync(Guid methodId, ValidateWavelengthScanMethodRequest? request = null, CancellationToken ct = default);
-    Task<PublishWavelengthScanMethodResult> PublishAsync(Guid methodId, PublishWavelengthScanMethodRequest request, CancellationToken ct = default);
+    Task<PublishWavelengthScanMethodResult> PublishAsync(Guid methodId, PublishWavelengthScanMethodRequest request, CancellationToken ct = default, string? updatedBy = null);
     Task<IReadOnlyList<WavelengthScanMethodRevisionSummary>> ListPublishedRevisionsAsync(CancellationToken ct = default);
     Task<WavelengthScanMethodRevision?> GetRevisionAsync(Guid revisionId, CancellationToken ct = default);
+    Task<IReadOnlyList<MethodFolderSummary>> ListFoldersAsync(CancellationToken ct = default);
+    Task<MethodLibraryResult<MethodFolderSummary>> CreateFolderAsync(CreateMethodFolderRequest request, CancellationToken ct = default);
+    Task<MethodLibraryResult<MethodFolderSummary>> RenameFolderAsync(Guid folderId, RenameMethodFolderRequest request, CancellationToken ct = default);
+    Task<MethodLibraryResult<MethodFolderSummary>> MoveFolderAsync(Guid folderId, MoveMethodFolderRequest request, CancellationToken ct = default);
+    Task<MethodLibraryResult<WavelengthScanMethodSummary>> MoveMethodAsync(Guid methodId, MoveMethodRequest request, CancellationToken ct = default, string? updatedBy = null);
 }

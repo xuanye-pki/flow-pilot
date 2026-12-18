@@ -71,6 +71,7 @@ function createFakeMethodServer(initialMethods: WavelengthScanMethodDetail[] = [
     latestPublishedAtUtc: m.latestPublishedRevision?.publishedAtUtc ?? null,
     hasUnpublishedChanges: m.hasUnpublishedChanges,
     updatedAtUtc: m.updatedAtUtc,
+    folderId: m.folderId,
   });
 
   const validateParams = (
@@ -118,6 +119,7 @@ function createFakeMethodServer(initialMethods: WavelengthScanMethodDetail[] = [
         description: payload?.description ?? null,
         acquisitionType: 'MpWavelengthScan',
         methodType: payload?.methodType ?? 'Scan',
+        folderId: payload?.folderId,
         draftVersion: 1,
         draftParameters: payload?.parameters ?? {
           startWavelengthNm: 600,
@@ -307,6 +309,41 @@ function createStubAcquisitionClients(): { apiClient: FlowPilotApiClient; realti
 }
 
 describe('Method Library and Editor Workspaces', () => {
+  it('retains a nested destination across filters and creates it only on first save', async () => {
+    const user = userEvent.setup();
+    const { api } = createFakeMethodServer();
+    api.listFolders = vi.fn(async () => [
+      { folderId: 'region', parentFolderId: null, name: '区域' },
+      { folderId: 'qc', parentFolderId: 'region', name: '质控' },
+    ]);
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+    await user.click(within(screen.getByRole('navigation', { name: '工作台活动栏' })).getByRole('button', { name: '打开 方法库' }));
+    await user.click(await screen.findByRole('button', { name: '打开文件夹 区域' }));
+    await user.click(screen.getByRole('button', { name: '打开文件夹 质控' }));
+    expect(screen.getByRole('tree', { name: '方法库目录树' })).toBeInTheDocument();
+    expect(screen.getByRole('separator', { name: '调整目录和方法列表宽度' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '卡片' }));
+    await user.click(screen.getByRole('button', { name: '新建方法' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    expect(dialog.getByRole('status')).toHaveTextContent('方法库 / 区域 / 质控');
+    await user.type(dialog.getByRole('textbox', { name: '方法名称' }), '嵌套目录方法');
+    await user.type(dialog.getByRole('textbox', { name: '筛选文件夹路径' }), '不存在');
+    expect(dialog.getByText('没有匹配的文件夹。')).toBeInTheDocument();
+    expect(dialog.getByRole('status')).toHaveTextContent('方法库 / 区域 / 质控');
+    await user.click(dialog.getByRole('button', { name: '创建并打开编辑器' }));
+    expect(api.create).not.toHaveBeenCalled();
+    const editor = within(screen.getByRole('tabpanel'));
+    await user.click(await editor.findByRole('button', { name: '保存草稿' }));
+    await waitFor(() => expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ folderId: 'qc' })));
+    await user.click(screen.getByRole('tab', { name: '方法库' }));
+    expect(await screen.findByRole('button', { name: '打开 嵌套目录方法' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '卡片' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getByRole('button', { name: '查看详情 嵌套目录方法' }));
+    expect(screen.getByLabelText('方法详情')).toBeInTheDocument();
+    await user.click(within(screen.getByLabelText('当前目录路径')).getByRole('button', { name: '方法库' }));
+    expect(screen.queryByLabelText('方法详情')).not.toBeInTheDocument();
+  }, 15000);
+
   it('handles library error+retry, empty state, search by name or code, and no-match state', async () => {
     const user = userEvent.setup();
     const { api } = createFakeMethodServer();

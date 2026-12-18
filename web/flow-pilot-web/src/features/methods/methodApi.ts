@@ -15,6 +15,7 @@ export type Lambda35PeakCapabilities = Schemas['Lambda35PeakCapabilities'];
 export type CreateMethodPayload = Schemas['CreateWavelengthScanMethodRequest'];
 export type SaveMethodDraftPayload = Schemas['SaveWavelengthScanMethodDraftRequest'];
 export type ValidateMethodPayload = Schemas['ValidateWavelengthScanMethodRequest'];
+export type MethodFolder = Schemas['MethodFolderSummary'];
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -108,6 +109,15 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
       const { data } = await http.GET('/api/methods', trimmed ? { params: { query: { query: trimmed } } } : undefined);
       return requireData(data);
     },
+    listFolders: async (): Promise<MethodFolder[]> => runMethodCommand(http.GET('/api/methods/folders')),
+    createFolder: async (name: string, parentFolderId: string | null): Promise<MethodFolder> =>
+      runMethodCommand(http.POST('/api/methods/folders', { body: { name, parentFolderId } })),
+    renameFolder: async (folderId: string, name: string): Promise<MethodFolder> =>
+      runMethodCommand(http.PUT('/api/methods/folders/{folderId}', { params: { path: { folderId } }, body: { name } })),
+    moveFolder: async (folderId: string, parentFolderId: string | null): Promise<MethodFolder> =>
+      runMethodCommand(http.PUT('/api/methods/folders/{folderId}/parent', { params: { path: { folderId } }, body: { parentFolderId } })),
+    moveMethod: async (methodId: string, folderId: string | null): Promise<WavelengthScanMethodSummary> =>
+      runMethodCommand(http.PUT('/api/methods/{methodId}/folder', { params: { path: { methodId } }, body: { folderId } })),
     create: async (payload: CreateMethodPayload = {}): Promise<WavelengthScanMethodDetail> =>
       runMethodCommand(http.POST('/api/methods', { body: payload })),
     getMethod: async (methodId: string): Promise<WavelengthScanMethodDetail> => {
@@ -142,4 +152,6 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
   };
 }
 
-export type MethodApiClient = ReturnType<typeof createMethodApiClient>;
+type FullMethodApiClient = ReturnType<typeof createMethodApiClient>;
+type LibraryCommands = 'listFolders' | 'createFolder' | 'renameFolder' | 'moveFolder' | 'moveMethod';
+export type MethodApiClient = Omit<FullMethodApiClient, LibraryCommands> & Partial<Pick<FullMethodApiClient, LibraryCommands>>;

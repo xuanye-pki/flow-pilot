@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
@@ -20,10 +20,13 @@ import { methodTypeLabels } from './methodTypes';
 interface NewMethodDialogProps {
   onClose: () => void;
   onCreate: (draft: NewMethodDraft) => void;
+  folderPicker?: ReactNode;
+  destinationSummary?: ReactNode;
+  destinationReady?: boolean;
 }
 
 // Nothing is persisted here; the method is created on its first draft save.
-export function NewMethodDialog({ onClose, onCreate }: NewMethodDialogProps) {
+export function NewMethodDialog({ onClose, onCreate, folderPicker, destinationSummary, destinationReady = true }: NewMethodDialogProps) {
   const [methodType, setMethodType] = useState('Scan');
   const [name, setName] = useState('');
 
@@ -31,14 +34,14 @@ export function NewMethodDialog({ onClose, onCreate }: NewMethodDialogProps) {
     <Dialog
       open
       fullWidth
-      maxWidth="xs"
+      maxWidth={folderPicker ? 'sm' : 'xs'}
       aria-labelledby="new-method-title"
       onClose={onClose}
       onSubmit={(event) => {
         event.preventDefault();
-        if (name.trim()) onCreate({ methodType, name: name.trim() });
+        if (name.trim() && destinationReady) onCreate({ methodType, name: name.trim() });
       }}
-      slotProps={{ paper: { component: 'form' } }}
+      slotProps={{ paper: { component: 'form', sx: folderPicker ? { height: 'min(580px, calc(100dvh - 48px))' } : undefined } }}
     >
       <DialogTitle aria-labelledby="new-method-title" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
         <NoteAddOutlinedIcon fontSize="small" color="primary" />
@@ -47,7 +50,7 @@ export function NewMethodDialog({ onClose, onCreate }: NewMethodDialogProps) {
           <CloseOutlinedIcon fontSize="small" />
         </IconButton>
       </DialogTitle>
-      <DialogContent dividers>
+      <DialogContent dividers sx={folderPicker ? { display: 'flex', flexDirection: 'column', gap: 1, overflow: 'hidden' } : undefined}>
         <Stack spacing={2}>
           <FormControl>
             <FormLabel id="new-method-type-label">方法类型</FormLabel>
@@ -71,10 +74,12 @@ export function NewMethodDialog({ onClose, onCreate }: NewMethodDialogProps) {
           <TextField label="方法名称" name="name" autoFocus required fullWidth
             value={name} onChange={(event) => setName(event.target.value)} slotProps={{ htmlInput: { maxLength: 200 } }} />
         </Stack>
+        {folderPicker}
       </DialogContent>
       <DialogActions>
+        {destinationSummary}
         <Button onClick={onClose}>取消</Button>
-        <Button variant="contained" type="submit" disabled={!name.trim()}>
+        <Button variant="contained" type="submit" disabled={!name.trim() || !destinationReady}>
           创建并打开编辑器
         </Button>
       </DialogActions>

@@ -22,7 +22,9 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
         latest_published_draft_version AS LatestPublishedDraftVersion,
         latest_published_at_utc AS LatestPublishedAtUtc,
         created_at_utc AS CreatedAtUtc,
-        updated_at_utc AS UpdatedAtUtc
+        updated_at_utc AS UpdatedAtUtc,
+        folder_id AS FolderId,
+        updated_by AS UpdatedBy
         """;
 
     private const string RevisionSummaryColumns = """
@@ -58,6 +60,129 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
         """;
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    private const string FolderColumns = "folder_id AS FolderId, parent_folder_id AS ParentFolderId, name AS Name";
+
+    public async Task<IReadOnlyList<MethodFolderSummary>> ListFoldersAsync(CancellationToken ct = default)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        var folders = await connection.QueryAsync<MethodFolderSummary>(new CommandDefinition($"""
+            SELECT {FolderColumns} FROM method_folders ORDER BY lower(name), folder_id;
+            """, cancellationToken: ct));
+        return folders.ToArray();
+    }
+
+    public Task<MethodLibraryResult<MethodFolderSummary>> CreateFolderAsync(CreateMethodFolderRequest request, CancellationToken ct = default) =>
+        WriteFolderAsync(null, request.Name, request.ParentFolderId, changeParent: true, ct);
+
+    public Task<MethodLibraryResult<MethodFolderSummary>> RenameFolderAsync(Guid folderId, RenameMethodFolderRequest request, CancellationToken ct = default) =>
+        WriteFolderAsync(folderId, request.Name, null, changeParent: false, ct);
+
+    public Task<MethodLibraryResult<MethodFolderSummary>> MoveFolderAsync(Guid folderId, MoveMethodFolderRequest request, CancellationToken ct = default) =>
+        WriteFolderAsync(folderId, null, request.ParentFolderId, changeParent: true, ct);
+
+    private async Task<MethodLibraryResult<MethodFolderSummary>> WriteFolderAsync(
+        Guid? folderId, string? name, Guid? parentId, bool changeParent, CancellationToken ct)
+    {
+        var move = folderId.HasValue && changeParent;
+        var normalizedName = name?.Trim();
+        if (!move && (string.IsNullOrWhiteSpace(normalizedName) || normalizedName.Length > 200 ||
+            normalizedName is "." or ".." || normalizedName.Contains('/') || normalizedName.Contains('\\') || normalizedName.Any(char.IsControl)))
+        {
+            return new(Error: MethodLibraryError.InvalidFolderName);
+        }
+
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        // Serialize hierarchy writes: independent moves can otherwise form a cycle.
+        await connection.ExecuteAsync(new CommandDefinition("LOCK TABLE method_folders IN SHARE ROW EXCLUSIVE MODE;", transaction: transaction, cancellationToken: ct));
+
+        MethodFolderSummary? existing = null;
+        if (folderId is { } key)
+        {
+            existing = await connection.QuerySingleOrDefaultAsync<MethodFolderSummary>(new CommandDefinition($"""
+                SELECT {FolderColumns} FROM method_folders WHERE folder_id = @FolderId;
+                """, new { FolderId = key }, transaction, cancellationToken: ct));
+            if (existing is null)
+            {
+                return new(Error: MethodLibraryError.FolderNotFound);
+            }
+        }
+
+        if (changeParent && !await FolderExistsAsync(connection, parentId, transaction, ct))
+        {
+            return new(Error: MethodLibraryError.DestinationFolderNotFound);
+        }
+
+        if (move && parentId == existing!.ParentFolderId)
+        {
+            return new(Error: MethodLibraryError.FolderUnchanged);
+        }
+
+        if (move && parentId is { } proposedParent && await connection.QuerySingleAsync<bool>(new CommandDefinition("""
+            WITH RECURSIVE descendants(folder_id) AS (
+                SELECT folder_id FROM method_folders WHERE folder_id = @FolderId
+                UNION
+                SELECT f.folder_id FROM method_folders f JOIN descendants d ON f.parent_folder_id = d.folder_id
+            )
+            SELECT EXISTS (SELECT 1 FROM descendants WHERE folder_id = @ParentId);
+            """, new { FolderId = folderId, ParentId = proposedParent }, transaction, cancellationToken: ct)))
+        {
+            return new(Error: MethodLibraryError.InvalidFolderMove);
+        }
+
+        try
+        {
+            var command = existing is null
+                ? $"INSERT INTO method_folders (folder_id, parent_folder_id, name) VALUES (@FolderId, @ParentId, @Name) RETURNING {FolderColumns};"
+                : move
+                    ? $"UPDATE method_folders SET parent_folder_id = @ParentId WHERE folder_id = @FolderId RETURNING {FolderColumns};"
+                    : $"UPDATE method_folders SET name = @Name WHERE folder_id = @FolderId RETURNING {FolderColumns};";
+            var saved = await connection.QuerySingleAsync<MethodFolderSummary>(new CommandDefinition(command, new
+            {
+                FolderId = folderId ?? Guid.NewGuid(), ParentId = parentId, Name = normalizedName,
+            }, transaction, cancellationToken: ct));
+            await transaction.CommitAsync(ct);
+            return new(Value: saved);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation &&
+            (ex.ConstraintName is "ux_method_folders_root_name" or "ux_method_folders_sibling_name"))
+        {
+            return new(Error: MethodLibraryError.FolderNameConflict);
+        }
+    }
+
+    public async Task<MethodLibraryResult<WavelengthScanMethodSummary>> MoveMethodAsync(
+        Guid methodId, MoveMethodRequest request, CancellationToken ct = default, string? updatedBy = null)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        if (!await FolderExistsAsync(connection, request.FolderId, null, ct))
+        {
+            return new(Error: MethodLibraryError.DestinationFolderNotFound);
+        }
+
+        var updated = await connection.QuerySingleOrDefaultAsync<MethodRow>(new CommandDefinition($"""
+            UPDATE wavelength_scan_methods
+            SET folder_id = @FolderId, updated_at_utc = NOW(), updated_by = @UpdatedBy
+            WHERE method_id = @MethodId AND folder_id IS DISTINCT FROM @FolderId
+            RETURNING {MethodColumns};
+            """, new { MethodId = methodId, request.FolderId, UpdatedBy = updatedBy }, cancellationToken: ct));
+        if (updated is not null)
+        {
+            return new(Value: ToSummary(updated));
+        }
+
+        var exists = await connection.QuerySingleAsync<bool>(new CommandDefinition("""
+            SELECT EXISTS (SELECT 1 FROM wavelength_scan_methods WHERE method_id = @MethodId);
+            """, new { MethodId = methodId }, cancellationToken: ct));
+        return new(Error: exists ? MethodLibraryError.FolderUnchanged : MethodLibraryError.MethodNotFound);
+    }
+
+    private static async Task<bool> FolderExistsAsync(NpgsqlConnection connection, Guid? folderId, NpgsqlTransaction? transaction, CancellationToken ct) =>
+        folderId is null || await connection.QuerySingleAsync<bool>(new CommandDefinition("""
+            SELECT EXISTS (SELECT 1 FROM method_folders WHERE folder_id = @FolderId);
+            """, new { FolderId = folderId }, transaction, cancellationToken: ct));
 
     public Lambda35PeakCapabilities GetLambda35PeakCapabilities() => MpWavelengthScanMethodRules.Capabilities;
 
@@ -104,7 +229,7 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
         return rows.Select(ToSummary).ToArray();
     }
 
-    public async Task<CreateWavelengthScanMethodResult> CreateAsync(CreateWavelengthScanMethodRequest request, CancellationToken ct = default)
+    public async Task<CreateWavelengthScanMethodResult> CreateAsync(CreateWavelengthScanMethodRequest request, CancellationToken ct = default, string? updatedBy = null)
     {
         var methodType = request.MethodType ?? WavelengthScanMethodConstants.DefaultMethodType;
         if (methodType is not (WavelengthScanMethodConstants.DefaultMethodType or "ScanningQuant" or "Timedrive" or "WavelengthQuant" or "WavelengthProgram"))
@@ -126,6 +251,11 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
         await connection.OpenAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
 
+        if (!await FolderExistsAsync(connection, request.FolderId, transaction, ct))
+        {
+            return new CreateWavelengthScanMethodResult(Issues: [new("folderId", "DestinationFolderNotFound", "目标文件夹不存在。")]);
+        }
+
         var seq = await connection.QuerySingleAsync<long>(new CommandDefinition(
             "SELECT nextval('wavelength_scan_method_code_seq');",
             transaction: transaction,
@@ -142,7 +272,9 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
                 name,
                 description,
                 draft_version,
-                draft_parameters
+                draft_parameters,
+                folder_id,
+                updated_by
             )
             VALUES (
                 @MethodId,
@@ -152,7 +284,9 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
                 @Name,
                 @Description,
                 1,
-                CAST(@DraftParametersJson AS jsonb)
+                CAST(@DraftParametersJson AS jsonb),
+                @FolderId,
+                @UpdatedBy
             )
             RETURNING {MethodColumns};
             """, new
@@ -164,6 +298,8 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
             Name = name,
             Description = description,
             DraftParametersJson = JsonSerializer.Serialize(parameters, JsonOptions),
+            request.FolderId,
+            UpdatedBy = updatedBy,
         }, transaction: transaction, cancellationToken: ct));
 
         await transaction.CommitAsync(ct);
@@ -191,7 +327,8 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
     public async Task<SaveWavelengthScanMethodDraftResult> SaveDraftAsync(
         Guid methodId,
         SaveWavelengthScanMethodDraftRequest request,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? updatedBy = null)
     {
         var normalizedName = request.Name?.Trim() ?? string.Empty;
         var normalizedDescription = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
@@ -208,7 +345,8 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
                 description = @Description,
                 draft_version = draft_version + 1,
                 draft_parameters = CAST(@DraftParametersJson AS jsonb),
-                updated_at_utc = NOW()
+                updated_at_utc = NOW(),
+                updated_by = @UpdatedBy
             WHERE method_id = @MethodId
               AND draft_version = @ExpectedDraftVersion
             RETURNING {MethodColumns};
@@ -219,6 +357,7 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
             Name = normalizedName,
             Description = normalizedDescription,
             DraftParametersJson = JsonSerializer.Serialize(request.Parameters, JsonOptions),
+            UpdatedBy = updatedBy,
         }, cancellationToken: ct));
 
         if (updated is null)
@@ -265,7 +404,8 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
     public async Task<PublishWavelengthScanMethodResult> PublishAsync(
         Guid methodId,
         PublishWavelengthScanMethodRequest request,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? updatedBy = null)
     {
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
@@ -375,7 +515,8 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
                 latest_published_revision_number = @RevisionNumber,
                 latest_published_draft_version = @DraftVersion,
                 latest_published_at_utc = @PublishedAtUtc,
-                updated_at_utc = NOW()
+                updated_at_utc = NOW(),
+                updated_by = @UpdatedBy
             WHERE method_id = @MethodId;
             """, new
         {
@@ -384,6 +525,7 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
             RevisionNumber = inserted.RevisionNumber,
             DraftVersion = inserted.DraftVersion,
             PublishedAtUtc = inserted.PublishedAtUtc,
+            UpdatedBy = updatedBy,
         }, transaction: transaction, cancellationToken: ct));
 
         await transaction.CommitAsync(ct);
@@ -440,7 +582,9 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
             LatestPublishedAtUtc: row.LatestPublishedAtUtc is { } dt ? ToUtcOffset(dt) : null,
             HasUnpublishedChanges: row.LatestPublishedRevisionId is null || row.LatestPublishedDraftVersion != row.DraftVersion,
             UpdatedAtUtc: ToUtcOffset(row.UpdatedAtUtc),
-            MethodType: row.MethodType);
+            MethodType: row.MethodType,
+            FolderId: row.FolderId,
+            UpdatedBy: row.UpdatedBy);
 
     private static WavelengthScanMethodDetail ToDetail(
         MethodRow row,
@@ -462,7 +606,9 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
             Revisions: revisions,
             CreatedAtUtc: ToUtcOffset(row.CreatedAtUtc),
             UpdatedAtUtc: ToUtcOffset(row.UpdatedAtUtc),
-            MethodType: row.MethodType);
+            MethodType: row.MethodType,
+            FolderId: row.FolderId,
+            UpdatedBy: row.UpdatedBy);
     }
 
     private static WavelengthScanMethodRevisionSummary ToRevisionSummary(RevisionSummaryRow row)
@@ -529,6 +675,8 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
         public DateTime? LatestPublishedAtUtc { get; init; }
         public DateTime CreatedAtUtc { get; init; }
         public DateTime UpdatedAtUtc { get; init; }
+        public Guid? FolderId { get; init; }
+        public string? UpdatedBy { get; init; }
     }
 
     private sealed class RevisionSummaryRow

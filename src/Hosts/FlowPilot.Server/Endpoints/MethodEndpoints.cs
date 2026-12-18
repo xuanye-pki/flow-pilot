@@ -10,6 +10,7 @@ public static class MethodEndpoints
     public static IEndpointRouteBuilder MapMethodApi(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/methods");
+        MapLibrary(group);
 
         group.MapGet("/capabilities/lambda35-peak", ([FromServices] IWavelengthScanMethods methods) =>
             Results.Ok(methods.GetLambda35PeakCapabilities()))
@@ -23,10 +24,11 @@ public static class MethodEndpoints
 
         group.MapPost("", async (
             [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] CreateWavelengthScanMethodRequest? request,
+            HttpContext context,
             [FromServices] IWavelengthScanMethods methods,
             CancellationToken ct) =>
         {
-            var result = await methods.CreateAsync(request ?? new CreateWavelengthScanMethodRequest(), ct);
+            var result = await methods.CreateAsync(request ?? new CreateWavelengthScanMethodRequest(), ct, AuthenticatedActor(context));
             return result.Method is { } method
                 ? Results.Created($"/api/methods/{method.MethodId}", method)
                 : Results.BadRequest(new MethodValidationError("InvalidMethodDraft", result.Issues ?? []));
@@ -46,10 +48,11 @@ public static class MethodEndpoints
         group.MapPut("/{methodId:guid}/draft", async (
             Guid methodId,
             SaveWavelengthScanMethodDraftRequest request,
+            HttpContext context,
             [FromServices] IWavelengthScanMethods methods,
             CancellationToken ct) =>
         {
-            var result = await methods.SaveDraftAsync(methodId, request, ct);
+            var result = await methods.SaveDraftAsync(methodId, request, ct, AuthenticatedActor(context));
             if (result.NotFound)
             {
                 return MethodNotFound();
@@ -86,10 +89,11 @@ public static class MethodEndpoints
         group.MapPost("/{methodId:guid}/revisions", async (
             Guid methodId,
             PublishWavelengthScanMethodRequest request,
+            HttpContext context,
             [FromServices] IWavelengthScanMethods methods,
             CancellationToken ct) =>
         {
-            var result = await methods.PublishAsync(methodId, request, ct);
+            var result = await methods.PublishAsync(methodId, request, ct, AuthenticatedActor(context));
             if (result.NotFound)
             {
                 return MethodNotFound();
@@ -125,6 +129,73 @@ public static class MethodEndpoints
 
         return app;
     }
+
+    private static void MapLibrary(RouteGroupBuilder group)
+    {
+        group.MapGet("/folders", async ([FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+            Results.Ok(await methods.ListFoldersAsync(ct)))
+            .WithName("ListMethodFolders")
+            .Produces<IReadOnlyList<MethodFolderSummary>>();
+
+        group.MapPost("/folders", async (CreateMethodFolderRequest request, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+        {
+            var result = await methods.CreateFolderAsync(request, ct);
+            return result.Value is { } folder
+                ? Results.Created($"/api/methods/folders/{folder.FolderId}", folder)
+                : LibraryError(result.Error!.Value);
+        })
+            .WithName("CreateMethodFolder")
+            .Produces<MethodFolderSummary>(StatusCodes.Status201Created)
+            .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
+
+        group.MapPut("/folders/{folderId:guid}", async (Guid folderId, RenameMethodFolderRequest request, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+            LibraryResult(await methods.RenameFolderAsync(folderId, request, ct)))
+            .WithName("RenameMethodFolder")
+            .Produces<MethodFolderSummary>()
+            .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
+
+        group.MapPut("/folders/{folderId:guid}/parent", async (Guid folderId, MoveMethodFolderRequest request, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+            LibraryResult(await methods.MoveFolderAsync(folderId, request, ct)))
+            .WithName("MoveMethodFolder")
+            .Produces<MethodFolderSummary>()
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
+
+        group.MapPut("/{methodId:guid}/folder", async (Guid methodId, MoveMethodRequest request, HttpContext context, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+            LibraryResult(await methods.MoveMethodAsync(methodId, request, ct, AuthenticatedActor(context))))
+            .WithName("MoveMethodToFolder")
+            .Produces<WavelengthScanMethodSummary>()
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
+    }
+
+    private static IResult LibraryResult<T>(MethodLibraryResult<T> result) where T : class =>
+        result.Value is { } value ? Results.Ok(value) : LibraryError(result.Error!.Value);
+
+    private static IResult LibraryError(MethodLibraryError error)
+    {
+        var (status, message) = error switch
+        {
+            MethodLibraryError.InvalidFolderName => (StatusCodes.Status400BadRequest, "文件夹名称无效。"),
+            MethodLibraryError.FolderNotFound => (StatusCodes.Status404NotFound, "未找到指定文件夹。"),
+            MethodLibraryError.DestinationFolderNotFound => (StatusCodes.Status404NotFound, "目标文件夹不存在。"),
+            MethodLibraryError.FolderNameConflict => (StatusCodes.Status409Conflict, "目标位置已有同名文件夹。"),
+            MethodLibraryError.InvalidFolderMove => (StatusCodes.Status409Conflict, "文件夹不能移动到自身或子目录。"),
+            MethodLibraryError.MethodNotFound => (StatusCodes.Status404NotFound, "未找到指定方法。"),
+            MethodLibraryError.FolderUnchanged => (StatusCodes.Status409Conflict, "已在此文件夹。"),
+            _ => throw new ArgumentOutOfRangeException(nameof(error)),
+        };
+        return Results.Json(new ApiErrorResponse(error.ToString(), message), statusCode: status);
+    }
+
+    private static string? AuthenticatedActor(HttpContext context) =>
+        context.User.Identity is { IsAuthenticated: true, Name: { } name } && !string.IsNullOrWhiteSpace(name)
+            ? name
+            : null;
 
     private static IResult MethodNotFound() =>
         Results.NotFound(new ApiErrorResponse("MethodNotFound", "未找到指定方法。"));

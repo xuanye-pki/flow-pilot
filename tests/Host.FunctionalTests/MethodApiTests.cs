@@ -403,6 +403,82 @@ public sealed class MethodApiTests
         Assert.Equal(2, listAfter.Count);
     }
 
+    [Fact]
+    public async Task MethodLibraryPersistsNestedFoldersAndMovesMethodsWithoutChangingPublishedRevisions()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return;
+        }
+
+        await using var fixture = await MethodApiFixture.StartAsync(connectionString);
+        using var client = fixture.CreateClient();
+        const string foldersUrl = MethodsUrl + "/folders";
+        async Task<Guid> CreateFolder(string name, Guid? parentFolderId = null)
+        {
+            using var reply = await client.PostAsJsonAsync(foldersUrl, new { name, parentFolderId });
+            Assert.Equal(HttpStatusCode.Created, reply.StatusCode);
+            var payload = (await reply.Content.ReadFromJsonAsync<JsonObject>())!;
+            return payload["folderId"]!.GetValue<Guid>();
+        }
+
+        var main = await CreateFolder("Materials");
+        var child = await CreateFolder("Incoming", main);
+        var grandchild = await CreateFolder("Archive", child);
+        var other = await CreateFolder("Other");
+        using var duplicate = await client.PostAsJsonAsync(foldersUrl, new { name = " materials " });
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        using var cyclic = await client.PutAsJsonAsync($"{foldersUrl}/{main}/parent", new { parentFolderId = grandchild });
+        Assert.Equal(HttpStatusCode.Conflict, cyclic.StatusCode);
+        using var rename = await client.PutAsJsonAsync($"{foldersUrl}/{child}", new { name = "QC Incoming" });
+        Assert.Equal(HttpStatusCode.OK, rename.StatusCode);
+        using var moveFolder = await client.PutAsJsonAsync($"{foldersUrl}/{child}/parent", new { parentFolderId = other });
+        Assert.Equal(HttpStatusCode.OK, moveFolder.StatusCode);
+        var hierarchy = (await client.GetFromJsonAsync<JsonArray>(foldersUrl))!;
+        var childRow = Assert.Single(hierarchy, item => item!["folderId"]!.GetValue<Guid>() == child)!;
+        Assert.Equal(other, childRow["parentFolderId"]!.GetValue<Guid>());
+        Assert.Equal("QC Incoming", childRow["name"]!.GetValue<string>());
+        var grandchildRow = Assert.Single(hierarchy, item => item!["folderId"]!.GetValue<Guid>() == grandchild)!;
+        Assert.Equal(child, grandchildRow["parentFolderId"]!.GetValue<Guid>());
+
+        using var invalidCreate = await client.PostAsJsonAsync(MethodsUrl, new { name = "Invalid destination", folderId = Guid.NewGuid() });
+        Assert.Equal(HttpStatusCode.BadRequest, invalidCreate.StatusCode);
+        using var create = await client.PostAsJsonAsync(MethodsUrl, new { name = "A QC method", folderId = grandchild, parameters = ValidParameters() });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var draft = (await create.Content.ReadFromJsonAsync<JsonObject>())!;
+        var methodId = draft["methodId"]!.GetValue<Guid>();
+        Assert.Equal(grandchild, draft["folderId"]!.GetValue<Guid>());
+        Assert.Null(draft["updatedBy"]);
+        using var publish = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 1L });
+        Assert.Equal(HttpStatusCode.Created, publish.StatusCode);
+        var published = (await publish.Content.ReadFromJsonAsync<JsonObject>())!;
+        var revisionId = published["revisionId"]!.GetValue<Guid>();
+        using var unspecified = await client.PutAsJsonAsync($"{MethodsUrl}/{methodId}/folder", new { });
+        Assert.Equal(HttpStatusCode.BadRequest, unspecified.StatusCode);
+        var unchanged = (await client.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{methodId}"))!;
+        Assert.Equal(grandchild, unchanged["folderId"]!.GetValue<Guid>());
+        using var move = await client.PutAsJsonAsync($"{MethodsUrl}/{methodId}/folder", new { folderId = (Guid?)null });
+        Assert.Equal(HttpStatusCode.OK, move.StatusCode);
+        var moved = (await move.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Null(moved["folderId"]);
+        Assert.Equal(1L, moved["draftVersion"]!.GetValue<long>());
+        Assert.Equal(revisionId, moved["latestPublishedRevisionId"]!.GetValue<Guid>());
+        Assert.False(moved["hasUnpublishedChanges"]!.GetValue<bool>());
+        Assert.True(JsonNode.DeepEquals(published, await client.GetFromJsonAsync<JsonObject>($"{RevisionsUrl}/{revisionId}")));
+
+        var left = await CreateFolder("Concurrent left");
+        var right = await CreateFolder("Concurrent right");
+        using var reverseClient = fixture.CreateClient();
+        var replies = await Task.WhenAll(
+            client.PutAsJsonAsync($"{foldersUrl}/{left}/parent", new { parentFolderId = right }),
+            reverseClient.PutAsJsonAsync($"{foldersUrl}/{right}/parent", new { parentFolderId = left }));
+        using var first = replies[0];
+        using var second = replies[1];
+        Assert.Contains(replies, reply => reply.StatusCode == HttpStatusCode.OK);
+        Assert.Contains(replies, reply => reply.StatusCode == HttpStatusCode.Conflict);
+    }
+
     private static JsonObject ValidParameters() => new()
     {
         ["startWavelengthNm"] = 600,
@@ -443,7 +519,7 @@ public sealed class MethodApiTests
             try
             {
                 var assembly = typeof(MethodEndpoints).Assembly;
-                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql" })
+                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql" })
                 {
                     var migration = Assert.Single(assembly.GetManifestResourceNames(),
                         name => name.EndsWith($".Persistence.Migrations.{file}", StringComparison.Ordinal));
