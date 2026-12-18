@@ -1,0 +1,119 @@
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import List from '@mui/material/List';
+import ListItem from '@mui/material/ListItem';
+import ListItemButton from '@mui/material/ListItemButton';
+import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
+import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
+import type { MethodFolder } from './methodApi';
+import { readRecentFolders, type FolderId } from './methodFolderPreferences';
+
+export function folderChain(folders: MethodFolder[], folderId: FolderId): MethodFolder[] {
+  const index = new Map(folders.map((folder) => [folder.folderId, folder]));
+  const visited = new Set<string>();
+  const chain: MethodFolder[] = [];
+  for (let id = folderId; id !== null && !visited.has(id);) {
+    const folder = index.get(id);
+    if (!folder) break;
+    visited.add(id);
+    chain.unshift(folder);
+    id = folder.parentFolderId ?? null;
+  }
+  return chain;
+}
+
+export function folderPath(folders: MethodFolder[], id: FolderId) {
+  const chain = folderChain(folders, id);
+  if (id !== null && chain.length === 0) return '目录不可用';
+  return [chain[0]?.parentFolderId ? '上级目录不可用' : '方法库', ...chain.map((part) => part.name)].join(' / ');
+}
+
+interface FolderPickerState {
+  folders: MethodFolder[];
+  destination: FolderId | undefined;
+  current: FolderId | undefined;
+  filter: string;
+  setFilter: (value: string) => void;
+  select: (id: FolderId) => void;
+  disabledReason?: (id: FolderId) => string | undefined;
+  showPath: boolean;
+}
+
+// Compose existing controls; the owning dialog handles the save and the selected destination.
+export function renderFolderPicker(state: FolderPickerState) {
+  const { folders, destination, current, select, filter, setFilter, disabledReason, showPath } = state;
+  const terms = filter.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  const choices = [null, ...folders.map((folder) => folder.folderId)].map((id) => ({
+    id, path: folderPath(folders, id), reason: disabledReason?.(id),
+  })).filter(({ path }) => terms.every((term) => path.toLocaleLowerCase().includes(term)))
+    .sort((left, right) => left.path.localeCompare(right.path, 'zh-CN', { numeric: true }));
+  const quickIds = terms.length ? [] : Array.from(new Set([current, ...readRecentFolders()]))
+    .filter((id): id is FolderId => id !== undefined)
+    .filter((id) => choices.some((choice) => choice.id === id && !choice.reason)).slice(0, 4);
+  const quick = quickIds.flatMap((id) => choices.filter((choice) => choice.id === id));
+  const rest = choices.filter((choice) => !quickIds.includes(choice.id));
+  const selectedOutsideFilter = destination !== undefined && !choices.some((choice) => choice.id === destination);
+  const heading = (text: string) => <Typography component="li" variant="caption" sx={{ display: 'block', px: 2, py: 0.5, bgcolor: 'action.hover' }}>{text}</Typography>;
+  const row = ({ id, path, reason }: typeof choices[number], prioritize = false) => (
+    <ListItem key={id ?? 'root'} disablePadding>
+      <ListItemButton selected={destination === id} disabled={Boolean(reason)} onClick={() => select(id)}
+        aria-pressed={destination === id} sx={{ py: 0.5, gap: 1, alignItems: 'flex-start', '&.Mui-disabled': { opacity: 1, color: 'text.secondary' } }}>
+        <FolderOutlinedIcon fontSize="small" color="action" />
+        <Box sx={{ minWidth: 0, flex: 1 }}>
+          <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{path}</Typography>
+          {reason && <Typography variant="caption" color="text.secondary">{reason}</Typography>}
+        </Box>
+        {prioritize && <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>{id === current ? '当前' : '最近'}</Typography>}
+      </ListItemButton>
+    </ListItem>
+  );
+  return (
+    <>
+      <TextField size="small" label="筛选文件夹路径" value={filter} onChange={(event) => setFilter(event.target.value)}
+        onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.preventDefault(); }} />
+      {showPath && destination !== undefined ? (
+        <Box aria-label="完整目标路径" sx={{ minHeight: 0, flex: 1, overflow: 'auto', border: 1, borderColor: 'divider', p: 1, overflowWrap: 'anywhere' }}>
+          <Typography variant="body2">{folderPath(folders, destination)}</Typography>
+        </Box>
+      ) : <List dense disablePadding aria-label="目标文件夹" sx={{ minHeight: 0, flex: 1, overflow: 'auto', border: 1, borderColor: 'divider' }}>
+        {quick.length > 0 && <>
+          {heading('当前和最近')}
+          {quick.map((choice) => row(choice, true))}
+          {rest.length > 0 && heading('其他文件夹')}
+        </>}
+        {rest.map((choice) => row(choice))}
+        {choices.length === 0 && <Typography component="li" variant="body2" color="text.secondary" sx={{ p: 1 }}>没有匹配的文件夹。</Typography>}
+      </List>}
+      {selectedOutsideFilter && !showPath && <Typography variant="caption" color="text.secondary">所选目录不在筛选结果中，选择仍然有效。</Typography>}
+    </>
+  );
+}
+
+export function renderFolderDestination(folders: MethodFolder[], destination: FolderId | undefined, label: string, showPath: boolean, onTogglePath: () => void) {
+  const parts = destination === undefined ? [] : ['方法库', ...folderChain(folders, destination).map((entry) => entry.name)];
+  const showDetails = parts.length > 1;
+  return (
+    <Box sx={{ flex: 1, minWidth: 0, pr: 1, display: 'flex', gap: 1, alignItems: 'flex-start' }}>
+      <FolderOutlinedIcon fontSize="small" color="action" />
+      <Box sx={{ minWidth: 0 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+          <Typography variant="caption" color="text.secondary">{label}</Typography>
+          {showDetails && <Button size="small" onClick={onTogglePath} sx={{ p: 0, minWidth: 0 }}>
+            {showPath ? '返回目录列表' : '查看完整路径'}
+          </Button>}
+        </Box>
+        <Typography role="status" variant="body2" component="div" sx={{ overflowWrap: 'anywhere', minHeight: '3lh' }}>
+          {parts.length === 0 ? '未选择文件夹' : <>
+            {parts.length > 1 && <Box component="span" color="text.secondary" sx={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {parts.slice(0, -1).join(' / ')} /{' '}
+            </Box>}
+            <Box component="strong" sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+              {parts.at(-1)}
+            </Box>
+          </>}
+        </Typography>
+      </Box>
+    </Box>
+  );
+}

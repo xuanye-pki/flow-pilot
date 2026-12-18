@@ -223,6 +223,46 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/methods/folders": {
+    get: operations["ListMethodFolders"];
+    post: operations["CreateMethodFolder"];
+    put?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/methods/folders/{folderId}": {
+    put: operations["RenameMethodFolder"];
+    get?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/methods/folders/{folderId}/parent": {
+    put: operations["MoveMethodFolder"];
+    get?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/methods/{methodId}/folder": {
+    put: operations["MoveMethodToFolder"];
+    get?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/methods/capabilities/lambda35-peak": {
     get: operations["GetLambda35PeakMethodCapabilities"];
     put?: never;
@@ -649,6 +689,10 @@ export interface components {
       confirmedOperationIds: string[];
       confirmedAtUtc: null | string;
     };
+    CreateMethodFolderRequest: {
+      name: null | string;
+      parentFolderId?: null | string;
+    };
     CreateSampleRequest: {
       name: null | string;
     };
@@ -657,6 +701,7 @@ export interface components {
       description?: null | string;
       parameters?: null | components["schemas"]["MpWavelengthScanParameters"];
       methodType?: null | string;
+      folderId?: null | string;
     };
     CurrentInstrumentHttpResponse: {
       displayName: null | string;
@@ -862,6 +907,11 @@ export interface components {
       currentDraftVersion: number;
       currentDraft: components["schemas"]["WavelengthScanMethodDetail"];
     };
+    MethodFolderSummary: {
+      folderId: string;
+      parentFolderId: null | string;
+      name: string;
+    };
     MethodValidationError: {
       code: string;
       issues: components["schemas"]["MethodValidationIssue"][];
@@ -876,6 +926,12 @@ export interface components {
       expectedPointCount: null | number;
       effectiveLampSwitchWavelengthNm: null | number;
       issues: components["schemas"]["MethodValidationIssue"][];
+    };
+    MoveMethodFolderRequest: {
+      parentFolderId: null | string;
+    };
+    MoveMethodRequest: {
+      folderId: null | string;
     };
     MpWavelengthScanParameters: {
       startWavelengthNm: number;
@@ -1025,6 +1081,9 @@ export interface components {
       notes?: null | string;
       verificationId?: null | string;
     };
+    RenameMethodFolderRequest: {
+      name: null | string;
+    };
     SampleRecord: {
       sampleId: string;
       name: string;
@@ -1134,6 +1193,8 @@ export interface components {
       createdAtUtc: string;
       updatedAtUtc: string;
       methodType?: string;
+      folderId?: null | string;
+      updatedBy?: null | string;
     };
     WavelengthScanMethodRevision: {
       revisionId: string;
@@ -1182,6 +1243,8 @@ export interface components {
       hasUnpublishedChanges: boolean;
       updatedAtUtc: string;
       methodType?: string;
+      folderId?: null | string;
+      updatedBy?: null | string;
     };
     WorkflowBinding: {
       from: components["schemas"]["WorkflowPortReference"];
@@ -2653,6 +2716,203 @@ export interface operations {
         };
       };
       422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  ListMethodFolders: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MethodFolderSummary"][];
+        };
+      };
+    };
+  };
+  CreateMethodFolder: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CreateMethodFolderRequest"];
+      };
+    };
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MethodFolderSummary"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  RenameMethodFolder: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        folderId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RenameMethodFolderRequest"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MethodFolderSummary"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  MoveMethodFolder: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        folderId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MoveMethodFolderRequest"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MethodFolderSummary"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  MoveMethodToFolder: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        methodId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MoveMethodRequest"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WavelengthScanMethodSummary"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      409: {
         headers: {
           [name: string]: unknown;
         };

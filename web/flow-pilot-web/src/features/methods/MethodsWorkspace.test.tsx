@@ -71,6 +71,7 @@ function createFakeMethodServer(initialMethods: WavelengthScanMethodDetail[] = [
     latestPublishedAtUtc: m.latestPublishedRevision?.publishedAtUtc ?? null,
     hasUnpublishedChanges: m.hasUnpublishedChanges,
     updatedAtUtc: m.updatedAtUtc,
+    folderId: m.folderId,
   });
 
   const validateParams = (
@@ -118,6 +119,7 @@ function createFakeMethodServer(initialMethods: WavelengthScanMethodDetail[] = [
         description: payload?.description ?? null,
         acquisitionType: 'MpWavelengthScan',
         methodType: payload?.methodType ?? 'Scan',
+        folderId: payload?.folderId,
         draftVersion: 1,
         draftParameters: payload?.parameters ?? {
           startWavelengthNm: 600,
@@ -307,6 +309,57 @@ function createStubAcquisitionClients(): { apiClient: FlowPilotApiClient; realti
 }
 
 describe('Method Library and Editor Workspaces', () => {
+  it('retains a nested destination across filters and creates it only on first save', async () => {
+    const user = userEvent.setup();
+    const { api } = createFakeMethodServer();
+    api.listFolders = vi.fn(async () => [
+      { folderId: 'region', parentFolderId: null, name: '区域' },
+      { folderId: 'qc', parentFolderId: 'region', name: '质控' },
+    ]);
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+    await user.click(within(screen.getByRole('navigation', { name: '工作台活动栏' })).getByRole('button', { name: '打开 方法库' }));
+    await user.click(await screen.findByRole('button', { name: '打开文件夹 区域' }));
+    await user.click(screen.getByRole('button', { name: '打开文件夹 质控' }));
+    expect(screen.getByRole('tree', { name: '方法库目录树' })).toBeInTheDocument();
+    expect(screen.getByRole('separator', { name: '调整目录和方法列表宽度' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '卡片' }));
+    screen.getByRole('combobox', { name: '搜索范围' }).focus();
+    await user.keyboard('{Enter}');
+    const allMethods = await screen.findByRole('option', { name: '全部方法' });
+    allMethods.focus();
+    await user.keyboard('{Enter}');
+    await user.click(screen.getByRole('button', { name: '新建方法' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    expect(dialog.getByRole('status')).toHaveTextContent('方法库 / 区域 / 质控');
+    await user.type(dialog.getByRole('textbox', { name: '方法名称' }), '嵌套目录方法');
+    await user.type(dialog.getByRole('textbox', { name: '筛选文件夹路径' }), '不存在');
+    expect(dialog.getByText('没有匹配的文件夹。')).toBeInTheDocument();
+    expect(dialog.getByRole('status')).toHaveTextContent('方法库 / 区域 / 质控');
+    await user.click(dialog.getByRole('button', { name: '创建并打开编辑器' }));
+    expect(api.create).not.toHaveBeenCalled();
+    const editor = within(screen.getByRole('tabpanel'));
+    await user.click(await editor.findByRole('button', { name: '保存草稿' }));
+    await waitFor(() => expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ folderId: 'qc' })));
+    await user.click(screen.getByRole('tab', { name: '方法库' }));
+    expect(await screen.findByRole('button', { name: '打开 嵌套目录方法' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '卡片' })).toHaveAttribute('aria-pressed', 'true');
+    const card = screen.getByRole('button', { name: '打开 嵌套目录方法' }).closest('[tabindex="0"]:not(button)') as HTMLElement;
+    card.focus();
+    await user.keyboard('{Enter}');
+    const details = () => within(screen.getByLabelText('方法详情'));
+    expect(details().getByRole('heading', { name: '嵌套目录方法' })).toBeInTheDocument();
+    await user.click(details().getByRole('button', { name: '关闭详情' }));
+    expect(screen.queryByLabelText('方法详情')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '详情' }));
+    expect(details().getByRole('heading', { name: '嵌套目录方法' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '收藏 嵌套目录方法' }));
+    expect(screen.getByRole('button', { name: '取消收藏 嵌套目录方法' })).toHaveAttribute('aria-pressed', 'true');
+    localStorage.removeItem('flow-pilot-method-favorites');
+    await user.click(within(screen.getByLabelText('当前目录路径')).getByRole('button', { name: '方法库' }));
+    expect(details().getByText('选择一个方法或文件夹查看详情。')).toBeInTheDocument();
+  }, 15000);
+
   it('handles library error+retry, empty state, search by name or code, and no-match state', async () => {
     const user = userEvent.setup();
     const { api } = createFakeMethodServer();
@@ -387,7 +440,9 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(screen.getByRole('tab', { name: '方法库' }));
     const libraryPanel = () => screen.getByRole('tabpanel');
     const search = within(libraryPanel()).getByRole('textbox', { name: '搜索方法' });
-    await user.type(search, 'M-002');
+    search.focus();
+    await user.keyboard('M-002');
+    expect(search).toHaveValue('M-002');
     await waitFor(() => {
       const table = within(libraryPanel()).getByRole('table', { name: '方法库列表' });
       expect(within(table).getByText('M-002')).toBeInTheDocument();
@@ -395,7 +450,7 @@ describe('Method Library and Editor Workspaces', () => {
     });
 
     await user.clear(search);
-    await user.type(search, '不存在的方法');
+    await user.keyboard('不存在的方法');
     expect(await within(libraryPanel()).findByText(/未找到匹配的方法/)).toBeInTheDocument();
   }, 25_000);
 
@@ -772,8 +827,16 @@ describe('Method Library and Editor Workspaces', () => {
     // Method Library lists M-002 and M-001 (with V1 intact)
     await user.click(screen.getByRole('tab', { name: '方法库' }));
     const libTable = await within(activePanel()).findByRole('table', { name: '方法库列表' });
-    expect(within(libTable).getByText('M-002')).toBeInTheDocument();
-    expect(within(libTable).getByText('M-001')).toBeInTheDocument();
+    expect(within(libTable).getAllByRole('row')).toHaveLength(3);
+    const librarySearch = within(activePanel()).getByRole('textbox', { name: '搜索方法' });
+    librarySearch.focus();
+    await user.keyboard('M-002');
+    const resultsTable = () => within(within(activePanel()).getByRole('table', { name: '方法库列表' }));
+    await waitFor(() => expect(resultsTable().getByText('M-002')).toBeInTheDocument());
+    await user.clear(librarySearch);
+    librarySearch.focus();
+    await user.keyboard('M-001');
+    await waitFor(() => expect(resultsTable().getByText('M-001')).toBeInTheDocument());
 
     // 3) Confirmed reload on M-001 requires explicit second confirmation before overwriting
     await user.click(screen.getByRole('tab', { name: '基准方法-服务端V2草稿' }));

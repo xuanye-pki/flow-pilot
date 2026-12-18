@@ -101,7 +101,13 @@
 .wb-splitter[aria-orientation='horizontal'] { height: var(--wb-hit-area); }
 .wb-splitter[aria-orientation='vertical']::before { width: var(--wb-splitter); height: 100%; }
 .wb-splitter[aria-orientation='horizontal']::before { height: var(--wb-splitter); width: 100%; }
-.wb-splitter:focus-visible, .wb-splitter:hover { background: var(--wb-accent); }
+.wb-splitter:not([data-separator='disabled']):is(:hover, [data-separator='hover'], [data-separator='active'])::before {
+  background: var(--wb-rule-strong);
+}
+.wb-splitter:focus-visible {
+  outline: var(--wb-focus-ring) solid var(--wb-focus);
+  outline-offset: calc(-1 * var(--wb-focus-ring));
+}
 .wb-inspector { overflow: auto !important; }
 .wb-scan-fields { display: grid; gap: var(--wb-form-gap); }
 .wb-footer { grid-area: footer; display: flex; align-items: center; gap: 16px; min-width: 0; padding: 0 var(--wb-inset);

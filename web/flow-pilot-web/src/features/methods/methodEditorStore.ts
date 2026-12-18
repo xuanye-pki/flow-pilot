@@ -1,3 +1,4 @@
+import { rememberFolder, type FolderId } from './methodFolderPreferences';
 import { createStore } from 'zustand/vanilla';
 import { ApiError } from '../../infrastructure/http/apiError';
 import { parseNumberDraft } from '../../shared/ui/inputs/numberDraft';
@@ -56,6 +57,7 @@ export interface MethodEditorState {
 export interface NewMethodDraft {
   methodType: string;
   name: string;
+  folderId?: FolderId;
 }
 
 // Mirrors the server's MpWavelengthScanMethodRules.DefaultParameters for drafts not yet persisted.
@@ -353,6 +355,7 @@ export function createMethodEditorController(
       const saved = isUnsavedMethod(submittedDetail)
         ? await api.create({
             methodType: submittedDetail.methodType,
+            ...(typeof target !== 'string' && target.folderId !== undefined ? { folderId: target.folderId } : {}),
             name: parsed.name,
             description: parsed.description,
             parameters: parsed.parameters,
@@ -364,6 +367,7 @@ export function createMethodEditorController(
             parameters: parsed.parameters,
           });
       if (!methodId) {
+        if (typeof target !== 'string' && target.folderId !== undefined) rememberFolder(target.folderId);
         methodId = saved.methodId;
         store.setState({ methodId });
         onPersisted?.(saved);
