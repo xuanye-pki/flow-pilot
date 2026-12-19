@@ -32,12 +32,14 @@ import { SearchSelect } from '../../shared/ui/inputs/SearchSelect';
 import type { MethodApiClient, WavelengthScanMethodRevisionSummary } from './methodApi';
 import { methodFoldersKey } from './methodFolderUi';
 import { SaveMethodCopyDialog } from './SaveMethodCopyDialog';
-import { getMethodDraftIssues, isEnergyMode, isMethodDirty, isUnsavedMethod, nativeScanModel, type MethodEditorController } from './methodEditorStore';
+import { getMethodDraftIssues, isEnergyMode, isMethodDirty, isUnsavedMethod, nativeScanModel, type MethodEditorController, type MethodFormFields } from './methodEditorStore';
 import { MethodIssuesInspector, methodIssueAnchor, resolveMethodIssueTarget, type MethodEditorIssue } from './MethodIssuesInspector';
 import { methodsListKey } from './MethodLibraryWorkspace';
 import { methodTypeLabel } from './methodTypes';
 import { assignSampleCells, type MethodAccessories } from './methodAccessories';
 import { changePeltier, changeTemperatureHolder, routineTarget, type TemperatureDraftInputs } from './methodTemperature';
+import { changeSamplerRows, samplerLayout, type AutoSampler, type SamplerDraftInputs } from './methodAutoSampler';
+import { MethodAutoSamplerSection } from './MethodAutoSamplerSection';
 import { MethodPeltierSection } from './MethodPeltierSection';
 import { MethodAccessoriesSection } from './MethodAccessoriesSection';
 import { MethodSampleInfoSection } from './MethodSampleInfoSection';
@@ -60,6 +62,14 @@ import { ScanningQuantAcquisition, ScanningQuantSection } from './ScanningQuantS
 import { legacyAnalyticalPath, quantPaths } from './scanningQuantDraft';
 
 type EditorSection = 'general' | 'acquisition' | 'ramp' | 'rate' | 'quant' | 'samples' | 'accessories' | 'history' | ChainKey;
+
+interface PendingSamplerChange {
+  editSeq: number;
+  patch: Partial<MethodFormFields>;
+  replacements: ReturnType<typeof changeSamplerRows>['replacements'];
+  next: AutoSampler;
+  autozeroChange?: [number, number];
+}
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
 
@@ -122,6 +132,7 @@ export function MethodEditorWorkspace({
   const [entityLocate, setEntityLocate] = useState<{ issue: MethodEditorIssue; editSeq: number }>();
   const [copyOpen, setCopyOpen] = useState(false);
   const { firstSaveRecovery, firstSaveDestination } = state;
+  const [pendingSampler, setPendingSampler] = useState<PendingSamplerChange>();
   const [confirmPublishOpen, setConfirmPublishOpen] = useState(false);
 
   const saveButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -293,6 +304,9 @@ export function MethodEditorWorkspace({
   const cellChanger = fields.accessories?.linearCellChanger;
   const peltier = fields.accessories?.peltier;
   const accessoryProfile = model === capabilities.targetModel ? capabilities : referenceProfile;
+  const legacyAutoSampler = fields.accessories?.legacyAutoSampler;
+  const samplerCapability = accessoryProfile?.referenceAutoSampler;
+  const activeSamplerLayout = samplerLayout(legacyAutoSampler, samplerCapability);
   const temperature = accessoryProfile?.referenceTemperature;
   const baseCellCounts = accessoryProfile?.linearCellChangerSlotCounts ?? [];
   const cellCounts = peltier?.enabled && peltier.kind === 'PTCK' && temperature?.controllerKind === 'PTCK'
@@ -312,6 +326,35 @@ export function MethodEditorWorkspace({
       ...(raw === undefined ? {} : { temperatureDraftInputs: raw }),
       ...(placementChanged ? { sampleTemplate: assignSampleCells(current.sampleTemplate, holder, 'remap') } : {}),
     });
+  }
+  function updateAutoSampler(next: AutoSampler, raw?: SamplerDraftInputs) {
+    controller.session.commitPendingEdit?.();
+    const current = controller.store.getState();
+    const previous = current.fields.accessories?.legacyAutoSampler;
+    const nextLayout = samplerLayout(next, samplerCapability);
+    const placementChanged = next.enabled && (!previous?.enabled || previous.model !== next.model ||
+      previous.trayPositions !== next.trayPositions || previous.autozeroPosition !== next.autozeroPosition || previous.flush !== next.flush);
+    const adjustment = placementChanged ? changeSamplerRows(current.fields.sampleTemplate, nextLayout, 'layout') : undefined;
+    const patch: Partial<MethodFormFields> = {
+      accessories: { ...current.fields.accessories, legacyAutoSampler: next },
+      ...(raw === undefined ? {} : { samplerDraftInputs: raw }),
+      ...(adjustment ? { sampleTemplate: adjustment.template } : {}),
+    };
+    const autozeroChange: [number, number] | undefined = previous?.enabled && next.enabled &&
+      (previous.model !== next.model || previous.trayPositions !== next.trayPositions) &&
+      previous.autozeroPosition != null && next.autozeroPosition != null && previous.autozeroPosition !== next.autozeroPosition
+      ? [previous.autozeroPosition, next.autozeroPosition] : undefined;
+    if (autozeroChange || adjustment?.replacements.length) {
+      setPendingSampler({ editSeq: current.editSeq, patch, replacements: adjustment?.replacements ?? [], next, autozeroChange });
+      return;
+    }
+    controller.applyFields(patch);
+  }
+
+  function confirmSamplerChange() {
+    if (!pendingSampler || pendingSampler.editSeq !== controller.store.getState().editSeq) return;
+    controller.applyFields(pendingSampler.patch);
+    setPendingSampler(undefined);
   }
   const publishDisabledReason = accessoryExecutionUnavailable
     ? '启用采样或温控附件时仅支持配置，暂不可发布执行'
@@ -802,6 +845,7 @@ export function MethodEditorWorkspace({
               <MethodSampleInfoSection active={visible} value={fields.sampleTemplate} methodType={detail.methodType ?? detail.configuration.methodType}
                 registerPendingEdit={registerPendingEdit}
                 cellSlots={cellChanger?.enabled ? cellChanger.enabledSlots : undefined}
+                autoSampler={activeSamplerLayout}
                 targetTemperature={routineTarget(peltier)}
                 onChange={(template) => controller.setField('sampleTemplate', template)}
                 fieldErrors={fieldErrors} locate={locateIssue?.sectionId === 'samples' ? locateIssue : undefined} />
@@ -812,6 +856,9 @@ export function MethodEditorWorkspace({
                 <MethodAccessoriesSection accessories={fields.accessories} counts={cellCounts}
                   fieldErrors={fieldErrors} focusRef={setFieldRef}
                   onChange={(holder) => applyAccessories((current) => changeTemperatureHolder(current, holder, baseCellCounts))} />
+                <MethodAutoSamplerSection capability={samplerCapability} value={legacyAutoSampler} raw={fields.samplerDraftInputs}
+                  conflict={cellChanger?.enabled === true || (peltier?.enabled === true && peltier.kind === 'PTCK')}
+                  fieldErrors={fieldErrors} focusRef={setFieldRef} onChange={updateAutoSampler} />
                 {temperature && <MethodPeltierSection capability={temperature} value={peltier} raw={fields.temperatureDraftInputs}
                   conflictsWithHolder={fields.accessories?.legacyAutoSampler?.enabled === true}
                   fieldErrors={fieldErrors} focusRef={setFieldRef}
@@ -952,6 +999,34 @@ export function MethodEditorWorkspace({
         </DialogActions>
       </Dialog>
 
+      <Dialog open={visible && Boolean(pendingSampler)} onClose={() => setPendingSampler(undefined)}
+        fullWidth maxWidth="sm" aria-labelledby="method-autosampler-adjustment-title">
+        <DialogTitle id="method-autosampler-adjustment-title">确认重新分配进样位置</DialogTitle>
+        <DialogContent dividers>
+          {pendingSampler && <Stack spacing={1}>
+            {pendingSampler.editSeq !== state.editSeq && <Alert severity="warning">草稿已变化。取消后请重新选择配置并核对位置。</Alert>}
+            <Typography variant="body2">
+              {pendingSampler.next.model} · {pendingSampler.next.trayPositions} 位 · Autozero {pendingSampler.next.autozeroPosition}
+              {' · '}{pendingSampler.next.flush ? '冲洗' : '归位'}
+            </Typography>
+            {pendingSampler.autozeroChange && <Typography variant="body2">Autozero：{pendingSampler.autozeroChange.join(' → ')}</Typography>}
+            <Typography variant="body2">{pendingSampler.replacements.length
+              ? `将调整 ${pendingSampler.replacements.length} 行已设置的位置。仍适用的值不会改变。` : '样品行位置不变。'}</Typography>
+            <Box component="ul" sx={{ my: 0, pl: 3, overflowWrap: 'anywhere' }}>
+              {pendingSampler.replacements.slice(0, 6).map(row => <li key={row.rowId}>
+                {row.name}{row.position ? '：进样 ' + row.position.join(' → ') : ''}
+                {row.returnPosition ? ' · 归位 ' + row.returnPosition.join(' → ') : ''}
+              </li>)}
+            </Box>
+            {pendingSampler.replacements.length > 6 && <Typography variant="caption">另有 {pendingSampler.replacements.length - 6} 行。</Typography>}
+          </Stack>}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setPendingSampler(undefined)}>取消</Button>
+          <Button variant="contained" disabled={!pendingSampler || pendingSampler.editSeq !== state.editSeq}
+            onClick={confirmSamplerChange}>应用配置和位置</Button>
+        </DialogActions>
+      </Dialog>
       {copyOpen && methodFolderApi && <SaveMethodCopyDialog api={methodFolderApi} detail={detail} open={visible}
         firstSaveDestination={unsaved ? firstSaveDestination : undefined}
         workingName={fields.name} workingDescription={fields.description} busy={busy === 'saveAsNew'} error={state.actionError}

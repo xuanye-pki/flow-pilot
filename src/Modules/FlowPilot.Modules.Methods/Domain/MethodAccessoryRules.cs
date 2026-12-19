@@ -21,14 +21,9 @@ internal static class MethodAccessoryRules
     {
         var holder = configuration.Accessories?.LinearCellChanger;
         const string path = "configuration.accessories.linearCellChanger";
-        if (configuration.Accessories?.LegacyAutoSampler?.Enabled == true)
-        {
-            if (holder?.Enabled == true)
-                issues.Add(new($"{path}.enabled", "ExclusiveSampleAccessories", "线性池架和 Legacy AutoSampler 不能同时启用。"));
-            else
-                issues.Add(new("configuration.accessories.legacyAutoSampler.enabled", "LegacyAutoSamplerConfigurationUnavailable",
-                    "Legacy AutoSampler 的配置暂不可用。"));
-        }
+        if (holder?.Enabled == true && MethodAutoSamplerRules.IsActive(configuration))
+            issues.Add(new($"{path}.enabled", "ExclusiveSampleAccessories", "线性池架和 Legacy AutoSampler 不能同时启用。"));
+        MethodAutoSamplerRules.Validate(configuration, issues);
 
         // PostgreSQL JSONB cannot store a NUL, including in an inactive accessory's description.
         if (holder?.Description is { } description && (description.Length > 1000 || description.Contains('\0')))

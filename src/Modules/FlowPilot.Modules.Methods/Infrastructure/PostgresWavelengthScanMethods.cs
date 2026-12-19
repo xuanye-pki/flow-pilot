@@ -288,7 +288,11 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             """, new { FolderId = folderId }, transaction, cancellationToken: ct));
 
     public Lambda35PeakCapabilities GetLambda35PeakCapabilities() =>
-        MpWavelengthScanMethodRules.Capabilities with { LinearCellChangerSlotCounts = MethodAccessoryRules.CellCounts(MethodConfigurationRules.ScanModel) };
+        MpWavelengthScanMethodRules.Capabilities with
+        {
+            LinearCellChangerSlotCounts = MethodAccessoryRules.CellCounts(MethodConfigurationRules.ScanModel),
+            ReferenceAutoSampler = MethodAutoSamplerRules.GetCapability(MethodConfigurationRules.ScanModel),
+        };
 
     public ReferenceScanProfile? GetReferenceScanProfile(string instrumentModel) =>
         ReferenceScanRules.GetProfile(instrumentModel) is { } profile
@@ -296,6 +300,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             {
                 LinearCellChangerSlotCounts = MethodAccessoryRules.CellCounts(instrumentModel),
                 ReferenceTemperature = MethodPeltierRules.GetCapability(instrumentModel),
+                ReferenceAutoSampler = MethodAutoSamplerRules.GetCapability(instrumentModel),
             }
             : null;
 
@@ -668,6 +673,10 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         if (MethodPeltierRules.HasActiveTemperature(draftConfiguration))
             return new(Issues: [new("configuration.accessories.peltier.enabled", "MethodTemperatureExecutionUnavailable",
                 "温控附件仅支持离线配置，尚未验证真实执行能力，不能发布。")]);
+
+        if (MethodAutoSamplerRules.IsActive(draftConfiguration))
+            return new(Issues: [new("configuration.accessories.legacyAutoSampler.enabled", "MethodAutoSamplerExecutionUnavailable",
+                "AutoSampler 仅支持离线配置，尚未验证真实执行能力，不能发布。")]);
 
         if (MethodAccessoryRules.HasActiveSampleHandling(draftConfiguration))
             return new(Issues: [new("configuration.accessories.linearCellChanger.enabled", "MethodAccessoryExecutionUnavailable",
