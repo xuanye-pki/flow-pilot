@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changeTimeUnit, consistentTimeDriveProjection, defaultTimeDrive, editDuration, readTimeDriveDraft,
+import { changeTimeUnit, consistentTimeDriveProjection, defaultTimeDrive, editDuration, readRateWindow, readTimeDriveDraft,
   readTimeSchedule, scheduledBoundary, scheduledTime, timeDriveFieldsFromConfiguration, type TimeDriveFields } from './timeDriveDraft';
 
 const timeDrive = defaultTimeDrive('Lambda 365+');
@@ -50,6 +50,18 @@ describe('reconstructed TimeDrive validation', () => {
     const manual = { ...slope, rateMode: 'Endpoint', endpointMode: 'Manual' };
     expect(issues(raw(manual, { 'rate.endpointSeconds': '123' }))).toEqual([]);
     expect(issues(raw(manual, { 'rate.endpointSeconds': '123.000000000000000000000001' }))).toEqual(['configuration.rate.endpointSeconds']);
+  });
+
+  it('distinguishes the requested span from the actual planned sample times', () => {
+    const schedule = readTimeSchedule(raw(fields(), { durationSeconds: '33', intervalSeconds: '10' }), false);
+    expect(readRateWindow('0.001', '33', schedule, 2)).toMatchObject({ status: 'valid', first: 1, last: 3, count: 3 });
+    expect(readRateWindow('30', '33', schedule, 1)).toMatchObject({ status: 'valid', first: 3, last: 3, count: 1 });
+    expect(readRateWindow('30', '33', schedule, 2)).toMatchObject({ status: 'too-few', count: 1 });
+    expect(readRateWindow('30.000000000000000000000001', '33', schedule, 1)).toMatchObject({ status: 'too-few', count: 0 });
+    expect(readRateWindow('10', '33.000000000000000000000001', schedule, 2)).toEqual({ status: 'invalid-end' });
+    expect(readRateWindow('33.000000000000000000000001', '34', schedule, 2)).toEqual({ status: 'start-outside' });
+    expect(readRateWindow('25', '20', schedule, 2)).toEqual({ status: 'invalid-end' });
+    expect(readRateWindow('2.', '20', schedule, 2)).toEqual({ status: 'invalid-input' });
   });
 
   it('retains unknown dormant options and unsafe text instead of silently normalizing', () => {

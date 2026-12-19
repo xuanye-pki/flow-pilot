@@ -126,6 +126,26 @@ export function readTimeSchedule(fields: TimeDriveFields, native: boolean) {
   return { count: Number(end / step) + 1, duration: Number(duration), interval: Number(interval), end, step };
 }
 
+type TimeSchedule = NonNullable<ReturnType<typeof readTimeSchedule>>;
+
+export function rateTime(raw: string) {
+  const exact = exactDecimal(raw);
+  return exact === null ? null : scaleDecimal(exact);
+}
+
+export function readRateWindow(startText: string, endText: string, schedule: TimeSchedule | null, minimum: number) {
+  const start = rateTime(startText), end = rateTime(endText);
+  if (start === null || end === null || start < 0n || end < 0n) return { status: 'invalid-input' } as const;
+  if (schedule && start > schedule.end) return { status: 'start-outside' } as const;
+  if (end <= start || schedule && end > schedule.end) return { status: 'invalid-end' } as const;
+  if (!schedule) return { status: 'no-schedule' } as const;
+  // Neither a rounded UI thumb nor a synthetic interpolation is a scheduled point.
+  const first = Number((start + schedule.step - 1n) / schedule.step);
+  const last = Number(end / schedule.step);
+  const count = Math.max(0, last - first + 1);
+  return { status: count < minimum ? 'too-few' : 'valid', start, end, first, last, count } as const;
+}
+
 export function activeRateFields(fields: TimeDriveFields) {
   const slope = fields.rateMode === 'Slope', endpoint = fields.rateMode === 'Endpoint';
   return { slope, endpoint, baseline: slope && fields.useBaseline || endpoint && fields.endpointMode === 'BaselineCorrected',
@@ -153,10 +173,7 @@ export function readTimeDriveDraft(fields: TimeDriveFields, base: TimeDriveConfi
     decimalText.push({ field, text: value });
     return Number(value);
   }
-  function scaled(field: TimeField) {
-    const exact = exactDecimal(fields.values[field]);
-    return exact === null ? null : scaleDecimal(exact);
-  }
+  const scaled = (field: TimeField) => rateTime(fields.values[field]);
 
   const native = base.instrumentModel === 'Lambda 35 Peak';
   const wavelengthNm = numeric('wavelengthNm', true, 190, 1100);
@@ -199,16 +216,15 @@ export function readTimeDriveDraft(fields: TimeDriveFields, base: TimeDriveConfi
       substrateName: text('substrateName', active.substrate), substrateUnit: text('substrateUnit', active.substrate),
     };
 
-    function window(start: TimeField, end: TimeField, minimum: bigint) {
-      const a = scaled(start), b = scaled(end);
-      if (a === null || b === null || a < 0n || b < 0n) return;
-      if (schedule && a > schedule.end) error(start, '起点必须位于本次采集时长内。');
-      else if (b <= a || schedule && b > schedule.end) error(end, '终点必须大于起点且不超过采集时长。');
-      else if (schedule && b / schedule.step - (a + schedule.step - 1n) / schedule.step + 1n < minimum)
-        error(end, minimum === 2n ? '斜率区间必须包含至少两个采样点。' : '基线区间内没有采样点。');
+    function window(start: TimeField, end: TimeField, minimum: number) {
+      const { status } = readRateWindow(fields.values[start], fields.values[end], schedule, minimum);
+      if (status === 'start-outside') error(start, '起点必须位于本次采集时长内。');
+      else if (status === 'invalid-end') error(end, '终点必须大于起点且不超过采集时长。');
+      else if (status === 'too-few')
+        error(end, minimum === 2 ? '斜率区间必须包含至少两个采样点。' : '基线区间内没有采样点。');
     }
-    if (active.slope) window('rate.startSeconds', 'rate.endSeconds', 2n);
-    if (active.baseline) window('rate.baselineStartSeconds', 'rate.baselineEndSeconds', 1n);
+    if (active.slope) window('rate.startSeconds', 'rate.endSeconds', 2);
+    if (active.baseline) window('rate.baselineStartSeconds', 'rate.baselineEndSeconds', 1);
     const endpointSeconds = active.manual ? scaled('rate.endpointSeconds') : null;
     if (endpointSeconds !== null && schedule && endpointSeconds > schedule.end)
       error('rate.endpointSeconds', '手动终点必须位于本次采集时长内。');
