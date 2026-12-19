@@ -14,6 +14,24 @@ public sealed class MethodEquationGeometryTests
     [InlineData("vermentino")]
     public void RepositoryWineReplaySpectraPreserveNativeDescendingGeometry(string sample)
     {
+        AssertGeometry(ReadWineFixture(sample), 401, 780, 380, 1);
+    }
+
+    [Theory]
+    [InlineData("chianti-1", .730004677, .7292356505)]
+    [InlineData("chianti-2", .786581610, .785483626)]
+    [InlineData("pinot-grigio", .028816469, .028883393)]
+    [InlineData("pinot-nero", .566701378, .566789826)]
+    [InlineData("vermentino", .014925373, .014837548)]
+    public void YvalReadsAndInterpolatesLiteralWineFixtureValues(string sample, double at520, double at5205)
+    {
+        var spectrum = ReadWineFixture(sample);
+        AssertOrdinate("Yval([curve], 520)", spectrum, at520);
+        AssertOrdinate("yVAL([CURVE], 520.5)", spectrum, at5205);
+    }
+
+    private static SpectralPreviewReference ReadWineFixture(string sample)
+    {
         var lines = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "wine-analysis", sample + ".csv"));
         Assert.Equal("wavelength_nm,absorbance_reconstructed,absorbance_digitized", lines[0]);
         var points = lines.Skip(1).Select(line =>
@@ -24,7 +42,7 @@ public sealed class MethodEquationGeometryTests
                 double.Parse(fields[1], CultureInfo.InvariantCulture));
         }).ToArray();
 
-        AssertGeometry(new("nm", "A", points), 401, 780, 380, 1);
+        return new("nm", "A", points);
     }
 
     [Fact]
@@ -79,7 +97,7 @@ public sealed class MethodEquationGeometryTests
         Refuses("  End([other])", spectrum, "Pending", "UnboundOperand", 6, 7);
         Refuses("  Start(1)", spectrum, "Invalid", "SpectrumGeometryOperandRequired", 8, 1);
         Refuses("Npts([curve], [curve])", spectrum, "Invalid", "WrongArgumentCount", 0, 4);
-        Refuses("Yval([curve], 250)", spectrum, "Unsupported", "SpectrumGeometrySignatureUnavailable", 0, 4);
+        Refuses("Ymax([curve])", spectrum, "Unsupported", "SpectrumGeometrySignatureUnavailable", 0, 4);
         Refuses("Npts([curve])+1", spectrum, "Unsupported", "SpectrumGeometrySignatureUnavailable", 13, 1);
         Assert.Equal(MethodEquationPreview.Evaluate("Npts([curve])!", []).Diagnostic, Evaluate("Npts([curve])!", spectrum).Diagnostic);
     }
@@ -89,12 +107,100 @@ public sealed class MethodEquationGeometryTests
     [InlineData("Start")]
     [InlineData("End")]
     [InlineData("Interval")]
+    [InlineData("Yval")]
     public void PublicNumericEvaluatorAndCatalogueDoNotAdmitTheInternalGeometry(string name)
     {
         Assert.False(Assert.Single(MethodEquationPreview.Functions, function => function.Name == name).SupportsOfflinePreview);
-        var result = MethodEquationPreview.Evaluate($"{name}([curve])", []);
+        var formula = name == "Yval" ? "Yval([curve], 1)" : $"{name}([curve])";
+        var result = MethodEquationPreview.Evaluate(formula, [new("curve", "Sample", null, false, true, null, [new("S1", 3)])]);
         Assert.Equal("Unsupported", result.State);
         Assert.Equal("FunctionUnavailable", result.Diagnostic!.Code);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void YvalPreservesThePinnedIrregularPeakAndDoesNotInferDiscreteSampling(bool reverse)
+    {
+        // Fixed tests/processing.test.ts:580–623 uses these points and 261 => 1, 500 => missing.
+        SpectralPreviewPoint[] points = [new(200, 0), new(260.9, 0), new(261, 1), new(261.1, 0), new(400, 0)];
+        if (reverse) Array.Reverse(points);
+        var spectrum = new SpectralPreviewReference("nm", "A", points);
+        AssertOrdinate("Yval([curve], 261)", spectrum, 1);
+        AssertOrdinate("Yval([curve], 260.95)", spectrum, .5);
+        Refuses("Yval([curve], 500)", spectrum, "Invalid", "SpectrumWavelengthOutsideRange", 14, 3);
+    }
+
+    [Fact]
+    public void YvalSnapsOnlyWithinThePinnedEndpointToleranceAndSupportsSinglePoint()
+    {
+        var spectrum = new SpectralPreviewReference("nm", "%T", [new(250, .123456789), new(270, .987654321)]);
+        AssertOrdinate("Yval([curve], 249.9999995)", spectrum, .123456789);
+        AssertOrdinate("Yval([curve], 250.0000005)", spectrum, .123456789);
+        AssertOrdinate("Yval([curve], 270.0000005)", spectrum, .987654321);
+        AssertOrdinate("Yval([curve], +270)", spectrum, .987654321);
+        Refuses("Yval([curve], 249.999998)", spectrum, "Invalid", "SpectrumWavelengthOutsideRange", 14, 10);
+        Refuses("Yval([curve], 270.000002)", spectrum, "Invalid", "SpectrumWavelengthOutsideRange", 14, 10);
+        Refuses("Yval([curve], -250)", spectrum, "Invalid", "SpectrumWavelengthOutsideRange", 14, 1);
+
+        var one = spectrum with { Points = [new(250, 0)] };
+        AssertOrdinate("Yval([curve], 250)", one, 0);
+        AssertOrdinate("Yval([curve], 249.9999995)", one, 0);
+        Refuses("Yval([curve], 250.000002)", one, "Invalid", "SpectrumWavelengthOutsideRange", 14, 10);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void YvalNeverExtrapolatesAtRepresentedToleranceBounds(bool reverse)
+    {
+        SpectralPreviewPoint[] points = [new(1100, 0), new(1200, 10000)];
+        if (reverse) Array.Reverse(points);
+        var spectrum = new SpectralPreviewReference("nm", "A", points);
+
+        // The represented endpoints +/- epsilon round outwards; their actual distance exceeds epsilon.
+        Assert.True(1100d - 1099.999999 > .000001);
+        Assert.True(1200.000001 - 1200d > .000001);
+        Refuses("Yval([curve], 1099.999999)", spectrum, "Invalid", "SpectrumWavelengthOutsideRange", 14, 11);
+        Refuses("Yval([curve], 1200.000001)", spectrum, "Invalid", "SpectrumWavelengthOutsideRange", 14, 11);
+
+        // Truly nearby values still snap, and points inside but beyond the snap tolerance are interpolated.
+        AssertOrdinate("Yval([curve], 1099.9999995)", spectrum, 0);
+        AssertOrdinate("Yval([curve], 1200.0000005)", spectrum, 10000);
+        var lower = Evaluate("Yval([curve], 1100.000001)", spectrum);
+        var upper = Evaluate("Yval([curve], 1199.999999)", spectrum);
+        Assert.Equal("Ready", lower.State);
+        Assert.Equal("Ready", upper.State);
+        Assert.InRange(lower.Scalar!.Value, .000099999, .000100001);
+        Assert.InRange(upper.Scalar!.Value, 9999.999899999, 9999.999900001);
+
+        var one = spectrum with { Points = [new(1100, .25)] };
+        AssertOrdinate("Yval([curve], 1099.9999995)", one, .25);
+        AssertOrdinate("Yval([curve], 1100.0000005)", one, .25);
+        Refuses("Yval([curve], 1099.999999)", one, "Invalid", "SpectrumWavelengthOutsideRange", 14, 11);
+        Refuses("Yval([curve], 1100.000001)", one, "Invalid", "SpectrumWavelengthOutsideRange", 14, 11);
+    }
+
+    [Fact]
+    public void YvalRejectsWrongShapesAndDoesNotRoundOrReplaceAnUnrepresentableOrdinate()
+    {
+        var spectrum = new SpectralPreviewReference("nm", "A", [new(250, -double.MaxValue), new(270, double.MaxValue)]);
+        Refuses("Yval([curve], 255)", spectrum, "Invalid", "NonFiniteResult", 14, 3);
+        Refuses("Yval([curve])", spectrum, "Invalid", "WrongArgumentCount", 0, 4);
+        Refuses("Yval(1, 255)", spectrum, "Invalid", "SpectrumGeometryOperandRequired", 5, 1);
+        Refuses("Yval([curve], [wl])", spectrum, "Invalid", "SpectrumWavelengthLiteralRequired", 14, 4);
+        Refuses("Yval([curve], 1e999)", spectrum, "Invalid", "InvalidNumber", 14, 5);
+    }
+
+    private static void AssertOrdinate(string formula, SpectralPreviewReference input, double expected)
+    {
+        var result = Evaluate(formula, input);
+        Assert.Equal("Ready", result.State);
+        Assert.Equal("Scalar", result.Shape);
+        Assert.Equal(expected, result.Scalar!.Value, 12);
+        Assert.Equal(input.YUnit, result.Unit);
+        Assert.Null(result.Diagnostic);
+        Assert.Null(result.Rows);
     }
 
     private static EquationPreviewResult Evaluate(string formula, SpectralPreviewReference input, string dataset = "Spectrum") =>

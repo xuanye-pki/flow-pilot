@@ -68,11 +68,14 @@ internal static class NumericMethodEquation
     private static Value CalculateGeometry(Node tree, string operandName, string datasetName, SpectralPreviewReference input)
     {
         if (tree is not Call call || !NumericEquationCatalog.ByName.TryGetValue(call.Name, out var function) ||
-            function.Name is not ("Npts" or "Start" or "End" or "Interval"))
+            function.Name is not ("Npts" or "Start" or "End" or "Interval" or "Yval"))
             throw Error(tree.Span, "SpectrumGeometrySignatureUnavailable",
-                "Use one Npts, Start, End or Interval call with an explicit spectrum operand.", "Unsupported");
-        if (call.Arguments.Length != 1)
-            throw Error(call.Span, "WrongArgumentCount", $"{function.Name} requires one spectrum operand.");
+                "Use one Npts, Start, End, Interval or Yval call with an explicit spectrum operand.", "Unsupported");
+        var isYval = function.Name == "Yval";
+        if (call.Arguments.Length != (isYval ? 2 : 1))
+            throw Error(call.Span, "WrongArgumentCount", isYval
+                ? "Yval requires a spectrum operand and a wavelength in nm."
+                : $"{function.Name} requires one spectrum operand.");
         if (call.Arguments[0] is not Variable variable)
             throw Error(call.Arguments[0].Span, "SpectrumGeometryOperandRequired", "Choose a spectrum operand in brackets.");
         if (!string.Equals(variable.Name, operandName, StringComparison.OrdinalIgnoreCase))
@@ -91,6 +94,20 @@ internal static class NumericMethodEquation
             };
 
         var points = spectrum.Points;
+        if (isYval)
+        {
+            var coordinate = call.Arguments[1];
+            var x = coordinate switch
+            {
+                Constant value => value.Value,
+                Unary { Operand: Constant value, Operator: var sign } => sign == '-' ? -value.Value : value.Value,
+                _ => throw Error(coordinate.Span, "SpectrumWavelengthLiteralRequired", "Enter a numeric wavelength in nm."),
+            };
+            var y = SpectralFilters.ReadContinuousOrdinate(points, x, allowLegacyBoundaryInterpolation: false);
+            return new(null, input.YUnit, false, y is { } sampled ? Finite(sampled, coordinate.Span) :
+                new(null, coordinate.Span.Issue("SpectrumWavelengthOutsideRange", "The wavelength is outside the supplied spectrum.")));
+        }
+
         if (function.Name == "Interval" && points.Count < 2)
             throw Error(variable.Span, "SpectrumGeometryIntervalUnavailable", "Interval requires at least two spectrum points.");
 

@@ -93,36 +93,48 @@ internal static partial class SpectralFilters
 
     private static double[] Align(IReadOnlyList<SpectralPreviewPoint> input, IReadOnlyList<SpectralPreviewPoint> reference)
     {
-        var reverse = reference[0].X > reference[^1].X;
-        SpectralPreviewPoint At(int i) => reference[reverse ? reference.Count - 1 - i : i];
-        var first = At(0);
-        var last = At(reference.Count - 1);
         var values = new double[input.Count];
         for (var index = 0; index < input.Count; index++)
         {
-            var x = input[index].X;
-            if (x < first.X - ReferenceEndpointEpsilon || x > last.X + ReferenceEndpointEpsilon)
+            if (ReadContinuousOrdinate(reference, input[index].X, allowLegacyBoundaryInterpolation: true) is not { } y)
                 throw new PreviewParameterException("PreviewReferenceRange", "The reference does not cover the current sample axis.");
-            if (Math.Abs(x - first.X) <= ReferenceEndpointEpsilon) values[index] = PreviewRound(first.Y!.Value, 5);
-            else if (Math.Abs(x - last.X) <= ReferenceEndpointEpsilon) values[index] = PreviewRound(last.Y!.Value, 5);
-            else
-            {
-                var lo = 0;
-                var hi = reference.Count - 1;
-                while (hi - lo > 1)
-                {
-                    var mid = lo + (hi - lo) / 2;
-                    if (At(mid).X <= x) lo = mid;
-                    else hi = mid;
-                }
-                var a = At(lo);
-                var b = At(hi);
-                var y = a.Y!.Value + (b.Y!.Value - a.Y.Value) * (x - a.X) / (b.X - a.X);
-                if (!double.IsFinite(y))
-                    throw new PreviewParameterException("PreviewNonFiniteOutput", "The interpolated reference signal is not finite.");
-                values[index] = PreviewRound(y, 5);
-            }
+            if (!double.IsFinite(y))
+                throw new PreviewParameterException("PreviewNonFiniteOutput", "The interpolated reference signal is not finite.");
+            values[index] = PreviewRound(y, 5);
         }
         return values;
+    }
+
+    // Spectrum UV 95cca4f equationEngine.ts:1428–1462. Callers supply a validated native trace.
+    // Null is outside support; an unrepresentable result is left to the caller's numeric diagnostic.
+    internal static double? ReadContinuousOrdinate(IReadOnlyList<SpectralPreviewPoint> points, double x,
+        bool allowLegacyBoundaryInterpolation)
+    {
+        if (!double.IsFinite(x) || points.Count == 0) return null;
+        var reverse = points[0].X > points[^1].X;
+        SpectralPreviewPoint At(int i) => points[reverse ? points.Count - 1 - i : i];
+        var first = At(0);
+        if (points.Count == 1)
+            return Math.Abs(x - first.X) <= ReferenceEndpointEpsilon ? first.Y : null;
+
+        var last = At(points.Count - 1);
+        if (x < first.X - ReferenceEndpointEpsilon || x > last.X + ReferenceEndpointEpsilon) return null;
+        if (Math.Abs(x - first.X) <= ReferenceEndpointEpsilon) return first.Y;
+        if (Math.Abs(x - last.X) <= ReferenceEndpointEpsilon) return last.Y;
+        // first-epsilon/last+epsilon can round outward by an ULP. Equation never
+        // interpolates beyond the actual endpoints; retain the #40 result only for its caller.
+        if (!allowLegacyBoundaryInterpolation && (x < first.X || x > last.X)) return null;
+
+        var lo = 0;
+        var hi = points.Count - 1;
+        while (hi - lo > 1)
+        {
+            var mid = lo + (hi - lo) / 2;
+            if (At(mid).X <= x) lo = mid;
+            else hi = mid;
+        }
+        var a = At(lo);
+        var b = At(hi);
+        return a.Y!.Value + (b.Y!.Value - a.Y.Value) * (x - a.X) / (b.X - a.X);
     }
 }
