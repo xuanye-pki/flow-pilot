@@ -101,10 +101,10 @@ export function NewMethodDialog({
             <FormControl>
               <FormLabel id="new-method-type-label">方法类型</FormLabel>
               <RadioGroup aria-labelledby="new-method-type-label" value={methodType}
-                onChange={(_, value) => { if (value === 'Scan' || value === 'WavelengthProgram') setMethodType(value); }}
+                onChange={(_, value) => { if (value === 'Scan' || value === 'WavelengthProgram' || value === 'TimeDrive') setMethodType(value); }}
                 sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 0.5, mt: 0.5 }}>
                 {Object.entries(methodTypeLabels).map(([type, label]) => (
-                  <FormControlLabel key={type} value={type} control={<Radio size="small" />} disabled={type !== 'Scan' && type !== 'WavelengthProgram'} label={label}
+                  <FormControlLabel key={type} value={type} control={<Radio size="small" />} disabled={type !== 'Scan' && type !== 'WavelengthProgram' && type !== 'TimeDrive'} label={label}
                     sx={{ m: 0, pr: 1, border: 1, borderColor: 'divider', borderRadius: 1,
                       ...(type === methodType && { bgcolor: 'action.selected', borderColor: 'primary.main', color: 'primary.main' }) }} />
                 ))}

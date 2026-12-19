@@ -15,7 +15,8 @@ internal static class MethodConfigurationRules
             Acquisition.MeasurementMode: WavelengthScanMethodConstants.AbsorbanceMode or WavelengthScanMethodConstants.PercentTransmittanceMode,
             Use100Baseline: false,
             Use0Baseline: false
-        } scan && (scan.Cycles is null or { Count: 1 }) && !MethodAccessoryRules.HasActiveSampleHandling(configuration);
+        } scan && (scan.Cycles is null or { Count: 1 }) && !MethodAccessoryRules.HasActiveSampleHandling(configuration)
+            && !MethodPeltierRules.HasActiveTemperature(configuration);
 
     public static MethodValidationResult Validate(string? name, string? description, MethodConfiguration? configuration, bool draftOnly = false)
     {
@@ -38,6 +39,7 @@ internal static class MethodConfigurationRules
             return new(false, null, null, issues);
 
         MethodAccessoryRules.Validate(configuration, issues);
+        MethodPeltierRules.Validate(configuration, issues);
         MethodSampleTemplateRules.Validate(configuration, issues);
         MethodProcessingRules.Validate(configuration, issues);
         if (configuration is ScanMethodConfiguration scan)
@@ -123,13 +125,8 @@ internal static class MethodConfigurationRules
                     "analyticalWavelengthId", "定量波长必须引用当前方法的一项离散波长。");
                 break;
             case TimeDriveMethodConfiguration time:
-                Check(ValidNm(time.WavelengthNm), "wavelengthNm", "波长必须在 190 到 1100 nm 之间。");
-                Check(time.DurationSeconds > 0, "durationSeconds", "时长必须大于 0 s。");
-                Check(time.IntervalSeconds > 0 && time.IntervalSeconds <= time.DurationSeconds,
-                    "intervalSeconds", "采样间隔必须大于 0 s 且不超过总时长。");
-                Check(time.ResponseSeconds > 0 && time.ResponseSeconds <= time.IntervalSeconds,
-                    "responseSeconds", "响应时间必须大于 0 s 且不超过采样间隔。");
-                break;
+                var count = TimeDriveRules.Validate(time, issues);
+                return new(issues.Count == 0, count, null, issues);
             case ThermalDenaturationMethodConfiguration thermal:
                 Check(ValidNm(thermal.WavelengthNm), "wavelengthNm", "波长必须在 190 到 1100 nm 之间。");
                 Check(thermal.Ramp is { Count: > 0, Count: <= 100 }, "ramp", "必须提供 1 到 100 个温度阶段。");

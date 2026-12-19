@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest';
+import { changeTimeUnit, consistentTimeDriveProjection, defaultTimeDrive, editDuration, readTimeDriveDraft,
+  readTimeSchedule, scheduledBoundary, scheduledTime, timeDriveFieldsFromConfiguration, type TimeDriveFields } from './timeDriveDraft';
+
+const timeDrive = defaultTimeDrive('Lambda 365+');
+const raw = (fields: TimeDriveFields, values: Partial<TimeDriveFields['values']>) => ({ ...fields, values: { ...fields.values, ...values } });
+const fields = () => timeDriveFieldsFromConfiguration(timeDrive);
+const issues = (value: TimeDriveFields) => readTimeDriveDraft(value, timeDrive).issues.map(issue => issue.field);
+
+describe('reconstructed TimeDrive validation', () => {
+  it.each([
+    [true, '60', '0.05', 1201], [true, '2999.49', '0.05', 59990], [true, '2999.5', '0.05', undefined],
+    [false, '363', '10', 37], [false, '120', '10', 13], [false, '19.99999999999999999999999999', '10', undefined],
+    [true, '118.24691357802469135780246912', '59.123456789012345678901234561', undefined],
+    [true, '119979.99999999999999999999999', '1.9999999999999999999999999999', 59990],
+  ])('computes the exact schedule for %s %s %s', (native, durationSeconds, intervalSeconds, count) => {
+    expect(readTimeSchedule(raw(fields(), { durationSeconds, intervalSeconds }), native)?.count).toBe(count);
+  });
+
+  it('switches display units without changing the canonical seconds', () => {
+    const original = raw(fields(), { durationSeconds: '600.1234567890123456789' });
+    const hours = changeTimeUnit(original, 'h');
+    expect(hours.values.durationSeconds).toBe(original.values.durationSeconds);
+    expect(changeTimeUnit(hours, 's').durationInput).toBe(original.values.durationSeconds);
+    const minutes = changeTimeUnit(hours, 'min');
+    expect(editDuration(minutes, '2.05').values.durationSeconds).toBe('123');
+    const invalid = editDuration(minutes, '2.');
+    expect(changeTimeUnit(invalid, 'h')).toBe(invalid);
+  });
+
+  it('keeps exact stored values and omitted legacy options', () => {
+    const legacy = { ...timeDrive, durationDisplayUnit: undefined, durationSeconds: 600.1234567890124, rate: undefined };
+    const projection = [
+      { field: 'wavelengthNm', text: '340' }, { field: 'durationSeconds', text: '600.1234567890123456789' },
+      { field: 'intervalSeconds', text: '10' }, { field: 'responseSeconds', text: '0.5' },
+    ];
+    expect(consistentTimeDriveProjection(legacy, projection)).toBe(true);
+    expect(consistentTimeDriveProjection(legacy, projection.slice(1))).toBe(false);
+    const draft = readTimeDriveDraft(timeDriveFieldsFromConfiguration(legacy, projection), legacy);
+    expect(draft.issues).toEqual([]);
+    expect(draft.configuration.durationDisplayUnit).toBeUndefined();
+    expect(draft.configuration.rate).toBeUndefined();
+    expect(draft.decimalText).toEqual(projection);
+  });
+
+  it('uses the exact membership of active Rate windows and accepts an inclusive terminal bound', () => {
+    const slope = raw(editDuration(changeTimeUnit(fields(), 'min'), '2.05'),
+      { 'rate.startSeconds': '0.001', 'rate.endSeconds': '10' });
+    expect(issues(slope)).toEqual(['configuration.rate.endSeconds']);
+    const manual = { ...slope, rateMode: 'Endpoint', endpointMode: 'Manual' };
+    expect(issues(raw(manual, { 'rate.endpointSeconds': '123' }))).toEqual([]);
+    expect(issues(raw(manual, { 'rate.endpointSeconds': '123.000000000000000000000001' }))).toEqual(['configuration.rate.endpointSeconds']);
+  });
+
+  it('retains unknown dormant options and unsafe text instead of silently normalizing', () => {
+    const draft = timeDriveFieldsFromConfiguration({ ...timeDrive, rate: { mode: 'None', endpointMode: 'Unknown',
+      enzymeName: 'bad\0value', substrateUnit: 's'.repeat(41), baselineStartSeconds: -10 } });
+    expect(draft.endpointMode).toBe('Unknown');
+    expect(issues(draft)).toEqual(['configuration.rate.endpointMode', 'configuration.rate.enzymeName', 'configuration.rate.substrateUnit']);
+    expect(issues({ ...draft, endpointMode: 'Manual', enzymeName: 'Repaired', substrateUnit: 's'.repeat(40) })).toEqual([]);
+  });
+
+  it('keeps the chosen high-precision sample included without writing an unrepresentable boundary', () => {
+    const draft = raw(fields(), { durationSeconds: '600', intervalSeconds: '10.123456789012345678901234567' });
+    const schedule = readTimeSchedule(draft, false)!;
+    expect(schedule.count).toBe(60);
+    expect(scheduledTime(schedule.step, 25)).toBe('253.086419725308641972530864175');
+    const start = scheduledBoundary(schedule.step, 25, 'floor')!;
+    const end = scheduledBoundary(schedule.step, 25, 'ceil')!;
+    expect(start).toBe('253.08641972530864197253086417');
+    expect(end).toBe('253.08641972530864197253086418');
+    expect(scheduledBoundary(schedule.step, 25, 'exact')).toBeNull();
+    expect(issues(raw(draft, { 'rate.startSeconds': start, 'rate.endSeconds': '270' }))).toEqual([]);
+    expect(issues(raw(draft, { 'rate.startSeconds': '242', 'rate.endSeconds': end }))).toEqual([]);
+  });
+});

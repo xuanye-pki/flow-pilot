@@ -102,7 +102,8 @@ public sealed record WavelengthScanMethodDetail(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodDraftOrigin? Origin = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ArchivedAtUtc = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodWavelengthDecimalText>? WavelengthDecimalText = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? LibraryVersion = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? LibraryVersion = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodTimeDriveDecimalText>? TimeDriveDecimalText = null);
 
 public sealed record WavelengthScanMethodRevision(
     Guid RevisionId,
@@ -147,6 +148,10 @@ public sealed record MethodWavelengthDecimalText(
     [property: JsonRequired] string Text);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record MethodTimeDriveDecimalText(
+    [property: JsonRequired] string Field, [property: JsonRequired] string Text);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CreateMethodDraftRequest(
     [property: JsonRequired] Guid RequestId,
     [property: JsonRequired] string Name,
@@ -155,7 +160,8 @@ public sealed record CreateMethodDraftRequest(
     Guid? FolderId = null,
     MethodDraftOrigin? Origin = null,
     CreateMethodFolderRequest? NewFolder = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodWavelengthDecimalText>? WavelengthDecimalText = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodWavelengthDecimalText>? WavelengthDecimalText = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodTimeDriveDecimalText>? TimeDriveDecimalText = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MethodDraftOrigin(
@@ -169,14 +175,16 @@ public sealed record SaveMethodDraftRequest(
     [property: JsonRequired] string Name,
     [property: JsonRequired] MethodConfiguration Configuration,
     string? Description = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodWavelengthDecimalText>? WavelengthDecimalText = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodWavelengthDecimalText>? WavelengthDecimalText = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodTimeDriveDecimalText>? TimeDriveDecimalText = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ValidateMethodDraftRequest(
     [property: JsonRequired] string Name,
     [property: JsonRequired] MethodConfiguration Configuration,
     string? Description = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodWavelengthDecimalText>? WavelengthDecimalText = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodWavelengthDecimalText>? WavelengthDecimalText = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodTimeDriveDecimalText>? TimeDriveDecimalText = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PublishWavelengthScanMethodRequest(
@@ -240,7 +248,8 @@ public sealed record Lambda35PeakCapabilities(
     IReadOnlyList<Lambda35PeakSpeedCapability> Speeds,
     IReadOnlyList<Lambda35PeakSlitCapability> Slits,
     IReadOnlyList<Lambda35PeakMeasurementModeCapability> MeasurementModes,
-    IReadOnlyList<int>? LinearCellChangerSlotCounts = null);
+    IReadOnlyList<int>? LinearCellChangerSlotCounts = null,
+    ReferenceTemperatureCapability? ReferenceTemperature = null);
 
 public sealed record ReferenceScanSpeed(
     decimal SpeedNmPerMin,
@@ -255,7 +264,8 @@ public sealed record ReferenceScanProfile(
     IReadOnlyList<decimal> Slits,
     decimal MinLampSwitchWavelengthNm,
     decimal MaxLampSwitchWavelengthNm,
-    IReadOnlyList<int>? LinearCellChangerSlotCounts = null);
+    IReadOnlyList<int>? LinearCellChangerSlotCounts = null,
+    ReferenceTemperatureCapability? ReferenceTemperature = null);
 
 public interface IWavelengthScanMethods
 {

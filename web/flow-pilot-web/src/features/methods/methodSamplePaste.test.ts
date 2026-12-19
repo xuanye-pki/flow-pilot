@@ -65,6 +65,31 @@ describe('sample paste', () => {
     expect(plan.issues).toEqual([expect.objectContaining({ rowId: 'a', columnId: 'cell' })]);
   });
 
+  it('maps active Routine temperatures, distinguishes zero and inheritance and rejects an invalid row', () => {
+    const { template, makeId } = setup();
+    const columns = samplePasteColumns(template, false, true, undefined, 25);
+    const plan = planSamplePaste(template, 'Sample ID,Target Temperature (°C)\nExact,37.1234000\nZero,0\nDefault sample,Default\nInvalid,101',
+      columns, {}, makeId);
+    expect(plan.template.rows.map(({ sampleId, targetTemperatureCOverride }) => [sampleId, targetTemperatureCOverride])).toEqual([
+      ['Base', undefined], ['Exact', '37.1234000'], ['Zero', '0'], ['Default sample', undefined],
+    ]);
+    expect(plan.issues).toEqual([expect.objectContaining({ columnId: 'targetTemperatureCOverride', sourceRow: 5 })]);
+  });
+
+  it('never treats a hidden Routine temperature header as a sample name', () => {
+    const { template, columns } = setup();
+    const anchor = { rowId: 'existing', columnId: 'sampleId' };
+    for (const header of ['targetTemperatureCOverride', '  TARGETTEMPERATURECOVERRIDE (°C) * ', 'Target Temperature (°C)']) {
+      const plan = planSamplePaste(template, `${header}\n37`, columns, anchor);
+      expect(plan.fatal).toContain('表头未知');
+      expect(plan.template).toBe(template);
+      expect(plan.editedCells).toBe(0);
+    }
+    const active = samplePasteColumns(template, false, true, undefined, 25);
+    const plan = planSamplePaste(template, 'targetTemperatureCOverride\n37', active, anchor);
+    expect(plan.template.rows[0]).toMatchObject({ sampleId: 'Base', targetTemperatureCOverride: '37' });
+  });
+
   it('parses BOM, CRLF and quoted Excel fields without losing a trailing explicit empty cell', () => {
     expect(parseSampleClipboard('\uFEFFSample ID\tComments\tFactor\r\nA\t"one\r\ntwo ""Q"""\t\r\n')).toEqual({
       rows: [['Sample ID', 'Comments', 'Factor'], ['A', 'one\ntwo "Q"', '']],

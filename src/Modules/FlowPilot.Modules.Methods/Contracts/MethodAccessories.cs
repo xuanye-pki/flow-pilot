@@ -5,7 +5,8 @@ namespace FlowPilot.Modules.Methods.Contracts;
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MethodAccessories(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LinearCellChangerSettings? LinearCellChanger = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LegacyAutoSamplerSettings? LegacyAutoSampler = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LegacyAutoSamplerSettings? LegacyAutoSampler = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodPeltierSettings? Peltier = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record LinearCellChangerSettings(
@@ -18,3 +19,42 @@ public sealed record LinearCellChangerSettings(
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record LegacyAutoSamplerSettings([property: JsonRequired] bool Enabled);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record MethodPeltierSettings(
+    [property: JsonRequired] bool Enabled,
+    [property: JsonRequired] string Kind,
+    decimal? TargetTemperatureC = null,
+    string? Description = null,
+    RoutinePeltierSettings? Routine = null,
+    PtckPeltierSettings? Ptck = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record RoutinePeltierSettings(
+    [property: JsonRequired] bool TemperatureControl,
+    [property: JsonRequired] bool ExternalProbe);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record PtckPeltierSettings(
+    decimal? ErrorRangeC = null,
+    string? Monitor = null,
+    bool DisplayBlock = false,
+    bool DisplayProbe1 = false,
+    bool DisplayProbe2 = false,
+    bool Predicted = false,
+    PtckTemperatureCorrection? Correction = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record PtckTemperatureCorrection(
+    decimal? StartC = null,
+    decimal? EndC = null,
+    decimal? IntervalC = null,
+    decimal? ErrorRangeC = null,
+    string? Probe = null,
+    bool Precise = false,
+    decimal? RateCPerMin = null,
+    decimal? HoldMinutes = null,
+    decimal? WaitMinutes = null);
+
+// Intended reference editor settings only; not a connected instrument capability.
+public sealed record ReferenceTemperatureCapability(string ControllerKind, IReadOnlyList<int> LinkedCellChangerSlotCounts);

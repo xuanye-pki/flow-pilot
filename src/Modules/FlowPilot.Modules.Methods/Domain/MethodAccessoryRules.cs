@@ -36,7 +36,10 @@ internal static class MethodAccessoryRules
 
         if (holder?.Enabled != true) return;
 
-        var countValid = CellCounts(configuration.InstrumentModel).Contains(holder.SlotCount);
+        var temperature = MethodPeltierRules.GetCapability(configuration.InstrumentModel);
+        var counts = configuration.Accessories?.Peltier is { Enabled: true, Kind: "PTCK" }
+            && temperature?.ControllerKind == "PTCK" ? temperature.LinkedCellChangerSlotCounts : CellCounts(configuration.InstrumentModel);
+        var countValid = counts.Contains(holder.SlotCount);
         if (!countValid)
             issues.Add(new($"{path}.slotCount", "UnsupportedCellChanger", "此仪器型号不支持所选线性池架。"));
 

@@ -1,3 +1,4 @@
+import { sampleTargetValue, SAMPLE_TEMPERATURE } from './methodTemperature';
 import { parseNumberDraft } from '../../shared/ui/inputs/numberDraft';
 import { isRepeatable, SAMPLE_TYPES, sampleGroupId, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
 
@@ -28,6 +29,9 @@ export interface SamplePasteResult {
 const CELL_SLOT_HEADERS = ['Cell', 'Cell Changer Position'];
 const CELL_SLOT_TITLE = '池架槽位';
 
+const SAMPLE_TARGET_TITLE = '样品目标温度';
+const SAMPLE_TARGET_ALIASES = ['Target Temperature', 'Target Temperature C'];
+
 interface PasteColumn {
   id: string;
   title: string;
@@ -40,11 +44,13 @@ interface PasteColumn {
   maxLength: number;
 }
 
-export function samplePasteColumns(template: SampleTemplate, quantified: boolean, factorVisible: boolean, cellSlots?: readonly number[]): PasteColumn[] {
+export function samplePasteColumns(template: SampleTemplate, quantified: boolean, factorVisible: boolean, cellSlots?: readonly number[], targetTemperature?: number | null): PasteColumn[] {
   return [
     { id: 'sampleId', title: '样品名称', aliases: ['Sample ID', 'Sample Name'], required: true, maxLength: 160 },
     ...(cellSlots ? [{ id: 'cell', title: CELL_SLOT_TITLE, aliases: CELL_SLOT_HEADERS,
       choices: cellSlots.map(String), required: true, maxLength: 2 }] : []),
+    ...(targetTemperature !== undefined ? [{ id: SAMPLE_TEMPERATURE, title: SAMPLE_TARGET_TITLE,
+      aliases: SAMPLE_TARGET_ALIASES, unit: '°C', numeric: true, maxLength: 64 }] : []),
     { id: 'type', title: '类型', aliases: ['Type', 'Sample Type', '样品类型'], required: true, choices: SAMPLE_TYPES, maxLength: 20 },
     { id: 'description', title: '说明', aliases: ['Description', '样品说明'], maxLength: 1000 },
     ...(quantified ? [{ id: 'concentration', title: '浓度', aliases: ['Concentration'], numeric: true, maxLength: 64 }] : []),
@@ -140,11 +146,13 @@ function mapHeaders(firstRow: string[], columns: PasteColumn[]) {
     }
   }
   const normalized = firstRow.map(normalizeHeader);
-  const slotHeaders = [CELL_SLOT_TITLE, ...CELL_SLOT_HEADERS].map(normalizeHeader);
-  // A hidden physical slot header and a known label with the wrong unit must not become positional data.
-  if (!normalized.some((label) => labels.has(label) || slotHeaders.includes(label) ||
-      labels.has(label.replace(/\s*\([^)]*\)$/u, '').trim())))
-    return undefined;
+  // Hidden accessory headers (including ids) or wrong units must not become positional data.
+  const accessoryHeaders = [CELL_SLOT_TITLE, ...CELL_SLOT_HEADERS, SAMPLE_TEMPERATURE, SAMPLE_TARGET_TITLE, ...SAMPLE_TARGET_ALIASES]
+    .map(normalizeHeader);
+  if (!normalized.some((label) => {
+    const unqualified = label.replace(/\s*\([^)]*\)$/u, '').trim();
+    return labels.has(label) || labels.has(unqualified) || accessoryHeaders.includes(unqualified);
+  })) return undefined;
   const used = new Set<string>();
   return normalized.map((label) => {
     if (!label) return undefined;
@@ -159,6 +167,10 @@ function mapHeaders(firstRow: string[], columns: PasteColumn[]) {
 
 function validValue(raw: string, column: PasteColumn, concentrationRequired: boolean): { value?: string; reason?: string } {
   const value = raw.trim();
+  if (column.id === SAMPLE_TEMPERATURE) {
+    const temperature = sampleTargetValue(value);
+    return temperature === undefined ? { reason: '目标温度应为默认值，或 −5 至 100 °C。' } : { value: temperature ?? '' };
+  }
   if (value.length > column.maxLength || value.includes('\u0000')) return { reason: '值过长或含无效字符。' };
   if (!value && (column.required || concentrationRequired)) return { reason: '此列不能为空。' };
   if (!value) return { value };
@@ -259,6 +271,9 @@ export function planSamplePaste(
         if (column.id === 'cell') {
           rejectedPlacement = true;
           issue(r + 1, c + 1, '槽位无效，未粘贴此行。请选择已启用的槽位。', idRow, column);
+        } else if (column.id === SAMPLE_TEMPERATURE) {
+          rejectedPlacement = true;
+          issue(r + 1, c + 1, '目标温度无效，未粘贴此行。请输入默认值或 −5 至 100 °C。', idRow, column);
         } else issue(r + 1, c + 1, candidate.reason ?? '值无效。', idRow, column);
       } else accepted.push({ sourceRow: r + 1, sourceColumn: c + 1, column, value: candidate.value });
     }
@@ -313,6 +328,9 @@ export function planSamplePaste(
       } else if (key === 'cell') {
         if (row.cell === Number(value)) continue;
         row = { ...row, cell: Number(value) };
+      } else if (key === SAMPLE_TEMPERATURE) {
+        if ((row.targetTemperatureCOverride ?? '') === value) continue;
+        row = { ...row, targetTemperatureCOverride: value || null };
       } else if (column.custom) {
         if ((row.values[key] ?? '') === value) continue;
         row = { ...row, values: { ...row.values, [key]: value || null } };
