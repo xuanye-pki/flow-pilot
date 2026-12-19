@@ -10,24 +10,30 @@ import Typography from '@mui/material/Typography';
 import { FormGrid, FormSection } from '../../shared/ui/forms/FormLayout';
 import { formControlSx } from '../../shared/ui/forms/formStyles';
 import { NumberInput } from '../../shared/ui/inputs/NumberInput';
+import { accessoryDefaultText } from './methodAccessoryDecimals';
 import { SearchSelect } from '../../shared/ui/inputs/SearchSelect';
 import {
-  AUTO_SAMPLER_PATH, changeSamplerTray, defaultAutoSampler, samplerRawNumber,
-  type AutoSampler, type AutoSamplerCapability, type SamplerDraftInputs, type SamplerValue,
+  AUTO_SAMPLER_PATH, changeSamplerTray, defaultAutoSampler,
+  type AutoSampler, type AutoSamplerCapability, type AutoSamplerDecimalText, type SamplerDraftInputs, type SamplerValue,
 } from './methodAutoSampler';
 
 interface Props {
   capability?: AutoSamplerCapability | null;
   value?: AutoSampler | null;
   raw?: SamplerDraftInputs;
+  exact?: AutoSamplerDecimalText | null;
   conflict: boolean;
   fieldErrors: Record<string, string>;
   focusRef: (anchor: string) => (node: HTMLElement | null) => void;
-  onChange: (value: AutoSampler, raw?: SamplerDraftInputs) => void;
+  onChange: (value: AutoSampler, raw?: SamplerDraftInputs, accepted?: SamplerDraftInputs) => void;
 }
 
-export function MethodAutoSamplerSection({ capability, value, raw, conflict, fieldErrors, focusRef, onChange }: Props) {
-  const settings = { ...defaultAutoSampler(), ...value };
+export function MethodAutoSamplerSection({ capability, value, raw, exact, conflict, fieldErrors, focusRef, onChange }: Props) {
+  const settings = value == null ? defaultAutoSampler() : {
+    ...defaultAutoSampler(), ...value,
+    probeDepthMm: value.probeDepthMm, fillSeconds: value.fillSeconds,
+    purgeSeconds: value.purgeSeconds, delaySeconds: value.delaySeconds,
+  };
   const model = capability?.models.find((item) => item.model === settings.model);
   const trayCounts = model?.trayPositions ?? [];
   const count = settings.trayPositions ?? 0;
@@ -41,11 +47,12 @@ export function MethodAutoSamplerSection({ capability, value, raw, conflict, fie
     const min = depth ? capability.minProbeDepthMm : capability.minDurationSeconds;
     const max = depth ? capability.maxProbeDepthMm : capability.maxDurationSeconds;
     return <NumberInput label={label} unitLabel={depth ? 'mm' : 's'} required allowScientificNotation min={min} max={max}
-      value={raw?.[field] ?? String(settings[field] ?? '')}
+      value={raw?.[field] ?? exact?.[field] ?? String(settings[field] ?? '')}
       error={!!err(field)} helperText={err(field)} inputRef={anchor(field)}
       onChange={(text) => {
-        const next = samplerRawNumber(text, min, max);
-        onChange(next === undefined ? settings : { ...settings, [field]: next }, { ...raw, [field]: text });
+        const next = accessoryDefaultText(text, min, max);
+        onChange(next === undefined ? settings : { ...settings, [field]: Number(next) }, { ...raw, [field]: text },
+          next === undefined ? undefined : { [field]: next });
       }} />;
   };
   const unknown = capability != null && !model;

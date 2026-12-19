@@ -1,5 +1,6 @@
 import type { components } from '../../infrastructure/http/generated/schema';
-import { parseNumberDraft, shiftDecimal } from '../../shared/ui/inputs/numberDraft';
+import { parseNumberDraft } from '../../shared/ui/inputs/numberDraft';
+import { accessoryDefaultText } from './methodAccessoryDecimals';
 import type { MethodValidationIssue } from './methodApi';
 import type { SampleRow } from './methodSampleTemplate';
 import { inheritsTargetTemperature } from './methodTemperature';
@@ -43,17 +44,6 @@ export function sipperRawNumber(text: string, min: number, max: number): number 
     ? Number(text) : undefined;
 }
 
-export function sipperDefaultText(raw: string, min?: number, max?: number): string | undefined {
-  if (raw.length > 64 || parseNumberDraft(raw, { min, max, allowScientificNotation: true }).status !== 'valid') return;
-  const canonical = shiftDecimal(raw, 0);
-  if (!canonical) return;
-  const [whole, fractional = ''] = canonical.replace(/^-/, '').split('.');
-  const coefficient = (whole + fractional).replace(/^0+/u, '');
-  if (fractional.length > 28 || coefficient.length > 29 ||
-      (coefficient.length === 29 && coefficient > '79228162514264337593543950335')) return;
-  return canonical;
-}
-
 export function consistentSipperProjection(settings: SipperSettings | null | undefined,
   projection: unknown): projection is SipperDecimalText | undefined | null {
   const fields = sipperDecimalFields.filter(field => settings?.[field] != null);
@@ -63,7 +53,7 @@ export function consistentSipperProjection(settings: SipperSettings | null | und
   if (Object.keys(values).some(key => !sipperDecimalFields.some(field => field === key))) return false;
   return sipperDecimalFields.every(field => {
     const alias = settings?.[field], text = values[field];
-    return alias == null ? text == null : typeof text === 'string' && sipperDefaultText(text) === text && Number(text) === alias;
+    return alias == null ? text == null : typeof text === 'string' && accessoryDefaultText(text) === text && Number(text) === alias;
   });
 }
 
@@ -74,7 +64,7 @@ export function sipperTextForSettings(settings: SipperSettings | null | undefine
     const value = settings?.[field];
     if (value == null) continue;
     const previous = accepted?.[field];
-    const exact = previous != null && Number(previous) === value ? previous : sipperDefaultText(String(value));
+    const exact = previous != null && Number(previous) === value ? previous : accessoryDefaultText(String(value));
     if (exact !== undefined) text[field] = exact;
   }
   return Object.keys(text).length ? text : undefined;
@@ -85,7 +75,7 @@ export function sipperWireNumbers(settings: SipperSettings | null | undefined, t
   if (!text || !consistentSipperProjection(settings, text)) return [];
   return sipperDecimalFields.flatMap(field => {
     const alias = settings?.[field], exact = text[field];
-    return alias != null && exact != null && sipperDefaultText(String(alias)) === undefined
+    return alias != null && exact != null && accessoryDefaultText(String(alias)) === undefined
       ? [[field, exact] as const] : [];
   });
 }
@@ -96,7 +86,7 @@ export function sipperDraftIssues(settings: SipperSettings | null | undefined, r
   return sipperDecimalFields.flatMap((field) => {
     const input = raw[field];
     const pump = field === 'pumpSpeedRpm';
-    if (input === undefined || sipperDefaultText(input, pump ? 0.01 : 0, pump ? 100 : 9999) !== undefined) return [];
+    if (input === undefined || accessoryDefaultText(input, pump ? 0.01 : 0, pump ? 100 : 9999) !== undefined) return [];
     return [{ field: `${SIPPER_PATH}.${field}`, severity: 'error', code: 'InvalidSipperNumber', message: '请输入有效的 Sipper 参数。' }];
   });
 }

@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { addSampleRow, EMPTY_SAMPLE_TEMPLATE } from './methodSampleTemplate';
 import { planSamplePaste, samplePasteColumns } from './methodSamplePaste';
 import {
-  activeSipper, consistentSipperProjection, defaultSipper, defaultStirrer, sipperDefaultText, sipperDraftIssues,
+  activeSipper, consistentSipperProjection, defaultSipper, defaultStirrer, sipperDraftIssues,
   sipperTextForSettings, type FluidicsCapability,
 } from './methodFluidics';
 
+import { accessoryDefaultText } from './methodAccessoryDecimals';
 import { defaultScanningQuant, serializeScanningQuantDraft } from './scanningQuantDraft';
 
 const pump: FluidicsCapability = {
@@ -50,8 +51,8 @@ describe('Sipper and magnetic stirrer reference editor choices', () => {
       { ...sipperDecimalText, pumpSpeedRpm: '7.922816251426434e+28' }])
       expect(consistentSipperProjection(sipper, malformed)).toBe(false);
     expect(consistentSipperProjection({ enabled: false }, undefined)).toBe(true);
-    expect(sipperDefaultText('0.00000000000000000000000000001')).toBeUndefined();
-    expect(sipperDefaultText('1e-28')).toBe(small);
+    expect(accessoryDefaultText('0.00000000000000000000000000001')).toBeUndefined();
+    expect(accessoryDefaultText('1e-28')).toBe(small);
     const wire = serializeScanningQuantDraft(command);
     expect(JSON.parse(wire)).toEqual(command);
     expect(wire).toContain('"pumpSpeedRpm":' + max);

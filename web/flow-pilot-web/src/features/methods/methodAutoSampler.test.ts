@@ -1,3 +1,5 @@
+import { consistentAutoSamplerProjection, samplerTextForSettings } from './methodAutoSampler';
+import { defaultScanningQuant, serializeScanningQuantDraft } from './scanningQuantDraft';
 import { describe, expect, it } from 'vitest';
 import { addSampleRow, EMPTY_SAMPLE_TEMPLATE } from './methodSampleTemplate';
 import { planSamplePaste, samplePasteColumns } from './methodSamplePaste';
@@ -84,5 +86,32 @@ describe('legacy autosampler method configuration', () => {
     expect(samplerDraftIssues(active, { probeDepthMm: '152.00000000000000000000000000001' })).toHaveLength(1);
     expect(samplerDraftIssues(active, { probeDepthMm: '1.520000000000000000000000000000e2' })).toEqual([]);
     expect(samplerDraftIssues({ ...active, enabled: false }, { probeDepthMm: '12.' })).toEqual([]);
+  });
+});
+
+describe('method-level sampler decimal wire', () => {
+  it('keeps typed presence and composes valid dormant CLR boundary numbers with Sipper and optical fallback', () => {
+    const minimum = '-79228162514264337593543950335', maximum = '79228162514264337593543950335';
+    const sampler = { enabled: false, probeDepthMm: Number(minimum), fillSeconds: 0, delaySeconds: null };
+    const companion = { probeDepthMm: minimum, fillSeconds: '0' };
+    expect(consistentAutoSamplerProjection(sampler, companion)).toBe(true);
+    for (const bad of [undefined, {}, { ...companion, delaySeconds: '0' }, { ...companion, position: '2' },
+      { ...companion, fillSeconds: '0.0' }, { ...companion, probeDepthMm: '130' }])
+      expect(consistentAutoSamplerProjection(sampler, bad)).toBe(false);
+    expect(consistentAutoSamplerProjection({ enabled: false }, undefined)).toBe(true);
+    expect(samplerTextForSettings(sampler, companion)).toEqual(companion);
+    const configuration = defaultScanningQuant('Lambda 365+');
+    configuration.acquisition.speedNmPerMin = Number(maximum);
+    configuration.accessories = { legacyAutoSampler: sampler, sipper: { enabled: false, pumpSpeedRpm: Number(maximum) } };
+    const command = { configuration, name: 'Offline numeric boundaries', autoSamplerDecimalText: companion,
+      sipperDecimalText: { pumpSpeedRpm: maximum },
+      scanningQuantDecimalText: { startWavelengthNm: '200', endWavelengthNm: '400', intervalNm: '1', speedNmPerMin: maximum, analyticalWavelengthNm: '255' },
+    };
+    const wire = serializeScanningQuantDraft(command);
+    expect(JSON.parse(wire)).toEqual(command);
+    expect(wire).toContain('"probeDepthMm":' + minimum);
+    expect(wire).toContain('"pumpSpeedRpm":' + maximum);
+    expect(wire).toContain('"speedNmPerMin":' + maximum);
+    expect(wire).not.toContain('e+28');
   });
 });

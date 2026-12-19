@@ -33,4 +33,21 @@ internal static class MethodAccessoryDecimal
         var width = Math.Max(significant.Length, ceiling.Length);
         return string.CompareOrdinal(significant.PadRight(width, '0'), ceiling.PadRight(width, '0')) <= 0;
     }
+
+    private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
+
+    public static bool ReadProjectedValue(string? text, decimal? alias, out decimal? exact)
+    {
+        exact = null;
+        if (alias is null) return text is null;
+        if (text is not { Length: > 0 and <= 31 } ||
+            !decimal.TryParse(text, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, Invariant, out var value) ||
+            Format(value) != text || !ScanningQuantDecimalWire.AgreesWith(text, alias.Value))
+            return false;
+        exact = value;
+        return true;
+    }
+
+    private static string Format(decimal value) => value.ToString("0.############################", Invariant);
+    public static string? FormatOptional(decimal? value) => value is { } present ? Format(present) : null;
 }

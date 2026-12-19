@@ -184,4 +184,124 @@ public sealed partial class MethodApiTests
         Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
         Assert.Contains(RowSamplerPath + ".probeDepthMmOverride", await rejected.Content.ReadAsStringAsync());
     }
+
+    [FolderDeleteAcceptanceFact]
+    public async Task AutoSamplerDecimalTextPreservesExactDraftHistoryStaleAndReceipt()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = ReceiptClient(fixture, "tenant-a");
+        const string firstDepth = "130.0000000000000000000000001";
+        const string secondDepth = "130.0000000000000000000000002";
+        const string rowOverride = "108.001230000000000000000000000";
+        var settings = SamplerSettings();
+        settings["probeDepthMm"] = 130m;
+        settings["fillSeconds"] = 2m;
+        settings["purgeSeconds"] = 3m;
+        settings["delaySeconds"] = 4m;
+        var sample = SampleSamplerRow("Precision control", new JsonObject {
+            ["position"] = 2, ["returnPosition"] = "Original", ["probeDepthMmOverride"] = rowOverride,
+        });
+        var configuration = SamplerConfiguration(settings, sample);
+        var first = new JsonObject { ["probeDepthMm"] = firstDepth, ["fillSeconds"] = "2.000000000000000000000000001",
+            ["purgeSeconds"] = "3.000000000000000000000000001", ["delaySeconds"] = "4.000000000000000000000000001" };
+        var second = first.DeepClone().AsObject();
+        second["probeDepthMm"] = secondDepth;
+        var requestId = Guid.NewGuid();
+        object Create(JsonObject text) => new { requestId, name = "Exact sampler", configuration, autoSamplerDecimalText = text };
+        using var created = await client.PostAsJsonAsync(MethodsUrl, Create(first));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var v1 = (await created.Content.ReadFromJsonAsync<JsonObject>())!;
+        var id = v1["methodId"]!.GetValue<Guid>();
+        var url = MethodsUrl + "/" + id;
+        Assert.True(JsonNode.DeepEquals(first, v1["autoSamplerDecimalText"]));
+        Task<HttpResponseMessage> Save(int version, JsonObject text) =>
+            client.PutAsJsonAsync(url + "/draft", new { expectedDraftVersion = version,
+                name = "Only rename, then edit the depth", configuration, autoSamplerDecimalText = text });
+        using var rename = await Save(1, first);
+        Assert.Equal(HttpStatusCode.OK, rename.StatusCode);
+        var v2 = (await rename.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.True(JsonNode.DeepEquals(v1["configuration"], v2["configuration"]));
+        using var changed = await Save(2, second);
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        var v3 = (await changed.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.True(JsonNode.DeepEquals(second, v3["autoSamplerDecimalText"]));
+        using var stale = await Save(2, first);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.True(JsonNode.DeepEquals(second, (await stale.Content.ReadFromJsonAsync<JsonObject>())!["currentDraft"]!["autoSamplerDecimalText"]));
+        await using var restarted = await fixture.ReopenAsync();
+        using var fresh = ReceiptClient(restarted, "tenant-a-renamed");
+        Assert.True(JsonNode.DeepEquals(v3, await fresh.GetFromJsonAsync<JsonObject>(url)));
+        Assert.True(JsonNode.DeepEquals(v1, await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/commands/create/{requestId}")));
+        using var replay = await fresh.PostAsJsonAsync(MethodsUrl, Create(first));
+        Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
+        Assert.True(JsonNode.DeepEquals(v1, await replay.Content.ReadFromJsonAsync<JsonObject>()));
+        await AssertCode(HttpStatusCode.Conflict, "MethodCreateRequestConflict", fresh.PostAsJsonAsync(MethodsUrl, Create(second)));
+        Assert.DoesNotContain("autoSamplerDecimalText", await restarted.ReadCreateReceiptAsync(id));
+        var versions = await restarted.ReadDraftVersionsAsync(id);
+        Assert.Equal(new long[] { 1, 2, 3 }, versions.Select(row => row.Version));
+        var configs = versions.Select(row => JsonNode.Parse(row.Configuration)!).ToArray();
+        Assert.Equal(new[] { 130.0000000000000000000000001m, 130.0000000000000000000000001m, 130.0000000000000000000000002m },
+            configs.Select(config => config["accessories"]!["legacyAutoSampler"]!["probeDepthMm"]!.GetValue<decimal>()));
+        var firstRow = v1["configuration"]!["sampleTemplate"]!["rows"]![0]!;
+        Assert.Equal((Guid?)sample["id"], (Guid?)firstRow["id"]);
+        Assert.True(JsonNode.DeepEquals(sample["autoSampler"], firstRow["autoSampler"]));
+        foreach (var config in configs)
+            Assert.True(JsonNode.DeepEquals(firstRow, config["sampleTemplate"]!["rows"]![0]));
+    }
+
+    [FolderDeleteAcceptanceFact]
+    public async Task AutoSamplerDecimalTextValidatesActiveBoundsAndRetainsSparseOldNumericDefaults()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = fixture.CreateClient();
+        var settings = SamplerSettings();
+        var configuration = SamplerConfiguration(settings);
+        var exact = new JsonObject { ["probeDepthMm"] = "152", ["fillSeconds"] = "0", ["purgeSeconds"] = "9999", ["delaySeconds"] = "2" };
+        async Task<JsonArray> Issues(JsonObject companion)
+        {
+            using var response = await client.PostAsJsonAsync(MethodsUrl + "/validate", new { name = "Validate AutoSampler", configuration, autoSamplerDecimalText = companion });
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<JsonObject>())!["issues"]!.AsArray();
+        }
+        Assert.Empty(await Issues(exact));
+        foreach (var (field, raw) in new (string Field, string? Text)[] {
+            ("probeDepthMm", null), ("purgeSeconds", "09999"), ("delaySeconds", "2.0"),
+            ("probeDepthMm", "130"), ("fillSeconds", "0.00000000000000000000000000001"),
+        })
+        {
+            var bad = exact.DeepClone().AsObject();
+            bad[field] = raw;
+            var issue = Assert.Single(await Issues(bad))!;
+            Assert.Equal("InvalidAutoSamplerDecimalText", (string?)issue["code"]);
+            Assert.Equal(SamplerPath + "." + field, (string?)issue["field"]);
+        }
+        var above = exact.DeepClone().AsObject();
+        above["probeDepthMm"] = "152.0000000000000000000000001";
+        Assert.Equal("InvalidLegacyAutoSampler", (string?)Assert.Single(await Issues(above))!["code"]);
+        var unknown = exact.DeepClone().AsObject();
+        unknown["autozeroPosition"] = "1";
+        using var invalid = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Invalid precision", configuration, autoSamplerDecimalText = unknown });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Empty((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
+
+        settings.Clear();
+        settings["enabled"] = false;
+        settings["model"] = "S99";
+        settings["probeDepthMm"] = decimal.MinValue;
+        settings["fillSeconds"] = 0m;
+        var dormant = new JsonObject { ["probeDepthMm"] = "-79228162514264337593543950335", ["fillSeconds"] = "0" };
+        Assert.Empty(await Issues(dormant));
+        using var legacy = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Old dormant sparse numeric", configuration });
+        Assert.Equal(HttpStatusCode.Created, legacy.StatusCode);
+        var body = (await legacy.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.True(JsonNode.DeepEquals(dormant, body["autoSamplerDecimalText"]));
+        Assert.Null(body["configuration"]!["accessories"]!["legacyAutoSampler"]!["purgeSeconds"]);
+        Assert.Null(body["configuration"]!["accessories"]!["legacyAutoSampler"]!["delaySeconds"]);
+        settings.Remove("probeDepthMm");
+        settings.Remove("fillSeconds");
+        using var empty = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Empty dormant sparse sampler", configuration });
+        Assert.Equal(HttpStatusCode.Created, empty.StatusCode);
+        Assert.Null((await empty.Content.ReadFromJsonAsync<JsonObject>())!["autoSamplerDecimalText"]);
+        Assert.Equal(SamplerPath.TrimEnd('.'), (string?)Assert.Single(await Issues(dormant))!["field"]);
+    }
 }

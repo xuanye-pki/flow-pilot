@@ -4263,6 +4263,36 @@
           }
         }
       },
+      "AutoSamplerDecimalText": {
+        "type": "object",
+        "properties": {
+          "probeDepthMm": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "fillSeconds": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "purgeSeconds": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "delaySeconds": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "BeginScanRequest": {
         "required": [
           "instrumentId"
@@ -5056,6 +5086,16 @@
               },
               {
                 "$ref": "#/components/schemas/SipperDecimalText"
+              }
+            ]
+          },
+          "autoSamplerDecimalText": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AutoSamplerDecimalText"
               }
             ]
           }
@@ -10081,6 +10121,16 @@
                 "$ref": "#/components/schemas/SipperDecimalText"
               }
             ]
+          },
+          "autoSamplerDecimalText": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AutoSamplerDecimalText"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -11024,6 +11074,16 @@
                 "$ref": "#/components/schemas/SipperDecimalText"
               }
             ]
+          },
+          "autoSamplerDecimalText": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AutoSamplerDecimalText"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -11249,6 +11309,16 @@
               },
               {
                 "$ref": "#/components/schemas/SipperDecimalText"
+              }
+            ]
+          },
+          "autoSamplerDecimalText": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AutoSamplerDecimalText"
               }
             ]
           }

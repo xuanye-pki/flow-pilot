@@ -11,8 +11,9 @@ import Typography from '@mui/material/Typography';
 import { FormGrid, FormSection } from '../../shared/ui/forms/FormLayout';
 import { formControlSx } from '../../shared/ui/forms/formStyles';
 import { NumberInput } from '../../shared/ui/inputs/NumberInput';
+import { accessoryDefaultText } from './methodAccessoryDecimals';
 import {
-  defaultSipper, defaultStirrer, SIPPER_PATH, STIRRER_PATH, sipperDefaultText,
+  defaultSipper, defaultStirrer, SIPPER_PATH, STIRRER_PATH,
   type FluidicsCapability, type SipperDecimalText, type SipperDrafts, type SipperSettings, type SipperValue, type StirrerSettings,
 } from './methodFluidics';
 
@@ -42,7 +43,7 @@ export function MethodFluidicsSection({ capability, sipper, stirrer, raw, exact,
       value={raw?.[field] ?? exact?.[field] ?? String(sip[field] ?? '')}
       error={!!error(SIPPER_PATH, field)} helperText={error(SIPPER_PATH, field)} inputRef={anchor(SIPPER_PATH, field)}
       onChange={(text) => {
-        const next = sipperDefaultText(text, min, max);
+        const next = accessoryDefaultText(text, min, max);
         onSipperChange(next === undefined ? sip : { ...sip, [field]: Number(next) }, { ...raw, [field]: text },
           next === undefined ? undefined : { [field]: next });
       }} />;

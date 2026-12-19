@@ -32,6 +32,14 @@ public sealed record LegacyAutoSamplerSettings(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] decimal? DelaySeconds = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Description = null);
 
+// Exact companion for method defaults, not the separate sample-row override strings.
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AutoSamplerDecimalText(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProbeDepthMm = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FillSeconds = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PurgeSeconds = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DelaySeconds = null);
+
 // Reference editor choices only. This does not identify a connected device or prove execution.
 public sealed record ReferenceAutoSamplerModel(string Model, IReadOnlyList<int> TrayPositions);
 public sealed record ReferenceAutoSamplerCapability(

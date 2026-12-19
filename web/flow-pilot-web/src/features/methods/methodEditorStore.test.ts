@@ -180,6 +180,75 @@ describe('methodEditorStore', () => {
       origin: expect.objectContaining({ operation: 'Clone' }) }));
   });
 
+  it('tracks an AutoSampler same-Number edit and retains old-server guarded local work and row identity', async () => {
+    const original = makeMethodDetail();
+    const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const placed = { ...template, rows: [{ ...row, autoSampler: { position: 2, returnPosition: 'Original',
+      probeDepthMmOverride: '108.001230000000000000000000000' } }] };
+    const exact = { probeDepthMm: '130.0000000000000000000000001', fillSeconds: '0' };
+    const settings = { enabled: false, model: 'S23', trayPositions: 96, autozeroPosition: 1, flush: false, probeDepthMm: 130, fillSeconds: 0 };
+    const source = makeMethodDetail({ configuration: { ...original.configuration, sampleTemplate: placed,
+      accessories: { legacyAutoSampler: settings } }, autoSamplerDecimalText: exact });
+    const unprojected = { ...source, autoSamplerDecimalText: undefined };
+    const getMethod = vi.fn<MethodApiClient['getMethod']>().mockResolvedValueOnce(unprojected).mockResolvedValue(source);
+    const saveDraft = vi.fn<MethodApiClient['saveDraft']>().mockRejectedValue(
+      new MethodCommandError(409, 'MethodDraftVersionConflict', '版本冲突', [], 2, { ...unprojected, draftVersion: 2 }));
+    const api: MethodApiClient = {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod, create: vi.fn(),
+      list: vi.fn(), saveDraft, validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    };
+    const unavailable = createMethodEditorController(source.methodId, api);
+    await unavailable.load();
+    expect(unavailable.store.getState()).toMatchObject({ loadState: 'error', loadError: expect.stringContaining('自动进样器') });
+    expect(await unavailable.saveDraft()).toBe(false);
+    expect(saveDraft).not.toHaveBeenCalled();
+
+    const ready = createMethodEditorController(source.methodId, api);
+    await ready.load();
+    expect(ready.session.closeState()).toBe('clean');
+    const edit = '130.0000000000000000000000002';
+    expect(Number(edit)).toBe(settings.probeDepthMm);
+    ready.applyFields({ samplerDraftInputs: { probeDepthMm: edit }, autoSamplerDecimalText: { ...exact, probeDepthMm: edit } });
+    expect(ready.session.closeState()).toBe('dirty');
+    expect(ready.store.getState().fields.sampleTemplate).toBe(placed);
+    ready.session.undo?.();
+    expect(ready.session.closeState()).toBe('clean');
+    ready.session.redo?.();
+    expect(await ready.saveDraft()).toBe(false);
+    expect(saveDraft).toHaveBeenCalledExactlyOnceWith(source.methodId, expect.objectContaining({
+      autoSamplerDecimalText: { ...exact, probeDepthMm: edit },
+      configuration: expect.objectContaining({ sampleTemplate: placed, accessories: { legacyAutoSampler: settings } }),
+    }));
+    expect(ready.store.getState()).toMatchObject({ busy: null, conflict: null, actionError: expect.stringContaining('当前编辑已保留'),
+      fields: { autoSamplerDecimalText: { probeDepthMm: edit } } });
+  });
+
+  it('passes verified sampler text only through the existing Scan clone eligibility', async () => {
+    const source = makeMethodDetail();
+    const exact = { probeDepthMm: '130.0000000000000000000000001', fillSeconds: '0' };
+    source.configuration.accessories = { legacyAutoSampler: { enabled: false, probeDepthMm: 130, fillSeconds: 0 } };
+    source.autoSamplerDecimalText = exact;
+    const cloned = readMethodLibraryClone(source);
+    expect(cloned?.autoSamplerDecimalText).toEqual(exact);
+    expect(readMethodLibraryClone({ ...source, autoSamplerDecimalText: undefined })).toBeUndefined();
+    expect(readMethodLibraryClone({ ...source, methodType: 'ScanningQuant',
+      configuration: { ...defaultScanningQuant('Lambda 365+'), accessories: source.configuration.accessories } })).toBeUndefined();
+    const create = vi.fn<MethodApiClient['create']>().mockResolvedValue({ ...source, methodId: 'sampler-copy', name: 'Exact clone' });
+    const controller = createMethodEditorController({
+      ...cloned!, name: 'Exact clone', origin: { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: source.draftVersion },
+    }, {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create,
+      list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    });
+    await controller.load();
+    expect(create).not.toHaveBeenCalled();
+    expect(controller.store.getState().fields.autoSamplerDecimalText).not.toBe(exact);
+    expect(await controller.saveDraft()).toBe(true);
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      autoSamplerDecimalText: exact, origin: expect.objectContaining({ operation: 'Clone' }),
+    }));
+  });
+
   it('keeps Format Table local, blocks method commands beforehand, and applies one exact undo record', async () => {
     const source = makeMethodDetail();
     const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);

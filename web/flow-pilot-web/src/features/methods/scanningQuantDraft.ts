@@ -1,4 +1,5 @@
 import { compareNumberDrafts, parseNumberDraft, shiftDecimal } from '../../shared/ui/inputs/numberDraft';
+import { samplerWireNumbers } from './methodAutoSampler';
 import { sipperWireNumbers } from './methodFluidics';
 import type { CreateMethodPayload, MethodValidationIssue, SaveMethodDraftPayload, ValidateMethodPayload, WavelengthScanMethodDetail } from './methodApi';
 
@@ -134,10 +135,14 @@ export function serializeScanningQuantDraft(body: CreateMethodPayload | SaveMeth
   }
 
   const accessories = configuration.accessories;
-  const sipper = accessories?.sipper;
-  const sipperRaw = sipperWireNumbers(sipper, body.sipperDecimalText);
-  if (accessories && sipper && sipperRaw.length)
-    replacements.push(['accessories', objectWire(accessories, [['sipper', objectWire(sipper, sipperRaw)]])]);
+  if (accessories) {
+    const raw: [string, string][] = [];
+    const sipperRaw = sipperWireNumbers(accessories.sipper, body.sipperDecimalText);
+    const samplerRaw = samplerWireNumbers(accessories.legacyAutoSampler, body.autoSamplerDecimalText);
+    if (accessories.sipper && sipperRaw.length) raw.push(['sipper', objectWire(accessories.sipper, sipperRaw)]);
+    if (accessories.legacyAutoSampler && samplerRaw.length) raw.push(['legacyAutoSampler', objectWire(accessories.legacyAutoSampler, samplerRaw)]);
+    if (raw.length) replacements.push(['accessories', objectWire(accessories, raw)]);
+  }
 
   return replacements.length ? objectWire(body, [['configuration', objectWire(configuration, replacements)]])
     : JSON.stringify(body);

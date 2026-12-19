@@ -705,6 +705,12 @@ export interface components {
       downloadUrl: string;
       createdAtUtc: string;
     };
+    AutoSamplerDecimalText: {
+      probeDepthMm?: null | string;
+      fillSeconds?: null | string;
+      purgeSeconds?: null | string;
+      delaySeconds?: null | string;
+    };
     BeginScanRequest: {
       instrumentId: null | string;
     };
@@ -853,6 +859,7 @@ export interface components {
       scanningQuantDecimalText?: null | components["schemas"]["ScanningQuantDecimalText"];
       thermalDecimalText?: null | components["schemas"]["ThermalDecimalText"];
       sipperDecimalText?: null | components["schemas"]["SipperDecimalText"];
+      autoSamplerDecimalText?: null | components["schemas"]["AutoSamplerDecimalText"];
     };
     CreateMethodFolderRequest: {
       name: null | string;
@@ -1799,6 +1806,7 @@ export interface components {
       scanningQuantDecimalText?: null | components["schemas"]["ScanningQuantDecimalText"];
       thermalDecimalText?: null | components["schemas"]["ThermalDecimalText"];
       sipperDecimalText?: null | components["schemas"]["SipperDecimalText"];
+      autoSamplerDecimalText?: null | components["schemas"]["AutoSamplerDecimalText"];
     };
     SaveWorkflowDraft: {
       expectedVersion: number;
@@ -1985,6 +1993,7 @@ export interface components {
       scanningQuantDecimalText?: null | components["schemas"]["ScanningQuantDecimalText"];
       thermalDecimalText?: null | components["schemas"]["ThermalDecimalText"];
       sipperDecimalText?: null | components["schemas"]["SipperDecimalText"];
+      autoSamplerDecimalText?: null | components["schemas"]["AutoSamplerDecimalText"];
     };
     WavelengthQuantSettings: {
       componentName: string;
@@ -2021,6 +2030,7 @@ export interface components {
       scanningQuantDecimalText?: null | components["schemas"]["ScanningQuantDecimalText"];
       thermalDecimalText?: null | components["schemas"]["ThermalDecimalText"];
       sipperDecimalText?: null | components["schemas"]["SipperDecimalText"];
+      autoSamplerDecimalText?: null | components["schemas"]["AutoSamplerDecimalText"];
     };
     WavelengthScanMethodRevision: {
       revisionId: string;

@@ -306,12 +306,19 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             }
             : null;
 
-    private static WavelengthScanMethodDetail ProjectDecimalWire(WavelengthScanMethodDetail detail) =>
-        SipperDecimalWire.Project(ThermalDecimalWire.Project(ScanningQuantDecimalWire.Project(TimeDriveDecimalWire.Project(WavelengthDecimalWire.Project(detail)))));
+    private static WavelengthScanMethodDetail ProjectDecimalWire(WavelengthScanMethodDetail detail)
+    {
+        detail = WavelengthDecimalWire.Project(detail);
+        detail = TimeDriveDecimalWire.Project(detail);
+        detail = ScanningQuantDecimalWire.Project(detail);
+        detail = ThermalDecimalWire.Project(detail);
+        detail = SipperDecimalWire.Project(detail);
+        return AutoSamplerDecimalWire.Project(detail);
+    }
 
     private static (MethodConfiguration Configuration, MethodValidationIssue? Issue) ReadDecimalWire(
         MethodConfiguration configuration, IReadOnlyList<MethodWavelengthDecimalText>? wavelengths,
-        IReadOnlyList<MethodTimeDriveDecimalText>? timeDrive, ScanningQuantDecimalText? scanningQuant, ThermalDecimalText? thermal, SipperDecimalText? sipper)
+        IReadOnlyList<MethodTimeDriveDecimalText>? timeDrive, ScanningQuantDecimalText? scanningQuant, ThermalDecimalText? thermal, SipperDecimalText? sipper, AutoSamplerDecimalText? sampler)
     {
         var (normalized, issue) = WavelengthDecimalWire.Read(configuration, wavelengths);
         if (issue is not null) return (normalized, issue);
@@ -320,13 +327,15 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         (normalized, issue) = ScanningQuantDecimalWire.Read(normalized, scanningQuant);
         if (issue is not null) return (normalized, issue);
         (normalized, issue) = ThermalDecimalWire.Read(normalized, thermal);
-        return issue is null ? SipperDecimalWire.Read(normalized, sipper) : (normalized, issue);
+        if (issue is not null) return (normalized, issue);
+        (normalized, issue) = SipperDecimalWire.Read(normalized, sipper);
+        return issue is null ? AutoSamplerDecimalWire.Read(normalized, sampler) : (normalized, issue);
     }
 
     public MethodValidationResult ValidateDraft(ValidateMethodDraftRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText, request.ScanningQuantDecimalText, request.ThermalDecimalText, request.SipperDecimalText);
+        var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText, request.ScanningQuantDecimalText, request.ThermalDecimalText, request.SipperDecimalText, request.AutoSamplerDecimalText);
         return precisionIssue is null
             ? MethodConfigurationRules.Validate(request.Name?.Trim(), request.Description?.Trim(), configuration)
             : new(false, null, null, [precisionIssue]);
@@ -377,7 +386,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
 
         var name = request.Name?.Trim() ?? string.Empty;
         var description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
-        var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText, request.ScanningQuantDecimalText, request.ThermalDecimalText, request.SipperDecimalText);
+        var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText, request.ScanningQuantDecimalText, request.ThermalDecimalText, request.SipperDecimalText, request.AutoSamplerDecimalText);
         if (precisionIssue is not null) return new(Issues: [precisionIssue]);
         var origin = request.Origin;
         var newFolder = request.NewFolder is { } proposed ? proposed with { Name = proposed.Name?.Trim() } : null;
@@ -513,7 +522,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
     {
         var normalizedName = request.Name?.Trim() ?? string.Empty;
         var normalizedDescription = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
-        var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText, request.ScanningQuantDecimalText, request.ThermalDecimalText, request.SipperDecimalText);
+        var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText, request.ScanningQuantDecimalText, request.ThermalDecimalText, request.SipperDecimalText, request.AutoSamplerDecimalText);
         if (precisionIssue is not null) return new(Issues: [precisionIssue]);
         var validation = MethodConfigurationRules.Validate(normalizedName, normalizedDescription, configuration, draftOnly: true);
         if (!validation.IsValid)

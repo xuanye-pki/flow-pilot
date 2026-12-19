@@ -366,7 +366,7 @@ export function MethodEditorWorkspace({
       ...(placementChanged ? { sampleTemplate: assignSampleCells(current.sampleTemplate, holder, 'remap') } : {}),
     });
   }
-  function updateAutoSampler(next: AutoSampler, raw?: SamplerDraftInputs) {
+  function updateAutoSampler(next: AutoSampler, raw?: SamplerDraftInputs, accepted?: SamplerDraftInputs) {
     controller.session.commitPendingEdit?.();
     const current = controller.store.getState();
     const previous = current.fields.accessories?.legacyAutoSampler;
@@ -377,6 +377,7 @@ export function MethodEditorWorkspace({
     const patch: Partial<MethodFormFields> = {
       accessories: { ...current.fields.accessories, legacyAutoSampler: next },
       ...(raw === undefined ? {} : { samplerDraftInputs: raw }),
+      ...(accepted === undefined ? {} : { autoSamplerDecimalText: { ...current.fields.autoSamplerDecimalText, ...accepted } }),
       ...(adjustment ? { sampleTemplate: adjustment.template } : {}),
     };
     const autozeroChange: [number, number] | undefined = previous?.enabled && next.enabled &&
@@ -945,7 +946,7 @@ export function MethodEditorWorkspace({
                 <MethodAccessoriesSection accessories={fields.accessories} counts={cellCounts}
                   fieldErrors={fieldErrors} focusRef={setFieldRef}
                   onChange={(holder) => applyAccessories((current) => changeTemperatureHolder(current, holder, baseCellCounts))} />
-                <MethodAutoSamplerSection capability={samplerCapability} value={legacyAutoSampler} raw={fields.samplerDraftInputs}
+                <MethodAutoSamplerSection capability={samplerCapability} value={legacyAutoSampler} raw={fields.samplerDraftInputs} exact={fields.autoSamplerDecimalText}
                   conflict={cellChanger?.enabled === true || (peltier?.enabled === true && peltier.kind === 'PTCK')}
                   fieldErrors={fieldErrors} focusRef={setFieldRef} onChange={updateAutoSampler} />
                 {temperature && <MethodPeltierSection capability={temperature} value={peltier} raw={fields.temperatureDraftInputs}

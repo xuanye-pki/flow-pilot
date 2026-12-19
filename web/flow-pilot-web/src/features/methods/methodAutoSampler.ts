@@ -1,5 +1,6 @@
 import type { components } from '../../infrastructure/http/generated/schema';
 import { parseNumberDraft } from '../../shared/ui/inputs/numberDraft';
+import { accessoryDefaultText } from './methodAccessoryDecimals';
 import type { MethodValidationIssue } from './methodApi';
 import { inheritsTargetTemperature } from './methodTemperature';
 import type { SampleRow, SampleTemplate } from './methodSampleTemplate';
@@ -12,6 +13,7 @@ export const AUTO_SAMPLER_PATH = 'configuration.accessories.legacyAutoSampler';
 export const SAMPLER_VALUES = ['probeDepthMm', 'fillSeconds', 'purgeSeconds', 'delaySeconds'] as const;
 export type SamplerValue = typeof SAMPLER_VALUES[number];
 export type SamplerDraftInputs = Partial<Record<SamplerValue, string>>;
+export type AutoSamplerDecimalText = Schemas['AutoSamplerDecimalText'];
 export const samplerRowColumns = [
   { field: 'position', title: '进样位置', aliases: ['Position [AutoSampler]', 'asSampleCell', 'AutoSampler Position'] },
   { field: 'returnPosition', title: '归位位置', aliases: ['Return Position [AutoSampler]', 'asReturnCell'] },
@@ -68,11 +70,44 @@ export function samplerRawNumber(text: string, min?: number, max?: number): numb
   return text.length <= 64 && parseNumberDraft(text, { min, max, allowScientificNotation: true }).status === 'valid' ? Number(text) : undefined;
 }
 
+export function consistentAutoSamplerProjection(settings: AutoSampler | null | undefined,
+  projection: unknown): projection is AutoSamplerDecimalText | undefined | null {
+  if (!SAMPLER_VALUES.some(field => settings?.[field] != null)) return projection == null;
+  if (!projection || typeof projection !== 'object' || Array.isArray(projection)) return false;
+  const values = projection as Record<string, unknown>;
+  if (Object.keys(values).some(key => !SAMPLER_VALUES.some(field => field === key))) return false;
+  return SAMPLER_VALUES.every(field => {
+    const alias = settings?.[field], text = values[field];
+    return alias == null ? text == null : typeof text === 'string' && accessoryDefaultText(text) === text && Number(text) === alias;
+  });
+}
+
+export function samplerTextForSettings(settings: AutoSampler | null | undefined,
+  accepted?: AutoSamplerDecimalText | null): AutoSamplerDecimalText | undefined {
+  const text: AutoSamplerDecimalText = {};
+  for (const field of SAMPLER_VALUES) {
+    const value = settings?.[field];
+    if (value == null) continue;
+    const previous = accepted?.[field];
+    const exact = previous != null && Number(previous) === value ? previous : accessoryDefaultText(String(value));
+    if (exact !== undefined) text[field] = exact;
+  }
+  return Object.keys(text).length ? text : undefined;
+}
+
+export function samplerWireNumbers(settings: AutoSampler | null | undefined, text?: AutoSamplerDecimalText | null) {
+  if (!text || !consistentAutoSamplerProjection(settings, text)) return [];
+  return SAMPLER_VALUES.flatMap(field => {
+    const alias = settings?.[field], exact = text[field];
+    return alias != null && exact != null && accessoryDefaultText(String(alias)) === undefined ? [[field, exact] as const] : [];
+  });
+}
+
 export function samplerDraftIssues(settings: AutoSampler | null | undefined, raw: SamplerDraftInputs | undefined): MethodValidationIssue[] {
   if (!settings?.enabled || !raw) return [];
   return SAMPLER_VALUES.flatMap((field) => {
     const text = raw[field];
-    if (text === undefined || samplerRawNumber(text, 0, field === 'probeDepthMm' ? 152 : 9999) !== undefined) return [];
+    if (text === undefined || accessoryDefaultText(text, 0, field === 'probeDepthMm' ? 152 : 9999) !== undefined) return [];
     return [{ field: `${AUTO_SAMPLER_PATH}.${field}`, severity: 'error', code: 'InvalidAutoSamplerNumber', message: '请输入有效的自动进样器参数。' }];
   });
 }
