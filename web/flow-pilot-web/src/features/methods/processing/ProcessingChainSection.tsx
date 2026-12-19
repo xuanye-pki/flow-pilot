@@ -25,7 +25,7 @@ import { EquationFormulaFields } from './EquationFormulaFields';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
 import type { MethodIssueLocation } from '../MethodIssuesInspector';
 import {
-  allowedStepTypes, downstreamSteps, emptyProcessing, maxStepsPerChain,
+  allowedStepTypes, downstreamSteps, emptyProcessing, maxStepsPerChain, processingSections,
   newProcessingStep, stepTypes, type StepParameter, type ProcessingAxisRange, type ChainKey, type ProcessingConfiguration, type ProcessingStep, type StepType,
 } from './processingChains';
 
@@ -92,6 +92,8 @@ export function ProcessingChainSection({
     ['Smooth', 'Derivative', 'Normalize', 'Arithmetic', 'Difference', 'ConvertX', 'ConvertY', 'Interpolate', 'PeakTable'].includes(step.type)) ? previewPorts : undefined;
   const allSteps = [...configuration.preProcessChain, ...configuration.postProcessChain];
   const types = allowedStepTypes(methodType, chain);
+  const referenceLabels = new Map(processingSections(methodType).flatMap(({ key, label }) =>
+    configuration[key].map((step, index) => [step.id, `${step.name.trim() || '(Unnamed step)'} · ${label} #${index + 1}`] as const)));
   const selectedIndex = Math.max(0, steps.findIndex(({ id }) => id === selectedId));
   const selected = steps[selectedIndex];
   const selectedSpec: { label: string; parameters: StepParameter[] } | undefined = selected ? stepTypes[selected.type as StepType] : undefined;
@@ -307,17 +309,21 @@ export function ProcessingChainSection({
                   <Checkbox size="small" checked={checked} sx={{ p: 0.5 }} onChange={(_, on) => edit(selected.id, {
                     dependsOn: on ? [...selected.dependsOn, step.id] : selected.dependsOn.filter((id) => id !== step.id),
                   })} />
-                  <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{step.name}</Typography>
+                  <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{referenceLabels.get(step.id) ?? step.name}</Typography>
                 </Box>;
               })}
-              {invalidDependencies.map((id) => <Stack key={id} direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 0.5 }}>
-                <Typography variant="caption" color="error" sx={{ overflowWrap: 'anywhere' }}>
-                  Unavailable reference: {allSteps.find((step) => step.id === id)?.name ?? id}
-                </Typography>
-                <Button size="small" onClick={() => edit(selected.id, {
-                  dependsOn: selected.dependsOn.filter((dependency) => dependency !== id),
-                })}>Remove</Button>
-              </Stack>)}
+              {invalidDependencies.map((id) => {
+                const reference = referenceLabels.get(id);
+                const reason = !reference ? '' : earlier.some((step) => step.id === id) ? ' (disabled)' : ' (not earlier)';
+                return <Stack key={id} direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 0.5 }}>
+                  <Typography variant="caption" color="error" sx={{ overflowWrap: 'anywhere' }}>
+                    Unavailable reference: {reference ?? id}{reason}
+                  </Typography>
+                  <Button size="small" onClick={() => edit(selected.id, {
+                    dependsOn: selected.dependsOn.filter((dependency) => dependency !== id),
+                  })}>Remove</Button>
+                </Stack>;
+              })}
             </Box>
           </Stack>
         </Box>}
@@ -343,7 +349,7 @@ export function ProcessingChainSection({
               {step.name || '(Unnamed step)'}{step.enabled ? '' : ' (disabled)'}
             </Typography>) : <Typography variant="caption" color="text.secondary">No later steps.</Typography>}
             {affected.length > 0 && <Typography variant="caption" sx={{ overflowWrap: 'anywhere' }}>
-              Explicit dependents: {affected.map(({ name }) => name || '(Unnamed step)').join(', ')}
+              Explicit dependents: {affected.map(({ id, name }) => referenceLabels.get(id) ?? name).join(', ')}
             </Typography>}
           </>}
           {revision && <Typography variant="caption" color="text.secondary" title={revision}>
@@ -378,7 +384,7 @@ export function ProcessingChainSection({
       <DialogTitle id="processing-delete-title">Delete referenced step?</DialogTitle>
       <DialogContent>
         <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
-          {directRefs.map(({ name }) => name).join(', ')} will have unresolved references. Resolve them before saving.
+          {directRefs.map(({ id, name }) => referenceLabels.get(id) ?? name).join(', ')} will have unresolved references. Resolve them before saving.
         </Typography>
       </DialogContent>
       <DialogActions>
