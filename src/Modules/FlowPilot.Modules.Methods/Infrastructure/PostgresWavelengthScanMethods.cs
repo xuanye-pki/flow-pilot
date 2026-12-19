@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Dapper;
 using FlowPilot.Modules.Methods.Contracts;
 using FlowPilot.Modules.Methods.Domain;
@@ -60,6 +61,10 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
         """;
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { AllowOutOfOrderMetadataProperties = true };
+    private static readonly JsonSerializerOptions ReceiptComparisonOptions = new(JsonOptions)
+    {
+        NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
+    };
 
     private const string FolderColumns = "folder_id AS FolderId, parent_folder_id AS ParentFolderId, name AS Name";
 
@@ -237,14 +242,10 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
         var name = request.Name?.Trim() ?? string.Empty;
         var description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
         var configuration = request.Configuration;
-        var validation = MethodConfigurationRules.Validate(name, description, configuration, draftOnly: true);
-        if (!validation.IsValid)
-            return new(Issues: validation.Issues);
-
-        var requestJson = JsonSerializer.Serialize(new
+        var requestContent = new
         {
             Name = name, Description = description, Configuration = configuration, request.FolderId, Actor = updatedBy,
-        }, JsonOptions);
+        };
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
@@ -255,18 +256,26 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
             """, new { request.RequestId }, transaction, cancellationToken: ct));
 
         var replay = await connection.QuerySingleOrDefaultAsync<CreationReceipt>(new CommandDefinition("""
-            SELECT create_response::text AS ResponseJson, create_request = CAST(@RequestJson AS jsonb) AS Matches
+            SELECT create_response::text AS ResponseJson, create_request::text AS RequestJson
             FROM wavelength_scan_methods WHERE create_request_id = @RequestId;
-            """, new { request.RequestId, RequestJson = requestJson }, transaction, cancellationToken: ct));
+            """, new { request.RequestId }, transaction, cancellationToken: ct));
         if (replay is not null)
         {
-            if (!replay.Matches)
+            // An acknowledged save can predate the current business rules. Compare JSON without
+            // casting the unvalidated payload to JSONB. NULs and overflowed doubles can be
+            // compared here but were never accepted for persistence.
+            var candidate = JsonSerializer.SerializeToElement(requestContent, ReceiptComparisonOptions);
+            if (!JsonElement.DeepEquals(Deserialize<JsonElement>(replay.RequestJson), candidate))
                 return new(RequestConflict: true);
 
             var original = Deserialize<WavelengthScanMethodDetail>(replay.ResponseJson);
             await transaction.CommitAsync(ct);
             return new(Method: original);
         }
+
+        var validation = MethodConfigurationRules.Validate(name, description, configuration, draftOnly: true);
+        if (!validation.IsValid)
+            return new(Issues: validation.Issues);
 
         if (!await FolderExistsAsync(connection, request.FolderId, transaction, ct))
         {
@@ -306,11 +315,13 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
             """, new
         {
             row.MethodId, row.MethodCode, row.AcquisitionType, row.MethodType, row.Name, row.Description,
-            row.DraftVersion, row.DraftConfigurationJson, request.RequestId, RequestJson = requestJson,
+            row.DraftVersion, row.DraftConfigurationJson, request.RequestId,
+            RequestJson = JsonSerializer.Serialize(requestContent, JsonOptions),
             ResponseJson = JsonSerializer.Serialize(originalResponse, JsonOptions),
             row.CreatedAtUtc, row.UpdatedAtUtc, row.FolderId, row.UpdatedBy,
         }, transaction: transaction, cancellationToken: ct));
 
+        await AppendDraftVersionAsync(connection, transaction, row, ct);
         await transaction.CommitAsync(ct);
         return new(Method: originalResponse);
     }
@@ -318,6 +329,11 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
     public async Task<WavelengthScanMethodDetail?> GetMethodAsync(Guid methodId, CancellationToken ct = default)
     {
         await using var connection = new NpgsqlConnection(connectionString);
+        return await ReadMethodAsync(connection, methodId, ct);
+    }
+
+    private static async Task<WavelengthScanMethodDetail?> ReadMethodAsync(NpgsqlConnection connection, Guid methodId, CancellationToken ct)
+    {
         var row = await connection.QuerySingleOrDefaultAsync<MethodRow>(new CommandDefinition($"""
             SELECT {MethodColumns}
             FROM wavelength_scan_methods
@@ -348,6 +364,8 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
         }
 
         await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
         var updated = await connection.QuerySingleOrDefaultAsync<MethodRow>(new CommandDefinition($"""
             UPDATE wavelength_scan_methods
             SET name = @Name,
@@ -371,11 +389,12 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
             MethodType = request.Configuration.Type,
             request.Configuration.InstrumentModel,
             UpdatedBy = updatedBy,
-        }, cancellationToken: ct));
+        }, transaction: transaction, cancellationToken: ct));
 
         if (updated is null)
         {
-            var current = await GetMethodAsync(methodId, ct);
+            await transaction.RollbackAsync(ct);
+            var current = await ReadMethodAsync(connection, methodId, ct);
             if (current is null) return new(NotFound: true);
             return current.Configuration.Type != request.Configuration.Type ||
                 current.Configuration.InstrumentModel != request.Configuration.InstrumentModel
@@ -383,9 +402,21 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
                 : new(CurrentMethod: current);
         }
 
-        var revisions = await ListMethodRevisionSummariesAsync(connection, null, methodId, ct);
+        await AppendDraftVersionAsync(connection, transaction, updated, ct);
+        var revisions = await ListMethodRevisionSummariesAsync(connection, transaction, methodId, ct);
+        await transaction.CommitAsync(ct);
         return new SaveWavelengthScanMethodDraftResult(Method: ToDetail(updated, revisions));
     }
+
+    private static Task AppendDraftVersionAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, MethodRow row, CancellationToken ct) =>
+        connection.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO wavelength_scan_method_draft_versions (
+                method_id, draft_version, name, description, draft_configuration, saved_at_utc, saved_by
+            )
+            VALUES (
+                @MethodId, @DraftVersion, @Name, @Description, CAST(@DraftConfigurationJson AS jsonb), @UpdatedAtUtc, @UpdatedBy
+            );
+            """, row, transaction: transaction, cancellationToken: ct));
 
     public async Task<MethodValidationResult?> ValidateMethodDraftAsync(
         Guid methodId,
@@ -462,7 +493,7 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
         }
 
         var draftParams = configuration.Acquisition;
-        var validation = MpWavelengthScanMethodRules.ValidateForPublish(
+        var validation = MpWavelengthScanMethodRules.Validate(
             methodRow.Name,
             methodRow.Description,
             draftParams);
@@ -677,7 +708,7 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
     private static T Deserialize<T>(string json) =>
         JsonSerializer.Deserialize<T>(json, JsonOptions) ?? throw new InvalidDataException($"Missing stored {typeof(T).Name}.");
 
-    private sealed record CreationReceipt(string ResponseJson, bool Matches);
+    private sealed record CreationReceipt(string ResponseJson, string RequestJson);
 
     private sealed record NewMethodIdentity(long SequenceNumber, DateTime TimestampUtc);
 

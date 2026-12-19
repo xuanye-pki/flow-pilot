@@ -79,6 +79,14 @@ public static class OpenApiSetup
 
             options.AddSchemaTransformer(async (schema, context, ct) =>
             {
+                if (context.JsonTypeInfo.Type == typeof(MethodValidationIssue) &&
+                    schema.Properties?.TryGetValue("severity", out var issueSeverity) == true &&
+                    issueSeverity is OpenApiSchema severity)
+                {
+                    severity.Type = JsonSchemaType.String;
+                    (schema.Required ??= new HashSet<string>(StringComparer.Ordinal)).Add("severity");
+                }
+
                 if (typeof(MethodConfiguration).IsAssignableFrom(context.JsonTypeInfo.Type) &&
                     schema.Properties?.ContainsKey("methodType") == true)
                 {

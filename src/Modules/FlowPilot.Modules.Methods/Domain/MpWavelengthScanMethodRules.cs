@@ -118,37 +118,11 @@ internal static class MpWavelengthScanMethodRules
             "Slit bandwidth must be one of 0.5, 1.0, 2.0, or 4.0 nm.");
     }
 
-    public static IReadOnlyList<MethodValidationIssue> CheckDraft(
+    public static MethodValidationResult Validate(
         string? name,
         string? description,
-        MpWavelengthScanParameters parameters)
-    {
-        var issues = new List<MethodValidationIssue>();
-        ValidateMetadata(name, description, issues);
-
-        if (parameters is null)
-        {
-            issues.Add(new MethodValidationIssue("parameters", "MissingParameters", "必须提供方法参数。"));
-            return issues;
-        }
-
-        if (parameters.MeasurementMode is not null && parameters.MeasurementMode.Contains('\0', StringComparison.Ordinal))
-        {
-            issues.Add(new MethodValidationIssue("measurementMode", "InvalidCharacters", "测量模式包含非法空字符。"));
-        }
-
-        CheckFiniteNumber(parameters.StartWavelengthNm, "startWavelengthNm", "起始波长", issues);
-        CheckFiniteNumber(parameters.EndWavelengthNm, "endWavelengthNm", "结束波长", issues);
-        CheckFiniteNumber(parameters.IntervalNm, "intervalNm", "采点间隔", issues);
-        CheckFiniteNumber(parameters.SlitBandwidthNm, "slitBandwidthNm", "狭缝带宽", issues);
-
-        return issues;
-    }
-
-    public static MethodValidationResult ValidateForPublish(
-        string? name,
-        string? description,
-        MpWavelengthScanParameters parameters)
+        MpWavelengthScanParameters parameters,
+        bool allowIncompleteLampSetup = false)
     {
         var issues = new List<MethodValidationIssue>();
         ValidateMetadata(name, description, issues);
@@ -225,7 +199,7 @@ internal static class MpWavelengthScanMethodRules
                 "Lambda 35 Peak 仅支持 0.5、1.0、2.0 或 4.0 nm 狭缝带宽。"));
         }
 
-        if (!parameters.UvLampEnabled && !parameters.VisibleLampEnabled)
+        if (!allowIncompleteLampSetup && !parameters.UvLampEnabled && !parameters.VisibleLampEnabled)
         {
             issues.Add(new MethodValidationIssue(
                 "uvLampEnabled",
@@ -234,17 +208,14 @@ internal static class MpWavelengthScanMethodRules
         }
 
         var dualLamp = parameters.UvLampEnabled && parameters.VisibleLampEnabled;
-        if (dualLamp)
+        if (dualLamp && (parameters.LampSwitchWavelengthNm is null
+            ? !allowIncompleteLampSetup
+            : parameters.LampSwitchWavelengthNm is < MinLampSwitchWavelengthNm or > MaxLampSwitchWavelengthNm))
         {
-            if (parameters.LampSwitchWavelengthNm is not { } switchNm ||
-                switchNm < MinLampSwitchWavelengthNm ||
-                switchNm > MaxLampSwitchWavelengthNm)
-            {
-                issues.Add(new MethodValidationIssue(
-                    "lampSwitchWavelengthNm",
-                    "InvalidLampSwitchWavelength",
-                    $"双灯模式下，灯切换波长必须为 {MinLampSwitchWavelengthNm} 至 {MaxLampSwitchWavelengthNm} nm 之间的整数。"));
-            }
+            issues.Add(new MethodValidationIssue(
+                "lampSwitchWavelengthNm",
+                "InvalidLampSwitchWavelength",
+                $"双灯模式下，灯切换波长必须为 {MinLampSwitchWavelengthNm} 至 {MaxLampSwitchWavelengthNm} nm 之间的整数。"));
         }
 
         var effectiveSwitch = ResolveEffectiveLampSwitchWavelengthNm(parameters);
@@ -298,14 +269,6 @@ internal static class MpWavelengthScanMethodRules
                     "InvalidMethodDescription",
                     $"方法说明不能超过 {MaxDescriptionLength} 个字符。"));
             }
-        }
-    }
-
-    private static void CheckFiniteNumber(double value, string field, string label, List<MethodValidationIssue> issues)
-    {
-        if (!double.IsFinite(value))
-        {
-            issues.Add(new MethodValidationIssue(field, "InvalidNumber", $"{label}必须为有效数值。"));
         }
     }
 

@@ -25,7 +25,10 @@ public sealed record MpWavelengthScanParameters(
 public sealed record MethodValidationIssue(
     string Field,
     string Code,
-    string Message);
+    string Message)
+{
+    public string Severity => "error";
+}
 
 public sealed record MethodValidationResult(
     bool IsValid,

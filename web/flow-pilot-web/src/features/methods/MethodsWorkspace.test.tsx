@@ -86,11 +86,12 @@ function createFakeMethodServer(initialMethods: ScanMethodDetail[] = []): {
   ): MethodValidationResult => {
     const issues = [];
     if (!name.trim()) {
-      issues.push({ field: 'name', code: 'InvalidMethodName', message: '方法名称不能为空。' });
+      issues.push({ severity: 'error', field: 'name', code: 'InvalidMethodName', message: '方法名称不能为空。' });
     }
     const speed = capabilitiesFixture.speeds.find((s) => s.code === params.scanSpeedCode);
     if (speed && params.intervalNm < speed.minIntervalNm) {
       issues.push({
+        severity: 'error',
         field: 'intervalNm',
         code: 'IntervalSpeedMismatch',
         message: `在 ${speed.speedNmPerMin} nm/min 速度下，采点间隔必须为 ${speed.minIntervalNm} 至 ${speed.maxIntervalNm} nm。`,

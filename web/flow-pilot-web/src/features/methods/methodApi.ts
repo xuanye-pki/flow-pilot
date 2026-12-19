@@ -31,7 +31,7 @@ function readIssues(value: unknown): MethodValidationIssue[] {
       typeof item.code === 'string' &&
       typeof item.message === 'string'
     ) {
-      issues.push({ field: item.field, code: item.code, message: item.message });
+      issues.push({ field: item.field, code: item.code, message: item.message, severity: typeof item.severity === 'string' ? item.severity : 'error' });
     }
   }
   return issues;

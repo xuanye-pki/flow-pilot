@@ -5385,7 +5385,8 @@
         "required": [
           "field",
           "code",
-          "message"
+          "message",
+          "severity"
         ],
         "type": "object",
         "properties": {
@@ -5396,6 +5397,9 @@
             "type": "string"
           },
           "message": {
+            "type": "string"
+          },
+          "severity": {
             "type": "string"
           }
         }

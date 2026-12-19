@@ -985,6 +985,7 @@ export interface components {
       field: string;
       code: string;
       message: string;
+      severity: string;
     };
     MethodValidationResult: {
       isValid: boolean;

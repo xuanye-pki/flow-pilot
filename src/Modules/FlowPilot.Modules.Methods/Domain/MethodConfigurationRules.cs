@@ -32,12 +32,7 @@ internal static class MethodConfigurationRules
             return new(false, null, null, issues);
 
         if (configuration is ScanMethodConfiguration { InstrumentModel: ScanModel } scan)
-        {
-            if (!draftOnly)
-                return MpWavelengthScanMethodRules.ValidateForPublish(name, description, scan.Acquisition);
-            var scanIssues = MpWavelengthScanMethodRules.CheckDraft(name, description, scan.Acquisition);
-            return new(scanIssues.Count == 0, null, null, scanIssues);
-        }
+            return MpWavelengthScanMethodRules.Validate(name, description, scan.Acquisition, allowIncompleteLampSetup: draftOnly);
 
         void Check(bool condition, string field, string message)
         {

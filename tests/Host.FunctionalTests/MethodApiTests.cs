@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Dapper;
@@ -252,6 +253,171 @@ public sealed class MethodApiTests
         Assert.Equal(2L, reopened["draftVersion"]!.GetValue<long>());
         Assert.Equal("吸光度基准方法-已编辑", reopened["name"]!.GetValue<string>());
         Assert.Equal(780, reopened["configuration"]!["acquisition"]!["startWavelengthNm"]!.GetValue<double>());
+    }
+
+    [Fact]
+    public async Task VersionUpgradeKeepsOriginalFirstSaveReceiptEvenWhenOldInputIsNowRejected()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString)) return;
+
+        var methodId = Guid.NewGuid();
+        var requestId = Guid.NewGuid();
+        const string name = "Accepted by the 0023 draft rules";
+        var oldParameters = ValidParameters();
+        oldParameters["startWavelengthNm"] = 712.351;
+        var originalConfiguration = MethodTestBody.Scan(oldParameters);
+        var currentConfiguration = MethodTestBody.Scan();
+        var time = new DateTimeOffset(2026, 12, 19, 0, 0, 0, TimeSpan.Zero);
+        var webJson = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var originalRequest = new
+        {
+            name, Description = (string?)null, configuration = originalConfiguration, FolderId = (Guid?)null, Actor = (string?)null,
+        };
+        var originalResponse = new
+        {
+            methodId, MethodCode = "M-001", name, Description = (string?)null, AcquisitionType = "MpWavelengthScan",
+            DraftVersion = 1, configuration = originalConfiguration, EffectiveLampSwitchWavelengthNm = 340,
+            HasUnpublishedChanges = true, LatestPublishedRevision = (object?)null, Revisions = Array.Empty<object>(),
+            CreatedAtUtc = time, UpdatedAtUtc = time, MethodType = "Scan", FolderId = (Guid?)null, UpdatedBy = (string?)null,
+        };
+        var serializedReceipt = JsonSerializer.Serialize(originalResponse, webJson);
+        await using var fixture = await MethodApiFixture.StartAsync(connectionString,
+            beforeDraftHistory: connection => connection.ExecuteAsync("""
+                INSERT INTO wavelength_scan_methods (
+                    method_id, method_code, acquisition_type, method_type, name, draft_version, draft_configuration,
+                    create_request_id, create_request, create_response, created_at_utc, updated_at_utc
+                )
+                VALUES (
+                    @MethodId, 'M-001', 'MpWavelengthScan', 'Scan', 'Current v4 draft', 4, CAST(@Configuration AS jsonb),
+                    @RequestId, CAST(@Request AS jsonb), CAST(@Receipt AS jsonb), @Created, @Updated
+                );
+                """, new
+                {
+                    MethodId = methodId, RequestId = requestId, Request = JsonSerializer.Serialize(originalRequest, webJson),
+                    Receipt = serializedReceipt, Configuration = JsonSerializer.Serialize(currentConfiguration, webJson),
+                    Created = time, Updated = time.AddDays(1),
+                }));
+        using var client = fixture.CreateClient();
+        var url = $"{MethodsUrl}/{methodId}";
+        var before = await client.GetFromJsonAsync<JsonObject>(url);
+        Assert.Equal(4, before!["draftVersion"]!.GetValue<int>());
+        var beforeHistory = Assert.Single(await fixture.ReadDraftVersionsAsync(methodId));
+        Assert.Equal(4, beforeHistory.Version);
+
+        using var replay = await client.PostAsJsonAsync(MethodsUrl, new { requestId, name = $" {name} ", configuration = originalConfiguration });
+        Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
+        Assert.EndsWith(url, replay.Headers.Location?.ToString());
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(serializedReceipt), await replay.Content.ReadFromJsonAsync<JsonObject>()));
+
+        using var changed = await client.PostAsJsonAsync(MethodsUrl, new { requestId, name = "Changed\0Name", configuration = originalConfiguration });
+        Assert.Equal(HttpStatusCode.Conflict, changed.StatusCode);
+        Assert.Equal("MethodCreateRequestConflict", (await changed.Content.ReadFromJsonAsync<JsonObject>())!["code"]!.GetValue<string>());
+        using var fresh = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name, configuration = originalConfiguration });
+        Assert.Equal(HttpStatusCode.BadRequest, fresh.StatusCode);
+        Assert.Equal("WavelengthPrecisionExceeded", (await fresh.Content.ReadFromJsonAsync<JsonObject>())!["issues"]![0]!["code"]!.GetValue<string>());
+
+        var overflowJson = JsonSerializer.Serialize(new
+        {
+            requestId = Guid.NewGuid(), name, configuration = originalConfiguration,
+        }, webJson).Replace("712.351", "1e999", StringComparison.Ordinal);
+        using var overflowBody = new StringContent(overflowJson, Encoding.UTF8, "application/json");
+        using var overflow = await client.PostAsync(MethodsUrl, overflowBody);
+        Assert.Equal(HttpStatusCode.BadRequest, overflow.StatusCode);
+
+        Assert.Single((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
+        Assert.True(JsonNode.DeepEquals(before, await client.GetFromJsonAsync<JsonObject>(url)));
+        Assert.Equal(beforeHistory, Assert.Single(await fixture.ReadDraftVersionsAsync(methodId)));
+    }
+
+    [Fact]
+    public async Task ScanValidationAndVersionedDraftSavesUseTheSameFieldRules()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString)) return;
+
+        await using var fixture = await MethodApiFixture.StartAsync(connectionString, oneConnection: true);
+        using var client = fixture.CreateClient();
+        const string name = "B2 precision scan";
+        var valid = ValidParameters();
+        valid["startWavelengthNm"] = 712.35;
+        valid["endWavelengthNm"] = 212.10;
+        valid["intervalNm"] = 0.25;
+        valid["lampSwitchWavelengthNm"] = 345;
+        var candidate = MethodTestBody.Scan(valid);
+
+        using var noIdResponse = await client.PostAsJsonAsync($"{MethodsUrl}/validate", new { name, configuration = candidate });
+        noIdResponse.EnsureSuccessStatusCode();
+        var noIdValidation = (await noIdResponse.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.True(noIdValidation["isValid"]!.GetValue<bool>());
+        Assert.Equal(2002, noIdValidation["expectedPointCount"]!.GetValue<int>());
+        Assert.Equal(345, noIdValidation["effectiveLampSwitchWavelengthNm"]!.GetValue<int>());
+        Assert.Empty((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
+
+        using var create = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name, configuration = MethodTestBody.Scan() });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var first = (await create.Content.ReadFromJsonAsync<JsonObject>())!;
+        var methodId = first["methodId"]!.GetValue<Guid>();
+        var url = $"{MethodsUrl}/{methodId}";
+        var initialSnapshot = Assert.Single(await fixture.ReadDraftVersionsAsync(methodId));
+        Assert.Equal(1, initialSnapshot.Version);
+        Assert.True(JsonNode.DeepEquals(first["configuration"], JsonNode.Parse(initialSnapshot.Configuration)));
+        var invalid = valid.DeepClone().AsObject();
+        invalid["startWavelengthNm"] = 712.351;
+        invalid["endWavelengthNm"] = 1100.01;
+        var rejectedConfiguration = MethodTestBody.Scan(invalid);
+        using var validationA = await client.PostAsJsonAsync($"{MethodsUrl}/validate", new { name, configuration = rejectedConfiguration });
+        using var validationB = await client.PostAsJsonAsync($"{url}/validate", new { name, configuration = rejectedConfiguration });
+        validationA.EnsureSuccessStatusCode();
+        validationB.EnsureSuccessStatusCode();
+        var rejected = (await validationA.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.True(JsonNode.DeepEquals(rejected, await validationB.Content.ReadFromJsonAsync<JsonObject>()));
+        Assert.False(rejected["isValid"]!.GetValue<bool>());
+        Assert.Null(rejected["expectedPointCount"]);
+        Assert.Collection(rejected["issues"]!.AsArray(),
+            issue => AssertIssue(issue!, "startWavelengthNm", "WavelengthPrecisionExceeded"),
+            issue => AssertIssue(issue!, "endWavelengthNm", "WavelengthOutOfRange"));
+
+        using var rejectSave = await client.PutAsJsonAsync($"{url}/draft",
+            new { name, expectedDraftVersion = 1, configuration = rejectedConfiguration });
+        Assert.Equal(HttpStatusCode.BadRequest, rejectSave.StatusCode);
+        var saveError = (await rejectSave.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.True(JsonNode.DeepEquals(rejected["issues"], saveError["issues"]));
+        Assert.True(JsonNode.DeepEquals(first, await client.GetFromJsonAsync<JsonObject>(url)));
+        Assert.Equal(initialSnapshot, Assert.Single(await fixture.ReadDraftVersionsAsync(methodId)));
+
+        using var save = await client.PutAsJsonAsync($"{url}/draft",
+            new { name, expectedDraftVersion = 1, configuration = candidate });
+        save.EnsureSuccessStatusCode();
+        var second = (await save.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal(2, second["draftVersion"]!.GetValue<int>());
+        using var stale = await client.PutAsJsonAsync($"{url}/draft",
+            new { name, expectedDraftVersion = 1, configuration = MethodTestBody.Scan() });
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        var conflict = (await stale.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.True(JsonNode.DeepEquals(second, conflict["currentDraft"]));
+        using var missing = await client.PutAsJsonAsync($"{MethodsUrl}/{Guid.NewGuid()}/draft",
+            new { name, expectedDraftVersion = 1, configuration = candidate });
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.True(JsonNode.DeepEquals(second, await client.GetFromJsonAsync<JsonObject>(url)));
+        Assert.Collection(await fixture.ReadDraftVersionsAsync(methodId),
+            snapshot => Assert.Equal(initialSnapshot, snapshot),
+            snapshot =>
+            {
+                Assert.Equal(2, snapshot.Version);
+                Assert.True(JsonNode.DeepEquals(second["configuration"], JsonNode.Parse(snapshot.Configuration)));
+            });
+
+        using var storedValidation = await client.PostAsync($"{url}/validate", null);
+        storedValidation.EnsureSuccessStatusCode();
+        Assert.True(JsonNode.DeepEquals(noIdValidation, await storedValidation.Content.ReadFromJsonAsync<JsonObject>()));
+
+        static void AssertIssue(JsonNode issue, string field, string code)
+        {
+            Assert.Equal(field, issue["field"]!.GetValue<string>());
+            Assert.Equal(code, issue["code"]!.GetValue<string>());
+            Assert.Equal("error", issue["severity"]!.GetValue<string>());
+        }
     }
 
     [Fact]
@@ -620,10 +786,15 @@ public sealed class MethodApiTests
         private readonly string _connectionString;
         private readonly WebApplication _app;
 
-        private MethodApiFixture(string connectionString)
+        private MethodApiFixture(string connectionString, bool oneConnection)
         {
             _connectionString = connectionString;
-            var settings = new NpgsqlConnectionStringBuilder(connectionString) { SearchPath = _schema, Pooling = false };
+            var settings = new NpgsqlConnectionStringBuilder(connectionString) { SearchPath = _schema, Pooling = oneConnection };
+            if (oneConnection)
+            {
+                settings.MaxPoolSize = 1;
+                settings.Timeout = 5;
+            }
             var builder = WebApplication.CreateBuilder();
             builder.WebHost.UseTestServer();
             builder.Logging.ClearProviders();
@@ -636,14 +807,33 @@ public sealed class MethodApiTests
 
         public HttpClient CreateClient() => _app.GetTestClient();
 
-        public static async Task<MethodApiFixture> StartAsync(string connectionString)
+        public async Task<IReadOnlyList<(long Version, string Configuration)>> ReadDraftVersionsAsync(Guid methodId)
         {
-            var fixture = new MethodApiFixture(connectionString);
+            await using var connection = new NpgsqlConnection(_connectionString);
+            return (await connection.QueryAsync<(long, string)>($"""
+                SELECT draft_version, draft_configuration::text
+                FROM {_schema}.wavelength_scan_method_draft_versions
+                WHERE method_id = @MethodId ORDER BY draft_version;
+                """, new { MethodId = methodId })).ToArray();
+        }
+
+        public static async Task<MethodApiFixture> StartAsync(
+            string connectionString, bool oneConnection = false, Func<NpgsqlConnection, Task>? beforeDraftHistory = null)
+        {
+            var fixture = new MethodApiFixture(connectionString, oneConnection);
             try
             {
                 var assembly = typeof(MethodEndpoints).Assembly;
-                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql" })
+                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql", "0024_method_draft_versions.sql" })
                 {
+                    if (file == "0024_method_draft_versions.sql" && beforeDraftHistory is not null)
+                    {
+                        var legacySettings = new NpgsqlConnectionStringBuilder(connectionString) { SearchPath = fixture._schema, Pooling = false };
+                        await using var legacyConnection = new NpgsqlConnection(legacySettings.ConnectionString);
+                        await legacyConnection.OpenAsync();
+                        await beforeDraftHistory(legacyConnection);
+                    }
+
                     var migration = Assert.Single(assembly.GetManifestResourceNames(),
                         name => name.EndsWith($".Persistence.Migrations.{file}", StringComparison.Ordinal));
                     using var stream = assembly.GetManifestResourceStream(migration)!;

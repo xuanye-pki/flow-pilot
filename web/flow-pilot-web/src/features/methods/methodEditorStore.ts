@@ -164,22 +164,22 @@ function parseDraftInputs(fields: MethodFormFields): {
   const issues: MethodValidationIssue[] = [];
   const trimmedName = fields.name.trim();
   if (!trimmedName) {
-    issues.push({ field: 'name', code: 'InvalidMethodName', message: '方法名称不能为空。' });
+    issues.push({ severity: 'error', field: 'name', code: 'InvalidMethodName', message: '方法名称不能为空。' });
   }
 
   const start = parseStrictFiniteNumber(fields.startWavelengthInput);
   if (start === null) {
-    issues.push({ field: 'startWavelengthNm', code: 'InvalidNumber', message: '起始波长必须为有效数值。' });
+    issues.push({ severity: 'error', field: 'startWavelengthNm', code: 'InvalidNumber', message: '起始波长必须为有效数值。' });
   }
 
   const end = parseStrictFiniteNumber(fields.endWavelengthInput);
   if (end === null) {
-    issues.push({ field: 'endWavelengthNm', code: 'InvalidNumber', message: '结束波长必须为有效数值。' });
+    issues.push({ severity: 'error', field: 'endWavelengthNm', code: 'InvalidNumber', message: '结束波长必须为有效数值。' });
   }
 
   const interval = parseStrictFiniteNumber(fields.intervalInput);
   if (interval === null) {
-    issues.push({ field: 'intervalNm', code: 'InvalidNumber', message: '采点间隔必须为有效数值。' });
+    issues.push({ severity: 'error', field: 'intervalNm', code: 'InvalidNumber', message: '采点间隔必须为有效数值。' });
   }
 
   const dualLamp = fields.uvLampEnabled && fields.visibleLampEnabled;
@@ -188,7 +188,7 @@ function parseDraftInputs(fields: MethodFormFields): {
     const parsedSwitch = parseStrictInteger(fields.lampSwitchWavelengthInput);
     if (parsedSwitch === null) {
       if (dualLamp) {
-        issues.push({ field: 'lampSwitchWavelengthNm', code: 'InvalidLampSwitchWavelength', message: '灯切换波长必须为整数。' });
+        issues.push({ severity: 'error', field: 'lampSwitchWavelengthNm', code: 'InvalidLampSwitchWavelength', message: '灯切换波长必须为整数。' });
       }
     } else {
       lampSwitch = parsedSwitch;
