@@ -98,6 +98,65 @@ public sealed class MethodEquationGeometryTests
         Assert.False(Assert.Single(MethodEquationPreview.Functions, function => function.Name == "MetaD").SupportsOfflinePreview);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SpectrumRegressionMatchesPinnedLinearFixtureAndKeepsNativeUnits(bool descending)
+    {
+        // Spectrum UV 95cca4f tests/processing.test.ts:280–306.
+        SpectralPreviewPoint[] points = [new(200, .2), new(250, .4), new(300, .6), new(350, .8)];
+        if (descending) Array.Reverse(points);
+        var spectrum = new SpectralPreviewReference("nm", descending ? "%T" : "A", points);
+        foreach (var (formula, value, unit) in new (string, double, string?)[]
+        {
+            ("Trend([curve])", .004, descending ? "%T/nm" : "A/nm"),
+            ("trend([CURVE], 350, 200)", .004, descending ? "%T/nm" : "A/nm"),
+            ("RCoeff([curve])", 1, null),
+            ("rCOEFF([curve], 250, 300)", 1, null),
+        })
+        {
+            AssertRegression(formula, spectrum, value, unit);
+        }
+    }
+
+    [Fact]
+    public void WineRegressionUsesRawStoredWindowPointsWithoutFittingMissingEdges()
+    {
+        // Independent decimal centered moments over the 101 explicitly selected reconstructed CSV points.
+        var spectrum = ReadWineFixture("chianti-1");
+        AssertRegression("Trend([curve], 500, 600)", spectrum, -.0050267769472685, "A/nm");
+        AssertRegression("RCoeff([curve], 600, 500)", spectrum, -.9683737498369429, null);
+
+        var irregular = new SpectralPreviewReference("nm", "A", [new(500, 40), new(512, 6), new(517, 4), new(530, 20)]);
+        AssertRegression("Trend([curve], 529, 502)", irregular, -.4, "A/nm");
+        AssertRegression("RCoeff([curve], 502, 529)", irregular, -1, null);
+        Refuses("Trend([curve], 515, 520)", irregular, "Invalid", "InsufficientSpectrumRegressionPoints", 0, 5);
+        Refuses("RCoeff([curve], 501, 509)", irregular, "Invalid", "InsufficientSpectrumRegressionPoints", 0, 6);
+    }
+
+    [Fact]
+    public void SpectrumRegressionDistinguishesFlatTraceFromUndefinedRegressionAndValidatesBounds()
+    {
+        var spectrum = new SpectralPreviewReference("nm", "A", [new(1000, 1e18), new(1100, 1e18)]);
+        AssertRegression("Trend([curve], 1000, 1100)", spectrum, 0, "A/nm");
+        Refuses("RCoeff([curve])", spectrum, "Invalid", "UndefinedCorrelation", 0, 6);
+        Refuses("Trend([curve], 1000)", spectrum, "Invalid", "WrongArgumentCount", 0, 5);
+        var outside = "Trend([curve], 1000, 1100.000001)";
+        Refuses(outside, spectrum, "Invalid", "SpectrumWindowOutsideRange", outside.IndexOf("1100", StringComparison.Ordinal), 11);
+        Refuses("Trend([curve])", spectrum with { Points = [new(1000, 0), new(1000.0000001, 1)] },
+            "Invalid", "UndefinedGradient", 0, 5);
+        Refuses("Trend([curve])", spectrum with { Points = [new(1000, -double.MaxValue), new(1100, double.MaxValue)] },
+            "Invalid", "NonFiniteResult", 0, 5);
+    }
+
+    private static void AssertRegression(string formula, SpectralPreviewReference spectrum, double expected, string? unit)
+    {
+        var result = Evaluate(formula, spectrum);
+        Assert.Equal("Ready", result.State);
+        Assert.Equal(unit, result.Unit);
+        Assert.Equal(expected, Assert.IsType<double>(result.Scalar), 13);
+    }
+
     [Fact]
     public void SinglePointKeepsGeometryOtherThanIntervalUndefined()
     {
@@ -160,6 +219,8 @@ public sealed class MethodEquationGeometryTests
     [InlineData("Height")]
     [InlineData("MaxHt")]
     [InlineData("PeakX")]
+    [InlineData("Trend")]
+    [InlineData("RCoeff")]
     public void PublicNumericEvaluatorAndCatalogueDoNotAdmitTheInternalGeometry(string name)
     {
         Assert.False(Assert.Single(MethodEquationPreview.Functions, function => function.Name == name).SupportsOfflinePreview);

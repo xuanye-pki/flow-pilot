@@ -73,7 +73,7 @@ internal static class NumericMethodEquation
     {
         if (tree is not Call call || !NumericEquationCatalog.ByName.TryGetValue(call.Name, out var function) ||
             function.Name is not ("Npts" or "Start" or "End" or "Interval" or "Yval" or "Ymax" or "Ymin" or "XYmax" or "XYmin" or
-                "Area" or "Xval" or "Height" or "MaxHt" or "MetaD"))
+                "Area" or "Xval" or "Height" or "MaxHt" or "MetaD" or "Trend" or "RCoeff"))
             throw Error(tree.Span, "SpectrumGeometrySignatureUnavailable",
                 "Use one supported call with an explicit spectrum operand.", "Unsupported");
         var length = call.Arguments.Length;
@@ -84,7 +84,7 @@ internal static class NumericMethodEquation
                 "This preview supports only the default Xval direction and interpolation.", "Unsupported");
         var (validArity, hint) = function.Name switch
         {
-            "Ymax" or "Ymin" or "XYmax" or "XYmin" => (length is 1 or 3, "a spectrum and either both wavelength limits or neither"),
+            "Ymax" or "Ymin" or "XYmax" or "XYmin" or "Trend" or "RCoeff" => (length is 1 or 3, "a spectrum and either both wavelength limits or neither"),
             "Yval" => (length == 2, "a spectrum and a wavelength in nm"),
             "MetaD" => (length == 2, "a spectrum and a quoted geometry key"),
             "Area" => (length == 3, "a spectrum and both wavelength limits"),
@@ -115,6 +115,8 @@ internal static class NumericMethodEquation
         var points = spectrum.Points;
         if (function.Name is "Ymax" or "Ymin" or "XYmax" or "XYmin")
             return ReadExtremum(call, function.Name, input.XUnit, input.YUnit, points);
+        if (function.Name is "Trend" or "RCoeff")
+            return ReadSpectrumRegression(call, correlation: function.Name == "RCoeff", input.XUnit, input.YUnit, points);
         if (function.Name == "Area")
             return ReadArea(call, input.XUnit, input.YUnit, points);
         if (function.Name == "Xval")
@@ -211,6 +213,17 @@ internal static class NumericMethodEquation
         var best = SelectStoredExtremum(call.Span, StoredPoints(points, window), maximum: function is "Ymax" or "XYmax");
         var returnX = function is "XYmax" or "XYmin";
         return new(null, returnX ? xUnit : yUnit, false, Finite(returnX ? best.X : best.Y!.Value, call.Span));
+    }
+
+    private static Value ReadSpectrumRegression(Call call, bool correlation, string xUnit, string yUnit,
+        IReadOnlyList<SpectralPreviewPoint> points)
+    {
+        var window = call.Arguments.Length == 3 ? ReadWindow(call.Arguments[1], call.Arguments[2], points) : ((double, double)?)null;
+        var pairs = StoredPoints(points, window).Select(point => (point.X, point.Y!.Value)).ToArray();
+        var unit = correlation ? null : $"{yUnit}/{xUnit}";
+        return new(null, unit, false, pairs.Length < 2
+            ? new(null, call.Span.Issue("InsufficientSpectrumRegressionPoints", "At least two stored spectrum points are required."))
+            : LinearRegression(pairs, correlation, call.Span));
     }
 
     private static SpectralPreviewPoint SelectStoredExtremum(Span at, IEnumerable<SpectralPreviewPoint> points, bool maximum)
@@ -489,10 +502,13 @@ internal static class NumericMethodEquation
                 pairs.Add(useRightOrder ? (paired, value) : (value, paired));
 
         Value Result(Number number) => new(MergeScope(left.Scope, right.Scope), null, true, number);
-        Value Failed(string code, string message) => Result(new(null, at.Issue(code, message)));
         if (pairs.Count < 2)
-            return Failed("InsufficientNumericPairs", "At least two finite pairs with the same sample IDs are required.");
+            return Result(new(null, at.Issue("InsufficientNumericPairs", "At least two finite pairs with the same sample IDs are required.")));
+        return Result(LinearRegression(pairs, correlation, at));
+    }
 
+    private static Number LinearRegression(IReadOnlyList<(double X, double Y)> pairs, bool correlation, Span at)
+    {
         var origin = pairs[0];
         // A rounded mean of repeated large values can fabricate variance. Check raw constants and
         // center finite offsets instead of summing large absolute coordinates.
@@ -500,7 +516,7 @@ internal static class NumericMethodEquation
             return Undefined();
         var meanX = pairs.Average(pair => pair.X - origin.X);
         var meanY = pairs.Average(pair => pair.Y - origin.Y);
-        if (!double.IsFinite(meanX) || !double.IsFinite(meanY)) return Result(Finite(double.NaN, at));
+        if (!double.IsFinite(meanX) || !double.IsFinite(meanY)) return Finite(double.NaN, at);
         double xx = 0, yy = 0, xy = 0;
         foreach (var (x, y) in pairs)
         {
@@ -510,7 +526,7 @@ internal static class NumericMethodEquation
             xy += dx * dy;
             if (correlation) yy += dy * dy;
         }
-        if (!double.IsFinite(xx) || !double.IsFinite(xy)) return Result(Finite(double.NaN, at));
+        if (!double.IsFinite(xx) || !double.IsFinite(xy)) return Finite(double.NaN, at);
 
         // The pin uses zero at its 1e-12 fallback threshold. Refuse these undefined/near-degenerate cases
         // rather than present a plausible zero; a constant response still gives a valid zero slope.
@@ -522,15 +538,15 @@ internal static class NumericMethodEquation
             // Keep the pinned order for ordinary values; root each factor only to avoid product overflow.
             denominator = double.IsFinite(varianceProduct) ? Math.Sqrt(varianceProduct) : Math.Sqrt(xx) * Math.Sqrt(yy);
         }
-        if (!double.IsFinite(denominator)) return Result(Finite(double.NaN, at));
+        if (!double.IsFinite(denominator)) return Finite(double.NaN, at);
         if (denominator <= degenerationThreshold) return Undefined();
         var result = xy / denominator;
         // Finite floating-point roundoff must not produce a correlation outside its mathematical bounds.
-        return Result(Finite(correlation && double.IsFinite(result) ? Math.Clamp(result, -1d, 1d) : result, at));
+        return Finite(correlation && double.IsFinite(result) ? Math.Clamp(result, -1d, 1d) : result, at);
 
-        Value Undefined() => correlation
-            ? Failed("UndefinedCorrelation", "Correlation requires both inputs to have sufficient variation.")
-            : Failed("UndefinedGradient", "Gradient requires the x input to have sufficient variation.");
+        Number Undefined() => correlation
+            ? new(null, at.Issue("UndefinedCorrelation", "Correlation requires both inputs to have sufficient variation."))
+            : new(null, at.Issue("UndefinedGradient", "Gradient requires the x input to have sufficient variation."));
     }
 
     private static FormulaError SeriesRequired(Call call, int index) =>

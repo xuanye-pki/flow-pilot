@@ -111,6 +111,7 @@ public sealed partial class MethodApiTests
             ("Interval([Spectrum])", 2, "nm"), ("Yval([Spectrum], 251)", 3, "%T"),
             ("MetaD([Spectrum], \"npts\")", 4, null), ("MetaD([Spectrum], 'start')", 250, "nm"),
             ("MetaD([Spectrum], \"END\")", 260, "nm"), ("MetaD([Spectrum], ' interval ')", 2, "nm"),
+            ("Trend([Spectrum], 255, 252)", 1d / 3d, "%T/nm"), ("RCoeff([Spectrum], 252, 255)", 1, null),
             ("Ymax([Spectrum], 255, 252)", 6, "%T"), ("Ymin([Spectrum])", 1, "%T"),
             ("XYmax([Spectrum])", 260, "nm"), ("XYmin([Spectrum])", 250, "nm"),
             ("Area([Spectrum], 250, 252)", 6, "%T·nm"), ("Xval([Spectrum], 3)", 251, "nm"),
@@ -138,6 +139,7 @@ public sealed partial class MethodApiTests
             ("  MetaD([Spectrum], 10)", "SpectrumGeometryMetadataLiteralRequired", 20),
             ("  Yval([Spectrum], 500)", "SpectrumWavelengthOutsideRange", 19),
             ("  Yval([Other], 251)", "UnboundOperand", 7),
+            ("  Trend([Spectrum], 251, 253)", "InsufficientSpectrumRegressionPoints", 2),
             ("  PeakX([Spectrum])", "SpectrumGeometrySignatureUnavailable", 2),
             ("  Area([Spectrum], 250, 252, 251)", "SpectrumAreaBaselineUnavailable", 2),
         })
