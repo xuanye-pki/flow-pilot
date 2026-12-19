@@ -28,6 +28,7 @@ type Diagnostic = components['schemas']['EquationPreviewDiagnostic'];
 const isMissing = (diagnostic: Diagnostic) => diagnostic.code === 'MissingNumericValue' ||
   diagnostic.code === 'MissingSampleValue' || diagnostic.code === 'MissingReferenceValue';
 type PreviewValues = components['schemas']['EquationPreviewOperandValues'];
+type PreviewRequest = components['schemas']['EquationPreviewRequest'];
 type Catalog = components['schemas']['EquationFunctionCatalogResponse'];
 const api = createApiClient();
 const initialFormula: Formula = { kind: 'Formula', text: '', operands: [] };
@@ -52,6 +53,20 @@ function operandValues(operand: Operand, raw: string | undefined): PreviewValues
     return { sampleId: sampleId.trim(), value: numeric(value) };
   });
   return [{ name: operand.name, scalar: null, rows }];
+}
+
+const isNegativeZero = (value: number | null) => Object.is(value, -0);
+const displayNumeric = (value: number) => isNegativeZero(value) ? '-0' : value;
+
+function serializeSignedZeroPreview({ equation, values }: PreviewRequest): string {
+  // JSON.stringify(-0) writes 0; the sign changes Atan2 on the negative x-axis.
+  const number = (value: number | null) => isNegativeZero(value) ? '-0.0' : JSON.stringify(value);
+  const operands = values.map(({ name, scalar, rows }) => {
+    const wireRows = rows === null ? 'null' : `[${rows.map(({ sampleId, value }) =>
+      `{"sampleId":${JSON.stringify(sampleId)},"value":${number(value)}}`).join(',')}]`;
+    return `{"name":${JSON.stringify(name)},"scalar":${number(scalar)},"rows":${wireRows}}`;
+  });
+  return `{"equation":${JSON.stringify(equation)},"values":[${operands.join(',')}]}`;
 }
 
 export function EquationFormulaFields({ formula, onChange, fieldError }: {
@@ -91,9 +106,10 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
     setRunning(true);
     setPreview(undefined);
     try {
-      const { data } = await api.POST('/api/methods/equation-preview', {
-        body: { equation: definition, values: definition.operands.flatMap((operand) => operandValues(operand, values[previewKey(operand)])) },
-      });
+      const body = { equation: definition, values: definition.operands.flatMap((operand) => operandValues(operand, values[previewKey(operand)])) };
+      const signedZero = body.values.some(({ scalar, rows }) => isNegativeZero(scalar) || rows?.some((row) => isNegativeZero(row.value)));
+      const { data } = await api.POST('/api/methods/equation-preview',
+        signedZero ? { body, bodySerializer: serializeSignedZeroPreview } : { body });
       if (generation.current === token) setPreview({ key, result: requireData(data) });
     } catch (error) {
       if (generation.current === token) setPreview({ key, error: error instanceof Error ? error.message : 'Equation preview failed.' });
@@ -190,14 +206,14 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
         }>{diagnostic.message}</Alert>}
         {displayed?.result?.state === 'Ready' && <Stack spacing={0.5}>
           <Typography variant="caption">{displayed.result.target}{displayed.result.unit ? ` · ${displayed.result.unit}` : ''}</Typography>
-          {displayed.result.scalar != null && <Typography variant="body2" component="output">{displayed.result.scalar}</Typography>}
+          {displayed.result.scalar != null && <Typography variant="body2" component="output">{displayNumeric(displayed.result.scalar)}</Typography>}
           {displayed.result.rows && <Box component="table" aria-label="Offline Equation rows" sx={{ width: '100%', textAlign: 'left', tableLayout: 'fixed', overflowWrap: 'anywhere' }}>
             <thead><tr><th scope="col">Sample ID</th><th scope="col">Value</th></tr></thead>
             <tbody>{displayed.result.rows.map((row) => {
               const issue = row.diagnostic;
               const missing = issue && isMissing(issue);
               return <tr key={row.sampleId}>
-                <td>{row.sampleId}</td><td>{row.value ?? '—'}{issue && (missing
+                <td>{row.sampleId}</td><td>{row.value == null ? '—' : displayNumeric(row.value)}{issue && (missing
                   ? <Typography component="span" variant="caption" color="text.secondary" title={issue.message}> · Missing</Typography>
                   : <Stack spacing={0.25} sx={{ alignItems: 'flex-start' }}>
                     <Typography variant="caption" color="error">{issue.message}</Typography>
@@ -214,6 +230,9 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
       aria-labelledby="equation-functions-title">
       <DialogTitle id="equation-functions-title">Equation functions</DialogTitle>
       <DialogContent dividers>
+        {catalog?.functions.some((item) => item.name === 'Atan2' && item.supportsOfflinePreview) && <Typography variant="caption" color="text.secondary">
+          Trigonometric angles are in radians. Atan2 takes y, then x.
+        </Typography>}
         {catalogError && <Alert severity="error">{catalogError}</Alert>}
         {!catalog && !catalogError && <Typography variant="body2">Loading…</Typography>}
         {catalog && <Box component="table" aria-label="Pinned Spectrum UV function inventory" sx={{ width: '100%', textAlign: 'left' }}>

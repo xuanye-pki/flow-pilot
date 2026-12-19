@@ -147,6 +147,10 @@ internal static class NumericMethodEquation
             return Lift(first, args[1], null, at, (x, b) => x > 0 && b > 0 && b != 1
                 ? Finite(Math.Log(x) / Math.Log(b), at) : DomainFailure("Log needs positive values and a base other than 1."));
 
+        // Spectrum UV passes y before x; the existing numeric lift preserves sample identity and missing operands.
+        if (function.Name == "Atan2")
+            return Lift(first, args[1], null, at, (y, x) => Finite(Math.Atan2(y, x), at));
+
         return Map(first, number => number.Value is not double x ? number : function.Name switch
         {
             "Exp" => Finite(Math.Exp(x), at),
@@ -154,6 +158,18 @@ internal static class NumericMethodEquation
             "Ln" when x > 0 => Finite(Math.Log(x), at),
             "Sqr" => Finite(x * x, at),
             "Sqrt" when x >= 0 => Finite(Math.Sqrt(x), at),
+            "Sin" => Finite(Math.Sin(x), at),
+            "Sinh" => Finite(Math.Sinh(x), at),
+            "Asin" => x is >= -1 and <= 1 ? Finite(Math.Asin(x), at) : DomainFailure("Asin requires a value from -1 to 1."),
+            "Asinh" => Finite(Math.Asinh(x), at),
+            "Cos" => Finite(Math.Cos(x), at),
+            "Cosh" => Finite(Math.Cosh(x), at),
+            "Acos" => x is >= -1 and <= 1 ? Finite(Math.Acos(x), at) : DomainFailure("Acos requires a value from -1 to 1."),
+            "Acosh" => x >= 1 ? Finite(Math.Acosh(x), at) : DomainFailure("Acosh requires a value greater than or equal to 1."),
+            "Tan" => Finite(Math.Tan(x), at),
+            "Tanh" => Finite(Math.Tanh(x), at),
+            "Atan" => Finite(Math.Atan(x), at),
+            "Atanh" => x is > -1 and < 1 ? Finite(Math.Atanh(x), at) : DomainFailure("Atanh requires a value strictly between -1 and 1."),
             _ => DomainFailure($"{function.Name} is undefined for this input."),
         });
     }

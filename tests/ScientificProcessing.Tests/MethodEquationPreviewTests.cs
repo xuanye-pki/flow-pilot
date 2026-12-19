@@ -141,7 +141,8 @@ public sealed class MethodEquationPreviewTests
         Assert.Equal(47, functions.Count);
         Assert.Equal(new[] { 20, 6, 21 }, functions.GroupBy(x => x.Category).Select(c => c.Count()));
         Assert.Equal(47, functions.Select(f => f.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count());
-        Assert.Equal(new[] { "Mean", "SD", "RMS", "Exp", "Log", "Ln", "Sqr", "Sqrt", "Pi", "Max", "Min" },
+        Assert.Equal(new[] { "Mean", "SD", "RMS", "Exp", "Log", "Ln", "Sqr", "Sqrt",
+            "Sin", "Sinh", "Asin", "Asinh", "Cos", "Cosh", "Acos", "Acosh", "Tan", "Tanh", "Atan", "Atanh", "Atan2", "Pi", "Max", "Min" },
             functions.Where(f => f.SupportsOfflinePreview).Select(f => f.Name));
         Assert.Equal("FormulaTooDeep", MethodEquationPreview.Evaluate(new string('(', 33) + "1" + new string(')', 33), []).Diagnostic!.Code);
         Assert.Equal("TooManyFunctionArguments", MethodEquationPreview.Evaluate("Max(" + string.Join(',', Enumerable.Repeat("1", 17)) + ")", []).Diagnostic!.Code);

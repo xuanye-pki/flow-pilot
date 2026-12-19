@@ -102,16 +102,47 @@ describe('Method Equation offline authoring', () => {
     expect([formula.selectionStart, formula.selectionEnd]).toEqual([2, 6]);
   });
 
+  it('keeps signed preview operands and literal labels intact through serialization', async () => {
+    const user = userEvent.setup();
+    editor();
+    const name = 'Y "SIGNED_ZERO"';
+    const sampleId = 'row "-0.0"';
+    const text = `Atan2([${name}], -1)`;
+    fireEvent.change(screen.getByRole('textbox', { name: 'Formula' }), { target: { value: text } });
+    await user.click(screen.getByRole('button', { name: 'Add input' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name · 1' }), { target: { value: name } });
+    await user.click(screen.getByRole('combobox', { name: 'Shape · 1' }));
+    await user.click(screen.getByRole('option', { name: 'Numeric series' }));
+    fireEvent.change(screen.getByRole('textbox', { name: `Preview value: ${name}` }),
+      { target: { value: `${sampleId},-0\npos,0` } });
+    post.mockResolvedValueOnce({ data: { state: 'Ready', target: 'Sample', rows: [
+      { sampleId, value: -Math.PI }, { sampleId: 'pos', value: Math.PI },
+    ] } });
+    await user.click(screen.getByRole('button', { name: 'Calculate Equation Preview' }));
+    expect(await screen.findByText(String(-Math.PI))).toBeInTheDocument();
+    const request = post.mock.lastCall?.[1];
+    const wire = request.bodySerializer(request.body);
+    expect(wire).toContain('"value":-0.0');
+    const actual = JSON.parse(wire);
+    expect(actual.equation.text).toBe(text);
+    expect(actual.equation.operands[0].name).toBe(name);
+    expect(actual.values[0].rows[0].sampleId).toBe(sampleId);
+    expect(Object.is(actual.values[0].rows[0].value, -0)).toBe(true);
+    expect(Object.is(actual.values[0].rows[1].value, 0)).toBe(true);
+  });
+
   it('lists the pinned catalogue without enabling an unsupported function', async () => {
     const user = userEvent.setup();
-    get.mockResolvedValueOnce({ data: { version: 'equation-numeric-preview/1', functions: [
+    get.mockResolvedValueOnce({ data: { version: 'equation-numeric-preview/2', functions: [
       { name: 'Mean', category: 'Statistics', spectrumUvMinArguments: 1, previewMaxArguments: 1, supportsOfflinePreview: true },
+      { name: 'Atan2', category: 'Math & Trig', spectrumUvMinArguments: 2, previewMaxArguments: 2, supportsOfflinePreview: true },
       { name: 'Yval', category: 'Spectroscopy', spectrumUvMinArguments: 2, previewMaxArguments: null, supportsOfflinePreview: false },
     ] } });
     editor();
     await user.click(screen.getByRole('button', { name: 'Functions' }));
     expect(await screen.findByRole('row', { name: 'Mean Statistics 1 arguments' })).toBeInTheDocument();
     expect(screen.getByRole('row', { name: 'Yval Spectroscopy Not available' })).toBeInTheDocument();
+    expect(screen.getByText('Trigonometric angles are in radians. Atan2 takes y, then x.')).toBeInTheDocument();
     expect(get).toHaveBeenCalledWith('/api/methods/equation-functions');
   });
 });
