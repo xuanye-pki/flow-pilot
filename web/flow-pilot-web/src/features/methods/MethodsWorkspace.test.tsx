@@ -742,6 +742,86 @@ describe('Method Library and Editor Workspaces', () => {
     expect(api.saveDraft).toHaveBeenCalledTimes(1);
   }, 20_000);
 
+  it('routes Ctrl or Command Shift+S to the guarded method Save As without changing ordinary Save', async () => {
+    const user = userEvent.setup();
+    const name = 'Shortcut Scan';
+    const method: ScanMethodDetail = {
+      methodId: 'm1', methodCode: 'M-001', name, description: null, acquisitionType: 'MpWavelengthScan',
+      draftVersion: 1, hasUnpublishedChanges: true, effectiveLampSwitchWavelengthNm: 340,
+      latestPublishedRevision: null, revisions: [], createdAtUtc: '2026-12-07T08:00:00Z', updatedAtUtc: '2026-12-07T08:00:00Z',
+      configuration: scanConfiguration({
+        startWavelengthNm: 600, endWavelengthNm: 400, intervalNm: 1, scanSpeedCode: 7,
+        measurementMode: 'Absorbance', slitBandwidthNm: 2, uvLampEnabled: true,
+        visibleLampEnabled: true, lampSwitchWavelengthNm: 340,
+      }),
+    };
+    const { api } = createFakeMethodServer([method]);
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+    const active = () => within(screen.getByRole('tabpanel'));
+    const shiftSave = () => user.keyboard('{Control>}{Shift>}s{/Shift}{/Control}');
+    const saveAs = () => screen.queryByRole('dialog', { name: '另存为方法' });
+
+    await user.click(screen.getByRole('button', { name: '打开 方法库' }));
+    await shiftSave();
+    expect(saveAs()).not.toBeInTheDocument();
+    await user.click(await active().findByRole('button', { name: '打开 ' + name }));
+    await user.click(active().getByRole('button', { name: '采集' }));
+    const wavelength = active().getByRole('textbox', { name: '起始波长 (nm)' });
+    wavelength.focus();
+    fireEvent.change(wavelength, { target: { value: '620.' } });
+
+    await shiftSave();
+    const copy = within(await screen.findByRole('dialog', { name: '另存为方法' }));
+    expect(api.create).not.toHaveBeenCalled();
+    expect(api.saveDraft).not.toHaveBeenCalled();
+    const copyName = copy.getByRole('textbox', { name: '新方法名称' });
+    fireEvent.change(copyName, { target: { value: 'Keep typed copy name' } });
+    copyName.focus();
+    await user.keyboard('{Meta>}{Shift>}s{/Shift}{/Meta}');
+    await user.keyboard('{Control>}s{/Control}');
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(copyName).toHaveValue('Keep typed copy name');
+    expect(api.saveDraft).not.toHaveBeenCalled();
+    await user.click(copy.getByRole('button', { name: '保存独立副本' }));
+    expect(await copy.findByText('起始波长必须为有效数值。')).toBeInTheDocument();
+    expect(api.create).not.toHaveBeenCalled();
+    await user.click(copy.getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(saveAs()).not.toBeInTheDocument());
+    expect(wavelength).toHaveValue('620.');
+
+    fireEvent.change(wavelength, { target: { value: '620' } });
+    wavelength.focus();
+    await user.keyboard('{Control>}s{/Control}');
+    expect(await active().findByText(/草稿已保存/)).toBeInTheDocument();
+    expect(api.saveDraft).toHaveBeenCalledTimes(1);
+    await user.keyboard('{Meta>}{Shift>}s{/Shift}{/Meta}');
+    const metaCopy = within(await screen.findByRole('dialog', { name: '另存为方法' }));
+    await user.click(metaCopy.getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(saveAs()).not.toBeInTheDocument());
+
+    await user.click(active().getByRole('button', { name: '样品信息' }));
+    await user.click(active().getByRole('button', { name: 'Format Table' }));
+    expect(active().getByRole('heading', { name: 'Format Table · 样品表' })).toBeInTheDocument();
+    await shiftSave();
+    expect(saveAs()).not.toBeInTheDocument();
+    expect(active().getByRole('heading', { name: 'Format Table · 样品表' })).toBeInTheDocument();
+    await user.click(active().getByRole('button', { name: '取消' }));
+
+    await user.click(active().getByRole('button', { name: '发布' }));
+    const publish = within(await screen.findByRole('dialog', { name: '确认发布方法修订' }));
+    await shiftSave();
+    expect(saveAs()).not.toBeInTheDocument();
+    await user.click(publish.getByRole('button', { name: '确认发布' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await user.click(active().getByRole('button', { name: '版本历史' }));
+    await user.click(await active().findByRole('button', { name: '查看 V1 只读修订' }));
+    await active().findByText(/冻结只读副本/);
+    await shiftSave();
+    expect(saveAs()).not.toBeInTheDocument();
+    expect(api.create).not.toHaveBeenCalled();
+    expect(api.saveDraft).toHaveBeenCalledTimes(1);
+  }, 20_000);
+
   it('routes button, shortcut and modal save to current raw input; issues and section counts share focus targets', async () => {
     const user = userEvent.setup();
     const { api } = createFakeMethodServer();

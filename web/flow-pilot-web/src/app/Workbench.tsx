@@ -98,7 +98,10 @@ export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProp
       const key = event.key.toLowerCase();
       if (key === 's' && (session || blocked)) {
         event.preventDefault();
-        if (session && !blocked && !event.shiftKey) void saveDocumentSession(session);
+        if (session && !blocked) {
+          if (!event.shiftKey) void saveDocumentSession(session);
+          else if (!event.repeat) session.requestSaveAs?.();
+        }
       } else if (!blocked && !hasNativeTextHistory(owner)) {
         const action = key === 'z' && !event.shiftKey ? session?.undo
           : key === 'y' || (key === 'z' && event.shiftKey) ? session?.redo : undefined;

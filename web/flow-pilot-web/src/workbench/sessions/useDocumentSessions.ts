@@ -5,6 +5,7 @@ export interface DocumentSession {
   commitPendingEdit(): Promise<void> | undefined;
   closeState(): 'clean' | 'dirty' | 'saving' | 'resolve-edit';
   save(): Promise<boolean>;
+  requestSaveAs?(): void;
   undo?(): void;
   redo?(): void;
   release(): void;
