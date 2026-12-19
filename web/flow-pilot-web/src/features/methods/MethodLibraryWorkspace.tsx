@@ -602,6 +602,12 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const emptyMessage = onlyFavorites && !result?.canFavorite ? '登录后可以查看个人收藏。'
     : filtered ? '未找到匹配的方法。' : onlyFavorites ? '还没有收藏的方法。使用行操作中的星标添加。'
     : global || (folderId == null && noMethods) ? '暂无方法。点击“新建方法”创建草稿。' : '此文件夹暂无方法。';
+  const showTable = view === 'table' && (gridRows.length > 0 || (filtered && !listQuery.isError));
+  const emptyNotice = listQuery.isSuccess && rows.length === 0 && children.length === 0 ? (
+    <Alert severity="info" action={filtered && <Button size="small" onClick={clearFilters}>清除搜索</Button>}>
+      {emptyMessage}
+    </Alert>
+  ) : null;
 
   return (
     <Box className="wb-workspace" sx={{ height: '100%', overflow: 'hidden', bgcolor: 'background.paper' }}>
@@ -730,14 +736,13 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
               {listQuery.isError && <Alert severity="error" action={<Button size="small" onClick={() => void listQuery.refetch()}>重试</Button>}>
                 加载方法库失败：{listQuery.error instanceof ApiError ? listQuery.error.message : '无法连接 Server。'}
               </Alert>}
-              {listQuery.isSuccess && rows.length === 0 && children.length === 0 && <Alert severity="info"
-                action={filtered && <Button size="small" onClick={clearFilters}>清除搜索</Button>}>
-                {emptyMessage}
-              </Alert>}
-              {view === 'table' ? gridRows.length > 0 && (
-                <MethodLibraryGrid rows={gridRows} sort={sort} dense={dense} rowMetadata={global || Boolean(query)} onSort={changeSort}
+              {!showTable && emptyNotice}
+              {view === 'table' ? showTable && <>
+                <MethodLibraryGrid key={gridRows.length ? 'results' : 'headers-only'} rows={gridRows} sort={sort}
+                  dense={dense} rowMetadata={global || Boolean(query)} onSort={changeSort}
                   select={selectEntry} open={openEntry} menu={openEntryMenu} />
-              ) : (
+                {emptyNotice}
+              </> : (
                 <Box aria-label="方法库卡片" sx={{
                   display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 238px), 1fr))',
                   gap: '9px', alignItems: 'start', alignContent: 'start', bgcolor: 'var(--wb-bg)', minHeight: '100%', p: '13px',

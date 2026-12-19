@@ -69,6 +69,43 @@ const cell = (row: HTMLElement) => within(row).getByText(row.textContent?.includ
 
 
 describe('C1 method-library navigation and inspection', () => {
+  it('keeps the actual sortable table headers with zero filtered rows and preserves folder context', async () => {
+    const user = userEvent.setup();
+    const { api } = setup();
+    const results = () => within(screen.getByRole('region', { name: '方法列表' }));
+    await user.click(await tree().findByText('Biochemistry', { exact: true }));
+    expect(await results().findByRole('button', { name: '打开文件夹 DNA / Purity' })).toBeInTheDocument();
+    const search = screen.getByRole('textbox', { name: '搜索方法' });
+    fireEvent.change(search, { target: { value: 'M-999' } });
+    expect(await results().findByText('未找到匹配的方法。')).toBeInTheDocument();
+    const filteredGrid = within(await results().findByRole('grid', { name: '方法库列表' }));
+    expect(filteredGrid.getAllByRole('columnheader')).not.toHaveLength(0);
+    expect(filteredGrid.queryAllByRole('gridcell')).toHaveLength(0);
+    expect(results().queryByRole('button', { name: '打开文件夹 DNA / Purity' })).not.toBeInTheDocument();
+    expect(tree().getByRole('treeitem', { name: /DNA \/ Purity/ })).toBeInTheDocument();
+
+    filteredGrid.getByRole('button', { name: '按最后修改排序' }).focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(api.browseLibrary).toHaveBeenLastCalledWith(expect.objectContaining({
+      Query: 'M-999', FolderOnly: true, FolderId: 'science', Sort: 'modified', Descending: false, Page: 0,
+    })));
+    expect(await results().findByRole('button', { name: '按最后修改排序' })).toHaveAttribute('aria-pressed', 'true');
+    expect(await results().findByText('未找到匹配的方法。')).toBeInTheDocument();
+    expect(results().queryByText('No Rows To Show')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '卡片' }));
+    expect(results().getByText('未找到匹配的方法。')).toBeInTheDocument();
+    expect(results().queryByRole('grid')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '表格' }));
+    await user.click(results().getByRole('button', { name: '清除搜索' }));
+    expect(search).toHaveValue('');
+    expect(await results().findByRole('button', { name: '打开文件夹 DNA / Purity' })).toBeInTheDocument();
+    expect(path().getByRole('button', { name: /Biochemistry/ })).toHaveAttribute('aria-current', 'location');
+
+    await user.click(tree().getByText('Empty folder', { exact: true }));
+    expect(await results().findByText('此文件夹暂无方法。')).toBeInTheDocument();
+    expect(results().queryByRole('grid')).not.toBeInTheDocument();
+  }, 15_000);
 
   it('shows the actual offline Scan profile and energy mode without a native acquisition', async () => {
     setup((row): WavelengthScanMethodDetail => row === dna ? details(row) : {

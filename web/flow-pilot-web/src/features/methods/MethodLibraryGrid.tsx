@@ -36,6 +36,7 @@ type Props = {
 
 export function MethodLibraryGrid({ rows, sort, dense, rowMetadata, onSort, select, open, menu }: Props) {
   const theme = useWorkbenchGrid(dense);
+  const headerOnlyTheme = useMemo(() => theme.withParams({ autoHeightMinBodyHeight: 0 }), [theme]);
   const [api, setApi] = useState<GridApi<MethodGridRow>>();
 
   useEffect(() => {
@@ -72,7 +73,8 @@ export function MethodLibraryGrid({ rows, sort, dense, rowMetadata, onSort, sele
 
   return <div role="region" aria-label="方法库表格区域" style={{ minWidth: 0 }}>
     <AgGridReact<MethodGridRow>
-      modules={modules} theme={theme} rowHeight={rowMetadata ? (dense ? 54 : 60) : (dense ? 36 : 42)} domLayout="autoHeight" rowData={rows} columnDefs={columns}
+      modules={modules} theme={rows.length ? theme : headerOnlyTheme} rowHeight={rowMetadata ? (dense ? 54 : 60) : (dense ? 36 : 42)}
+      domLayout="autoHeight" rowData={rows} columnDefs={columns} suppressOverlays={['noRows']}
       suppressColumnVirtualisation defaultColDef={{ sortable: false, resizable: false, suppressMovable: true }}
       rowSelection={selection} preventDefaultOnContextMenu
       getRowId={({ data }) => data.id} onGridReady={event => { event.api.setGridAriaProperty('label', '方法库列表'); setApi(event.api); }}
