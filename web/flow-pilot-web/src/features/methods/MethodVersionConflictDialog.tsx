@@ -19,6 +19,7 @@ import { alpha } from '@mui/material/styles';
 import MergeTypeOutlinedIcon from '@mui/icons-material/MergeTypeOutlined';
 import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined';
 import { typography } from '../../shared/tokens/designTokens';
+import { shiftDecimal } from '../../shared/ui/inputs/numberDraft';
 import type { Lambda35PeakCapabilities } from './methodApi';
 import { fieldsFromDetail, type MethodFormFields, type MethodVersionConflict, type EditableMethodDetail } from './methodEditorStore';
 
@@ -40,10 +41,9 @@ function formatOptionalText(value: string): string {
 }
 
 function formatWavelengthValue(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return '—';
-  const parsed = Number(trimmed);
-  return Number.isFinite(parsed) ? `${parsed} nm` : trimmed;
+  if (!raw.trim()) return '—';
+  const exact = shiftDecimal(raw, 0);
+  return exact === null ? raw : `${exact} nm`;
 }
 
 function formatSpeedValue(code: number, capabilities: Lambda35PeakCapabilities): string {
@@ -438,14 +438,14 @@ export function MethodVersionConflictDialog({
                     <TableCell
                       sx={{
                         color: 'text.secondary',
-                        ...(row.numeric ? { fontVariantNumeric: 'tabular-nums' } : {}),
+                        ...(row.numeric ? { fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' } : {}),
                       }}
                     >
                       {row.baseValue}
                     </TableCell>
                     <TableCell
                       sx={(theme) => ({
-                        ...(row.numeric ? { fontVariantNumeric: 'tabular-nums' } : {}),
+                        ...(row.numeric ? { fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' } : {}),
                         ...(row.serverChanged
                           ? {
                               bgcolor: alpha(theme.palette.warning.main, 0.12),
@@ -459,7 +459,7 @@ export function MethodVersionConflictDialog({
                     </TableCell>
                     <TableCell
                       sx={{
-                        ...(row.numeric ? { fontVariantNumeric: 'tabular-nums' } : {}),
+                        ...(row.numeric ? { fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' } : {}),
                         ...(row.workingChanged
                           ? {
                               bgcolor: 'var(--wb-selection)',
