@@ -38,6 +38,14 @@ export function exactCalibrationNumber(raw: string): string | null {
   return fraction.length > 28 || digits.length > 29 || (digits.length === 29 && digits > maxCoefficient) ? null : canonical;
 }
 
+export type CalibrationLimitInput = 'recalDaysInput' | 'r2Limit' | 'standardTolerance' | 'controlTolerance';
+
+export function validCalibrationLimit(key: CalibrationLimitInput, raw: string): boolean {
+  if (key === 'recalDaysInput') return parseNumberDraft(raw, { integer: true, min: 1, max: 365 }).status === 'valid';
+  const exact = exactCalibrationNumber(raw);
+  return exact !== null && Number(exact) > 0 && (key !== 'r2Limit' || (compareNumberDrafts(exact, '1') ?? 1) <= 0);
+}
+
 export function standardRows(template: SampleTemplate | null | undefined, fields: CalibrationFields) {
   const entries = new Map(fields.standards.map(entry => [entry.rowId, entry]));
   return (template?.rows ?? []).filter(row => row.type === 'Standard').map(row => ({
@@ -70,16 +78,13 @@ export function parseCalibration(fields: CalibrationFields, template: SampleTemp
   };
   const { recalDaysInput, standardLevel, standards: workingStandards, ...parameters } = fields;
   const recalDays = Number(recalDaysInput);
-  check('recalDays', parseNumberDraft(recalDaysInput, { integer: true, min: 1, max: 365 }).status === 'valid',
+  check('recalDays', validCalibrationLimit('recalDaysInput', recalDaysInput),
     '重校准周期须为 1–365 天。');
   check('type', ['MultiStandard', 'SingleStandard', 'Factor', 'SlopeIntercept'].includes(fields.type), '请选择校准类型。');
   check('curveType', ['Linear', 'Quadratic', 'Cubic'].includes(fields.curveType), '请选择曲线拟合类型。');
-  const r2 = exactCalibrationNumber(fields.r2Limit);
-  check('r2Limit', r2 !== null && Number(r2) > 0 && (compareNumberDrafts(r2, '1') ?? 1) <= 0, 'R² 阈值必须大于 0 且不超过 1。');
-  for (const [key, label] of [['standardTolerance', '标准容差'], ['controlTolerance', '质控容差']] as const) {
-    const value = exactCalibrationNumber(fields[key]);
-    check(key, value !== null && Number(value) > 0, label + '必须大于 0%。');
-  }
+  check('r2Limit', validCalibrationLimit('r2Limit', fields.r2Limit), 'R² 阈值必须大于 0 且不超过 1。');
+  check('standardTolerance', validCalibrationLimit('standardTolerance', fields.standardTolerance), '标准容差必须大于 0%。');
+  check('controlTolerance', validCalibrationLimit('controlTolerance', fields.controlTolerance), '质控容差必须大于 0%。');
 
   // A partial inactive coefficient remains in the working copy, not in persisted settings.
   for (const [key, active, label] of [

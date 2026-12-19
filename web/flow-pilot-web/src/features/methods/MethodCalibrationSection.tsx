@@ -19,8 +19,8 @@ import { FormGrid, FormSection } from '../../shared/ui/forms/FormLayout';
 import { NumberInput } from '../../shared/ui/inputs/NumberInput';
 import { SearchSelect } from '../../shared/ui/inputs/SearchSelect';
 import {
-  calibrationField, responseField, setStandard, standardLevels, standardRows,
-  type CalibrationFields, type CalibrationPreview,
+  calibrationField, responseField, setStandard, standardLevels, standardRows, validCalibrationLimit,
+  type CalibrationFields, type CalibrationLimitInput, type CalibrationPreview,
 } from './calibrationDraft';
 import type { SampleTemplate } from './methodSampleTemplate';
 
@@ -42,15 +42,23 @@ const fitTypes = [
 ];
 
 export function CalibrationModel({ value, onChange, inputRef, feedback }: FieldsProps) {
+  const [focusedLimit, setFocusedLimit] = useState<CalibrationLimitInput>();
   const multi = value.type === 'MultiStandard';
   const update = <K extends keyof CalibrationFields>(key: K, next: CalibrationFields[K]) => onChange({ ...value, [key]: next });
   const toggle = (key: 'forceRecalibration' | 'checkR2' | 'checkStandardTolerance' | 'checkControlTolerance' | 'allowExtrapolation', label: string) =>
     <FormControlLabel label={label} control={<Checkbox checked={value[key]} onChange={(_, checked) => update(key, checked)} />} />;
-  const input = (key: 'recalDaysInput' | 'r2Limit' | 'standardTolerance' | 'controlTolerance', label: string, unitLabel?: string) => {
+  const input = (key: CalibrationLimitInput, enabled: boolean, label: string, unitLabel?: string) => {
     const field = calibrationField(key === 'recalDaysInput' ? 'recalDays' : key);
-    return <NumberInput label={label} value={value[key]} onChange={text => update(key, text)}
-      unitLabel={unitLabel} integer={key === 'recalDaysInput'} allowScientificNotation={key !== 'recalDaysInput'}
-      inputRef={inputRef(field)} {...feedback(field)} />;
+    const valid = validCalibrationLimit(key, value[key]);
+    // An inactive invalid field must stay repairable. Finish typing before disabling a repaired value.
+    return <Box onFocus={() => setFocusedLimit(key)}>
+      <NumberInput label={label} value={value[key]} onChange={text => update(key, text)}
+        onBlur={() => setFocusedLimit(current => current === key ? undefined : current)}
+        disabled={!enabled && valid && focusedLimit !== key}
+        warning={!enabled && !valid ? '关闭后仍需修正此值。' : undefined}
+        unitLabel={unitLabel} integer={key === 'recalDaysInput'} allowScientificNotation={key !== 'recalDaysInput'}
+        inputRef={inputRef(field)} {...feedback(field)} />
+    </Box>;
   };
 
   return <>
@@ -67,15 +75,15 @@ export function CalibrationModel({ value, onChange, inputRef, feedback }: Fields
           onChange={(_, checked) => update('forceZero', checked)} />} />
         <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
           {toggle('forceRecalibration', '强制定期重校准')}
-          {input('recalDaysInput', '重校准周期', '天')}
+          {input('recalDaysInput', value.forceRecalibration, '重校准周期', '天')}
         </Stack>
       </FormGrid>
     </FormSection>
     <FormSection title="接受条件">
       <FormGrid>
-        {toggle('checkR2', '检查决定系数（R²）')}{input('r2Limit', 'R² 阈值')}
-        {toggle('checkStandardTolerance', '检查标准容差')}{input('standardTolerance', '标准容差', '%')}
-        {toggle('checkControlTolerance', '检查质控容差')}{input('controlTolerance', '质控容差', '%')}
+        {toggle('checkR2', '检查决定系数（R²）')}{input('r2Limit', value.checkR2, 'R² 阈值')}
+        {toggle('checkStandardTolerance', '检查标准容差')}{input('standardTolerance', value.checkStandardTolerance, '标准容差', '%')}
+        {toggle('checkControlTolerance', '检查质控容差')}{input('controlTolerance', value.checkControlTolerance, '质控容差', '%')}
         {toggle('allowExtrapolation', '允许超出校准范围外推')}
       </FormGrid>
     </FormSection>

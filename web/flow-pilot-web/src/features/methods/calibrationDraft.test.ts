@@ -54,10 +54,13 @@ describe('scanning quant calibration working copies', () => {
     expect(preserveInactiveCalibration(defaults, partSlope, template).slope).toBe('.-');
   });
 
-  it('enforces exact R² bounds, valid QC limits and finite decimal inputs on matching issue fields', () => {
+  it.each([true, false])('enforces exact limits and blocks invalid values when checks are %s', enabled => {
     const settings = { ...calibrationFields(), r2Limit: '1.000000000000000000000000001',
-      recalDaysInput: '366', standardTolerance: '-0.1', controlTolerance: '0' };
-    expect(parseCalibration(settings, template).issues.map(issue => issue.field)).toEqual([
+      recalDaysInput: '366', standardTolerance: '-0.1', controlTolerance: '0',
+      forceRecalibration: enabled, checkR2: enabled, checkStandardTolerance: enabled, checkControlTolerance: enabled };
+    const parsed = parseCalibration(settings, template);
+    expect(parsed.settings).toBeNull();
+    expect(parsed.issues.map(issue => issue.field)).toEqual([
       'configuration.calibration.recalDays', 'configuration.calibration.r2Limit',
       'configuration.calibration.standardTolerance', 'configuration.calibration.controlTolerance',
     ]);
