@@ -157,6 +157,49 @@ public sealed class MethodEquationGeometryTests
         Assert.Equal(expected, Assert.IsType<double>(result.Scalar), 13);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void YShiftMatchesPinnedAverageAndDoesNotInterpolateNonzeroWindows(bool descending)
+    {
+        // Spectrum UV 95cca4f tests/processing.test.ts:280–304.
+        var spectrum = new SpectralPreviewReference("nm", "A", [new(200, .2), new(250, .4), new(300, .6), new(350, .8)]);
+        AssertScalar("YShift([curve], 275, 50)", spectrum, .5, "A");
+
+        SpectralPreviewPoint[] points = [new(500, 40), new(512, 6), new(517, 4), new(530, 20)];
+        if (descending) Array.Reverse(points);
+        var irregular = new SpectralPreviewReference("nm", "%T", points);
+        AssertScalar("YShift([curve], 515, 26)", irregular, 5, "%T");
+        AssertScalar("ySHIFT([CURVE], 515, -26)", irregular, 5, "%T");
+        AssertScalar("YShift([curve], 515)", irregular, 4.8, "%T");
+        AssertScalar("YShift([curve], 515, -0)", irregular, 4.8, "%T");
+        RefusesYShift("YShift([curve], 504, 2)", irregular, "SpectrumWindowHasNoPoints", "2");
+        RefusesYShift("YShift([curve], 500, 4)", irregular, "SpectrumWindowOutsideRange", "4");
+    }
+
+    [Fact]
+    public void YShiftUsesNativeWineOrdinatesAndStrictEndpointDiagnostics()
+    {
+        // Independent decimal mean of the seven reconstructed points from 517 through 523 nm.
+        AssertScalar("YShift([curve], 520, 6)", ReadWineFixture("chianti-1"), .7288026512857142857, "A");
+        var spectrum = new SpectralPreviewReference("nm", "A", [new(1000, 2), new(1100, 7)]);
+        AssertScalar("YShift([curve], 1050, 100)", spectrum, 4.5, "A");
+        // The nearby width literals produce representable upper bounds on opposite sides of the tolerance.
+        AssertScalar("YShift([curve], 1050, 100.000002)", spectrum, 4.5, "A");
+        RefusesYShift("YShift([curve], 1050, 100.0000020000001)", spectrum, "SpectrumWindowOutsideRange", "100.0000020000001");
+        RefusesYShift("YShift([curve], 1101, 0)", spectrum, "SpectrumWavelengthOutsideRange", "1101");
+        RefusesYShift("YShift([curve], 1050, [width])", spectrum, "SpectrumYShiftWidthLiteralRequired", "[width]");
+        RefusesYShift("YShift([curve], 1.7e308, 1.7e308)", spectrum, "SpectrumYShiftWindowNonFinite", "1.7e308");
+        RefusesYShift("YShift([curve], 1050, 100)", spectrum with { Points = [new(1000, double.MaxValue), new(1100, double.MaxValue)] },
+            "NonFiniteResult", "100");
+        var one = new SpectralPreviewReference("nm", "A", [new(260, -.5)]);
+        AssertScalar("YShift([curve], 260, 0)", one, -.5, "A");
+        RefusesYShift("YShift([curve], 260, 1)", one, "SpectrumWindowOutsideRange", "1");
+    }
+
+    private static void RefusesYShift(string formula, SpectralPreviewReference spectrum, string code, string source) =>
+        Refuses(formula, spectrum, "Invalid", code, formula.LastIndexOf(source, StringComparison.Ordinal), source.Length);
+
     [Fact]
     public void SinglePointKeepsGeometryOtherThanIntervalUndefined()
     {
@@ -221,12 +264,13 @@ public sealed class MethodEquationGeometryTests
     [InlineData("PeakX")]
     [InlineData("Trend")]
     [InlineData("RCoeff")]
+    [InlineData("YShift")]
     public void PublicNumericEvaluatorAndCatalogueDoNotAdmitTheInternalGeometry(string name)
     {
         Assert.False(Assert.Single(MethodEquationPreview.Functions, function => function.Name == name).SupportsOfflinePreview);
         var formula = name switch
         {
-            "Yval" or "Xval" or "Height" => $"{name}([curve], 1)",
+            "Yval" or "YShift" or "Xval" or "Height" => $"{name}([curve], 1)",
             "Area" or "MaxHt" => $"{name}([curve], 250, 252)",
             _ => $"{name}([curve])",
         };
