@@ -456,8 +456,6 @@ public sealed class MethodEquationGeometryTests
         var normal = new SpectralPreviewReference("nm", "A", [new(250, -1), new(270, 1)]);
         AssertScalar("Area([curve], 250, 270)", normal, 0, "A·nm");
         Refuses("Area([curve], 250)", normal, "Invalid", "WrongArgumentCount", 0, 4);
-        Refuses("Area([curve], 250, 270, 260)", normal, "Unsupported", "SpectrumAreaBaselineUnavailable", 0, 4);
-        Refuses("Area([curve], 250, 270, 251, 269)", normal, "Unsupported", "SpectrumAreaBaselineUnavailable", 0, 4);
         Refuses("Area([curve], [lo], 270)", normal, "Invalid", "SpectrumWindowLimitLiteralRequired", 14, 4);
         Refuses("Xval([curve], 0, 250)", normal, "Invalid", "WrongArgumentCount", 0, 4);
         Refuses("Xval([curve], [y])", normal, "Invalid", "SpectrumCrossingOrdinateLiteralRequired", 14, 3);
@@ -468,6 +466,48 @@ public sealed class MethodEquationGeometryTests
             "Invalid", "NonFiniteResult", 0, 4);
         Refuses("Xval([curve], 0)", normal with { Points = [new(250, -double.MaxValue), new(270, double.MaxValue)] },
             "Invalid", "NonFiniteResult", 14, 1);
+    }
+
+    [Fact]
+    public void BaselineAreaMatchesPinnedConstantTraceAndRefusalCases()
+    {
+        // Spectrum UV 95cca4f tests/processing.test.ts:1144–1176 (EQ-504/505/506).
+        var input = new SpectralPreviewReference("nm", "A", [new(250, 2), new(260, 2), new(270, 2)]);
+        AssertScalar("Area([curve], 250, 270)", input, 40, "A·nm");
+        AssertScalar("Area([curve], 250, 270, 260)", input, 0, "A·nm");
+        Refuses("Area([curve], 240, 260, 260)", input, "Invalid", "SpectrumWindowOutsideRange", 14, 3);
+        Refuses("Area([curve], 250, 270, 260, 260)", input, "Invalid", "SpectrumBaselineAnchorsMustDiffer", 29, 3);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BaselineAreaUsesExactClippedTrapezoidsAndMeasuredAnchors(bool descending)
+    {
+        SpectralPreviewPoint[] points = [new(250, 1), new(254, 5), new(260, 1)];
+        if (descending) Array.Reverse(points);
+        var input = new SpectralPreviewReference("nm", descending ? "%T" : "A", points);
+        var unit = descending ? "%T·nm" : "A·nm";
+
+        // Independently: raw area is 68/3; subtract the integral of the analytic line or constant.
+        AssertScalar("Area([curve], 252, 258)", input, 68d / 3, unit);
+        AssertScalar("Area([curve], 252, 258, 253)", input, -4d / 3, unit);
+        AssertScalar("Area([curve], 252, 258, 250, 259)", input, 130d / 9, unit);
+        AssertScalar("Area([curve], 258, 252, 259, 250)", input, 130d / 9, unit);
+        AssertScalar("Area([curve], 252, 258, 250, 254)", input, -40d / 3, unit);
+    }
+
+    [Fact]
+    public void BaselineAreaRetainsWidthAndEndpointGuardsAndNeverExtrapolatesWaveform()
+    {
+        var input = new SpectralPreviewReference("nm", "A", [new(250, 1), new(251, 3)]);
+        AssertScalar("Area([curve], 249.9999995, 251, 249.9999995)", input, 1, "A·nm");
+        Refuses("Area([curve], 250, 251, 249.999998)", input, "Invalid", "SpectrumBaselineAnchorOutsideRange", 24, 10);
+        Refuses("Area([curve], 250, 251, 250, 252)", input, "Invalid", "SpectrumBaselineAnchorOutsideRange", 29, 3);
+        Refuses("Area([curve], 250, 251, [Anchor])", input, "Invalid", "SpectrumBaselineAnchorLiteralRequired", 24, 8);
+        Refuses("Area([curve], 250, 251, 250, 250.0000000005)", input, "Invalid", "SpectrumBaselineAnchorsMustDiffer", 29, 14);
+        Refuses("Area([curve], 250, 250, 250)", input, "Invalid", "SpectrumAreaRequiresWidth", 0, 4);
+        Refuses("Area([curve], 250, 251, 250, 251, 251)", input, "Invalid", "WrongArgumentCount", 0, 4);
     }
 
     [Theory]

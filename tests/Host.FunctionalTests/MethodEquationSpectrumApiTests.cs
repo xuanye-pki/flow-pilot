@@ -115,6 +115,8 @@ public sealed partial class MethodApiTests
             ("Ymax([Spectrum], 255, 252)", 6, "%T"), ("Ymin([Spectrum])", 1, "%T"),
             ("XYmax([Spectrum])", 260, "nm"), ("XYmin([Spectrum])", 250, "nm"),
             ("Area([Spectrum], 250, 252)", 6, "%T·nm"), ("Xval([Spectrum], 3)", 251, "nm"),
+            ("Area([Spectrum], 250, 252, 251)", 0, "%T·nm"),
+            ("Area([Spectrum], 252, 250, 250, 255)", 2, "%T·nm"),
             ("Height([Spectrum], 252, 250, 260)", 2.2, "%T"), ("MaxHt([Spectrum], 250, 260, 250, 260)", 0, "%T"),
         })
         {
@@ -141,7 +143,8 @@ public sealed partial class MethodApiTests
             ("  Yval([Other], 251)", "UnboundOperand", 7),
             ("  Trend([Spectrum], 251, 253)", "InsufficientSpectrumRegressionPoints", 2),
             ("  PeakX([Spectrum])", "SpectrumGeometrySignatureUnavailable", 2),
-            ("  Area([Spectrum], 250, 252, 251)", "SpectrumAreaBaselineUnavailable", 2),
+            ("  Area([Spectrum], 250, 252, 249)", "SpectrumBaselineAnchorOutsideRange", 29),
+            ("  Area([Spectrum], 250, 252, 251, 251)", "SpectrumBaselineAnchorsMustDiffer", 34),
         })
         {
             using var response = await client.PostAsJsonAsync(ScratchSpectrumUrl, new { formula, operandName = "Spectrum", yUnit = "A", points = spectrum });

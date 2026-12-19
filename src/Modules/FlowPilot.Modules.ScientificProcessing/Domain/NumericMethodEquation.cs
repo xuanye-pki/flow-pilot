@@ -77,8 +77,6 @@ internal static class NumericMethodEquation
             throw Error(tree.Span, "SpectrumGeometrySignatureUnavailable",
                 "Use one supported call with an explicit spectrum operand.", "Unsupported");
         var length = call.Arguments.Length;
-        if (function.Name == "Area" && length is 4 or 5)
-            throw Error(call.Span, "SpectrumAreaBaselineUnavailable", "This preview supports only zero-baseline Area.", "Unsupported");
         if (function.Name == "Xval" && length is 5 or 6)
             throw Error(call.Span, "SpectrumCrossingDirectionUnavailable",
                 "This preview supports only the default Xval direction and interpolation.", "Unsupported");
@@ -87,7 +85,7 @@ internal static class NumericMethodEquation
             "Ymax" or "Ymin" or "XYmax" or "XYmin" or "Trend" or "RCoeff" => (length is 1 or 3, "a spectrum and either both wavelength limits or neither"),
             "Yval" => (length == 2, "a spectrum and a wavelength in nm"),
             "MetaD" => (length == 2, "a spectrum and a quoted geometry key"),
-            "Area" => (length == 3, "a spectrum and both wavelength limits"),
+            "Area" => (length is >= 3 and <= 5, "a spectrum, both wavelength limits and up to two baseline anchors"),
             "Xval" => (length is 2 or 4, "a spectrum, an ordinate and either both wavelength limits or neither"),
             "Height" => (length is >= 2 and <= 4, "a spectrum, a wavelength and up to two baseline anchors"),
             "MaxHt" => (length is >= 3 and <= 5, "a spectrum, both wavelength limits and up to two baseline anchors"),
@@ -251,40 +249,48 @@ internal static class NumericMethodEquation
             var query = call.Arguments[1];
             x = FiniteLiteral(query) ??
                 throw Error(query.Span, "SpectrumWavelengthLiteralRequired", "Enter a numeric wavelength in nm.");
-            y = Lookup(x, query.Span, anchor: false);
+            y = ReadWaveform(points, x, query.Span, anchor: false);
         }
 
-        if (call.Arguments.Length == firstAnchor) return Result(y);
+        var baseline = ReadBaseline(call, firstAnchor, points);
+        return new(null, yUnit, false, Finite(baseline is null ? y : y - baseline(x), call.Span));
+    }
+
+    private static Func<double, double>? ReadBaseline(Call call, int firstAnchor, IReadOnlyList<SpectralPreviewPoint> points)
+    {
+        if (call.Arguments.Length == firstAnchor) return null;
         var a = call.Arguments[firstAnchor];
         var ax = AnchorWavelength(a);
         if (call.Arguments.Length == firstAnchor + 1)
-            return Result(y - Lookup(ax, a.Span, anchor: true));
+        {
+            var ordinate = ReadWaveform(points, ax, a.Span, anchor: true);
+            return _ => ordinate;
+        }
 
         var b = call.Arguments[firstAnchor + 1];
         var bx = AnchorWavelength(b);
         if (Math.Abs(bx - ax) <= 1e-9)
             throw Error(b.Span, "SpectrumBaselineAnchorsMustDiffer", "Baseline anchors must be more than 10⁻⁹ nm apart.");
 
-        var ay = Lookup(ax, a.Span, anchor: true);
-        var by = Lookup(bx, b.Span, anchor: true);
-        // The mathematical baseline line may continue past the anchors; each waveform lookup remains strictly bounded.
-        var baseline = ay + (x - ax) / (bx - ax) * (by - ay);
-        return Result(y - baseline);
+        var ay = ReadWaveform(points, ax, a.Span, anchor: true);
+        var by = ReadWaveform(points, bx, b.Span, anchor: true);
+        // Only the mathematical line may extend past the anchors; measured waveform lookups stay bounded.
+        return x => ay + (x - ax) / (bx - ax) * (by - ay);
 
-        Value Result(double value) => new(null, yUnit, false, Finite(value, call.Span));
         static double AnchorWavelength(Node arg) => FiniteLiteral(arg) ??
             throw Error(arg.Span, "SpectrumBaselineAnchorLiteralRequired", "Enter a numeric baseline wavelength in nm.");
-        double Lookup(double atX, Span at, bool anchor)
-        {
-            var value = SpectralFilters.ReadContinuousOrdinate(points, atX, allowLegacyBoundaryInterpolation: false);
-            if (value is not { } ordinate)
-                throw anchor
-                    ? Error(at, "SpectrumBaselineAnchorOutsideRange", "The baseline anchor is outside the supplied spectrum.")
-                    : Error(at, "SpectrumWavelengthOutsideRange", "The wavelength is outside the supplied spectrum.");
-            if (!double.IsFinite(ordinate))
-                throw Error(at, "NonFiniteResult", "The waveform lookup did not produce a finite ordinate.");
-            return ordinate;
-        }
+    }
+
+    private static double ReadWaveform(IReadOnlyList<SpectralPreviewPoint> points, double x, Span at, bool anchor)
+    {
+        var value = SpectralFilters.ReadContinuousOrdinate(points, x, allowLegacyBoundaryInterpolation: false);
+        if (value is not { } ordinate)
+            throw anchor
+                ? Error(at, "SpectrumBaselineAnchorOutsideRange", "The baseline anchor is outside the supplied spectrum.")
+                : Error(at, "SpectrumWavelengthOutsideRange", "The wavelength is outside the supplied spectrum.");
+        if (!double.IsFinite(ordinate))
+            throw Error(at, "NonFiniteResult", "The waveform lookup did not produce a finite ordinate.");
+        return ordinate;
     }
 
     private static Value ReadArea(Call call, string xUnit, string yUnit, IReadOnlyList<SpectralPreviewPoint> points)
@@ -298,6 +304,7 @@ internal static class NumericMethodEquation
         if (hi <= lo)
             throw Error(call.Span, "SpectrumAreaRequiresWidth", "Area requires a positive-width window within the spectrum.");
 
+        var baseline = ReadBaseline(call, 3, points);
         double area = 0;
         for (var i = 1; i < points.Count; i++)
         {
@@ -310,6 +317,11 @@ internal static class NumericMethodEquation
             // Only clipped bounds inside a real segment need interpolation; keep exact stored endpoint values.
             var ya = left == a.X ? a.Y!.Value : SpectralFilters.LinearOrdinate(a, b, left);
             var yb = right == b.X ? b.Y!.Value : SpectralFilters.LinearOrdinate(a, b, right);
+            if (baseline is not null)
+            {
+                ya -= baseline(left);
+                yb -= baseline(right);
+            }
             area += (right - left) * .5 * (ya + yb);
         }
         return new(null, $"{yUnit}·{xUnit}", false, Finite(area, call.Span));
