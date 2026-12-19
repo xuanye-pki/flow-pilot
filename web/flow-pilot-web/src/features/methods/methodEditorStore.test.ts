@@ -5,9 +5,10 @@ import {
   type MethodApiClient,
   type MethodValidationResult,
   type MethodScanPreview,
+  type WavelengthScanMethodDetail,
   type WavelengthScanMethodRevision,
 } from './methodApi';
-import { createMethodEditorController, getMethodDraftIssues, scanConfiguration, type ScanMethodDetail } from './methodEditorStore';
+import { createMethodEditorController, getMethodDraftIssues, readMethodLibraryClone, scanConfiguration, type ScanMethodDetail } from './methodEditorStore';
 import { addSampleRow, EMPTY_SAMPLE_TEMPLATE } from './methodSampleTemplate';
 import { newProcessingStep } from './processing/processingChains';
 import { saveDocumentSession } from '../../workbench/sessions/useDocumentSessions';
@@ -169,6 +170,59 @@ describe('methodEditorStore', () => {
       expect(create.mock.calls[1][0].requestId).not.toBe(create.mock.calls[0][0].requestId);
     },
   );
+
+  it('submits a Scanning Quant clone with the original exact values and a new identity', async () => {
+    const exact = { startWavelengthNm: '200.00000000000000000000000001', endWavelengthNm: '400',
+      intervalNm: '1', speedNmPerMin: '480.0000000000000000000000001', analyticalWavelengthNm: '255' };
+    const source: WavelengthScanMethodDetail = {
+      ...makeMethodDetail(), methodType: 'ScanningQuant', draftVersion: 5, acquisitionType: null,
+      scanningQuantDecimalText: exact,
+      configuration: { methodType: 'ScanningQuant', schemaVersion: 1, instrumentModel: 'Lambda 365+',
+        acquisition: { startWavelengthNm: 200, endWavelengthNm: 400, intervalNm: 1, speedNmPerMin: 480 },
+        analyticalWavelengthNm: 255 },
+    };
+    expect(readMethodLibraryClone({ ...source, archivedAtUtc: source.updatedAtUtc })).toBeUndefined();
+    expect(readMethodLibraryClone({ ...source, scanningQuantDecimalText: null })).toBeUndefined();
+    const cloned = readMethodLibraryClone(source);
+    expect(cloned).toBeDefined();
+    const origin = { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: 5 };
+    const create = vi.fn<MethodApiClient['create']>().mockResolvedValue(
+      { ...source, methodId: 'new-copy', methodCode: 'M-9007', draftVersion: 1, name: 'Exact copy', origin },
+    );
+    const controller = createMethodEditorController({ ...cloned!, origin, name: 'Exact copy' }, {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create,
+      list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    });
+    await controller.load();
+    expect(controller.store.getState()).toMatchObject({ methodId: '', fields: {
+      startWavelengthInput: exact.startWavelengthNm, scanningQuant: { speedInput: exact.speedNmPerMin },
+    } });
+    expect(create).not.toHaveBeenCalled();
+    expect(await controller.saveDraft()).toBe(true);
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ scanningQuantDecimalText: exact, origin }));
+    expect(controller.store.getState().detail).toMatchObject({ methodId: 'new-copy', revisions: [] });
+    expect(source.scanningQuantDecimalText).toEqual(exact);
+  });
+
+  it('refuses newly supported clones with unprojected accessory decimals, including dormant values', () => {
+    const source: WavelengthScanMethodDetail = { ...makeMethodDetail(), methodType: 'ScanningQuant',
+      configuration: { methodType: 'ScanningQuant', schemaVersion: 1, instrumentModel: 'Lambda 365+',
+        acquisition: { startWavelengthNm: 200, endWavelengthNm: 400, intervalNm: 1, speedNmPerMin: 480 },
+        analyticalWavelengthNm: 255 },
+      scanningQuantDecimalText: { startWavelengthNm: '200', endWavelengthNm: '400',
+        intervalNm: '1', speedNmPerMin: '480', analyticalWavelengthNm: '255' },
+    };
+    const withAccessory = (accessories: NonNullable<typeof source.configuration.accessories>) =>
+      ({ ...source, configuration: { ...source.configuration, accessories } });
+    expect(readMethodLibraryClone(withAccessory({ sipper: { enabled: true, pumpSpeedRpm: 25 } }))).toBeUndefined();
+    expect(readMethodLibraryClone(withAccessory({ legacyAutoSampler: { enabled: false, probeDepthMm: 12 } }))).toBeUndefined();
+    expect(readMethodLibraryClone(withAccessory({ peltier: {
+      kind: 'PTCK', enabled: false, ptck: { correction: { waitMinutes: 0.5 } },
+    } }))).toBeUndefined();
+
+    const safe = withAccessory({ linearCellChanger: { enabled: true, slotCount: 8, enabledSlots: [1, 2], autozeroEveryCell: true } });
+    expect(readMethodLibraryClone(safe)?.configuration.accessories).toEqual(safe.configuration.accessories);
+  });
 
   it('leaves stale clone work intact and does not resurrect it with a different destination or source', async () => {
     const source = makeMethodDetail();

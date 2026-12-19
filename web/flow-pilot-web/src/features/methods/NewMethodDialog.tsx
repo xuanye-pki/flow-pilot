@@ -8,10 +8,10 @@ import CloseOutlinedIcon from '@mui/icons-material/CloseOutlined';
 import NoteAddOutlinedIcon from '@mui/icons-material/NoteAddOutlined';
 import { useQuery } from '@tanstack/react-query';
 import type { MethodApiClient, MethodFolder, WavelengthScanMethodSummary } from './methodApi';
-import { nativeScanModel, scanModels, type NewMethodDraft } from './methodEditorStore';
+import { methodLibraryCloneUnavailableReason, nativeScanModel, readMethodLibraryClone, scanModels, type NewMethodDraft } from './methodEditorStore';
 import type { FolderId } from './methodFolderPreferences';
 import { folderPath } from './methodFolderUi';
-import { methodTypeLabels } from './methodTypes';
+import { methodTypeLabel, methodTypeLabels } from './methodTypes';
 import { supportsOfflineThermal } from './thermalRamp';
 import { StagedMethodFolder } from './StagedMethodFolder';
 
@@ -43,18 +43,21 @@ export function NewMethodDialog({
 
   const cloneList = useQuery({
     queryKey: ['methods', 'list', 'clone-sources', sourceSearch.trim()],
-    queryFn: () => api.browseLibrary!({ Query: sourceSearch.trim() || undefined, MethodType: 'Scan', PageSize: 25 }),
+    queryFn: () => api.browseLibrary!({ Query: sourceSearch.trim() || undefined, PageSize: 25 }),
     enabled: mode === 'clone' && !!api.browseLibrary,
   });
   const persisted = useQuery({
     queryKey: ['methods', 'clone-source', source?.methodId, source?.draftVersion],
     queryFn: () => api.getMethod(source!.methodId), enabled: mode === 'clone' && !!source,
   });
-  const cloneConfiguration = persisted.data?.configuration.methodType === 'Scan' ? persisted.data.configuration : undefined;
-  const staleSource = persisted.data && persisted.data.draftVersion !== source?.draftVersion;
+  const savedSource = source && persisted.data?.methodId === source.methodId &&
+    persisted.data.draftVersion === source.draftVersion && persisted.data.configuration.methodType === source.methodType
+    ? persisted.data : undefined;
+  const cloneDraft = savedSource ? readMethodLibraryClone(savedSource) : undefined;
+  const unavailableSource = persisted.isError || (persisted.isSuccess && !cloneDraft);
   const canSubmit = !!name.trim() && destinationReady && (!stageFolder || !!newFolderName.trim()) &&
     (mode === 'blank' ? methodType !== 'ThermalDenaturation' || supportsOfflineThermal(model)
-      : Boolean(source && cloneConfiguration && !staleSource && !persisted.isFetching));
+      : Boolean(cloneDraft && !unavailableSource && !persisted.isFetching));
 
   function chooseSource(row: WavelengthScanMethodSummary) {
     setSource(row);
@@ -69,8 +72,8 @@ export function NewMethodDialog({
         if (!canSubmit) return;
         const target = stageFolder ? { newFolder: { name: newFolderName.trim(), parentFolderId: destination ?? null } } : {};
         const metadata = { name: name.trim(), ...(description.trim() ? { description: description.trim() } : {}) };
-        if (mode === 'clone' && source && cloneConfiguration) {
-          onCreate({ ...metadata, ...target, methodType: 'Scan', configuration: cloneConfiguration,
+        if (mode === 'clone' && source && cloneDraft) {
+          onCreate({ ...metadata, ...target, ...cloneDraft,
             origin: { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: source.draftVersion } });
         } else if (mode === 'blank') {
           onCreate({ ...metadata, ...target, methodType, ...(model === nativeScanModel ? {} : { instrumentModel: model }) });
@@ -127,28 +130,35 @@ export function NewMethodDialog({
               onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }} />
             {cloneList.isError && <Alert severity="error" action={<Button onClick={() => void cloneList.refetch()}>重试</Button>}>加载克隆来源失败。</Alert>}
             <List dense disablePadding aria-label="克隆来源" sx={{ flex: 1, minHeight: 0, overflow: 'auto', border: 1, borderColor: 'divider' }}>
-              {cloneList.data?.items.map(({ method, instrumentModel }) => (
-                <ListItemButton key={method.methodId} selected={method.methodId === source?.methodId}
-                  aria-pressed={method.methodId === source?.methodId} onClick={() => chooseSource(method)}>
+              {cloneList.data?.items.map(({ method, instrumentModel }) => {
+                const unavailableReason = methodLibraryCloneUnavailableReason(method.methodType);
+                const selected = method.methodId === source?.methodId;
+                return <ListItemButton key={method.methodId} selected={selected} disabled={Boolean(unavailableReason)}
+                  aria-pressed={selected} onClick={() => chooseSource(method)}>
                   <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
                     <Typography variant="body2">{method.name}</Typography>
                     <Typography variant="caption" color="text.secondary">
-                      {method.methodCode} · r{method.draftVersion} · {instrumentModel} · {folderPath(folders, method.folderId ?? null)}
+                      {method.methodCode} · r{method.draftVersion} · {methodTypeLabel(method.methodType)} · {instrumentModel} · {folderPath(folders, method.folderId ?? null)}
                     </Typography>
-                    {method.description && <Typography variant="caption" color="text.secondary"
+                    {(unavailableReason || method.description) && <Typography variant="caption" color="text.secondary"
                       sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                      {method.description}
+                      {unavailableReason ?? method.description}
                     </Typography>}
                   </Box>
-                </ListItemButton>
-              ))}
+                </ListItemButton>;
+              })}
               {cloneList.isSuccess && cloneList.data.items.length === 0 &&
-                <Typography component="li" variant="body2" sx={{ p: 1 }}>没有匹配的 Scan 方法。</Typography>}
+                <Typography component="li" variant="body2" sx={{ p: 1 }}>没有匹配的方法。</Typography>}
             </List>
             {(cloneList.data?.totalCount ?? 0) > 25 && <Typography variant="caption">显示前 25 项，可按名称或编号缩小范围。</Typography>}
-            {(staleSource || persisted.isError) && <Alert severity="warning"
+            {source && !cloneList.data?.items.some(({ method }) => method.methodId === source.methodId) &&
+              <Typography variant="caption" sx={{ overflowWrap: 'anywhere' }}>来源：{source.name} · 草稿 r{source.draftVersion}</Typography>}
+            {unavailableSource && <Alert severity="warning"
               action={<Button size="small" onClick={() => { setSource(undefined); void cloneList.refetch(); }}>刷新来源</Button>}>
-              来源草稿已变化或不可用，请重新选择。
+              {savedSource && !savedSource.archivedAtUtc && !persisted.isError
+                ? methodLibraryCloneUnavailableReason(savedSource.configuration.methodType, savedSource.configuration.accessories) ??
+                  '来源草稿缺少兼容配置或完整精度信息，暂不能克隆。'
+                : '来源草稿已变化或不可用，请重新选择。'}
             </Alert>}
           </>}
         </Stack>

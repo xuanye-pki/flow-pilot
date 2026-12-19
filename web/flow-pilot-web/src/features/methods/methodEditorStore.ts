@@ -150,8 +150,41 @@ export interface NewMethodDraft extends DraftDestination {
   instrumentModel?: typeof scanModels[number];
   name: string;
   description?: string;
-  configuration?: ScanConfiguration;
+  configuration?: EditableMethodConfiguration;
+  scanningQuantDecimalText?: ScanningQuantDecimalText | null;
+  wavelengthDecimalText?: readonly WavelengthDecimalText[] | null;
+  timeDriveDecimalText?: readonly TimeDriveDecimalText[] | null;
   origin?: CreateMethodPayload['origin'];
+}
+
+export function methodLibraryCloneUnavailableReason(type?: string, accessories?: MethodAccessories | null) {
+  if (type === 'Scan') return undefined;
+  // Thermal's existing numeric-only response cannot prove the exact saved Decimal ramp.
+  if (type === 'ThermalDenaturation') return '热变性参数的保存精度暂不支持克隆';
+  if (type !== 'ScanningQuant' && type !== 'WavelengthProgram' && type !== 'WavelengthQuant' && type !== 'TimeDrive')
+    return '该方法类型暂不支持克隆';
+
+  const { legacyAutoSampler: sampler, peltier, sipper } = accessories ?? {};
+  const correction = peltier?.ptck?.correction;
+  // Acquisition sidecars do not include these Decimal leaves, even when the accessory is disabled.
+  if ([sampler?.probeDepthMm, sampler?.fillSeconds, sampler?.purgeSeconds, sampler?.delaySeconds,
+    peltier?.targetTemperatureC, peltier?.ptck?.errorRangeC, correction?.startC, correction?.endC,
+    correction?.intervalC, correction?.errorRangeC, correction?.rateCPerMin, correction?.holdMinutes, correction?.waitMinutes,
+    sipper?.fillSeconds, sipper?.purgeSeconds, sipper?.delaySeconds, sipper?.pumpSpeedRpm].some(value => value != null))
+    return '来源草稿包含无法确认保存精度的附件数值，暂不能克隆。';
+  return undefined;
+}
+
+export function readMethodLibraryClone(detail: WavelengthScanMethodDetail) {
+  if (!detail.methodId || detail.archivedAtUtc ||
+      methodLibraryCloneUnavailableReason(detail.configuration.methodType, detail.configuration.accessories)) return undefined;
+  try {
+    const { configuration, scanningQuantDecimalText, wavelengthDecimalText, timeDriveDecimalText } = readEditableDetail(detail);
+    return { methodType: configuration.methodType, configuration, scanningQuantDecimalText, wavelengthDecimalText, timeDriveDecimalText };
+  } catch (error) {
+    if (!(error instanceof UnsupportedMethodEditorError)) throw error;
+    return undefined;
+  }
 }
 
 export interface SaveMethodCopyInput extends DraftDestination {
@@ -208,6 +241,9 @@ function unsavedDetail(draft: NewMethodDraft, capabilities: Lambda35PeakCapabili
     updatedAtUtc: '',
     folderId: draft.folderId,
     origin: draft.origin,
+    ...(draft.scanningQuantDecimalText ? { scanningQuantDecimalText: { ...draft.scanningQuantDecimalText } } : {}),
+    ...(draft.wavelengthDecimalText ? { wavelengthDecimalText: draft.wavelengthDecimalText.map(row => ({ ...row })) } : {}),
+    ...(draft.timeDriveDecimalText ? { timeDriveDecimalText: draft.timeDriveDecimalText.map(row => ({ ...row })) } : {}),
   };
 }
 

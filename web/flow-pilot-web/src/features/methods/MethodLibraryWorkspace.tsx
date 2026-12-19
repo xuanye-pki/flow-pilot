@@ -24,7 +24,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../infrastructure/http/apiError';
 import type { MethodApiClient, MethodFolder, MethodLibraryQuery, WavelengthScanMethodDetail, WavelengthScanMethodSummary } from './methodApi';
 import { methodTypeLabel, methodTypeLabels } from './methodTypes';
-import type { NewMethodDraft } from './methodEditorStore';
+import { methodLibraryCloneUnavailableReason, type NewMethodDraft } from './methodEditorStore';
 import { NewMethodDialog } from './NewMethodDialog';
 import { MethodFolderDeleteDialog } from './MethodFolderDeleteDialog';
 import { MethodArchiveDialog, type ArchiveSessionState } from './MethodArchiveDialog';
@@ -590,6 +590,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     })),
   ] : [];
   const menuMethod = menu?.method;
+  const cloneUnavailableReason = menuMethod && methodLibraryCloneUnavailableReason(menuMethod.methodType);
   const menuFolder = menu?.folder;
   const toolbarRow = { gap: 'var(--wb-space-sm)', flexWrap: 'wrap', alignItems: 'center' } as const;
   const panelHeader = { minHeight: 'var(--wb-panel-header)', px: 'var(--wb-inset)', gap: 0.5, alignItems: 'center',
@@ -872,9 +873,9 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
       <Menu anchorEl={menu?.anchor} anchorReference={menu?.position ? 'anchorPosition' : 'anchorEl'}
         anchorPosition={menu?.position} open={Boolean(menu)} onClose={() => setMenu(undefined)}>
         {menuMethod && <MenuItem onClick={() => { setMenu(undefined); selectMethod(menuMethod.methodId); open(menuMethod); }}>打开方法</MenuItem>}
-        {menuMethod?.methodType === 'Scan' && api.browseLibrary && <MenuItem onClick={() => {
+        {menuMethod && api.browseLibrary && <MenuItem disabled={Boolean(cloneUnavailableReason)} onClick={() => {
           setMenu(undefined); begin(); setCloneSource(menuMethod); setDestination(menuMethod.folderId ?? null);
-        }}>克隆为新方法</MenuItem>}
+        }}>克隆为新方法{cloneUnavailableReason && `（${cloneUnavailableReason}）`}</MenuItem>}
         {menuMethod && global && (menuMethod.folderId == null || folders.some((item) => item.folderId === menuMethod.folderId)) &&
           <MenuItem onClick={() => { selectMethod(menuMethod.methodId); openFolder(menuMethod.folderId ?? null, true); setMenu(undefined); }}>转到目录</MenuItem>}
         {menuMethod && api.moveMethod && ready &&

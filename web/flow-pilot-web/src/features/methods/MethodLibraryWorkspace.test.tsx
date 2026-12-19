@@ -54,10 +54,11 @@ function setup(readDetails = details, canFavorite = true, methods = [dna, scan])
     getRevision: vi.fn(),
   };
   const open = vi.fn();
+  const newMethod = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   mockPagedMethodLibrary(api, row => readDetails(row).configuration.instrumentModel, canFavorite);
-  render(<QueryClientProvider client={client}><MethodLibraryWorkspace api={api} onOpenMethod={open} onNewMethod={vi.fn()} /></QueryClientProvider>);
-  return { api, open };
+  render(<QueryClientProvider client={client}><MethodLibraryWorkspace api={api} onOpenMethod={open} onNewMethod={newMethod} /></QueryClientProvider>);
+  return { api, open, newMethod };
 }
 
 const inspector = () => within(screen.getByLabelText('方法详情'));
@@ -111,6 +112,69 @@ describe('C1 method-library navigation and inspection', () => {
     await user.click(tree().getByText('Empty folder', { exact: true }));
     expect(await results().findByText('此文件夹暂无方法。')).toBeInTheDocument();
     expect(results().queryByRole('grid')).not.toBeInTheDocument();
+  }, 15_000);
+
+  it('clones the selected saved Scanning Quant draft and exact decimals locally, not its published revision', async () => {
+    const user = userEvent.setup();
+    const exact = { startWavelengthNm: '400.00000000000000000000000001', endWavelengthNm: '200',
+      intervalNm: '1', speedNmPerMin: '480', analyticalWavelengthNm: '260' };
+    const publishedDna = { ...dna, latestPublishedRevisionNumber: 2, latestPublishedRevisionId: 'published-dna' };
+    const { api, newMethod } = setup(row => row.methodId === dna.methodId
+      ? { ...details(dna), scanningQuantDecimalText: exact } : details(row), true, [publishedDna, scan]);
+    await user.click(await tree().findByRole('treeitem', { name: /全部方法/ }));
+    const menu = async () => {
+      await user.click(await screen.findByRole('button', { name: 'DNA Purity的更多操作' }));
+      await user.click(screen.getByRole('menuitem', { name: '克隆为新方法' }));
+      return within(await screen.findByRole('dialog', { name: '新建方法' }));
+    };
+    let dialog = await menu();
+    await user.click(dialog.getByRole('button', { name: '取消' }));
+    expect(newMethod).not.toHaveBeenCalled();
+    expect(api.create).not.toHaveBeenCalled();
+
+    dialog = await menu();
+    expect(await dialog.findByText(/M-001 · r1 · Scanning quant · Lambda 365\+/)).toBeInTheDocument();
+    const accept = dialog.getByRole('button', { name: '克隆并打开编辑器' });
+    await waitFor(() => expect(accept).toBeEnabled());
+    await user.click(accept);
+    expect(newMethod).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      name: 'DNA Purity_Copy', methodType: 'ScanningQuant', folderId: 'nested', scanningQuantDecimalText: exact,
+      configuration: expect.objectContaining({ methodType: 'ScanningQuant', instrumentModel: 'Lambda 365+' }),
+      origin: { operation: 'Clone', sourceMethodId: 'dna', sourceDraftVersion: 1 },
+    }));
+    expect(api.getRevision).not.toHaveBeenCalled();
+    expect(api.create).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it.each([
+    ['missing exact projection', details(dna), /完整精度信息/],
+    ['stale draft version', { ...details(dna), draftVersion: 2 }, /来源草稿已变化或不可用/],
+    ['unprojected accessory decimals', { ...details(dna), scanningQuantDecimalText: {
+      startWavelengthNm: '400', endWavelengthNm: '200', intervalNm: '1', speedNmPerMin: '480', analyticalWavelengthNm: '260',
+    }, configuration: { ...details(dna).configuration, accessories: { sipper: { enabled: true, pumpSpeedRpm: 25 } } } },
+    /无法确认保存精度的附件数值/],
+  ])('does not open a Scanning Quant clone when %s', async (_, detail, warning) => {
+    const user = userEvent.setup();
+    const { newMethod } = setup(row => row === dna ? detail : details(row));
+    await user.click(await tree().findByRole('treeitem', { name: /全部方法/ }));
+    await user.click(await screen.findByRole('button', { name: 'DNA Purity的更多操作' }));
+    await user.click(screen.getByRole('menuitem', { name: '克隆为新方法' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    expect(await dialog.findByText(warning)).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: '克隆并打开编辑器' })).toBeDisabled();
+    expect(newMethod).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it('keeps Thermal Denaturation visible but cannot clone it without exact saved input text', async () => {
+    const user = userEvent.setup();
+    const thermal: WavelengthScanMethodSummary = { ...dna, methodId: 'thermal', name: 'Thermal reference', methodType: 'ThermalDenaturation' };
+    const { newMethod } = setup(row => row === thermal
+      ? { ...details(dna), ...thermal, configuration: { methodType: 'ThermalDenaturation', schemaVersion: 1,
+        instrumentModel: 'Lambda 365+', wavelengthNm: 260, ramp: [] } } : details(row), true, [thermal, scan]);
+    await user.click(await tree().findByRole('treeitem', { name: /全部方法/ }));
+    await user.click(await screen.findByRole('button', { name: 'Thermal reference的更多操作' }));
+    expect(screen.getByRole('menuitem', { name: /克隆为新方法.*热变性/ })).toHaveAttribute('aria-disabled', 'true');
+    expect(newMethod).not.toHaveBeenCalled();
   }, 15_000);
 
   it('shows the actual offline Scan profile and energy mode without a native acquisition', async () => {
