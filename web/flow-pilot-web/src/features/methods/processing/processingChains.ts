@@ -69,13 +69,27 @@ export const stepTypes = {
     { key: 'factor', label: 'Manual scale factor', initial: '1', visible: params => params.autoFactor !== 'true' },
   ] },
   ConvertX: { label: 'Convert X', parameters: [
-    { key: 'unit', label: 'X unit', initial: 'cm-1', options: ['nm', 'cm-1', 'um', 'A', 's', 'min', 'h'] }, delta,
+    { key: 'unit', label: 'X unit', initial: 'cm-1', options: ['nm', 'cm-1', 'um', 'A', 's', 'min', 'h'] },
+    { ...delta, label: 'Target unit interval', initial: '100' },
   ] },
   ConvertY: { label: 'Convert Y', parameters: [
     { key: 'unit', label: 'Y unit', initial: '%T', options: ['A', '%T', '%R', 'log(1/R)'] },
   ] },
-  Interpolate: { label: 'Interpolate', parameters: [delta] },
-  PeakTable: { label: 'Peak Table', parameters: [{ key: 'threshold', label: 'Threshold', initial: '0.1' }] },
+  Interpolate: { label: 'Interpolate', parameters: [
+    { key: 'start', label: 'Start (current X unit)', initial: '' },
+    { key: 'end', label: 'End (current X unit)', initial: '' }, delta,
+  ] },
+  PeakTable: { label: 'Peak Table', parameters: [
+    { key: 'start', label: 'Start (current X unit)', initial: '' },
+    { key: 'end', label: 'End (current X unit)', initial: '' },
+    { key: 'threshold', label: 'Peak threshold (current Y unit)', initial: '0.1' },
+    { key: 'peaks', label: 'Find peaks', initial: 'true' },
+    { key: 'bases', label: 'Find bases', initial: 'false' },
+    { key: 'refinePosition', label: 'Estimate between grid points', initial: 'true' },
+    { key: 'topCount', label: 'Top results (blank: all)', initial: '' },
+    { key: 'xDecimals', label: 'X decimal places', initial: '1' },
+    { key: 'yDecimals', label: 'Y decimal places', initial: '4' },
+  ] },
   Equation: { label: 'Equation', parameters: [{ key: 'variableName', label: 'Variable name', initial: 'Equation1' }] },
 } satisfies Record<string, { label: string; parameters: StepParameter[] }>;
 
@@ -112,6 +126,11 @@ export function newProcessingStep(
       values.abscissaPoint = String(Number(((range[0] + range[1]) / 2).toFixed(1)));
       values.manualVal = values.start;
     }
+  }
+  if (!source && range && (type === 'Interpolate' || type === 'PeakTable')
+      && !steps.some(step => step.enabled && (step.type === 'ConvertX' || step.type === 'Interpolate'))) {
+    values.start = String(range[0]);
+    values.end = String(range[1]);
   }
   if (type === 'Equation') {
     const used = new Set(steps.filter((step) => step.type === 'Equation').map((step) =>

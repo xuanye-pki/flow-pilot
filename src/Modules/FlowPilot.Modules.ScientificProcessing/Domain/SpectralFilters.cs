@@ -12,7 +12,7 @@ internal static partial class SpectralFilters
 
     public static SpectralPreviewResult Preview(IReadOnlyList<SpectralPreviewPoint> input,
         IReadOnlyList<SpectralPreviewStep> steps, Guid? through, CancellationToken ct,
-        string? xUnit, string? yUnit, IReadOnlyDictionary<Guid, SpectralPreviewReferenceInput>? references)
+        string? xUnit, string? yUnit, IReadOnlyDictionary<Guid, SpectralPreviewReferenceInput>? references, string? verifiedDatasetName)
     {
         if (input.Count is 0 or > SpectralFilterPreview.MaxInputPoints ||
             input.Any(point => point.Y is not { } y || !double.IsFinite(y) || !double.IsFinite(point.X)))
@@ -22,6 +22,11 @@ internal static partial class SpectralFilters
         if (through is not null && !steps.Any(step => step.Id == through))
             return Failure("PreviewStepNotFound", "The selected step is not in this processing chain.", through);
 
+        IReadOnlyList<SpectralPreviewPoint> current = input;
+        SpectralTransformTrace? trace = null;
+        SpectralPreviewPeakTable? peak = null;
+        var priorUntypedOperation = false;
+        var derivedSignal = false;
         var yValues = input.Select(point => point.Y!.Value).ToArray();
         var xMin = input.Min(point => point.X);
         var xMax = input.Max(point => point.X);
@@ -40,15 +45,59 @@ internal static partial class SpectralFilters
             if (step.Enabled)
             {
                 var parameters = step.Parameters;
-                if (parameters.Count > 8)
+                if (parameters.Count > SpectralFilterPreview.MaxParameters(step.Type))
                     return Failure("PreviewInvalidParameter", "Too many spectral filter parameters.", step.Id);
                 try
                 {
+                    if (peak is not null && step.Type != "PeakTable") peak = peak with { CanHighlight = false };
+                    if (SpectralFilterPreview.IsTransformStep(step.Type))
+                    {
+                        if (priorUntypedOperation)
+                            return Failure("PreviewTransformOrderUnsupported",
+                                "Coordinate or peak preview cannot follow derivative, normalize, or arithmetic/reference steps without an agreed output quantity.", step.Id);
+                        var points = current.Select((point, i) => new SpectralPreviewPoint(point.X, yValues[i])).ToArray();
+                        if (trace is null)
+                        {
+                            var admitted = SpectralTransforms.ReadSpectrum(verifiedDatasetName, xUnit, yUnit, points);
+                            if (admitted.Issue is { } inputIssue) return Failure(inputIssue.Code, inputIssue.Message, step.Id);
+                            trace = admitted.Output!;
+                        }
+                        trace = trace with { Points = points, DerivedSignal = derivedSignal || trace.DerivedSignal };
+                        if (step.Type == "PeakTable")
+                        {
+                            if (peak is not null) return Failure("PreviewDuplicatePeakTable", "Only one peak table is allowed.", step.Id);
+                            var result = PreviewPeakTable(trace, step);
+                            if (result.Issue is { } peakIssue) return Failure(peakIssue.Code, peakIssue.Message, step.Id);
+                            peak = result.Output;
+                        }
+                        else
+                        {
+                            var result = Transform(trace, step);
+                            if (result.Issue is { } transformIssue) return Failure(transformIssue.Code, transformIssue.Message, step.Id);
+                            trace = result.Output!;
+                            current = trace.Points;
+                            yValues = current.Select(point => point.Y!.Value).ToArray();
+                            xMin = current.Min(point => point.X);
+                            xMax = current.Max(point => point.X);
+                            var info = TransformInfo(trace);
+                            canOverlay = info.XUnit == xUnit && info.YUnit == yUnit;
+                        }
+                        if (step.Id == through) break;
+                        continue;
+                    }
+                    if (step.Type is "Derivative" or "Normalize" or "Arithmetic" or "Difference")
+                    {
+                        if (trace is not null)
+                            return Failure("PreviewTransformOrderUnsupported",
+                                "Derivative, normalize, or arithmetic/reference after a coordinate or peak preview is not supported.", step.Id);
+                        priorUntypedOperation = true;
+                    }
                     switch (step.Type)
                     {
                         case "Smooth":
                             CheckKeys(parameters, "smoothType", "width", "overRange", "start", "end");
-                            yValues = Smooth(input, yValues, parameters, xMin, xMax);
+                            yValues = Smooth(current, yValues, parameters, xMin, xMax);
+                            derivedSignal = true;
                             break;
                         case "Derivative":
                             CheckKeys(parameters, "width", "order");
@@ -94,8 +143,10 @@ internal static partial class SpectralFilters
             }
             if (step.Id == through) break;
         }
-        return new(input.Select((point, index) => new SpectralPreviewPoint(point.X, yValues[index])).ToArray(), canOverlay,
-            ReferenceUses: referenceUses.Count == 0 ? null : referenceUses);
+        return new(current.Select((point, index) => new SpectralPreviewPoint(point.X, yValues[index])).ToArray(), canOverlay,
+            ReferenceUses: referenceUses.Count == 0 ? null : referenceUses,
+            TransformOutput: trace is null ? null : TransformInfo(trace with { DerivedSignal = derivedSignal || trace.DerivedSignal }),
+            PeakTable: peak);
     }
 
     private static double[] Smooth(IReadOnlyList<SpectralPreviewPoint> input, double[] yValues,

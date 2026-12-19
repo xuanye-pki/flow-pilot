@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import Alert from '@mui/material/Alert';
+import { Table, TableBody, TableCell, TableHead, TableRow } from '@mui/material';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
@@ -21,7 +22,9 @@ export type ReferencePin = {
   referenceFormatId: string;
   referenceSha256: string;
 };
-type Curve = { name: string; points: PreviewPoint[]; xUnit: string; yUnit: string };
+type Curve = { name: string; points: PreviewPoint[]; xUnit: string; yUnit: string; highlight?: { x: number; y: number } };
+const displayUnit = (unit: string) => unit === 'cm-1' ? 'cm⁻¹' : unit === 'um' ? 'µm' : unit;
+const formatNumber = (value: number, decimals: number) => value.toFixed(decimals);
 
 export interface RecordedSpectrumPreviewPorts {
   listSources: () => Promise<RecordedSource[]>;
@@ -39,6 +42,7 @@ export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
   const [loadError, setLoadError] = useState('');
   const [running, setRunning] = useState(false);
   const [preview, setPreview] = useState<{ key: string; data?: PreviewResponse; error?: string }>();
+  const [highlighted, setHighlighted] = useState<{ key: string; row: number }>();
   const body = { acquisitionId, steps, throughStepId: view === 'step' ? selectedId : undefined };
   const key = JSON.stringify(body);
   const displayed = preview?.key === key ? preview : undefined;
@@ -56,6 +60,7 @@ export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
   async function calculate() {
     setRunning(true);
     setPreview(undefined);
+    setHighlighted(undefined);
     try {
       const { data } = await api.POST('/api/methods/processing-preview', { body });
       setPreview({ key, data: requireData(data) });
@@ -93,6 +98,11 @@ export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
     {displayed?.data && (() => {
       const { data } = displayed;
       const failedStep = steps.find(step => step.id === data.issue?.stepId);
+      const output = data.transformOutput;
+      const peak = data.peakTable;
+      const selectedRow = highlighted?.key === key ? highlighted.row : undefined;
+      const feature = peak?.canHighlight && selectedRow !== undefined ? peak.rows[selectedRow] : undefined;
+      const foundStep = steps.find(step => step.id === peak?.stepId);
       return <>
         {data.issue && <Alert severity="warning">
           {failedStep ? `${failedStep.name}: ` : ''}
@@ -105,13 +115,51 @@ export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
           <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{reference.formatId} · SHA-256: {reference.contentSha256}</Typography>
         </Stack>)}
         {data.output && <>
-          {!data.rawOverlayCompatible && <Typography variant="caption" color="text.secondary">
+          {!output && !data.rawOverlayCompatible && <Typography variant="caption" color="text.secondary">
             Derivative changes the ordinate scale, so the curves use separate axes. Preview scales by the first sampling interval in recorded point order.
           </Typography>}
-          {ports.renderCurve({ name: 'Processed preview', points: data.output, xUnit: data.xUnit,
-            yUnit: data.rawOverlayCompatible ? data.yUnit : `Derived scale (input ${data.yUnit})` })}
+          {output && (output.derivedGrid || output.derivedSignal) && <Typography variant="caption" color="text.secondary">
+            {output.derivedGrid ? 'Resampled preview grid. Coordinates are derived, not additional measurements.' :
+              'Transformed signal on the recorded coordinate grid.'}
+          </Typography>}
+          {ports.renderCurve({ name: 'Processed preview', points: data.output, xUnit: displayUnit(output?.xUnit ?? data.xUnit),
+            yUnit: output?.yUnit ?? (data.rawOverlayCompatible ? data.yUnit : `Derived scale (input ${data.yUnit})`),
+            highlight: feature ? { x: feature.x, y: feature.y } : undefined })}
         </>}
-        {ports.renderCurve({ name: 'Original spectrum', points: data.raw, xUnit: data.xUnit, yUnit: data.yUnit })}
+        {peak && <Stack spacing={0.5} sx={{ minWidth: 0 }}>
+          <Typography variant="subtitle2">Detected features · {foundStep?.name ?? 'Peak Table'}</Typography>
+          <Typography variant="caption" color="text.secondary">
+            {peak.basis.derivedGrid ? 'This table uses a resampled grid; its points are not new measurements.' :
+              'This table uses the coordinate grid at the detection step.'}
+            {!peak.canHighlight && ' Preview through Peak Table to highlight a feature on its own curve.'}
+          </Typography>
+          {peak.rows.length === 0 ? <Typography variant="body2">No matching peaks or bases.</Typography> :
+            <Table aria-label="Detected peak features" size="small">
+              <TableHead><TableRow><TableCell>#</TableCell><TableCell>Type</TableCell>
+                <TableCell align="right">Abscissa ({displayUnit(peak.basis.xUnit)})</TableCell>
+                <TableCell align="right">Ordinate ({peak.basis.yUnit})</TableCell>
+                <TableCell>Position</TableCell>
+              </TableRow></TableHead>
+              <TableBody>{peak.rows.map((row, index) => {
+                const selected = selectedRow === index;
+                const toggle = () => setHighlighted(selected ? undefined : { key, row: index });
+                return <TableRow key={index} aria-selected={selected} selected={selected} hover={peak.canHighlight}
+                  tabIndex={peak.canHighlight ? 0 : undefined} onClick={peak.canHighlight ? toggle : undefined}
+                  onKeyDown={event => {
+                    if (peak.canHighlight && (event.key === 'Enter' || event.key === ' ')) {
+                      event.preventDefault(); toggle();
+                    }
+                  }}>
+                  <TableCell>{index + 1}</TableCell><TableCell>{row.kind}</TableCell>
+                  <TableCell align="right">{formatNumber(row.x, peak.xDecimals)}</TableCell>
+                  <TableCell align="right">{formatNumber(row.y, peak.yDecimals)}</TableCell>
+                  <TableCell>{row.position === 'QuadraticEstimate' ? 'Quadratic estimate' : 'Current grid point'}</TableCell>
+                </TableRow>;
+              })}</TableBody>
+            </Table>}
+          {feature && <Button size="small" onClick={() => setHighlighted(undefined)}>Clear highlight</Button>}
+        </Stack>}
+        {ports.renderCurve({ name: 'Original spectrum', points: data.raw, xUnit: displayUnit(data.xUnit), yUnit: data.yUnit })}
       </>;
     })()}
   </Stack>;

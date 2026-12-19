@@ -1,4 +1,5 @@
 import { sipperColumnId, sipperPasteValue, sipperRowColumns, sipperRowField, sampleSipperValue, withSipperRowValue } from './methodFluidics';
+import { projectSampleColumns } from './sampleTableDisplay';
 import { samplerColumnId, samplerPasteValue, samplerRowColumns, samplerRowField, sampleSamplerValue, withSamplerRowValue, type SamplerLayout } from './methodAutoSampler';
 import { sampleTargetValue, SAMPLE_TEMPERATURE } from './methodTemperature';
 import { parseNumberDraft } from '../../shared/ui/inputs/numberDraft';
@@ -34,7 +35,7 @@ const CELL_SLOT_TITLE = '池架槽位';
 const SAMPLE_TARGET_TITLE = '样品目标温度';
 const SAMPLE_TARGET_ALIASES = ['Target Temperature', 'Target Temperature C'];
 
-interface PasteColumn {
+export interface PasteColumn {
   id: string;
   title: string;
   aliases?: string[];
@@ -229,11 +230,12 @@ export function planSamplePaste(
 
   const start = anchor.rowId ? template.rows.findIndex((row) => row.id === anchor.rowId) : template.rows.length;
   if (start < 0) return { ...result, fatal: '原目标样品行已不在表格中，请重新定位后粘贴。' };
-  const focusedColumn = columns.findIndex(({ id }) => id === anchor.columnId);
+  const visibleColumns = projectSampleColumns(columns, template.display);
+  const focusedColumn = visibleColumns.findIndex(({ id }) => id === anchor.columnId);
   const mapping = table.length > 1 ? mapHeaders(table[0]!, columns) : undefined;
-  const badHeader = mapping?.findIndex((column) => column === null) ?? -1;
+  const badHeader = mapping?.findIndex((column) => column === null || (column && !visibleColumns.includes(column))) ?? -1;
   if (badHeader >= 0)
-    return { ...result, fatal: `第 ${badHeader + 1} 列的表头未知、重复或有歧义，请使用唯一名称后再粘贴。` };
+    return { ...result, fatal: `第 ${badHeader + 1} 列的表头未知、已隐藏、重复或有歧义，请使用可见列的唯一名称后再粘贴。` };
   if (!mapping && anchor.columnId && anchor.columnId !== 'sequence' && focusedColumn < 0)
     return { ...result, fatal: '原目标列已移除或隐藏。请重新选择目标单元格，或使用明确的表头。' };
   const offset = Math.max(0, focusedColumn);
@@ -282,11 +284,11 @@ export function planSamplePaste(
     const accepted: AcceptedCell[] = [];
     const firstIssue = result.issues.length;
     let rejectedPlacement = false;
-    const rawTypeIndex = values.findIndex((_, index) => (mapping ? mapping[index] : columns[offset + index])?.id === 'type');
+    const rawTypeIndex = values.findIndex((_, index) => (mapping ? mapping[index] : visibleColumns[offset + index])?.id === 'type');
     const intendedType = rawTypeIndex >= 0 ? values[rawTypeIndex]?.trim().toLowerCase() : idRow?.type.toLowerCase();
 
     for (const [c, rawValue] of values.entries()) {
-      const column = mapping ? mapping[c] : columns[offset + c];
+      const column = mapping ? mapping[c] : visibleColumns[offset + c];
       if (!column) {
         if (rawValue.trim()) issue(r + 1, c + 1, '没有对应的可编辑列。', idRow);
         continue;

@@ -2,6 +2,7 @@
   <ItemGroup>
     <None Include="../fixtures/spectral-filter-preview.json" Link="spectral-filter-preview.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../fixtures/spectral-reference-preview.json" Link="spectral-reference-preview.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../fixtures/spectral-transform-preview.json" Link="spectral-transform-preview.json" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/Modules/FlowPilot.Modules.ScientificProcessing/FlowPilot.Modules.ScientificProcessing.csproj" />
   </ItemGroup>
 </Project>

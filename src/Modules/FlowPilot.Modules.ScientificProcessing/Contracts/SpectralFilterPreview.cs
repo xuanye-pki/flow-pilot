@@ -17,15 +17,24 @@ public sealed record SpectralPreviewReferenceUse(Guid StepId, double? Difference
 
 public sealed record SpectralPreviewResult(
     IReadOnlyList<SpectralPreviewPoint>? Output, bool RawOverlayCompatible, SpectralPreviewIssue? Issue = null,
-    IReadOnlyList<SpectralPreviewReferenceUse>? ReferenceUses = null);
+    IReadOnlyList<SpectralPreviewReferenceUse>? ReferenceUses = null,
+    SpectralPreviewOutputInfo? TransformOutput = null, SpectralPreviewPeakTable? PeakTable = null);
+
+public sealed record SpectralPreviewOutputInfo(string XUnit, string YUnit, bool DerivedGrid, bool DerivedSignal);
+public sealed record SpectralPreviewPeakRow(double X, double Y, string Kind, string Position);
+public sealed record SpectralPreviewPeakTable(Guid StepId, SpectralPreviewOutputInfo Basis,
+    IReadOnlyList<SpectralPreviewPeakRow> Rows, bool CanHighlight, int XDecimals, int YDecimals);
 
 /// <summary>Non-persisting method-editor preview, not a formal calculation or an acquisition.</summary>
 public static class SpectralFilterPreview
 {
     public const int MaxInputPoints = 20_000;
+
+    public static bool IsTransformStep(string type) => type is "ConvertX" or "ConvertY" or "Interpolate" or "PeakTable";
+    public static int MaxParameters(string type) => type == "PeakTable" ? 10 : 8;
     public static SpectralPreviewResult Calculate(IReadOnlyList<SpectralPreviewPoint> input,
         IReadOnlyList<SpectralPreviewStep> steps, Guid? throughStepId = null, CancellationToken ct = default,
         string? xUnit = null, string? yUnit = null,
-        IReadOnlyDictionary<Guid, SpectralPreviewReferenceInput>? references = null) =>
-        SpectralFilters.Preview(input, steps, throughStepId, ct, xUnit, yUnit, references);
+        IReadOnlyDictionary<Guid, SpectralPreviewReferenceInput>? references = null, string? verifiedDatasetName = null) =>
+        SpectralFilters.Preview(input, steps, throughStepId, ct, xUnit, yUnit, references, verifiedDatasetName);
 }

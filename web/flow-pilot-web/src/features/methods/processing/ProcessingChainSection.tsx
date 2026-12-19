@@ -58,6 +58,11 @@ function stepSummary(step: ProcessingStep): string {
   if (step.type === 'Derivative' && order && width) return `Order ${order} · ${width} pts`;
   if (step.type === 'Normalize')
     return `Target ${value ?? '1'} · ${flag === 'AbscissaPoint' ? 'At point' : 'Maximum'}${zeroPoint && zeroPoint !== 'Off' ? ` · ${parameterOptionLabel(zeroPoint)}` : ''}`;
+  const { unit, delta, start, end, threshold, topCount } = step.parameters;
+  if (step.type === 'ConvertX') return `${parameterOptionLabel(unit ?? '—')} · Δ ${delta ?? '—'}`;
+  if (step.type === 'ConvertY') return parameterOptionLabel(unit ?? '—');
+  if (step.type === 'Interpolate') return `${start ?? '—'} to ${end ?? '—'} · Δ ${delta ?? '—'}`;
+  if (step.type === 'PeakTable') return `Threshold ${threshold ?? '—'} · ${topCount ? `Top ${topCount}` : 'All features'}`;
   if (step.type === 'Equation' && variableName) return variableName;
   if (step.type === 'Arithmetic') return `Sample ${step.parameters.operator ?? '+'} ${step.parameters.operand === 'Reference' ? 'Reference' : value ?? '0.1'}`;
   if (step.type === 'Difference') return `Reference · ${step.parameters.autoFactor === 'true' ? 'Auto factor' : `Scale ${step.parameters.factor ?? '1'}`}`;
@@ -66,7 +71,7 @@ function stepSummary(step: ProcessingStep): string {
 
 const parameterLabels: Record<string, string> = {
   SavitzkyGolay: 'Savitzky–Golay', BlockAverage: 'Block average', MaximumOrdinate: 'Maximum ordinate', AbscissaPoint: 'Abscissa point',
-  Autozero: 'Autozero', Manualzero: 'Manual zero',
+  Autozero: 'Autozero', Manualzero: 'Manual zero', 'cm-1': 'cm⁻¹', um: 'µm', A: 'A',
 };
 const parameterOptionLabel = (value: string) => parameterLabels[value] ?? value;
 
@@ -84,7 +89,7 @@ export function ProcessingChainSection({
   const configuration = value ?? emptyProcessing;
   const steps = configuration[chain];
   const recordedPreview = chain === 'preProcessChain' && steps.some((step) =>
-    ['Smooth', 'Derivative', 'Normalize', 'Arithmetic', 'Difference'].includes(step.type)) ? previewPorts : undefined;
+    ['Smooth', 'Derivative', 'Normalize', 'Arithmetic', 'Difference', 'ConvertX', 'ConvertY', 'Interpolate', 'PeakTable'].includes(step.type)) ? previewPorts : undefined;
   const allSteps = [...configuration.preProcessChain, ...configuration.postProcessChain];
   const types = allowedStepTypes(methodType, chain);
   const selectedIndex = Math.max(0, steps.findIndex(({ id }) => id === selectedId));
@@ -255,12 +260,18 @@ export function ProcessingChainSection({
                 const current = selected.parameters[parameter.key] ?? parameter.initial;
                 const options = selected.type === 'Arithmetic' && parameter.key === 'operator' && selected.parameters.operand === 'Reference'
                   ? ['+', '-'] : parameter.options;
-                const set = (value: string) => edit(selected.id, {
-                  parameters: { ...selected.parameters, [parameter.key]: value },
-                });
-                if (parameter.key === 'overRange') return <FormControlLabel key={parameter.key}
+                const set = (value: string) => {
+                  const parameters = { ...selected.parameters, [parameter.key]: value };
+                  if (selected.type === 'PeakTable' && parameter.key === 'topCount' && value === '') delete parameters.topCount;
+                  if (selected.type === 'ConvertX' && parameter.key === 'unit') {
+                    const intervals: Record<string, string> = { 'cm-1': '100', um: '0.001', nm: '1', A: '10', h: '0.001', min: '0.1', s: '10' };
+                    parameters.delta = intervals[value] ?? parameters.delta;
+                  }
+                  edit(selected.id, { parameters });
+                };
+                if (['overRange', 'peaks', 'bases', 'refinePosition'].includes(parameter.key)) return <FormControlLabel key={parameter.key}
                   label={parameter.label} control={<Switch size="small" checked={current === 'true'}
-                    slotProps={{ input: { 'data-processing-field': 'parameters.overRange' } as HTMLAttributes<HTMLInputElement> }}
+                    slotProps={{ input: { 'data-processing-field': `parameters.${parameter.key}` } as HTMLAttributes<HTMLInputElement> }}
                     onChange={(_, checked) => set(String(checked))} />} />;
                 return <TextField
                   key={parameter.key} label={parameter.label} size="small" select={Boolean(options)}
@@ -270,7 +281,7 @@ export function ProcessingChainSection({
                   slotProps={options
                     ? { select: { SelectDisplayProps: { 'data-processing-field': `parameters.${parameter.key}` } as HTMLAttributes<HTMLDivElement> } }
                     : { htmlInput: { maxLength: 100, 'data-processing-field': `parameters.${parameter.key}` } }}>
-                  {options?.map((option) => <MenuItem key={option} value={option}>{parameterOptionLabel(option)}</MenuItem>)}
+                  {options?.map((option) => <MenuItem key={option} value={option}>{selected.type === 'ConvertX' && option === 'A' ? 'Å' : parameterOptionLabel(option)}</MenuItem>)}
                   {options && current && !options.includes(current) &&
                     <MenuItem value={current} disabled>{current} (unsupported)</MenuItem>}
                 </TextField>;

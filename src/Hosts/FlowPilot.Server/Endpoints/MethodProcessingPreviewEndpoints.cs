@@ -25,7 +25,7 @@ internal static class MethodProcessingPreviewEndpoints
     {
         if (request.AcquisitionId == Guid.Empty || request.Steps is null || request.Steps.Count is 0 or > 64 ||
             request.Steps.Any(step => step?.Type is null || step.Type.Length is 0 or > 32 ||
-                step.DependsOn is null || step.DependsOn.Count > 64 || step.Parameters is null || step.Parameters.Count > 8 ||
+                step.DependsOn is null || step.DependsOn.Count > 64 || step.Parameters is null || step.Parameters.Count > SpectralFilterPreview.MaxParameters(step.Type) ||
                 step.Parameters.Any(pair => pair.Key.Length > 32 || pair.Value is null || pair.Value.Length > 100)))
             return Results.BadRequest(new ApiErrorResponse("PreviewRequestInvalid", "Select a recorded spectrum and a valid processing chain."));
 
@@ -38,18 +38,50 @@ internal static class MethodProcessingPreviewEndpoints
             recorded.ArtifactId is not { } artifact || recorded.ReceivedPointCount is 0 or > SpectralFilterPreview.MaxInputPoints)
             return IncompleteSpectrum();
 
-        // Check the persisted metadata before decoding potentially large spectrum bytes. The
-        // spectrum reader verifies artifact integrity; this second bound covers inconsistent metadata.
-        var spectrum = await measurement.GetSpectrumAsync(request.AcquisitionId, ct);
-        if (spectrum is null || spectrum.IsPartial || spectrum.ArtifactId != artifact ||
-            spectrum.PointCount != recorded.ReceivedPointCount || spectrum.PointCount != spectrum.Points.Count ||
-            spectrum.Points.Any(point => !double.IsFinite(point.WavelengthNm)))
-            return IncompleteSpectrum();
-
-        var raw = spectrum.Points.Select(point => new SpectralPreviewPoint(point.WavelengthNm,
-            double.IsFinite(point.SignalValue) ? point.SignalValue : null)).ToArray();
         var steps = request.Steps.Select(step => new SpectralPreviewStep(step.Id, step.Type, step.Enabled,
             step.DependsOn, step.Parameters)).ToArray();
+        bool usesTransforms = false;
+        if (request.ThroughStepId is null || steps.Any(step => step.Id == request.ThroughStepId))
+            foreach (var step in steps)
+            {
+                if (step.Enabled && SpectralFilterPreview.IsTransformStep(step.Type)) usesTransforms = true;
+                if (step.Id == request.ThroughStepId) break;
+            }
+
+        IReadOnlyList<SpectralPreviewPoint> raw;
+        string xUnit, yUnit;
+        if (usesTransforms)
+        {
+            // Unlike the legacy chart reader, the owned reader insists on a named Spectrum,
+            // sealed bytes, exact acquisition evidence, and the native wavelength/A/%T pair.
+            var storage = services.GetService<IManagedSpectrumStorage>();
+            var primary = storage is null ? null : await storage.GetArtifactAsync(artifact, ct);
+            var codec = services.GetService<ISpSpectrumCodec>();
+            if (primary is null || codec is null)
+                return TransformSourceUnavailable();
+            var pin = new MethodSpectrumReference(request.AcquisitionId, artifact, primary.FormatId, primary.ContentSha256);
+            var verified = await ReadReferenceAsync(pin, measurement, storage, codec, ct, requireOwnedPrimary: true);
+            if (verified.Spectrum is not { } strict)
+                return TransformSourceUnavailable();
+            // The verified binary format can carry non-finite values. Never hand them to the
+            // JSON response, even as raw input on a refused transform.
+            if (strict.Points.Any(point => !double.IsFinite(point.X) ||
+                point.Y is not { } value || !double.IsFinite(value)))
+                return IncompleteSpectrum();
+            (raw, xUnit, yUnit) = (strict.Points, strict.XUnit, strict.YUnit);
+        }
+        else
+        {
+            // Retain the existing recorded-spectrum behavior for F4/F5 clients.
+            var spectrum = await measurement.GetSpectrumAsync(request.AcquisitionId, ct);
+            if (spectrum is null || spectrum.IsPartial || spectrum.ArtifactId != artifact ||
+                spectrum.PointCount != recorded.ReceivedPointCount || spectrum.PointCount != spectrum.Points.Count ||
+                spectrum.Points.Any(point => !double.IsFinite(point.WavelengthNm)))
+                return IncompleteSpectrum();
+            raw = spectrum.Points.Select(point => new SpectralPreviewPoint(point.WavelengthNm,
+                double.IsFinite(point.SignalValue) ? point.SignalValue : null)).ToArray();
+            (xUnit, yUnit) = (spectrum.XUnit, spectrum.YUnit);
+        }
         var references = new Dictionary<Guid, SpectralPreviewReferenceInput>();
         var pins = new Dictionary<Guid, MethodSpectrumReference>();
         var cache = new Dictionary<MethodSpectrumReference, SpectralPreviewReferenceInput>();
@@ -84,7 +116,8 @@ internal static class MethodProcessingPreviewEndpoints
                 if (step.Id == request.ThroughStepId) break;
             }
         }
-        var result = SpectralFilterPreview.Calculate(raw, steps, request.ThroughStepId, ct, spectrum.XUnit, spectrum.YUnit, references);
+        var result = SpectralFilterPreview.Calculate(raw, steps, request.ThroughStepId, ct, xUnit, yUnit, references,
+            usesTransforms ? SpDSetNames.Spectrum : null);
         var used = result.ReferenceUses?.Select(use =>
         {
             var pin = pins[use.StepId];
@@ -93,11 +126,12 @@ internal static class MethodProcessingPreviewEndpoints
         }).ToArray();
 
         return Results.Ok(new MethodProcessingPreviewResponse(request.AcquisitionId, artifact,
-            spectrum.XUnit, spectrum.YUnit, raw, result.Output, result.RawOverlayCompatible, result.Issue, used));
+            xUnit, yUnit, raw, result.Output, result.RawOverlayCompatible, result.Issue, used, result.TransformOutput, result.PeakTable));
     }
 
     private static async Task<SpectralPreviewReferenceInput> ReadReferenceAsync(MethodSpectrumReference pin,
-        IMeasurementAcquisitionService measurement, IManagedSpectrumStorage? storage, ISpSpectrumCodec? codec, CancellationToken ct)
+        IMeasurementAcquisitionService measurement, IManagedSpectrumStorage? storage, ISpSpectrumCodec? codec, CancellationToken ct,
+        bool requireOwnedPrimary = false)
     {
         if (storage is null || codec is null)
             return ReferenceIssue("PreviewReferenceUnavailable", "Managed reference storage is unavailable.");
@@ -132,6 +166,7 @@ internal static class MethodProcessingPreviewEndpoints
             var doc = codec.Decode(source.Content);
             var metadata = doc.AcquisitionMetadata;
             if (metadata is null || metadata.IsPartial || metadata.ReceivedPointCount != artifact.PointCount ||
+                requireOwnedPrimary && metadata.InstrumentId != recorded.InstrumentId ||
                 !Guid.TryParse(metadata.AcquisitionId, out var acquisition) || acquisition != pin.AcquisitionId ||
                 !Guid.TryParse(metadata.OperationId, out var operation) || operation != recorded.OperationId ||
                 !doc.DSets.TryGetValue(SpDSetNames.Spectrum, out var data) ||
@@ -143,7 +178,8 @@ internal static class MethodProcessingPreviewEndpoints
                 SpUnitType.PercentTransmittance => "%T",
                 _ => null,
             };
-            if (data.X.UnitType != SpUnitType.Nanometer || unit is null)
+            if (data.X.UnitType != SpUnitType.Nanometer || unit is null ||
+                requireOwnedPrimary && (recorded.MethodSnapshot.ActionType != "PassiveScan" || unit != recorded.ResultUnit))
                 return ReferenceIssue("PreviewReferenceUnitMismatch", "Only saved wavelength spectra in Absorbance or %T can be used as references.");
             return new(new("nm", unit, data.X.Values.Zip(data.Y.Values,
                 (x, y) => new SpectralPreviewPoint(x, y)).ToArray()));
@@ -164,6 +200,10 @@ internal static class MethodProcessingPreviewEndpoints
         Results.UnprocessableEntity(new ApiErrorResponse("PreviewSpectrumIncomplete",
             "Preview requires a complete, finite saved spectrum with no more than 20,000 points."));
 
+    private static IResult TransformSourceUnavailable() =>
+        Results.UnprocessableEntity(new ApiErrorResponse("PreviewTransformSourceUnavailable",
+            "Choose a sealed native wavelength Spectrum from a completed scan in Absorbance or %T."));
+
     internal sealed record MethodProcessingPreviewRequest(
         [property: JsonRequired] Guid AcquisitionId,
         [property: JsonRequired] IReadOnlyList<MethodProcessingStep> Steps,
@@ -173,7 +213,9 @@ internal static class MethodProcessingPreviewEndpoints
         Guid AcquisitionId, Guid ArtifactId, string XUnit, string YUnit,
         IReadOnlyList<SpectralPreviewPoint> Raw, IReadOnlyList<SpectralPreviewPoint>? Output,
         bool RawOverlayCompatible, SpectralPreviewIssue? Issue,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodProcessingReferenceEvidence>? References);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodProcessingReferenceEvidence>? References,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SpectralPreviewOutputInfo? TransformOutput,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SpectralPreviewPeakTable? PeakTable);
 
     internal sealed record MethodProcessingReferenceEvidence(Guid StepId, Guid AcquisitionId, Guid ArtifactId,
         string FormatId, string ContentSha256, double? DifferenceFactor);
