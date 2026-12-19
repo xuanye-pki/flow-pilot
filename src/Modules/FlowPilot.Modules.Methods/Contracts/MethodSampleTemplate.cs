@@ -6,7 +6,19 @@ namespace FlowPilot.Modules.Methods.Contracts;
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MethodSampleTemplate(
     [property: JsonRequired] IReadOnlyList<MethodSampleTemplateRow> Rows,
-    [property: JsonRequired] IReadOnlyList<MethodSampleTemplateColumn> Columns);
+    [property: JsonRequired] IReadOnlyList<MethodSampleTemplateColumn> Columns,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodSampleTableDisplay? Display = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record MethodSampleTableDisplay(
+    [property: JsonRequired] IReadOnlyList<MethodSampleColumnDisplay> Columns);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record MethodSampleColumnDisplay(
+    [property: JsonRequired] string ColumnId,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Hidden = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PrecisionMode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Digits = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MethodSampleTemplateRow(

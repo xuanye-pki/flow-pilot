@@ -1345,6 +1345,8 @@ export interface components {
       rawOverlayCompatible: boolean;
       issue: null | components["schemas"]["SpectralPreviewIssue"];
       references: null | components["schemas"]["MethodProcessingReferenceEvidence"][];
+      transformOutput: null | components["schemas"]["SpectralPreviewOutputInfo"];
+      peakTable: null | components["schemas"]["SpectralPreviewPeakTable"];
     };
     MethodProcessingReferenceEvidence: {
       stepId: string;
@@ -1403,14 +1405,24 @@ export interface components {
       purgeSecondsOverride?: null | string;
       delaySecondsOverride?: null | string;
     };
+    MethodSampleColumnDisplay: {
+      columnId: string;
+      hidden?: boolean;
+      precisionMode?: null | string;
+      digits?: null | number;
+    };
     MethodSampleSipper: {
       fillSecondsOverride?: null | string;
       purgeSecondsOverride?: null | string;
       delaySecondsOverride?: null | string;
     };
+    MethodSampleTableDisplay: {
+      columns: components["schemas"]["MethodSampleColumnDisplay"][];
+    };
     MethodSampleTemplate: {
       rows: components["schemas"]["MethodSampleTemplateRow"][];
       columns: components["schemas"]["MethodSampleTemplateColumn"][];
+      display?: null | components["schemas"]["MethodSampleTableDisplay"];
     };
     MethodSampleTemplateColumn: {
       id: string;
@@ -1828,6 +1840,26 @@ export interface components {
       code: string;
       message: string;
       stepId?: null | string;
+    };
+    SpectralPreviewOutputInfo: {
+      xUnit: string;
+      yUnit: string;
+      derivedGrid: boolean;
+      derivedSignal: boolean;
+    };
+    SpectralPreviewPeakRow: {
+      x: number;
+      y: number;
+      kind: string;
+      position: string;
+    };
+    SpectralPreviewPeakTable: {
+      stepId: string;
+      basis: components["schemas"]["SpectralPreviewOutputInfo"];
+      rows: components["schemas"]["SpectralPreviewPeakRow"][];
+      canHighlight: boolean;
+      xDecimals: number;
+      yDecimals: number;
     };
     SpectralPreviewPoint: {
       x: number;

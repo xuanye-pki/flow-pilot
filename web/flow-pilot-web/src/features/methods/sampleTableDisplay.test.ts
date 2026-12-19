@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest';
+import { displaySampleNumber, projectSampleColumns, reconcileSampleTableDisplay } from './sampleTableDisplay';
+import { planSamplePaste, samplePasteColumns } from './methodSamplePaste';
+import { addSampleRow, EMPTY_SAMPLE_TEMPLATE, type SampleTemplate } from './methodSampleTemplate';
+
+const numericId = '11111111-1111-4111-a111-111111111111';
+const textId = '22222222-2222-4222-a222-222222222222';
+
+function makeTable(): SampleTemplate {
+  const { row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+  return {
+    rows: [{ ...row, description: 'keep hidden text', values: { [numericId]: '0.0250050000010000', [textId]: null } }],
+    columns: [
+      { id: numericId, name: 'Path length', kind: 'DataEntry', fieldType: 'Number', unit: 'mm', choices: [], required: false },
+      { id: textId, name: 'Notes', kind: 'DataEntry', fieldType: 'Text', unit: null, choices: [], required: false },
+    ],
+    display: { columns: [
+      { columnId: 'sampleId', hidden: true }, { columnId: numericId, precisionMode: 'DecimalPlaces', digits: 2 },
+      { columnId: 'description', hidden: true }, { columnId: 'type' },
+    ] },
+  };
+}
+
+describe('sample table presentation', () => {
+  it('projects exact column identities and does not hide required columns or gather undefined data', () => {
+    const template = makeTable();
+    const definitions = samplePasteColumns(template, false, true, [1, 2]);
+    const before = JSON.stringify(template);
+    expect(projectSampleColumns(definitions, template.display).map(({ id }) => id)).toEqual([
+      'sampleId', 'cell', numericId, 'type', 'factor', 'comments', textId,
+    ]);
+    expect(displaySampleNumber(template.rows[0]!.values[numericId]!, template.display!.columns[1])).toBe('0.03');
+    expect(displaySampleNumber('', template.display!.columns[1])).toBe('');
+    expect(displaySampleNumber('1.00e-4', { columnId: numericId, precisionMode: 'SignificantFigures', digits: 3 })).toBe('0.000100');
+    expect(displaySampleNumber('not-a-number', template.display!.columns[1])).toBe('not-a-number');
+    expect(JSON.stringify(template)).toBe(before);
+  });
+
+  it('uses visible order for a positional paste and fails instead of reinterpreting a hidden header', () => {
+    const template = makeTable();
+    const definitions = samplePasteColumns(template, false, true);
+    const anchor = { rowId: template.rows[0]!.id, columnId: numericId };
+    const changed = planSamplePaste(template, '0.0012345678901234\tBlank', definitions, anchor);
+    expect(changed.issues).toEqual([]);
+    expect(changed.template.rows[0]).toMatchObject({ type: 'Blank', description: 'keep hidden text',
+      values: { [numericId]: '0.0012345678901234', [textId]: null },
+    });
+    const header = planSamplePaste(template, 'Description\tSample ID\nnew value\tSample_1', definitions, anchor);
+    expect(header.fatal).toMatch(/已隐藏/u);
+    expect(header.template).toBe(template);
+  });
+
+  it('removes a known invalidated display setting without recreating a removed or retyped column', () => {
+    const template = makeTable();
+    const withoutNumber = reconcileSampleTableDisplay({ ...template, columns: template.columns.slice(1) });
+    expect(withoutNumber.display?.columns.some(({ columnId }) => columnId === numericId)).toBe(false);
+    const retyped = reconcileSampleTableDisplay({
+      ...template, columns: template.columns.map((col) => col.id === numericId ? { ...col, fieldType: 'Text' } : col),
+    });
+    expect(retyped.display?.columns.find(({ columnId }) => columnId === numericId)).toEqual({ columnId: numericId });
+    expect(retyped.rows).toBe(template.rows);
+  });
+});

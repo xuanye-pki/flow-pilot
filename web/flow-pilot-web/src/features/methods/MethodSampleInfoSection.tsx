@@ -29,7 +29,9 @@ import { sipperColumnId, sipperRowColumns, sipperRowField, sampleSipperValue, wi
 import { samplerColumnId, samplerRowColumns, samplerRowField, sampleSamplerValue, withSamplerRowValue, type SamplerLayout } from './methodAutoSampler';
 import { inheritsTargetTemperature, SAMPLE_TEMPERATURE } from './methodTemperature';
 import { MethodSampleGrid } from './MethodSampleGrid';
-import { planSamplePaste, samplePasteColumns, SAMPLE_PASTE_MAX_CHARS, type SamplePasteAnchor, type SamplePasteIssue } from './methodSamplePaste';
+import { MethodSampleDisplayDialog } from './MethodSampleDisplayDialog';
+import { displaySampleNumber, projectSampleColumns, reconcileSampleTableDisplay } from './sampleTableDisplay';
+import { planSamplePaste, samplePasteColumns, SAMPLE_PASTE_MAX_CHARS, type PasteColumn, type SamplePasteAnchor, type SamplePasteIssue } from './methodSamplePaste';
 
 import { resolveMethodIssueTarget, type MethodIssueLocation } from './MethodIssuesInspector';
 
@@ -56,6 +58,10 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   const ref = useRef<HTMLDivElement>(null);
   const [rowId, setRowId] = useState<string>();
   const [columnId, setColumnId] = useState<string>();
+  const [formatBase, setFormatBase] = useState<SampleTemplate>();
+  const sampleColumns = samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, !!sipper);
+  const displayColumns = projectSampleColumns(sampleColumns, template.display);
+  const displayById = new Map(template.display?.columns.map((item) => [item.columnId, item]));
   const [pasteDialog, setPasteDialog] = useState<{ anchor: SamplePasteAnchor; attachmentColumns: string }>();
   const [pasteDraft, setPasteDraft] = useState('');
   const [pasteReview, setPasteReview] = useState(false);
@@ -148,7 +154,9 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
 
   function editColumn(update: Partial<SampleColumn>) {
     if (!column) return;
-    onChange?.({ ...template, columns: columns.map((item) => item.id === column.id ? { ...item, ...update } : item) });
+    onChange?.(reconcileSampleTableDisplay({
+      ...template, columns: columns.map((item) => item.id === column.id ? { ...item, ...update } : item),
+    }));
   }
 
   function addColumn() {
@@ -227,8 +235,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
 
   function applyPaste(text: string, anchor: SamplePasteAnchor) {
     if (!active || !onChange) return { changed: false };
-    const available = samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, !!sipper);
-    const plan = planSamplePaste(template, text, available, anchor);
+    const plan = planSamplePaste(template, text, sampleColumns, anchor);
     if (plan.fatal) {
       setPasteOutcome({ message: plan.fatal, issues: [], fatal: true });
       return { changed: false, fatal: plan.fatal };
@@ -268,7 +275,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
 
   function locatePasteIssue(issue: SamplePasteIssue) {
     if (issue.rowId && issue.columnId && rows.some((entry) => entry.id === issue.rowId)
-        && samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, !!sipper).some((column) => column.id === issue.columnId)) {
+        && displayColumns.some((column) => column.id === issue.columnId)) {
       selectRow(issue.rowId);
       setPasteFocus({ rowId: issue.rowId, columnId: issue.columnId });
     } else if (clipboardSource.current) {
@@ -277,6 +284,19 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
       setManualError(undefined);
       setPasteDialog({ anchor: clipboardSource.current.anchor, attachmentColumns });
     }
+  }
+
+  function tableValue(item: SampleRow, definition: PasteColumn) {
+    const key = definition.id;
+    if (key === 'cell') return item.cell == null ? '' : String(item.cell);
+    if (key === SAMPLE_TEMPERATURE) return item.targetTemperatureCOverride ?? '默认';
+    const samplerField = samplerRowField(key);
+    if (samplerField) return sampleSamplerValue(item, samplerField) || (samplerField === 'returnPosition' ? autoSampler?.returns[0] ?? '' : '');
+    const sipperField = sipperRowField(key);
+    if (sipperField) return sampleSipperValue(item, sipperField) || '默认';
+    if (definition.custom) return item.values[key] ?? '';
+    const raw = item[key as keyof SampleRow];
+    return typeof raw === 'string' ? raw : '';
   }
 
   function closePasteDialog() {
@@ -288,6 +308,13 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
 
   return (
     <Box ref={ref} tabIndex={-1} aria-label={readOnly ? '冻结的样品信息' : '样品信息编辑器'} sx={{ outline: 0 }}>
+      {formatBase && <MethodSampleDisplayDialog active={active} stale={formatBase !== template} columns={sampleColumns}
+        rows={rows} value={formatBase.display} rawValue={tableValue} onClose={() => setFormatBase(undefined)}
+        onApply={(display) => {
+          if (!active || formatBase !== template || !onChange) return;
+          onChange({ ...template, display });
+          setFormatBase(undefined);
+        }} />}
       <Stack direction="row" spacing={1} sx={{ alignItems: 'baseline', mb: 1 }}>
         <Typography variant="h2">{readOnly ? '冻结的样品信息' : '样品信息'}</Typography>
         <Typography variant="body2" color="text.secondary">{rows.length} 行 · 可选默认样品</Typography>
@@ -309,6 +336,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             </Button>
             <Button size="small" variant="outlined" onClick={() => void pasteFromClipboard()}>粘贴 Excel / CSV</Button>
             <Button size="small" variant="outlined" onClick={addColumn}>新增自定义列</Button>
+            <Button size="small" variant="outlined" onClick={() => setFormatBase(template)}>Format Table</Button>
           </Stack>}
           {!readOnly && rows.length > 2_000 && (
             <Alert severity="warning">{rows.length.toLocaleString('en-US')} 行。超过 2,000 行时，表格操作可能变慢。</Alert>
@@ -345,22 +373,15 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             <Table size="small" aria-label="方法样品模板" sx={{ '& td, & th': { whiteSpace: 'nowrap' } }}>
               <TableHead sx={{ bgcolor: 'var(--wb-subtle)' }}>
                 <TableRow>
-                  <TableCell>序号</TableCell><TableCell>样品名称</TableCell>
-                  {cellSlots && <TableCell>池架槽位</TableCell>}
-                  {targetTemperature !== undefined && <TableCell>样品目标温度 (°C)</TableCell>}
-                  {autoSampler && samplerRowColumns.map(({ field, title }) => <TableCell key={field}>{title}</TableCell>)}
-                  {sipper && sipperRowColumns.map(({ field, title }) => <TableCell key={field}>{title}</TableCell>)}
-                  <TableCell>类型</TableCell>
-                  <TableCell>说明</TableCell>
-                  {quantified && <TableCell>浓度</TableCell>}
-                  {factorVisible && <TableCell>因子</TableCell>}
-                  <TableCell>备注</TableCell>
-                  {columns.map((item, i) => (
-                    <TableCell key={item.id}>
-                      <Button size="small" variant="text" aria-pressed={columnId === item.id}
-                        onClick={() => { setRowId(undefined); setColumnId(item.id); }}>
-                        {item.name || `未命名列 ${i + 1}`}{item.unit ? ` (${item.unit})` : ''}
-                      </Button>
+                  <TableCell>序号</TableCell>
+                  {displayColumns.map((field) => (
+                    <TableCell key={field.id}>
+                      {field.custom
+                        ? <Button size="small" variant="text" aria-pressed={columnId === field.id}
+                          onClick={() => { setRowId(undefined); setColumnId(field.id); }}>
+                          {field.title}{field.unit ? ` (${field.unit})` : ''}
+                        </Button>
+                        : <>{field.title}{field.unit ? ` (${field.unit})` : ''}</>}
                     </TableCell>
                   ))}
                 </TableRow>
@@ -372,37 +393,26 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                     <TableRow key={item.id} selected={rowId === item.id} hover
                       onClick={() => { setColumnId(undefined); setRowId(item.id); }} sx={{ cursor: 'pointer' }}>
                       <TableCell>{i + 1}</TableCell>
-                      <TableCell>
-                        <Button size="small" variant="text" aria-label={`检查第 ${i + 1} 行：${item.sampleId || '未命名样品'}`}
-                          aria-pressed={rowId === item.id} color={badRows.has(i) ? 'error' : 'primary'}
-                        >
-                          {item.sampleId || '未命名样品'}
-                        </Button>
-                        {siblings.length > 1 && (
-                          <Typography variant="caption" color="text.secondary">
-                            {siblings.indexOf(item.id) + 1}/{siblings.length}
-                          </Typography>
-                        )}
-                      </TableCell>
-                      {cellSlots && <TableCell>{item.cell ?? '—'}</TableCell>}
-                      {targetTemperature !== undefined && <TableCell>{item.targetTemperatureCOverride ?? '默认'}</TableCell>}
-                      {autoSampler && samplerRowColumns.map(({ field }) => <TableCell key={field}>
-                        {sampleSamplerValue(item, field) || (field === 'returnPosition' ? autoSampler.returns[0] : '—')}
-                      </TableCell>)}
-                      {sipper && sipperRowColumns.map(({ field }) => <TableCell key={field}>{sampleSipperValue(item, field) || '默认'}</TableCell>)}
-                      <TableCell>{item.type}</TableCell><TableCell>{item.description || '—'}</TableCell>
-                      {quantified && <TableCell>{item.concentration || '—'}</TableCell>}
-                      {factorVisible && <TableCell>{item.factor || '—'}</TableCell>}
-                      <TableCell>{item.comments || '—'}</TableCell>
-                      {columns.map((field) => {
-                        const entry = item.values[field.id];
-                        return <TableCell key={field.id}>{field.kind === 'SampleTag' && entry
-                          ? <Chip size="small" variant="outlined" label={entry} /> : entry || '—'}</TableCell>;
+                      {displayColumns.map((field) => {
+                        const raw = tableValue(item, field);
+                        const shown = field.numeric ? displaySampleNumber(raw, displayById.get(field.id)) : raw;
+                        return <TableCell key={field.id}>
+                          {field.id === 'sampleId' ? <>
+                            <Button size="small" variant="text" aria-label={`检查第 ${i + 1} 行：${item.sampleId || '未命名样品'}`}
+                              aria-pressed={rowId === item.id} color={badRows.has(i) ? 'error' : 'primary'}>
+                              {item.sampleId || '未命名样品'}
+                            </Button>
+                            {siblings.length > 1 && <Typography variant="caption" color="text.secondary">
+                              {siblings.indexOf(item.id) + 1}/{siblings.length}
+                            </Typography>}
+                          </> : columns.find((column) => column.id === field.id)?.kind === 'SampleTag' && raw
+                            ? <Chip size="small" variant="outlined" label={raw} /> : shown || '—'}
+                        </TableCell>;
                       })}
                     </TableRow>
                   );
                 })}
-                {!rows.length && <TableRow><TableCell colSpan={5 + Number(quantified) + Number(factorVisible) + Number(!!cellSlots) + Number(targetTemperature !== undefined) + (autoSampler ? samplerRowColumns.length : 0) + (sipper ? sipperRowColumns.length : 0) + columns.length} sx={{ py: 3, color: 'text.secondary' }}>
+                {!rows.length && <TableRow><TableCell colSpan={1 + displayColumns.length} sx={{ py: 3, color: 'text.secondary' }}>
                   暂无默认样品行。可仅定义输入列，在运行时录入样品。
                 </TableCell></TableRow>}
               </TableBody>
@@ -508,7 +518,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             <FormControlLabel label="必填" control={<Checkbox size="small" disabled={readOnly} checked={column.required ?? false}
               onChange={(e) => editColumn({ required: e.target.checked })} />} />
             {!readOnly && <Box><Button size="small" color="error" onClick={() => {
-              onChange?.(removeSampleColumn(template, column.id));
+              onChange?.(reconcileSampleTableDisplay(removeSampleColumn(template, column.id)));
               setColumnId(undefined);
             }}>移除此列</Button></Box>}
           </>}

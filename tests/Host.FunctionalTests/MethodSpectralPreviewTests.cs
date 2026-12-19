@@ -161,6 +161,119 @@ public sealed partial class MethodAcquisitionEndToEndTests
         await AssertReferenceFailureAsync(client, new(pin) { ["referenceSha256"] = new string('0', 64) }, "PreviewReferenceChanged");
         await AssertReferenceFailureAsync(client, new(pin) { ["referenceAcquisitionId"] = Guid.NewGuid().ToString("D") }, "PreviewReferenceUnavailable");
         await AssertReferenceFailureAsync(client, new(pin) { ["referenceArtifactId"] = artifact.ArtifactId.ToString("D") }, "PreviewReferenceChanged");
+        // F6 uses an independent recorded source verification and keeps the peak snapshot at its own step.
+        var transformId = Guid.NewGuid();
+        var peakId = Guid.NewGuid();
+        var regrid = Step(transformId, "Interpolate", [], new()
+            { ["start"] = "500.000049", ["end"] = "519.999951", ["delta"] = "0.5" });
+        var transformSteps = new[]
+        {
+            regrid,
+            Step(peakId, "PeakTable", [transformId], new() {
+                ["start"] = "505", ["end"] = "515", ["threshold"] = "0.1", ["peaks"] = "true", ["bases"] = "true",
+                ["refinePosition"] = "false", ["topCount"] = "10", ["xDecimals"] = "4", ["yDecimals"] = "5" }),
+            Step(Guid.NewGuid(), "ConvertX", [peakId], new() { ["unit"] = "um", ["delta"] = "0.001" }),
+            Step(Guid.NewGuid(), "ConvertY", [], new() { ["unit"] = "%T" }),
+        };
+        var transformConfig = JsonSerializer.SerializeToNode(MethodTestBody.Scan(), JsonOptions)!.AsObject();
+        transformConfig["acquisition"]!["startWavelengthNm"] = 520;
+        transformConfig["acquisition"]!["endWavelengthNm"] = 500;
+        transformConfig["processing"] = JsonSerializer.SerializeToNode(new
+        {
+            preProcessChain = transformSteps, postProcessChain = Array.Empty<object>(),
+        }, JsonOptions);
+        using var transformSaved = await client.PostAsJsonAsync("/api/methods", new
+        {
+            requestId = Guid.NewGuid(), name = "Saved transforms and a peak snapshot", configuration = transformConfig,
+        });
+        Assert.True(transformSaved.StatusCode == HttpStatusCode.Created, await transformSaved.Content.ReadAsStringAsync());
+        var transformDetail = (await transformSaved.Content.ReadFromJsonAsync<JsonObject>())!;
+        var transformMethodId = transformDetail["methodId"]!.GetValue<Guid>();
+        var transformRevision = transformDetail["processingRevision"]!.GetValue<string>();
+        using var publication = await client.PostAsJsonAsync($"/api/methods/{transformMethodId:D}/revisions", new
+            { expectedDraftVersion = 1, requestId = Guid.NewGuid() });
+        Assert.Equal(HttpStatusCode.BadRequest, publication.StatusCode);
+
+        var beforeTransform = await ReadPreviewAsync(client, transformSteps);
+        Assert.Null(beforeTransform["issue"]);
+        Assert.Null(beforeTransform["references"]);
+        Assert.Equal("nm", beforeTransform["xUnit"]!.GetValue<string>());
+        Assert.Equal("A", beforeTransform["yUnit"]!.GetValue<string>());
+        Assert.Equal("um", beforeTransform["transformOutput"]!["xUnit"]!.GetValue<string>());
+        Assert.Equal("%T", beforeTransform["transformOutput"]!["yUnit"]!.GetValue<string>());
+        Assert.False(beforeTransform["rawOverlayCompatible"]!.GetValue<bool>());
+        Assert.True(beforeTransform["transformOutput"]!["derivedGrid"]!.GetValue<bool>());
+        Assert.Equal(500.000049 / 1000, beforeTransform["output"]![0]!["x"]!.GetValue<double>());
+        Assert.Equal(519.999951 / 1000, beforeTransform["output"]!.AsArray().Last()!["x"]!.GetValue<double>());
+        Assert.True(JsonNode.DeepEquals(originalPreview["raw"], beforeTransform["raw"]));
+        var peakAtStep = beforeTransform["peakTable"]!;
+        Assert.Equal("nm", peakAtStep["basis"]!["xUnit"]!.GetValue<string>());
+        Assert.Equal("A", peakAtStep["basis"]!["yUnit"]!.GetValue<string>());
+        Assert.Equal(peakId, peakAtStep["stepId"]!.GetValue<Guid>());
+        Assert.False(peakAtStep["canHighlight"]!.GetValue<bool>());
+        Assert.NotEmpty(peakAtStep["rows"]!.AsArray());
+        var peakPrefix = await ReadPreviewAsync(client, transformSteps, throughStepId: peakId);
+        Assert.True(peakPrefix["peakTable"]!["canHighlight"]!.GetValue<bool>());
+        Assert.True(JsonNode.DeepEquals(peakAtStep["rows"], peakPrefix["peakTable"]!["rows"]));
+        foreach (var row in peakPrefix["peakTable"]!["rows"]!.AsArray())
+        {
+            Assert.Equal("CurrentGridPoint", row!["position"]!.GetValue<string>());
+            Assert.Contains(peakPrefix["output"]!.AsArray(), point => JsonNode.DeepEquals(point!["x"], row["x"]) &&
+                JsonNode.DeepEquals(point["y"], row["y"]));
+        }
+
+        var outsideId = Guid.NewGuid();
+        var outside = await ReadPreviewAsync(client, new[] { regrid, Step(outsideId, "Interpolate", [transformId], new()
+            { ["start"] = "500", ["end"] = "510", ["delta"] = "1" }) });
+        Assert.Equal("PreviewTransformExtrapolation", outside["issue"]!["code"]!.GetValue<string>());
+        Assert.Equal(outsideId, outside["issue"]!["stepId"]!.GetValue<Guid>());
+        Assert.Null(outside["output"]);
+        var ambiguous = await ReadPreviewAsync(client, new[] { Step(stepB, "Derivative", [], new() { ["width"] = "5" }), regrid });
+        Assert.Equal("PreviewTransformOrderUnsupported", ambiguous["issue"]!["code"]!.GetValue<string>());
+        var mixed = await ReadPreviewAsync(client, transformSteps.Append(Step(referenceStepId, "Difference", [], pin)));
+        Assert.Equal("PreviewTransformOrderUnsupported", mixed["issue"]!["code"]!.GetValue<string>());
+        Assert.Null(mixed["peakTable"]);
+
+        // The real storage codec preserves IEEE nonfinite values even in an otherwise
+        // correctly sealed, named Spectrum. F6 must reject before JSON sees raw values.
+        foreach (var invalidPoint in new[] { new SpectrumChunkPoint(510, double.NaN), new(double.PositiveInfinity, .5) })
+        {
+            var (invalidSource, _) = await SealReferenceAsync(app.Services.GetRequiredService<IManagedSpectrumStorage>(),
+                countConnection, [new(500, .4), invalidPoint, new(520, .6)]);
+            using var invalid = await client.PostAsJsonAsync(previewPath, new { acquisitionId = invalidSource, steps = transformSteps });
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
+            var refusal = (await invalid.Content.ReadFromJsonAsync<JsonObject>())!;
+            Assert.Equal("PreviewSpectrumIncomplete", refusal["code"]!.GetValue<string>());
+            Assert.False(refusal.ContainsKey("raw"));
+            Assert.False(refusal.ContainsKey("output"));
+            Assert.False(refusal.ContainsKey("peakTable"));
+
+            // Existing F4/F5 route without a transform remains unchanged: malformed X
+            // already returns 422; malformed Y is returned as null with the preview issue.
+            using var legacy = await client.PostAsJsonAsync(previewPath, new { acquisitionId = invalidSource, steps = new[] { steps[0] } });
+            if (!double.IsFinite(invalidPoint.WavelengthNm))
+                Assert.Equal(HttpStatusCode.UnprocessableEntity, legacy.StatusCode);
+            else
+            {
+                Assert.Equal(HttpStatusCode.OK, legacy.StatusCode);
+                var legacyResult = (await legacy.Content.ReadFromJsonAsync<JsonObject>())!;
+                Assert.Equal("PreviewSpectrumInputInvalid", legacyResult["issue"]!["code"]!.GetValue<string>());
+                Assert.Null(legacyResult["raw"]![1]!["y"]);
+                Assert.Null(legacyResult["output"]);
+            }
+        }
+
+        // A non-native action can keep a legacy plot but not be relabelled as a wavelength transform source.
+        await ChangeActionAsync("TimeDrive");
+        try
+        {
+            using var mismatch = await client.PostAsJsonAsync(previewPath, new { acquisitionId, steps = transformSteps });
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, mismatch.StatusCode);
+            Assert.Equal("PreviewTransformSourceUnavailable",
+                (await mismatch.Content.ReadFromJsonAsync<JsonObject>())!["code"]!.GetValue<string>());
+        }
+        finally { await ChangeActionAsync("PassiveScan"); }
+
         await app.StopAsync();
         await app.DisposeAsync();
         var (restarted, newClient) = await StartPreviewServerAsync(connectionString, storageRoot);
@@ -192,12 +305,23 @@ public sealed partial class MethodAcquisitionEndToEndTests
         Assert.True(JsonNode.DeepEquals(beforeReference, await ReadPreviewAsync(newClient, referenceHistory["configuration"]!["preProcessChain"])));
         Assert.Equal(rawBefore, await newClient.GetByteArrayAsync(rawPath));
         Assert.Equal(referenceBytes, await newClient.GetByteArrayAsync($"/api/acquisitions/{referenceAcquisition:D}/sp"));
+        var transformHistory = await newClient.GetFromJsonAsync<JsonObject>(
+            $"/api/methods/{transformMethodId:D}/processing-revisions/{transformRevision}");
+        Assert.True(JsonNode.DeepEquals(transformConfig["processing"], transformHistory!["configuration"]));
+        Assert.True(JsonNode.DeepEquals(beforeTransform, await ReadPreviewAsync(newClient, transformHistory["configuration"]!["preProcessChain"])));
+        Assert.Equal(rawBefore, await newClient.GetByteArrayAsync(rawPath));
         Assert.Equal(formalBefore, await countConnection.ExecuteScalarAsync<int>("SELECT count(*) FROM scientific_processing.calculation_executions;"));
 
-        async Task<JsonObject> ReadPreviewAsync(HttpClient host, object? sequence)
+        async Task ChangeActionAsync(string action) => await countConnection.ExecuteAsync("""
+            UPDATE measurement.acquisitions
+            SET method_snapshot_json = jsonb_set(method_snapshot_json, '{actionType}', to_jsonb(CAST(@Action AS text)))
+            WHERE acquisition_id = @AcquisitionId;
+            """, new { AcquisitionId = acquisitionId, Action = action });
+
+        async Task<JsonObject> ReadPreviewAsync(HttpClient host, object? sequence, Guid? throughStepId = null)
         {
-            using var response = await host.PostAsJsonAsync(previewPath, new { acquisitionId, steps = sequence });
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            using var response = await host.PostAsJsonAsync(previewPath, new { acquisitionId, steps = sequence, throughStepId });
+            Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
             return (await response.Content.ReadFromJsonAsync<JsonObject>())!;
         }
 
@@ -212,20 +336,21 @@ public sealed partial class MethodAcquisitionEndToEndTests
     }
 
     private static async Task<(Guid AcquisitionId, ArtifactRecord Artifact)> SealReferenceAsync(
-        IManagedSpectrumStorage storage, NpgsqlConnection connection)
+        IManagedSpectrumStorage storage, NpgsqlConnection connection, SpectrumChunkPoint[]? fixturePoints = null)
     {
         var acquisitionId = Guid.NewGuid();
         var requestId = Guid.NewGuid();
         var operationId = Guid.NewGuid();
         var commitId = Guid.NewGuid();
-        SpectrumChunkPoint[] points = [new(499, 0.5), new(521, 0.5)];
+        var label = fixturePoints is null ? "F5 recorded reference fixture" : "F6 sealed non-finite source fixture";
+        SpectrumChunkPoint[] points = fixturePoints ?? [new(499, 0.5), new(521, 0.5)];
         var staged = await storage.ReceiveChunkAsync(new ReceiveSpectrumChunkRequest(commitId, operationId, "primary", 0, 0, points));
         Assert.Equal(ChunkReceiveStatus.Accepted, staged.Status);
         var sealedReference = await storage.SealAndPublishAsync(new SealAndPublishRequest(commitId, "primary", false,
             new SealSpectrumMetadata
             {
                 SpectrumId = acquisitionId.ToString("D"),
-                Alias = "F5 recorded reference fixture",
+                Alias = label,
                 AcquisitionMetadata = new SpAcquisitionMetadata
                 {
                     IsPartial = false, ReceivedPointCount = points.Length, ExpectedPointCount = points.Length,
@@ -243,15 +368,15 @@ public sealed partial class MethodAcquisitionEndToEndTests
         await connection.ExecuteAsync("""
             INSERT INTO measurement.acquisition_requests
                 (request_id, idempotency_key, instrument_id, sample_label, method_snapshot_json, state)
-            VALUES (@RequestId, 'f5-reference-fixture', 'inst-phoenix-1', 'F5 recorded reference fixture', @Snapshot::jsonb, 'Completed');
+            VALUES (@RequestId, @Key, 'inst-phoenix-1', @Label, @Snapshot::jsonb, 'Completed');
 
             INSERT INTO measurement.acquisitions
                 (acquisition_id, request_id, instrument_id, operation_id, sample_label, method_snapshot_json,
                  coverage_state, received_point_count, expected_point_count, artifact_id, state)
-            VALUES (@AcquisitionId, @RequestId, 'inst-phoenix-1', @OperationId, 'F5 recorded reference fixture', @Snapshot::jsonb,
+            VALUES (@AcquisitionId, @RequestId, 'inst-phoenix-1', @OperationId, @Label, @Snapshot::jsonb,
                     'Full', @Count, @Count, @ArtifactId, 'Completed');
             """, new { AcquisitionId = acquisitionId, RequestId = requestId, OperationId = operationId, Snapshot = snapshot,
-                Count = points.Length, artifact.ArtifactId });
+                Count = points.Length, artifact.ArtifactId, Label = label, Key = requestId.ToString("D") });
         return (acquisitionId, artifact);
     }
 
@@ -308,7 +433,8 @@ public sealed partial class MethodAcquisitionEndToEndTests
                 AcquisitionMetadata = new SpAcquisitionMetadata
                 {
                     IsPartial = false, ReceivedPointCount = points.Length, ExpectedPointCount = points.Length,
-                    InstrumentId = "inst-phoenix-1", InstrumentModel = "GA", OperationId = opId.ToString("D"),
+                    InstrumentId = "inst-phoenix-1", InstrumentModel = "GA",
+                    AcquisitionId = acquisitionId.ToString("D"), OperationId = opId.ToString("D"),
                 },
             }, ExpectedChunkCount: 1, ExpectedPointCount: points.Length));
         Assert.Equal(SealAndPublishStatus.Committed, sealedSpectrum.Status);

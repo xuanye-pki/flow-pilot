@@ -7595,7 +7595,9 @@
           "output",
           "rawOverlayCompatible",
           "issue",
-          "references"
+          "references",
+          "transformOutput",
+          "peakTable"
         ],
         "type": "object",
         "properties": {
@@ -7649,6 +7651,26 @@
             "items": {
               "$ref": "#/components/schemas/MethodProcessingReferenceEvidence"
             }
+          },
+          "transformOutput": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SpectralPreviewOutputInfo"
+              }
+            ]
+          },
+          "peakTable": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SpectralPreviewPeakTable"
+              }
+            ]
           }
         }
       },
@@ -7945,6 +7967,35 @@
         },
         "additionalProperties": false
       },
+      "MethodSampleColumnDisplay": {
+        "required": [
+          "columnId"
+        ],
+        "type": "object",
+        "properties": {
+          "columnId": {
+            "type": "string"
+          },
+          "hidden": {
+            "type": "boolean",
+            "default": false
+          },
+          "precisionMode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "digits": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
       "MethodSampleSipper": {
         "type": "object",
         "properties": {
@@ -7969,6 +8020,21 @@
         },
         "additionalProperties": false
       },
+      "MethodSampleTableDisplay": {
+        "required": [
+          "columns"
+        ],
+        "type": "object",
+        "properties": {
+          "columns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MethodSampleColumnDisplay"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
       "MethodSampleTemplate": {
         "required": [
           "rows",
@@ -7987,6 +8053,16 @@
             "items": {
               "$ref": "#/components/schemas/MethodSampleTemplateColumn"
             }
+          },
+          "display": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodSampleTableDisplay"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -10165,6 +10241,91 @@
               "string"
             ],
             "format": "uuid"
+          }
+        }
+      },
+      "SpectralPreviewOutputInfo": {
+        "required": [
+          "xUnit",
+          "yUnit",
+          "derivedGrid",
+          "derivedSignal"
+        ],
+        "type": "object",
+        "properties": {
+          "xUnit": {
+            "type": "string"
+          },
+          "yUnit": {
+            "type": "string"
+          },
+          "derivedGrid": {
+            "type": "boolean"
+          },
+          "derivedSignal": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SpectralPreviewPeakRow": {
+        "required": [
+          "x",
+          "y",
+          "kind",
+          "position"
+        ],
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "number",
+            "format": "double"
+          },
+          "y": {
+            "type": "number",
+            "format": "double"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "position": {
+            "type": "string"
+          }
+        }
+      },
+      "SpectralPreviewPeakTable": {
+        "required": [
+          "stepId",
+          "basis",
+          "rows",
+          "canHighlight",
+          "xDecimals",
+          "yDecimals"
+        ],
+        "type": "object",
+        "properties": {
+          "stepId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "basis": {
+            "$ref": "#/components/schemas/SpectralPreviewOutputInfo"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpectralPreviewPeakRow"
+            }
+          },
+          "canHighlight": {
+            "type": "boolean"
+          },
+          "xDecimals": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "yDecimals": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },

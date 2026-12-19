@@ -54,11 +54,11 @@ const recordedSpectrumPreviewPorts: RecordedSpectrumPreviewPorts = {
       ? { referenceAcquisitionId: acquisitionId, referenceArtifactId: artifact.artifactId,
         referenceFormatId: artifact.formatId, referenceSha256: artifact.contentSha256.toLowerCase() } : null;
   },
-  renderCurve({ name, points, xUnit, yUnit }) {
+  renderCurve({ name, points, xUnit, yUnit, highlight }) {
     return <Box component="section" aria-label={name} sx={{ minWidth: 0 }}>
       <Typography variant="subtitle2">{name}</Typography>
       <Box sx={{ height: 175, '& .wb-plot-frame': { height: '100%', minHeight: 0 }, '& .wb-plot': { minHeight: 0 } }}>
-        <SpectrumPlot points={points.map(({ x, y }) => ({ wavelengthNm: x, signalValue: y }))} xUnit={xUnit} yUnit={yUnit} />
+        <SpectrumPlot points={points.map(({ x, y }) => ({ wavelengthNm: x, signalValue: y }))} xUnit={xUnit} yUnit={yUnit} highlight={highlight} />
       </Box>
     </Box>;
   },

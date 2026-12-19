@@ -79,14 +79,18 @@ internal static class MethodProcessingRules
                 if (step.Id == Guid.Empty || !previous.TryAdd(step.Id, step.Enabled))
                     Add("id", "InvalidProcessingStepId", "每个处理步骤必须具有唯一的稳定标识。");
 
-                if (step.Parameters is null || step.Parameters.Count > 8)
+                if (step.Parameters is null || step.Parameters.Count > (step.Type == "PeakTable" ? 10 : 8))
                 {
                     Add("parameters", "InvalidProcessingParameters", "处理步骤参数无效。");
                     continue;
                 }
                 foreach (var (key, value) in step.Parameters)
                     if (!ValidParameter(step.Type, key, value))
-                        Add("parameters", "InvalidProcessingParameters", "步骤参数不适用于此类型，或超出允许范围。");
+                    {
+                        var field = key is "start" or "end" or "delta" or "threshold" or "topCount" or "xDecimals" or "yDecimals"
+                            ? $"parameters.{key}" : "parameters";
+                        Add(field, "InvalidProcessingParameters", "步骤参数不适用于此类型，或超出允许范围。");
+                    }
 
                 if (step.Type is "Arithmetic" or "Difference" &&
                     step.Parameters.Keys.Any(MethodSpectrumReference.IsPinField) && MethodSpectrumReference.Read(step.Parameters) is null)
@@ -114,8 +118,32 @@ internal static class MethodProcessingRules
                     }
                     if (step.Parameters.GetValueOrDefault("zeroPoint") == "Manualzero") CheckPosition("manualVal");
                 }
-                // Do not guess an axis after a converter/interpolator whose implementation owns it.
-                if (step.Type is "ConvertX" or "Interpolate") bounds = null;
+                if (step.Type is "Interpolate" or "PeakTable")
+                {
+                    var hasStart = ParseNumber(step.Parameters.GetValueOrDefault("start"), out var start);
+                    var hasEnd = ParseNumber(step.Parameters.GetValueOrDefault("end"), out var end);
+                    // Older drafts had neither bound. Keep them readable and saveable unchanged.
+                    // A partially configured new pair is not an executable preview.
+                    if (hasStart != hasEnd)
+                        Add(hasStart ? "parameters.end" : "parameters.start", "InvalidProcessingRange", "请同时填写起点和终点。");
+                    CheckPosition("start");
+                    CheckPosition("end");
+                    if (step.Type == "Interpolate" && hasStart && hasEnd &&
+                        ParseNumber(step.Parameters.GetValueOrDefault("delta"), out var delta))
+                    {
+                        if (start is >= -1_000_000_000m and <= 1_000_000_000m &&
+                            end is >= -1_000_000_000m and <= 1_000_000_000m && delta > Math.Abs(end - start))
+                            Add("parameters.delta", "InvalidProcessingRange", "重采样间隔不能超过起点和终点的跨度。");
+                        if (start == end)
+                            Add("parameters.end", "InvalidProcessingRange", "重采样起点和终点不能相同。");
+                        bounds = (Math.Min(start, end), Math.Max(start, end));
+                    }
+                    if (step.Type == "PeakTable" && step.Parameters.GetValueOrDefault("peaks") == "false"
+                        && step.Parameters.GetValueOrDefault("bases") != "true")
+                        Add("parameters.peaks", "InvalidPeakTableFeatures", "请选择峰或谷。");
+                }
+                // A conversion changes the axis; the preview will use the current stored spectrum's bounds.
+                if (step.Type == "ConvertX") bounds = null;
 
                 void CheckPosition(string key)
                 {
@@ -151,7 +179,7 @@ internal static class MethodProcessingRules
         if (value is null || value.Length is 0 or > 100 || value.Contains('\0')) return false;
 
         bool Number(out decimal number) => ParseNumber(value, out number);
-        bool Positive() => Number(out var number) && number > 0m;
+        bool Whole(decimal min, decimal max) => Number(out var n) && n >= min && n <= max && n == decimal.Truncate(n);
         return (type, key) switch
         {
             // Older drafts allowed a larger set of odd widths. Keep them editable; the
@@ -171,7 +199,13 @@ internal static class MethodProcessingRules
             ("Arithmetic" or "Difference", _) when MethodSpectrumReference.IsPinField(key) => true,
             ("ConvertX", "unit") => value is "nm" or "cm-1" or "um" or "A" or "s" or "min" or "h",
             ("ConvertY", "unit") => value is "A" or "%T" or "%R" or "log(1/R)",
-            ("ConvertX" or "Interpolate", "delta") or ("PeakTable", "threshold") => Positive(),
+            ("ConvertX", "delta") => Number(out var xDelta) && xDelta is >= 0.0001m and <= 10_000m,
+            ("Interpolate", "delta") => Number(out var interval) && interval is >= 0.01m and <= 1000m,
+            ("Interpolate" or "PeakTable", "start" or "end") => Number(out var bound) && bound is >= -1_000_000_000m and <= 1_000_000_000m,
+            ("PeakTable", "threshold") => Number(out var threshold) && threshold is >= 0.00001m and <= 100m,
+            ("PeakTable", "peaks" or "bases" or "refinePosition") => value is "true" or "false",
+            ("PeakTable", "topCount") => Whole(1, 199),
+            ("PeakTable", "xDecimals" or "yDecimals") => Whole(0, 9),
             ("Equation", "variableName") => ValidVariableName(value),
             _ => false,
         };

@@ -63,6 +63,8 @@ internal static class MethodSampleTemplateRules
         var groupRows = new Dictionary<Guid, MethodSampleTemplateRow>();
         var displayIds = new Dictionary<string, Guid>(StringComparer.Ordinal);
         var quantitative = configuration is ScanningQuantMethodConfiguration or WavelengthQuantMethodConfiguration;
+        if (template.Display is { } display)
+            ValidateDisplay(display, columns, quantitative, !quantitative && configuration is not TimeDriveMethodConfiguration, Issue);
         if (template.Rows is null)
             Issue("rows", "MissingSampleRows", "必须提供样品模板行列表。");
         for (var i = 0; i < (template.Rows?.Count ?? 0); i++)
@@ -125,6 +127,58 @@ internal static class MethodSampleTemplateRules
                 if (column.Required && string.IsNullOrWhiteSpace(values.GetValueOrDefault(column.Id)))
                     Issue($"{path}.values.{column.Id}", "RequiredSampleColumnValue", $"“{column.Name}”为必填项。");
             }
+        }
+    }
+
+    private static void ValidateDisplay(MethodSampleTableDisplay display,
+        IReadOnlyDictionary<Guid, MethodSampleTemplateColumn> columns, bool quantitative, bool hasFactor,
+        Action<string, string, string> issue)
+    {
+        if (display.Columns is null || display.Columns.Count > columns.Count + 6)
+        {
+            issue("display.columns", "InvalidSampleTableDisplayColumns", "格式配置不能包含多于已有列的选项。");
+            return;
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < display.Columns.Count; i++)
+        {
+            var path = $"display.columns[{i}]";
+            var entry = display.Columns[i];
+            if (entry?.ColumnId is not { } id || !seen.Add(id))
+            {
+                issue($"{path}.columnId", "InvalidDisplayColumnId", "列标识必须存在且不能重复。");
+                continue;
+            }
+
+            (bool Numeric, bool Required)? traits = id switch
+            {
+                "sampleId" or "type" => (false, true),
+                "description" or "comments" => (false, false),
+                "concentration" when quantitative => (true, true),
+                "factor" when hasFactor => (true, true),
+                _ => null,
+            };
+            if (traits is null && Guid.TryParseExact(id, "D", out var customId) &&
+                id == customId.ToString("D") && columns.TryGetValue(customId, out var column))
+                traits = (column.FieldType == "Number", column.Required);
+            if (traits is null)
+            {
+                issue($"{path}.columnId", "UnknownDisplayColumn", "该方法的样品表中没有此可配置列。");
+                continue;
+            }
+            if (entry.Hidden && traits.Value.Required)
+                issue($"{path}.hidden", "RequiredDisplayColumn", "必填列不能隐藏。");
+            if (entry.PrecisionMode is not null && (!traits.Value.Numeric || entry.PrecisionMode is not ("DecimalPlaces" or "SignificantFigures")))
+                issue($"{path}.precisionMode", "InvalidDisplayPrecisionMode", "只有数字列可以设置小数位数或有效数字。");
+            if (entry.PrecisionMode switch
+                {
+                    null => entry.Digits is not null,
+                    "DecimalPlaces" => entry.Digits is not (>= 0 and <= 9),
+                    "SignificantFigures" => entry.Digits is not (>= 1 and <= 9),
+                    _ => false,
+                })
+                issue($"{path}.digits", "InvalidDisplayDigits", "小数位数须为 0–9，有效数字须为 1–9。");
         }
     }
 }

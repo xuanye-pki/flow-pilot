@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useTheme } from '@mui/material/styles';
 import { LineChart } from 'echarts/charts';
-import { DataZoomComponent, GridComponent, TooltipComponent } from 'echarts/components';
+import { DataZoomComponent, GridComponent, MarkPointComponent, TooltipComponent } from 'echarts/components';
 import { init, use, type EChartsType } from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
 import { colors, spacing, typography } from '../../shared/tokens/designTokens';
 import type { SpectrumPoint } from './acquisitionTypes';
 
-use([LineChart, DataZoomComponent, GridComponent, TooltipComponent, CanvasRenderer]);
+use([LineChart, DataZoomComponent, GridComponent, MarkPointComponent, TooltipComponent, CanvasRenderer]);
 
 // The dark Measurement Workspace prototype uses this teal for the same series.
 const spectrumColors = { light: colors.series.teal, dark: '#2CA6AA' };
@@ -75,6 +75,7 @@ export interface SpectrumPlotOptionInput {
   yUnit: string;
   zoomStart: number;
   zoomEnd: number;
+  highlight?: { x: number; y: number };
 }
 
 export function buildSpectrumPlotOption({
@@ -85,6 +86,7 @@ export function buildSpectrumPlotOption({
   yUnit,
   zoomStart,
   zoomEnd,
+  highlight,
 }: SpectrumPlotOptionInput) {
   const axisText = { color: color.textSecondary, fontFamily: typography.chartLabel.fontFamily, fontSize: typography.chartLabel.fontSize };
   const axisLine = { lineStyle: { color: color.borderStrong } };
@@ -104,7 +106,7 @@ export function buildSpectrumPlotOption({
     },
     xAxis: {
       type: 'value' as const,
-      name: `波长 (${xUnit})`,
+      name: `${xUnit === 'cm⁻¹' ? '波数' : '波长'} (${xUnit})`,
       nameLocation: 'middle' as const,
       nameGap: 29,
       nameTextStyle: axisText,
@@ -145,6 +147,8 @@ export function buildSpectrumPlotOption({
       symbolSize: spacing.chart.marker,
       lineStyle: { width: spacing.chart.selectedLine, color: dataColor },
       itemStyle: { color: dataColor },
+      markPoint: { symbol: 'circle', symbolSize: 12, label: { show: false },
+        data: highlight ? [{ coord: [highlight.x, highlight.y] }] : [] },
     }],
   };
 }
@@ -158,9 +162,10 @@ interface SpectrumPlotProps {
   stepNm?: number;
   viewport?: SpectrumViewport;
   onViewportChange?: (viewport: SpectrumViewport) => void;
+  highlight?: { x: number; y: number };
 }
 
-export function SpectrumPlot({ points, xUnit = 'nm', yUnit = 'A', stepNm, viewport, onViewportChange }: SpectrumPlotProps) {
+export function SpectrumPlot({ points, xUnit = 'nm', yUnit = 'A', stepNm, viewport, onViewportChange, highlight }: SpectrumPlotProps) {
   const theme = useTheme();
   const canvas = useRef<HTMLDivElement>(null);
   const chart = useRef<EChartsType | null>(null);
@@ -208,8 +213,9 @@ export function SpectrumPlot({ points, xUnit = 'nm', yUnit = 'A', stepNm, viewpo
       yUnit,
       zoomStart,
       zoomEnd,
+      highlight,
     }));
-  }, [color, dataColor, series, xUnit, yUnit, zoomStart, zoomEnd]);
+  }, [color, dataColor, series, xUnit, yUnit, zoomStart, zoomEnd, highlight]);
 
   return (
     <div className="wb-plot-frame">
@@ -217,7 +223,8 @@ export function SpectrumPlot({ points, xUnit = 'nm', yUnit = 'A', stepNm, viewpo
         ref={canvas}
         className="wb-plot"
         aria-label={`光谱图，${points.length} 个数据点`}
-        aria-description={`纵轴 ${yAxisLabel}`}
+        aria-description={`纵轴 ${yAxisLabel}${highlight ? '，选中的峰表位置已标记' : ''}`}
+        data-x-unit={xUnit}
         data-y-unit={yUnit}
         role="img"
       />

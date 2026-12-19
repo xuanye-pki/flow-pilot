@@ -13,13 +13,14 @@ import { sipperRowField, sampleSipperValue } from './methodFluidics';
 import { samplerRowField, sampleSamplerValue, type SamplerLayout } from './methodAutoSampler';
 import { SAMPLE_TEMPERATURE } from './methodTemperature';
 import { samplePasteColumns, type SamplePasteAnchor } from './methodSamplePaste';
+import { displaySampleNumber, projectSampleColumns } from './sampleTableDisplay';
 import { SAMPLE_PATH, sampleGroupId, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
 
 const modules = [
   CellApiModule, CellStyleModule, ClientSideRowModelModule, RowDragModule, RowSelectionModule, ScrollApiModule,
   SelectEditorModule, TextEditorModule, RowApiModule,
 ];
-const defaultColDef: ColDef<SampleRow> = { sortable: false, suppressMovable: true, cellDataType: false, editable: true, minWidth: 92, flex: 1 };
+const defaultColDef: ColDef<SampleRow> = { sortable: false, suppressMovable: true, cellDataType: false, editable: true, useValueFormatterForExport: false, minWidth: 92, flex: 1 };
 const rowSelection = { mode: 'singleRow', checkboxes: false } as const;
 const getRowId = ({ data }: { data: SampleRow }) => data.id;
 function rowValue(row: SampleRow | undefined, key: string) {
@@ -135,6 +136,8 @@ export function MethodSampleGrid({
     if (raw !== (oldValue ?? '')) onCellEdit(data, column.getColId(), raw);
   }
 
+  const displayById = new Map(template.display?.columns.map((item) => [item.columnId, item]));
+
   function cell(definition: ReturnType<typeof samplePasteColumns>[number]): ColDef<SampleRow> {
     const { id: key, title, unit, custom, numeric, choices: values, required } = definition;
     const headerName = title + (unit ? ` (${unit})` : '');
@@ -149,7 +152,7 @@ export function MethodSampleGrid({
       } : undefined,
       valueGetter: ({ data }) => rowValue(data, key),
       valueFormatter: ({ value }) => {
-        if (value) return value;
+        if (value) return numeric && typeof value === 'string' ? displaySampleNumber(value, displayById.get(key)) : value;
         if (key === 'autoSampler.returnPosition') return definition.sampler?.returns[0] ?? '默认';
         return key === SAMPLE_TEMPERATURE || definition.sipper || (definition.sampler && key !== 'autoSampler.position') ? '默认' : '—';
       },
@@ -162,11 +165,12 @@ export function MethodSampleGrid({
     };
   }
 
+  const definitions = samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, sipper);
   const sequenceWidth = 66 + 8 * (String(template.rows.length).length - 1);
   const colDefs: ColDef<SampleRow>[] = [
     { colId: 'sequence', headerName: '#', flex: 0, width: sequenceWidth, minWidth: sequenceWidth, rowDrag: true, editable: false,
       valueGetter: ({ node }) => (node?.rowIndex ?? 0) + 1 },
-    ...samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, sipper).map((definition) => {
+    ...projectSampleColumns(definitions, template.display).map((definition) => {
       const col = cell(definition);
       if (definition.sipper) return { ...col, minWidth: 132 };
       if (definition.sampler) return { ...col, minWidth: definition.id.endsWith('Override') ? 120 : 112 };

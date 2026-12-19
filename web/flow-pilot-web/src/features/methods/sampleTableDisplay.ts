@@ -1,0 +1,68 @@
+import type { components } from '../../infrastructure/http/generated/schema';
+import type { SampleTemplate } from './methodSampleTemplate';
+
+export type SampleColumnDisplay = components['schemas']['MethodSampleColumnDisplay'];
+export type SampleTableDisplay = components['schemas']['MethodSampleTableDisplay'];
+
+const fixedDisplayIds = new Set(['sampleId', 'type', 'description', 'comments', 'concentration', 'factor']);
+type DisplayColumn = { id: string; custom?: boolean; numeric?: boolean; required?: boolean };
+
+export function configurableSampleColumn(column: DisplayColumn) {
+  return column.custom || fixedDisplayIds.has(column.id);
+}
+
+export function requiredDisplayColumn(column: DisplayColumn) {
+  return column.required || column.id === 'concentration';
+}
+
+export function projectSampleColumns<T extends DisplayColumn>(
+  columns: readonly T[], display?: SampleTableDisplay | null, includeHidden = false,
+): T[] {
+  if (!display?.columns.length) return [...columns];
+  const configurable = columns.filter(configurableSampleColumn);
+  const available = new Map(configurable.map((column) => [column.id, column]));
+  const ranked: T[] = [];
+  const hidden = new Set<string>();
+  for (const preference of display.columns) {
+    const column = available.get(preference.columnId);
+    if (!column) continue;
+    available.delete(column.id);
+    ranked.push(column);
+    if (preference.hidden && !requiredDisplayColumn(column)) hidden.add(column.id);
+  }
+  ranked.push(...available.values());
+  let index = 0;
+  return columns.map((column) => configurableSampleColumn(column) ? ranked[index++]! : column)
+    .filter((column) => includeHidden || !hidden.has(column.id));
+}
+
+export function displaySampleNumber(raw: string, preference?: SampleColumnDisplay): string {
+  if (!preference?.precisionMode || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u.test(raw)) return raw;
+  const number = Number(raw);
+  const { precisionMode, digits } = preference;
+  if (!Number.isFinite(number) || !Number.isInteger(digits) || digits == null || digits > 9) return raw;
+  if (precisionMode === 'DecimalPlaces' && digits >= 0) return number.toFixed(digits);
+  if (precisionMode === 'SignificantFigures' && digits >= 1) return number.toPrecision(digits);
+  return raw;
+}
+
+// Deliberately removing/changing a column cannot leave a stale preference behind.
+// Its draft undo restores the original template and its display together.
+export function reconcileSampleTableDisplay(template: SampleTemplate): SampleTemplate {
+  if (!template.display) return template;
+  const columns = new Map(template.columns.map((column) => [column.id, column]));
+  const preferences = template.display.columns.flatMap((item) => {
+    if (fixedDisplayIds.has(item.columnId)) return [item];
+    const column = columns.get(item.columnId);
+    if (!column) return [];
+    const next = { ...item };
+    if (column.required) delete next.hidden;
+    if (column.fieldType !== 'Number') {
+      delete next.precisionMode;
+      delete next.digits;
+    }
+    return [next];
+  });
+  if (JSON.stringify(preferences) === JSON.stringify(template.display.columns)) return template;
+  return { ...template, display: preferences.length ? { columns: preferences } : undefined };
+}
