@@ -72,6 +72,44 @@ function makeMethodDetail(overrides: Partial<ScanMethodDetail> = {}): ScanMethod
 }
 
 describe('methodEditorStore', () => {
+  it('declines persisted Thermal with no precision projection and preserves local work when a stale snapshot lacks it', async () => {
+    const rowId = crypto.randomUUID();
+    const detail: WavelengthScanMethodDetail = {
+      ...makeMethodDetail(), methodType: 'ThermalDenaturation', acquisitionType: null,
+      configuration: { methodType: 'ThermalDenaturation', instrumentModel: 'Lambda 365+', schemaVersion: 1,
+        wavelengthNm: 260.125, ramp: [{ id: rowId, startTemperatureC: 25, targetTemperatureC: 95, rampRateCPerMin: 2.375,
+          intervalTemperatureC: 1, toleranceTemperatureC: 0.2, waitSeconds: 30.625, holdSeconds: 0, cycles: 1 }] },
+    };
+    const precise = { ...detail, thermalDecimalText: { wavelengthNm: '260.125000000000000000000001',
+      ramp: [{ id: rowId, startTemperatureC: '25.0000000000000000000000001', targetTemperatureC: '95',
+        rampRateCPerMin: '2.3750000000000000000000001', intervalTemperatureC: '1', toleranceTemperatureC: '0.2',
+        waitSeconds: '30.6250000000000000000000001', holdSeconds: '0' }] } };
+    const getMethod = vi.fn<MethodApiClient['getMethod']>().mockResolvedValueOnce(detail).mockResolvedValue(precise);
+    const saveDraft = vi.fn<MethodApiClient['saveDraft']>().mockRejectedValue(
+      new MethodCommandError(409, 'MethodDraftVersionConflict', '版本冲突', [], 2, { ...detail, draftVersion: 2 }));
+    const api: MethodApiClient = {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod, create: vi.fn(),
+      list: vi.fn(), saveDraft, validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    };
+    const unavailable = createMethodEditorController(detail.methodId, api);
+    await unavailable.load();
+    expect(unavailable.store.getState()).toMatchObject({
+      detail: null, loadState: 'error', loadError: expect.stringContaining('请更新服务器后重新打开'),
+    });
+    expect(await unavailable.saveDraft()).toBe(false);
+    expect(saveDraft).not.toHaveBeenCalled();
+
+    const ready = createMethodEditorController(detail.methodId, api);
+    await ready.load();
+    ready.setField('name', 'Only rename');
+    expect(await ready.saveDraft()).toBe(false);
+    expect(saveDraft).toHaveBeenCalledExactlyOnceWith(detail.methodId, expect.objectContaining({
+      name: 'Only rename', expectedDraftVersion: 1, thermalDecimalText: precise.thermalDecimalText,
+    }));
+    expect(ready.store.getState()).toMatchObject({ busy: null, conflict: null, conflictDialogOpen: false,
+      fields: { name: 'Only rename' }, actionError: expect.stringContaining('当前编辑已保留') });
+  });
+
   it('keeps Format Table local, blocks method commands beforehand, and applies one exact undo record', async () => {
     const source = makeMethodDetail();
     const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);

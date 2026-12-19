@@ -5038,6 +5038,16 @@
                 "$ref": "#/components/schemas/ScanningQuantDecimalText"
               }
             ]
+          },
+          "thermalDecimalText": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ThermalDecimalText"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -8453,6 +8463,57 @@
         },
         "additionalProperties": false
       },
+      "MethodThermalRampDecimalText": {
+        "required": [
+          "id",
+          "targetTemperatureC",
+          "rampRateCPerMin"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "targetTemperatureC": {
+            "type": "string"
+          },
+          "rampRateCPerMin": {
+            "type": "string"
+          },
+          "holdSeconds": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "startTemperatureC": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "intervalTemperatureC": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "toleranceTemperatureC": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "waitSeconds": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "MethodThermalRampStage": {
         "required": [
           "id",
@@ -9990,6 +10051,16 @@
                 "$ref": "#/components/schemas/ScanningQuantDecimalText"
               }
             ]
+          },
+          "thermalDecimalText": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ThermalDecimalText"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -10640,6 +10711,25 @@
           }
         }
       },
+      "ThermalDecimalText": {
+        "required": [
+          "wavelengthNm",
+          "ramp"
+        ],
+        "type": "object",
+        "properties": {
+          "wavelengthNm": {
+            "type": "string"
+          },
+          "ramp": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MethodThermalRampDecimalText"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
       "TimeDriveRateSettings": {
         "required": [
           "mode"
@@ -10864,6 +10954,16 @@
                 "$ref": "#/components/schemas/ScanningQuantDecimalText"
               }
             ]
+          },
+          "thermalDecimalText": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ThermalDecimalText"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -11069,6 +11169,16 @@
               },
               {
                 "$ref": "#/components/schemas/ScanningQuantDecimalText"
+              }
+            ]
+          },
+          "thermalDecimalText": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ThermalDecimalText"
               }
             ]
           }

@@ -307,22 +307,24 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             : null;
 
     private static WavelengthScanMethodDetail ProjectDecimalWire(WavelengthScanMethodDetail detail) =>
-        ScanningQuantDecimalWire.Project(TimeDriveDecimalWire.Project(WavelengthDecimalWire.Project(detail)));
+        ThermalDecimalWire.Project(ScanningQuantDecimalWire.Project(TimeDriveDecimalWire.Project(WavelengthDecimalWire.Project(detail))));
 
     private static (MethodConfiguration Configuration, MethodValidationIssue? Issue) ReadDecimalWire(
         MethodConfiguration configuration, IReadOnlyList<MethodWavelengthDecimalText>? wavelengths,
-        IReadOnlyList<MethodTimeDriveDecimalText>? timeDrive, ScanningQuantDecimalText? scanningQuant)
+        IReadOnlyList<MethodTimeDriveDecimalText>? timeDrive, ScanningQuantDecimalText? scanningQuant, ThermalDecimalText? thermal)
     {
         var (normalized, issue) = WavelengthDecimalWire.Read(configuration, wavelengths);
         if (issue is not null) return (normalized, issue);
         (normalized, issue) = TimeDriveDecimalWire.Read(normalized, timeDrive);
-        return issue is null ? ScanningQuantDecimalWire.Read(normalized, scanningQuant) : (normalized, issue);
+        if (issue is not null) return (normalized, issue);
+        (normalized, issue) = ScanningQuantDecimalWire.Read(normalized, scanningQuant);
+        return issue is null ? ThermalDecimalWire.Read(normalized, thermal) : (normalized, issue);
     }
 
     public MethodValidationResult ValidateDraft(ValidateMethodDraftRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText, request.ScanningQuantDecimalText);
+        var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText, request.ScanningQuantDecimalText, request.ThermalDecimalText);
         return precisionIssue is null
             ? MethodConfigurationRules.Validate(request.Name?.Trim(), request.Description?.Trim(), configuration)
             : new(false, null, null, [precisionIssue]);
@@ -373,7 +375,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
 
         var name = request.Name?.Trim() ?? string.Empty;
         var description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
-        var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText, request.ScanningQuantDecimalText);
+        var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText, request.ScanningQuantDecimalText, request.ThermalDecimalText);
         if (precisionIssue is not null) return new(Issues: [precisionIssue]);
         var origin = request.Origin;
         var newFolder = request.NewFolder is { } proposed ? proposed with { Name = proposed.Name?.Trim() } : null;
@@ -509,7 +511,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
     {
         var normalizedName = request.Name?.Trim() ?? string.Empty;
         var normalizedDescription = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
-        var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText, request.ScanningQuantDecimalText);
+        var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText, request.ScanningQuantDecimalText, request.ThermalDecimalText);
         if (precisionIssue is not null) return new(Issues: [precisionIssue]);
         var validation = MethodConfigurationRules.Validate(normalizedName, normalizedDescription, configuration, draftOnly: true);
         if (!validation.IsValid)

@@ -286,7 +286,7 @@ export function buildConflictComparisonRows(
   return [
     ...rows,
     ...collectionComparison('thermalRamp', '温度阶段', compareAcross((f) => (f.thermalRows ?? [])
-      .map(({ id, ...fields }, index) => ({ id, label: String(index + 1), fields })))),
+      .map(({ id, savedSeconds: _savedSeconds, ...fields }, index) => ({ id, label: String(index + 1), fields })))),
     ...collectionComparison('sampleColumns', '样品列', compareAcross((f) => (f.sampleTemplate?.columns ?? [])
       .map(({ id, name, ...fields }) => ({ id, label: name, fields: { name, ...fields } })))),
     ...collectionComparison('sampleRows', '样品行', compareAcross((f) => (f.sampleTemplate?.rows ?? [])

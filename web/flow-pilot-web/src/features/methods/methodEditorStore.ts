@@ -2,7 +2,7 @@ import { consistentTimeDriveProjection, defaultTimeDrive, readTimeDriveDraft, ti
 import { defaultWavelengthQuant, fieldsFromWavelengthQuant, parseWavelengthQuant, type WavelengthQuantConfiguration, type WavelengthQuantFields } from './wavelengthQuantDraft';
 import { calibrationFields, defaultCalibration, parseCalibration, preserveInactiveCalibration, type CalibrationFields } from './calibrationDraft';
 import { defaultScanningQuant, fieldsFromQuant, hasConsistentQuantProjection, parseScanningQuant, quantAfterSave, type ScanningQuantConfiguration, type ScanningQuantDecimalText, type ScanningQuantFields } from './scanningQuantDraft';
-import { defaultThermalStage, readThermalDraft, readThermalWavelength, supportsOfflineThermal, thermalDraftFrom, type ThermalConfiguration, type ThermalDraftRow } from './thermalRamp';
+import { consistentThermalProjection, defaultThermalStage, readThermalDraft, readThermalWavelength, supportsOfflineThermal, thermalDraftFrom, type ThermalConfiguration, type ThermalDecimalText, type ThermalDraftRow } from './thermalRamp';
 import { cycleFieldsFromSettings, defaultCycleFields, parseCycleDraft, type ScanCycleDraftFields } from './scanCycleDraft';
 import type { ProcessingConfiguration } from './processing/processingChains';
 import { rememberFolder } from './methodFolderPreferences';
@@ -51,8 +51,11 @@ function readEditableDetail(detail: WavelengthScanMethodDetail): EditableMethodD
       throw new UnsupportedMethodEditorError('服务器未提供完整且一致的扫描定量精度信息。为避免改写已有数据，本方法暂不能编辑。');
     return { ...detail, configuration: config };
   }
-  if (config.methodType === 'ThermalDenaturation' && supportsOfflineThermal(config.instrumentModel) && Array.isArray(config.ramp))
+  if (config.methodType === 'ThermalDenaturation' && supportsOfflineThermal(config.instrumentModel) && Array.isArray(config.ramp)) {
+    if (detail.methodId && !consistentThermalProjection(config, detail.thermalDecimalText))
+      throw new UnsupportedMethodEditorError('服务器未提供完整且一致的热变性精度信息。请更新服务器后重新打开，避免改写原有数值。');
     return { ...detail, configuration: config };
+  }
   if ((config.methodType === 'WavelengthProgram' || config.methodType === 'WavelengthQuant') && scanModels.some(model => model === config.instrumentModel) && Array.isArray(config.wavelengths)) {
     const projection = detail.wavelengthDecimalText ?? [];
     const exact = new Map(projection.map(row => [row.id, row.text]));
@@ -159,8 +162,8 @@ export interface NewMethodDraft extends DraftDestination {
 
 export function methodLibraryCloneUnavailableReason(type?: string, accessories?: MethodAccessories | null) {
   if (type === 'Scan') return undefined;
-  // Thermal's existing numeric-only response cannot prove the exact saved Decimal ramp.
-  if (type === 'ThermalDenaturation') return '热变性参数的保存精度暂不支持克隆';
+  // Library Clone remains separately gated; this editor projection does not certify that workflow.
+  if (type === 'ThermalDenaturation') return '热变性方法暂不支持克隆';
   if (type !== 'ScanningQuant' && type !== 'WavelengthProgram' && type !== 'WavelengthQuant' && type !== 'TimeDrive')
     return '该方法类型暂不支持克隆';
 
@@ -286,11 +289,13 @@ export function fieldsFromDetail(detail: EditableMethodDetail): MethodFormFields
   }
   if (detail.configuration.methodType === 'ThermalDenaturation') {
     const config = detail.configuration;
+    const exact = detail.thermalDecimalText;
+    const byId = new Map(exact?.ramp.map(row => [row.id, row]));
     return {
       ...emptyFields, name: detail.name, description: detail.description ?? '',
       sampleTemplate: config.sampleTemplate, processing: config.processing, accessories: config.accessories,
-      thermalWavelengthInput: String(config.wavelengthNm),
-      thermalRows: config.ramp.map(thermalDraftFrom),
+      thermalWavelengthInput: exact?.wavelengthNm ?? String(config.wavelengthNm),
+      thermalRows: config.ramp.map(row => thermalDraftFrom(row, byId.get(row.id))),
     };
   }
   if (detail.configuration.methodType === 'WavelengthProgram' || detail.configuration.methodType === 'WavelengthQuant') {
@@ -348,6 +353,7 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
   wavelengthDecimalText?: WavelengthDecimalText[];
   timeDriveDecimalText?: TimeDriveDecimalText[];
   scanningQuantDecimalText?: ScanningQuantDecimalText;
+  thermalDecimalText?: ThermalDecimalText;
   issues: MethodValidationIssue[];
 } {
   const issues: MethodValidationIssue[] = [];
@@ -380,10 +386,11 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
 
   if (base.methodType === 'ThermalDenaturation') {
     const wave = readThermalWavelength(fields.thermalWavelengthInput ?? '');
-    const ramp = readThermalDraft(fields.thermalRows ?? [], base.ramp);
+    const ramp = readThermalDraft(fields.thermalRows ?? []);
     issues.push(...wave.issues, ...ramp.issues);
     return {
       name: trimmedName, description: fields.description.trim() || null, issues,
+      thermalDecimalText: wave.text === null || issues.length ? undefined : { wavelengthNm: wave.text, ramp: ramp.decimalText },
       configuration: issues.length || wave.value === null ? null : {
         ...base, wavelengthNm: wave.value, ramp: ramp.stages,
         ...(fields.accessories === undefined ? {} : { accessories: fields.accessories }),
@@ -850,6 +857,7 @@ export function createMethodEditorController(
             ...(parsed.scanningQuantDecimalText ? { scanningQuantDecimalText: parsed.scanningQuantDecimalText } : {}),
             ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
             ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
+            ...(parsed.thermalDecimalText ? { thermalDecimalText: parsed.thermalDecimalText } : {}),
           },
         };
       }
@@ -863,6 +871,7 @@ export function createMethodEditorController(
             ...(parsed.scanningQuantDecimalText ? { scanningQuantDecimalText: parsed.scanningQuantDecimalText } : {}),
             ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
             ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
+            ...(parsed.thermalDecimalText ? { thermalDecimalText: parsed.thermalDecimalText } : {}),
           }));
       pendingFirstSave = undefined;
       if (!methodId) {
@@ -921,6 +930,13 @@ export function createMethodEditorController(
       if (store.getState().methodId !== methodId) return false;
       const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
       if (error instanceof MethodCommandError && error.status === 409 && error.currentDraft) {
+        if (submittedDetail.configuration.methodType === 'ThermalDenaturation' &&
+            error.currentDraft.configuration.methodType === 'ThermalDenaturation' &&
+            !consistentThermalProjection(error.currentDraft.configuration, error.currentDraft.thermalDecimalText)) {
+          store.setState({ actionError: '服务器冲突草稿缺少可靠的热变性精度信息。当前编辑已保留，请更新服务器后重试。' });
+          notifyMeta();
+          return false;
+        }
         store.setState({
           actionError: error.message,
           conflict: {
@@ -1020,6 +1036,7 @@ export function createMethodEditorController(
         ...(parsed.scanningQuantDecimalText ? { scanningQuantDecimalText: parsed.scanningQuantDecimalText } : {}),
         ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
         ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
+        ...(parsed.thermalDecimalText ? { thermalDecimalText: parsed.thermalDecimalText } : {}),
       });
       if (store.getState().editSeq === submittedEditSeq) {
         store.setState({
@@ -1209,6 +1226,7 @@ export function createMethodEditorController(
         ...(parsed.scanningQuantDecimalText ? { scanningQuantDecimalText: parsed.scanningQuantDecimalText } : {}),
         ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
         ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
+        ...(parsed.thermalDecimalText ? { thermalDecimalText: parsed.thermalDecimalText } : {}),
         origin: { operation: 'SaveAs', sourceMethodId: state.detail.methodId, sourceDraftVersion: state.detail.draftVersion },
       };
       const created = await api.create(pendingOrdinaryCopy);
@@ -1259,6 +1277,7 @@ export function createMethodEditorController(
             ...(parsed.scanningQuantDecimalText ? { scanningQuantDecimalText: parsed.scanningQuantDecimalText } : {}),
             ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
             ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
+            ...(parsed.thermalDecimalText ? { thermalDecimalText: parsed.thermalDecimalText } : {}),
             requestId: crypto.randomUUID(),
             origin: { operation: 'SaveAs', sourceMethodId: localBase.methodId, sourceDraftVersion: localBase.draftVersion },
           },

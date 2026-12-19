@@ -16,7 +16,7 @@ interface Props {
 }
 
 export function MethodThermalRampSection({ rows, storedStages, onChange, fieldErrors, inputRef, addRef }: Props) {
-  const draft = useMemo(() => readThermalDraft(rows, storedStages), [rows, storedStages]);
+  const draft = useMemo(() => readThermalDraft(rows), [rows]);
   const points = useMemo(() => draft.issues.length ? [] : thermalCurve(draft.stages), [draft]);
   const localErrorPaths = new Set(draft.issues.map(issue => issue.field));
   const hasIncompleteLegacyRow = storedStages?.some(stage => rows.some(row => row.id === stage.id &&

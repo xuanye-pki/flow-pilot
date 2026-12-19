@@ -4,8 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { MethodThermalRampSection } from './MethodThermalRampSection';
 import {
-  appendThermalStage, defaultThermalStage, readThermalDraft, readThermalWavelength,
-  supportsOfflineThermal, thermalCurve, thermalDraftFrom, type ThermalDraftRow,
+  appendThermalStage, consistentThermalProjection, defaultThermalStage, readThermalDraft, readThermalWavelength,
+  supportsOfflineThermal, thermalCurve, thermalDraftFrom, type ThermalConfiguration, type ThermalDecimalText, type ThermalDraftRow,
 } from './thermalRamp';
 
 const noop = () => undefined;
@@ -32,14 +32,60 @@ describe('Thermal ramp at the pinned Spectrum UV reference', () => {
     expect(Number(rows[1]!.waitSeconds) * 60).not.toBe(first.waitSeconds);
     expect(Number(rows[1]!.holdSeconds) * 60).not.toBe(first.holdSeconds);
     const modified = { ...appended[1]!, waitSeconds: '0.25' };
-    const { stages, issues } = readThermalDraft([appended[0]!, modified, appended[2]!], [first, second]);
+    const { stages, issues } = readThermalDraft([appended[0]!, modified, appended[2]!]);
 
     expect(issues).toEqual([]);
     expect(stages[0]).toMatchObject({ id: second.id, waitSeconds: 0.98, holdSeconds: 30.625 });
     expect(stages[1]).toMatchObject({ id: first.id, waitSeconds: 15, holdSeconds: 0.98 });
     expect(stages[2]).toMatchObject({
-      id: appended[2]!.id, waitSeconds: Number(appended[2]!.waitSeconds) * 60, holdSeconds: Number(appended[2]!.holdSeconds) * 60,
+      id: appended[2]!.id,
     });
+    // New rows use the displayed minute input, not another row's hidden seconds.
+    expect(appended[2]!.savedSeconds).toBeUndefined();
+    expect(stages[2].waitSeconds).toBeCloseTo(first.waitSeconds, 12);
+    expect(stages[2].holdSeconds).toBeCloseTo(first.holdSeconds!, 12);
+  });
+
+  it('checks stable exact projection identities, preserves tiny stored seconds, and scales explicit minutes exactly', () => {
+    const a = { ...defaultThermalStage(), waitSeconds: 1e-28, holdSeconds: 30.625 };
+    const b = { ...a, id: crypto.randomUUID() };
+    const config: ThermalConfiguration = { methodType: 'ThermalDenaturation', schemaVersion: 1, instrumentModel: 'Lambda 365+',
+      wavelengthNm: 260.125, ramp: [a, b] };
+    const exact: ThermalDecimalText = { wavelengthNm: '260.125000000000000000000001', ramp: [a, b].map((stage, i) => ({
+      id: stage.id, startTemperatureC: `25.000000000000000000000000${i + 1}`, targetTemperatureC: '95',
+      rampRateCPerMin: '1', intervalTemperatureC: '1', toleranceTemperatureC: '0.2',
+      waitSeconds: '0.0000000000000000000000000001', holdSeconds: `30.625000000000000000000000${i + 1}`,
+    })) };
+    expect(consistentThermalProjection(config, exact)).toBe(true);
+    expect(consistentThermalProjection(config, { ...exact, ramp: [...exact.ramp].reverse() })).toBe(true);
+    expect(consistentThermalProjection(config, { ...exact, ramp: [exact.ramp[0], exact.ramp[0]] })).toBe(false);
+    expect(consistentThermalProjection(config, { ...exact, ramp: [{ ...exact.ramp[0], waitSeconds: null }, exact.ramp[1]] })).toBe(false);
+    expect(consistentThermalProjection(config, { ...exact, wavelengthNm: '260.126' })).toBe(false);
+    expect(consistentThermalProjection(config, undefined)).toBe(false);
+    const aDraft = thermalDraftFrom(a, exact.ramp[0]);
+    const bDraft = thermalDraftFrom(b, exact.ramp[1]);
+    const reordered = readThermalDraft([bDraft, { ...aDraft, waitSeconds: '0.0123456789012345678901234567' }]);
+    expect(reordered.issues).toEqual([]);
+    expect(reordered.decimalText).toEqual([exact.ramp[1], {
+      ...exact.ramp[0], waitSeconds: '0.740740734074074073407407402',
+    }]);
+  });
+
+  it('rejects decimal values that alias the inclusive limits, and keeps the existing Server span boundary', () => {
+    const seed = defaultRow();
+    expect(readThermalWavelength('1100.000000000000000000000001').issues).toHaveLength(1);
+    const bound = { ...seed, startTemperatureC: '1e-28', targetTemperatureC: '100', intervalTemperatureC: '100' };
+    expect(readThermalDraft([bound]).issues).toEqual([]);
+    for (const [field, value] of [
+      ['rampRateCPerMin', '100.000000000000000000000001'],
+      ['waitSeconds', '60.0000000000000000000000001'],
+      ['holdSeconds', '1e-31'],
+    ]) {
+      expect(readThermalDraft([{ ...seed, [field]: value }]).issues).toEqual(
+        [expect.objectContaining({ field: `configuration.ramp[0].${field}` })]);
+    }
+    expect(readThermalDraft([{ ...seed, intervalTemperatureC: '1.0000000000000000000000001', toleranceTemperatureC: '1' }]).issues)
+      .toEqual([]);
   });
 
   it('identifies missing legacy settings without displaying invented values', () => {
@@ -49,7 +95,7 @@ describe('Thermal ramp at the pinned Spectrum UV reference', () => {
       fieldErrors={{}} inputRef={() => noop} addRef={noop} />);
     expect(screen.getByText('旧版方法缺少部分阶段参数，请补齐空白项后再保存。')).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '阶段 1 起始 (°C)' })).toHaveValue('');
-    expect(readThermalDraft([row], [stored]).issues).not.toHaveLength(0);
+    expect(readThermalDraft([row]).issues).not.toHaveLength(0);
   });
 
   it('accepts documented extreme values and refuses non-finite, empty or dependent limits', () => {

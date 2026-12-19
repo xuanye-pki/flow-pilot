@@ -851,6 +851,7 @@ export interface components {
       wavelengthDecimalText?: null | components["schemas"]["MethodWavelengthDecimalText"][];
       timeDriveDecimalText?: null | components["schemas"]["MethodTimeDriveDecimalText"][];
       scanningQuantDecimalText?: null | components["schemas"]["ScanningQuantDecimalText"];
+      thermalDecimalText?: null | components["schemas"]["ThermalDecimalText"];
     };
     CreateMethodFolderRequest: {
       name: null | string;
@@ -1493,6 +1494,16 @@ export interface components {
       speed?: null | string;
       description?: null | string;
     };
+    MethodThermalRampDecimalText: {
+      id: string;
+      targetTemperatureC: string;
+      rampRateCPerMin: string;
+      holdSeconds?: null | string;
+      startTemperatureC?: null | string;
+      intervalTemperatureC?: null | string;
+      toleranceTemperatureC?: null | string;
+      waitSeconds?: null | string;
+    };
     MethodThermalRampStage: {
       id: string;
       targetTemperatureC: number;
@@ -1785,6 +1796,7 @@ export interface components {
       wavelengthDecimalText?: null | components["schemas"]["MethodWavelengthDecimalText"][];
       timeDriveDecimalText?: null | components["schemas"]["MethodTimeDriveDecimalText"][];
       scanningQuantDecimalText?: null | components["schemas"]["ScanningQuantDecimalText"];
+      thermalDecimalText?: null | components["schemas"]["ThermalDecimalText"];
     };
     SaveWorkflowDraft: {
       expectedVersion: number;
@@ -1921,6 +1933,10 @@ export interface components {
       instrumentSelection?: null | components["schemas"]["WorkstationInstrumentSelection"];
       currentInstrument?: null | components["schemas"]["CurrentInstrumentHttpResponse"];
     };
+    ThermalDecimalText: {
+      wavelengthNm: string;
+      ramp: components["schemas"]["MethodThermalRampDecimalText"][];
+    };
     TimeDriveRateSettings: {
       mode: string;
       startSeconds?: null | number;
@@ -1959,6 +1975,7 @@ export interface components {
       wavelengthDecimalText?: null | components["schemas"]["MethodWavelengthDecimalText"][];
       timeDriveDecimalText?: null | components["schemas"]["MethodTimeDriveDecimalText"][];
       scanningQuantDecimalText?: null | components["schemas"]["ScanningQuantDecimalText"];
+      thermalDecimalText?: null | components["schemas"]["ThermalDecimalText"];
     };
     WavelengthQuantSettings: {
       componentName: string;
@@ -1993,6 +2010,7 @@ export interface components {
       libraryVersion?: null | number;
       timeDriveDecimalText?: null | components["schemas"]["MethodTimeDriveDecimalText"][];
       scanningQuantDecimalText?: null | components["schemas"]["ScanningQuantDecimalText"];
+      thermalDecimalText?: null | components["schemas"]["ThermalDecimalText"];
     };
     WavelengthScanMethodRevision: {
       revisionId: string;

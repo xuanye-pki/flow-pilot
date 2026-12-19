@@ -102,6 +102,130 @@ public sealed partial class MethodApiTests
         Assert.Empty((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
     }
 
+    [FolderDeleteAcceptanceFact]
+    public async Task ThermalDecimalCompanionKeepsExactRowsAcrossRenameRestartAndCommandReplay()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = ReceiptClient(fixture, "tenant-a");
+        var requestId = Guid.NewGuid();
+        var a = Stage(25m, 95m, 2.375m, 1m, .2m, 30.625m, 0.0000000000000000000000000001m, 1);
+        var b = Stage(25m, 90m, 2.375m, 1m, .2m, 30.625m, 0m, 1);
+        var configuration = Thermal("Lambda 365+", a, b);
+        var textA = ExactThermalStage(a, "2.3750000000000000000000001", "30.6250000000000000000000001",
+            "0.0000000000000000000000000001");
+        var textB = ExactThermalStage(b, "2.3750000000000000000000002", "30.6250000000000000000000002", "0");
+        const string exactWavelength = "260.125000000000000000000001";
+        var precision = new JsonObject { ["wavelengthNm"] = exactWavelength, ["ramp"] = new JsonArray(textB, textA) };
+        object Create(JsonObject text) => new { requestId, name = "Exact thermal fixture", configuration, thermalDecimalText = text };
+        using var create = await client.PostAsJsonAsync(MethodsUrl, Create(precision));
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var original = (await create.Content.ReadFromJsonAsync<JsonObject>())!;
+        var methodId = original["methodId"]!.GetValue<Guid>();
+        var url = $"{MethodsUrl}/{methodId}";
+        Assert.Equal(260.125000000000000000000001m, original["configuration"]!["wavelengthNm"]!.GetValue<decimal>());
+        Assert.True(JsonNode.DeepEquals(textA, original["thermalDecimalText"]!["ramp"]![0]));
+        Assert.True(JsonNode.DeepEquals(textB, original["thermalDecimalText"]!["ramp"]![1]));
+
+        using var save = await client.PutAsJsonAsync(url + "/draft", new
+        {
+            expectedDraftVersion = 1, name = "Only rename", configuration, thermalDecimalText = precision,
+        });
+        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        var updated = (await save.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.True(JsonNode.DeepEquals(original["configuration"], updated["configuration"]));
+        Assert.True(JsonNode.DeepEquals(original["thermalDecimalText"], updated["thermalDecimalText"]));
+
+        using var stale = await client.PutAsJsonAsync(url + "/draft", new
+        {
+            expectedDraftVersion = 1, name = "Stale", configuration, thermalDecimalText = precision,
+        });
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        var conflict = (await stale.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.True(JsonNode.DeepEquals(updated["thermalDecimalText"], conflict["currentDraft"]!["thermalDecimalText"]));
+
+        await using var reopened = await fixture.ReopenAsync();
+        using var fresh = ReceiptClient(reopened, "tenant-a-renamed");
+        var after = (await fresh.GetFromJsonAsync<JsonObject>(url))!;
+        Assert.True(JsonNode.DeepEquals(updated, after));
+        var receipt = (await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/commands/create/{requestId}"))!;
+        Assert.True(JsonNode.DeepEquals(original, receipt));
+        using var replay = await fresh.PostAsJsonAsync(MethodsUrl, Create(precision));
+        Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
+        Assert.True(JsonNode.DeepEquals(receipt, await replay.Content.ReadFromJsonAsync<JsonObject>()));
+        var different = precision.DeepClone().AsObject();
+        different["ramp"]![1]!["rampRateCPerMin"] = "2.3750000000000000000000003";
+        await AssertCode(HttpStatusCode.Conflict, "MethodCreateRequestConflict", fresh.PostAsJsonAsync(MethodsUrl, Create(different)));
+        Assert.Equal(new long[] { 1, 2 }, (await reopened.ReadDraftVersionsAsync(methodId)).Select(row => row.Version));
+    }
+
+    [FolderDeleteAcceptanceFact]
+    public async Task ThermalDecimalCompanionRejectsMalformedValuesAndLeavesLegacyNumericClientsUnchanged()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = fixture.CreateClient();
+        var a = Stage(0.0000000000000000000000000001m, 100m, 100m, 100m, .2m, 0m, 0m, 1);
+        var b = Stage(25m, 95m, 100m, 1m, .2m, 0m, 0m, 1);
+        var configuration = Thermal("Lambda 365+", a, b);
+        var text = new JsonObject { ["wavelengthNm"] = "260.125", ["ramp"] = new JsonArray(
+            ExactThermalStage(a, "100", "0", "0"), ExactThermalStage(b, "100", "0", "0")) };
+        using var valid = await client.PostAsJsonAsync(MethodsUrl + "/validate", new
+        {
+            name = "Exact CLR subtraction boundary", configuration, thermalDecimalText = text,
+        });
+        Assert.Equal(HttpStatusCode.OK, valid.StatusCode);
+        Assert.True((await valid.Content.ReadFromJsonAsync<JsonObject>())!["isValid"]!.GetValue<bool>());
+
+        foreach (var (field, input, path) in new[]
+        {
+            ("id", Guid.NewGuid().ToString(), "configuration.ramp[1].id"),
+            ("id", a["id"]!.GetValue<Guid>().ToString(), "configuration.ramp"),
+            ("rampRateCPerMin", "99", "configuration.ramp[1].rampRateCPerMin"),
+            ("rampRateCPerMin", "100.000000000000000000000001", "configuration.ramp[1].rampRateCPerMin"),
+            ("waitSeconds", "0.00000000000000000000000000001", "configuration.ramp[1].waitSeconds"),
+            ("startTemperatureC", null, "configuration.ramp[1].startTemperatureC"),
+        })
+        {
+            var malformed = text.DeepClone().AsObject();
+            malformed["ramp"]![1]![field] = input;
+            using var bad = await client.PostAsJsonAsync(MethodsUrl, new
+            {
+                requestId = Guid.NewGuid(), name = "Rejected thermal text", configuration, thermalDecimalText = malformed,
+            });
+            await ThermalIssue(bad, path, HttpStatusCode.BadRequest);
+        }
+        using var wrongType = await client.PostAsJsonAsync(MethodsUrl, new
+        {
+            requestId = Guid.NewGuid(), name = "Wrong type", configuration = MethodTestBody.Scan(ValidParameters()), thermalDecimalText = text,
+        });
+        await ThermalIssue(wrongType, "configuration.ramp", HttpStatusCode.BadRequest);
+        Assert.Empty((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
+
+        var sparse = new JsonObject { ["id"] = Guid.NewGuid(), ["targetTemperatureC"] = 95.125m, ["rampRateCPerMin"] = 2.375m,
+            ["holdSeconds"] = null };
+        var legacy = Thermal("Lambda 365+", sparse);
+        using var create = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Legacy numeric", configuration = legacy });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var detail = (await create.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.True(JsonNode.DeepEquals(legacy, detail["configuration"]));
+        var projected = detail["thermalDecimalText"]!["ramp"]![0]!.AsObject();
+        Assert.Equal("95.125", projected["targetTemperatureC"]!.GetValue<string>());
+        Assert.False(projected.ContainsKey("holdSeconds"));
+        Assert.False(projected.ContainsKey("startTemperatureC"));
+        Assert.False(projected.ContainsKey("cycles"));
+        using var save = await client.PutAsJsonAsync($"{MethodsUrl}/{detail["methodId"]!.GetValue<Guid>()}/draft",
+            new { expectedDraftVersion = 1, name = "Legacy numeric rename", configuration = legacy });
+        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        Assert.True(JsonNode.DeepEquals(legacy, (await save.Content.ReadFromJsonAsync<JsonObject>())!["configuration"]));
+    }
+
+    private static JsonObject ExactThermalStage(JsonObject row, string rate, string wait, string hold) => new()
+    {
+        ["id"] = row["id"]!.DeepClone(), ["startTemperatureC"] = row["startTemperatureC"]!.ToJsonString(),
+        ["targetTemperatureC"] = row["targetTemperatureC"]!.ToJsonString(),
+        ["rampRateCPerMin"] = rate, ["intervalTemperatureC"] = row["intervalTemperatureC"]!.ToJsonString(),
+        ["toleranceTemperatureC"] = row["toleranceTemperatureC"]!.ToJsonString(), ["waitSeconds"] = wait, ["holdSeconds"] = hold,
+    };
+
     private static JsonObject Thermal(string model, params JsonNode[] rows) => new()
     {
         ["methodType"] = "ThermalDenaturation", ["schemaVersion"] = 1,
