@@ -32,7 +32,8 @@ internal static class MethodConfigurationRules
             issues.Add(new("configuration.schemaVersion", "UnsupportedSchemaVersion", "不支持此方法配置版本。"));
         if (configuration.InstrumentModel is not ("Lambda 365+" or "Lambda 365" or ScanModel or "Lambda 45"))
             issues.Add(new("configuration.instrumentModel", "UnknownInstrumentModel", "不支持此仪器型号。"));
-        if (configuration is ThermalDenaturationMethodConfiguration { InstrumentModel: ScanModel })
+        if (configuration is ThermalDenaturationMethodConfiguration thermalConfiguration &&
+            !MethodThermalRampRules.SupportsOfflineConfiguration(thermalConfiguration.InstrumentModel))
             issues.Add(new("configuration.methodType", "ThermalDenaturationUnavailable", "Lambda 35 Peak 不支持热变性。"));
 
         if (issues.Count > 0)
@@ -106,14 +107,7 @@ internal static class MethodConfigurationRules
         switch (configuration)
         {
             case ScanningQuantMethodConfiguration quant:
-                Check(quant.Acquisition is { IntervalNm: > 0, SpeedNmPerMin: > 0 } acquisition &&
-                    ValidNm(acquisition.StartWavelengthNm) && ValidNm(acquisition.EndWavelengthNm) &&
-                    acquisition.StartWavelengthNm != acquisition.EndWavelengthNm,
-                    "acquisition", "扫描配置必须提供有效波段、正采点间隔（nm）和正扫描速度（nm/min）。");
-                Check(ValidNm(quant.AnalyticalWavelengthNm) && quant.Acquisition is { } a &&
-                    quant.AnalyticalWavelengthNm >= Math.Min(a.StartWavelengthNm, a.EndWavelengthNm) &&
-                    quant.AnalyticalWavelengthNm <= Math.Max(a.StartWavelengthNm, a.EndWavelengthNm),
-                    "analyticalWavelengthNm", "定量波长必须在采集范围内。");
+                ScanningQuantRules.Validate(quant, issues);
                 break;
             case WavelengthProgramMethodConfiguration program:
                 CheckWavelengths(program.Wavelengths);
@@ -129,14 +123,7 @@ internal static class MethodConfigurationRules
                 return new(issues.Count == 0, count, null, issues);
             case ThermalDenaturationMethodConfiguration thermal:
                 Check(ValidNm(thermal.WavelengthNm), "wavelengthNm", "波长必须在 190 到 1100 nm 之间。");
-                Check(thermal.Ramp is { Count: > 0, Count: <= 100 }, "ramp", "必须提供 1 到 100 个温度阶段。");
-                if (thermal.Ramp is { } ramp)
-                {
-                    var ids = new HashSet<Guid>();
-                    for (var i = 0; i < ramp.Count; i++)
-                        Check(ramp[i] is { RampRateCPerMin: > 0, HoldSeconds: null or >= 0 } stage &&
-                            stage.Id != Guid.Empty && ids.Add(stage.Id), $"ramp[{i}]", "温度阶段必须有独立标识、正速率和非负保温时间。");
-                }
+                MethodThermalRampRules.Validate(thermal.Ramp, issues);
                 break;
         }
 

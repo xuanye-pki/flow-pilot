@@ -445,7 +445,8 @@ describe('Method Library and Editor Workspaces', () => {
 
     await user.click(screen.getByRole('button', { name: '新建方法' }));
     dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
-    expect(dialog.getByRole('radio', { name: 'Scanning quant' })).toBeDisabled();
+    expect(dialog.getByRole('radio', { name: 'Scanning quant' })).toBeEnabled();
+    expect(dialog.getByRole('radio', { name: 'Time Drive' })).toBeEnabled();
     await user.type(dialog.getByRole('textbox', { name: '方法名称' }), '首个扫描');
     await user.click(dialog.getByRole('button', { name: '创建并打开编辑器' }));
 

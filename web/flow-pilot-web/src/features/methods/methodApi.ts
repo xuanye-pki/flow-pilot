@@ -1,6 +1,7 @@
 import { ApiError, ProtocolError, requireData, TransportError } from '../../infrastructure/http/apiError';
 import { createApiClient, type ApiHttpClient } from '../../infrastructure/http/client';
 import type { components, operations } from '../../infrastructure/http/generated/schema';
+import { serializeScanningQuantDraft } from './scanningQuantDraft';
 
 type Schemas = components['schemas'];
 
@@ -169,7 +170,7 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
       runMethodCommand(http.PUT('/api/methods/{methodId}/folder', { params: { path: { methodId } }, body: { folderId, expectedLibraryVersion } })),
     create: async (payload: CreateMethodPayload): Promise<WavelengthScanMethodDetail> =>
       withReceipt(
-        () => runMethodCommand(http.POST('/api/methods', { body: payload })),
+        () => runMethodCommand(http.POST('/api/methods', { body: payload, bodySerializer: () => serializeScanningQuantDraft(payload) })),
         () => getCreateReceipt(payload.requestId),
       ),
     getMethod: async (methodId: string): Promise<WavelengthScanMethodDetail> => {
@@ -179,14 +180,14 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
     saveDraft: async (methodId: string, payload: SaveMethodDraftPayload): Promise<WavelengthScanMethodDetail> =>
       runMethodCommand(http.PUT('/api/methods/{methodId}/draft', {
         params: { path: { methodId } },
-        body: payload,
+        body: payload, bodySerializer: () => serializeScanningQuantDraft(payload),
       })),
     validate: async (methodId: string, payload: ValidateMethodPayload): Promise<MethodValidationResult> =>
       methodId
         ? runMethodCommand(http.POST('/api/methods/{methodId}/validate', {
-            params: { path: { methodId } }, body: payload,
+            params: { path: { methodId } }, body: payload, bodySerializer: () => serializeScanningQuantDraft(payload),
           }))
-        : runMethodCommand(http.POST('/api/methods/validate', { body: payload })),
+        : runMethodCommand(http.POST('/api/methods/validate', { body: payload, bodySerializer: () => serializeScanningQuantDraft(payload) })),
     previewScan: async (payload: ValidateMethodPayload, signal: AbortSignal): Promise<MethodValidationResult> =>
       runMethodCommand(http.POST('/api/methods/validate', { body: payload, signal })),
     publish: async (methodId: string, expectedDraftVersion: number, requestId: string): Promise<WavelengthScanMethodRevision> =>

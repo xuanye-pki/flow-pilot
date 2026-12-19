@@ -820,6 +820,7 @@ export interface components {
       newFolder?: null | components["schemas"]["CreateMethodFolderRequest"];
       wavelengthDecimalText?: null | components["schemas"]["MethodWavelengthDecimalText"][];
       timeDriveDecimalText?: null | components["schemas"]["MethodTimeDriveDecimalText"][];
+      scanningQuantDecimalText?: null | components["schemas"]["ScanningQuantDecimalText"];
     };
     CreateMethodFolderRequest: {
       name: null | string;
@@ -1084,6 +1085,7 @@ export interface components {
       methodType: "ScanningQuant";
       acquisition: components["schemas"]["ContinuousWavelengthSettings"];
       analyticalWavelengthNm: number;
+      quant?: null | components["schemas"]["ScanningQuantSettings"];
       schemaVersion: number;
       instrumentModel: string;
       sampleTemplate?: null | components["schemas"]["MethodSampleTemplate"];
@@ -1287,6 +1289,11 @@ export interface components {
       targetTemperatureC: number;
       rampRateCPerMin: number;
       holdSeconds: null | number;
+      startTemperatureC?: null | number;
+      intervalTemperatureC?: null | number;
+      toleranceTemperatureC?: null | number;
+      waitSeconds?: null | number;
+      cycles?: null | number;
     };
     MethodTimeDriveDecimalText: {
       field: string;
@@ -1545,6 +1552,7 @@ export interface components {
       description?: null | string;
       wavelengthDecimalText?: null | components["schemas"]["MethodWavelengthDecimalText"][];
       timeDriveDecimalText?: null | components["schemas"]["MethodTimeDriveDecimalText"][];
+      scanningQuantDecimalText?: null | components["schemas"]["ScanningQuantDecimalText"];
     };
     SaveWorkflowDraft: {
       expectedVersion: number;
@@ -1562,6 +1570,23 @@ export interface components {
       mode: string;
       interval?: null | number;
       unit?: null | string;
+    };
+    ScanningQuantDecimalText: {
+      startWavelengthNm: string;
+      endWavelengthNm: string;
+      intervalNm: string;
+      speedNmPerMin: string;
+      analyticalWavelengthNm: string;
+    };
+    ScanningQuantSettings: {
+      componentName: string;
+      concentrationUnit: string;
+      ordinateMode: string;
+      signalStartNm: string;
+      signalEndNm: null | string;
+      baselineMode: string;
+      basePoint1Nm: null | string;
+      basePoint2Nm: null | string;
     };
     ScanRevisionPublication: {
       configuration: components["schemas"]["MethodConfiguration"];
@@ -1681,6 +1706,7 @@ export interface components {
       description?: null | string;
       wavelengthDecimalText?: null | components["schemas"]["MethodWavelengthDecimalText"][];
       timeDriveDecimalText?: null | components["schemas"]["MethodTimeDriveDecimalText"][];
+      scanningQuantDecimalText?: null | components["schemas"]["ScanningQuantDecimalText"];
     };
     WavelengthScanMethodDetail: {
       methodId: string;
@@ -1705,6 +1731,7 @@ export interface components {
       wavelengthDecimalText?: null | components["schemas"]["MethodWavelengthDecimalText"][];
       libraryVersion?: null | number;
       timeDriveDecimalText?: null | components["schemas"]["MethodTimeDriveDecimalText"][];
+      scanningQuantDecimalText?: null | components["schemas"]["ScanningQuantDecimalText"];
     };
     WavelengthScanMethodRevision: {
       revisionId: string;

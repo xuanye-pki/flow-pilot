@@ -174,7 +174,10 @@ export function buildConflictComparisonRows(
   }> = [
     { key: 'name', label: '方法名称', format: (f: MethodFormFields) => formatOptionalText(f.name) },
     { key: 'description', label: '方法说明', format: (f: MethodFormFields) => formatOptionalText(f.description) },
-    ...(localBase.configuration.methodType === 'WavelengthProgram' ? [{
+    ...(localBase.configuration.methodType === 'ThermalDenaturation' ? [{
+      key: 'thermalWavelength', label: '采集波长', numeric: true,
+      format: (f: MethodFormFields) => formatWavelengthValue(f.thermalWavelengthInput ?? ''),
+    }] : localBase.configuration.methodType === 'WavelengthProgram' ? [{
       key: 'wavelengths', label: '离散波长',
       format: (f: MethodFormFields) => f.wavelengthRows?.map(row => row.input.trim() ? `${row.input.trim()} nm` : '—').join(' → ') ?? '—',
     }] : localBase.configuration.methodType === 'TimeDrive' ? [
@@ -210,7 +213,18 @@ export function buildConflictComparisonRows(
     ]),
   ];
 
-  specs.push(
+  if (localBase.configuration.methodType === 'ScanningQuant') {
+    specs.splice(2, specs.length - 2);
+    for (const [key, label] of [
+      ['startWavelengthInput', '起始波长 (nm)'], ['endWavelengthInput', '结束波长 (nm)'], ['intervalInput', '采点间隔 (nm)'],
+    ] as const) specs.push({ key, label, numeric: true, format: f => formatOptionalText(f[key]) });
+    for (const [key, label] of [
+      ['speedInput', '扫描速度 (nm/min)'], ['componentName', '分析物名称'], ['concentrationUnit', '浓度单位'],
+      ['ordinateMode', '信号类型'], ['signalStartNm', '信号起始波长'], ['signalEndNm', '信号结束波长'],
+      ['baselineMode', '基线模式'], ['basePoint1Nm', '基线点 1'], ['basePoint2Nm', '基线点 2'],
+    ] as const) specs.push({ key, label, format: f => formatOptionalText(f.scanningQuant?.[key] ?? '') });
+  }
+  if (localBase.configuration.methodType === 'Scan') specs.push(
     { key: 'use100Baseline', label: '100%T / 0A 基线', format: (f) => formatLampState(f.use100Baseline) },
     { key: 'use0Baseline', label: '0%T 基线', format: (f) => formatLampState(f.use0Baseline) },
   );
@@ -236,6 +250,8 @@ export function buildConflictComparisonRows(
     [select(baseFields), select(serverFields), select(workingFields)];
   return [
     ...rows,
+    ...collectionComparison('thermalRamp', '温度阶段', compareAcross((f) => (f.thermalRows ?? [])
+      .map(({ id, ...fields }, index) => ({ id, label: String(index + 1), fields })))),
     ...collectionComparison('sampleColumns', '样品列', compareAcross((f) => (f.sampleTemplate?.columns ?? [])
       .map(({ id, name, ...fields }) => ({ id, label: name, fields: { name, ...fields } })))),
     ...collectionComparison('sampleRows', '样品行', compareAcross((f) => (f.sampleTemplate?.rows ?? [])
