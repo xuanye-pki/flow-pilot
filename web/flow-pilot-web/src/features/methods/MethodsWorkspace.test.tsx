@@ -1213,6 +1213,30 @@ describe('Method Library and Editor Workspaces', () => {
     expect(within(activePanel()).getByRole('button', { name: '查看冲突详情' })).toBeInTheDocument();
   }, 20_000);
 
+  it('describes offline support for the selected new method without advertising a missing editor', async () => {
+    const user = userEvent.setup();
+    const { api } = createFakeMethodServer();
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+    await user.click(screen.getByRole('button', { name: '打开 方法库' }));
+    await user.click(await screen.findByRole('button', { name: '新建方法' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    const model = within(dialog.getByRole('group', { name: '目标仪器型号' }));
+    const thermal = () => dialog.getByRole('radio', { name: 'Thermal denaturation' });
+
+    expect(thermal()).toBeDisabled();
+    expect(dialog.getByText(/Lambda 35 Peak 不支持热变性/)).toBeInTheDocument();
+    expect(dialog.queryByText(/仅供离线编辑/)).not.toBeInTheDocument();
+    await user.click(model.getByRole('button', { name: 'Lambda 365+' }));
+    expect(thermal()).toBeEnabled();
+    expect(dialog.getByText('Scan 仅供离线编辑，不能发布执行。')).toBeInTheDocument();
+    await user.click(dialog.getByRole('radio', { name: 'Wavelength program' }));
+    expect(dialog.getByText('Wavelength program 仅供离线编辑，不能发布执行。')).toBeInTheDocument();
+    await user.click(model.getByRole('button', { name: 'Lambda 35 Peak' }));
+    expect(thermal()).toBeDisabled();
+    expect(dialog.getByText(/Wavelength program 仅供离线编辑.*Lambda 35 Peak 不支持热变性/)).toBeInTheDocument();
+    expect(dialog.queryByText(/等待各自的专用编辑器/)).not.toBeInTheDocument();
+  });
+
   it('allows selecting, saving, validating, and publishing a PercentTransmittance (%T) method revision', async () => {
     const user = userEvent.setup();
     const { api, methods } = createFakeMethodServer();

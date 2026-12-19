@@ -36,16 +36,16 @@ function details(row: WavelengthScanMethodSummary): WavelengthScanMethodDetail {
   };
 }
 
-function setup(readDetails = details, canFavorite = true) {
+function setup(readDetails = details, canFavorite = true, methods = [dna, scan]) {
   const api: MethodApiClient = {
     getCapabilities: vi.fn(),
-    list: vi.fn(async (query?: string) => [dna, scan].filter((item) => !query || (item.name + ' ' + item.methodCode).includes(query))),
+    list: vi.fn(async (query?: string) => methods.filter((item) => !query || (item.name + ' ' + item.methodCode).includes(query))),
     listFolders: vi.fn(async () => [
       { folderId: 'science', parentFolderId: null, name: 'Biochemistry', libraryVersion: 1 },
       { folderId: 'nested', parentFolderId: 'science', name: 'DNA / Purity', libraryVersion: 1 },
       { folderId: 'empty', parentFolderId: null, name: 'Empty folder', libraryVersion: 1 },
     ]),
-    getMethod: vi.fn(async (id) => readDetails(id === dna.methodId ? dna : scan)),
+    getMethod: vi.fn(async (id) => readDetails(methods.find(method => method.methodId === id)!)),
     create: vi.fn(),
     saveDraft: vi.fn(),
     validate: vi.fn(),
@@ -128,6 +128,55 @@ describe('C1 method-library navigation and inspection', () => {
     await user.click(await screen.findByRole('button', { name: '仅显示收藏' }));
     expect(await screen.findByText('此文件夹暂无方法。')).toBeInTheDocument();
     expect(inspector().getByText('选择一个方法或文件夹查看详情。')).toBeInTheDocument();
+  }, 15000);
+
+  it('keeps combined folder filters scoped to methods in both views and restores the folder on reset', async () => {
+    const user = userEvent.setup();
+    const { api } = setup(details, true, [dna, { ...scan, folderId: 'science' }]);
+    const results = () => within(screen.getByRole('region', { name: '方法列表' }));
+    const childName = '打开文件夹 DNA / Purity';
+
+    await user.click(await tree().findByText('Biochemistry', { exact: true }));
+    const folderRow = await findRow(childName);
+    await user.click(within(folderRow).getByText('文件夹'));
+    expect(inspector().getByRole('heading', { name: 'DNA / Purity' })).toBeInTheDocument();
+    await user.click(await results().findByRole('button', { name: '收藏 Visible scan' }));
+    await results().findByRole('button', { name: '取消收藏 Visible scan' });
+    await user.click(screen.getByRole('button', { name: '仅显示收藏' }));
+    screen.getByRole('combobox', { name: '方法类型' }).focus();
+    await user.keyboard('{Enter}');
+    (await screen.findByRole('option', { name: 'Scan' })).focus();
+    await user.keyboard('{Enter}');
+    screen.getByRole('combobox', { name: '草稿状态' }).focus();
+    await user.keyboard('{Enter}');
+    (await screen.findByRole('option', { name: '未发布' })).focus();
+    await user.keyboard('{Enter}');
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索方法' }), { target: { value: ' M-002 ' } });
+
+    await waitFor(() => expect(api.browseLibrary).toHaveBeenLastCalledWith(expect.objectContaining({
+      Query: 'M-002', FolderOnly: true, FolderId: 'science', MethodType: 'Scan',
+      Status: 'draft', FavoritesOnly: true, Page: 0,
+    })));
+    expect(await results().findByRole('button', { name: '打开 Visible scan' })).toBeInTheDocument();
+    expect(results().queryByRole('button', { name: childName })).not.toBeInTheDocument();
+    expect(inspector().getByRole('heading', { name: 'Visible scan' })).toBeInTheDocument();
+    expect(tree().getByRole('treeitem', { name: /DNA \/ Purity/ })).toBeInTheDocument();
+    expect(path().getByRole('button', { name: /Biochemistry/ })).toHaveAttribute('aria-current', 'location');
+
+    await user.click(screen.getByRole('button', { name: '卡片' }));
+    expect(results().getByRole('button', { name: '打开 Visible scan' })).toBeInTheDocument();
+    expect(results().queryByRole('button', { name: childName })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索方法' }), { target: { value: 'M-999' } });
+    expect(await results().findByText('未找到匹配的方法。')).toBeInTheDocument();
+    expect(results().queryByRole('button', { name: childName })).not.toBeInTheDocument();
+    expect(inspector().getByText('选择一个方法或文件夹查看详情。')).toBeInTheDocument();
+
+    await user.click(results().getByRole('button', { name: '清除搜索' }));
+    expect(await results().findByRole('button', { name: childName })).toBeInTheDocument();
+    expect(results().getByRole('button', { name: '打开 Visible scan' })).toBeInTheDocument();
+    expect(path().getByRole('button', { name: /Biochemistry/ })).toHaveAttribute('aria-current', 'location');
+    expect(screen.getByRole('textbox', { name: '搜索方法' })).toHaveValue('');
+    expect(screen.getByRole('button', { name: '仅显示收藏' })).toHaveAttribute('aria-pressed', 'false');
   }, 15000);
 
   it('focuses and selects without opening, activates via Enter and double-click, and keeps the context menu in sync', async () => {

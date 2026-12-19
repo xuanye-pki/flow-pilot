@@ -117,9 +117,9 @@ export function NewMethodDialog({
               </RadioGroup>
             </FormControl>
             <Typography variant="caption" color="text.secondary">
-              {model === nativeScanModel ? 'Lambda 35 Peak 不支持热变性。'
-                : methodType === 'ThermalDenaturation' ? '热变性仅供离线配置，不支持发布执行。' : '此型号的 Scan 方法仅供离线编辑。'}
-              其他方法类型等待各自的专用编辑器接通。
+              {(methodType !== 'Scan' || model !== nativeScanModel) &&
+                `${methodTypeLabels[methodType]} 仅供离线编辑，不能发布执行。`}
+              {!supportsOfflineThermal(model) && `${model} 不支持热变性。`}
             </Typography>
           </> : <>
             <TextField label="搜索来源方法" size="small" value={sourceSearch}
