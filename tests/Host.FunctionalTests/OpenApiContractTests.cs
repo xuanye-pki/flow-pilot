@@ -56,6 +56,14 @@ public sealed class OpenApiContractTests
             AssertEndpointOperation(paths, "/api/methods/capabilities/lambda35-peak", "get", "200");
             AssertEndpointOperation(paths, "/api/methods", "get", "200");
             AssertEndpointOperation(paths, "/api/methods", "post", "201");
+            AssertEndpointOperation(paths, "/api/methods", "post", "409");
+            AssertEndpointOperation(paths, "/api/methods/validate", "post", "200");
+            var configuration = root.GetProperty("components").GetProperty("schemas").GetProperty("MethodConfiguration");
+            var discriminator = configuration.GetProperty("discriminator");
+            Assert.Equal("methodType", discriminator.GetProperty("propertyName").GetString());
+            Assert.Equal(new[] { "Scan", "ScanningQuant", "ThermalDenaturation", "TimeDrive", "WavelengthProgram", "WavelengthQuant" },
+                discriminator.GetProperty("mapping").EnumerateObject().Select(property => property.Name).OrderBy(name => name, StringComparer.Ordinal));
+
             AssertEndpointOperation(paths, "/api/methods/{methodId}", "get", "200");
             AssertEndpointOperation(paths, "/api/methods/{methodId}/draft", "put", "200");
             AssertEndpointOperation(paths, "/api/methods/{methodId}/validate", "post", "200");

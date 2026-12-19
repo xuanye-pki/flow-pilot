@@ -43,7 +43,7 @@ public sealed class MethodRevisionSelectionApiTests
         await using var fixture = await MethodRevisionFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
 
-        using var createResp = await client.PostAsJsonAsync(MethodsUrl, new { name = "固定修订测试方法", description = "九项参数核对" });
+        using var createResp = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "固定修订测试方法", description = "九项参数核对", configuration = MethodTestBody.Scan() });
         Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
         var method = (await createResp.Content.ReadFromJsonAsync<JsonObject>())!;
         var methodId = method["methodId"]!.GetValue<Guid>();
@@ -83,7 +83,7 @@ public sealed class MethodRevisionSelectionApiTests
             expectedDraftVersion = 1L,
             name = "固定修订测试方法",
             description = "单灯 V2",
-            parameters = v2Params,
+            configuration = MethodTestBody.Scan(v2Params),
         });
         Assert.Equal(HttpStatusCode.OK, saveV2Resp.StatusCode);
 
@@ -142,7 +142,7 @@ public sealed class MethodRevisionSelectionApiTests
         using var client = fixture.CreateClient();
 
         // Create an unpublished draft method.
-        using var createResp = await client.PostAsJsonAsync(MethodsUrl, new { name = "未发布草稿方法" });
+        using var createResp = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "未发布草稿方法", configuration = MethodTestBody.Scan() });
         Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
         var draftMethod = (await createResp.Content.ReadFromJsonAsync<JsonObject>())!;
         var draftMethodId = draftMethod["methodId"]!.GetValue<Guid>();
@@ -209,7 +209,7 @@ public sealed class MethodRevisionSelectionApiTests
         await using var fixture = await FullServerFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
 
-        using var createResp = await client.PostAsJsonAsync(MethodsUrl, new { name = "兼容性核对方法" });
+        using var createResp = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "兼容性核对方法", configuration = MethodTestBody.Scan() });
         Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
         var created = (await createResp.Content.ReadFromJsonAsync<JsonObject>())!;
         var methodId = created["methodId"]!.GetValue<Guid>();
@@ -248,7 +248,7 @@ public sealed class MethodRevisionSelectionApiTests
             expectedDraftVersion = 1L,
             name = "兼容性核对方法",
             description = "V2",
-            parameters = v2Params,
+            configuration = MethodTestBody.Scan(v2Params),
         });
         Assert.Equal(HttpStatusCode.OK, saveV2.StatusCode);
         using var pub2Resp = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 2L });
@@ -288,7 +288,7 @@ public sealed class MethodRevisionSelectionApiTests
             registeredModel: "OtherSpectro"))
         {
             using var client = incompatFixture.CreateClient();
-            using var createResp = await client.PostAsJsonAsync(MethodsUrl, new { name = "机型不兼容检查" });
+            using var createResp = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "机型不兼容检查", configuration = MethodTestBody.Scan() });
             var created = (await createResp.Content.ReadFromJsonAsync<JsonObject>())!;
             var methodId = created["methodId"]!.GetValue<Guid>();
             using var pubResp = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 1L });
@@ -313,7 +313,7 @@ public sealed class MethodRevisionSelectionApiTests
             openGate: false))
         {
             using var client = offlineFixture.CreateClient();
-            using var createResp = await client.PostAsJsonAsync(MethodsUrl, new { name = "离线阻断检查" });
+            using var createResp = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "离线阻断检查", configuration = MethodTestBody.Scan() });
             var created = (await createResp.Content.ReadFromJsonAsync<JsonObject>())!;
             var methodId = created["methodId"]!.GetValue<Guid>();
             using var pubResp = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 1L });
@@ -357,7 +357,7 @@ public sealed class MethodRevisionSelectionApiTests
             try
             {
                 var assembly = typeof(MethodEndpoints).Assembly;
-                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql" })
+                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql" })
                 {
                     var migration = Assert.Single(assembly.GetManifestResourceNames(),
                         name => name.EndsWith($".Persistence.Migrations.{file}", StringComparison.Ordinal));

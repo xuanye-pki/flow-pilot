@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using FlowPilot.HostRuntime;
+using FlowPilot.Modules.Methods.Contracts;
 using FlowPilot.Modules.Workflow.Contracts;
 using FlowPilot.Server.DeviceHostAdapter;
 using Microsoft.OpenApi;
@@ -16,6 +18,19 @@ public static class OpenApiSetup
 
     public static IServiceCollection AddFlowPilotOpenApi(this IServiceCollection services)
     {
+        services.ConfigureHttpJsonOptions(options =>
+        {
+            var json = options.SerializerOptions;
+            json.AllowOutOfOrderMetadataProperties = true;
+            var resolver = json.TypeInfoResolver ?? new DefaultJsonTypeInfoResolver();
+            json.TypeInfoResolver = resolver.WithAddedModifier(typeInfo =>
+            {
+                // Missing discriminator reaches the abstract base's object factory. Make it an HTTP 400,
+                // rather than a NotSupportedException, without exposing an untyped configuration.
+                if (typeInfo.Type == typeof(MethodConfiguration))
+                    typeInfo.CreateObject = static () => throw new JsonException("Missing methodType discriminator.");
+            });
+        });
         services.AddOpenApi(options =>
         {
             options.AddDocumentTransformer((document, _, _) =>
@@ -64,6 +79,12 @@ public static class OpenApiSetup
 
             options.AddSchemaTransformer(async (schema, context, ct) =>
             {
+                if (typeof(MethodConfiguration).IsAssignableFrom(context.JsonTypeInfo.Type) &&
+                    schema.Properties?.ContainsKey("methodType") == true)
+                {
+                    (schema.Required ??= new HashSet<string>(StringComparer.Ordinal)).Add("methodType");
+                }
+
                 if (context.JsonTypeInfo.Type == typeof(WorkflowNode) && schema.Properties is { } properties)
                 {
                     var formula = await context.GetOrCreateSchemaAsync(typeof(WorkflowFormula), null, ct);

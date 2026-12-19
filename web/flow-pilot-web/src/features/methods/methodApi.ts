@@ -11,10 +11,11 @@ export type WavelengthScanMethodSummary = Schemas['WavelengthScanMethodSummary']
 export type WavelengthScanMethodRevisionSummary = Schemas['WavelengthScanMethodRevisionSummary'];
 export type WavelengthScanMethodDetail = Schemas['WavelengthScanMethodDetail'];
 export type WavelengthScanMethodRevision = Schemas['WavelengthScanMethodRevision'];
+export type ScanConfiguration = Schemas['MethodConfigurationScanMethodConfiguration'] & { methodType: 'Scan' };
 export type Lambda35PeakCapabilities = Schemas['Lambda35PeakCapabilities'];
-export type CreateMethodPayload = Schemas['CreateWavelengthScanMethodRequest'];
-export type SaveMethodDraftPayload = Schemas['SaveWavelengthScanMethodDraftRequest'];
-export type ValidateMethodPayload = Schemas['ValidateWavelengthScanMethodRequest'];
+export type CreateMethodPayload = Schemas['CreateMethodDraftRequest'];
+export type SaveMethodDraftPayload = Schemas['SaveMethodDraftRequest'];
+export type ValidateMethodPayload = Schemas['ValidateMethodDraftRequest'];
 export type MethodFolder = Schemas['MethodFolderSummary'];
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -118,7 +119,7 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
       runMethodCommand(http.PUT('/api/methods/folders/{folderId}/parent', { params: { path: { folderId } }, body: { parentFolderId } })),
     moveMethod: async (methodId: string, folderId: string | null): Promise<WavelengthScanMethodSummary> =>
       runMethodCommand(http.PUT('/api/methods/{methodId}/folder', { params: { path: { methodId } }, body: { folderId } })),
-    create: async (payload: CreateMethodPayload = {}): Promise<WavelengthScanMethodDetail> =>
+    create: async (payload: CreateMethodPayload): Promise<WavelengthScanMethodDetail> =>
       runMethodCommand(http.POST('/api/methods', { body: payload })),
     getMethod: async (methodId: string): Promise<WavelengthScanMethodDetail> => {
       const { data } = await http.GET('/api/methods/{methodId}', { params: { path: { methodId } } });
@@ -130,10 +131,11 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
         body: payload,
       })),
     validate: async (methodId: string, payload: ValidateMethodPayload): Promise<MethodValidationResult> =>
-      runMethodCommand(http.POST('/api/methods/{methodId}/validate', {
-        params: { path: { methodId } },
-        body: payload,
-      })),
+      methodId
+        ? runMethodCommand(http.POST('/api/methods/{methodId}/validate', {
+            params: { path: { methodId } }, body: payload,
+          }))
+        : runMethodCommand(http.POST('/api/methods/validate', { body: payload })),
     publish: async (methodId: string, expectedDraftVersion: number): Promise<WavelengthScanMethodRevision> =>
       runMethodCommand(http.POST('/api/methods/{methodId}/revisions', {
         params: { path: { methodId } },

@@ -19,8 +19,8 @@ import { alpha } from '@mui/material/styles';
 import MergeTypeOutlinedIcon from '@mui/icons-material/MergeTypeOutlined';
 import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined';
 import { typography } from '../../shared/tokens/designTokens';
-import type { Lambda35PeakCapabilities, WavelengthScanMethodDetail } from './methodApi';
-import { fieldsFromDetail, type MethodFormFields, type MethodVersionConflict } from './methodEditorStore';
+import type { Lambda35PeakCapabilities } from './methodApi';
+import { fieldsFromDetail, type MethodFormFields, type MethodVersionConflict, type ScanMethodDetail } from './methodEditorStore';
 
 interface ConflictComparisonRow {
   key: string;
@@ -72,8 +72,8 @@ function formatLampSwitchValue(fields: MethodFormFields): string {
 }
 
 export function buildConflictComparisonRows(
-  localBase: WavelengthScanMethodDetail,
-  serverDraft: WavelengthScanMethodDetail,
+  localBase: ScanMethodDetail,
+  serverDraft: ScanMethodDetail,
   workingFields: MethodFormFields,
   capabilities: Lambda35PeakCapabilities,
 ): ConflictComparisonRow[] {

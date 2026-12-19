@@ -267,7 +267,7 @@ internal static class MpWavelengthScanMethodRules
     private static string FormatCanonicalDouble(double value) =>
         (value == 0.0 ? 0.0 : value).ToString("G17", CultureInfo.InvariantCulture);
 
-    private static void ValidateMetadata(string? name, string? description, List<MethodValidationIssue> issues)
+    internal static void ValidateMetadata(string? name, string? description, List<MethodValidationIssue> issues)
     {
         if (name is not null && name.Contains('\0', StringComparison.Ordinal))
         {

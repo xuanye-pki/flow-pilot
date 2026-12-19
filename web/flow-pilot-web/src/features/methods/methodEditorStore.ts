@@ -5,14 +5,32 @@ import { parseNumberDraft } from '../../shared/ui/inputs/numberDraft';
 import type { DocumentSession } from '../../workbench/sessions/useDocumentSessions';
 import {
   MethodCommandError,
+  type CreateMethodPayload,
   type Lambda35PeakCapabilities,
   type MethodApiClient,
   type MethodValidationIssue,
   type MethodValidationResult,
   type MpWavelengthScanParameters,
+  type ScanConfiguration,
   type WavelengthScanMethodDetail,
   type WavelengthScanMethodRevision,
 } from './methodApi';
+
+export type ScanMethodDetail = WavelengthScanMethodDetail & { configuration: ScanConfiguration };
+
+export function scanConfiguration(acquisition: MpWavelengthScanParameters): ScanConfiguration {
+  return { methodType: 'Scan', schemaVersion: 1, instrumentModel: 'Lambda 35 Peak', acquisition };
+}
+
+function readScanDetail(detail: WavelengthScanMethodDetail): ScanMethodDetail {
+  if (detail.configuration.methodType === 'Scan' && detail.configuration.instrumentModel === 'Lambda 35 Peak')
+    return { ...detail, configuration: { ...detail.configuration, methodType: 'Scan' } };
+  throw new UnsupportedMethodEditorError();
+}
+
+class UnsupportedMethodEditorError extends Error {
+  constructor() { super('此型号或方法类型的编辑器尚不可用。'); }
+}
 
 export interface MethodFormFields {
   name: string;
@@ -32,15 +50,15 @@ export interface MethodVersionConflict {
   operation: 'save' | 'publish';
   methodId: string;
   submittedDraftVersion: number;
-  localBase: WavelengthScanMethodDetail;
-  serverDraft: WavelengthScanMethodDetail;
+  localBase: ScanMethodDetail;
+  serverDraft: ScanMethodDetail;
 }
 
 export interface MethodEditorState {
   methodId: string;
   loadState: 'idle' | 'loading' | 'ready' | 'error';
   loadError: string;
-  detail: WavelengthScanMethodDetail | null;
+  detail: ScanMethodDetail | null;
   capabilities: Lambda35PeakCapabilities | null;
   fields: MethodFormFields;
   editSeq: number;
@@ -55,7 +73,7 @@ export interface MethodEditorState {
 }
 
 export interface NewMethodDraft {
-  methodType: string;
+  methodType: 'Scan';
   name: string;
   folderId?: FolderId;
 }
@@ -73,16 +91,16 @@ const defaultParameters: MpWavelengthScanParameters = {
   lampSwitchWavelengthNm: 340,
 };
 
-function unsavedDetail(draft: NewMethodDraft, capabilities: Lambda35PeakCapabilities): WavelengthScanMethodDetail {
+function unsavedDetail(draft: NewMethodDraft, capabilities: Lambda35PeakCapabilities): ScanMethodDetail {
   return {
     methodId: '',
     methodCode: '',
     name: draft.name,
     description: null,
     acquisitionType: capabilities.acquisitionType,
-    methodType: draft.methodType,
+    methodType: 'Scan',
     draftVersion: 0,
-    draftParameters: defaultParameters,
+    configuration: scanConfiguration(defaultParameters),
     effectiveLampSwitchWavelengthNm: null,
     hasUnpublishedChanges: true,
     latestPublishedRevision: null,
@@ -108,8 +126,8 @@ const emptyFields: MethodFormFields = {
   lampSwitchWavelengthInput: '340',
 };
 
-export function fieldsFromDetail(detail: WavelengthScanMethodDetail): MethodFormFields {
-  const p = detail.draftParameters;
+export function fieldsFromDetail(detail: ScanMethodDetail): MethodFormFields {
+  const p = detail.configuration.acquisition;
   return {
     name: detail.name,
     description: detail.description ?? '',
@@ -204,7 +222,7 @@ function parseDraftInputs(fields: MethodFormFields): {
   };
 }
 
-export function isMethodDirty(detail: WavelengthScanMethodDetail | null, fields: MethodFormFields): boolean {
+export function isMethodDirty(detail: ScanMethodDetail | null, fields: MethodFormFields): boolean {
   if (!detail) return false;
   // A new method exists only locally until its first save.
   if (isUnsavedMethod(detail)) return true;
@@ -213,16 +231,16 @@ export function isMethodDirty(detail: WavelengthScanMethodDetail | null, fields:
   return (
     fields.name.trim() !== savedFields.name.trim()
     || fields.description.trim() !== savedFields.description.trim()
-    || (parseStrictFiniteNumber(fields.startWavelengthInput) ?? fields.startWavelengthInput) !== detail.draftParameters.startWavelengthNm
-    || (parseStrictFiniteNumber(fields.endWavelengthInput) ?? fields.endWavelengthInput) !== detail.draftParameters.endWavelengthNm
-    || (parseStrictFiniteNumber(fields.intervalInput) ?? fields.intervalInput) !== detail.draftParameters.intervalNm
+    || (parseStrictFiniteNumber(fields.startWavelengthInput) ?? fields.startWavelengthInput) !== detail.configuration.acquisition.startWavelengthNm
+    || (parseStrictFiniteNumber(fields.endWavelengthInput) ?? fields.endWavelengthInput) !== detail.configuration.acquisition.endWavelengthNm
+    || (parseStrictFiniteNumber(fields.intervalInput) ?? fields.intervalInput) !== detail.configuration.acquisition.intervalNm
     || fields.scanSpeedCode !== savedFields.scanSpeedCode
     || fields.measurementMode !== savedFields.measurementMode
     || fields.slitBandwidthNm !== savedFields.slitBandwidthNm
     || fields.uvLampEnabled !== savedFields.uvLampEnabled
     || fields.visibleLampEnabled !== savedFields.visibleLampEnabled
     || (parseStrictInteger(fields.lampSwitchWavelengthInput) ?? fields.lampSwitchWavelengthInput)
-      !== (detail.draftParameters.lampSwitchWavelengthNm ?? '')
+      !== (detail.configuration.acquisition.lampSwitchWavelengthNm ?? '')
   );
 }
 
@@ -254,6 +272,8 @@ export function createMethodEditorController(
   onPersisted?: (detail: WavelengthScanMethodDetail) => void,
 ) {
   let methodId = typeof target === 'string' ? target : '';
+  let pendingFirstSave: { payload: CreateMethodPayload; editSeq: number } | undefined;
+  let pendingSaveAs: { payload: CreateMethodPayload; editSeq: number; base: ScanMethodDetail } | undefined;
   const store = createStore<MethodEditorState>()(() => ({
     methodId,
     loadState: 'idle',
@@ -289,7 +309,7 @@ export function createMethodEditorController(
         methodId ? api.getMethod(methodId) : Promise.resolve(null),
         store.getState().capabilities ? Promise.resolve(store.getState().capabilities!) : api.getCapabilities(),
       ]);
-      const detail = loaded ?? unsavedDetail(target as NewMethodDraft, capabilities);
+      const detail = loaded ? readScanDetail(loaded) : unsavedDetail(target as NewMethodDraft, capabilities);
       const fields = fieldsFromDetail(detail);
       store.setState((prev) => ({
         loadState: 'ready',
@@ -306,7 +326,7 @@ export function createMethodEditorController(
       }));
       notifyMeta();
     } catch (error) {
-      const message = error instanceof ApiError ? error.message : '无法加载方法详情，请确认 Server 可达后重试。';
+      const message = error instanceof ApiError || error instanceof UnsupportedMethodEditorError ? error.message : '无法加载方法详情，请确认 Server 可达后重试。';
       store.setState({ loadState: 'error', loadError: message });
     }
   }
@@ -331,7 +351,7 @@ export function createMethodEditorController(
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || state.busy !== null) return false;
     const parsed = parseDraftInputs(state.fields);
-    if (!parsed.parameters) {
+    if (!parsed.parameters && !pendingFirstSave) {
       store.setState({
         fieldErrors: toFieldErrorMap(parsed.issues),
         actionError: parsed.issues[0]?.message ?? '请修正草稿输入后再保存。',
@@ -342,7 +362,7 @@ export function createMethodEditorController(
     // Capture target, base version, and edit sequence at submit time for isolation across tab switches/concurrent edits.
     const submittedDetail = state.detail;
     const submittedDraftVersion = submittedDetail.draftVersion;
-    const submittedEditSeq = state.editSeq;
+    const submittedEditSeq = pendingFirstSave?.editSeq ?? state.editSeq;
 
     store.setState({
       busy: 'save',
@@ -352,20 +372,29 @@ export function createMethodEditorController(
       conflictActionError: '',
     });
     try {
-      const saved = isUnsavedMethod(submittedDetail)
-        ? await api.create({
-            methodType: submittedDetail.methodType,
+      // Never retry an uncertain first save with changed content. Reconcile the exact original
+      // request first, keeping any subsequent input edits in the working copy.
+      if (!pendingFirstSave && isUnsavedMethod(submittedDetail) && parsed.parameters) {
+        pendingFirstSave = {
+          editSeq: state.editSeq,
+          payload: {
+            requestId: crypto.randomUUID(),
             ...(typeof target !== 'string' && target.folderId !== undefined ? { folderId: target.folderId } : {}),
             name: parsed.name,
             description: parsed.description,
-            parameters: parsed.parameters,
-          })
+            configuration: scanConfiguration(parsed.parameters),
+          },
+        };
+      }
+      const saved = readScanDetail(pendingFirstSave
+        ? await api.create(pendingFirstSave.payload)
         : await api.saveDraft(methodId, {
             expectedDraftVersion: submittedDraftVersion,
             name: parsed.name,
             description: parsed.description,
-            parameters: parsed.parameters,
-          });
+            configuration: scanConfiguration(parsed.parameters!),
+          }));
+      pendingFirstSave = undefined;
       if (!methodId) {
         if (typeof target !== 'string' && target.folderId !== undefined) rememberFolder(target.folderId);
         methodId = saved.methodId;
@@ -388,6 +417,8 @@ export function createMethodEditorController(
       notifyMeta();
       return true;
     } catch (error) {
+      if ((error instanceof MethodCommandError || error instanceof ApiError) && error.status === 400)
+        pendingFirstSave = undefined;
       if (store.getState().methodId !== methodId) return false;
       const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
       if (error instanceof MethodCommandError && error.status === 409 && error.currentDraft) {
@@ -398,7 +429,7 @@ export function createMethodEditorController(
             methodId,
             submittedDraftVersion,
             localBase: submittedDetail,
-            serverDraft: error.currentDraft,
+            serverDraft: readScanDetail(error.currentDraft),
           },
           conflictDialogOpen: true,
           conflictActionError: '',
@@ -410,7 +441,9 @@ export function createMethodEditorController(
         }));
       } else {
         store.setState({
-          actionError: error instanceof ApiError ? error.message : '保存草稿失败，当前工作副本已保留。',
+          actionError: error instanceof ApiError ? error.message : pendingFirstSave
+            ? '未确认首存结果。再次保存将核对本次提交，后续编辑会保留。'
+            : '保存草稿失败，当前工作副本已保留。',
         });
       }
       notifyMeta();
@@ -422,8 +455,7 @@ export function createMethodEditorController(
 
   async function validate(): Promise<MethodValidationResult | null> {
     const state = store.getState();
-    // Server validation is scoped to an existing method.
-    if (state.loadState !== 'ready' || !state.detail || isUnsavedMethod(state.detail) || state.busy !== null) return null;
+    if (state.loadState !== 'ready' || !state.detail || state.busy !== null) return null;
     const parsed = parseDraftInputs(state.fields);
     if (!parsed.parameters) {
       const result: MethodValidationResult = {
@@ -447,7 +479,7 @@ export function createMethodEditorController(
       const result = await api.validate(methodId, {
         name: parsed.name,
         description: parsed.description,
-        parameters: parsed.parameters,
+        configuration: scanConfiguration(parsed.parameters),
       });
       if (store.getState().editSeq === submittedEditSeq) {
         store.setState({
@@ -487,7 +519,7 @@ export function createMethodEditorController(
     });
     try {
       const revision = await api.publish(methodId, submittedDraftVersion);
-      const refreshed = await api.getMethod(methodId);
+      const refreshed = readScanDetail(await api.getMethod(methodId));
       if (store.getState().methodId !== methodId) return revision;
       const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
       store.setState((prev) => ({
@@ -522,7 +554,7 @@ export function createMethodEditorController(
             methodId,
             submittedDraftVersion,
             localBase: submittedDetail,
-            serverDraft: error.currentDraft,
+            serverDraft: readScanDetail(error.currentDraft),
           },
           conflictDialogOpen: true,
           conflictActionError: '',
@@ -567,7 +599,7 @@ export function createMethodEditorController(
     if (state.loadState !== 'ready' || state.busy !== null) return false;
     store.setState({ busy: 'reload', conflictActionError: '', actionError: '' });
     try {
-      const latest = await api.getMethod(methodId);
+      const latest = readScanDetail(await api.getMethod(methodId));
       store.setState((prev) => ({
         detail: latest,
         fields: fieldsFromDetail(latest),
@@ -596,7 +628,7 @@ export function createMethodEditorController(
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || state.busy !== null) return null;
     const parsed = parseDraftInputs(state.fields);
-    if (!parsed.parameters) {
+    if (!parsed.parameters && !pendingSaveAs) {
       store.setState({
         fieldErrors: toFieldErrorMap(parsed.issues),
         conflictActionError: parsed.issues[0]?.message ?? '当前工作副本存在无效输入，请先修正后再另存为新草稿。',
@@ -605,17 +637,23 @@ export function createMethodEditorController(
     }
 
     const newName = customName?.trim() ? customName.trim().slice(0, 200) : buildCopyDraftName(parsed.name);
-    const submittedEditSeq = state.editSeq;
-    const serverSnapshot = state.conflict?.serverDraft ?? state.detail;
-
     store.setState({ busy: 'saveAsNew', conflictActionError: '', actionError: '' });
     try {
-      const created = await api.create({
-        name: newName,
-        description: parsed.description,
-        parameters: parsed.parameters,
-        methodType: state.detail.methodType,
-      });
+      if (!pendingSaveAs) {
+        pendingSaveAs = {
+          payload: {
+            name: newName,
+            description: parsed.description,
+            configuration: scanConfiguration(parsed.parameters!),
+            requestId: crypto.randomUUID(),
+          },
+          editSeq: state.editSeq,
+          base: state.conflict?.serverDraft ?? state.detail,
+        };
+      }
+      const { payload, editSeq: submittedEditSeq, base: serverSnapshot } = pendingSaveAs;
+      const created = await api.create(payload);
+      pendingSaveAs = undefined;
       const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
       store.setState((prev) => ({
         detail: serverSnapshot,
@@ -632,8 +670,14 @@ export function createMethodEditorController(
       notifyMeta();
       return created;
     } catch (error) {
+      if ((error instanceof MethodCommandError || error instanceof ApiError) && error.status === 400)
+        pendingSaveAs = undefined;
       store.setState({
-        conflictActionError: error instanceof ApiError ? error.message : '另存为新草稿失败，当前工作副本已保留。',
+        conflictActionError: error instanceof MethodCommandError || error instanceof ApiError
+          ? error.message
+          : pendingSaveAs
+            ? '未确认另存结果。再次另存将核对本次提交，后续编辑会保留。'
+            : '另存为新草稿失败，当前工作副本已保留。',
       });
       return null;
     } finally {

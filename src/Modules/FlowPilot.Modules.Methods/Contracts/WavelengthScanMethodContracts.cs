@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace FlowPilot.Modules.Methods.Contracts;
 
 public static class WavelengthScanMethodConstants
@@ -8,16 +10,17 @@ public static class WavelengthScanMethodConstants
     public const string PercentTransmittanceMode = "PercentTransmittance";
 }
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MpWavelengthScanParameters(
-    double StartWavelengthNm,
-    double EndWavelengthNm,
-    double IntervalNm,
-    int ScanSpeedCode,
-    string MeasurementMode,
-    double SlitBandwidthNm,
-    bool UvLampEnabled,
-    bool VisibleLampEnabled,
-    int? LampSwitchWavelengthNm);
+    [property: JsonRequired] double StartWavelengthNm,
+    [property: JsonRequired] double EndWavelengthNm,
+    [property: JsonRequired] double IntervalNm,
+    [property: JsonRequired] int ScanSpeedCode,
+    [property: JsonRequired] string MeasurementMode,
+    [property: JsonRequired] double SlitBandwidthNm,
+    [property: JsonRequired] bool UvLampEnabled,
+    [property: JsonRequired] bool VisibleLampEnabled,
+    [property: JsonRequired] int? LampSwitchWavelengthNm);
 
 public sealed record MethodValidationIssue(
     string Field,
@@ -51,7 +54,7 @@ public sealed record WavelengthScanMethodSummary(
     string MethodCode,
     string Name,
     string? Description,
-    string AcquisitionType,
+    string? AcquisitionType,
     long DraftVersion,
     int? LatestPublishedRevisionNumber,
     Guid? LatestPublishedRevisionId,
@@ -67,9 +70,9 @@ public sealed record WavelengthScanMethodDetail(
     string MethodCode,
     string Name,
     string? Description,
-    string AcquisitionType,
+    string? AcquisitionType,
     long DraftVersion,
-    MpWavelengthScanParameters DraftParameters,
+    MethodConfiguration Configuration,
     int? EffectiveLampSwitchWavelengthNm,
     bool HasUnpublishedChanges,
     WavelengthScanMethodRevisionSummary? LatestPublishedRevision,
@@ -98,29 +101,33 @@ public sealed record WavelengthScanMethodRevision(
     DateTimeOffset PublishedAtUtc,
     string MethodType = WavelengthScanMethodConstants.DefaultMethodType);
 
-public sealed record CreateWavelengthScanMethodRequest(
-    string? Name = null,
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record CreateMethodDraftRequest(
+    [property: JsonRequired] Guid RequestId,
+    [property: JsonRequired] string Name,
+    [property: JsonRequired] MethodConfiguration Configuration,
     string? Description = null,
-    MpWavelengthScanParameters? Parameters = null,
-    string? MethodType = null,
     Guid? FolderId = null);
 
-public sealed record SaveWavelengthScanMethodDraftRequest(
-    long ExpectedDraftVersion,
-    string Name,
-    string? Description,
-    MpWavelengthScanParameters Parameters);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record SaveMethodDraftRequest(
+    [property: JsonRequired] long ExpectedDraftVersion,
+    [property: JsonRequired] string Name,
+    [property: JsonRequired] MethodConfiguration Configuration,
+    string? Description = null);
 
-public sealed record ValidateWavelengthScanMethodRequest(
-    string Name,
-    string? Description,
-    MpWavelengthScanParameters Parameters);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ValidateMethodDraftRequest(
+    [property: JsonRequired] string Name,
+    [property: JsonRequired] MethodConfiguration Configuration,
+    string? Description = null);
 
 public sealed record PublishWavelengthScanMethodRequest(long ExpectedDraftVersion);
 
 public sealed record CreateWavelengthScanMethodResult(
     WavelengthScanMethodDetail? Method = null,
-    IReadOnlyList<MethodValidationIssue>? Issues = null);
+    IReadOnlyList<MethodValidationIssue>? Issues = null,
+    bool RequestConflict = false);
 
 public sealed record SaveWavelengthScanMethodDraftResult(
     WavelengthScanMethodDetail? Method = null,
@@ -172,13 +179,13 @@ public sealed record Lambda35PeakCapabilities(
 public interface IWavelengthScanMethods
 {
     Lambda35PeakCapabilities GetLambda35PeakCapabilities();
-    MethodValidationResult ValidateDraft(ValidateWavelengthScanMethodRequest request);
+    MethodValidationResult ValidateDraft(ValidateMethodDraftRequest request);
     bool TryResolveSlitPositionIndex(double slitBandwidthNm, out int positionIndex);
     Task<IReadOnlyList<WavelengthScanMethodSummary>> ListAsync(string? query = null, CancellationToken ct = default);
-    Task<CreateWavelengthScanMethodResult> CreateAsync(CreateWavelengthScanMethodRequest request, CancellationToken ct = default, string? updatedBy = null);
+    Task<CreateWavelengthScanMethodResult> CreateAsync(CreateMethodDraftRequest request, CancellationToken ct = default, string? updatedBy = null);
     Task<WavelengthScanMethodDetail?> GetMethodAsync(Guid methodId, CancellationToken ct = default);
-    Task<SaveWavelengthScanMethodDraftResult> SaveDraftAsync(Guid methodId, SaveWavelengthScanMethodDraftRequest request, CancellationToken ct = default, string? updatedBy = null);
-    Task<MethodValidationResult?> ValidateMethodDraftAsync(Guid methodId, ValidateWavelengthScanMethodRequest? request = null, CancellationToken ct = default);
+    Task<SaveWavelengthScanMethodDraftResult> SaveDraftAsync(Guid methodId, SaveMethodDraftRequest request, CancellationToken ct = default, string? updatedBy = null);
+    Task<MethodValidationResult?> ValidateMethodDraftAsync(Guid methodId, ValidateMethodDraftRequest? request = null, CancellationToken ct = default);
     Task<PublishWavelengthScanMethodResult> PublishAsync(Guid methodId, PublishWavelengthScanMethodRequest request, CancellationToken ct = default, string? updatedBy = null);
     Task<IReadOnlyList<WavelengthScanMethodRevisionSummary>> ListPublishedRevisionsAsync(CancellationToken ct = default);
     Task<WavelengthScanMethodRevision?> GetRevisionAsync(Guid revisionId, CancellationToken ct = default);

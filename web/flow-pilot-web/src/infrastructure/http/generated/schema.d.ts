@@ -283,6 +283,16 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/methods/validate": {
+    post: operations["ValidateCandidateMethodDraft"];
+    get?: never;
+    put?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/methods/{methodId}": {
     get: operations["GetMethod"];
     put?: never;
@@ -689,19 +699,25 @@ export interface components {
       confirmedOperationIds: string[];
       confirmedAtUtc: null | string;
     };
+    ContinuousWavelengthSettings: {
+      startWavelengthNm: number;
+      endWavelengthNm: number;
+      intervalNm: number;
+      speedNmPerMin: number;
+    };
+    CreateMethodDraftRequest: {
+      requestId: string;
+      name: string;
+      configuration: components["schemas"]["MethodConfiguration"];
+      description?: null | string;
+      folderId?: null | string;
+    };
     CreateMethodFolderRequest: {
       name: null | string;
       parentFolderId?: null | string;
     };
     CreateSampleRequest: {
       name: null | string;
-    };
-    CreateWavelengthScanMethodRequest: {
-      name?: null | string;
-      description?: null | string;
-      parameters?: null | components["schemas"]["MpWavelengthScanParameters"];
-      methodType?: null | string;
-      folderId?: null | string;
     };
     CurrentInstrumentHttpResponse: {
       displayName: null | string;
@@ -902,6 +918,49 @@ export interface components {
       message: string;
       field?: null | string;
     };
+    MethodConfiguration: components["schemas"]["MethodConfigurationScanMethodConfiguration"] | components["schemas"]["MethodConfigurationScanningQuantMethodConfiguration"] | components["schemas"]["MethodConfigurationWavelengthProgramMethodConfiguration"] | components["schemas"]["MethodConfigurationWavelengthQuantMethodConfiguration"] | components["schemas"]["MethodConfigurationTimeDriveMethodConfiguration"] | components["schemas"]["MethodConfigurationThermalDenaturationMethodConfiguration"];
+    MethodConfigurationScanMethodConfiguration: {
+      methodType: "Scan";
+      acquisition: components["schemas"]["MpWavelengthScanParameters"];
+      schemaVersion: number;
+      instrumentModel: string;
+    };
+    MethodConfigurationScanningQuantMethodConfiguration: {
+      methodType: "ScanningQuant";
+      acquisition: components["schemas"]["ContinuousWavelengthSettings"];
+      analyticalWavelengthNm: number;
+      schemaVersion: number;
+      instrumentModel: string;
+    };
+    MethodConfigurationThermalDenaturationMethodConfiguration: {
+      methodType: "ThermalDenaturation";
+      wavelengthNm: number;
+      ramp: components["schemas"]["MethodThermalRampStage"][];
+      schemaVersion: number;
+      instrumentModel: string;
+    };
+    MethodConfigurationTimeDriveMethodConfiguration: {
+      methodType: "TimeDrive";
+      wavelengthNm: number;
+      durationSeconds: number;
+      intervalSeconds: number;
+      responseSeconds: number;
+      schemaVersion: number;
+      instrumentModel: string;
+    };
+    MethodConfigurationWavelengthProgramMethodConfiguration: {
+      methodType: "WavelengthProgram";
+      wavelengths: components["schemas"]["MethodWavelength"][];
+      schemaVersion: number;
+      instrumentModel: string;
+    };
+    MethodConfigurationWavelengthQuantMethodConfiguration: {
+      methodType: "WavelengthQuant";
+      wavelengths: components["schemas"]["MethodWavelength"][];
+      analyticalWavelengthId: string;
+      schemaVersion: number;
+      instrumentModel: string;
+    };
     MethodDraftConflict: {
       code: string;
       currentDraftVersion: number;
@@ -911,6 +970,12 @@ export interface components {
       folderId: string;
       parentFolderId: null | string;
       name: string;
+    };
+    MethodThermalRampStage: {
+      id: string;
+      targetTemperatureC: number;
+      rampRateCPerMin: number;
+      holdSeconds: null | number;
     };
     MethodValidationError: {
       code: string;
@@ -926,6 +991,10 @@ export interface components {
       expectedPointCount: null | number;
       effectiveLampSwitchWavelengthNm: null | number;
       issues: components["schemas"]["MethodValidationIssue"][];
+    };
+    MethodWavelength: {
+      id: string;
+      wavelengthNm: number;
     };
     MoveMethodFolderRequest: {
       parentFolderId: null | string;
@@ -1088,11 +1157,11 @@ export interface components {
       sampleId: string;
       name: string;
     };
-    SaveWavelengthScanMethodDraftRequest: {
+    SaveMethodDraftRequest: {
       expectedDraftVersion: number;
       name: string;
-      description: null | string;
-      parameters: components["schemas"]["MpWavelengthScanParameters"];
+      configuration: components["schemas"]["MethodConfiguration"];
+      description?: null | string;
     };
     SaveWorkflowDraft: {
       expectedVersion: number;
@@ -1173,19 +1242,19 @@ export interface components {
       notes?: null | string;
       verificationId?: null | string;
     };
-    ValidateWavelengthScanMethodRequest: {
+    ValidateMethodDraftRequest: {
       name: string;
-      description: null | string;
-      parameters: components["schemas"]["MpWavelengthScanParameters"];
+      configuration: components["schemas"]["MethodConfiguration"];
+      description?: null | string;
     };
     WavelengthScanMethodDetail: {
       methodId: string;
       methodCode: string;
       name: string;
       description: null | string;
-      acquisitionType: string;
+      acquisitionType: null | string;
       draftVersion: number;
-      draftParameters: components["schemas"]["MpWavelengthScanParameters"];
+      configuration: components["schemas"]["MethodConfiguration"];
       effectiveLampSwitchWavelengthNm: null | number;
       hasUnpublishedChanges: boolean;
       latestPublishedRevision: null | components["schemas"]["WavelengthScanMethodRevisionSummary"];
@@ -1235,7 +1304,7 @@ export interface components {
       methodCode: string;
       name: string;
       description: null | string;
-      acquisitionType: string;
+      acquisitionType: null | string;
       draftVersion: number;
       latestPublishedRevisionNumber: null | number;
       latestPublishedRevisionId: null | string;
@@ -2969,9 +3038,9 @@ export interface operations {
       path?: never;
       cookie?: never;
     };
-    requestBody?: {
+    requestBody: {
       content: {
-        "application/json": null | components["schemas"]["CreateWavelengthScanMethodRequest"];
+        "application/json": components["schemas"]["CreateMethodDraftRequest"];
       };
     };
     responses: {
@@ -2989,6 +3058,37 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["MethodValidationError"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  ValidateCandidateMethodDraft: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ValidateMethodDraftRequest"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MethodValidationResult"];
         };
       };
     };
@@ -3033,7 +3133,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        "application/json": components["schemas"]["SaveWavelengthScanMethodDraftRequest"];
+        "application/json": components["schemas"]["SaveMethodDraftRequest"];
       };
     };
     responses: {
@@ -3082,7 +3182,7 @@ export interface operations {
     };
     requestBody?: {
       content: {
-        "application/json": null | components["schemas"]["ValidateWavelengthScanMethodRequest"];
+        "application/json": null | components["schemas"]["ValidateMethodDraftRequest"];
       };
     };
     responses: {

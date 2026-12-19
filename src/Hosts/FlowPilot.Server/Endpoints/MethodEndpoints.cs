@@ -23,19 +23,28 @@ public static class MethodEndpoints
             .Produces<IReadOnlyList<WavelengthScanMethodSummary>>();
 
         group.MapPost("", async (
-            [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] CreateWavelengthScanMethodRequest? request,
+            CreateMethodDraftRequest request,
             HttpContext context,
             [FromServices] IWavelengthScanMethods methods,
             CancellationToken ct) =>
         {
-            var result = await methods.CreateAsync(request ?? new CreateWavelengthScanMethodRequest(), ct, AuthenticatedActor(context));
+            var result = await methods.CreateAsync(request, ct, AuthenticatedActor(context));
+            if (result.RequestConflict)
+                return Results.Conflict(new ApiErrorResponse("MethodCreateRequestConflict", "此保存请求已用于不同的内容。"));
+
             return result.Method is { } method
                 ? Results.Created($"/api/methods/{method.MethodId}", method)
                 : Results.BadRequest(new MethodValidationError("InvalidMethodDraft", result.Issues ?? []));
         })
             .WithName("CreateMethod")
             .Produces<WavelengthScanMethodDetail>(StatusCodes.Status201Created)
-            .Produces<MethodValidationError>(StatusCodes.Status400BadRequest);
+            .Produces<MethodValidationError>(StatusCodes.Status400BadRequest)
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
+
+        group.MapPost("/validate", (ValidateMethodDraftRequest request, [FromServices] IWavelengthScanMethods methods) =>
+            Results.Ok(methods.ValidateDraft(request)))
+            .WithName("ValidateCandidateMethodDraft")
+            .Produces<MethodValidationResult>();
 
         group.MapGet("/{methodId:guid}", async (Guid methodId, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
             await methods.GetMethodAsync(methodId, ct) is { } method
@@ -47,7 +56,7 @@ public static class MethodEndpoints
 
         group.MapPut("/{methodId:guid}/draft", async (
             Guid methodId,
-            SaveWavelengthScanMethodDraftRequest request,
+            SaveMethodDraftRequest request,
             HttpContext context,
             [FromServices] IWavelengthScanMethods methods,
             CancellationToken ct) =>
@@ -75,7 +84,7 @@ public static class MethodEndpoints
 
         group.MapPost("/{methodId:guid}/validate", async (
             Guid methodId,
-            [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ValidateWavelengthScanMethodRequest? request,
+            [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ValidateMethodDraftRequest? request,
             [FromServices] IWavelengthScanMethods methods,
             CancellationToken ct) =>
         {

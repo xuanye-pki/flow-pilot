@@ -39,7 +39,7 @@ export function NewMethodDialog({ onClose, onCreate, folderPicker, destinationSu
       onClose={onClose}
       onSubmit={(event) => {
         event.preventDefault();
-        if (name.trim() && destinationReady) onCreate({ methodType, name: name.trim() });
+        if (name.trim() && destinationReady && methodType === 'Scan') onCreate({ methodType, name: name.trim() });
       }}
       slotProps={{ paper: { component: 'form', sx: folderPicker ? { height: 'min(580px, calc(100dvh - 48px))' } : undefined } }}
     >
@@ -57,7 +57,7 @@ export function NewMethodDialog({ onClose, onCreate, folderPicker, destinationSu
             <RadioGroup aria-labelledby="new-method-type-label" value={methodType} onChange={(_, value) => setMethodType(value)}
               sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 0.5, mt: 0.5 }}>
               {Object.entries(methodTypeLabels).map(([type, label]) => (
-                <FormControlLabel key={type} value={type} control={<Radio size="small" />} label={label}
+                <FormControlLabel key={type} value={type} control={<Radio size="small" />} disabled={type !== 'Scan'} label={label}
                   sx={{
                     m: 0,
                     pr: 1,

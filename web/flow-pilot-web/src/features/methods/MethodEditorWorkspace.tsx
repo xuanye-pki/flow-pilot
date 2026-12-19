@@ -262,17 +262,9 @@ export function MethodEditorWorkspace({
           >
             {busy === 'save' ? '保存中…' : '保存草稿'}
           </Button>
-          <Tooltip title={unsaved ? '请先保存草稿' : ''}>
-            <span>
-              <Button
-                variant="outlined"
-                disabled={busy !== null || unsaved}
-                onClick={() => void controller.validate()}
-              >
-                {busy === 'validate' ? '校验中…' : '校验'}
-              </Button>
-            </span>
-          </Tooltip>
+          <Button variant="outlined" disabled={busy !== null} onClick={() => void controller.validate()}>
+            {busy === 'validate' ? '校验中…' : '校验'}
+          </Button>
           <Tooltip title={publishDisabledReason}>
             <span>
               <Button
@@ -574,15 +566,15 @@ export function MethodEditorWorkspace({
                   拟发布版本：V{nextRevisionNumber}（来源草稿版本 {detail.draftVersion}）
                 </Typography>
                 <Typography variant="body2" sx={{ ...typography.code }}>
-                  波长：{detail.draftParameters.startWavelengthNm} → {detail.draftParameters.endWavelengthNm} nm · 间隔 {detail.draftParameters.intervalNm} nm
+                  波长：{detail.configuration.acquisition.startWavelengthNm} → {detail.configuration.acquisition.endWavelengthNm} nm · 间隔 {detail.configuration.acquisition.intervalNm} nm
                 </Typography>
                 <Typography variant="body2" sx={{ ...typography.code }}>
-                  速度：{selectedSpeed?.label ?? detail.draftParameters.scanSpeedCode} · 狭缝：{detail.draftParameters.slitBandwidthNm} nm · 模式：{capabilities.measurementModes.find((m) => m.value === detail.draftParameters.measurementMode)?.label ?? (detail.draftParameters.measurementMode === 'PercentTransmittance' ? '透射率 (%T)' : detail.draftParameters.measurementMode === 'Absorbance' ? '吸光度 (A)' : detail.draftParameters.measurementMode)}
+                  速度：{selectedSpeed?.label ?? detail.configuration.acquisition.scanSpeedCode} · 狭缝：{detail.configuration.acquisition.slitBandwidthNm} nm · 模式：{capabilities.measurementModes.find((m) => m.value === detail.configuration.acquisition.measurementMode)?.label ?? (detail.configuration.acquisition.measurementMode === 'PercentTransmittance' ? '透射率 (%T)' : detail.configuration.acquisition.measurementMode === 'Absorbance' ? '吸光度 (A)' : detail.configuration.acquisition.measurementMode)}
                 </Typography>
                 <Typography variant="body2">
-                  光源：{detail.draftParameters.uvLampEnabled ? 'UV 开' : 'UV 关'} / {detail.draftParameters.visibleLampEnabled ? '可见光 开' : '可见光 关'}
-                  {detail.draftParameters.uvLampEnabled && detail.draftParameters.visibleLampEnabled
-                    ? ` · 切换波长 ${detail.draftParameters.lampSwitchWavelengthNm} nm`
+                  光源：{detail.configuration.acquisition.uvLampEnabled ? 'UV 开' : 'UV 关'} / {detail.configuration.acquisition.visibleLampEnabled ? '可见光 开' : '可见光 关'}
+                  {detail.configuration.acquisition.uvLampEnabled && detail.configuration.acquisition.visibleLampEnabled
+                    ? ` · 切换波长 ${detail.configuration.acquisition.lampSwitchWavelengthNm} nm`
                     : ' · 单灯模式下切换点不生效'}
                 </Typography>
               </Stack>
