@@ -80,7 +80,9 @@ describe('C1 method-library navigation and inspection', () => {
     fireEvent.change(search, { target: { value: 'M-999' } });
     expect(await results().findByText('未找到匹配的方法。')).toBeInTheDocument();
     const filteredGrid = within(await results().findByRole('grid', { name: '方法库列表' }));
-    expect(filteredGrid.getAllByRole('columnheader')).not.toHaveLength(0);
+    const headers = filteredGrid.getAllByRole('columnheader');
+    expect(headers.filter(header => header.hasAttribute('aria-sort'))).toHaveLength(1);
+    expect(filteredGrid.getByRole('button', { name: '按名称排序' }).closest('[role="columnheader"]')).toHaveAttribute('aria-sort', 'ascending');
     expect(filteredGrid.queryAllByRole('gridcell')).toHaveLength(0);
     expect(results().queryByRole('button', { name: '打开文件夹 DNA / Purity' })).not.toBeInTheDocument();
     expect(tree().getByRole('treeitem', { name: /DNA \/ Purity/ })).toBeInTheDocument();
@@ -96,7 +98,10 @@ describe('C1 method-library navigation and inspection', () => {
     await waitFor(() => expect(api.browseLibrary).toHaveBeenLastCalledWith(expect.objectContaining({
       Query: 'M-999', FolderOnly: true, FolderId: 'science', Sort: 'modified', Descending: false, Page: 0,
     })));
-    expect(await results().findByRole('button', { name: '按最后修改排序' })).toHaveAttribute('aria-pressed', 'true');
+    const sortedButton = await results().findByRole('button', { name: '按最后修改排序' });
+    expect(sortedButton).toHaveAttribute('aria-pressed', 'true');
+    expect(sortedButton.closest('[role="columnheader"]')).toHaveAttribute('aria-sort', 'ascending');
+    expect(results().getByRole('button', { name: '按名称排序' }).closest('[role="columnheader"]')).not.toHaveAttribute('aria-sort');
     expect(await results().findByText('未找到匹配的方法。')).toBeInTheDocument();
     expect(results().queryByText('No Rows To Show')).not.toBeInTheDocument();
 

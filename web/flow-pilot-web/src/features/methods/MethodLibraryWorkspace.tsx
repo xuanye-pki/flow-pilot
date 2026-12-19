@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import {
   Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Menu, MenuItem, Stack,
   TextField,
@@ -155,10 +155,12 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const [sort, setSort] = useState<LibrarySort>({ field: 'name', direction: 'asc' });
   const [page, setPage] = useState(0);
   const [favoriteFilter, setFavoriteFilter] = useState(false);
-  const changeSort = useCallback((field: SortKey) => {
-    setSort(old => ({ field, direction: old.field === field && old.direction === 'asc' ? 'desc' : 'asc' }));
-    setPage(0);
+  const pendingHeaderFocus = useRef<{ key: string; field: SortKey; source: HTMLElement; cancel: AbortController }>(undefined);
+  const cancelHeaderFocus = useCallback(() => {
+    pendingHeaderFocus.current?.cancel.abort();
+    pendingHeaderFocus.current = undefined;
   }, []);
+  useEffect(() => cancelHeaderFocus, [cancelHeaderFocus]);
 
   const [activeFolder, setActiveFolder] = useState<FolderId>(null);
   const [expanded, setExpanded] = useState<string[]>();
@@ -207,11 +209,35 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const initiallyExpanded = [rootTreeId, ...folders.filter((folder) => parentIds.has(folder.folderId)).map((folder) => folder.folderId)];
   const folderId = folders.some((folder) => folder.folderId === activeFolder) ? activeFolder : null;
   const breadcrumb = folderChain(folders, folderId);
-  const browseQuery: MethodLibraryQuery = {
+  const browseQuery = useMemo<MethodLibraryQuery>(() => ({
     Query: query || undefined, FolderOnly: !global, FolderId: !global ? folderId ?? undefined : undefined,
     MethodType: type || undefined, Status: status || undefined, FavoritesOnly: onlyFavorites,
     Sort: sort.field, Descending: sort.direction === 'desc', Page: page, PageSize: pageSize,
-  };
+  }), [query, global, folderId, type, status, onlyFavorites, sort, page]);
+  const browseFocusKey = JSON.stringify([scope, browseQuery]);
+  const changeSort = useCallback((field: SortKey, keyboardHeader?: HTMLElement) => {
+    cancelHeaderFocus();
+    if (keyboardHeader) {
+      const doc = keyboardHeader.ownerDocument;
+      const cancel = new AbortController();
+      const key = JSON.stringify([scope, {
+        ...browseQuery, Sort: field, Descending: sort.field === field && sort.direction === 'asc', Page: 0,
+      }]);
+      pendingHeaderFocus.current = { key, field, source: keyboardHeader, cancel };
+      const listenerOptions = { capture: true, signal: cancel.signal };
+      // Only a keyboard sort awaiting its own result may return focus. New user intent wins.
+      doc.addEventListener('pointerdown', cancelHeaderFocus, listenerOptions);
+      doc.addEventListener('focusin', (event) => {
+        if (event.target !== keyboardHeader && event.target !== doc.body) cancelHeaderFocus();
+      }, listenerOptions);
+      doc.addEventListener('keydown', (event) => {
+        if (event.key === 'Tab' || event.key === 'Escape') cancelHeaderFocus();
+      }, listenerOptions);
+      doc.defaultView?.addEventListener('blur', cancelHeaderFocus, { signal: cancel.signal });
+    }
+    setSort(old => ({ field, direction: old.field === field && old.direction === 'asc' ? 'desc' : 'asc' }));
+    setPage(0);
+  }, [browseQuery, cancelHeaderFocus, scope, sort]);
   const listQuery = useQuery({
     queryKey: [...methodsListKey, 'library', browseQuery],
     queryFn: () => {
@@ -604,6 +630,21 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     : filtered ? '未找到匹配的方法。' : onlyFavorites ? '还没有收藏的方法。使用行操作中的星标添加。'
     : global || (folderId == null && noMethods) ? '暂无方法。点击“新建方法”创建草稿。' : '此文件夹暂无方法。';
   const showTable = view === 'table' && (gridRows.length > 0 || (filtered && !listQuery.isError));
+  useEffect(() => {
+    const pending = pendingHeaderFocus.current;
+    if (pending && (pending.key !== browseFocusKey || view !== 'table' || listQuery.isError || (listQuery.isSuccess && !showTable))) {
+      cancelHeaderFocus();
+    }
+  }, [browseFocusKey, cancelHeaderFocus, listQuery.isError, listQuery.isSuccess, showTable, view]);
+
+  const restoreHeaderFocus = useCallback((field: SortKey, element: HTMLElement) => {
+    const pending = pendingHeaderFocus.current;
+    if (!listQuery.isSuccess || !pending || pending.key !== browseFocusKey || field !== pending.field) return;
+    cancelHeaderFocus();
+    const doc = element.ownerDocument;
+    if (element.isConnected && !pending.source.isConnected && doc.activeElement === doc.body && doc.hasFocus()) element.focus();
+  }, [browseFocusKey, cancelHeaderFocus, listQuery.isSuccess]);
+
   const emptyNotice = listQuery.isSuccess && rows.length === 0 && children.length === 0 ? (
     <Alert severity="info" action={filtered && <Button size="small" onClick={clearFilters}>清除搜索</Button>}>
       {emptyMessage}
@@ -740,7 +781,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
               {!showTable && emptyNotice}
               {view === 'table' ? showTable && <>
                 <MethodLibraryGrid key={gridRows.length ? 'results' : 'headers-only'} rows={gridRows} sort={sort}
-                  dense={dense} rowMetadata={global || Boolean(query)} onSort={changeSort}
+                  dense={dense} rowMetadata={global || Boolean(query)} onSort={changeSort} onSortHeaderReady={restoreHeaderFocus}
                   select={selectEntry} open={openEntry} menu={openEntryMenu} />
                 {emptyNotice}
               </> : (

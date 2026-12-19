@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import {
-  CellStyleModule, ClientSideRowModelModule, RenderApiModule, RowApiModule, RowSelectionModule, type ColDef, type GridApi, type ICellRendererParams,
+  CellStyleModule, ClientSideRowModelModule, RenderApiModule, RowApiModule, RowSelectionModule, type ColDef, type GridApi, type ICellRendererParams, type IHeaderParams,
 } from 'ag-grid-community';
 import { AgGridReact } from 'ag-grid-react';
 import { useWorkbenchGrid } from '../../shared/ui/workbenchGridTheme';
@@ -28,13 +28,34 @@ type Props = {
   sort: LibrarySort;
   dense: boolean;
   rowMetadata: boolean;
-  onSort: (field: SortKey) => void;
+  onSort: (field: SortKey, keyboardHeader?: HTMLElement) => void;
+  onSortHeaderReady: (field: SortKey, element: HTMLElement) => void;
   select: (entry: LibraryEntry) => void;
   open: (entry: LibraryEntry) => void;
   menu: (entry: LibraryEntry, anchor: HTMLElement, position?: { top: number; left: number }) => void;
 };
 
-export function MethodLibraryGrid({ rows, sort, dense, rowMetadata, onSort, select, open, menu }: Props) {
+function MethodSortHeader({ eGridHeader, field, direction, onSort, onSortHeaderReady }: IHeaderParams<MethodGridRow> & {
+  field: SortKey;
+  direction?: LibrarySort['direction'];
+  onSort: Props['onSort'];
+  onSortHeaderReady: Props['onSortHeaderReady'];
+}) {
+  useLayoutEffect(() => {
+    if (direction) eGridHeader.setAttribute('aria-sort', direction === 'asc' ? 'ascending' : 'descending');
+    onSortHeaderReady(field, eGridHeader);
+    return () => { if (direction) eGridHeader.removeAttribute('aria-sort'); };
+  }, [direction, eGridHeader, field, onSortHeaderReady]);
+
+  return <button type="button" className="wb-cell-link"
+    aria-label={`按${sortLabels[field]}排序`}
+    aria-pressed={Boolean(direction)} onClick={() => onSort(field)}
+    style={{ color: direction ? 'var(--wb-accent)' : 'var(--wb-text)' }}>
+    {sortLabels[field]}{direction === 'asc' ? ' ↑' : direction === 'desc' ? ' ↓' : ''}
+  </button>;
+}
+
+export function MethodLibraryGrid({ rows, sort, dense, rowMetadata, onSort, onSortHeaderReady, select, open, menu }: Props) {
   const theme = useWorkbenchGrid(dense);
   // Keep AG Grid's 16px overlay scrollbar below the clickable headers when columns overflow.
   const headerOnlyTheme = useMemo(() => theme.withParams({ autoHeightMinBodyHeight: 16 }), [theme]);
@@ -57,17 +78,11 @@ export function MethodLibraryGrid({ rows, sort, dense, rowMetadata, onSort, sele
         if ((event.key !== 'Enter' && event.key !== ' ') || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
           || !(event.target instanceof HTMLElement) || event.target.getAttribute('role') !== 'columnheader') return false;
         event.preventDefault();
-        if (!event.repeat) onSort(field);
+        if (!event.repeat) onSort(field, event.target);
         return true;
       },
-      headerComponent: () => (
-        <button type="button" className="wb-cell-link"
-          aria-label={`按${sortLabels[field]}排序`}
-          aria-pressed={sort.field === field} onClick={() => onSort(field)}
-          style={{ color: sort.field === field ? 'var(--wb-accent)' : 'var(--wb-text)' }}>
-          {sortLabels[field]}{sort.field === field ? (sort.direction === 'asc' ? ' ↑' : ' ↓') : ''}
-        </button>
-      ),
+      headerComponent: MethodSortHeader,
+      headerComponentParams: { field, direction: sort.field === field ? sort.direction : undefined, onSort, onSortHeaderReady },
     });
     return [
       { colId: 'name', ...header('name'), flex: 1, minWidth: 195, cellStyle: { paddingInline: '8px' }, cellRenderer: cell('name') },
@@ -78,7 +93,7 @@ export function MethodLibraryGrid({ rows, sort, dense, rowMetadata, onSort, sele
       { colId: 'version', ...header('version'), field: 'version', width: 90 },
       { colId: 'actions', headerName: '', width: 69, pinned: 'right', cellStyle: { paddingInline: '4px' }, cellRenderer: cell('actions') },
     ];
-  }, [sort, onSort]);
+  }, [sort, onSort, onSortHeaderReady]);
 
   return <div role="region" aria-label="方法库表格区域" style={{ minWidth: 0 }}>
     <AgGridReact<MethodGridRow>
