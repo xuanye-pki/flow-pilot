@@ -35,7 +35,17 @@ public sealed record MethodValidationResult(
     bool IsValid,
     int? ExpectedPointCount,
     decimal? EffectiveLampSwitchWavelengthNm,
-    IReadOnlyList<MethodValidationIssue> Issues);
+    IReadOnlyList<MethodValidationIssue> Issues,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodScanPreview? ScanPreview = null);
+
+public sealed record MethodScanPreview(
+    double StartWavelengthNm,
+    double EndWavelengthNm,
+    double ScanSeconds,
+    double? TotalSeconds,
+    bool TotalIsLowerBound,
+    int PointsPerScan,
+    decimal? LampSwitchWavelengthNm);
 
 public sealed record WavelengthScanMethodRevisionSummary(
     Guid RevisionId,
@@ -68,7 +78,8 @@ public sealed record WavelengthScanMethodSummary(
     DateTimeOffset UpdatedAtUtc,
     string MethodType = WavelengthScanMethodConstants.DefaultMethodType,
     Guid? FolderId = null,
-    string? UpdatedBy = null);
+    string? UpdatedBy = null,
+    long LibraryVersion = 1);
 
 public sealed record WavelengthScanMethodDetail(
     Guid MethodId,
@@ -89,7 +100,9 @@ public sealed record WavelengthScanMethodDetail(
     string? UpdatedBy = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProcessingRevision = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodDraftOrigin? Origin = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ArchivedAtUtc = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ArchivedAtUtc = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodWavelengthDecimalText>? WavelengthDecimalText = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? LibraryVersion = null);
 
 public sealed record WavelengthScanMethodRevision(
     Guid RevisionId,
@@ -129,6 +142,11 @@ public sealed record MethodRevisionResourceReference(
     string ContentDigest);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record MethodWavelengthDecimalText(
+    [property: JsonRequired] Guid Id,
+    [property: JsonRequired] string Text);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CreateMethodDraftRequest(
     [property: JsonRequired] Guid RequestId,
     [property: JsonRequired] string Name,
@@ -136,7 +154,8 @@ public sealed record CreateMethodDraftRequest(
     string? Description = null,
     Guid? FolderId = null,
     MethodDraftOrigin? Origin = null,
-    CreateMethodFolderRequest? NewFolder = null);
+    CreateMethodFolderRequest? NewFolder = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodWavelengthDecimalText>? WavelengthDecimalText = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MethodDraftOrigin(
@@ -149,13 +168,15 @@ public sealed record SaveMethodDraftRequest(
     [property: JsonRequired] long ExpectedDraftVersion,
     [property: JsonRequired] string Name,
     [property: JsonRequired] MethodConfiguration Configuration,
-    string? Description = null);
+    string? Description = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodWavelengthDecimalText>? WavelengthDecimalText = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ValidateMethodDraftRequest(
     [property: JsonRequired] string Name,
     [property: JsonRequired] MethodConfiguration Configuration,
-    string? Description = null);
+    string? Description = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodWavelengthDecimalText>? WavelengthDecimalText = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PublishWavelengthScanMethodRequest(
@@ -218,7 +239,8 @@ public sealed record Lambda35PeakCapabilities(
     int DefaultLampSwitchWavelengthNm,
     IReadOnlyList<Lambda35PeakSpeedCapability> Speeds,
     IReadOnlyList<Lambda35PeakSlitCapability> Slits,
-    IReadOnlyList<Lambda35PeakMeasurementModeCapability> MeasurementModes);
+    IReadOnlyList<Lambda35PeakMeasurementModeCapability> MeasurementModes,
+    IReadOnlyList<int>? LinearCellChangerSlotCounts = null);
 
 public sealed record ReferenceScanSpeed(
     decimal SpeedNmPerMin,
@@ -232,7 +254,8 @@ public sealed record ReferenceScanProfile(
     IReadOnlyList<ReferenceScanSpeed> Speeds,
     IReadOnlyList<decimal> Slits,
     decimal MinLampSwitchWavelengthNm,
-    decimal MaxLampSwitchWavelengthNm);
+    decimal MaxLampSwitchWavelengthNm,
+    IReadOnlyList<int>? LinearCellChangerSlotCounts = null);
 
 public interface IWavelengthScanMethods
 {
@@ -241,13 +264,15 @@ public interface IWavelengthScanMethods
     MethodValidationResult ValidateDraft(ValidateMethodDraftRequest request);
     bool TryResolveSlitPositionIndex(double slitBandwidthNm, out int positionIndex);
     Task<IReadOnlyList<WavelengthScanMethodSummary>> ListAsync(string? query = null, CancellationToken ct = default);
-    Task<MethodLibraryPage> BrowseLibraryAsync(MethodLibraryQuery query, MethodFavoriteOwner? owner, CancellationToken ct = default);
-    Task<bool> SetFavoriteAsync(Guid methodId, MethodFavoriteOwner owner, bool isFavorite, CancellationToken ct = default);
-    Task<CreateWavelengthScanMethodResult> CreateAsync(CreateMethodDraftRequest request, CancellationToken ct = default, string? updatedBy = null);
+    Task<MethodLibraryPage> BrowseLibraryAsync(MethodLibraryQuery query, MethodVerifiedPrincipal? owner, CancellationToken ct = default);
+    Task<bool> SetFavoriteAsync(Guid methodId, MethodVerifiedPrincipal owner, bool isFavorite, CancellationToken ct = default);
+    Task<CreateWavelengthScanMethodResult> CreateAsync(CreateMethodDraftRequest request, CancellationToken ct = default, string? updatedBy = null, MethodVerifiedPrincipal? principal = null);
+    Task<WavelengthScanMethodDetail?> ReadCreateReceiptAsync(Guid requestId, MethodVerifiedPrincipal principal, CancellationToken ct = default);
     Task<WavelengthScanMethodDetail?> GetMethodAsync(Guid methodId, CancellationToken ct = default);
     Task<SaveWavelengthScanMethodDraftResult> SaveDraftAsync(Guid methodId, SaveMethodDraftRequest request, CancellationToken ct = default, string? updatedBy = null);
     Task<MethodValidationResult?> ValidateMethodDraftAsync(Guid methodId, ValidateMethodDraftRequest? request = null, CancellationToken ct = default);
-    Task<PublishWavelengthScanMethodResult> PublishAsync(Guid methodId, PublishWavelengthScanMethodRequest request, CancellationToken ct = default, string? updatedBy = null);
+    Task<PublishWavelengthScanMethodResult> PublishAsync(Guid methodId, PublishWavelengthScanMethodRequest request, CancellationToken ct = default, string? updatedBy = null, MethodVerifiedPrincipal? principal = null);
+    Task<WavelengthScanMethodRevision?> ReadPublishReceiptAsync(Guid requestId, MethodVerifiedPrincipal principal, CancellationToken ct = default);
     Task<IReadOnlyList<WavelengthScanMethodRevisionSummary>> ListPublishedRevisionsAsync(CancellationToken ct = default);
     Task<WavelengthScanMethodRevision?> GetRevisionAsync(Guid revisionId, CancellationToken ct = default);
     Task<MethodProcessingRevision?> GetProcessingRevisionAsync(Guid methodId, string revision, CancellationToken ct = default);

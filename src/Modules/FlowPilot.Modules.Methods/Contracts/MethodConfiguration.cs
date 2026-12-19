@@ -19,6 +19,9 @@ public abstract record MethodConfiguration(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public MethodProcessingConfiguration? Processing { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MethodAccessories? Accessories { get; init; }
+
     [JsonIgnore]
     public string Type => this switch
     {
@@ -37,8 +40,16 @@ public sealed record ScanMethodConfiguration(int SchemaVersion, string Instrumen
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MpWavelengthScanParameters? Acquisition = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ReferenceScanAcquisition? ReferenceAcquisition = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Use100Baseline = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Use0Baseline = false)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Use0Baseline = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ScanCycleSettings? Cycles = null)
     : MethodConfiguration(SchemaVersion, InstrumentModel);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ScanCycleSettings(
+    [property: JsonRequired] int Count,
+    [property: JsonRequired] string Mode,
+    double? Interval = null,
+    string? Unit = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ReferenceScanAcquisition(

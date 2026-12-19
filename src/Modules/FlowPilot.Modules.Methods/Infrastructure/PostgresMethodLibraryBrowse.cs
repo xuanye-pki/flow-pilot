@@ -23,7 +23,7 @@ internal sealed partial class PostgresWavelengthScanMethods
         END
         """;
 
-    public async Task<MethodLibraryPage> BrowseLibraryAsync(MethodLibraryQuery query, MethodFavoriteOwner? owner, CancellationToken ct = default)
+    public async Task<MethodLibraryPage> BrowseLibraryAsync(MethodLibraryQuery query, MethodVerifiedPrincipal? owner, CancellationToken ct = default)
     {
         if (!query.IsValid())
             throw new ArgumentException("Invalid method library query.", nameof(query));
@@ -90,7 +90,7 @@ internal sealed partial class PostgresWavelengthScanMethods
 
     }
 
-    public async Task<bool> SetFavoriteAsync(Guid methodId, MethodFavoriteOwner owner, bool isFavorite, CancellationToken ct = default)
+    public async Task<bool> SetFavoriteAsync(Guid methodId, MethodVerifiedPrincipal owner, bool isFavorite, CancellationToken ct = default)
     {
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);

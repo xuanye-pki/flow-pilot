@@ -15,7 +15,7 @@ internal static class MethodConfigurationRules
             Acquisition.MeasurementMode: WavelengthScanMethodConstants.AbsorbanceMode or WavelengthScanMethodConstants.PercentTransmittanceMode,
             Use100Baseline: false,
             Use0Baseline: false
-        };
+        } scan && (scan.Cycles is null or { Count: 1 }) && !MethodAccessoryRules.HasActiveSampleHandling(configuration);
 
     public static MethodValidationResult Validate(string? name, string? description, MethodConfiguration? configuration, bool draftOnly = false)
     {
@@ -37,6 +37,7 @@ internal static class MethodConfigurationRules
         if (issues.Count > 0)
             return new(false, null, null, issues);
 
+        MethodAccessoryRules.Validate(configuration, issues);
         MethodSampleTemplateRules.Validate(configuration, issues);
         MethodProcessingRules.Validate(configuration, issues);
         if (configuration is ScanMethodConfiguration scan)
@@ -68,7 +69,9 @@ internal static class MethodConfigurationRules
                 if (scan.Use0Baseline)
                     issues.Add(new("use0Baseline", "BaselineUnavailableInEnergyMode", "E1/E2 模式不支持 0%T 基线。"));
             }
-            return issues.Count == 0 ? result : result with { IsValid = false, Issues = [.. result.Issues, .. issues] };
+            var cyclesValid = ScanCycleRules.Validate(scan.Cycles, issues);
+            var combined = issues.Count == 0 ? result : result with { IsValid = false, Issues = [.. result.Issues, .. issues] };
+            return combined with { ScanPreview = ScanCycleRules.Estimate(scan, combined, cyclesValid) };
         }
 
         void Check(bool condition, string field, string message)
@@ -81,12 +84,21 @@ internal static class MethodConfigurationRules
 
         void CheckWavelengths(IReadOnlyList<MethodWavelength>? wavelengths)
         {
-            Check(wavelengths is { Count: > 0, Count: <= 1000 }, "wavelengths", "必须提供 1 到 1000 个离散波长。");
-            if (wavelengths is null) return;
+            if (wavelengths is not { Count: > 0, Count: <= 1000 })
+            {
+                issues.Add(new("configuration.wavelengths", "InvalidWavelengthCount", "必须提供 1 到 1000 个离散波长。"));
+                return;
+            }
+            // All four supported models at the pinned reference share this discrete range.
             var ids = new HashSet<Guid>();
             for (var i = 0; i < wavelengths.Count; i++)
-                Check(wavelengths[i] is { } item && item.Id != Guid.Empty && ids.Add(item.Id) && ValidNm(item.WavelengthNm),
-                    $"wavelengths[{i}]", "离散波长必须在 190 到 1100 nm 之间并具有独立标识。");
+            {
+                var row = wavelengths[i];
+                if (row is null || row.Id == Guid.Empty || !ids.Add(row.Id))
+                    issues.Add(new($"configuration.wavelengths[{i}].id", "InvalidWavelengthRowId", $"第 {i + 1} 行必须具有独立标识。"));
+                if (row is not null && !ValidNm(row.WavelengthNm))
+                    issues.Add(new($"configuration.wavelengths[{i}].wavelengthNm", "InvalidDiscreteWavelength", $"第 {i + 1} 行波长须为 190–1100 nm。"));
+            }
         }
 
         switch (configuration)

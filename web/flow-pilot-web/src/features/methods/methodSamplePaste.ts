@@ -25,6 +25,9 @@ export interface SamplePasteResult {
   addedRows: number;
 }
 
+const CELL_SLOT_HEADERS = ['Cell', 'Cell Changer Position'];
+const CELL_SLOT_TITLE = '池架槽位';
+
 interface PasteColumn {
   id: string;
   title: string;
@@ -37,9 +40,11 @@ interface PasteColumn {
   maxLength: number;
 }
 
-export function samplePasteColumns(template: SampleTemplate, quantified: boolean, factorVisible: boolean): PasteColumn[] {
+export function samplePasteColumns(template: SampleTemplate, quantified: boolean, factorVisible: boolean, cellSlots?: readonly number[]): PasteColumn[] {
   return [
     { id: 'sampleId', title: '样品名称', aliases: ['Sample ID', 'Sample Name'], required: true, maxLength: 160 },
+    ...(cellSlots ? [{ id: 'cell', title: CELL_SLOT_TITLE, aliases: CELL_SLOT_HEADERS,
+      choices: cellSlots.map(String), required: true, maxLength: 2 }] : []),
     { id: 'type', title: '类型', aliases: ['Type', 'Sample Type', '样品类型'], required: true, choices: SAMPLE_TYPES, maxLength: 20 },
     { id: 'description', title: '说明', aliases: ['Description', '样品说明'], maxLength: 1000 },
     ...(quantified ? [{ id: 'concentration', title: '浓度', aliases: ['Concentration'], numeric: true, maxLength: 64 }] : []),
@@ -135,8 +140,10 @@ function mapHeaders(firstRow: string[], columns: PasteColumn[]) {
     }
   }
   const normalized = firstRow.map(normalizeHeader);
-  // A known label followed by a different unit is an invalid header, not positional data.
-  if (!normalized.some((label) => labels.has(label) || labels.has(label.replace(/\s*\([^)]*\)$/u, '').trim())))
+  const slotHeaders = [CELL_SLOT_TITLE, ...CELL_SLOT_HEADERS].map(normalizeHeader);
+  // A hidden physical slot header and a known label with the wrong unit must not become positional data.
+  if (!normalized.some((label) => labels.has(label) || slotHeaders.includes(label) ||
+      labels.has(label.replace(/\s*\([^)]*\)$/u, '').trim())))
     return undefined;
   const used = new Set<string>();
   return normalized.map((label) => {
@@ -236,6 +243,7 @@ export function planSamplePaste(
     const idRow = target < existing ? rows[target] : undefined;
     const accepted: AcceptedCell[] = [];
     const firstIssue = result.issues.length;
+    let rejectedPlacement = false;
     const rawTypeIndex = values.findIndex((_, index) => (mapping ? mapping[index] : columns[offset + index])?.id === 'type');
     const intendedType = rawTypeIndex >= 0 ? values[rawTypeIndex]?.trim().toLowerCase() : idRow?.type.toLowerCase();
 
@@ -247,10 +255,14 @@ export function planSamplePaste(
       }
       const candidate = validValue(rawValue, column,
         column.id === 'concentration' && (intendedType === 'standard' || intendedType === 'control'));
-      if (candidate.value === undefined) issue(r + 1, c + 1, candidate.reason ?? '值无效。', idRow, column);
-      else accepted.push({ sourceRow: r + 1, sourceColumn: c + 1, column, value: candidate.value });
+      if (candidate.value === undefined) {
+        if (column.id === 'cell') {
+          rejectedPlacement = true;
+          issue(r + 1, c + 1, '槽位无效，未粘贴此行。请选择已启用的槽位。', idRow, column);
+        } else issue(r + 1, c + 1, candidate.reason ?? '值无效。', idRow, column);
+      } else accepted.push({ sourceRow: r + 1, sourceColumn: c + 1, column, value: candidate.value });
     }
-    if (!accepted.length) continue;
+    if (rejectedPlacement || !accepted.length) continue;
 
     let row: SampleRow = idRow ?? {
       id: '', groupId: null, sampleId: '', type: 'Sample',
@@ -298,6 +310,9 @@ export function planSamplePaste(
           }
         }
         row = { ...row, [key]: value };
+      } else if (key === 'cell') {
+        if (row.cell === Number(value)) continue;
+        row = { ...row, cell: Number(value) };
       } else if (column.custom) {
         if ((row.values[key] ?? '') === value) continue;
         row = { ...row, values: { ...row.values, [key]: value || null } };

@@ -21,6 +21,7 @@ const rowSelection = { mode: 'singleRow', checkboxes: false } as const;
 const getRowId = ({ data }: { data: SampleRow }) => data.id;
 function rowValue(row: SampleRow | undefined, key: string) {
   if (!row) return '';
+  if (key === 'cell') return row.cell == null ? '' : String(row.cell);
   return row.values[key] ?? row[key as keyof SampleRow] ?? '';
 }
 
@@ -29,6 +30,7 @@ interface MethodSampleGridProps {
   selectedId?: string;
   quantified: boolean;
   factorVisible: boolean;
+  cellSlots?: readonly number[];
   fieldErrors: Record<string, string>;
   onSelect: (rowId: string) => void;
   onInspectColumn: (columnId: string) => void;
@@ -41,7 +43,7 @@ interface MethodSampleGridProps {
 }
 
 export function MethodSampleGrid({
-  template, selectedId, quantified, factorVisible, fieldErrors, onSelect,
+  template, selectedId, quantified, factorVisible, cellSlots, fieldErrors, onSelect,
   onInspectColumn, onCellEdit, onMove, onAnchorChange, onPaste, pasteFocus, registerPendingEdit,
 }: MethodSampleGridProps) {
   const gridTheme = useWorkbenchGrid(false);
@@ -150,7 +152,7 @@ export function MethodSampleGrid({
   const colDefs: ColDef<SampleRow>[] = [
     { colId: 'sequence', headerName: '#', flex: 0, width: sequenceWidth, minWidth: sequenceWidth, rowDrag: true, editable: false,
       valueGetter: ({ node }) => (node?.rowIndex ?? 0) + 1 },
-    ...samplePasteColumns(template, quantified, factorVisible).map((definition) => {
+    ...samplePasteColumns(template, quantified, factorVisible, cellSlots).map((definition) => {
       const col = cell(definition);
       if (definition.id === 'sampleId') return {
         ...col, flex: 1.3, minWidth: 138,

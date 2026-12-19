@@ -4,9 +4,12 @@ import {
   type Lambda35PeakCapabilities,
   type MethodApiClient,
   type MethodValidationResult,
+  type MethodScanPreview,
   type WavelengthScanMethodRevision,
 } from './methodApi';
 import { createMethodEditorController, getMethodDraftIssues, scanConfiguration, type ScanMethodDetail } from './methodEditorStore';
+import { addSampleRow, EMPTY_SAMPLE_TEMPLATE } from './methodSampleTemplate';
+import { newProcessingStep } from './processing/processingChains';
 import { saveDocumentSession } from '../../workbench/sessions/useDocumentSessions';
 
 const capabilitiesFixture: Lambda35PeakCapabilities = {
@@ -311,6 +314,51 @@ describe('methodEditorStore', () => {
     expect(flush).not.toHaveBeenCalled();
   });
 
+  it('preserves half-typed cycle input in its history and rejects stale preview responses without overwriting Issues', async () => {
+    let respond!: (value: MethodValidationResult) => void;
+    const deferred = new Promise<MethodValidationResult>((resolve) => { respond = resolve; });
+    const preview: MethodScanPreview = {
+      startWavelengthNm: 600, endWavelengthNm: 400, scanSeconds: 25, totalSeconds: 75,
+      totalIsLowerBound: true, pointsPerScan: 201, lampSwitchWavelengthNm: 340,
+    };
+    const result: MethodValidationResult = {
+      isValid: true, expectedPointCount: 201, effectiveLampSwitchWavelengthNm: 340,
+      issues: [], scanPreview: preview,
+    };
+    const previewScan = vi.fn().mockImplementationOnce(() => deferred).mockResolvedValue(result);
+    const saveDraft = vi.fn();
+    const controller = createMethodEditorController('cycles', {
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+      getMethod: vi.fn(async () => makeMethodDetail({ methodId: 'cycles' })),
+      create: vi.fn(), list: vi.fn(), saveDraft, validate: vi.fn(), previewScan,
+      publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    });
+    await controller.load();
+    controller.applyFields({ cycleCountInput: '3', cycleMode: 'Timed' });
+    const signal = new AbortController().signal;
+    const stale = controller.requestScanPreview(signal);
+    controller.setField('cycleIntervalInput', '10.');
+    expect(await controller.saveDraft()).toBe(false);
+    expect(saveDraft).not.toHaveBeenCalled();
+    expect(controller.store.getState().currentValidation?.issues[0]?.field).toBe('configuration.cycles.interval');
+    respond(result);
+    await stale;
+    expect(controller.store.getState().scanPreview).toBeNull();
+    await controller.requestScanPreview(signal);
+    expect(controller.store.getState().scanPreview).toMatchObject({ scanSeconds: 25, totalSeconds: null, totalIsLowerBound: false });
+    expect(controller.store.getState().fields.cycleIntervalInput).toBe('10.');
+    expect(controller.store.getState().currentValidation?.issues[0]?.field).toBe('configuration.cycles.interval');
+    controller.session.undo?.();
+    await controller.requestScanPreview(signal);
+    expect(controller.store.getState().scanPreview?.totalSeconds).toBe(75);
+    controller.session.redo?.();
+    expect(controller.store.getState().fields.cycleIntervalInput).toBe('10.');
+    controller.setField('startWavelengthInput', '600.');
+    await controller.requestScanPreview(signal);
+    expect(controller.store.getState().scanPreview).toBeNull();
+    expect(previewScan).toHaveBeenCalledTimes(3);
+  });
+
   it('replays an uncertain first save without overwriting newer edits or creating a second identity', async () => {
     const persisted = makeMethodDetail({ name: '首存草稿' });
     const create = vi.fn()
@@ -386,6 +434,91 @@ describe('methodEditorStore', () => {
     expect(controller.store.getState().fields.startWavelengthInput).toBe('710');
     expect(await controller.saveDraft()).toBe(false);
     expect(saveDraft).toHaveBeenCalledWith(draft.methodId, expect.objectContaining({ expectedDraftVersion: 1 }));
+  });
+
+  it('drops an in-flight older preview when publish refresh adopts another editor’s newer draft', async () => {
+    const draft = makeMethodDetail();
+    const newerDraft = makeMethodDetail({ draftVersion: 2, configuration: {
+      ...draft.configuration, acquisition: { ...draft.configuration.acquisition!, endWavelengthNm: 300 },
+      cycles: { count: 3, mode: 'Timed', interval: 1, unit: 'min' },
+    } });
+    const initialPreview: MethodScanPreview = {
+      startWavelengthNm: 600, endWavelengthNm: 400, scanSeconds: 25, totalSeconds: 25,
+      totalIsLowerBound: false, pointsPerScan: 201, lampSwitchWavelengthNm: 340,
+    };
+    const refreshedPreview = {
+      ...initialPreview, endWavelengthNm: 300, scanSeconds: 37.5, totalSeconds: 157.5, pointsPerScan: 301,
+    };
+    const previewResult = (preview: MethodScanPreview): MethodValidationResult => ({
+      isValid: true, expectedPointCount: preview.pointsPerScan, effectiveLampSwitchWavelengthNm: 340,
+      issues: [], scanPreview: preview,
+    });
+    let resolveOldPreview!: (value: MethodValidationResult) => void;
+    const previewScan = vi.fn()
+      .mockResolvedValueOnce(previewResult(initialPreview))
+      .mockImplementationOnce(() => new Promise<MethodValidationResult>((resolve) => { resolveOldPreview = resolve; }))
+      .mockResolvedValueOnce(previewResult(refreshedPreview));
+    const revision: WavelengthScanMethodRevision = {
+      revisionId: 'rev-1', methodId: draft.methodId, methodCode: draft.methodCode, methodName: draft.name, methodDescription: draft.description,
+      acquisitionType: 'MpWavelengthScan', revisionNumber: 1, draftVersion: 1,
+      parameters: draft.configuration.acquisition!, effectiveLampSwitchWavelengthNm: 340, expectedPointCount: 201,
+      scanSpeedNmPerMin: 480, resultUnit: 'A', semanticDigest: 'original', publishedAtUtc: '2026-12-07T08:10:00Z',
+    };
+    const controller = createMethodEditorController(draft.methodId, {
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+      getMethod: vi.fn().mockResolvedValueOnce(draft).mockResolvedValueOnce(newerDraft),
+      publish: vi.fn(async () => revision), previewScan,
+      saveDraft: vi.fn(), create: vi.fn(), list: vi.fn(), validate: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    });
+    await controller.load();
+    const signal = new AbortController().signal;
+    await controller.requestScanPreview(signal);
+    expect(controller.store.getState().scanPreview).toEqual(initialPreview);
+    const previousGeneration = controller.store.getState().editSeq;
+    const stale = controller.requestScanPreview(signal);
+
+    expect(await controller.publish()).toEqual(revision);
+    const state = controller.store.getState();
+    expect(state.detail?.draftVersion).toBe(2);
+    expect(state.editSeq).toBe(previousGeneration + 1);
+    expect(state.scanPreview).toBeNull();
+    expect(state.fields).toMatchObject({ endWavelengthInput: '300', cycleCountInput: '3' });
+
+    await controller.requestScanPreview(signal);
+    resolveOldPreview(previewResult(initialPreview));
+    await stale;
+    expect(controller.store.getState().scanPreview).toEqual(refreshedPreview);
+  });
+
+  it('round-trips a large cycle interval without dropping optics, samples or processing', async () => {
+    const draft = makeMethodDetail({ configuration: {
+      ...makeMethodDetail().configuration, cycles: { count: 3, mode: 'Timed', interval: 1e+24, unit: 's' },
+    } });
+    const saveDraft = vi.fn<MethodApiClient['saveDraft']>(async (_, payload) => makeMethodDetail({
+      draftVersion: 2, configuration: payload.configuration as ScanMethodDetail['configuration'],
+    }));
+    const controller = createMethodEditorController(draft.methodId, {
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+      getMethod: vi.fn(async () => draft), publish: vi.fn(), saveDraft,
+      create: vi.fn(), list: vi.fn(), validate: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    });
+    await controller.load();
+    const interval = '1000000000000000000000000';
+    expect(controller.store.getState().fields.cycleIntervalInput).toBe(interval);
+    expect(controller.session.closeState()).toBe('clean');
+    const { template } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const processing = { preProcessChain: [newProcessingStep('Smooth', [])], postProcessChain: [] };
+    controller.applyFields({ endWavelengthInput: '310.5', sampleTemplate: template, processing, cycleCountInput: '5' });
+
+    expect(await controller.saveDraft()).toBe(true);
+    expect(saveDraft).toHaveBeenCalledWith(draft.methodId, expect.objectContaining({
+      configuration: expect.objectContaining({
+        acquisition: expect.objectContaining({ endWavelengthNm: 310.5 }),
+        sampleTemplate: template, processing, cycles: { count: 5, mode: 'Timed', interval: 1e+24, unit: 's' },
+      }),
+    }));
+    expect(controller.store.getState().fields.cycleIntervalInput).toBe(interval);
+    expect(controller.session.closeState()).toBe('clean');
   });
 
   it('tracks dirty state, invalidates validation on edit, and prevents duplicate concurrent submissions', async () => {

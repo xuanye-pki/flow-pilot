@@ -303,6 +303,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/methods/commands/create/{requestId}": {
+    get: operations["GetCreateMethodReceipt"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/methods/commands/publish/{requestId}": {
+    get: operations["GetPublishMethodReceipt"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/methods/processing-preview": {
     post: operations["PreviewMethodProcessing"];
     get?: never;
@@ -798,6 +818,7 @@ export interface components {
       folderId?: null | string;
       origin?: null | components["schemas"]["MethodDraftOrigin"];
       newFolder?: null | components["schemas"]["CreateMethodFolderRequest"];
+      wavelengthDecimalText?: null | components["schemas"]["MethodWavelengthDecimalText"][];
     };
     CreateMethodFolderRequest: {
       name: null | string;
@@ -966,6 +987,7 @@ export interface components {
       speeds: components["schemas"]["Lambda35PeakSpeedCapability"][];
       slits: components["schemas"]["Lambda35PeakSlitCapability"][];
       measurementModes: components["schemas"]["Lambda35PeakMeasurementModeCapability"][];
+      linearCellChangerSlotCounts?: null | number[];
     };
     Lambda35PeakMeasurementModeCapability: {
       value: string;
@@ -992,6 +1014,21 @@ export interface components {
       resultingRuntimeVersion: number;
       confirmedAtUtc: string;
     };
+    LegacyAutoSamplerSettings: {
+      enabled: boolean;
+    };
+    LinearCellChangerSettings: {
+      enabled: boolean;
+      slotCount: number;
+      enabledSlots: number[];
+      autozeroEveryCell: boolean;
+      autozeroCell?: null | number;
+      description?: null | string;
+    };
+    MethodAccessories: {
+      linearCellChanger?: null | components["schemas"]["LinearCellChangerSettings"];
+      legacyAutoSampler?: null | components["schemas"]["LegacyAutoSamplerSettings"];
+    };
     MethodArchivePreview: {
       methodId: string;
       name: string;
@@ -1005,6 +1042,7 @@ export interface components {
     };
     MethodArchiveVersion: {
       draftVersion: number;
+      libraryVersion: number;
       folderId: null | string;
       latestPublishedRevisionId: null | string;
     };
@@ -1032,10 +1070,12 @@ export interface components {
       referenceAcquisition?: null | components["schemas"]["ReferenceScanAcquisition"];
       use100Baseline?: boolean;
       use0Baseline?: boolean;
+      cycles?: null | components["schemas"]["ScanCycleSettings"];
       schemaVersion: number;
       instrumentModel: string;
       sampleTemplate?: null | components["schemas"]["MethodSampleTemplate"];
       processing?: null | components["schemas"]["MethodProcessingConfiguration"];
+      accessories?: null | components["schemas"]["MethodAccessories"];
     };
     MethodConfigurationScanningQuantMethodConfiguration: {
       methodType: "ScanningQuant";
@@ -1045,6 +1085,7 @@ export interface components {
       instrumentModel: string;
       sampleTemplate?: null | components["schemas"]["MethodSampleTemplate"];
       processing?: null | components["schemas"]["MethodProcessingConfiguration"];
+      accessories?: null | components["schemas"]["MethodAccessories"];
     };
     MethodConfigurationThermalDenaturationMethodConfiguration: {
       methodType: "ThermalDenaturation";
@@ -1054,6 +1095,7 @@ export interface components {
       instrumentModel: string;
       sampleTemplate?: null | components["schemas"]["MethodSampleTemplate"];
       processing?: null | components["schemas"]["MethodProcessingConfiguration"];
+      accessories?: null | components["schemas"]["MethodAccessories"];
     };
     MethodConfigurationTimeDriveMethodConfiguration: {
       methodType: "TimeDrive";
@@ -1065,6 +1107,7 @@ export interface components {
       instrumentModel: string;
       sampleTemplate?: null | components["schemas"]["MethodSampleTemplate"];
       processing?: null | components["schemas"]["MethodProcessingConfiguration"];
+      accessories?: null | components["schemas"]["MethodAccessories"];
     };
     MethodConfigurationWavelengthProgramMethodConfiguration: {
       methodType: "WavelengthProgram";
@@ -1073,6 +1116,7 @@ export interface components {
       instrumentModel: string;
       sampleTemplate?: null | components["schemas"]["MethodSampleTemplate"];
       processing?: null | components["schemas"]["MethodProcessingConfiguration"];
+      accessories?: null | components["schemas"]["MethodAccessories"];
     };
     MethodConfigurationWavelengthQuantMethodConfiguration: {
       methodType: "WavelengthQuant";
@@ -1082,6 +1126,7 @@ export interface components {
       instrumentModel: string;
       sampleTemplate?: null | components["schemas"]["MethodSampleTemplate"];
       processing?: null | components["schemas"]["MethodProcessingConfiguration"];
+      accessories?: null | components["schemas"]["MethodAccessories"];
     };
     MethodDraftConflict: {
       code: string;
@@ -1104,6 +1149,7 @@ export interface components {
       folderId: string;
       parentFolderId: null | string;
       name: string;
+      libraryVersion: number;
     };
     MethodLibraryFolderCount: {
       folderId: null | string;
@@ -1121,6 +1167,13 @@ export interface components {
       canFavorite: boolean;
       folderCounts: components["schemas"]["MethodLibraryFolderCount"][];
       canArchive?: boolean;
+    };
+    MethodLibraryVersionConflict: {
+      code: string;
+      message: string;
+      currentLibraryVersion?: null | number;
+      currentFolder?: null | components["schemas"]["MethodFolderSummary"];
+      currentMethod?: null | components["schemas"]["WavelengthScanMethodSummary"];
     };
     MethodProcessingConfiguration: {
       preProcessChain: components["schemas"]["MethodProcessingStep"][];
@@ -1204,6 +1257,16 @@ export interface components {
       concentration: null | string;
       factor: null | string;
       values: Record<string, null | string>;
+      cell?: null | number;
+    };
+    MethodScanPreview: {
+      startWavelengthNm: number;
+      endWavelengthNm: number;
+      scanSeconds: number;
+      totalSeconds: null | number;
+      totalIsLowerBound: boolean;
+      pointsPerScan: number;
+      lampSwitchWavelengthNm: null | number;
     };
     MethodThermalRampStage: {
       id: string;
@@ -1226,16 +1289,23 @@ export interface components {
       expectedPointCount: null | number;
       effectiveLampSwitchWavelengthNm: null | number;
       issues: components["schemas"]["MethodValidationIssue"][];
+      scanPreview?: null | components["schemas"]["MethodScanPreview"];
     };
     MethodWavelength: {
       id: string;
       wavelengthNm: number;
     };
+    MethodWavelengthDecimalText: {
+      id: string;
+      text: string;
+    };
     MoveMethodFolderRequest: {
       parentFolderId: null | string;
+      expectedLibraryVersion: number;
     };
     MoveMethodRequest: {
       folderId: null | string;
+      expectedLibraryVersion: number;
     };
     MpWavelengthScanParameters: {
       startWavelengthNm: number;
@@ -1375,6 +1445,7 @@ export interface components {
       slits: number[];
       minLampSwitchWavelengthNm: number;
       maxLampSwitchWavelengthNm: number;
+      linearCellChangerSlotCounts?: null | number[];
     };
     ReferenceScanSpeed: {
       speedNmPerMin: number;
@@ -1414,6 +1485,7 @@ export interface components {
     };
     RenameMethodFolderRequest: {
       name: null | string;
+      expectedLibraryVersion: number;
     };
     SampleRecord: {
       sampleId: string;
@@ -1424,6 +1496,7 @@ export interface components {
       name: string;
       configuration: components["schemas"]["MethodConfiguration"];
       description?: null | string;
+      wavelengthDecimalText?: null | components["schemas"]["MethodWavelengthDecimalText"][];
     };
     SaveWorkflowDraft: {
       expectedVersion: number;
@@ -1435,6 +1508,12 @@ export interface components {
       source: string;
       unit: string;
       wavelengthNm?: null | number;
+    };
+    ScanCycleSettings: {
+      count: number;
+      mode: string;
+      interval?: null | number;
+      unit?: null | string;
     };
     ScanRevisionPublication: {
       configuration: components["schemas"]["MethodConfiguration"];
@@ -1532,6 +1611,7 @@ export interface components {
       name: string;
       configuration: components["schemas"]["MethodConfiguration"];
       description?: null | string;
+      wavelengthDecimalText?: null | components["schemas"]["MethodWavelengthDecimalText"][];
     };
     WavelengthScanMethodDetail: {
       methodId: string;
@@ -1553,6 +1633,8 @@ export interface components {
       processingRevision?: null | string;
       origin?: null | components["schemas"]["MethodDraftOrigin"];
       archivedAtUtc?: null | string;
+      wavelengthDecimalText?: null | components["schemas"]["MethodWavelengthDecimalText"][];
+      libraryVersion?: null | number;
     };
     WavelengthScanMethodRevision: {
       revisionId: string;
@@ -1605,6 +1687,7 @@ export interface components {
       methodType?: string;
       folderId?: null | string;
       updatedBy?: null | string;
+      libraryVersion?: number;
     };
     WorkflowBinding: {
       from: components["schemas"]["WorkflowPortReference"];
@@ -3203,7 +3286,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ApiErrorResponse"];
+          "application/json": components["schemas"]["MethodLibraryVersionConflict"];
         };
       };
     };
@@ -3296,6 +3379,14 @@ export interface operations {
           "application/json": components["schemas"]["MethodFolderSummary"];
         };
       };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
       404: {
         headers: {
           [name: string]: unknown;
@@ -3309,7 +3400,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ApiErrorResponse"];
+          "application/json": components["schemas"]["MethodLibraryVersionConflict"];
         };
       };
     };
@@ -3401,6 +3492,14 @@ export interface operations {
           "application/json": components["schemas"]["WavelengthScanMethodSummary"];
         };
       };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
       404: {
         headers: {
           [name: string]: unknown;
@@ -3414,7 +3513,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ApiErrorResponse"];
+          "application/json": components["schemas"]["MethodLibraryVersionConflict"];
         };
       };
     };
@@ -3477,6 +3576,80 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  GetCreateMethodReceipt: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        requestId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WavelengthScanMethodDetail"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  GetPublishMethodReceipt: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        requestId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WavelengthScanMethodRevision"];
+        };
       };
       401: {
         headers: {
@@ -3786,6 +3959,14 @@ export interface operations {
           "application/json": components["schemas"]["MethodValidationError"];
         };
       };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
       409: {
         headers: {
           [name: string]: unknown;
@@ -3930,6 +4111,14 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["MethodValidationError"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
         };
       };
       404: {

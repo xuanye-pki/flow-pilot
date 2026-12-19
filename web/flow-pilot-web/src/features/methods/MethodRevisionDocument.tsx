@@ -148,6 +148,8 @@ export function MethodRevisionDocument({ revisionId, api }: MethodRevisionDocume
         {publication?.configuration.sampleTemplate && (
           <Box sx={{ mt: 2.5 }}>
             <MethodSampleInfoSection value={publication.configuration.sampleTemplate}
+              cellSlots={publication.configuration.accessories?.linearCellChanger?.enabled
+                ? publication.configuration.accessories.linearCellChanger.enabledSlots : undefined}
               methodType={publication.configuration.methodType} />
           </Box>
         )}

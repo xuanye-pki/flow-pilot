@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 namespace FlowPilot.Modules.Methods.Contracts;
 
 // This key is derived from the host's verified identity, never from an HTTP parameter.
-public sealed record MethodFavoriteOwner(string Issuer, string Subject);
+public sealed record MethodVerifiedPrincipal(string Issuer, string Subject);
 
 public sealed record MethodLibraryQuery(
     string? Search, bool FolderOnly, Guid? FolderId, string? MethodType, string? Status,

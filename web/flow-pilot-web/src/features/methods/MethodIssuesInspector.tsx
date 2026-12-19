@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import { ValidationSummary, type FormIssue } from '../../shared/ui/forms/ValidationSummary';
@@ -5,7 +6,7 @@ import type { ChainKey } from './processing/processingChains';
 
 export interface MethodEditorIssue extends FormIssue {
   /** Resolve an indexed server diagnostic to this stable editor identity before rendering it. */
-  target?: { kind: 'row' | 'column' | 'step'; id: string; field: string };
+  target?: { kind: 'row' | 'column' | 'step' | 'wavelength'; id: string; field: string };
 }
 
 export type MethodIssueLocation = Pick<MethodEditorIssue, 'path' | 'target'>;
@@ -15,7 +16,13 @@ export function resolveMethodIssueTarget(
   path: string,
   samples: { rows: readonly Identified[]; columns: readonly Identified[] } | null | undefined,
   processing: Record<ChainKey, readonly Identified[]> | null | undefined,
+  wavelengths?: readonly Identified[],
 ): MethodEditorIssue['target'] {
+  const wavelength = /^configuration\.wavelengths\[(\d+)\](?:\.(.+))?$/u.exec(path);
+  if (wavelength) {
+    const row = wavelengths?.[Number(wavelength[1])];
+    return row ? { kind: 'wavelength', id: row.id, field: wavelength[2] ?? 'wavelengthNm' } : undefined;
+  }
   const sample = /^configuration\.sampleTemplate\.(rows|columns)\[(\d+)\](?:\.(.+))?$/u.exec(path);
   if (sample) {
     const kind = sample[1] === 'rows' ? 'rows' : 'columns';
@@ -39,10 +46,12 @@ export function MethodIssuesInspector({
   issues,
   onLocate,
   canLocate,
+  preview,
 }: {
   issues: readonly MethodEditorIssue[];
   onLocate: (issue: MethodEditorIssue) => void;
   canLocate: (issue: MethodEditorIssue) => boolean;
+  preview?: ReactNode;
 }) {
   return (
     <Box component="aside" aria-label="方法检查器" sx={{
@@ -50,6 +59,7 @@ export function MethodIssuesInspector({
       borderInlineStart: { sm: '1px solid var(--wb-rule)' }, borderTop: { xs: '1px solid var(--wb-rule)', sm: 0 },
       p: 'var(--wb-inset)', bgcolor: 'var(--wb-subtle)',
     }}>
+      {preview}
       <Typography component="h2" variant="body2" sx={{ fontWeight: 600, mb: 1 }}>
         问题 ({issues.length})
       </Typography>

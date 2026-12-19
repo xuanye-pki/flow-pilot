@@ -23,6 +23,48 @@ function setup() {
 }
 
 describe('sample paste', () => {
+  it('maps the active physical slot column, rejecting numbers outside the enabled mask', () => {
+    const { template, makeId } = setup();
+    const columns = samplePasteColumns(template, false, true, [3, 8]);
+    const plan = planSamplePaste(template, 'Sample ID,Cell\nPrimary,8\nSecondary,2\nOmitted\nExplicit blank,',
+      columns, {}, makeId);
+    expect(plan.issues).toEqual([
+      expect.objectContaining({ sourceRow: 3, sourceColumn: 2, columnId: 'cell', reason: expect.stringContaining('未粘贴此行') }),
+      expect.objectContaining({ sourceRow: 5, sourceColumn: 2, columnId: 'cell' }),
+    ]);
+    expect(plan.template.rows.map(({ sampleId, cell }) => [sampleId, cell])).toEqual([
+      ['Base', undefined], ['Primary', 8], ['Omitted', undefined],
+    ]);
+    const inactive = samplePasteColumns(template, false, true);
+    expect(planSamplePaste(template, 'Cell\n8', inactive).fatal).toContain('表头未知');
+  });
+
+  it('does not change any fields of an existing row when its explicitly pasted physical slot is rejected', () => {
+    const { template, makeId } = setup();
+    const before = { ...template, rows: [sample('existing', 'Base', { cell: 3, description: 'original' })] };
+    const columns = samplePasteColumns(before, false, true, [3, 8]);
+    const plan = planSamplePaste(before, 'Sample ID,Cell,Description\nChanged,9,Replacement\nAccepted,8,good',
+      columns, { rowId: 'existing' }, makeId);
+    expect(plan.template.rows[0]).toBe(before.rows[0]);
+    expect(plan.template.rows[1]).toMatchObject({ sampleId: 'Accepted', cell: 8, description: 'good' });
+    expect(plan.issues).toEqual([expect.objectContaining({ sourceRow: 2, sourceColumn: 2, rowId: 'existing', columnId: 'cell' })]);
+  });
+
+  it('keeps group-wide metadata from an accepted sibling without changing the rejected sample slot', () => {
+    const template: SampleTemplate = {
+      columns: [], rows: [sample('a', 'Grouped', { groupId: 'group', cell: 3, description: 'unchanged' }),
+        sample('b', 'Grouped', { groupId: 'group', cell: 8 })],
+    };
+    const columns = samplePasteColumns(template, false, true, [3, 8]);
+    const plan = planSamplePaste(template, 'Sample ID,Cell,Description\nRejected name,9,bad\nUpdated group,8,accepted',
+      columns, { rowId: 'a' });
+    expect(plan.template.rows).toEqual([
+      expect.objectContaining({ sampleId: 'Updated group', cell: 3, description: 'unchanged' }),
+      expect.objectContaining({ sampleId: 'Updated group', cell: 8, description: 'accepted' }),
+    ]);
+    expect(plan.issues).toEqual([expect.objectContaining({ rowId: 'a', columnId: 'cell' })]);
+  });
+
   it('parses BOM, CRLF and quoted Excel fields without losing a trailing explicit empty cell', () => {
     expect(parseSampleClipboard('\uFEFFSample ID\tComments\tFactor\r\nA\t"one\r\ntwo ""Q"""\t\r\n')).toEqual({
       rows: [['Sample ID', 'Comments', 'Factor'], ['A', 'one\ntwo "Q"', '']],

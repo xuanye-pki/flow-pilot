@@ -7,9 +7,9 @@ import { MethodLibraryWorkspace } from './MethodLibraryWorkspace';
 import type { MethodApiClient, MethodFolder, MethodFolderDeleteImpact } from './methodApi';
 
 const initial = [
-  { folderId: 'source', parentFolderId: null, name: 'Source' },
-  { folderId: 'nested', parentFolderId: 'source', name: 'Nested' },
-  { folderId: 'target', parentFolderId: null, name: 'Destination' },
+  { folderId: 'source', parentFolderId: null, name: 'Source', libraryVersion: 1 },
+  { folderId: 'nested', parentFolderId: 'source', name: 'Nested', libraryVersion: 1 },
+  { folderId: 'target', parentFolderId: null, name: 'Destination', libraryVersion: 1 },
 ];
 const initialImpact = { folderIds: ['source', 'nested'], methodIds: ['published-method'] };
 
@@ -19,8 +19,8 @@ function setup(canDelete = true) {
     getCapabilities: vi.fn(), list: vi.fn(async () => []), getMethod: vi.fn(),
     create: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
     listFolders: vi.fn(async () => folders),
-    moveFolder: vi.fn(async (id: string, parentFolderId: string | null) => {
-      folders = folders.map((folder) => folder.folderId === id ? { ...folder, parentFolderId } : folder);
+    moveFolder: vi.fn(async (id: string, parentFolderId: string | null, expectedVersion: number) => {
+      folders = folders.map((folder) => folder.folderId === id ? { ...folder, parentFolderId, libraryVersion: expectedVersion + 1 } : folder);
       return folders.find((item) => item.folderId === id)!;
     }),
     getFolderPermissions: vi.fn(async () => ({ canDelete })),
@@ -65,7 +65,7 @@ describe('method folder management', () => {
     fireEvent.dragOver(dest, { dataTransfer: transfer });
     expect(dest).toHaveClass('method-folder-drop-target');
     fireEvent.drop(dest, { dataTransfer: transfer });
-    await waitFor(() => expect(api.moveFolder).toHaveBeenCalledExactlyOnceWith('source', 'target'));
+    await waitFor(() => expect(api.moveFolder).toHaveBeenCalledExactlyOnceWith('source', 'target', 1));
     expect(within(dest.closest('[role="treeitem"]')!).getByRole('treeitem', { name: 'Source' })).toBeInTheDocument();
 
     const movedSource = await treeLabel('Source');
@@ -73,7 +73,27 @@ describe('method folder management', () => {
     fireEvent.dragStart(movedSource, { dataTransfer: transfer });
     fireEvent.dragOver(root, { dataTransfer: transfer });
     fireEvent.drop(root, { dataTransfer: transfer });
-    await waitFor(() => expect(api.moveFolder).toHaveBeenLastCalledWith('source', null));
+    await waitFor(() => expect(api.moveFolder).toHaveBeenLastCalledWith('source', null, 2));
+  });
+
+  it('uses the current library version only after a second explicit confirmation', async () => {
+    const api = setup();
+    api.moveFolder.mockRejectedValueOnce(new ApiError(409, 'MethodLibraryVersionConflict', '库属性已更新。', {
+      extensions: { currentLibraryVersion: 2, currentFolder: { ...initial[0], name: 'Remote name', libraryVersion: 2 } },
+    }));
+    const source = await treeLabel('Source');
+    const dest = await treeLabel('Destination');
+    const transfer = { effectAllowed: 'none', dropEffect: 'none', setData: vi.fn() };
+    fireEvent.dragStart(source, { dataTransfer: transfer });
+    fireEvent.dragOver(dest, { dataTransfer: transfer });
+    fireEvent.drop(dest, { dataTransfer: transfer });
+    const dialog = within(await screen.findByRole('dialog', { name: '移动文件夹' }));
+    expect(await dialog.findByText(/v2 · Remote name/)).toBeInTheDocument();
+    expect(dialog.getByText('Destination', { selector: 'strong' })).toBeVisible();
+    expect(api.moveFolder).toHaveBeenCalledExactlyOnceWith('source', 'target', 1);
+    await userEvent.click(dialog.getByRole('button', { name: '移动' }));
+    await waitFor(() => expect(api.moveFolder).toHaveBeenLastCalledWith('source', 'target', 2));
+    expect(api.moveFolder).toHaveBeenCalledTimes(2);
   });
 
   it('does not offer deletion if the Server denies permission', async () => {
