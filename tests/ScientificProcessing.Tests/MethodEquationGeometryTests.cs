@@ -200,6 +200,89 @@ public sealed class MethodEquationGeometryTests
     private static void RefusesYShift(string formula, SpectralPreviewReference spectrum, string code, string source) =>
         Refuses(formula, spectrum, "Invalid", code, formula.LastIndexOf(source, StringComparison.Ordinal), source.Length);
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SpectrumStatisticsUseEachStoredOrdinateNotSpacingAndUseSampleDeviation(bool descending)
+    {
+        SpectralPreviewPoint[] points = [new(500, -2), new(512, 1), new(517, 5), new(530, 6)];
+        if (descending) Array.Reverse(points);
+        var spectrum = new SpectralPreviewReference("nm", descending ? "%T" : "A", points);
+        var unit = spectrum.YUnit;
+
+        // Hand moments: total 10, squared sum 66, squared deviations from 2.5 sum to 41.
+        AssertScalar("Mean([curve])", spectrum, 2.5, unit);
+        AssertScalar("mEAN([CURVE], 502, 528)", spectrum, 3, unit);
+        AssertScalar("Mean([curve], 528, 502)", spectrum, 3, unit);
+        AssertScalar("Mean([curve], 512, 512)", spectrum, 1, unit);
+        AssertScalar("SD([curve])", spectrum, Math.Sqrt(41d / 3), unit);
+        AssertScalar("RMS([curve])", spectrum, Math.Sqrt(16.5), unit);
+        Refuses("Mean([curve], 503, 510)", spectrum, "Invalid", "SpectrumWindowHasNoPoints", 0, 4);
+        Refuses("Mean([curve], 503)", spectrum, "Invalid", "WrongArgumentCount", 0, 4);
+        Refuses("Mean([curve], 499, 530)", spectrum, "Invalid", "SpectrumWindowOutsideRange", 14, 3);
+        Refuses("SD([curve], 502, 528)", spectrum, "Invalid", "WrongArgumentCount", 0, 2);
+        Refuses("RMS([curve], 502, 528)", spectrum, "Invalid", "WrongArgumentCount", 0, 3);
+    }
+
+    [Fact]
+    public void SpectrumStatisticsMatchIndependentWineMomentsAndPinnedNumericConventions()
+    {
+        // Decimal moments from the 401 reconstructed points; the range 517–523 has exactly seven points.
+        var wine = ReadWineFixture("chianti-1");
+        AssertScalar("Mean([curve])", wine, .3865170314289276808, "A");
+        AssertScalar("Mean([curve], 517, 523)", wine, .7288026512857142857, "A");
+        AssertScalar("SD([curve])", wine, .3219186283678530578, "A");
+        AssertScalar("RMS([curve])", wine, .5027609630320951374, "A");
+
+        // Pinned tests/processing.test.ts:656–681 establish these exact aggregate conventions
+        // on a numeric [6,7] vector. Unevenly spaced wavelengths supply the same ordinates here.
+        var points = new SpectralPreviewReference("nm", "%T", [new(200, 6), new(400, 7)]);
+        AssertScalar("Mean([curve])", points, 6.5, "%T");
+        AssertScalar("SD([curve])", points, Math.Sqrt(.5), "%T");
+        AssertScalar("RMS([curve])", points, Math.Sqrt(42.5), "%T");
+    }
+
+    [Fact]
+    public void SpectrumStatisticsDistinguishOnePointGenuineZeroAndUndefinedOrNonfiniteResults()
+    {
+        var one = new SpectralPreviewReference("nm", "A", [new(520, -.25)]);
+        AssertScalar("Mean([curve])", one, -.25, "A");
+        AssertScalar("RMS([curve])", one, .25, "A");
+        Refuses("SD([curve])", one, "Invalid", "InsufficientSpectrumStatisticPoints", 0, 2);
+        var flat = one with { Points = [new(510, .1), new(520, .1), new(521, .1)] };
+        Assert.Equal(0d, Evaluate("SD([curve])", flat).Scalar);
+
+        var large = one with { Points = [new(510, double.MaxValue), new(520, double.MaxValue)] };
+        Refuses("Mean([curve])", large, "Invalid", "NonFiniteResult", 0, 4);
+        Assert.Equal(0d, Evaluate("SD([curve])", large).Scalar);
+        Assert.Equal(double.MaxValue, Evaluate("RMS([curve])", large).Scalar);
+        var oppositeExtremes = one with { Points = [new(510, -double.MaxValue), new(520, double.MaxValue)] };
+        Refuses("SD([curve])", oppositeExtremes, "Invalid", "NonFiniteResult", 0, 2);
+    }
+
+    [Fact]
+    public void SpectrumSpreadPreservesTinyAndNearLargeMagnitudesWithoutFabricatingZero()
+    {
+        var tiny = new SpectralPreviewReference("nm", "A", [new(510, 1e-300)]);
+        Assert.Equal(1e-300, Evaluate("RMS([curve])", tiny).Scalar);
+        var pair = tiny with { Points = [new(510, 1e-300), new(520, 3e-300)] };
+        var expectedSd = Math.Sqrt(2) * 1e-300;
+        var actualSd = Assert.IsType<double>(Evaluate("SD([curve])", pair).Scalar);
+        Assert.InRange(actualSd / expectedSd, 1 - 1e-14, 1 + 1e-14);
+
+        var baseValue = 1e300;
+        var nextValue = Math.BitIncrement(baseValue);
+        pair = tiny with { Points = [new(510, baseValue), new(520, nextValue)] };
+        expectedSd = (nextValue - baseValue) / Math.Sqrt(2);
+        actualSd = Assert.IsType<double>(Evaluate("SD([curve])", pair).Scalar);
+        Assert.InRange(actualSd / expectedSd, 1 - 1e-14, 1 + 1e-14);
+
+        // The real SD and RMS are each half the smallest positive binary64 value, which rounds to zero.
+        var tooTiny = tiny with { Points = [new(510, double.Epsilon), new(520, 0), new(521, 0), new(522, 0)] };
+        Refuses("SD([curve])", tooTiny, "Invalid", "SpectrumStatisticUnderflow", 0, 2);
+        Refuses("RMS([curve])", tooTiny, "Invalid", "SpectrumStatisticUnderflow", 0, 3);
+    }
+
     [Fact]
     public void SinglePointKeepsGeometryOtherThanIntervalUndefined()
     {
@@ -242,7 +325,7 @@ public sealed class MethodEquationGeometryTests
         Refuses("  End([other])", spectrum, "Pending", "UnboundOperand", 6, 7);
         Refuses("  Start(1)", spectrum, "Invalid", "SpectrumGeometryOperandRequired", 8, 1);
         Refuses("Npts([curve], [curve])", spectrum, "Invalid", "WrongArgumentCount", 0, 4);
-        Refuses("Mean([curve])", spectrum, "Unsupported", "SpectrumGeometrySignatureUnavailable", 0, 4);
+        Refuses("Sqrt([curve])", spectrum, "Unsupported", "SpectrumGeometrySignatureUnavailable", 0, 4);
         Refuses("Npts([curve])+1", spectrum, "Unsupported", "SpectrumGeometrySignatureUnavailable", 13, 1);
         Assert.Equal(MethodEquationPreview.Evaluate("Npts([curve])!", []).Diagnostic, Evaluate("Npts([curve])!", spectrum).Diagnostic);
     }

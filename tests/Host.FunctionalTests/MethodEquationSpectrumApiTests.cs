@@ -113,6 +113,8 @@ public sealed partial class MethodApiTests
             ("MetaD([Spectrum], \"END\")", 260, "nm"), ("MetaD([Spectrum], ' interval ')", 2, "nm"),
             ("Trend([Spectrum], 255, 252)", 1d / 3d, "%T/nm"), ("RCoeff([Spectrum], 252, 255)", 1, null),
             ("YShift([Spectrum], 254, 4)", 5.5, "%T"), ("YShift([Spectrum], 254, 0)", 5d + 2d / 3d, "%T"),
+            ("Mean([Spectrum])", 5.5, "%T"), ("Mean([Spectrum], 254, 251)", 5, "%T"),
+            ("SD([Spectrum])", Math.Sqrt(41d / 3), "%T"), ("RMS([Spectrum])", Math.Sqrt(40.5), "%T"),
             ("Ymax([Spectrum], 255, 252)", 6, "%T"), ("Ymin([Spectrum])", 1, "%T"),
             ("XYmax([Spectrum])", 260, "nm"), ("XYmin([Spectrum])", 250, "nm"),
             ("Area([Spectrum], 250, 252)", 6, "%T·nm"), ("Xval([Spectrum], 3)", 251, "nm"),
@@ -132,6 +134,19 @@ public sealed partial class MethodApiTests
             Assert.Null(result["rows"]);
         }
 
+        foreach (var (formula, points, expected) in new[]
+        {
+            ("SD([Spectrum])", new[] { new { x = 250, y = .1 }, new { x = 252, y = .1 }, new { x = 255, y = .1 } }, 0d),
+            ("RMS([Spectrum])", new[] { new { x = 250, y = 1e-300 } }, 1e-300),
+        })
+        {
+            using var response = await client.PostAsJsonAsync(ScratchSpectrumUrl, new { formula, operandName = "Spectrum", yUnit = "A", points });
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var result = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+            Assert.Equal("Ready", result["state"]!.GetValue<string>());
+            Assert.Equal(expected, result["scalar"]!.GetValue<double>());
+        }
+
         using var descending = await client.PostAsJsonAsync(ScratchSpectrumUrl,
             new { formula = "MetaD([Spectrum], 'start')", operandName = "Spectrum", yUnit = "A", points = spectrum.Reverse() });
         Assert.Equal(260d, (await descending.Content.ReadFromJsonAsync<JsonObject>())!["scalar"]!.GetValue<double>());
@@ -143,6 +158,7 @@ public sealed partial class MethodApiTests
             ("  Yval([Spectrum], 500)", "SpectrumWavelengthOutsideRange", 19),
             ("  Yval([Other], 251)", "UnboundOperand", 7),
             ("  YShift([Spectrum], 251, 1)", "SpectrumWindowHasNoPoints", 26),
+            ("  Mean([Spectrum], 253, 254)", "SpectrumWindowHasNoPoints", 2),
             ("  Trend([Spectrum], 251, 253)", "InsufficientSpectrumRegressionPoints", 2),
             ("  PeakX([Spectrum])", "SpectrumGeometrySignatureUnavailable", 2),
             ("  Area([Spectrum], 250, 252, 249)", "SpectrumBaselineAnchorOutsideRange", 29),
@@ -185,6 +201,9 @@ public sealed partial class MethodApiTests
         using var numeric = await afterClient.PostAsJsonAsync($"{MethodsUrl}/equation-preview",
             new { equation = new { kind = "Formula", text = "Yval([Spectrum], 251)", operands = Array.Empty<object>() }, values = Array.Empty<object>() });
         Assert.Equal("FunctionUnavailable", (await numeric.Content.ReadFromJsonAsync<JsonObject>())!["diagnostic"]!["code"]!.GetValue<string>());
+        using var numericRangedMean = await afterClient.PostAsJsonAsync($"{MethodsUrl}/equation-preview",
+            new { equation = new { kind = "Formula", text = "Mean([Value], 251, 253)", operands = Array.Empty<object>() }, values = Array.Empty<object>() });
+        Assert.Equal("SignatureUnavailable", (await numericRangedMean.Content.ReadFromJsonAsync<JsonObject>())!["diagnostic"]!["code"]!.GetValue<string>());
         using var numericMetaD = await afterClient.PostAsJsonAsync($"{MethodsUrl}/equation-preview",
             new { equation = new { kind = "Formula", text = "MetaD([Spectrum], 'start')", operands = Array.Empty<object>() }, values = Array.Empty<object>() });
         Assert.Equal("SyntaxUnavailable", (await numericMetaD.Content.ReadFromJsonAsync<JsonObject>())!["diagnostic"]!["code"]!.GetValue<string>());

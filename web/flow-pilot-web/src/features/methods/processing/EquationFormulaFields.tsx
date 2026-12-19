@@ -398,7 +398,7 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
       <DialogContent dividers>
         {spectrumOpen && <Alert severity="info" sx={{ mb: 1.25 }}>
           CSV preview supports one call with <code>[Spectrum]</code>: Npts, Start, End, Interval, Yval, Ymax, Ymin, XYmax, XYmin,
-          Area (zero, one or two baseline anchors), Xval (default mode), Height, MaxHt, Trend, RCoeff or YShift (local ordinate or mean). <code>MetaD([Spectrum], "npts")</code> also accepts
+          Area (zero, one or two baseline anchors), Xval (default mode), Height, MaxHt, Trend, RCoeff, YShift (local ordinate or mean), Mean (optional range), SD or RMS (whole trace). <code>MetaD([Spectrum], "npts")</code> also accepts
           "start", "end" or "interval", from CSV points only. The list below describes numeric preview only.
         </Alert>}
         {catalog?.functions.some((item) => item.name === 'Atan2' && item.supportsOfflinePreview) && <Typography variant="caption" color="text.secondary">

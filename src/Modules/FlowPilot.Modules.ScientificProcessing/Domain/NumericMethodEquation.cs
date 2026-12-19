@@ -73,7 +73,7 @@ internal static class NumericMethodEquation
     {
         if (tree is not Call call || !NumericEquationCatalog.ByName.TryGetValue(call.Name, out var function) ||
             function.Name is not ("Npts" or "Start" or "End" or "Interval" or "Yval" or "Ymax" or "Ymin" or "XYmax" or "XYmin" or
-                "Area" or "Xval" or "Height" or "MaxHt" or "MetaD" or "Trend" or "RCoeff" or "YShift"))
+                "Area" or "Xval" or "Height" or "MaxHt" or "MetaD" or "Trend" or "RCoeff" or "YShift" or "Mean" or "SD" or "RMS"))
             throw Error(tree.Span, "SpectrumGeometrySignatureUnavailable",
                 "Use one supported call with an explicit spectrum operand.", "Unsupported");
         var length = call.Arguments.Length;
@@ -82,7 +82,7 @@ internal static class NumericMethodEquation
                 "This preview supports only the default Xval direction and interpolation.", "Unsupported");
         var (validArity, hint) = function.Name switch
         {
-            "Ymax" or "Ymin" or "XYmax" or "XYmin" or "Trend" or "RCoeff" => (length is 1 or 3, "a spectrum and either both wavelength limits or neither"),
+            "Ymax" or "Ymin" or "XYmax" or "XYmin" or "Trend" or "RCoeff" or "Mean" => (length is 1 or 3, "a spectrum and either both wavelength limits or neither"),
             "Yval" => (length == 2, "a spectrum and a wavelength in nm"),
             "YShift" => (length is 2 or 3, "a spectrum, a wavelength in nm and an optional window width in nm"),
             "MetaD" => (length == 2, "a spectrum and a quoted geometry key"),
@@ -116,6 +116,13 @@ internal static class NumericMethodEquation
             return ReadExtremum(call, function.Name, input.XUnit, input.YUnit, points);
         if (function.Name is "Trend" or "RCoeff")
             return ReadSpectrumRegression(call, correlation: function.Name == "RCoeff", input.XUnit, input.YUnit, points);
+        if (function.Name == "Mean")
+        {
+            var window = length == 3 ? ReadWindow(call.Arguments[1], call.Arguments[2], points) : ((double, double)?)null;
+            return ReadStoredMean(points, window, input.YUnit, call.Span);
+        }
+        if (function.Name is "SD" or "RMS")
+            return ReadSpectrumSpread(points, function.Name == "SD", input.YUnit, call.Span);
         if (function.Name == "Area")
             return ReadArea(call, input.XUnit, input.YUnit, points);
         if (function.Name == "Xval")
@@ -225,7 +232,11 @@ internal static class NumericMethodEquation
         var hi = center + width / 2;
         if (!double.IsFinite(lo) || !double.IsFinite(hi))
             throw Error(at, "SpectrumYShiftWindowNonFinite", "The wavelength window does not have finite bounds.");
-        var window = CheckWindow(lo, hi, at, at, points);
+        return ReadStoredMean(points, CheckWindow(lo, hi, at, at, points), unit, at);
+    }
+
+    private static Value ReadStoredMean(IReadOnlyList<SpectralPreviewPoint> points, (double Lo, double Hi)? window, string unit, Span at)
+    {
         double sum = 0;
         var count = 0;
         foreach (var point in StoredPoints(points, window))
@@ -236,6 +247,32 @@ internal static class NumericMethodEquation
         if (count == 0)
             throw Error(at, "SpectrumWindowHasNoPoints", "The wavelength window contains no stored spectrum points.");
         return new(null, unit, false, Finite(sum / count, at));
+    }
+
+    private static Value ReadSpectrumSpread(IReadOnlyList<SpectralPreviewPoint> points, bool sampleDeviation, string unit, Span at)
+    {
+        if (sampleDeviation && points.Count < 2)
+            throw Error(at, "InsufficientSpectrumStatisticPoints", "SD requires at least two stored spectrum points.");
+
+        // Translate first for SD, preserving the actual differences of nearly equal ordinates.
+        // Normalize before squaring so tiny but representable results do not become zero.
+        var origin = sampleDeviation ? points[0].Y!.Value : 0;
+        var scale = points.Max(point => Math.Abs(point.Y!.Value - origin));
+        if (!double.IsFinite(scale)) return new(null, unit, false, Finite(scale, at));
+        if (scale == 0) return new(null, unit, false, Finite(0, at));
+
+        double Normalized(SpectralPreviewPoint point) => (point.Y!.Value - origin) / scale;
+        var mean = sampleDeviation ? points.Average(Normalized) : 0;
+        var squared = points.Sum(point =>
+        {
+            var centered = Normalized(point) - mean;
+            return centered * centered;
+        });
+        var count = sampleDeviation ? points.Count - 1 : points.Count;
+        var result = scale * Math.Sqrt(squared / count);
+        return new(null, unit, false, result == 0
+            ? new(null, at.Issue("SpectrumStatisticUnderflow", "The nonzero spectrum statistic is smaller than the representable range."))
+            : Finite(result, at));
     }
 
     private static Value ReadExtremum(Call call, string function, string xUnit, string yUnit,
