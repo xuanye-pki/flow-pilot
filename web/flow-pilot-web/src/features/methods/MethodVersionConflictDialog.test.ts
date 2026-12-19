@@ -45,4 +45,34 @@ describe('method conflict field comparison', () => {
       ['preProcessChain.processing-1.parameters.value', '1.10', '1.10', '1.25'],
     ]);
   });
+  it('distinguishes later unfinished or more precise Scan input from equivalent complete decimals', () => {
+    const base: ScanMethodDetail = {
+      methodId: 'method', methodCode: 'M-001', name: 'Scan', updatedAtUtc: '', createdAtUtc: '',
+      description: null, acquisitionType: 'MpWavelengthScan', draftVersion: 2, hasUnpublishedChanges: true,
+      effectiveLampSwitchWavelengthNm: null, latestPublishedRevision: null, revisions: [],
+      configuration: {
+        methodType: 'Scan', schemaVersion: 1, instrumentModel: 'Lambda 35 Peak',
+        acquisition: {
+          startWavelengthNm: 600, endWavelengthNm: 400, intervalNm: 1, scanSpeedCode: 7,
+          measurementMode: 'Absorbance', slitBandwidthNm: 2, lampSwitchWavelengthNm: 340,
+          uvLampEnabled: true, visibleLampEnabled: true,
+        },
+      },
+    };
+    const server: ScanMethodDetail = { ...base, draftVersion: 3, configuration: {
+      ...base.configuration, acquisition: { ...base.configuration.acquisition!, startWavelengthNm: 610 },
+    } };
+    const capabilities = { speeds: [], measurementModes: [] } as unknown as Lambda35PeakCapabilities;
+    for (const [input, display, workingChanged] of [
+      ['600.', '600.', true],
+      ['600.0000000000000000000000001', '600.0000000000000000000000001 nm', true],
+      ['6.000e2', '600 nm', false],
+    ] as const) {
+      const working = { ...fieldsFromDetail(base), startWavelengthInput: input };
+      const row = buildConflictComparisonRows(base, server, working, capabilities)
+        .find(candidate => candidate.key === 'startWavelengthNm');
+      expect(row).toMatchObject({ baseValue: '600 nm', serverValue: '610 nm', workingValue: display,
+        serverChanged: true, workingChanged, hasDiff: true });
+    }
+  });
 });
