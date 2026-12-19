@@ -8,3 +8,9 @@
 - 前端回归检查覆盖光标范围、括号配对、长度、Unicode、IME、修饰键与跨行键盘选区、无匹配和 Escape。桌面 Chromium 检查依托隔离 PostgreSQL，使用两份合成草稿，对照补全前后的后端版本与公式，确认未发送方法写入/预览请求。
 
 本切片不包括 Studio 窗口布局/最大化、分离的 Apply/Cancel 暂存、函数补全、收藏、外部参照及正式结果。Spectrum CSV 模式不变。
+
+## 函数目录查找和插入
+
+数值 Formula 的 Functions 窗口支持按名称、类别查找。对照 [固定版目录的插入交互](https://github.com/xuanye/spectrum-uv/blob/95cca4f6bfed288b2c152949bcd5c37f76421658/src/components/workbench/processing/EquationEditor.tsx#L1183-L1243) 与 [Math & Trig 的模板和光标位置](https://github.com/xuanye/spectrum-uv/blob/95cca4f6bfed288b2c152949bcd5c37f76421658/src/utils/equationEngine.ts#L405-L425)。只有固定版模板已核对且当前目录标记支持对应离线签名的函数可以插入；其它条目仅供查找，尤其不自动填入可能不存在的 `[All]` 等引用。CSV 预览窗口仍只浏览目录。
+
+插入替换打开目录时选定的 Formula 区间，保留其余文本，回到模板的输入位置。关闭不改草稿；源内容或文档变化会使旧选区失效。超出 512 字符时保留原样。一次插入对应一次工作台撤销，不自动保存，也不发起预览请求。它不是实时函数名补全、受管参考谱或完整 Equation Studio。

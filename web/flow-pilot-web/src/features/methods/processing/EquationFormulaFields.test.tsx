@@ -1,7 +1,8 @@
 import { Activity, useState } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { EquationFormulaFields } from './EquationFormulaFields';
 import { ProcessingChainSection } from './ProcessingChainSection';
 import { newProcessingStep, type ProcessingConfiguration } from './processingChains';
 
@@ -173,7 +174,113 @@ describe('Method Equation offline authoring', () => {
     expect(screen.getByRole('row', { name: 'Yval Spectroscopy Not available' })).toBeInTheDocument();
     expect(screen.getByRole('row', { name: 'Index Spectroscopy Numeric series, unitless scalar position' })).toBeInTheDocument();
     expect(screen.getByText('Trigonometric angles are in radians. Atan2 takes y, then x.')).toBeInTheDocument();
-    expect(get).toHaveBeenCalledWith('/api/methods/equation-functions');
+    expect(get).toHaveBeenCalledWith('/api/methods/equation-functions', { signal: expect.any(AbortSignal) });
+  });
+});
+
+describe('Method Equation function selection', () => {
+  const catalogue = { data: { version: 'equation-numeric-preview/3', functions: [
+    { name: 'Sqrt', category: 'Math & Trig', spectrumUvMinArguments: 1, spectrumUvMaxArguments: 1, previewMaxArguments: 1, supportsOfflinePreview: true },
+    { name: 'Mean', category: 'Statistics', spectrumUvMinArguments: 1, spectrumUvMaxArguments: 3, previewMaxArguments: 1, supportsOfflinePreview: true },
+    { name: 'PeakX', category: 'Spectroscopy', spectrumUvMinArguments: 1, spectrumUvMaxArguments: 7, previewMaxArguments: null, supportsOfflinePreview: false },
+  ] } };
+  const row = () => screen.getByRole('dialog', { name: 'Equation functions' });
+  const findSearch = () => within(row()).findByRole('textbox', { name: 'Search functions' });
+  const open = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole('button', { name: 'Functions' }));
+    return findSearch();
+  };
+  const formula = { kind: 'Formula', text: '2+old+[A]', operands: [] };
+
+  it('filters by category/name and edits the captured selection exactly once without preview or save', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    get.mockResolvedValueOnce(catalogue);
+    const view = render(<EquationFormulaFields formula={formula} onChange={(next) => {
+      onChange(next);
+      view.rerender(<EquationFormulaFields formula={next} onChange={onChange} />);
+    }} />);
+    const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Formula' });
+    await user.click(input);
+    input.setSelectionRange(2, 5);
+    const search = await open(user);
+    await user.click(within(row()).getByRole('combobox', { name: 'Category' }));
+    await user.click(screen.getByRole('option', { name: 'Statistics' }));
+    expect(within(row()).getByRole('row', { name: 'Mean Statistics 1 arguments' })).toBeInTheDocument();
+    expect(within(row()).queryByRole('button', { name: 'Insert Mean' })).not.toBeInTheDocument();
+    await user.click(within(row()).getByRole('combobox', { name: 'Category' }));
+    await user.click(screen.getByRole('option', { name: 'All categories' }));
+    await user.type(search, 'SQr');
+    const insert = within(row()).getByRole('button', { name: 'Insert Sqrt' });
+    await user.click(insert);
+    await waitFor(() => expect(input).toHaveFocus());
+    expect(input).toHaveValue('2+Sqrt()+[A]');
+    expect([input.selectionStart, input.selectionEnd]).toEqual([7, 7]);
+    expect(onChange.mock.calls).toEqual([[{ ...formula, text: '2+Sqrt()+[A]' }]]);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('keeps an unsupported row searchable and preserves text and selection on Escape', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    get.mockResolvedValueOnce(catalogue);
+    render(<EquationFormulaFields formula={formula} onChange={onChange} />);
+    const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Formula' });
+    await user.click(input);
+    input.setSelectionRange(2, 5);
+    const search = await open(user);
+    await user.type(search, 'PeakX');
+    expect(within(row()).getByRole('row', { name: 'PeakX Spectroscopy Not available' })).toBeInTheDocument();
+    expect(within(row()).queryByRole('button', { name: 'Insert PeakX' })).not.toBeInTheDocument();
+    await user.type(search, 'None');
+    expect(within(row()).getByRole('status')).toHaveTextContent('No matching functions.');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(input).toHaveValue(formula.text);
+    expect([input.selectionStart, input.selectionEnd]).toEqual([2,5]);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('invalidates an open context through A→B→A and on Workbench hide, and never inserts in CSV mode', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    get.mockResolvedValueOnce(catalogue);
+    const content = (current: typeof formula, mode: 'visible' | 'hidden' = 'visible') => <Activity mode={mode}>
+      <EquationFormulaFields formula={current} onChange={onChange} />
+    </Activity>;
+    const view = render(content(formula));
+    await open(user);
+    view.rerender(content({ ...formula, text: 'new source' }));
+    view.rerender(content(formula));
+    expect(within(row()).getByRole('button', { name: 'Insert Sqrt' })).toBeDisabled();
+    view.rerender(content(formula, 'hidden'));
+    view.rerender(content(formula));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Preview a CSV spectrum' }));
+    await open(user);
+    expect(within(row()).getByRole('row', { name: /Sqrt Math/ })).toBeInTheDocument();
+    expect(within(row()).queryByRole('button', { name: 'Insert Sqrt' })).not.toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('offers retry after a failed load and refuses insertion beyond the exact Formula limit', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const full = { ...formula, text: 'x'.repeat(512) };
+    let fail: (reason: Error) => void = () => {};
+    get.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; })).mockResolvedValueOnce(catalogue);
+    render(<EquationFormulaFields formula={full} onChange={onChange} />);
+    await user.click(screen.getByRole('button', { name: 'Functions' }));
+    expect(within(row()).getByRole('status')).toHaveTextContent('Loading functions');
+    fail(new Error('Missing catalog'));
+    expect(await within(row()).findByRole('alert')).toHaveTextContent('Missing catalog');
+    await user.click(within(row()).getByRole('button', { name: 'Retry' }));
+    await user.click(await within(row()).findByRole('button', { name: 'Insert Sqrt' }));
+    expect(within(row()).getByRole('alert')).toHaveTextContent('512 characters');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
   });
 });
 
