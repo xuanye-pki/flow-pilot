@@ -201,7 +201,7 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
       <Typography variant="caption" color="text.secondary">Preview values are not saved. This is not a formal result.</Typography>
       <Box aria-live="polite">
         {displayed?.error && <Alert severity="error">{displayed.error}</Alert>}
-        {diagnostic && <Alert severity={displayed?.result?.state === 'Invalid' ? 'error' : 'info'} action={
+        {diagnostic && <Alert severity={displayed?.result?.state === 'Invalid' && !isMissing(diagnostic) ? 'error' : 'info'} action={
           <Button color="inherit" size="small" onClick={() => locateIssue(diagnostic)}>Go to formula</Button>
         }>{diagnostic.message}</Alert>}
         {displayed?.result?.state === 'Ready' && <Stack spacing={0.5}>
@@ -239,8 +239,8 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
           <thead><tr><th scope="col">Function</th><th scope="col">Category</th><th scope="col">Offline preview</th></tr></thead>
           <tbody>{catalog.functions.map((item) => <tr key={item.name}>
             <th scope="row">{item.name}</th><td>{item.category}</td><td>{
-              item.supportsOfflinePreview ? (item.spectrumUvMinArguments === item.previewMaxArguments
-                ? item.previewMaxArguments : `${item.spectrumUvMinArguments}–${item.previewMaxArguments}`) + ' arguments'
+              item.supportsOfflinePreview ? item.previewSignature ?? ((item.spectrumUvMinArguments === item.previewMaxArguments
+                ? item.previewMaxArguments : `${item.spectrumUvMinArguments}–${item.previewMaxArguments}`) + ' arguments')
                 : 'Not available'
             }</td>
           </tr>)}</tbody>

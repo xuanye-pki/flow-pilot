@@ -117,6 +117,8 @@ internal static class NumericMethodEquation
         var args = call.Arguments.Select(arg => Calculate(arg, inputs)).ToArray();
         if (function.Name == "Pi") return new(null, null, false, Numeric(Math.PI, at));
         var first = args[0];
+        if (function.Name == "Index") return SelectPosition(call, first, args[1]);
+        if (function.Name is "Correl" or "Gradient") return ReducePairs(call, first, args[1], function.Name == "Correl");
         if (function.Name is "Mean" or "SD" or "RMS")
         {
             var numbers = (first.Rows?.Select(row => row.Number) ?? [first.Scalar])
@@ -173,6 +175,95 @@ internal static class NumericMethodEquation
             _ => DomainFailure($"{function.Name} is undefined for this input."),
         });
     }
+
+    private static Value SelectPosition(Call call, Value series, Value position)
+    {
+        if (series.Rows is not { } rows) throw SeriesRequired(call, 0);
+        var positionAt = call.Arguments[1].Span;
+        if (position.Rows is not null)
+            throw Error(positionAt, "ScalarPositionRequired", "Index requires one scalar position.", "Unsupported");
+        if (position.Unit is not null)
+            throw Error(positionAt, "DimensionlessInputRequired", "Index position must be unitless.");
+
+        Value Result(Number number) => new(series.Scope, series.Unit, true, number);
+        if (position.Scalar.Value is not double value) return Result(position.Scalar);
+        if (value < 0.5 || value >= rows.Length + 0.5)
+            return Result(new(null, positionAt.Issue("IndexOutOfRange", "The rounded position is outside the supplied series.")));
+
+        // Match Math.round's ties toward +infinity without rounding x + .5 in binary64.
+        var floor = Math.Floor(value);
+        var index = (int)floor + (value - floor >= .5 ? 1 : 0) - 1;
+        return Result(rows[index].Number);
+    }
+
+    private static Value ReducePairs(Call call, Value left, Value right, bool correlation)
+    {
+        if (left.Rows is not { } leftRows) throw SeriesRequired(call, 0);
+        if (right.Rows is not { } rightRows) throw SeriesRequired(call, 1);
+        if (left.Unit is not null || right.Unit is not null)
+            throw Error(call.Arguments[left.Unit is not null ? 0 : 1].Span, "DimensionlessInputRequired",
+                "Paired numeric preview inputs must be unitless.");
+
+        var at = call.Span;
+        if (left.Scope != right.Scope && (left.Scope, right.Scope) is not (("All", "Sample") or ("Sample", "All")))
+            throw Error(at, "IncompatibleScopes", "Paired series require the same scope, or All and Sample.", "Pending");
+
+        var useRightOrder = left.Scope == "All" && right.Scope == "Sample";
+        var byId = (useRightOrder ? leftRows : rightRows).ToDictionary(row => row.Id, row => row.Number, StringComparer.Ordinal);
+        var pairs = new List<(double X, double Y)>();
+        // Regression does not perform arithmetic broadcast. A pair exists only when both original members are finite.
+        foreach (var row in useRightOrder ? rightRows : leftRows)
+            if (row.Number.Value is double value && byId.TryGetValue(row.Id, out var other) && other.Value is double paired)
+                pairs.Add(useRightOrder ? (paired, value) : (value, paired));
+
+        Value Result(Number number) => new(MergeScope(left.Scope, right.Scope), null, true, number);
+        Value Failed(string code, string message) => Result(new(null, at.Issue(code, message)));
+        if (pairs.Count < 2)
+            return Failed("InsufficientNumericPairs", "At least two finite pairs with the same sample IDs are required.");
+
+        var origin = pairs[0];
+        // A rounded mean of repeated large values can fabricate variance. Check raw constants and
+        // center finite offsets instead of summing large absolute coordinates.
+        if (pairs.All(pair => pair.X == origin.X) || correlation && pairs.All(pair => pair.Y == origin.Y))
+            return Undefined();
+        var meanX = pairs.Average(pair => pair.X - origin.X);
+        var meanY = pairs.Average(pair => pair.Y - origin.Y);
+        if (!double.IsFinite(meanX) || !double.IsFinite(meanY)) return Result(Finite(double.NaN, at));
+        double xx = 0, yy = 0, xy = 0;
+        foreach (var (x, y) in pairs)
+        {
+            var dx = (x - origin.X) - meanX;
+            var dy = (y - origin.Y) - meanY;
+            xx += dx * dx;
+            xy += dx * dy;
+            if (correlation) yy += dy * dy;
+        }
+        if (!double.IsFinite(xx) || !double.IsFinite(xy)) return Result(Finite(double.NaN, at));
+
+        // The pin uses zero at its 1e-12 fallback threshold. Refuse these undefined/near-degenerate cases
+        // rather than present a plausible zero; a constant response still gives a valid zero slope.
+        const double degenerationThreshold = 1e-12;
+        var denominator = xx;
+        if (correlation)
+        {
+            var varianceProduct = xx * yy;
+            // Keep the pinned order for ordinary values; root each factor only to avoid product overflow.
+            denominator = double.IsFinite(varianceProduct) ? Math.Sqrt(varianceProduct) : Math.Sqrt(xx) * Math.Sqrt(yy);
+        }
+        if (!double.IsFinite(denominator)) return Result(Finite(double.NaN, at));
+        if (denominator <= degenerationThreshold) return Undefined();
+        var result = xy / denominator;
+        // Finite floating-point roundoff must not produce a correlation outside its mathematical bounds.
+        return Result(Finite(correlation && double.IsFinite(result) ? Math.Clamp(result, -1d, 1d) : result, at));
+
+        Value Undefined() => correlation
+            ? Failed("UndefinedCorrelation", "Correlation requires both inputs to have sufficient variation.")
+            : Failed("UndefinedGradient", "Gradient requires the x input to have sufficient variation.");
+    }
+
+    private static FormulaError SeriesRequired(Call call, int index) =>
+        Error(call.Arguments[index].Span, "NumericSeriesRequired",
+            "This offline signature requires an explicitly supplied numeric series.", "Unsupported");
 
     private static Value Map(Value input, Func<Number, Number> function) => input.Rows is null
         ? input with { Scalar = function(input.Scalar) }

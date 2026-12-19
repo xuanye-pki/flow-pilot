@@ -131,17 +131,47 @@ describe('Method Equation offline authoring', () => {
     expect(Object.is(actual.values[0].rows[1].value, 0)).toBe(true);
   });
 
+  it('distinguishes a missing Index selection from undefined regression and locates the source', async () => {
+    const user = userEvent.setup();
+    editor();
+    const formula = screen.getByRole('textbox', { name: 'Formula' }) as HTMLTextAreaElement;
+    fireEvent.change(formula, { target: { value: '  Index([A],2)' } });
+    post.mockResolvedValueOnce({ data: { state: 'Invalid', target: 'SampleCustom', diagnostic: {
+      code: 'MissingNumericValue', message: 'The selected value is missing.', start: 8, length: 3,
+    } } });
+    await user.click(screen.getByRole('button', { name: 'Calculate Equation Preview' }));
+    const missing = await screen.findByRole('alert');
+    expect(missing).toHaveClass('MuiAlert-colorInfo');
+    await user.click(screen.getByRole('button', { name: 'Go to formula' }));
+    expect(formula).toHaveFocus();
+    expect([formula.selectionStart, formula.selectionEnd]).toEqual([8, 11]);
+
+    fireEvent.change(formula, { target: { value: '  Gradient([X],[Y])' } });
+    post.mockResolvedValueOnce({ data: { state: 'Invalid', target: 'SampleCustom', diagnostic: {
+      code: 'UndefinedGradient', message: 'The x input has no variation.', start: 2, length: 8,
+    } } });
+    await user.click(screen.getByRole('button', { name: 'Calculate Equation Preview' }));
+    const invalid = await screen.findByRole('alert');
+    expect(invalid).toHaveClass('MuiAlert-colorError');
+    await user.click(screen.getByRole('button', { name: 'Go to formula' }));
+    expect(formula).toHaveFocus();
+    expect([formula.selectionStart, formula.selectionEnd]).toEqual([2, 10]);
+  });
+
   it('lists the pinned catalogue without enabling an unsupported function', async () => {
     const user = userEvent.setup();
-    get.mockResolvedValueOnce({ data: { version: 'equation-numeric-preview/2', functions: [
+    get.mockResolvedValueOnce({ data: { version: 'equation-numeric-preview/3', functions: [
       { name: 'Mean', category: 'Statistics', spectrumUvMinArguments: 1, previewMaxArguments: 1, supportsOfflinePreview: true },
       { name: 'Atan2', category: 'Math & Trig', spectrumUvMinArguments: 2, previewMaxArguments: 2, supportsOfflinePreview: true },
+      { name: 'Index', category: 'Spectroscopy', spectrumUvMinArguments: 2, previewMaxArguments: 2,
+        supportsOfflinePreview: true, previewSignature: 'Numeric series, unitless scalar position' },
       { name: 'Yval', category: 'Spectroscopy', spectrumUvMinArguments: 2, previewMaxArguments: null, supportsOfflinePreview: false },
     ] } });
     editor();
     await user.click(screen.getByRole('button', { name: 'Functions' }));
     expect(await screen.findByRole('row', { name: 'Mean Statistics 1 arguments' })).toBeInTheDocument();
     expect(screen.getByRole('row', { name: 'Yval Spectroscopy Not available' })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: 'Index Spectroscopy Numeric series, unitless scalar position' })).toBeInTheDocument();
     expect(screen.getByText('Trigonometric angles are in radians. Atan2 takes y, then x.')).toBeInTheDocument();
     expect(get).toHaveBeenCalledWith('/api/methods/equation-functions');
   });
