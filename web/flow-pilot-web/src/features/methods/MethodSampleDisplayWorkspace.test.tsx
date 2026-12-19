@@ -48,6 +48,58 @@ describe('Format Table workspace', () => {
     );
   });
 
+  it('projects the pinned format example without adding a sample or writing configuration', async () => {
+    const user = userEvent.setup();
+    const props = fixture();
+    render(<MethodSampleDisplayWorkspace {...props} />);
+    const select = async (label: string, value: string) => {
+      fireEvent.keyDown(screen.getByRole('combobox', { name: label }), { key: 'ArrowDown' });
+      await user.click(await screen.findByRole('option', { name: value }));
+    };
+    expect(screen.queryByRole('textbox', { name: '格式示例' })).toBeNull();
+    await select('列', '因子');
+    const example = screen.getByRole('textbox', { name: '格式示例' });
+    expect(example).toHaveValue('123.45678');
+    expect(example).toHaveAttribute('readonly');
+    await select('数字格式', '小数位数');
+    expect(example).toHaveValue('123.457');
+    fireEvent.change(screen.getByRole('textbox', { name: '小数位数' }), { target: { value: '0' } });
+    expect(example).toHaveValue('123');
+    await select('数字格式', '有效数字');
+    expect(example).toHaveValue('123');
+    const digits = screen.getByRole('textbox', { name: '有效数字' });
+    fireEvent.change(digits, { target: { value: '4' } });
+    expect(example).toHaveValue('123.5');
+    fireEvent.change(digits, { target: { value: '0' } });
+    expect(example).toHaveValue('—');
+    expect(screen.getByRole('button', { name: '应用格式' })).toBeDisabled();
+    expect(props.template.rows).toHaveLength(1);
+    expect(props.template.rows[0]?.factor).toBe('0.0250050000010000');
+    expect(props.onApply).not.toHaveBeenCalled();
+  });
+
+  it('allows column navigation on an immutable published revision but exposes no edit action', async () => {
+    const user = userEvent.setup();
+    const props = fixture();
+    const display = { columns: [{ columnId: 'factor', precisionMode: 'SignificantFigures', digits: 4 }] };
+    render(<MethodSampleDisplayWorkspace methodName={props.methodName} methodType="Scan"
+      active frozenRevision={2} template={{ ...props.template, display }} onClose={props.onClose} />);
+    expect(screen.getByText('V2 · 只读修订')).toBeVisible();
+    fireEvent.keyDown(screen.getByRole('combobox', { name: '列' }), { key: 'ArrowDown' });
+    await user.click(await screen.findByRole('option', { name: '因子' }));
+    const setting = screen.getByRole('combobox', { name: '数字格式' });
+    expect(setting).toHaveTextContent('有效数字');
+    expect(setting).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('textbox', { name: '有效数字' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: '显示此列' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '下移列' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: '格式示例' })).toHaveValue('123.5');
+    expect(screen.queryByRole('button', { name: '应用格式' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '关闭' }));
+    expect(props.onClose).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('retains staged ordering through inactive state and never applies a stale base', async () => {
     const user = userEvent.setup();
     const props = fixture();
