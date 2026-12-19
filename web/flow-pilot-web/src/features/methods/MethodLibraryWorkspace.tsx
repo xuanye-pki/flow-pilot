@@ -192,6 +192,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   });
   const canDeleteFolder = Boolean(api.deleteFolder && api.getFolderDeleteImpact && folderPermissions.isSuccess && folderPermissions.data?.canDelete);
   const query = search.trim();
+  const filtered = Boolean(query || type || status || favoriteFilter);
   const global = scope !== 'folder';
   const onlyFavorites = scope === 'favorites' || favoriteFilter;
   const hasFolders = Boolean(api.listFolders);
@@ -239,7 +240,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   });
   const childFolders = (id: FolderId) => folders.filter((folder) => (folder.parentFolderId ?? null) === id)
     .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
-  const children = global || page > 0 ? [] : childFolders(folderId);
+  const children = global || filtered || page > 0 ? [] : childFolders(folderId);
   const detailFolder = children.find((folder) => folder.folderId === detailFolderId);
   const detail = detailFolder ? undefined : rows.find((row) => row.methodId === detailId) ?? rows[0];
   const detailQuery = useQuery({
@@ -261,7 +262,6 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     ? (includeDescendants ? branchCounts : counts).get(id) ?? 0 : undefined;
   const wantsName = operation?.kind === 'createFolder' || operation?.kind === 'renameFolder';
   const wantsDestination = operation?.kind !== 'renameFolder';
-  const filtered = Boolean(query || type || status || favoriteFilter);
   function clearFilters() { setSearch(''); setType(''); setStatus(''); setFavoriteFilter(false); setPage(0); }
   function clearDetail() { setDetailId(undefined); setDetailFolderId(undefined); }
   function openQuickView(next: Exclude<LibraryScope, 'folder'>) {
@@ -730,7 +730,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
               {listQuery.isError && <Alert severity="error" action={<Button size="small" onClick={() => void listQuery.refetch()}>重试</Button>}>
                 加载方法库失败：{listQuery.error instanceof ApiError ? listQuery.error.message : '无法连接 Server。'}
               </Alert>}
-              {listQuery.isSuccess && rows.length === 0 && (filtered || children.length === 0) && <Alert severity="info"
+              {listQuery.isSuccess && rows.length === 0 && children.length === 0 && <Alert severity="info"
                 action={filtered && <Button size="small" onClick={clearFilters}>清除搜索</Button>}>
                 {emptyMessage}
               </Alert>}
