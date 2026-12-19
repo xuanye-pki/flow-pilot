@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -199,6 +199,19 @@ export function MethodEditorWorkspace({
       formatButtonRef.current?.focus();
     }
   }, [state.formatTable, section, visible]);
+
+  const requestSaveAs = useCallback(() => {
+    const current = controller.store.getState();
+    if (!visible || !methodFolderApi || copyOpen || confirmPublishOpen || pendingSampler ||
+      current.conflictDialogOpen || current.formatTable || current.busy !== null ||
+      current.loadState !== 'ready' || !current.detail || !current.capabilities || isUnsavedMethod(current.detail)) return;
+    controller.session.commitPendingEdit();
+    setCopyOpen(true);
+  }, [controller, copyOpen, confirmPublishOpen, methodFolderApi, pendingSampler, visible]);
+
+  useLayoutEffect(() => {
+    if (visible) return controller.registerSaveAsAction(requestSaveAs);
+  }, [controller, requestSaveAs, visible]);
 
   if (state.loadState === 'idle' || state.loadState === 'loading') {
     return (
@@ -559,7 +572,7 @@ export function MethodEditorWorkspace({
             {busy === 'save' ? '保存中…' : '保存草稿'}
           </Button>
           {methodFolderApi && !isUnsavedMethod(detail) && <Button variant="outlined" disabled={busy !== null}
-            onClick={() => { controller.session.commitPendingEdit?.(); setCopyOpen(true); }}>
+            onClick={requestSaveAs}>
             另存为
           </Button>}
           <Button variant="outlined" disabled={busy !== null} onClick={() => void controller.validate()}>

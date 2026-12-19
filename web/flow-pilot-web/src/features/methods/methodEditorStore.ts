@@ -561,6 +561,7 @@ export function createMethodEditorController(
   let pendingOrdinaryCopy: CreateMethodPayload | undefined;
   let pendingSaveAs: { payload: CreateMethodPayload; editSeq: number; base: EditableMethodDetail } | undefined;
   let inlineEdit: { commit: () => void } | undefined;
+  let saveAsAction: (() => void) | undefined;
   const store = createStore<MethodEditorState>()(() => ({
     methodId,
     loadState: 'idle',
@@ -642,6 +643,13 @@ export function createMethodEditorController(
     inlineEdit = registration;
     return () => {
       if (inlineEdit === registration) inlineEdit = undefined;
+    };
+  }
+
+  function registerSaveAsAction(action: () => void) {
+    saveAsAction = action;
+    return () => {
+      if (saveAsAction === action) saveAsAction = undefined;
     };
   }
 
@@ -1261,6 +1269,7 @@ export function createMethodEditorController(
 
   const session: DocumentSession = {
     commitPendingEdit,
+    requestSaveAs: () => saveAsAction?.(),
     undo,
     redo,
     closeState: () => {
@@ -1278,6 +1287,7 @@ export function createMethodEditorController(
     },
     release: () => {
       inlineEdit = undefined;
+      saveAsAction = undefined;
       onReleased?.();
     },
   };
@@ -1290,6 +1300,7 @@ export function createMethodEditorController(
     setFirstSaveDestination,
     applyFields,
     registerPendingEdit,
+    registerSaveAsAction,
     openFormatTable,
     setFormatTableDirty,
     finishFormatTable,
