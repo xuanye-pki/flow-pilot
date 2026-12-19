@@ -1,4 +1,5 @@
 import { consistentTimeDriveProjection, defaultTimeDrive, readTimeDriveDraft, timeDriveFieldsFromConfiguration, type TimeDriveConfiguration, type TimeDriveDecimalText, type TimeDriveFields } from './timeDriveDraft';
+import { defaultWavelengthQuant, fieldsFromWavelengthQuant, parseWavelengthQuant, type WavelengthQuantConfiguration, type WavelengthQuantFields } from './wavelengthQuantDraft';
 import { calibrationFields, defaultCalibration, parseCalibration, preserveInactiveCalibration, type CalibrationFields } from './calibrationDraft';
 import { defaultScanningQuant, fieldsFromQuant, hasConsistentQuantProjection, parseScanningQuant, quantAfterSave, type ScanningQuantConfiguration, type ScanningQuantDecimalText, type ScanningQuantFields } from './scanningQuantDraft';
 import { defaultThermalStage, readThermalDraft, readThermalWavelength, supportsOfflineThermal, thermalDraftFrom, type ThermalConfiguration, type ThermalDraftRow } from './thermalRamp';
@@ -35,7 +36,7 @@ export const scanModels = [nativeScanModel, 'Lambda 365+', 'Lambda 365', 'Lambda
 export const isEnergyMode = (mode: string) => mode === 'E1' || mode === 'E2';
 
 export type ScanMethodDetail = WavelengthScanMethodDetail & { configuration: ScanConfiguration };
-export type EditableMethodConfiguration = ScanConfiguration | WavelengthProgramConfiguration | TimeDriveConfiguration | ScanningQuantConfiguration | ThermalConfiguration;
+export type EditableMethodConfiguration = ScanConfiguration | WavelengthProgramConfiguration | TimeDriveConfiguration | ScanningQuantConfiguration | ThermalConfiguration | WavelengthQuantConfiguration;
 export type EditableMethodDetail = WavelengthScanMethodDetail & { configuration: EditableMethodConfiguration };
 
 export function scanConfiguration(acquisition: MpWavelengthScanParameters): ScanConfiguration {
@@ -51,7 +52,7 @@ function readEditableDetail(detail: WavelengthScanMethodDetail): EditableMethodD
   }
   if (config.methodType === 'ThermalDenaturation' && supportsOfflineThermal(config.instrumentModel) && Array.isArray(config.ramp))
     return { ...detail, configuration: config };
-  if (config.methodType === 'WavelengthProgram' && scanModels.some(model => model === config.instrumentModel) && Array.isArray(config.wavelengths)) {
+  if ((config.methodType === 'WavelengthProgram' || config.methodType === 'WavelengthQuant') && scanModels.some(model => model === config.instrumentModel) && Array.isArray(config.wavelengths)) {
     const projection = detail.wavelengthDecimalText ?? [];
     const exact = new Map(projection.map(row => [row.id, row.text]));
     if (detail.methodId && (projection.length !== config.wavelengths.length || exact.size !== projection.length ||
@@ -91,6 +92,7 @@ export interface MethodFormFields extends ScanCycleDraftFields {
   scanningQuant?: ScanningQuantFields;
   thermalWavelengthInput?: string;
   thermalRows?: readonly ThermalDraftRow[];
+  wavelengthQuant?: WavelengthQuantFields;
   calibration?: CalibrationFields;
   accessories?: MethodAccessories | null;
   startWavelengthInput: string;
@@ -174,6 +176,7 @@ function unsavedDetail(draft: NewMethodDraft, capabilities: Lambda35PeakCapabili
   const thermal = draft.methodType === 'ThermalDenaturation';
   if (thermal && (!draft.instrumentModel || !supportsOfflineThermal(draft.instrumentModel)))
     throw new UnsupportedMethodEditorError('此型号不支持热变性。');
+  const discreteQuant = draft.methodType === 'WavelengthQuant';
   return {
     methodId: '',
     methodCode: '',
@@ -188,7 +191,7 @@ function unsavedDetail(draft: NewMethodDraft, capabilities: Lambda35PeakCapabili
     } : program ? {
       methodType: 'WavelengthProgram', schemaVersion: 1, instrumentModel: draft.instrumentModel ?? nativeScanModel,
       wavelengths: defaultWavelengthProgramRows(),
-    } : draft.methodType === 'TimeDrive' ? defaultTimeDrive(draft.instrumentModel ?? nativeScanModel) : quant ? defaultScanningQuant(draft.instrumentModel ?? nativeScanModel) : profile ? {
+    } : draft.methodType === 'TimeDrive' ? defaultTimeDrive(draft.instrumentModel ?? nativeScanModel) : quant ? defaultScanningQuant(draft.instrumentModel ?? nativeScanModel) : discreteQuant ? defaultWavelengthQuant(draft.instrumentModel ?? nativeScanModel) : profile ? {
       methodType: 'Scan',
       schemaVersion: 1,
       instrumentModel: profile.targetModel,
@@ -252,12 +255,16 @@ export function fieldsFromDetail(detail: EditableMethodDetail): MethodFormFields
       thermalRows: config.ramp.map(thermalDraftFrom),
     };
   }
-  if (detail.configuration.methodType === 'WavelengthProgram') {
+  if (detail.configuration.methodType === 'WavelengthProgram' || detail.configuration.methodType === 'WavelengthQuant') {
     const exact = new Map(detail.wavelengthDecimalText?.map(row => [row.id, row.text]));
     return {
       ...emptyFields, name: detail.name, description: detail.description ?? '',
       sampleTemplate: detail.configuration.sampleTemplate, processing: detail.configuration.processing, accessories: detail.configuration.accessories,
       wavelengthRows: detail.configuration.wavelengths.map(({ id, wavelengthNm }) => ({ id, input: exact.get(id) ?? String(wavelengthNm) })),
+      ...(detail.configuration.methodType === 'WavelengthQuant' ? {
+        wavelengthQuant: fieldsFromWavelengthQuant(detail.configuration),
+        calibration: detail.configuration.calibration ? calibrationFields(detail.configuration.calibration) : undefined,
+      } : {}),
     };
   }
   const { acquisition, referenceAcquisition, use100Baseline, use0Baseline } = detail.configuration;
@@ -347,18 +354,27 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
       },
     };
   }
-  if (base.methodType === 'WavelengthProgram') {
-    const { values, issues: wavelengthIssues, decimalText } = readWavelengthDraft(fields.wavelengthRows ?? []);
+  if (base.methodType === 'WavelengthProgram' || base.methodType === 'WavelengthQuant') {
+    const rows = fields.wavelengthRows ?? [];
+    const { values, issues: wavelengthIssues, decimalText } = readWavelengthDraft(rows);
     issues.push(...wavelengthIssues);
-    return { name: trimmedName, description: fields.description.trim() || null, issues,
-      ...(decimalText.length ? { wavelengthDecimalText: decimalText } : {}),
-      configuration: issues.length ? null : {
-        ...base, wavelengths: values,
-        ...(fields.accessories === undefined ? {} : { accessories: fields.accessories }),
-        ...(fields.sampleTemplate === undefined ? {} : { sampleTemplate: fields.sampleTemplate }),
-        ...(fields.processing === undefined ? {} : { processing: fields.processing }),
-      },
+    const shared = { wavelengths: values,
+      ...(fields.accessories === undefined ? {} : { accessories: fields.accessories }),
+      ...(fields.sampleTemplate === undefined ? {} : { sampleTemplate: fields.sampleTemplate }),
+      ...(fields.processing === undefined ? {} : { processing: fields.processing }),
     };
+    let configuration: WavelengthProgramConfiguration | WavelengthQuantConfiguration | null = null;
+    if (base.methodType === 'WavelengthQuant') {
+      const bound = parseWavelengthQuant(fields.wavelengthQuant ?? fieldsFromWavelengthQuant(base), rows);
+      const calibration = fields.calibration ? parseCalibration(fields.calibration, fields.sampleTemplate, base.calibration ?? undefined) : null;
+      issues.push(...bound.issues, ...(calibration?.issues ?? []));
+      if (!issues.length && bound.analyticalWavelengthId) configuration = { ...base, ...shared,
+        analyticalWavelengthId: bound.analyticalWavelengthId, quant: bound.quant ?? undefined,
+        ...(calibration?.settings ? { calibration: calibration.settings } : {}),
+      };
+    } else if (!issues.length) configuration = { ...base, ...shared };
+    return { name: trimmedName, description: fields.description.trim() || null, issues, configuration,
+      ...(decimalText.length ? { wavelengthDecimalText: decimalText } : {}) };
   }
 
   if (base.methodType === 'TimeDrive') {
@@ -448,12 +464,13 @@ export function isMethodDirty(detail: EditableMethodDetail | null, fields: Metho
   // A new method exists only locally until its first save.
   if (isUnsavedMethod(detail)) return true;
   const savedFields = fieldsFromDetail(detail);
-  if (detail.configuration.methodType === 'ScanningQuant') {
+  if (detail.configuration.methodType === 'ScanningQuant' || detail.configuration.methodType === 'WavelengthQuant') {
     const candidate = parseDraftInputs(fields, detail.configuration);
     const saved = parseDraftInputs(savedFields, detail.configuration);
     return !candidate.configuration || candidate.name !== saved.name || candidate.description !== saved.description ||
       JSON.stringify(candidate.configuration) !== JSON.stringify(saved.configuration) ||
-      JSON.stringify(candidate.scanningQuantDecimalText) !== JSON.stringify(saved.scanningQuantDecimalText);
+      JSON.stringify(candidate.scanningQuantDecimalText) !== JSON.stringify(saved.scanningQuantDecimalText) ||
+      JSON.stringify(candidate.wavelengthDecimalText) !== JSON.stringify(saved.wavelengthDecimalText);
   }
   const candidateCycles = parseCycleDraft(fields);
 
@@ -878,12 +895,15 @@ export function createMethodEditorController(
 
   async function requestCalibrationPreview(signal: AbortSignal) {
     const state = store.getState();
-    if (signal.aborted || state.loadState !== 'ready' || state.detail?.configuration.methodType !== 'ScanningQuant' || !api.previewCalibration) return null;
-    const parsed = parseDraftInputs(state.fields, state.detail.configuration, true);
-    if (parsed.configuration?.methodType !== 'ScanningQuant') return null;
+    const configuration = state.detail?.configuration;
+    if (signal.aborted || state.loadState !== 'ready' || !api.previewCalibration ||
+        (configuration?.methodType !== 'ScanningQuant' && configuration?.methodType !== 'WavelengthQuant')) return null;
+    const parsed = parseDraftInputs(state.fields, configuration, true);
+    if (parsed.configuration?.methodType !== 'ScanningQuant' && parsed.configuration?.methodType !== 'WavelengthQuant') return null;
     try {
       const result = await api.previewCalibration({
         name: '校准预览', description: null, scanningQuantDecimalText: parsed.scanningQuantDecimalText,
+        wavelengthDecimalText: parsed.wavelengthDecimalText,
         configuration: { ...parsed.configuration, calibration: parsed.configuration.calibration ?? defaultCalibration,
           accessories: undefined, processing: undefined },
       }, signal);

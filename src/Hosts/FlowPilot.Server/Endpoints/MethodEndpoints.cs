@@ -21,6 +21,7 @@ public static class MethodEndpoints
         MapLibraryBrowse(group);
         MapCommandReceipts(group);
         group.MapProcessingPreview();
+        group.MapEquationPreview();
         MapArchive(group);
 
         group.MapGet("/capabilities/lambda35-peak", ([FromServices] IWavelengthScanMethods methods) =>

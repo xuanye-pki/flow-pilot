@@ -62,6 +62,8 @@ import { cyclePaths, parseCycleDraft } from './scanCycleDraft';
 import { compareNumberDrafts } from '../../shared/ui/inputs/numberDraft';
 import { ScanningQuantAcquisition, ScanningQuantSection } from './ScanningQuantSection';
 import { legacyAnalyticalPath, quantPaths } from './scanningQuantDraft';
+import { analyticalIdPath, defaultWavelengthQuantSettings, referencedWavelengthIds } from './wavelengthQuantDraft';
+import { WavelengthQuantSection } from './WavelengthQuantSection';
 import { calibrationFields, calibrationSection } from './calibrationDraft';
 import { CalibrationModel, MethodCalibrationSection } from './MethodCalibrationSection';
 
@@ -88,7 +90,7 @@ function fieldSection(field: string): EditorSection | 'global' {
   if (field.startsWith('configuration.rate.')) return 'rate';
   const calibration = calibrationSection(field);
   if (calibration) return calibration;
-  if (field.startsWith('configuration.quant.') || field === legacyAnalyticalPath) return 'quant';
+  if (field.startsWith('configuration.quant.') || (field === legacyAnalyticalPath || field === analyticalIdPath)) return 'quant';
   if (field.startsWith('configuration.acquisition.')) return 'acquisition';
   if (field === SAMPLE_PATH || field.startsWith(`${SAMPLE_PATH}.`)) return 'samples';
   if (field.startsWith('configuration.accessories.')) return 'accessories';
@@ -233,11 +235,13 @@ export function MethodEditorWorkspace({
   const chains = processingSections(detail.configuration.methodType);
   const scan = detail.configuration.methodType === 'Scan';
   const quant = detail.configuration.methodType === 'ScanningQuant' ? fields.scanningQuant : undefined;
-  const calibration = quant ? fields.calibration ?? calibrationFields() : undefined;
+  const discreteQuant = detail.configuration.methodType === 'WavelengthQuant' ? fields.wavelengthQuant : undefined;
+  const calibration = quant || discreteQuant ? fields.calibration ?? calibrationFields() : undefined;
+  const concentrationUnit = quant?.concentrationUnit ?? discreteQuant?.quant?.concentrationUnit ?? defaultWavelengthQuantSettings.concentrationUnit;
   const quantOrder = quant ? compareNumberDrafts(fields.startWavelengthInput, fields.endWavelengthInput, { min: 190, max: 1100 }) : undefined;
   const quantRange = quantOrder ? (quantOrder < 0
     ? `${fields.startWavelengthInput}–${fields.endWavelengthInput}` : `${fields.endWavelengthInput}–${fields.startWavelengthInput}`) : undefined;
-  const analysisSections = quant ? [
+  const analysisSections = calibration ? [
     ...chains.filter(({ key }) => key === 'preProcessChain'),
     { key: 'quant' as const, label: '比尔定律定量' },
     { key: 'calibration' as const, label: '校准' },
@@ -281,7 +285,7 @@ export function MethodEditorWorkspace({
   const useEnergy = isEnergyMode(fields.measurementMode);
   const model = detail.configuration.instrumentModel;
   const offline = Boolean(referenceProfile);
-  const wavelengthProgram = detail.configuration.methodType === 'WavelengthProgram';
+  const wavelengthProgram = detail.configuration.methodType === 'WavelengthProgram' || detail.configuration.methodType === 'WavelengthQuant';
   const timeDrive = fields.timeDrive;
   const timeSchedule = timeDrive && readTimeSchedule(timeDrive, model === nativeScanModel);
   const thermal = detail.configuration.methodType === 'ThermalDenaturation';
@@ -408,7 +412,7 @@ export function MethodEditorWorkspace({
   }
 
   function fieldFeedback(field: string) {
-    const helperText = fieldErrors[field] ?? (quant ? issues.find(issue => issue.path === field ||
+    const helperText = fieldErrors[field] ?? (calibration ? issues.find(issue => issue.path === field ||
       (field === quantPaths.signalStartNm && issue.path === legacyAnalyticalPath))?.message : undefined);
     return { error: Boolean(helperText), helperText };
   }
@@ -731,6 +735,7 @@ export function MethodEditorWorkspace({
 
             {section === 'acquisition' && wavelengthProgram && (
               <WavelengthProgramSection rows={fields.wavelengthRows ?? []}
+                referencedIds={discreteQuant ? referencedWavelengthIds(discreteQuant) : undefined}
                 onChange={rows => controller.setField('wavelengthRows', rows)}
                 batch={wavelengthBatch} onBatchChange={setWavelengthBatch}
                 fieldErrors={fieldErrors}
@@ -747,16 +752,18 @@ export function MethodEditorWorkspace({
             {section === 'acquisition' && quant && <ScanningQuantAcquisition
               fields={fields} value={quant} inputRef={setFieldRef} feedback={fieldFeedback} onChange={controller.setField}
               onSpeedChange={speedInput => controller.setField('scanningQuant', { ...quant, speedInput })} />}
-            {section === 'quant' && quant && calibration && <Stack spacing={1.5}>
-              <ScanningQuantSection value={quant} range={quantRange}
+            {section === 'quant' && calibration && <Stack spacing={1.5}>
+              {quant && <ScanningQuantSection value={quant} range={quantRange}
                 inputRef={setFieldRef} feedback={fieldFeedback}
-                onChange={(key, raw) => controller.setField('scanningQuant', { ...quant, [key]: raw })} />
+                onChange={(key, raw) => controller.setField('scanningQuant', { ...quant, [key]: raw })} />}
+              {discreteQuant && <WavelengthQuantSection value={discreteQuant} rows={fields.wavelengthRows ?? []}
+                inputRef={setFieldRef} feedback={fieldFeedback} onChange={next => controller.setField('wavelengthQuant', next)} />}
               <CalibrationModel value={calibration} inputRef={setFieldRef} feedback={fieldFeedback}
                 onChange={next => controller.setField('calibration', next)} />
             </Stack>}
-            {section === 'calibration' && quant && calibration && <MethodCalibrationSection value={calibration}
+            {section === 'calibration' && calibration && <MethodCalibrationSection value={calibration}
               inputRef={setFieldRef} feedback={fieldFeedback} onChange={next => controller.setField('calibration', next)}
-              template={fields.sampleTemplate} units={quant.concentrationUnit} visible={visible}
+              template={fields.sampleTemplate} units={concentrationUnit} visible={visible}
               editSeq={state.editSeq} requestPreview={controller.requestCalibrationPreview} />}
             {thermal && section === 'acquisition' && (
               <FormSection title="热变性 · 采集参数">

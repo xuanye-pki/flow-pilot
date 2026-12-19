@@ -106,26 +106,20 @@ internal static class MethodConfigurationRules
             }
         }
 
+        MethodCalibrationSettings? calibration = null;
         switch (configuration)
         {
             case ScanningQuantMethodConfiguration quant:
                 ScanningQuantRules.Validate(quant, issues);
-                if (quant.Calibration is { } calibration)
-                {
-                    var standards = quant.SampleTemplate?.Rows?.Where(row => row is { Type: "Standard" }).ToArray() ?? [];
-                    MethodCalibrationRules.Validate(calibration, standards, issues);
-                    if (issues.Count == 0 && !draftOnly)
-                        return new(true, null, null, issues, CalibrationPreview: MethodCalibrationRules.Preview(calibration, standards));
-                }
+                calibration = quant.Calibration;
                 break;
             case WavelengthProgramMethodConfiguration program:
                 CheckWavelengths(program.Wavelengths);
                 break;
             case WavelengthQuantMethodConfiguration quant:
                 CheckWavelengths(quant.Wavelengths);
-                Check(quant.AnalyticalWavelengthId != Guid.Empty &&
-                    quant.Wavelengths?.Any(w => w?.Id == quant.AnalyticalWavelengthId) == true,
-                    "analyticalWavelengthId", "定量波长必须引用当前方法的一项离散波长。");
+                WavelengthQuantRules.Validate(quant, issues);
+                calibration = quant.Calibration;
                 break;
             case TimeDriveMethodConfiguration time:
                 var count = TimeDriveRules.Validate(time, issues);
@@ -134,6 +128,14 @@ internal static class MethodConfigurationRules
                 Check(ValidNm(thermal.WavelengthNm), "wavelengthNm", "波长必须在 190 到 1100 nm 之间。");
                 MethodThermalRampRules.Validate(thermal.Ramp, issues);
                 break;
+        }
+
+        if (calibration is not null)
+        {
+            var standards = configuration.SampleTemplate?.Rows?.Where(row => row is { Type: "Standard" }).ToArray() ?? [];
+            MethodCalibrationRules.Validate(calibration, standards, issues);
+            if (issues.Count == 0 && !draftOnly)
+                return new(true, null, null, issues, CalibrationPreview: MethodCalibrationRules.Preview(calibration, standards));
         }
 
         return new(issues.Count == 0, null, null, issues);

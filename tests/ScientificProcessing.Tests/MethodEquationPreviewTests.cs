@@ -1,0 +1,153 @@
+using FlowPilot.Modules.ScientificProcessing.Contracts;
+
+namespace FlowPilot.Tests.ScientificProcessing;
+
+public sealed class MethodEquationPreviewTests
+{
+    [Theory]
+    [InlineData("2 + 3 * -4", -10d)]
+    [InlineData("(2+3)*4/2", 10d)]
+    [InlineData("8/4/2", 1d)]
+    [InlineData("-(-2)+.5e1", 7d)]
+    [InlineData("pI()*2", 6.283185307179586)]
+    [InlineData("Sqr(-3) + Sqrt(16) + LN(1) + EXP(0)", 14d)]
+    [InlineData("Log(100) + log(8, 2)", 5d)]
+    [InlineData("Min(9,5,7) + MAX(-3,-9)", 2d)]
+    [InlineData("Max(1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16)", 16d)]
+    public void NumericSubsetHasClosedSignaturesAndDeterministicPrecedence(string formula, double expected)
+    {
+        var result = MethodEquationPreview.Evaluate(formula, []);
+        Assert.Equal("Ready", result.State);
+        Assert.Equal("SampleCustom", result.Target);
+        Assert.Null(result.Rows);
+        Assert.Equal(expected, result.Scalar!.Value, 12);
+    }
+
+    // Spectrum UV 95cca4f, tests/processing.test.ts:850–883. Deliberately reverse the right operand's order.
+    [Fact]
+    public void ScopedVectorsAlignByOrdinalIdsPreservingMissingValuesAndFiniteReductions()
+    {
+        var a = Series("A", "Sample", "Abs", [("S1", 1), ("S2", 2), ("S3", null), ("S4", 4)]);
+        var b = Series("B", "Sample", "Abs", [("S4", 40), ("S3", 30), ("S2", null), ("S1", 10)], isResult: true);
+        var result = MethodEquationPreview.Evaluate("[a]+[B]", [a, b]);
+        Assert.Equal("SampleResult", result.Target);
+        Assert.Equal("Abs", result.Unit);
+        Assert.Equal(["S1", "S2", "S3", "S4"], result.Rows!.Select(row => row.SampleId));
+        Assert.Equal([11d, null, null, 44d], result.Rows!.Select(row => row.Value));
+        Assert.Equal("MissingNumericValue", result.Rows![1].Diagnostic!.Code);
+        Assert.Equal("MissingNumericValue", result.Rows[2].Diagnostic!.Code);
+        Assert.Equal(27.5, MethodEquationPreview.Evaluate("Mean([A]+[B])", [a, b]).Scalar);
+        Assert.Equal(23.33452377915607, MethodEquationPreview.Evaluate("SD([A]+[B])", [a, b]).Scalar!.Value, 12);
+        Assert.Equal(Math.Sqrt((11 * 11 + 44 * 44) / 2.0),
+            MethodEquationPreview.Evaluate("RMS([A]+[B])", [a, b]).Scalar!.Value, 12);
+    }
+
+    [Fact]
+    public void AllAndReferenceOperandsRetainThePrimaryDomainAndDoNotInventMeasurements()
+    {
+        var all = Series("A", "All", "Abs", [("same", 20), ("other", 30)]);
+        var sample = Series("S", "Sample", "Abs", [("absent", 10), ("same", 5)]);
+        var blank = Series("B", "Blank", "Abs", [("blank-1", 2), ("blank-2", null), ("blank-3", 4)]);
+        var standard = Series("T", "Standard", "Abs", [("same", 4)]);
+        var allAndSample = MethodEquationPreview.Evaluate("[A]+[S]", [all, sample]);
+        Assert.Equal("Sample", allAndSample.Target);
+        Assert.Collection(allAndSample.Rows!,
+            row => { Assert.Equal("absent", row.SampleId); Assert.Null(row.Value); Assert.Equal("MissingSampleValue", row.Diagnostic!.Code); },
+            row => Assert.Equal(new("same", 25), row));
+
+        Assert.Equal([new("absent", 7), new("same", 2)],
+            MethodEquationPreview.Evaluate("[S]-[B]", [sample, blank]).Rows);
+        Assert.Equal([new("absent", -7), new("same", -2)],
+            MethodEquationPreview.Evaluate("[B]-[S]", [sample, blank]).Rows);
+        Assert.Equal(["blank-1", "blank-2", "blank-3"],
+            MethodEquationPreview.Evaluate("[B]", [blank]).Rows!.Select(row => row.SampleId));
+        Assert.Equal([new("same", 1)],
+            MethodEquationPreview.Evaluate("[T]-[B]", [standard, blank]).Rows);
+        var withoutBlank = blank with { Rows = [new("blank-1", null)] };
+        Assert.All(MethodEquationPreview.Evaluate("[S]-[B]", [sample, withoutBlank]).Rows!,
+            row => { Assert.Null(row.Value); Assert.Equal("MissingReferenceValue", row.Diagnostic!.Code); });
+        Assert.Equal("StandardCustom", MethodEquationPreview.Evaluate("Mean([T])", [standard]).Target);
+        Assert.Equal("Standard", MethodEquationPreview.Evaluate("[T]+[T]", [standard]).Target);
+        Assert.Equal("StandardResult", MethodEquationPreview.Evaluate("[T]", [standard with { IsResult = true }]).Target);
+        Assert.Equal("IncompatibleScopes", MethodEquationPreview.Evaluate("[T]+[S]", [standard, sample]).Diagnostic!.Code);
+        Assert.Equal("IncompatibleScopes", MethodEquationPreview.Evaluate("[T]+[A]", [standard, all]).Diagnostic!.Code);
+        var nonMatching = Series("U", "Sample", "Abs", [("SAME", 9)]);
+        Assert.Equal("NoMatchingSamples", MethodEquationPreview.Evaluate("[S]+[U]", [sample, nonMatching]).Diagnostic!.Code);
+    }
+
+    [Fact]
+    public void NumericDomainErrorsStayDistinctFromMissingAndDoNotReplaceValuesWithZeros()
+    {
+        var a = Series("A", "Sample", null, [("S1", -1), ("S2", 0), ("S3", null), ("S4", 4)]);
+        var root = MethodEquationPreview.Evaluate("sqrt([A])", [a]);
+        Assert.Equal("Ready", root.State);
+        Assert.Collection(root.Rows!,
+            row =>
+            {
+                Assert.Equal("S1", row.SampleId);
+                Assert.Null(row.Value);
+                Assert.Equal(new("InvalidNumericDomain", "Sqrt is undefined for this input.", 0, 4), row.Diagnostic);
+            },
+            row => Assert.Equal(new("S2", 0), row),
+            row =>
+            {
+                Assert.Equal("S3", row.SampleId);
+                Assert.Null(row.Value);
+                Assert.Equal("MissingNumericValue", row.Diagnostic!.Code);
+                Assert.Equal((5, 3), (row.Diagnostic.Start, row.Diagnostic.Length));
+            },
+            row => Assert.Equal(new("S4", 2), row));
+        var ratio = MethodEquationPreview.Evaluate("2/[A]", [a]);
+        Assert.Equal(new("DivisionByZero", "Cannot divide by zero.", 1, 1), ratio.Rows![1].Diagnostic);
+        Assert.Equal("MissingNumericValue", ratio.Rows[2].Diagnostic!.Code);
+        var scalar = MethodEquationPreview.Evaluate("1/0", []);
+        Assert.Equal("Invalid", scalar.State);
+        Assert.Equal(1, scalar.Diagnostic!.Start);
+        Assert.Equal("SampleCustom", scalar.Target);
+        Assert.Equal("InsufficientNumericValues", MethodEquationPreview.Evaluate("SD(0)", []).Diagnostic!.Code);
+        Assert.Equal("NonFiniteResult", MethodEquationPreview.Evaluate("Exp(1000)", []).Diagnostic!.Code);
+        var b = a with { Name = "B", Unit = "nm" };
+        Assert.Equal("UnitMismatch", MethodEquationPreview.Evaluate("[A]+[B]", [a, b]).Diagnostic!.Code);
+        Assert.Equal("DimensionlessInputRequired", MethodEquationPreview.Evaluate("Sqr([B])", [a, b]).Diagnostic!.Code);
+        Assert.Equal("nm", MethodEquationPreview.Evaluate("2*[B]", [b]).Unit);
+    }
+
+    [Theory]
+    [InlineData("   ", "Pending", "EmptyFormula", 3, 0)]
+    [InlineData("  [Concentration] + 1", "Pending", "UnboundOperand", 2, 15)]
+    [InlineData("  [Concentration] + @", "Invalid", "UnexpectedToken", 20, 1)]
+    [InlineData("  Mean(1,2)", "Unsupported", "SignatureUnavailable", 2, 4)]
+    [InlineData("Yval([All],260)", "Unsupported", "FunctionUnavailable", 0, 4)]
+    [InlineData("MetaD([Spectrum],1)", "Unsupported", "FunctionUnavailable", 0, 5)]
+    [InlineData("2^3", "Unsupported", "SyntaxUnavailable", 1, 1)]
+    [InlineData("NoSuchFunction(2)", "Invalid", "UnknownFunction", 0, 14)]
+    [InlineData("Pi(2)", "Invalid", "WrongArgumentCount", 0, 2)]
+    [InlineData("Ln([Column]+)", "Invalid", "UnexpectedToken", 12, 1)]
+    [InlineData("1 + (2", "Invalid", "UnexpectedToken", 6, 0)]
+    [InlineData("1e++1", "Invalid", "InvalidNumber", 0, 3)]
+    public void BoundedParserPreservesRawUtf16DiagnosticPositions(string formula, string state, string code, int start, int len)
+    {
+        var result = MethodEquationPreview.Evaluate(formula, []);
+        Assert.Equal(state, result.State);
+        Assert.Equal("Pending", result.Target);
+        Assert.Equal(code, result.Diagnostic!.Code);
+        Assert.Equal((start, len), (result.Diagnostic.Start, result.Diagnostic.Length));
+    }
+
+    [Fact]
+    public void MaintainPublishedInventoryWithoutClaimingUnsupportedSignatures()
+    {
+        var functions = MethodEquationPreview.Functions;
+        Assert.Equal(47, functions.Count);
+        Assert.Equal(new[] { 20, 6, 21 }, functions.GroupBy(x => x.Category).Select(c => c.Count()));
+        Assert.Equal(47, functions.Select(f => f.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Equal(new[] { "Mean", "SD", "RMS", "Exp", "Log", "Ln", "Sqr", "Sqrt", "Pi", "Max", "Min" },
+            functions.Where(f => f.SupportsOfflinePreview).Select(f => f.Name));
+        Assert.Equal("FormulaTooDeep", MethodEquationPreview.Evaluate(new string('(', 33) + "1" + new string(')', 33), []).Diagnostic!.Code);
+        Assert.Equal("TooManyFunctionArguments", MethodEquationPreview.Evaluate("Max(" + string.Join(',', Enumerable.Repeat("1", 17)) + ")", []).Diagnostic!.Code);
+    }
+
+    private static EquationPreviewInput Series(string name, string scope, string? unit, (string Id, double? Value)[] values,
+        bool isResult = false) => new(name, scope, unit, isResult, true, null,
+            values.Select(value => new EquationPreviewRow(value.Id, value.Value)).ToArray());
+}

@@ -333,6 +333,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/methods/equation-functions": {
+    get: operations["ListMethodEquationFunctions"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/methods/equation-preview": {
+    post: operations["PreviewMethodEquation"];
+    get?: never;
+    put?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/methods/{methodId}/archive-preview": {
     get: operations["GetMethodArchivePreview"];
     put?: never;
@@ -865,6 +885,52 @@ export interface components {
       activeOperationId: null | string;
       blockingReasons: components["schemas"]["HostBlockingReasonHttpDto"][];
     };
+    EquationFunctionCapability: {
+      name: string;
+      category: string;
+      spectrumUvMinArguments: number;
+      spectrumUvMaxArguments: number;
+      previewMaxArguments: null | number;
+      supportsOfflinePreview?: boolean;
+    };
+    EquationFunctionCatalogResponse: {
+      version: string;
+      functions: components["schemas"]["EquationFunctionCapability"][];
+    };
+    EquationPreviewDiagnostic: {
+      code: string;
+      message: string;
+      start: number;
+      length: number;
+    };
+    EquationPreviewInputRow: {
+      sampleId: string;
+      value: null | number;
+    };
+    EquationPreviewOperandValues: {
+      name: string;
+      scalar: null | number;
+      rows: null | components["schemas"]["EquationPreviewInputRow"][];
+    };
+    EquationPreviewRequest: {
+      equation: components["schemas"]["MethodEquationDefinition"];
+      values: components["schemas"]["EquationPreviewOperandValues"][];
+    };
+    EquationPreviewResult: {
+      state: string;
+      target: string;
+      shape?: null | string;
+      scope?: null | string;
+      unit?: null | string;
+      scalar?: null | number;
+      rows?: null | components["schemas"]["EquationPreviewRow"][];
+      diagnostic?: null | components["schemas"]["EquationPreviewDiagnostic"];
+    };
+    EquationPreviewRow: {
+      sampleId: string;
+      value: null | number;
+      diagnostic?: null | components["schemas"]["EquationPreviewDiagnostic"];
+    };
     ExecutedStepVersion: {
       processorId: string;
       processorVersion: string;
@@ -1185,6 +1251,8 @@ export interface components {
       methodType: "WavelengthQuant";
       wavelengths: components["schemas"]["MethodWavelength"][];
       analyticalWavelengthId: string;
+      quant?: null | components["schemas"]["WavelengthQuantSettings"];
+      calibration?: null | components["schemas"]["MethodCalibrationSettings"];
       schemaVersion: number;
       instrumentModel: string;
       sampleTemplate?: null | components["schemas"]["MethodSampleTemplate"];
@@ -1200,6 +1268,18 @@ export interface components {
       operation: string;
       sourceMethodId: string;
       sourceDraftVersion: number;
+    };
+    MethodEquationDefinition: {
+      kind: string;
+      text: string;
+      operands: components["schemas"]["MethodEquationOperand"][];
+    };
+    MethodEquationOperand: {
+      name: string;
+      shape: string;
+      scope: string;
+      unit?: null | string;
+      isResult?: boolean;
     };
     MethodFolderDeleteImpact: {
       folderIds: string[];
@@ -1288,6 +1368,7 @@ export interface components {
       enabled: boolean;
       dependsOn: string[];
       parameters: Record<string, string>;
+      equation?: null | components["schemas"]["MethodEquationDefinition"];
     };
     MethodPublicationSnapshot: {
       draftVersion: number;
@@ -1825,6 +1906,15 @@ export interface components {
       wavelengthDecimalText?: null | components["schemas"]["MethodWavelengthDecimalText"][];
       timeDriveDecimalText?: null | components["schemas"]["MethodTimeDriveDecimalText"][];
       scanningQuantDecimalText?: null | components["schemas"]["ScanningQuantDecimalText"];
+    };
+    WavelengthQuantSettings: {
+      componentName: string;
+      concentrationUnit: string;
+      ordinateMode: string;
+      baselineMode: string;
+      signalEndWavelengthId: null | string;
+      basePoint1WavelengthId: null | string;
+      basePoint2WavelengthId: null | string;
     };
     WavelengthScanMethodDetail: {
       methodId: string;
@@ -3922,6 +4012,56 @@ export interface operations {
         };
       };
       422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  ListMethodEquationFunctions: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["EquationFunctionCatalogResponse"];
+        };
+      };
+    };
+  };
+  PreviewMethodEquation: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["EquationPreviewRequest"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["EquationPreviewResult"];
+        };
+      };
+      400: {
         headers: {
           [name: string]: unknown;
         };

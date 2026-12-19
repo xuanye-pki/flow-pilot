@@ -7,13 +7,13 @@ internal static class WavelengthDecimalWire
 {
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
-    // Preserve the historic numeric contract and stored receipts. Browser-facing Program details
+    // Preserve the historic numeric contract and stored receipts. Browser-facing discrete method details
     // additionally carry the exact decimal string, which JSON.parse cannot retain as a number.
     public static WavelengthScanMethodDetail Project(WavelengthScanMethodDetail detail) =>
-        detail.Configuration is WavelengthProgramMethodConfiguration program
+        GetRows(detail.Configuration) is { } rows && rows.All(row => row is not null)
             ? detail with
             {
-                WavelengthDecimalText = program.Wavelengths
+                WavelengthDecimalText = rows
                     .Select(row => new MethodWavelengthDecimalText(row.Id, Format(row.WavelengthNm))).ToArray(),
             }
             : detail;
@@ -22,16 +22,15 @@ internal static class WavelengthDecimalWire
         MethodConfiguration configuration, IReadOnlyList<MethodWavelengthDecimalText>? decimalText)
     {
         if (decimalText is null or { Count: 0 }) return (configuration, null);
-        if (configuration is not WavelengthProgramMethodConfiguration { Wavelengths: { Count: > 0 and <= 1000 } } program ||
-            decimalText.Count > program.Wavelengths.Count)
-            return Invalid(configuration, "configuration.wavelengths", "精确波长文本只能引用同一离散波长程序中的行。");
+        if (GetRows(configuration) is not { Count: > 0 and <= 1000 } source || decimalText.Count > source.Count)
+            return Invalid(configuration, "configuration.wavelengths", "精确波长文本只能引用同一离散波长方法中的行。");
 
         var textById = new Dictionary<Guid, string>();
         foreach (var item in decimalText)
             if (item is null || item.Id == Guid.Empty || !textById.TryAdd(item.Id, item.Text))
                 return Invalid(configuration, "configuration.wavelengths", "精确波长文本必须使用不重复的有效行标识。");
 
-        var rows = program.Wavelengths.ToArray();
+        var rows = source.ToArray();
         var used = 0;
         for (var i = 0; i < rows.Length; i++)
         {
@@ -48,8 +47,20 @@ internal static class WavelengthDecimalWire
         if (used != textById.Count)
             return Invalid(configuration, "configuration.wavelengths", "精确波长文本引用了不存在的行。");
 
-        return (program with { Wavelengths = rows }, null);
+        return (configuration switch
+        {
+            WavelengthProgramMethodConfiguration program => program with { Wavelengths = rows },
+            WavelengthQuantMethodConfiguration quant => quant with { Wavelengths = rows },
+            _ => configuration,
+        }, null);
     }
+
+    private static IReadOnlyList<MethodWavelength>? GetRows(MethodConfiguration configuration) => configuration switch
+    {
+        WavelengthProgramMethodConfiguration program => program.Wavelengths,
+        WavelengthQuantMethodConfiguration quant => quant.Wavelengths,
+        _ => null,
+    };
 
     private static string Format(decimal value) => value.ToString("G29", Invariant);
 
