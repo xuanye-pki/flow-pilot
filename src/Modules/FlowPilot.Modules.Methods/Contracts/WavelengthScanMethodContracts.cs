@@ -103,7 +103,8 @@ public sealed record WavelengthScanMethodDetail(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ArchivedAtUtc = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodWavelengthDecimalText>? WavelengthDecimalText = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? LibraryVersion = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodTimeDriveDecimalText>? TimeDriveDecimalText = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodTimeDriveDecimalText>? TimeDriveDecimalText = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ScanningQuantDecimalText? ScanningQuantDecimalText = null);
 
 public sealed record WavelengthScanMethodRevision(
     Guid RevisionId,
@@ -161,7 +162,8 @@ public sealed record CreateMethodDraftRequest(
     MethodDraftOrigin? Origin = null,
     CreateMethodFolderRequest? NewFolder = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodWavelengthDecimalText>? WavelengthDecimalText = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodTimeDriveDecimalText>? TimeDriveDecimalText = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodTimeDriveDecimalText>? TimeDriveDecimalText = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ScanningQuantDecimalText? ScanningQuantDecimalText = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MethodDraftOrigin(
@@ -176,7 +178,8 @@ public sealed record SaveMethodDraftRequest(
     [property: JsonRequired] MethodConfiguration Configuration,
     string? Description = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodWavelengthDecimalText>? WavelengthDecimalText = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodTimeDriveDecimalText>? TimeDriveDecimalText = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodTimeDriveDecimalText>? TimeDriveDecimalText = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ScanningQuantDecimalText? ScanningQuantDecimalText = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ValidateMethodDraftRequest(
@@ -184,7 +187,8 @@ public sealed record ValidateMethodDraftRequest(
     [property: JsonRequired] MethodConfiguration Configuration,
     string? Description = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodWavelengthDecimalText>? WavelengthDecimalText = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodTimeDriveDecimalText>? TimeDriveDecimalText = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodTimeDriveDecimalText>? TimeDriveDecimalText = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ScanningQuantDecimalText? ScanningQuantDecimalText = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PublishWavelengthScanMethodRequest(

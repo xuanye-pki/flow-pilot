@@ -6,7 +6,7 @@ import type { ChainKey } from './processing/processingChains';
 
 export interface MethodEditorIssue extends FormIssue {
   /** Resolve an indexed server diagnostic to this stable editor identity before rendering it. */
-  target?: { kind: 'row' | 'column' | 'step' | 'wavelength'; id: string; field: string };
+  target?: { kind: 'row' | 'column' | 'step' | 'wavelength' | 'ramp'; id: string; field: string };
 }
 
 export type MethodIssueLocation = Pick<MethodEditorIssue, 'path' | 'target'>;
@@ -17,7 +17,13 @@ export function resolveMethodIssueTarget(
   samples: { rows: readonly Identified[]; columns: readonly Identified[] } | null | undefined,
   processing: Record<ChainKey, readonly Identified[]> | null | undefined,
   wavelengths?: readonly Identified[],
+  rampRows?: readonly Identified[],
 ): MethodEditorIssue['target'] {
+  const ramp = /^configuration\.ramp\[(\d+)\]\.(.+)$/u.exec(path);
+  if (ramp) {
+    const row = rampRows?.[Number(ramp[1])];
+    return row ? { kind: 'ramp', id: row.id, field: ramp[2] === 'id' ? 'startTemperatureC' : ramp[2] } : undefined;
+  }
   const wavelength = /^configuration\.wavelengths\[(\d+)\](?:\.(.+))?$/u.exec(path);
   if (wavelength) {
     const row = wavelengths?.[Number(wavelength[1])];

@@ -12,6 +12,7 @@ import { nativeScanModel, scanModels, type NewMethodDraft } from './methodEditor
 import type { FolderId } from './methodFolderPreferences';
 import { folderPath } from './methodFolderUi';
 import { methodTypeLabels } from './methodTypes';
+import { supportsOfflineThermal } from './thermalRamp';
 import { StagedMethodFolder } from './StagedMethodFolder';
 
 interface NewMethodDialogProps {
@@ -52,7 +53,8 @@ export function NewMethodDialog({
   const cloneConfiguration = persisted.data?.configuration.methodType === 'Scan' ? persisted.data.configuration : undefined;
   const staleSource = persisted.data && persisted.data.draftVersion !== source?.draftVersion;
   const canSubmit = !!name.trim() && destinationReady && (!stageFolder || !!newFolderName.trim()) &&
-    (mode === 'blank' || Boolean(source && cloneConfiguration && !staleSource && !persisted.isFetching));
+    (mode === 'blank' ? methodType !== 'ThermalDenaturation' || supportsOfflineThermal(model)
+      : Boolean(source && cloneConfiguration && !staleSource && !persisted.isFetching));
 
   function chooseSource(row: WavelengthScanMethodSummary) {
     setSource(row);
@@ -92,7 +94,11 @@ export function NewMethodDialog({
             <Stack spacing={0.5}>
               <Typography id="new-method-model-label" variant="subtitle2">目标仪器型号</Typography>
               <ToggleButtonGroup aria-labelledby="new-method-model-label" exclusive size="small" value={model}
-                onChange={(_, selection: typeof model | null) => { if (selection) setModel(selection); }}
+                onChange={(_, selection: typeof model | null) => {
+                  if (!selection) return;
+                  setModel(selection);
+                  if (methodType === 'ThermalDenaturation' && !supportsOfflineThermal(selection)) setMethodType('Scan');
+                }}
                 sx={{ '& .MuiToggleButton-root': { flex: 1, lineHeight: 1.3, px: 0.5 },
                   '& .MuiToggleButton-root.Mui-selected': { color: 'primary.main', bgcolor: 'action.selected' } }}>
                 {scanModels.map(item => <ToggleButton key={item} value={item}>{item}</ToggleButton>)}
@@ -101,17 +107,18 @@ export function NewMethodDialog({
             <FormControl>
               <FormLabel id="new-method-type-label">方法类型</FormLabel>
               <RadioGroup aria-labelledby="new-method-type-label" value={methodType}
-                onChange={(_, value) => { if (value === 'Scan' || value === 'WavelengthProgram' || value === 'TimeDrive') setMethodType(value); }}
+                onChange={(_, value) => { if (value === 'Scan' || value === 'WavelengthProgram' || value === 'TimeDrive' || value === 'ScanningQuant' || (value === 'ThermalDenaturation' && supportsOfflineThermal(model))) setMethodType(value); }}
                 sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 0.5, mt: 0.5 }}>
                 {Object.entries(methodTypeLabels).map(([type, label]) => (
-                  <FormControlLabel key={type} value={type} control={<Radio size="small" />} disabled={type !== 'Scan' && type !== 'WavelengthProgram' && type !== 'TimeDrive'} label={label}
+                  <FormControlLabel key={type} value={type} control={<Radio size="small" />} disabled={type !== 'Scan' && type !== 'WavelengthProgram' && type !== 'TimeDrive' && type !== 'ScanningQuant' && (type !== 'ThermalDenaturation' || !supportsOfflineThermal(model))} label={label}
                     sx={{ m: 0, pr: 1, border: 1, borderColor: 'divider', borderRadius: 1,
                       ...(type === methodType && { bgcolor: 'action.selected', borderColor: 'primary.main', color: 'primary.main' }) }} />
                 ))}
               </RadioGroup>
             </FormControl>
             <Typography variant="caption" color="text.secondary">
-              {model === nativeScanModel ? 'Lambda 35 Peak 不支持热变性。' : '此型号的 Scan 方法仅供离线编辑。'}
+              {model === nativeScanModel ? 'Lambda 35 Peak 不支持热变性。'
+                : methodType === 'ThermalDenaturation' ? '热变性仅供离线配置，不支持发布执行。' : '此型号的 Scan 方法仅供离线编辑。'}
               其他方法类型等待各自的专用编辑器接通。
             </Typography>
           </> : <>

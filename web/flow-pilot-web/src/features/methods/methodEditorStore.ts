@@ -1,4 +1,6 @@
 import { consistentTimeDriveProjection, defaultTimeDrive, readTimeDriveDraft, timeDriveFieldsFromConfiguration, type TimeDriveConfiguration, type TimeDriveDecimalText, type TimeDriveFields } from './timeDriveDraft';
+import { defaultScanningQuant, fieldsFromQuant, hasConsistentQuantProjection, parseScanningQuant, quantAfterSave, type ScanningQuantConfiguration, type ScanningQuantDecimalText, type ScanningQuantFields } from './scanningQuantDraft';
+import { defaultThermalStage, readThermalDraft, readThermalWavelength, supportsOfflineThermal, thermalDraftFrom, type ThermalConfiguration, type ThermalDraftRow } from './thermalRamp';
 import { cycleFieldsFromSettings, defaultCycleFields, parseCycleDraft, type ScanCycleDraftFields } from './scanCycleDraft';
 import type { ProcessingConfiguration } from './processing/processingChains';
 import { rememberFolder } from './methodFolderPreferences';
@@ -8,7 +10,7 @@ import { assignSampleCells, type MethodAccessories } from './methodAccessories';
 import type { SampleTemplate } from './methodSampleTemplate';
 import { createStore } from 'zustand/vanilla';
 import { ApiError } from '../../infrastructure/http/apiError';
-import { parseNumberDraft } from '../../shared/ui/inputs/numberDraft';
+import { parseNumberDraft, shiftDecimal } from '../../shared/ui/inputs/numberDraft';
 import type { DocumentSession } from '../../workbench/sessions/useDocumentSessions';
 import {
   MethodCommandError,
@@ -30,7 +32,7 @@ export const scanModels = [nativeScanModel, 'Lambda 365+', 'Lambda 365', 'Lambda
 export const isEnergyMode = (mode: string) => mode === 'E1' || mode === 'E2';
 
 export type ScanMethodDetail = WavelengthScanMethodDetail & { configuration: ScanConfiguration };
-export type EditableMethodConfiguration = ScanConfiguration | WavelengthProgramConfiguration | TimeDriveConfiguration;
+export type EditableMethodConfiguration = ScanConfiguration | WavelengthProgramConfiguration | TimeDriveConfiguration | ScanningQuantConfiguration | ThermalConfiguration;
 export type EditableMethodDetail = WavelengthScanMethodDetail & { configuration: EditableMethodConfiguration };
 
 export function scanConfiguration(acquisition: MpWavelengthScanParameters): ScanConfiguration {
@@ -39,6 +41,13 @@ export function scanConfiguration(acquisition: MpWavelengthScanParameters): Scan
 
 function readEditableDetail(detail: WavelengthScanMethodDetail): EditableMethodDetail {
   const config = detail.configuration;
+  if (config.methodType === 'ScanningQuant' && config.acquisition && scanModels.some(model => model === config.instrumentModel)) {
+    if (detail.methodId && !hasConsistentQuantProjection(config, detail.scanningQuantDecimalText))
+      throw new UnsupportedMethodEditorError('服务器未提供完整且一致的扫描定量精度信息。为避免改写已有数据，本方法暂不能编辑。');
+    return { ...detail, configuration: config };
+  }
+  if (config.methodType === 'ThermalDenaturation' && supportsOfflineThermal(config.instrumentModel) && Array.isArray(config.ramp))
+    return { ...detail, configuration: config };
   if (config.methodType === 'WavelengthProgram' && scanModels.some(model => model === config.instrumentModel) && Array.isArray(config.wavelengths)) {
     const projection = detail.wavelengthDecimalText ?? [];
     const exact = new Map(projection.map(row => [row.id, row.text]));
@@ -74,6 +83,9 @@ export interface MethodFormFields extends ScanCycleDraftFields {
   wavelengthRows?: readonly WavelengthDraftRow[];
   timeDrive?: TimeDriveFields;
   temperatureDraftInputs?: TemperatureDraftInputs;
+  scanningQuant?: ScanningQuantFields;
+  thermalWavelengthInput?: string;
+  thermalRows?: readonly ThermalDraftRow[];
   accessories?: MethodAccessories | null;
   startWavelengthInput: string;
   endWavelengthInput: string;
@@ -152,6 +164,10 @@ const defaultParameters: MpWavelengthScanParameters = {
 
 function unsavedDetail(draft: NewMethodDraft, capabilities: Lambda35PeakCapabilities, profile: ReferenceScanProfile | null): EditableMethodDetail {
   const program = draft.methodType === 'WavelengthProgram';
+  const quant = draft.methodType === 'ScanningQuant';
+  const thermal = draft.methodType === 'ThermalDenaturation';
+  if (thermal && (!draft.instrumentModel || !supportsOfflineThermal(draft.instrumentModel)))
+    throw new UnsupportedMethodEditorError('此型号不支持热变性。');
   return {
     methodId: '',
     methodCode: '',
@@ -160,10 +176,13 @@ function unsavedDetail(draft: NewMethodDraft, capabilities: Lambda35PeakCapabili
     acquisitionType: draft.methodType !== 'Scan' || profile ? null : capabilities.acquisitionType,
     methodType: draft.methodType,
     draftVersion: 0,
-    configuration: draft.configuration ? structuredClone(draft.configuration) : program ? {
+    configuration: draft.configuration ? structuredClone(draft.configuration) : thermal ? {
+      methodType: 'ThermalDenaturation', schemaVersion: 1, instrumentModel: draft.instrumentModel!,
+      wavelengthNm: 260, ramp: [defaultThermalStage()],
+    } : program ? {
       methodType: 'WavelengthProgram', schemaVersion: 1, instrumentModel: draft.instrumentModel ?? nativeScanModel,
       wavelengths: defaultWavelengthProgramRows(),
-    } : draft.methodType === 'TimeDrive' ? defaultTimeDrive(draft.instrumentModel ?? nativeScanModel) : profile ? {
+    } : draft.methodType === 'TimeDrive' ? defaultTimeDrive(draft.instrumentModel ?? nativeScanModel) : quant ? defaultScanningQuant(draft.instrumentModel ?? nativeScanModel) : profile ? {
       methodType: 'Scan',
       schemaVersion: 1,
       instrumentModel: profile.targetModel,
@@ -207,6 +226,25 @@ export function fieldsFromDetail(detail: EditableMethodDetail): MethodFormFields
     processing: detail.configuration.processing,
     timeDrive: timeDriveFieldsFromConfiguration(detail.configuration, detail.timeDriveDecimalText),
   };
+  if (detail.configuration.methodType === 'ScanningQuant') {
+    const a = detail.configuration.acquisition;
+    const exact = detail.scanningQuantDecimalText;
+    return { ...emptyFields, name: detail.name, description: detail.description ?? '',
+      sampleTemplate: detail.configuration.sampleTemplate, processing: detail.configuration.processing, accessories: detail.configuration.accessories,
+      startWavelengthInput: exact?.startWavelengthNm ?? String(a.startWavelengthNm),
+      endWavelengthInput: exact?.endWavelengthNm ?? String(a.endWavelengthNm),
+      intervalInput: exact?.intervalNm ?? (shiftDecimal(String(a.intervalNm), 0) ?? String(a.intervalNm)),
+      scanningQuant: fieldsFromQuant(detail.configuration, exact) };
+  }
+  if (detail.configuration.methodType === 'ThermalDenaturation') {
+    const config = detail.configuration;
+    return {
+      ...emptyFields, name: detail.name, description: detail.description ?? '',
+      sampleTemplate: config.sampleTemplate, processing: config.processing, accessories: config.accessories,
+      thermalWavelengthInput: String(config.wavelengthNm),
+      thermalRows: config.ramp.map(thermalDraftFrom),
+    };
+  }
   if (detail.configuration.methodType === 'WavelengthProgram') {
     const exact = new Map(detail.wavelengthDecimalText?.map(row => [row.id, row.text]));
     return {
@@ -257,16 +295,47 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
   configuration: EditableMethodConfiguration | null;
   wavelengthDecimalText?: WavelengthDecimalText[];
   timeDriveDecimalText?: TimeDriveDecimalText[];
+  scanningQuantDecimalText?: ScanningQuantDecimalText;
   issues: MethodValidationIssue[];
 } {
   const issues: MethodValidationIssue[] = [];
   const trimmedName = fields.name.trim();
   const cycleDraft = parseCycleDraft(fields);
-  if (!previewOnly) issues.push(...cycleDraft.issues, ...temperatureDraftIssues(fields.accessories?.peltier, fields.temperatureDraftInputs));
+  if (!previewOnly) {
+    if (base.methodType === 'Scan') issues.push(...cycleDraft.issues);
+    issues.push(...temperatureDraftIssues(fields.accessories?.peltier, fields.temperatureDraftInputs));
+  }
   if (!previewOnly && !trimmedName) {
     issues.push({ severity: 'error', field: 'name', code: 'InvalidMethodName', message: '方法名称不能为空。' });
   }
 
+  if (base.methodType === 'ScanningQuant') {
+    const parsed = parseScanningQuant(base, fields, fields.scanningQuant ?? fieldsFromQuant(base));
+    issues.push(...parsed.issues);
+    return { name: trimmedName, description: fields.description.trim() || null, issues,
+      scanningQuantDecimalText: parsed.decimalText,
+      configuration: !parsed.configuration || issues.length ? null : {
+        ...parsed.configuration,
+        ...(fields.sampleTemplate === undefined ? {} : { sampleTemplate: fields.sampleTemplate }),
+        ...(fields.processing === undefined ? {} : { processing: fields.processing }),
+        ...(fields.accessories === undefined ? {} : { accessories: fields.accessories }),
+      } };
+  }
+
+  if (base.methodType === 'ThermalDenaturation') {
+    const wave = readThermalWavelength(fields.thermalWavelengthInput ?? '');
+    const ramp = readThermalDraft(fields.thermalRows ?? [], base.ramp);
+    issues.push(...wave.issues, ...ramp.issues);
+    return {
+      name: trimmedName, description: fields.description.trim() || null, issues,
+      configuration: issues.length || wave.value === null ? null : {
+        ...base, wavelengthNm: wave.value, ramp: ramp.stages,
+        ...(fields.accessories === undefined ? {} : { accessories: fields.accessories }),
+        ...(fields.sampleTemplate === undefined ? {} : { sampleTemplate: fields.sampleTemplate }),
+        ...(fields.processing === undefined ? {} : { processing: fields.processing }),
+      },
+    };
+  }
   if (base.methodType === 'WavelengthProgram') {
     const { values, issues: wavelengthIssues, decimalText } = readWavelengthDraft(fields.wavelengthRows ?? []);
     issues.push(...wavelengthIssues);
@@ -368,11 +437,20 @@ export function isMethodDirty(detail: EditableMethodDetail | null, fields: Metho
   // A new method exists only locally until its first save.
   if (isUnsavedMethod(detail)) return true;
   const savedFields = fieldsFromDetail(detail);
+  if (detail.configuration.methodType === 'ScanningQuant') {
+    const candidate = parseDraftInputs(fields, detail.configuration);
+    const saved = parseDraftInputs(savedFields, detail.configuration);
+    return !candidate.configuration || candidate.name !== saved.name || candidate.description !== saved.description ||
+      JSON.stringify(candidate.configuration) !== JSON.stringify(saved.configuration) ||
+      JSON.stringify(candidate.scanningQuantDecimalText) !== JSON.stringify(saved.scanningQuantDecimalText);
+  }
   const candidateCycles = parseCycleDraft(fields);
 
   return (
     candidateCycles.issues.length > 0
     || JSON.stringify(candidateCycles.settings) !== JSON.stringify(parseCycleDraft(savedFields).settings)
+    || fields.thermalWavelengthInput !== savedFields.thermalWavelengthInput
+    || JSON.stringify(fields.thermalRows ?? null) !== JSON.stringify(savedFields.thermalRows ?? null)
     || JSON.stringify(fields.wavelengthRows ?? null) !== JSON.stringify(savedFields.wavelengthRows ?? null)
     || JSON.stringify(fields.timeDrive ?? null) !== JSON.stringify(savedFields.timeDrive ?? null)
     || JSON.stringify(fields.processing ?? null) !== JSON.stringify(savedFields.processing ?? null)
@@ -655,6 +733,7 @@ export function createMethodEditorController(
             name: parsed.name,
             description: parsed.description,
             configuration: parsed.configuration,
+            ...(parsed.scanningQuantDecimalText ? { scanningQuantDecimalText: parsed.scanningQuantDecimalText } : {}),
             ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
             ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
           },
@@ -667,6 +746,7 @@ export function createMethodEditorController(
             name: parsed.name,
             description: parsed.description,
             configuration: parsed.configuration!,
+            ...(parsed.scanningQuantDecimalText ? { scanningQuantDecimalText: parsed.scanningQuantDecimalText } : {}),
             ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
             ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
           }));
@@ -679,11 +759,14 @@ export function createMethodEditorController(
       }
       if (store.getState().methodId !== methodId) return false;
       const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
+      const savedFields = fieldsFromDetail(saved);
       store.setState((prev) => ({
         detail: saved,
         firstSaveRecovery: null,
         fields: hasNewerEdits ? prev.fields : {
-          ...fieldsFromDetail(saved),
+          ...savedFields,
+          ...(savedFields.scanningQuant && prev.fields.scanningQuant
+            ? { scanningQuant: quantAfterSave(savedFields.scanningQuant, prev.fields.scanningQuant) } : {}),
           // A hidden, unfinished interval is a local edit, never a persisted timing value.
           ...(!parseCycleDraft(prev.fields).timed && parseNumberDraft(prev.fields.cycleIntervalInput, { min: 1 }).status !== 'valid'
             ? { cycleIntervalInput: prev.fields.cycleIntervalInput } : {}),
@@ -797,6 +880,7 @@ export function createMethodEditorController(
         name: parsed.name,
         description: parsed.description,
         configuration: parsed.configuration,
+        ...(parsed.scanningQuantDecimalText ? { scanningQuantDecimalText: parsed.scanningQuantDecimalText } : {}),
         ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
         ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
       });
@@ -983,6 +1067,7 @@ export function createMethodEditorController(
       pendingOrdinaryCopy ??= {
         requestId: crypto.randomUUID(), name: parsed.name, description: parsed.description,
         configuration: parsed.configuration!, folderId: input.folderId, newFolder: input.newFolder,
+        ...(parsed.scanningQuantDecimalText ? { scanningQuantDecimalText: parsed.scanningQuantDecimalText } : {}),
         ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
         ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
         origin: { operation: 'SaveAs', sourceMethodId: state.detail.methodId, sourceDraftVersion: state.detail.draftVersion },
@@ -1032,6 +1117,7 @@ export function createMethodEditorController(
             name: newName,
             description: parsed.description,
             configuration: parsed.configuration!,
+            ...(parsed.scanningQuantDecimalText ? { scanningQuantDecimalText: parsed.scanningQuantDecimalText } : {}),
             ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
             ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
             requestId: crypto.randomUUID(),

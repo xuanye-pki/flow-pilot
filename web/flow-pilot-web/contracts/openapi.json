@@ -4915,6 +4915,16 @@
             "items": {
               "$ref": "#/components/schemas/MethodTimeDriveDecimalText"
             }
+          },
+          "scanningQuantDecimalText": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScanningQuantDecimalText"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -6237,6 +6247,16 @@
             "type": "number",
             "format": "double"
           },
+          "quant": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScanningQuantSettings"
+              }
+            ]
+          },
           "schemaVersion": {
             "type": "integer",
             "format": "int32"
@@ -7359,6 +7379,41 @@
               "number"
             ],
             "format": "double"
+          },
+          "startTemperatureC": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "intervalTemperatureC": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "toleranceTemperatureC": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "waitSeconds": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "cycles": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         },
         "additionalProperties": false
@@ -8695,6 +8750,16 @@
             "items": {
               "$ref": "#/components/schemas/MethodTimeDriveDecimalText"
             }
+          },
+          "scanningQuantDecimalText": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScanningQuantDecimalText"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -8770,6 +8835,83 @@
             "format": "double"
           },
           "unit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ScanningQuantDecimalText": {
+        "required": [
+          "startWavelengthNm",
+          "endWavelengthNm",
+          "intervalNm",
+          "speedNmPerMin",
+          "analyticalWavelengthNm"
+        ],
+        "type": "object",
+        "properties": {
+          "startWavelengthNm": {
+            "type": "string"
+          },
+          "endWavelengthNm": {
+            "type": "string"
+          },
+          "intervalNm": {
+            "type": "string"
+          },
+          "speedNmPerMin": {
+            "type": "string"
+          },
+          "analyticalWavelengthNm": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ScanningQuantSettings": {
+        "required": [
+          "componentName",
+          "concentrationUnit",
+          "ordinateMode",
+          "signalStartNm",
+          "signalEndNm",
+          "baselineMode",
+          "basePoint1Nm",
+          "basePoint2Nm"
+        ],
+        "type": "object",
+        "properties": {
+          "componentName": {
+            "type": "string"
+          },
+          "concentrationUnit": {
+            "type": "string"
+          },
+          "ordinateMode": {
+            "type": "string"
+          },
+          "signalStartNm": {
+            "type": "string"
+          },
+          "signalEndNm": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "baselineMode": {
+            "type": "string"
+          },
+          "basePoint1Nm": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "basePoint2Nm": {
             "type": [
               "null",
               "string"
@@ -9397,6 +9539,16 @@
             "items": {
               "$ref": "#/components/schemas/MethodTimeDriveDecimalText"
             }
+          },
+          "scanningQuantDecimalText": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScanningQuantDecimalText"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -9546,6 +9698,16 @@
             "items": {
               "$ref": "#/components/schemas/MethodTimeDriveDecimalText"
             }
+          },
+          "scanningQuantDecimalText": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScanningQuantDecimalText"
+              }
+            ]
           }
         }
       },

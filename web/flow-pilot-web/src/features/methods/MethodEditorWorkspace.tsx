@@ -46,6 +46,8 @@ import { WavelengthProgramPreview, WavelengthProgramSection, type WavelengthBatc
 import { wavelengthPath } from './wavelengthProgram';
 import { TimeDriveSchedulePreview, TimeDriveSection } from './TimeDriveSection';
 import { readTimeSchedule, timeFields, timePath } from './timeDriveDraft';
+import { MethodThermalRampSection } from './MethodThermalRampSection';
+import { thermalPath, thermalWavelengthPath } from './thermalRamp';
 import { MethodVersionConflictDialog } from './MethodVersionConflictDialog';
 import { hasActiveProcessing, processingSections, type ChainKey } from './processing/processingChains';
 import { ProcessingChainSection } from './processing/ProcessingChainSection';
@@ -53,8 +55,11 @@ import type { RecordedSpectrumPreviewPorts } from './processing/RecordedSpectrum
 
 import { MethodScanPreviewCard, ScanCycleSection } from './ScanCycleAndPreview';
 import { cyclePaths, parseCycleDraft } from './scanCycleDraft';
+import { compareNumberDrafts } from '../../shared/ui/inputs/numberDraft';
+import { ScanningQuantAcquisition, ScanningQuantSection } from './ScanningQuantSection';
+import { legacyAnalyticalPath, quantPaths } from './scanningQuantDraft';
 
-type EditorSection = 'general' | 'acquisition' | 'rate' | 'samples' | 'accessories' | 'history' | ChainKey;
+type EditorSection = 'general' | 'acquisition' | 'ramp' | 'rate' | 'quant' | 'samples' | 'accessories' | 'history' | ChainKey;
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
 
@@ -67,10 +72,14 @@ const acquisitionFields = new Set([
 
 function fieldSection(field: string): EditorSection | 'global' {
   if (field.startsWith('configuration.rate.')) return 'rate';
+  if (field.startsWith('configuration.quant.') || field === legacyAnalyticalPath) return 'quant';
+  if (field.startsWith('configuration.acquisition.')) return 'acquisition';
   if (field === SAMPLE_PATH || field.startsWith(`${SAMPLE_PATH}.`)) return 'samples';
   if (field.startsWith('configuration.accessories.')) return 'accessories';
   const chain = /^configuration\.processing\.(preProcessChain|postProcessChain)(?:$|[.\[])/u.exec(field)?.[1];
   if (chain === 'preProcessChain' || chain === 'postProcessChain') return chain;
+  if (field === thermalPath || field.startsWith(`${thermalPath}[`)) return 'ramp';
+  if (field === thermalWavelengthPath) return 'acquisition';
   if (field === 'name' || field === 'description') return 'general';
   return acquisitionFields.has(field) || field === wavelengthPath || field.startsWith(`${wavelengthPath}[`) ? 'acquisition' : 'global';
 }
@@ -205,6 +214,16 @@ export function MethodEditorWorkspace({
   const multipleCycles = parseCycleDraft(fields).multiple;
   const methodType = methodTypeLabel(detail.methodType);
   const chains = processingSections(detail.configuration.methodType);
+  const scan = detail.configuration.methodType === 'Scan';
+  const quant = detail.configuration.methodType === 'ScanningQuant' ? fields.scanningQuant : undefined;
+  const quantOrder = quant ? compareNumberDrafts(fields.startWavelengthInput, fields.endWavelengthInput, { min: 190, max: 1100 }) : undefined;
+  const quantRange = quantOrder ? (quantOrder < 0
+    ? `${fields.startWavelengthInput}–${fields.endWavelengthInput}` : `${fields.endWavelengthInput}–${fields.startWavelengthInput}`) : undefined;
+  const analysisSections = quant ? [
+    ...chains.filter(({ key }) => key === 'preProcessChain'),
+    { key: 'quant' as const, label: '比尔定律定量' },
+    ...chains.filter(({ key }) => key === 'postProcessChain'),
+  ] : chains;
   const currentChain = chains.find(({ key }) => section === key);
   const seenIssues = new Set<string>();
   const issues: MethodEditorIssue[] = getMethodDraftIssues(fields, currentValidation, detail.configuration).flatMap(
@@ -219,7 +238,7 @@ export function MethodEditorWorkspace({
       return [{
         path: field, sectionId: chainMissing ? 'global' : candidate, message,
         severity: severity === 'warning' || severity === 'info' ? severity : 'error',
-        target: resolveMethodIssueTarget(field, fields.sampleTemplate, fields.processing, fields.wavelengthRows),
+        target: resolveMethodIssueTarget(field, fields.sampleTemplate, fields.processing, fields.wavelengthRows, fields.thermalRows),
       } satisfies MethodEditorIssue];
     },
   );
@@ -246,6 +265,7 @@ export function MethodEditorWorkspace({
   const wavelengthProgram = detail.configuration.methodType === 'WavelengthProgram';
   const timeDrive = fields.timeDrive;
   const timeSchedule = timeDrive && readTimeSchedule(timeDrive, model === nativeScanModel);
+  const thermal = detail.configuration.methodType === 'ThermalDenaturation';
   const native = detail.configuration.methodType === 'Scan' ? detail.configuration.acquisition : undefined;
   const speedField = offline ? 'speedNmPerMin' : 'scanSpeedCode';
   const speeds = referenceProfile
@@ -304,7 +324,8 @@ export function MethodEditorWorkspace({
         : processingExecutionUnavailable ? '已启用的处理步骤仅支持编辑，暂不能发布。' : '';
 
   function focusIssue(issue: MethodEditorIssue) {
-    const field = issue.target?.kind === 'wavelength'
+    const field = issue.path === legacyAnalyticalPath ? quantPaths.signalStartNm
+      : issue.target?.kind === 'wavelength'
       ? methodIssueAnchor({ ...issue, target: { ...issue.target, field: 'wavelengthNm' } })
       : methodIssueAnchor(issue);
     const nextSection = fieldSection(issue.path);
@@ -321,7 +342,9 @@ export function MethodEditorWorkspace({
   }
 
   function fieldFeedback(field: string) {
-    return { error: Boolean(fieldErrors[field]), helperText: fieldErrors[field] };
+    const helperText = fieldErrors[field] ?? (quant ? issues.find(issue => issue.path === field ||
+      (field === quantPaths.signalStartNm && issue.path === legacyAnalyticalPath))?.message : undefined);
+    return { error: Boolean(helperText), helperText };
   }
 
   async function handleSave() {
@@ -507,6 +530,13 @@ export function MethodEditorWorkspace({
             sx={{ justifyContent: 'flex-start' }}
             onClick={() => setSection('rate')}
           >速率分析{issueBadge('rate')}</Button>}
+          {thermal && <Button variant={section === 'ramp' ? 'outlined' : 'text'}
+            aria-current={section === 'ramp' ? 'true' : undefined}
+            aria-description={issueDescription('ramp')}
+            color={section === 'ramp' ? 'primary' : 'inherit'} sx={{ justifyContent: 'flex-start' }}
+            onClick={() => setSection('ramp')}>
+            Ramp{issueBadge('ramp')}
+          </Button>}
           <Button
             variant={section === 'samples' ? 'outlined' : 'text'}
             aria-current={section === 'samples' ? 'true' : undefined}
@@ -527,7 +557,7 @@ export function MethodEditorWorkspace({
           >
             附件{issueBadge('accessories')}
           </Button>
-          {chains.map(({ key, label }) => <Button
+          {analysisSections.map(({ key, label }) => <Button
             key={key}
             variant={section === key ? 'outlined' : 'text'}
             aria-current={section === key ? 'true' : undefined}
@@ -554,7 +584,7 @@ export function MethodEditorWorkspace({
         </Box>
 
         <Box sx={{ flex: 1, overflow: 'auto', p: 'var(--wb-workspace-inset)', bgcolor: 'background.paper' }}>
-          <Stack spacing={2} sx={{ maxWidth: section === 'samples' ? 'none' : currentChain ? 1280 : 720 }}>
+          <Stack spacing={2} sx={{ maxWidth: section === 'samples' ? 'none' : section === 'ramp' ? 1000 : currentChain ? 1280 : 720 }}>
             {conflict && !conflictDialogOpen && (
               <Alert
                 severity="warning"
@@ -648,7 +678,30 @@ export function MethodEditorWorkspace({
               <TimeDriveSection fields={timeDrive} group={section} native={model === nativeScanModel}
                 setFieldRef={setFieldRef} errors={fieldErrors} onChange={value => controller.setField('timeDrive', value)} />}
 
-            {section === 'acquisition' && detail.configuration.methodType === 'Scan' && (
+            {section === 'acquisition' && quant && <ScanningQuantAcquisition
+              fields={fields} value={quant} inputRef={setFieldRef} feedback={fieldFeedback} onChange={controller.setField}
+              onSpeedChange={speedInput => controller.setField('scanningQuant', { ...quant, speedInput })} />}
+            {section === 'quant' && quant && <ScanningQuantSection value={quant} range={quantRange}
+              inputRef={setFieldRef} feedback={fieldFeedback}
+              onChange={(key, raw) => controller.setField('scanningQuant', { ...quant, [key]: raw })} />}
+            {thermal && section === 'acquisition' && (
+              <FormSection title="热变性 · 采集参数">
+                <FormGrid>
+                  <NumberInput label="波长 (nm)" required value={fields.thermalWavelengthInput ?? ''}
+                    inputRef={setFieldRef(thermalWavelengthPath)} {...fieldFeedback(thermalWavelengthPath)}
+                    onChange={value => controller.setField('thermalWavelengthInput', value)} />
+                </FormGrid>
+              </FormSection>
+            )}
+
+            {detail.configuration.methodType === 'ThermalDenaturation' && section === 'ramp' && (
+              <MethodThermalRampSection rows={fields.thermalRows ?? []} storedStages={detail.configuration.ramp}
+                onChange={rows => controller.setField('thermalRows', rows)} fieldErrors={fieldErrors}
+                addRef={setFieldRef(thermalPath)}
+                inputRef={(id, field) => setFieldRef(methodIssueAnchor({ path: thermalPath, target: { kind: 'ramp', id, field } }))} />
+            )}
+
+            {section === 'acquisition' && scan && (
               <FormSection title={`${methodType} · 采集参数`}>
                 <Stack spacing={2}>
                   <Stack spacing={1.5}>
@@ -774,8 +827,8 @@ export function MethodEditorWorkspace({
               value={fields.processing}
               onChange={(value) => controller.setField('processing', value)}
               revision={detail.processingRevision}
-              previewPorts={timeDrive ? undefined : previewPorts}
-              range={timeDrive ? (timeSchedule ? [0, timeSchedule.duration] : undefined) : !wavelengthProgram && fields.startWavelengthInput.trim() && fields.endWavelengthInput.trim() &&
+              previewPorts={timeDrive || thermal ? undefined : previewPorts}
+              range={timeDrive ? (timeSchedule ? [0, timeSchedule.duration] : undefined) : !wavelengthProgram && !thermal && fields.startWavelengthInput.trim() && fields.endWavelengthInput.trim() &&
                 Number.isFinite(Number(fields.startWavelengthInput)) && Number.isFinite(Number(fields.endWavelengthInput))
                 ? [Math.min(Number(fields.startWavelengthInput), Number(fields.endWavelengthInput)),
                     Math.max(Number(fields.startWavelengthInput), Number(fields.endWavelengthInput))] : undefined}
@@ -842,7 +895,7 @@ export function MethodEditorWorkspace({
             ? <TimeDriveSchedulePreview fields={timeDrive} native={model === nativeScanModel}
               onChange={section === 'rate' ? (value => controller.setField('timeDrive', value)) : undefined} />
             : section === 'acquisition' ? (wavelengthProgram ? <WavelengthProgramPreview rows={fields.wavelengthRows ?? []} />
-              : <MethodScanPreviewCard preview={scanPreview} multiple={multipleCycles} />) : undefined}
+              : scan ? <MethodScanPreviewCard preview={scanPreview} multiple={multipleCycles} /> : undefined) : undefined}
           canLocate={({ sectionId }) => sectionId !== 'global'} />
       </Box>
 

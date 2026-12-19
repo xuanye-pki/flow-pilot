@@ -66,8 +66,20 @@ public sealed record ReferenceScanAcquisition(
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ScanningQuantMethodConfiguration(int SchemaVersion, string InstrumentModel,
     [property: JsonRequired] ContinuousWavelengthSettings Acquisition,
-    [property: JsonRequired] decimal AnalyticalWavelengthNm)
+    [property: JsonRequired] decimal AnalyticalWavelengthNm,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ScanningQuantSettings? Quant = null)
     : MethodConfiguration(SchemaVersion, InstrumentModel);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ScanningQuantSettings(
+    [property: JsonRequired] string ComponentName,
+    [property: JsonRequired] string ConcentrationUnit,
+    [property: JsonRequired] string OrdinateMode,
+    [property: JsonRequired] string SignalStartNm,
+    string? SignalEndNm,
+    [property: JsonRequired] string BaselineMode,
+    string? BasePoint1Nm,
+    string? BasePoint2Nm);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WavelengthProgramMethodConfiguration(int SchemaVersion, string InstrumentModel,
@@ -134,4 +146,9 @@ public sealed record MethodThermalRampStage(
     [property: JsonRequired] Guid Id,
     [property: JsonRequired] decimal TargetTemperatureC,
     [property: JsonRequired] decimal RampRateCPerMin,
-    [property: JsonRequired] decimal? HoldSeconds);
+    [property: JsonRequired] decimal? HoldSeconds,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] decimal? StartTemperatureC = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] decimal? IntervalTemperatureC = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] decimal? ToleranceTemperatureC = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] decimal? WaitSeconds = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Cycles = null);

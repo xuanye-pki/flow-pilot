@@ -120,7 +120,7 @@ function acquisitionOverview(detail: WavelengthScanMethodDetail): [string, strin
     case 'TimeDrive':
       return [['波长', `${configuration.wavelengthNm} nm`], ['时长', `${configuration.durationSeconds} s`]];
     case 'ThermalDenaturation':
-      return [['波长', `${configuration.wavelengthNm} nm`], ['升温阶段', String(configuration.ramp.length)]];
+      return [['波长', `${configuration.wavelengthNm} nm`], ['温度阶段', String(configuration.ramp.length)]];
   }
 }
 
