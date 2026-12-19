@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -12,6 +13,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ApiError } from '../../infrastructure/http/apiError';
 import { typography } from '../../shared/tokens/designTokens';
 import type { MethodApiClient } from './methodApi';
+import { MethodSampleDisplayWorkspace } from './MethodSampleDisplayWorkspace';
 import { MethodSampleInfoSection } from './MethodSampleInfoSection';
 import { methodTypeLabel } from './methodTypes';
 
@@ -27,6 +29,16 @@ export function MethodRevisionDocument({ revisionId, api }: MethodRevisionDocume
     queryKey: ['methods', 'revision', revisionId],
     queryFn: () => api.getRevision(revisionId),
   });
+  const [formatRevisionId, setFormatRevisionId] = useState<string>();
+  const formatButton = useRef<HTMLButtonElement>(null);
+  const restoreFormatFocus = useRef(false);
+
+  useLayoutEffect(() => {
+    if (restoreFormatFocus.current && !formatRevisionId && !revQuery.isPending) {
+      restoreFormatFocus.current = false;
+      formatButton.current?.focus();
+    }
+  }, [formatRevisionId, revQuery.isPending]);
 
   if (revQuery.isPending) {
     return (
@@ -54,6 +66,18 @@ export function MethodRevisionDocument({ revisionId, api }: MethodRevisionDocume
   const revision = revQuery.data;
   const p = revision.parameters;
   const publication = revision.publication;
+  const configuration = publication?.configuration;
+  const sampleTemplate = configuration?.sampleTemplate;
+  const changer = configuration?.accessories?.linearCellChanger;
+  const cellSlots = changer?.enabled ? changer.enabledSlots : undefined;
+
+  if (sampleTemplate && formatRevisionId === revisionId) {
+    return <MethodSampleDisplayWorkspace key={revisionId} active frozenRevision={revision.revisionNumber}
+      methodName={revision.methodName} methodType={configuration.methodType}
+      template={sampleTemplate} cellSlots={cellSlots}
+      onClose={() => { restoreFormatFocus.current = true; setFormatRevisionId(undefined); }} />;
+  }
+
   const speedDisplay = `${p.scanSpeedCode} · ${revision.scanSpeedNmPerMin} nm/min`;
   const modeDisplay = p.measurementMode === 'Absorbance'
     ? '吸光度 (A)'
@@ -145,12 +169,11 @@ export function MethodRevisionDocument({ revisionId, api }: MethodRevisionDocume
             </TableBody>
           </Table>
         </Stack>
-        {publication?.configuration.sampleTemplate && (
+        {sampleTemplate && (
           <Box sx={{ mt: 2.5 }}>
-            <MethodSampleInfoSection value={publication.configuration.sampleTemplate}
-              cellSlots={publication.configuration.accessories?.linearCellChanger?.enabled
-                ? publication.configuration.accessories.linearCellChanger.enabledSlots : undefined}
-              methodType={publication.configuration.methodType} />
+            <MethodSampleInfoSection value={sampleTemplate} cellSlots={cellSlots}
+              methodType={configuration.methodType} formatButtonRef={formatButton}
+              onOpenFormat={() => setFormatRevisionId(revisionId)} />
           </Box>
         )}
       </Box>

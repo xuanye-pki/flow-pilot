@@ -311,6 +311,8 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
       <Stack direction="row" spacing={1} sx={{ alignItems: 'baseline', mb: 1 }}>
         <Typography variant="h2">{readOnly ? '冻结的样品信息' : '样品信息'}</Typography>
         <Typography variant="body2" color="text.secondary">{rows.length} 行 · 可选默认样品</Typography>
+        {readOnly && onOpenFormat &&
+          <Button ref={formatButtonRef} size="small" variant="outlined" onClick={onOpenFormat}>Format Table</Button>}
       </Stack>
       <Box sx={{
         display: 'grid', alignItems: 'start', gap: 1.5, gridTemplateColumns: 'minmax(0, 1fr)',

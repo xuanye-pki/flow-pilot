@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import {
-  Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogTitle, FormControlLabel,
+  Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogTitle, FormControlLabel,
   MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
 import { Group, Panel, Separator } from 'react-resizable-panels';
@@ -8,8 +8,10 @@ import { MethodSampleGrid } from './MethodSampleGrid';
 import { samplePasteColumns, type PasteColumn } from './methodSamplePaste';
 import { isQuant, type SampleTemplate } from './methodSampleTemplate';
 import type { SamplerLayout } from './methodAutoSampler';
-import { configurableSampleColumn, projectSampleColumns, requiredDisplayColumn,
+import { configurableSampleColumn, displaySampleNumber, projectSampleColumns, requiredDisplayColumn,
   type SampleColumnDisplay, type SampleTableDisplay } from './sampleTableDisplay';
+
+const NUMBER_FORMAT_EXAMPLE = '123.45678';
 
 type PrecisionMode = 'Automatic' | 'DecimalPlaces' | 'SignificantFigures';
 type DraftColumn = { columnId: string; hidden: boolean; mode: PrecisionMode; digits: string };
@@ -39,10 +41,8 @@ function isPending(initial: DraftColumn[], draft: DraftColumn[]) {
   return JSON.stringify(initial.map(preference)) !== JSON.stringify(draft.map(preference)) || draft.some(invalidDigits);
 }
 
-interface Props {
+type Props = {
   active: boolean;
-  stale: boolean;
-  notice?: string;
   methodName: string;
   methodType: string;
   template: SampleTemplate;
@@ -50,15 +50,18 @@ interface Props {
   autoSampler?: SamplerLayout;
   targetTemperature?: number | null;
   cellSlots?: readonly number[];
-  onDirty: (dirty: boolean) => void;
-  onApply: (value: SampleTableDisplay) => void;
   onClose: () => void;
-}
+} & (
+  | { frozenRevision: number; stale?: never; notice?: never; onDirty?: never; onApply?: never }
+  | { frozenRevision?: never; stale: boolean; notice?: string;
+      onDirty: (dirty: boolean) => void; onApply: (value: SampleTableDisplay) => void }
+);
 
 export function MethodSampleDisplayWorkspace({
-  active, stale, notice, methodName, methodType, template, sipper, autoSampler, targetTemperature, cellSlots,
+  active, stale, notice, frozenRevision, methodName, methodType, template, sipper, autoSampler, targetTemperature, cellSlots,
   onDirty, onApply, onClose,
 }: Props) {
+  const readOnly = frozenRevision !== undefined;
   const quantified = isQuant(methodType);
   const factorVisible = !quantified && methodType !== 'TimeDrive';
   const columns = samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, sipper);
@@ -70,8 +73,8 @@ export function MethodSampleDisplayWorkspace({
   const definition = columns.find((item) => item.id === selected);
   const definitions = new Map(columns.map((item) => [item.id, item]));
   const display: SampleTableDisplay = { columns: draft.map(preference) };
-  const dirty = isPending(initial, draft);
-  const invalid = draft.find(invalidDigits);
+  const dirty = !readOnly && isPending(initial, draft);
+  const invalid = readOnly ? undefined : draft.find(invalidDigits);
   const slot = current ? draft.indexOf(current) : -1;
   const titleId = useId();
   const discardTitleId = useId();
@@ -90,6 +93,7 @@ export function MethodSampleDisplayWorkspace({
   }, [selected]);
 
   function stage(next: DraftColumn[]) {
+    if (!onDirty || stale) return;
     onDirty(isPending(initial, next));
     setDraft(next);
   }
@@ -110,17 +114,22 @@ export function MethodSampleDisplayWorkspace({
   return <Box className="wb-workspace" sx={{ height: '100%' }} data-document-shortcuts="local" aria-labelledby={titleId}>
     <header className="wb-workspace-heading">
       <div>
-        <Box component="h1" id={titleId} tabIndex={-1} ref={titleRef} sx={{ outline: 'none' }}>Format Table · 样品表</Box>
+        <Box component="h1" id={titleId} tabIndex={-1} ref={titleRef} sx={{ outline: 'none' }}>
+          Format Table · 样品表
+          {readOnly && <Chip size="small" variant="outlined" label={`V${frozenRevision} · 只读修订`} />}
+        </Box>
         <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{methodName}</Typography>
       </div>
       <div className="wb-command-bar">
-        <Button variant="outlined" onClick={close}>取消</Button>
-        <Button variant="contained" disabled={!dirty || !!invalid || stale} onClick={() => onApply(display)}>应用格式</Button>
+        <Button variant="outlined" onClick={close}>{readOnly ? '关闭' : '取消'}</Button>
+        {onApply && <Button variant="contained" disabled={!dirty || !!invalid || stale} onClick={() => onApply(display)}>应用格式</Button>}
       </div>
     </header>
     <Stack spacing={0.75} sx={{ px: 'var(--wb-inset)', py: 1, borderBottom: '1px solid var(--wb-rule)' }}>
       <Typography variant="body2" color="text.secondary">
-        {template.rows.length} 行 · 这里仅更改显示，原始、计算和导出值不变。应用后需保存草稿。
+        {template.rows.length} 行 · {readOnly
+          ? '仅显示该已发布修订保存的格式与样品数据，不读取当前草稿。'
+          : '这里仅更改显示，原始、计算和导出值不变。应用后需保存草稿。'}
       </Typography>
       {stale && <Alert severity="warning">当前样品模板已变化。请取消并重新打开格式设置。</Alert>}
       {notice && <Alert severity="info">{notice}</Alert>}
@@ -135,7 +144,7 @@ export function MethodSampleDisplayWorkspace({
       <Group orientation="horizontal">
         <Panel minSize="35%">
           <Box sx={{ height: '100%', minHeight: 0, p: 'var(--wb-inset)' }}>
-            <MethodSampleGrid template={{ ...template, display }} quantified={quantified} factorVisible={factorVisible}
+            <MethodSampleGrid template={readOnly ? template : { ...template, display }} quantified={quantified} factorVisible={factorVisible}
               autoSampler={autoSampler} targetTemperature={targetTemperature} cellSlots={cellSlots} sipper={sipper}
               fieldErrors={{}} previewSelectedColumn={selected}
               onInspectColumn={(id) => { if (draft.some((item) => item.columnId === id)) setSelected(id); }} />
@@ -154,26 +163,30 @@ export function MethodSampleDisplayWorkspace({
             </TextField>
             {current && definition && <>
               <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
-                <FormControlLabel control={<Checkbox checked={!current.hidden} disabled={stale || requiredDisplayColumn(definition)}
+                <FormControlLabel control={<Checkbox checked={!current.hidden} disabled={readOnly || stale || requiredDisplayColumn(definition)}
                   onChange={(_, visible) => change({ hidden: !visible })} />} label="显示此列" />
                 <Typography variant="caption" color="text.secondary">{slot + 1} / {draft.length}</Typography>
               </Stack>
               <Stack direction="row" spacing={1}>
-                <Button variant="outlined" size="small" disabled={stale || slot < 1} onClick={() => move(-1)}>上移列</Button>
-                <Button variant="outlined" size="small" disabled={stale || slot >= draft.length - 1} onClick={() => move(1)}>下移列</Button>
+                <Button variant="outlined" size="small" disabled={readOnly || stale || slot < 1} onClick={() => move(-1)}>上移列</Button>
+                <Button variant="outlined" size="small" disabled={readOnly || stale || slot >= draft.length - 1} onClick={() => move(1)}>下移列</Button>
               </Stack>
               {definition.numeric && <>
-                <TextField select label="数字格式" size="small" value={current.mode} disabled={stale}
+                <TextField select label="数字格式" size="small" value={current.mode} disabled={readOnly || stale}
                   onChange={(event) => change({ mode: event.target.value as PrecisionMode, digits: '3' })}>
                   <MenuItem value="Automatic">自动（原样）</MenuItem>
                   <MenuItem value="DecimalPlaces">小数位数</MenuItem>
                   <MenuItem value="SignificantFigures">有效数字</MenuItem>
                 </TextField>
                 {current.mode !== 'Automatic' && <TextField size="small" inputRef={digitsRef}
-                  label={current.mode === 'DecimalPlaces' ? '小数位数' : '有效数字'} value={current.digits} disabled={stale}
+                  label={current.mode === 'DecimalPlaces' ? '小数位数' : '有效数字'} value={current.digits} disabled={readOnly || stale}
                   onChange={(event) => change({ digits: event.target.value })} error={invalidDigits(current)}
                   helperText={current.mode === 'DecimalPlaces' ? '允许 0–9' : '允许 1–9'}
                   slotProps={{ htmlInput: { inputMode: 'numeric' } }} />}
+                <TextField size="small" label="格式示例"
+                  value={invalidDigits(current) ? '—' : displaySampleNumber(NUMBER_FORMAT_EXAMPLE, preference(current))}
+                  helperText={`示例原值：${NUMBER_FORMAT_EXAMPLE}（非样品数据）`}
+                  slotProps={{ input: { readOnly: true } }} />
               </>}
             </>}
           </Stack>
