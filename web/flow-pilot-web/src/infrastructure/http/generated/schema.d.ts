@@ -991,6 +991,7 @@ export interface components {
       measurementModes: components["schemas"]["Lambda35PeakMeasurementModeCapability"][];
       linearCellChangerSlotCounts?: null | number[];
       referenceTemperature?: null | components["schemas"]["ReferenceTemperatureCapability"];
+      referenceAutoSampler?: null | components["schemas"]["ReferenceAutoSamplerCapability"];
     };
     Lambda35PeakMeasurementModeCapability: {
       value: string;
@@ -1019,6 +1020,15 @@ export interface components {
     };
     LegacyAutoSamplerSettings: {
       enabled: boolean;
+      model?: null | string;
+      trayPositions?: null | number;
+      autozeroPosition?: null | number;
+      probeDepthMm?: null | number;
+      flush?: null | boolean;
+      fillSeconds?: null | number;
+      purgeSeconds?: null | number;
+      delaySeconds?: null | number;
+      description?: null | string;
     };
     LinearCellChangerSettings: {
       enabled: boolean;
@@ -1249,6 +1259,14 @@ export interface components {
       version: string;
       contentDigest: string;
     };
+    MethodSampleAutoSampler: {
+      position?: null | number;
+      returnPosition?: null | string;
+      probeDepthMmOverride?: null | string;
+      fillSecondsOverride?: null | string;
+      purgeSecondsOverride?: null | string;
+      delaySecondsOverride?: null | string;
+    };
     MethodSampleTemplate: {
       rows: components["schemas"]["MethodSampleTemplateRow"][];
       columns: components["schemas"]["MethodSampleTemplateColumn"][];
@@ -1274,6 +1292,7 @@ export interface components {
       values: Record<string, null | string>;
       cell?: null | number;
       targetTemperatureCOverride?: null | string;
+      autoSampler?: null | components["schemas"]["MethodSampleAutoSampler"];
     };
     MethodScanPreview: {
       startWavelengthNm: number;
@@ -1472,6 +1491,17 @@ export interface components {
       reason: string;
       confirmedAtUtc: string;
     };
+    ReferenceAutoSamplerCapability: {
+      models: components["schemas"]["ReferenceAutoSamplerModel"][];
+      minProbeDepthMm: number;
+      maxProbeDepthMm: number;
+      minDurationSeconds: number;
+      maxDurationSeconds: number;
+    };
+    ReferenceAutoSamplerModel: {
+      model: string;
+      trayPositions: number[];
+    };
     ReferenceScanAcquisition: {
       startWavelengthNm: number;
       endWavelengthNm: number;
@@ -1492,6 +1522,7 @@ export interface components {
       maxLampSwitchWavelengthNm: number;
       linearCellChangerSlotCounts?: null | number[];
       referenceTemperature?: null | components["schemas"]["ReferenceTemperatureCapability"];
+      referenceAutoSampler?: null | components["schemas"]["ReferenceAutoSamplerCapability"];
     };
     ReferenceScanSpeed: {
       speedNmPerMin: number;

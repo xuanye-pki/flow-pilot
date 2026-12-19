@@ -1,3 +1,4 @@
+import { samplerColumnId, samplerPasteValue, samplerRowColumns, samplerRowField, sampleSamplerValue, withSamplerRowValue, type SamplerLayout } from './methodAutoSampler';
 import { sampleTargetValue, SAMPLE_TEMPERATURE } from './methodTemperature';
 import { parseNumberDraft } from '../../shared/ui/inputs/numberDraft';
 import { isRepeatable, SAMPLE_TYPES, sampleGroupId, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
@@ -41,16 +42,24 @@ interface PasteColumn {
   numeric?: boolean;
   required?: boolean;
   choices?: readonly string[];
+  sampler?: SamplerLayout;
   maxLength: number;
 }
 
-export function samplePasteColumns(template: SampleTemplate, quantified: boolean, factorVisible: boolean, cellSlots?: readonly number[], targetTemperature?: number | null): PasteColumn[] {
+export function samplePasteColumns(template: SampleTemplate, quantified: boolean, factorVisible: boolean, cellSlots?: readonly number[], targetTemperature?: number | null, autoSampler?: SamplerLayout): PasteColumn[] {
   return [
     { id: 'sampleId', title: '样品名称', aliases: ['Sample ID', 'Sample Name'], required: true, maxLength: 160 },
     ...(cellSlots ? [{ id: 'cell', title: CELL_SLOT_TITLE, aliases: CELL_SLOT_HEADERS,
       choices: cellSlots.map(String), required: true, maxLength: 2 }] : []),
     ...(targetTemperature !== undefined ? [{ id: SAMPLE_TEMPERATURE, title: SAMPLE_TARGET_TITLE,
       aliases: SAMPLE_TARGET_ALIASES, unit: '°C', numeric: true, maxLength: 64 }] : []),
+    ...(autoSampler ? samplerRowColumns.map((column) => ({
+      id: samplerColumnId(column.field), title: column.title, aliases: [...column.aliases],
+      unit: 'unit' in column ? column.unit : undefined,
+      numeric: column.field !== 'returnPosition',
+      choices: column.field === 'position' ? autoSampler.positions : (column.field === 'returnPosition' ? autoSampler.returns : undefined),
+      required: column.field === 'position', maxLength: 64, sampler: autoSampler,
+    })) : []),
     { id: 'type', title: '类型', aliases: ['Type', 'Sample Type', '样品类型'], required: true, choices: SAMPLE_TYPES, maxLength: 20 },
     { id: 'description', title: '说明', aliases: ['Description', '样品说明'], maxLength: 1000 },
     ...(quantified ? [{ id: 'concentration', title: '浓度', aliases: ['Concentration'], numeric: true, maxLength: 64 }] : []),
@@ -147,8 +156,10 @@ function mapHeaders(firstRow: string[], columns: PasteColumn[]) {
   }
   const normalized = firstRow.map(normalizeHeader);
   // Hidden accessory headers (including ids) or wrong units must not become positional data.
-  const accessoryHeaders = [CELL_SLOT_TITLE, ...CELL_SLOT_HEADERS, SAMPLE_TEMPERATURE, SAMPLE_TARGET_TITLE, ...SAMPLE_TARGET_ALIASES]
-    .map(normalizeHeader);
+  const accessoryHeaders = [
+    CELL_SLOT_TITLE, ...CELL_SLOT_HEADERS, SAMPLE_TEMPERATURE, SAMPLE_TARGET_TITLE, ...SAMPLE_TARGET_ALIASES,
+    ...samplerRowColumns.flatMap(({ field, title, aliases }) => [samplerColumnId(field), title, ...aliases]),
+  ].map(normalizeHeader);
   if (!normalized.some((label) => {
     const unqualified = label.replace(/\s*\([^)]*\)$/u, '').trim();
     return labels.has(label) || labels.has(unqualified) || accessoryHeaders.includes(unqualified);
@@ -167,6 +178,11 @@ function mapHeaders(firstRow: string[], columns: PasteColumn[]) {
 
 function validValue(raw: string, column: PasteColumn, concentrationRequired: boolean): { value?: string; reason?: string } {
   const value = raw.trim();
+  const samplerField = samplerRowField(column.id);
+  if (samplerField && column.sampler) {
+    const parsed = samplerPasteValue(samplerField, raw, column.sampler);
+    return parsed === undefined ? { reason: '自动进样器的值与托盘、归位选项或有效范围不符。' } : { value: parsed };
+  }
   if (column.id === SAMPLE_TEMPERATURE) {
     const temperature = sampleTargetValue(value);
     return temperature === undefined ? { reason: '目标温度应为默认值，或 −5 至 100 °C。' } : { value: temperature ?? '' };
@@ -271,6 +287,9 @@ export function planSamplePaste(
         if (column.id === 'cell') {
           rejectedPlacement = true;
           issue(r + 1, c + 1, '槽位无效，未粘贴此行。请选择已启用的槽位。', idRow, column);
+        } else if (column.sampler) {
+          rejectedPlacement = true;
+          issue(r + 1, c + 1, '自动进样器设置无效，未粘贴此行。', idRow, column);
         } else if (column.id === SAMPLE_TEMPERATURE) {
           rejectedPlacement = true;
           issue(r + 1, c + 1, '目标温度无效，未粘贴此行。请输入默认值或 −5 至 100 °C。', idRow, column);
@@ -331,6 +350,10 @@ export function planSamplePaste(
       } else if (key === SAMPLE_TEMPERATURE) {
         if ((row.targetTemperatureCOverride ?? '') === value) continue;
         row = { ...row, targetTemperatureCOverride: value || null };
+      } else if (column.sampler) {
+        const field = samplerRowField(key);
+        if (!field || sampleSamplerValue(row, field) === value) continue;
+        row = { ...row, autoSampler: withSamplerRowValue(row, field, value) };
       } else if (column.custom) {
         if ((row.values[key] ?? '') === value) continue;
         row = { ...row, values: { ...row.values, [key]: value || null } };

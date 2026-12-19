@@ -18,7 +18,26 @@ public sealed record LinearCellChangerSettings(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Description = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record LegacyAutoSamplerSettings([property: JsonRequired] bool Enabled);
+public sealed record LegacyAutoSamplerSettings(
+    [property: JsonRequired] bool Enabled,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Model = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TrayPositions = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? AutozeroPosition = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] decimal? ProbeDepthMm = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Flush = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] decimal? FillSeconds = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] decimal? PurgeSeconds = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] decimal? DelaySeconds = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Description = null);
+
+// Reference editor choices only. This does not identify a connected device or prove execution.
+public sealed record ReferenceAutoSamplerModel(string Model, IReadOnlyList<int> TrayPositions);
+public sealed record ReferenceAutoSamplerCapability(
+    IReadOnlyList<ReferenceAutoSamplerModel> Models,
+    decimal MinProbeDepthMm,
+    decimal MaxProbeDepthMm,
+    decimal MinDurationSeconds,
+    decimal MaxDurationSeconds);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MethodPeltierSettings(

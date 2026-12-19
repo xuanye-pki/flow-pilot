@@ -83,6 +83,27 @@ describe('Method Sample Info', () => {
     expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ rows: [expect.objectContaining({ targetTemperatureCOverride: null })] }));
   });
 
+  it('locates an AutoSampler row error by UUID and keeps raw override visible without replacing explicit zero', () => {
+    const first = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const second = addSampleRow(first.template);
+    const bad = { ...second.row, autoSampler: { position: 3, probeDepthMmOverride: 'bad input' } };
+    const template = { ...second.template, rows: [bad, { ...first.row, autoSampler: { position: 2 } }] };
+    const change = vi.fn();
+    const path = `${SAMPLE_PATH}.rows[1].autoSampler.probeDepthMmOverride`;
+    const layout = { positions: ['2','3'], returns: ['Original','2','3'], minDepth: 0, maxDepth: 152, minTime: 0, maxTime: 9999 };
+    const editor = render(<MethodSampleInfoSection value={template} methodType="Scan" autoSampler={layout} onChange={change}
+      locate={{ path, target: { kind: 'row', id: bad.id, field: 'autoSampler.probeDepthMmOverride' } }} />);
+    const input = screen.getByRole('textbox', { name: '进样针深度 (mm)' });
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue('bad input');
+    fireEvent.change(input, { target: { value: '0' } });
+    expect(change).toHaveBeenLastCalledWith(expect.objectContaining({
+      rows: [expect.objectContaining({ id: bad.id, autoSampler: { position: 3, probeDepthMmOverride: '0' } }), template.rows[1]],
+    }));
+    editor.rerender(<MethodSampleInfoSection value={template} methodType="Scan" onChange={change} />);
+    expect(screen.queryByRole('columnheader', { name: '进样位置' })).not.toBeInTheDocument();
+  });
+
   it('never sends focus to the previous row index when the target UUID disappeared', () => {
     const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
     const path = `${SAMPLE_PATH}.rows[0].factor`;

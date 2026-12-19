@@ -6,6 +6,7 @@ import type { ProcessingConfiguration } from './processing/processingChains';
 import { rememberFolder } from './methodFolderPreferences';
 import { defaultWavelengthProgramRows, normalizeWavelengthDecimal, readWavelengthDraft, type WavelengthDecimalText, type WavelengthDraftRow, type WavelengthProgramConfiguration } from './wavelengthProgram';
 import { temperatureDraftIssues, type TemperatureDraftInputs } from './methodTemperature';
+import { changeSamplerRows, samplerDraftIssues, samplerLayout, type SamplerDraftInputs } from './methodAutoSampler';
 import { assignSampleCells, type MethodAccessories } from './methodAccessories';
 import type { SampleTemplate } from './methodSampleTemplate';
 import { createStore } from 'zustand/vanilla';
@@ -82,6 +83,7 @@ export interface MethodFormFields extends ScanCycleDraftFields {
   sampleTemplate?: SampleTemplate | null;
   wavelengthRows?: readonly WavelengthDraftRow[];
   timeDrive?: TimeDriveFields;
+  samplerDraftInputs?: SamplerDraftInputs;
   temperatureDraftInputs?: TemperatureDraftInputs;
   scanningQuant?: ScanningQuantFields;
   thermalWavelengthInput?: string;
@@ -303,7 +305,8 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
   const cycleDraft = parseCycleDraft(fields);
   if (!previewOnly) {
     if (base.methodType === 'Scan') issues.push(...cycleDraft.issues);
-    issues.push(...temperatureDraftIssues(fields.accessories?.peltier, fields.temperatureDraftInputs));
+    issues.push(...temperatureDraftIssues(fields.accessories?.peltier, fields.temperatureDraftInputs),
+      ...samplerDraftIssues(fields.accessories?.legacyAutoSampler, fields.samplerDraftInputs));
   }
   if (!previewOnly && !trimmedName) {
     issues.push({ severity: 'error', field: 'name', code: 'InvalidMethodName', message: '方法名称不能为空。' });
@@ -456,6 +459,7 @@ export function isMethodDirty(detail: EditableMethodDetail | null, fields: Metho
     || JSON.stringify(fields.processing ?? null) !== JSON.stringify(savedFields.processing ?? null)
     || fields.name.trim() !== savedFields.name.trim()
     || fields.description.trim() !== savedFields.description.trim()
+    || samplerDraftIssues(fields.accessories?.legacyAutoSampler, fields.samplerDraftInputs).length > 0
     || temperatureDraftIssues(fields.accessories?.peltier, fields.temperatureDraftInputs).length > 0
     || fields.accessories !== savedFields.accessories
     || fields.sampleTemplate !== savedFields.sampleTemplate
@@ -651,8 +655,12 @@ export function createMethodEditorController(
     if (state.loadState !== 'ready') return;
     const nextFields: MethodFormFields = { ...state.fields, [key]: value };
     if (key === 'sampleTemplate') {
+      const profile = state.detail?.configuration.instrumentModel === state.capabilities?.targetModel
+        ? state.capabilities : state.referenceProfile;
       nextFields.sampleTemplate = assignSampleCells(nextFields.sampleTemplate,
         nextFields.accessories?.linearCellChanger, 'added', state.fields.sampleTemplate);
+      nextFields.sampleTemplate = changeSamplerRows(nextFields.sampleTemplate,
+        samplerLayout(nextFields.accessories?.legacyAutoSampler, profile?.referenceAutoSampler), 'added', state.fields.sampleTemplate).template;
     }
     if (key === 'measurementMode' && isEnergyMode(nextFields.measurementMode)) {
       nextFields.use100Baseline = false;

@@ -25,6 +25,7 @@ import {
   moveSampleGroup, removeSampleColumn, removeSampleGroup, SAMPLE_PATH, SAMPLE_TYPES, sampleGroupId,
   type SampleColumn, type SampleRow, type SampleTemplate,
 } from './methodSampleTemplate';
+import { samplerColumnId, samplerRowColumns, samplerRowField, sampleSamplerValue, withSamplerRowValue, type SamplerLayout } from './methodAutoSampler';
 import { inheritsTargetTemperature, SAMPLE_TEMPERATURE } from './methodTemperature';
 import { MethodSampleGrid } from './MethodSampleGrid';
 import { planSamplePaste, samplePasteColumns, SAMPLE_PASTE_MAX_CHARS, type SamplePasteAnchor, type SamplePasteIssue } from './methodSamplePaste';
@@ -33,6 +34,7 @@ import { resolveMethodIssueTarget, type MethodIssueLocation } from './MethodIssu
 
 interface SampleInfoProps {
   value?: SampleTemplate | null;
+  autoSampler?: SamplerLayout;
   targetTemperature?: number | null;
   cellSlots?: readonly number[];
   methodType: string;
@@ -43,7 +45,7 @@ interface SampleInfoProps {
   registerPendingEdit?: (commit: () => void) => () => void;
 }
 
-export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTemperature, active = true, onChange, fieldErrors = {}, locate, registerPendingEdit }: SampleInfoProps) {
+export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTemperature, autoSampler, active = true, onChange, fieldErrors = {}, locate, registerPendingEdit }: SampleInfoProps) {
   const { rows, columns } = value ?? EMPTY_SAMPLE_TEMPLATE;
   const template = value ?? EMPTY_SAMPLE_TEMPLATE;
   const readOnly = !onChange;
@@ -62,7 +64,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   const clipboardAnchor = useRef<SamplePasteAnchor>({});
   const clipboardSource = useRef<{ text: string; anchor: SamplePasteAnchor } | null>(null);
   const clipboardRequest = useRef<{ template: SampleTemplate } | null>(null);
-  const attachmentColumns = JSON.stringify([cellSlots ?? null, targetTemperature !== undefined]);
+  const attachmentColumns = JSON.stringify([cellSlots ?? null, targetTemperature !== undefined, autoSampler ?? null]);
   useLayoutEffect(() => () => { clipboardRequest.current = null; }, [active, template, attachmentColumns]);
   const selectionIndex = useRef(0);
   const selectedIndex = rows.findIndex((row) => row.id === rowId);
@@ -192,6 +194,14 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
     const current = rows.find((item) => item.id === selected.id);
     if (!current) return;
     let patch: Partial<SampleRow>;
+    const samplerField = samplerRowField(field);
+    if (samplerField) {
+      if (!autoSampler) return;
+      if (samplerField === 'position' && !autoSampler.positions.includes(value)) return;
+      if (samplerField === 'returnPosition' && value && !autoSampler.returns.includes(value)) return;
+      onChange?.(editSampleRow(template, current, { autoSampler: withSamplerRowValue(current, samplerField, value) }));
+      return;
+    }
     switch (field) {
       case 'sampleId': case 'type': case 'description': case 'comments': patch = { [field]: value }; break;
       case 'cell':
@@ -210,7 +220,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
 
   function applyPaste(text: string, anchor: SamplePasteAnchor) {
     if (!active || !onChange) return { changed: false };
-    const available = samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature);
+    const available = samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature, autoSampler);
     const plan = planSamplePaste(template, text, available, anchor);
     if (plan.fatal) {
       setPasteOutcome({ message: plan.fatal, issues: [], fatal: true });
@@ -251,7 +261,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
 
   function locatePasteIssue(issue: SamplePasteIssue) {
     if (issue.rowId && issue.columnId && rows.some((entry) => entry.id === issue.rowId)
-        && samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature).some((column) => column.id === issue.columnId)) {
+        && samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature, autoSampler).some((column) => column.id === issue.columnId)) {
       selectRow(issue.rowId);
       setPasteFocus({ rowId: issue.rowId, columnId: issue.columnId });
     } else if (clipboardSource.current) {
@@ -316,7 +326,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             </Alert>
           )}
           {!readOnly ? <MethodSampleGrid template={template} selectedId={row?.id} quantified={quantified}
-            factorVisible={factorVisible} cellSlots={cellSlots} targetTemperature={targetTemperature} fieldErrors={fieldErrors} registerPendingEdit={registerPendingEdit}
+            factorVisible={factorVisible} cellSlots={cellSlots} targetTemperature={targetTemperature} autoSampler={autoSampler} fieldErrors={fieldErrors} registerPendingEdit={registerPendingEdit}
             onSelect={selectRow}
             onInspectColumn={(id) => {
               if (columns.some((item) => item.id === id)) { setRowId(undefined); setColumnId(id); }
@@ -331,6 +341,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                   <TableCell>序号</TableCell><TableCell>样品名称</TableCell>
                   {cellSlots && <TableCell>池架槽位</TableCell>}
                   {targetTemperature !== undefined && <TableCell>样品目标温度 (°C)</TableCell>}
+                  {autoSampler && samplerRowColumns.map(({ field, title }) => <TableCell key={field}>{title}</TableCell>)}
                   <TableCell>类型</TableCell>
                   <TableCell>说明</TableCell>
                   {quantified && <TableCell>浓度</TableCell>}
@@ -367,6 +378,9 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                       </TableCell>
                       {cellSlots && <TableCell>{item.cell ?? '—'}</TableCell>}
                       {targetTemperature !== undefined && <TableCell>{item.targetTemperatureCOverride ?? '默认'}</TableCell>}
+                      {autoSampler && samplerRowColumns.map(({ field }) => <TableCell key={field}>
+                        {sampleSamplerValue(item, field) || (field === 'returnPosition' ? autoSampler.returns[0] : '—')}
+                      </TableCell>)}
                       <TableCell>{item.type}</TableCell><TableCell>{item.description || '—'}</TableCell>
                       {quantified && <TableCell>{item.concentration || '—'}</TableCell>}
                       {factorVisible && <TableCell>{item.factor || '—'}</TableCell>}
@@ -379,7 +393,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                     </TableRow>
                   );
                 })}
-                {!rows.length && <TableRow><TableCell colSpan={5 + Number(quantified) + Number(factorVisible) + Number(!!cellSlots) + Number(targetTemperature !== undefined) + columns.length} sx={{ py: 3, color: 'text.secondary' }}>
+                {!rows.length && <TableRow><TableCell colSpan={5 + Number(quantified) + Number(factorVisible) + Number(!!cellSlots) + Number(targetTemperature !== undefined) + (autoSampler ? samplerRowColumns.length : 0) + columns.length} sx={{ py: 3, color: 'text.secondary' }}>
                   暂无默认样品行。可仅定义输入列，在运行时录入样品。
                 </TableCell></TableRow>}
               </TableBody>
@@ -425,6 +439,21 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             {targetTemperature !== undefined && input('样品目标温度 (°C)', `${activeRowPath}.${SAMPLE_TEMPERATURE}`, {
               value: row.targetTemperatureCOverride ?? '', placeholder: targetTemperature === null ? '默认' : `默认 · ${targetTemperature} °C`,
               onChange: (event) => editGridCell(row, SAMPLE_TEMPERATURE, event.target.value),
+            })}
+            {autoSampler && samplerRowColumns.map((column) => {
+              const { field, title } = column;
+              const saved = sampleSamplerValue(row, field);
+              const choices = field === 'position' ? autoSampler.positions : field === 'returnPosition' ? autoSampler.returns : undefined;
+              return input(title + ('unit' in column ? ` (${column.unit})` : ''), `${activeRowPath}.${samplerColumnId(field)}`, {
+                ...(choices ? {
+                  select: true, required: field === 'position', children: [
+                    ...(field === 'returnPosition' ? [<MenuItem key="" value="">默认 · {autoSampler.returns[0]}</MenuItem>] : []),
+                    ...(saved && !choices.includes(saved) ? [<MenuItem key={saved} value={saved} disabled>{saved}（无效）</MenuItem>] : []),
+                    ...choices.map((choice) => <MenuItem key={choice} value={choice}>{choice}</MenuItem>),
+                  ],
+                } : { placeholder: '默认' }),
+                value: saved, onChange: (event) => editGridCell(row, samplerColumnId(field), event.target.value),
+              });
             })}
             {input('备注', `${activeRowPath}.comments`, { value: row.comments ?? '',
               onChange: (e) => onChange?.(editSampleRow(template, row, { comments: e.target.value })) })}

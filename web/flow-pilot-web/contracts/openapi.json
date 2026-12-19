@@ -5738,6 +5738,16 @@
                 "$ref": "#/components/schemas/ReferenceTemperatureCapability"
               }
             ]
+          },
+          "referenceAutoSampler": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ReferenceAutoSamplerCapability"
+              }
+            ]
           }
         }
       },
@@ -5854,6 +5864,66 @@
         "properties": {
           "enabled": {
             "type": "boolean"
+          },
+          "model": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "trayPositions": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "autozeroPosition": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "probeDepthMm": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "flush": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "fillSeconds": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "purgeSeconds": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "delaySeconds": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "description": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         },
         "additionalProperties": false
@@ -7160,6 +7230,49 @@
           }
         }
       },
+      "MethodSampleAutoSampler": {
+        "type": "object",
+        "properties": {
+          "position": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "returnPosition": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "probeDepthMmOverride": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "fillSecondsOverride": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "purgeSecondsOverride": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "delaySecondsOverride": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "MethodSampleTemplate": {
         "required": [
           "rows",
@@ -7300,6 +7413,16 @@
             "type": [
               "null",
               "string"
+            ]
+          },
+          "autoSampler": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodSampleAutoSampler"
+              }
             ]
           }
         },
@@ -8326,6 +8449,59 @@
           }
         }
       },
+      "ReferenceAutoSamplerCapability": {
+        "required": [
+          "models",
+          "minProbeDepthMm",
+          "maxProbeDepthMm",
+          "minDurationSeconds",
+          "maxDurationSeconds"
+        ],
+        "type": "object",
+        "properties": {
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReferenceAutoSamplerModel"
+            }
+          },
+          "minProbeDepthMm": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxProbeDepthMm": {
+            "type": "number",
+            "format": "double"
+          },
+          "minDurationSeconds": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxDurationSeconds": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "ReferenceAutoSamplerModel": {
+        "required": [
+          "model",
+          "trayPositions"
+        ],
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "trayPositions": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        }
+      },
       "ReferenceScanAcquisition": {
         "required": [
           "startWavelengthNm",
@@ -8434,6 +8610,16 @@
               },
               {
                 "$ref": "#/components/schemas/ReferenceTemperatureCapability"
+              }
+            ]
+          },
+          "referenceAutoSampler": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ReferenceAutoSamplerCapability"
               }
             ]
           }

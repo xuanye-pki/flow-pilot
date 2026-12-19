@@ -253,7 +253,8 @@ public sealed record Lambda35PeakCapabilities(
     IReadOnlyList<Lambda35PeakSlitCapability> Slits,
     IReadOnlyList<Lambda35PeakMeasurementModeCapability> MeasurementModes,
     IReadOnlyList<int>? LinearCellChangerSlotCounts = null,
-    ReferenceTemperatureCapability? ReferenceTemperature = null);
+    ReferenceTemperatureCapability? ReferenceTemperature = null,
+    ReferenceAutoSamplerCapability? ReferenceAutoSampler = null);
 
 public sealed record ReferenceScanSpeed(
     decimal SpeedNmPerMin,
@@ -269,7 +270,8 @@ public sealed record ReferenceScanProfile(
     decimal MinLampSwitchWavelengthNm,
     decimal MaxLampSwitchWavelengthNm,
     IReadOnlyList<int>? LinearCellChangerSlotCounts = null,
-    ReferenceTemperatureCapability? ReferenceTemperature = null);
+    ReferenceTemperatureCapability? ReferenceTemperature = null,
+    ReferenceAutoSamplerCapability? ReferenceAutoSampler = null);
 
 public interface IWavelengthScanMethods
 {
