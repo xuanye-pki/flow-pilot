@@ -1,0 +1,33 @@
+# F5: Arithmetic and Difference with a sealed managed reference
+
+Status: offline preview and draft persistence only. Reference: Spectrum UV
+[`95cca4f`](https://github.com/xuanye/spectrum-uv/tree/95cca4f6bfed288b2c152949bcd5c37f76421658),
+especially [arithmetic and difference](https://github.com/xuanye/spectrum-uv/blob/95cca4f6bfed288b2c152949bcd5c37f76421658/src/utils/spectrumEngine.ts#L599-L720)
+and [linear lookup](https://github.com/xuanye/spectrum-uv/blob/95cca4f6bfed288b2c152949bcd5c37f76421658/src/utils/equationEngine.ts#L1424-L1462).
+See [A3](a3-external-contracts.md) for unverified external contracts.
+
+| Behavior | Implemented preview | Boundary |
+| --- | --- | --- |
+| Arithmetic, constant | Sample first; add/subtract and multiply/divide by a validated scalar. Result keeps the sample axis. | A zero divisor is an explicit error. Unary operators are not enabled. |
+| Arithmetic, spectrum | Sample + reference or sample − reference, in that order, on the sample grid. | Spectrum multiplication/division are not offered: output units are not verified. In particular, the reference app leaves the sample unchanged at a near-zero spectrum divisor; this implementation rejects spectrum division rather than reporting unchanged data as a result. |
+| Difference | Sample − factor × reference. Manual range 0.0001–10,000. Auto factor is the least-squares dot product divided by reference energy, clipped to 0.1–5; reference energy ≤ 1e−9 uses factor 1 as in the pinned preview. | One sealed sample acquisition per preview. No target batch science or cross-row authority is inferred. |
+| Alignment and units | A sealed reference is linearly aligned without extrapolation; 1e−6 absolute endpoint epsilon (nm). Both grids must be finite, strictly monotone, unique, and complete. Accept matching nm + Absorbance (A/Abs aliases) or nm + %T, no conversions. Sample X/order do not change. | Derived y-scale and unverified units explicitly reject combining a reference. A later operator cannot turn a failed prefix into a valid output. |
+| Exact reference | The existing acquisition artifact-info lookup yields the artifact ID (immutable artifact version), format and SHA-256; the draft stores these plus the acquisition ID. F3 already includes pinned parameters in the immutable processing revision. The server checks the owner, sealed point count, format, expected hash, bytes, and encoded acquisition/operation IDs before decoding points. | No display-name resolution, mock fallback, staged data or external file imports. Missing/changed/corrupt pins cannot execute; the draft remains editable. Same local access boundary as F4, not a production authorization or retention certification. |
+
+Reference ordinates and final ordinates round to five places, matching the pinned
+preview precision; [golden cases](../../tests/fixtures/spectral-reference-preview.json)
+use exact expected displayed values for the listed simple vectors. Floating-point
+midpoint cases may differ by one displayed quantum from JavaScript binary formatting;
+this is not an approved tolerance for formal calculations. The pure test applies the
+same reference independently to two caller-supplied identities, not an assertion of
+real batch identity or Equation vector alignment (#42).
+
+- Scientific fixtures: `dotnet test tests/ScientificProcessing.Tests/ScientificProcessing.Tests.csproj --filter FullyQualifiedName~Spectral`.
+- The guarded F4 restart acceptance now also seals a separate reference through
+  Scientific Data within the same isolated database. It verifies a saved processing
+  revision, output and pin after restarting ASP.NET, missing/changed/damaged input
+  rejection, unchanged original file bytes, and no formal calculation writes.
+  Run with `scripts/check-postgres.sh` or an equivalent isolated local PostgreSQL
+  harness providing the exact fresh `*_spectral_preview` database.
+- Preview remains separate from publishing, instrument execution, file parsing,
+  batch acquisition mapping, and approved scientific result generation.

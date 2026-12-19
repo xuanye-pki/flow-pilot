@@ -108,6 +108,13 @@ internal static class MethodConfigurationRules
         {
             case ScanningQuantMethodConfiguration quant:
                 ScanningQuantRules.Validate(quant, issues);
+                if (quant.Calibration is { } calibration)
+                {
+                    var standards = quant.SampleTemplate?.Rows?.Where(row => row is { Type: "Standard" }).ToArray() ?? [];
+                    MethodCalibrationRules.Validate(calibration, standards, issues);
+                    if (issues.Count == 0 && !draftOnly)
+                        return new(true, null, null, issues, CalibrationPreview: MethodCalibrationRules.Preview(calibration, standards));
+                }
                 break;
             case WavelengthProgramMethodConfiguration program:
                 CheckWavelengths(program.Wavelengths);

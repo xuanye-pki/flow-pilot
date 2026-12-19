@@ -110,6 +110,57 @@ public sealed partial class MethodAcquisitionEndToEndTests
 
         var rawPath = $"/api/acquisitions/{acquisitionId:D}/sp";
         var rawBefore = await client.GetByteArrayAsync(rawPath);
+
+        // Exercise F5 on the same guarded fresh database and owner serialization as F4.
+        var (referenceAcquisition, referenceArtifact) = await SealReferenceAsync(
+            app.Services.GetRequiredService<IManagedSpectrumStorage>(), countConnection);
+        var referenceBytes = await client.GetByteArrayAsync($"/api/acquisitions/{referenceAcquisition:D}/sp");
+        var info = (await client.GetFromJsonAsync<JsonObject>($"/api/acquisitions/{referenceAcquisition:D}/artifact-info"))!;
+        Assert.Equal(referenceArtifact.ContentSha256, info["contentSha256"]!.GetValue<string>());
+        var referenceStepId = Guid.NewGuid();
+        var pin = new Dictionary<string, string>
+        {
+            ["referenceAcquisitionId"] = referenceAcquisition.ToString("D"),
+            ["referenceArtifactId"] = referenceArtifact.ArtifactId.ToString("D"),
+            ["referenceFormatId"] = referenceArtifact.FormatId,
+            ["referenceSha256"] = referenceArtifact.ContentSha256.ToLowerInvariant(),
+            ["factor"] = "2",
+        };
+        var referenceConfig = JsonSerializer.SerializeToNode(MethodTestBody.Scan(), JsonOptions)!.AsObject();
+        referenceConfig["processing"] = JsonSerializer.SerializeToNode(new
+        {
+            preProcessChain = new[] { Step(referenceStepId, "Difference", [], pin) },
+            postProcessChain = Array.Empty<object>(),
+        }, JsonOptions);
+        using var pinned = await client.PostAsJsonAsync("/api/methods", new
+        {
+            requestId = Guid.NewGuid(), name = "Saved reference difference", configuration = referenceConfig,
+        });
+        Assert.Equal(HttpStatusCode.Created, pinned.StatusCode);
+        var pinnedDetail = (await pinned.Content.ReadFromJsonAsync<JsonObject>())!;
+        var referenceMethodId = pinnedDetail["methodId"]!.GetValue<Guid>();
+        var referenceRevision = pinnedDetail["processingRevision"]!.GetValue<string>();
+        var beforeReference = await ReadPreviewAsync(client, referenceConfig["processing"]!["preProcessChain"]);
+        Assert.Null(beforeReference["issue"]);
+        var evidence = Assert.Single(beforeReference["references"]!.AsArray())!;
+        Assert.Equal(referenceArtifact.ArtifactId, evidence["artifactId"]!.GetValue<Guid>());
+        Assert.Equal(referenceAcquisition, evidence["acquisitionId"]!.GetValue<Guid>());
+        Assert.Equal(pin["referenceSha256"], evidence["contentSha256"]!.GetValue<string>());
+        Assert.Equal(2d, evidence["differenceFactor"]!.GetValue<double>());
+        var actualRaw = beforeReference["raw"]!.AsArray();
+        var actualOutput = beforeReference["output"]!.AsArray();
+        Assert.Equal(actualRaw.Count, actualOutput.Count);
+        for (var i = 0; i < actualRaw.Count; i++)
+        {
+            Assert.Equal(actualRaw[i]!["x"]!.GetValue<double>(), actualOutput[i]!["x"]!.GetValue<double>());
+            Assert.Equal(Math.Round(actualRaw[i]!["y"]!.GetValue<double>() - 1, 5, MidpointRounding.AwayFromZero),
+                actualOutput[i]!["y"]!.GetValue<double>());
+        }
+
+        await AssertReferenceFailureAsync(client, new() { ["factor"] = "2" }, "PreviewReferenceRequired");
+        await AssertReferenceFailureAsync(client, new(pin) { ["referenceSha256"] = new string('0', 64) }, "PreviewReferenceChanged");
+        await AssertReferenceFailureAsync(client, new(pin) { ["referenceAcquisitionId"] = Guid.NewGuid().ToString("D") }, "PreviewReferenceUnavailable");
+        await AssertReferenceFailureAsync(client, new(pin) { ["referenceArtifactId"] = artifact.ArtifactId.ToString("D") }, "PreviewReferenceChanged");
         await app.StopAsync();
         await app.DisposeAsync();
         var (restarted, newClient) = await StartPreviewServerAsync(connectionString, storageRoot);
@@ -122,7 +173,86 @@ public sealed partial class MethodAcquisitionEndToEndTests
         Assert.Equal(HttpStatusCode.OK, rerun.StatusCode);
         Assert.True(JsonNode.DeepEquals(originalPreview, await rerun.Content.ReadFromJsonAsync<JsonObject>()));
         Assert.Equal(rawBefore, await newClient.GetByteArrayAsync(rawPath));
+        var referenceHistory = await newClient.GetFromJsonAsync<JsonObject>(
+            $"/api/methods/{referenceMethodId:D}/processing-revisions/{referenceRevision}");
+        Assert.True(JsonNode.DeepEquals(referenceConfig["processing"], referenceHistory!["configuration"]));
+        Assert.True(JsonNode.DeepEquals(beforeReference, await ReadPreviewAsync(newClient, referenceHistory["configuration"]!["preProcessChain"])));
+        Assert.Equal(referenceBytes, await newClient.GetByteArrayAsync($"/api/acquisitions/{referenceAcquisition:D}/sp"));
+
+        // Simulate damaged fixture contents in this isolated store and ensure no successful preview is returned.
+        var referenceFile = Path.GetFullPath(Path.Combine(storageRoot, referenceArtifact.RelativePath));
+        var changedBytes = referenceBytes.ToArray();
+        changedBytes[^1] ^= 1;
+        try
+        {
+            await File.WriteAllBytesAsync(referenceFile, changedBytes);
+            await AssertReferenceFailureAsync(newClient, pin, "PreviewReferenceIntegrity");
+        }
+        finally { await File.WriteAllBytesAsync(referenceFile, referenceBytes); }
+        Assert.True(JsonNode.DeepEquals(beforeReference, await ReadPreviewAsync(newClient, referenceHistory["configuration"]!["preProcessChain"])));
+        Assert.Equal(rawBefore, await newClient.GetByteArrayAsync(rawPath));
+        Assert.Equal(referenceBytes, await newClient.GetByteArrayAsync($"/api/acquisitions/{referenceAcquisition:D}/sp"));
         Assert.Equal(formalBefore, await countConnection.ExecuteScalarAsync<int>("SELECT count(*) FROM scientific_processing.calculation_executions;"));
+
+        async Task<JsonObject> ReadPreviewAsync(HttpClient host, object? sequence)
+        {
+            using var response = await host.PostAsJsonAsync(previewPath, new { acquisitionId, steps = sequence });
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+        }
+
+        async Task AssertReferenceFailureAsync(HttpClient host, Dictionary<string, string> parameters, string code)
+        {
+            var response = await ReadPreviewAsync(host, new[] { Step(referenceStepId, "Difference", [], parameters) });
+            Assert.Equal(code, response["issue"]!["code"]!.GetValue<string>());
+            Assert.Equal(referenceStepId, response["issue"]!["stepId"]!.GetValue<Guid>());
+            Assert.Null(response["output"]);
+            Assert.Null(response["references"]);
+        }
+    }
+
+    private static async Task<(Guid AcquisitionId, ArtifactRecord Artifact)> SealReferenceAsync(
+        IManagedSpectrumStorage storage, NpgsqlConnection connection)
+    {
+        var acquisitionId = Guid.NewGuid();
+        var requestId = Guid.NewGuid();
+        var operationId = Guid.NewGuid();
+        var commitId = Guid.NewGuid();
+        SpectrumChunkPoint[] points = [new(499, 0.5), new(521, 0.5)];
+        var staged = await storage.ReceiveChunkAsync(new ReceiveSpectrumChunkRequest(commitId, operationId, "primary", 0, 0, points));
+        Assert.Equal(ChunkReceiveStatus.Accepted, staged.Status);
+        var sealedReference = await storage.SealAndPublishAsync(new SealAndPublishRequest(commitId, "primary", false,
+            new SealSpectrumMetadata
+            {
+                SpectrumId = acquisitionId.ToString("D"),
+                Alias = "F5 recorded reference fixture",
+                AcquisitionMetadata = new SpAcquisitionMetadata
+                {
+                    IsPartial = false, ReceivedPointCount = points.Length, ExpectedPointCount = points.Length,
+                    InstrumentId = "inst-phoenix-1", InstrumentModel = "GA", AcquisitionId = acquisitionId.ToString("D"),
+                    OperationId = operationId.ToString("D"),
+                },
+            }, ExpectedChunkCount: 1, ExpectedPointCount: points.Length));
+        Assert.Equal(SealAndPublishStatus.Committed, sealedReference.Status);
+        var artifact = sealedReference.Receipt!.Artifact;
+        var snapshot = JsonSerializer.Serialize(new
+        {
+            startWavelengthNm = 499.0, endWavelengthNm = 521.0, intervalNm = 22.0, scanSpeedCode = 7u,
+            expectedPointCount = points.Length, actionType = "PassiveScan", actionVersion = 1, semanticDigest = "f5-preview-test",
+        }, JsonOptions);
+        await connection.ExecuteAsync("""
+            INSERT INTO measurement.acquisition_requests
+                (request_id, idempotency_key, instrument_id, sample_label, method_snapshot_json, state)
+            VALUES (@RequestId, 'f5-reference-fixture', 'inst-phoenix-1', 'F5 recorded reference fixture', @Snapshot::jsonb, 'Completed');
+
+            INSERT INTO measurement.acquisitions
+                (acquisition_id, request_id, instrument_id, operation_id, sample_label, method_snapshot_json,
+                 coverage_state, received_point_count, expected_point_count, artifact_id, state)
+            VALUES (@AcquisitionId, @RequestId, 'inst-phoenix-1', @OperationId, 'F5 recorded reference fixture', @Snapshot::jsonb,
+                    'Full', @Count, @Count, @ArtifactId, 'Completed');
+            """, new { AcquisitionId = acquisitionId, RequestId = requestId, OperationId = operationId, Snapshot = snapshot,
+                Count = points.Length, artifact.ArtifactId });
+        return (acquisitionId, artifact);
     }
 
     private async Task<(WebApplication App, HttpClient Client, ArtifactRecord Artifact, Guid AcquisitionId, string StorageRoot)>

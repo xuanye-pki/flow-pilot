@@ -36,7 +36,8 @@ public sealed record MethodValidationResult(
     int? ExpectedPointCount,
     decimal? EffectiveLampSwitchWavelengthNm,
     IReadOnlyList<MethodValidationIssue> Issues,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodScanPreview? ScanPreview = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodScanPreview? ScanPreview = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodCalibrationPreview? CalibrationPreview = null);
 
 public sealed record MethodScanPreview(
     double StartWavelengthNm,

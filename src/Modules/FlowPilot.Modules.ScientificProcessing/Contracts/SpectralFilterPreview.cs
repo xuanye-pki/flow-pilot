@@ -9,14 +9,23 @@ public sealed record SpectralPreviewStep(
 
 public sealed record SpectralPreviewIssue(string Code, string Message, Guid? StepId = null);
 
+public sealed record SpectralPreviewReference(string XUnit, string YUnit, IReadOnlyList<SpectralPreviewPoint> Points);
+
+public sealed record SpectralPreviewReferenceInput(SpectralPreviewReference? Spectrum, SpectralPreviewIssue? Issue = null);
+
+public sealed record SpectralPreviewReferenceUse(Guid StepId, double? DifferenceFactor);
+
 public sealed record SpectralPreviewResult(
-    IReadOnlyList<SpectralPreviewPoint>? Output, bool RawOverlayCompatible, SpectralPreviewIssue? Issue = null);
+    IReadOnlyList<SpectralPreviewPoint>? Output, bool RawOverlayCompatible, SpectralPreviewIssue? Issue = null,
+    IReadOnlyList<SpectralPreviewReferenceUse>? ReferenceUses = null);
 
 /// <summary>Non-persisting method-editor preview, not a formal calculation or an acquisition.</summary>
 public static class SpectralFilterPreview
 {
     public const int MaxInputPoints = 20_000;
     public static SpectralPreviewResult Calculate(IReadOnlyList<SpectralPreviewPoint> input,
-        IReadOnlyList<SpectralPreviewStep> steps, Guid? throughStepId = null, CancellationToken ct = default) =>
-        SpectralFilters.Preview(input, steps, throughStepId, ct);
+        IReadOnlyList<SpectralPreviewStep> steps, Guid? throughStepId = null, CancellationToken ct = default,
+        string? xUnit = null, string? yUnit = null,
+        IReadOnlyDictionary<Guid, SpectralPreviewReferenceInput>? references = null) =>
+        SpectralFilters.Preview(input, steps, throughStepId, ct, xUnit, yUnit, references);
 }

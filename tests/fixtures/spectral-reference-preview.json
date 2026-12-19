@@ -1,0 +1,13 @@
+{
+  "source": "Spectrum UV 95cca4f6bfed288b2c152949bcd5c37f76421658, spectrumEngine.ts Arithmetic and Difference; independently executed switch bodies with equationEngine.ts interpolation.",
+  "sample": [{"x":220,"y":6},{"x":210,"y":4},{"x":200,"y":3}],
+  "reference": [{"x":200,"y":0.5},{"x":220,"y":1.5}],
+  "vectors": [
+    {"type":"Arithmetic","parameters":{"operand":"Reference","operator":"+"},"expected":[7.5,5,3.5]},
+    {"type":"Arithmetic","parameters":{"operand":"Reference","operator":"-"},"expected":[4.5,3,2.5]},
+    {"type":"Difference","parameters":{"factor":"2"},"factor":2,"expected":[3,2,2]},
+    {"type":"Difference","parameters":{"autoFactor":"true"},"factor":4.142857142857143,"expected":[-0.21429,-0.14286,0.92857]},
+    {"type":"Arithmetic","parameters":{"operator":"*","value":"0.5"},"expected":[3,2,1.5]},
+    {"type":"Arithmetic","parameters":{"operator":"/","value":"2"},"expected":[3,2,1.5]}
+  ]
+}

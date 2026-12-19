@@ -1060,6 +1060,48 @@ export interface components {
       folderId: null | string;
       latestPublishedRevisionId: null | string;
     };
+    MethodCalibrationCoordinate: {
+      concentration: number;
+      response: number;
+    };
+    MethodCalibrationPoint: {
+      rowId: string;
+      concentration: number;
+      response: number;
+      residual: null | number;
+    };
+    MethodCalibrationPreview: {
+      status: string;
+      coefficients: null | number[];
+      rSquared: null | number;
+      rSquaredMeetsLimit: null | boolean;
+      points: components["schemas"]["MethodCalibrationPoint"][];
+      curve: components["schemas"]["MethodCalibrationCoordinate"][];
+    };
+    MethodCalibrationSettings: {
+      type: string;
+      curveType: string;
+      forceZero: boolean;
+      factor: string;
+      slope: string;
+      intercept: string;
+      forceRecalibration: boolean;
+      recalDays: number;
+      checkR2: boolean;
+      r2Limit: string;
+      checkStandardTolerance: boolean;
+      standardTolerance: string;
+      checkControlTolerance: boolean;
+      controlTolerance: string;
+      allowExtrapolation: boolean;
+      standardLevel: null | string;
+      standards: components["schemas"]["MethodCalibrationStandard"][];
+    };
+    MethodCalibrationStandard: {
+      rowId: string;
+      response: null | string;
+      excluded: boolean;
+    };
     MethodCheckTargetInstrumentHttpDto: {
       instrumentId: null | string;
       displayName: null | string;
@@ -1096,6 +1138,7 @@ export interface components {
       acquisition: components["schemas"]["ContinuousWavelengthSettings"];
       analyticalWavelengthNm: number;
       quant?: null | components["schemas"]["ScanningQuantSettings"];
+      calibration?: null | components["schemas"]["MethodCalibrationSettings"];
       schemaVersion: number;
       instrumentModel: string;
       sampleTemplate?: null | components["schemas"]["MethodSampleTemplate"];
@@ -1218,6 +1261,15 @@ export interface components {
       output: null | components["schemas"]["SpectralPreviewPoint"][];
       rawOverlayCompatible: boolean;
       issue: null | components["schemas"]["SpectralPreviewIssue"];
+      references: null | components["schemas"]["MethodProcessingReferenceEvidence"][];
+    };
+    MethodProcessingReferenceEvidence: {
+      stepId: string;
+      acquisitionId: string;
+      artifactId: string;
+      formatId: string;
+      contentSha256: string;
+      differenceFactor: null | number;
     };
     MethodProcessingRevision: {
       methodId: string;
@@ -1334,6 +1386,7 @@ export interface components {
       effectiveLampSwitchWavelengthNm: null | number;
       issues: components["schemas"]["MethodValidationIssue"][];
       scanPreview?: null | components["schemas"]["MethodScanPreview"];
+      calibrationPreview?: null | components["schemas"]["MethodCalibrationPreview"];
     };
     MethodWavelength: {
       id: string;

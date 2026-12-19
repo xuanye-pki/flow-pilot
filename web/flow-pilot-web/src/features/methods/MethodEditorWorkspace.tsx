@@ -60,8 +60,10 @@ import { cyclePaths, parseCycleDraft } from './scanCycleDraft';
 import { compareNumberDrafts } from '../../shared/ui/inputs/numberDraft';
 import { ScanningQuantAcquisition, ScanningQuantSection } from './ScanningQuantSection';
 import { legacyAnalyticalPath, quantPaths } from './scanningQuantDraft';
+import { calibrationFields, calibrationSection } from './calibrationDraft';
+import { CalibrationModel, MethodCalibrationSection } from './MethodCalibrationSection';
 
-type EditorSection = 'general' | 'acquisition' | 'ramp' | 'rate' | 'quant' | 'samples' | 'accessories' | 'history' | ChainKey;
+type EditorSection = 'general' | 'acquisition' | 'ramp' | 'rate' | 'quant' | 'calibration' | 'samples' | 'accessories' | 'history' | ChainKey;
 
 interface PendingSamplerChange {
   editSeq: number;
@@ -82,6 +84,8 @@ const acquisitionFields = new Set([
 
 function fieldSection(field: string): EditorSection | 'global' {
   if (field.startsWith('configuration.rate.')) return 'rate';
+  const calibration = calibrationSection(field);
+  if (calibration) return calibration;
   if (field.startsWith('configuration.quant.') || field === legacyAnalyticalPath) return 'quant';
   if (field.startsWith('configuration.acquisition.')) return 'acquisition';
   if (field === SAMPLE_PATH || field.startsWith(`${SAMPLE_PATH}.`)) return 'samples';
@@ -227,12 +231,14 @@ export function MethodEditorWorkspace({
   const chains = processingSections(detail.configuration.methodType);
   const scan = detail.configuration.methodType === 'Scan';
   const quant = detail.configuration.methodType === 'ScanningQuant' ? fields.scanningQuant : undefined;
+  const calibration = quant ? fields.calibration ?? calibrationFields() : undefined;
   const quantOrder = quant ? compareNumberDrafts(fields.startWavelengthInput, fields.endWavelengthInput, { min: 190, max: 1100 }) : undefined;
   const quantRange = quantOrder ? (quantOrder < 0
     ? `${fields.startWavelengthInput}–${fields.endWavelengthInput}` : `${fields.endWavelengthInput}–${fields.startWavelengthInput}`) : undefined;
   const analysisSections = quant ? [
     ...chains.filter(({ key }) => key === 'preProcessChain'),
     { key: 'quant' as const, label: '比尔定律定量' },
+    { key: 'calibration' as const, label: '校准' },
     ...chains.filter(({ key }) => key === 'postProcessChain'),
   ] : chains;
   const currentChain = chains.find(({ key }) => section === key);
@@ -724,9 +730,17 @@ export function MethodEditorWorkspace({
             {section === 'acquisition' && quant && <ScanningQuantAcquisition
               fields={fields} value={quant} inputRef={setFieldRef} feedback={fieldFeedback} onChange={controller.setField}
               onSpeedChange={speedInput => controller.setField('scanningQuant', { ...quant, speedInput })} />}
-            {section === 'quant' && quant && <ScanningQuantSection value={quant} range={quantRange}
-              inputRef={setFieldRef} feedback={fieldFeedback}
-              onChange={(key, raw) => controller.setField('scanningQuant', { ...quant, [key]: raw })} />}
+            {section === 'quant' && quant && calibration && <Stack spacing={1.5}>
+              <ScanningQuantSection value={quant} range={quantRange}
+                inputRef={setFieldRef} feedback={fieldFeedback}
+                onChange={(key, raw) => controller.setField('scanningQuant', { ...quant, [key]: raw })} />
+              <CalibrationModel value={calibration} inputRef={setFieldRef} feedback={fieldFeedback}
+                onChange={next => controller.setField('calibration', next)} />
+            </Stack>}
+            {section === 'calibration' && quant && calibration && <MethodCalibrationSection value={calibration}
+              inputRef={setFieldRef} feedback={fieldFeedback} onChange={next => controller.setField('calibration', next)}
+              template={fields.sampleTemplate} units={quant.concentrationUnit} visible={visible}
+              editSeq={state.editSeq} requestPreview={controller.requestCalibrationPreview} />}
             {thermal && section === 'acquisition' && (
               <FormSection title="热变性 · 采集参数">
                 <FormGrid>
