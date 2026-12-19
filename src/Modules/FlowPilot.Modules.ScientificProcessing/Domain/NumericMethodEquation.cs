@@ -70,7 +70,8 @@ internal static class NumericMethodEquation
     private static Value CalculateGeometry(Node tree, string operandName, string datasetName, SpectralPreviewReference input)
     {
         if (tree is not Call call || !NumericEquationCatalog.ByName.TryGetValue(call.Name, out var function) ||
-            function.Name is not ("Npts" or "Start" or "End" or "Interval" or "Yval" or "Ymax" or "Ymin" or "XYmax" or "XYmin" or "Area" or "Xval"))
+            function.Name is not ("Npts" or "Start" or "End" or "Interval" or "Yval" or "Ymax" or "Ymin" or "XYmax" or "XYmin" or
+                "Area" or "Xval" or "Height" or "MaxHt"))
             throw Error(tree.Span, "SpectrumGeometrySignatureUnavailable",
                 "Use one supported call with an explicit spectrum operand.", "Unsupported");
         var length = call.Arguments.Length;
@@ -85,6 +86,8 @@ internal static class NumericMethodEquation
             "Yval" => (length == 2, "a spectrum and a wavelength in nm"),
             "Area" => (length == 3, "a spectrum and both wavelength limits"),
             "Xval" => (length is 2 or 4, "a spectrum, an ordinate and either both wavelength limits or neither"),
+            "Height" => (length is >= 2 and <= 4, "a spectrum, a wavelength and up to two baseline anchors"),
+            "MaxHt" => (length is >= 3 and <= 5, "a spectrum, both wavelength limits and up to two baseline anchors"),
             _ => (length == 1, "one spectrum operand"),
         };
         if (!validArity)
@@ -113,6 +116,8 @@ internal static class NumericMethodEquation
             return ReadArea(call, input.XUnit, input.YUnit, points);
         if (function.Name == "Xval")
             return ReadCrossing(call, input.XUnit, points);
+        if (function.Name is "Height" or "MaxHt")
+            return ReadHeight(call, maximum: function.Name == "MaxHt", input.YUnit, points);
         if (function.Name == "Yval")
         {
             var coordinate = call.Arguments[1];
@@ -180,16 +185,70 @@ internal static class NumericMethodEquation
         IReadOnlyList<SpectralPreviewPoint> points)
     {
         var window = call.Arguments.Length == 3 ? ReadWindow(call.Arguments[1], call.Arguments[2], points) : ((double, double)?)null;
-        SpectralPreviewPoint? best = null;
-        var maximum = function is "Ymax" or "XYmax";
-        foreach (var point in StoredPoints(points, window))
-            if (best is null || (maximum ? point.Y!.Value > best.Y!.Value : point.Y!.Value < best.Y!.Value))
-                best = point;
-        if (best is null)
-            throw Error(call.Span, "SpectrumWindowHasNoPoints", "The wavelength window contains no stored spectrum points.");
-
+        var best = SelectStoredExtremum(call.Span, StoredPoints(points, window), maximum: function is "Ymax" or "XYmax");
         var returnX = function is "XYmax" or "XYmin";
         return new(null, returnX ? xUnit : yUnit, false, Finite(returnX ? best.X : best.Y!.Value, call.Span));
+    }
+
+    private static SpectralPreviewPoint SelectStoredExtremum(Span at, IEnumerable<SpectralPreviewPoint> points, bool maximum)
+    {
+        SpectralPreviewPoint? best = null;
+        foreach (var point in points)
+            if (best is null || (maximum ? point.Y!.Value > best.Y!.Value : point.Y!.Value < best.Y!.Value))
+                best = point;
+        return best ?? throw Error(at, "SpectrumWindowHasNoPoints", "The wavelength window contains no stored spectrum points.");
+    }
+
+    private static Value ReadHeight(Call call, bool maximum, string yUnit, IReadOnlyList<SpectralPreviewPoint> points)
+    {
+        double x, y;
+        var firstAnchor = maximum ? 3 : 2;
+        if (maximum)
+        {
+            var window = ReadWindow(call.Arguments[1], call.Arguments[2], points);
+            // Fixed reference selects the raw maximum first, not the maximum of corrected heights.
+            var point = SelectStoredExtremum(call.Span, StoredPoints(points, window), maximum: true);
+            (x, y) = (point.X, point.Y!.Value);
+        }
+        else
+        {
+            var query = call.Arguments[1];
+            x = FiniteLiteral(query) ??
+                throw Error(query.Span, "SpectrumWavelengthLiteralRequired", "Enter a numeric wavelength in nm.");
+            y = Lookup(x, query.Span, anchor: false);
+        }
+
+        if (call.Arguments.Length == firstAnchor) return Result(y);
+        var a = call.Arguments[firstAnchor];
+        var ax = AnchorWavelength(a);
+        if (call.Arguments.Length == firstAnchor + 1)
+            return Result(y - Lookup(ax, a.Span, anchor: true));
+
+        var b = call.Arguments[firstAnchor + 1];
+        var bx = AnchorWavelength(b);
+        if (Math.Abs(bx - ax) <= 1e-9)
+            throw Error(b.Span, "SpectrumBaselineAnchorsMustDiffer", "Baseline anchors must be more than 10⁻⁹ nm apart.");
+
+        var ay = Lookup(ax, a.Span, anchor: true);
+        var by = Lookup(bx, b.Span, anchor: true);
+        // The mathematical baseline line may continue past the anchors; each waveform lookup remains strictly bounded.
+        var baseline = ay + (x - ax) / (bx - ax) * (by - ay);
+        return Result(y - baseline);
+
+        Value Result(double value) => new(null, yUnit, false, Finite(value, call.Span));
+        static double AnchorWavelength(Node arg) => FiniteLiteral(arg) ??
+            throw Error(arg.Span, "SpectrumBaselineAnchorLiteralRequired", "Enter a numeric baseline wavelength in nm.");
+        double Lookup(double atX, Span at, bool anchor)
+        {
+            var value = SpectralFilters.ReadContinuousOrdinate(points, atX, allowLegacyBoundaryInterpolation: false);
+            if (value is not { } ordinate)
+                throw anchor
+                    ? Error(at, "SpectrumBaselineAnchorOutsideRange", "The baseline anchor is outside the supplied spectrum.")
+                    : Error(at, "SpectrumWavelengthOutsideRange", "The wavelength is outside the supplied spectrum.");
+            if (!double.IsFinite(ordinate))
+                throw Error(at, "NonFiniteResult", "The waveform lookup did not produce a finite ordinate.");
+            return ordinate;
+        }
     }
 
     private static Value ReadArea(Call call, string xUnit, string yUnit, IReadOnlyList<SpectralPreviewPoint> points)

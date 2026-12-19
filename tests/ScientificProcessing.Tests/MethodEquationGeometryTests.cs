@@ -114,13 +114,16 @@ public sealed class MethodEquationGeometryTests
     [InlineData("XYmin")]
     [InlineData("Area")]
     [InlineData("Xval")]
+    [InlineData("Height")]
+    [InlineData("MaxHt")]
+    [InlineData("PeakX")]
     public void PublicNumericEvaluatorAndCatalogueDoNotAdmitTheInternalGeometry(string name)
     {
         Assert.False(Assert.Single(MethodEquationPreview.Functions, function => function.Name == name).SupportsOfflinePreview);
         var formula = name switch
         {
-            "Yval" or "Xval" => $"{name}([curve], 1)",
-            "Area" => "Area([curve], 250, 252)",
+            "Yval" or "Xval" or "Height" => $"{name}([curve], 1)",
+            "Area" or "MaxHt" => $"{name}([curve], 250, 252)",
             _ => $"{name}([curve])",
         };
         var result = MethodEquationPreview.Evaluate(formula, [new("curve", "Sample", null, false, true, null, [new("S1", 3)])]);
@@ -361,6 +364,88 @@ public sealed class MethodEquationGeometryTests
             "Invalid", "NonFiniteResult", 0, 4);
         Refuses("Xval([curve], 0)", normal with { Points = [new(250, -double.MaxValue), new(270, double.MaxValue)] },
             "Invalid", "NonFiniteResult", 14, 1);
+    }
+
+    [Theory]
+    [InlineData("chianti-1", -.002910792, 0)]
+    [InlineData("chianti-2", -.000256210, 0)]
+    [InlineData("pinot-grigio", -.0000299905, 0)]
+    [InlineData("pinot-nero", -.0009687405, 0)]
+    [InlineData("vermentino", .0002184905, .000223222)]
+    public void HeightAndMaxHtMatchLiteralWineBaselineCalculations(string sample, double height, double maxHt)
+    {
+        var spectrum = ReadWineFixture(sample);
+        AssertScalar("Height([curve], 517.5, 515, 520)", spectrum, height, "A");
+        AssertScalar("MaxHt([curve], 520, 515, 515, 520)", spectrum, maxHt, "A");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void HeightUsesMeasuredInterpolatedAnchorsAndAllowsOnlyTheBaselineLineToExtend(bool descending)
+    {
+        SpectralPreviewPoint[] points = [new(250, 1), new(254, 5), new(260, 9)];
+        if (descending) Array.Reverse(points);
+        var input = new SpectralPreviewReference("nm", "%T", points);
+        AssertScalar("Height([curve], 252)", input, 3, "%T");
+        AssertScalar("Height([curve], 254, 252)", input, 2, "%T");
+        AssertScalar("Height([curve], 252, 250, 260)", input, .4, "%T");
+        AssertScalar("Height([curve], 252, 260, 250)", input, .4, "%T");
+        AssertScalar("Height([curve], 256, 252, 258)", input, 2d / 9, "%T");
+        AssertScalar("Height([curve], 260, 250, 254)", input, -2, "%T");
+        AssertScalar("Height([curve], 250, 250)", input, 0, "%T");
+        Refuses("Height([curve], 261, 250, 254)", input, "Invalid", "SpectrumWavelengthOutsideRange", 16, 3);
+        Refuses("Height([curve], 254, 249)", input, "Invalid", "SpectrumBaselineAnchorOutsideRange", 21, 3);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MaxHtChoosesRawMaximumBeforeSubtractingTheBaselineAndKeepsTheWindowTieRule(bool descending)
+    {
+        SpectralPreviewPoint[] points = [new(250, 1), new(252, 5), new(255, 6), new(260, 10)];
+        if (descending) Array.Reverse(points);
+        var input = new SpectralPreviewReference("nm", "A", points);
+        AssertScalar("MaxHt([curve], 250, 260)", input, 10, "A");
+        AssertScalar("MaxHt([curve], 250, 260, 255)", input, 4, "A");
+        AssertScalar("MaxHt([curve], 250, 260, 250, 260)", input, 0, "A");
+        // The corrected prior point is higher (2.2), but MaxHt must use the raw maximum at 260.
+        AssertScalar("Height([curve], 252, 250, 260)", input, 2.2, "A");
+        AssertScalar("MaxHt([curve], 253, 255, 260)", input, -4, "A");
+
+        var tied = input with { Points = points.Select(p => p.X == 252 ? p with { Y = 6 } : p).ToArray() };
+        AssertScalar("MaxHt([curve], 255, 252, 250, 260)", tied, 3.2, "A");
+        Refuses("MaxHt([curve], 253, 254)", input, "Invalid", "SpectrumWindowHasNoPoints", 0, 5);
+    }
+
+    [Fact]
+    public void HeightAndMaxHtRejectInvalidCoincidentOrUnsupportedInputsWithTypedDiagnostics()
+    {
+        var spectrum = new SpectralPreviewReference("nm", "A", [new(250, 1), new(255, 6), new(260, 9)]);
+        // Fixed tests/processing.test.ts:1178–1184 rejects identical anchors for both functions.
+        Refuses("Height([curve], 252, 250, 250)", spectrum, "Invalid", "SpectrumBaselineAnchorsMustDiffer", 26, 3);
+        Refuses("Height([curve], 252, 250, 250.0000000005)", spectrum, "Invalid", "SpectrumBaselineAnchorsMustDiffer", 26, 14);
+        Refuses("MaxHt([curve], 252, 255, 250, 250)", spectrum, "Invalid", "SpectrumBaselineAnchorsMustDiffer", 30, 3);
+        Refuses("Height([curve], [x])", spectrum, "Invalid", "SpectrumWavelengthLiteralRequired", 16, 3);
+        Refuses("Height([curve], 252, [base])", spectrum, "Invalid", "SpectrumBaselineAnchorLiteralRequired", 21, 6);
+        Refuses("MaxHt([curve], 252, 255, 250, 271)", spectrum, "Invalid", "SpectrumBaselineAnchorOutsideRange", 30, 3);
+        Refuses("MaxHt([curve], 252)", spectrum, "Invalid", "WrongArgumentCount", 0, 5);
+        Refuses("Height([curve], 252, 250, 255, 260)", spectrum, "Invalid", "WrongArgumentCount", 0, 6);
+        Refuses("PeakX([curve])", spectrum, "Unsupported", "SpectrumGeometrySignatureUnavailable", 0, 5);
+    }
+
+    [Fact]
+    public void HeightKeepsStrictEndpointToleranceAndDoesNotCoerceOverflowOrUnmeasuredValues()
+    {
+        var finite = new SpectralPreviewReference("nm", "A", [new(1100, 3), new(1200, 7)]);
+        AssertScalar("Height([curve], 1099.9999995)", finite, 3, "A");
+        Refuses("Height([curve], 1099.999999)", finite, "Invalid", "SpectrumWavelengthOutsideRange", 16, 11);
+        Refuses("Height([curve], 1100, 1200.000001)", finite, "Invalid", "SpectrumBaselineAnchorOutsideRange", 22, 11);
+
+        var huge = new SpectralPreviewReference("nm", "A", [new(250, -double.MaxValue), new(260, double.MaxValue)]);
+        Refuses("Height([curve], 255)", huge, "Invalid", "NonFiniteResult", 16, 3);
+        Refuses("Height([curve], 260, 250)", huge, "Invalid", "NonFiniteResult", 0, 6);
+        Refuses("MaxHt([curve], 250, 260, 250)", huge, "Invalid", "NonFiniteResult", 0, 5);
     }
 
     private static void AssertScalar(string formula, SpectralPreviewReference input, double expected, string unit, int precision = 12)
