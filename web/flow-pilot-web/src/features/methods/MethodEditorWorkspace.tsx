@@ -45,7 +45,8 @@ import { MethodAutoSamplerSection } from './MethodAutoSamplerSection';
 import { MethodPeltierSection } from './MethodPeltierSection';
 import { MethodAccessoriesSection } from './MethodAccessoriesSection';
 import { MethodSampleInfoSection } from './MethodSampleInfoSection';
-import { SAMPLE_PATH } from './methodSampleTemplate';
+import { MethodSampleDisplayWorkspace } from './MethodSampleDisplayWorkspace';
+import { EMPTY_SAMPLE_TEMPLATE, SAMPLE_PATH } from './methodSampleTemplate';
 import { WavelengthProgramPreview, WavelengthProgramSection, type WavelengthBatchDraft } from './WavelengthProgramSection';
 import { wavelengthPath } from './wavelengthProgram';
 import { TimeDriveSchedulePreview, TimeDriveSection } from './TimeDriveSection';
@@ -143,6 +144,8 @@ export function MethodEditorWorkspace({
   const [pendingSampler, setPendingSampler] = useState<PendingSamplerChange>();
   const [confirmPublishOpen, setConfirmPublishOpen] = useState(false);
 
+  const formatButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreFormatFocus = useRef(false);
   const saveButtonRef = useRef<HTMLButtonElement | null>(null);
   const publishButtonRef = useRef<HTMLButtonElement | null>(null);
   const conflictTriggerKindRef = useRef<'save' | 'publish'>('save');
@@ -189,6 +192,13 @@ export function MethodEditorWorkspace({
     (remembered ?? (publish && !publish.disabled ? publish : null)
       ?? document.getElementById(`tab-method:${state.methodId}`))?.focus();
   }, [visible, reloadFocusPending, state.busy, state.conflictDialogOpen, state.methodId]);
+
+  useLayoutEffect(() => {
+    if (visible && !state.formatTable && restoreFormatFocus.current) {
+      restoreFormatFocus.current = false;
+      formatButtonRef.current?.focus();
+    }
+  }, [state.formatTable, section, visible]);
 
   if (state.loadState === 'idle' || state.loadState === 'loading') {
     return (
@@ -470,6 +480,30 @@ export function MethodEditorWorkspace({
       }
       document.getElementById(`tab-method:${state.methodId}`)?.focus();
     }
+  }
+
+  if (state.formatTable) {
+    const formatTable = state.formatTable;
+    const finishFormat = (display?: Parameters<typeof controller.finishFormatTable>[0]) => {
+      if (controller.finishFormatTable(display)) {
+        restoreFormatFocus.current = true;
+        setSection('samples');
+      }
+    };
+    return <MethodSampleDisplayWorkspace
+      active={visible}
+      stale={formatTable.base !== fields.sampleTemplate}
+      notice={formatTable.notice}
+      template={fields.sampleTemplate ?? EMPTY_SAMPLE_TEMPLATE}
+      methodName={fields.name.trim() || detail.name}
+      methodType={detail.configuration.methodType}
+      cellSlots={cellChanger?.enabled ? cellChanger.enabledSlots : undefined}
+      autoSampler={activeSamplerLayout}
+      targetTemperature={routineTarget(peltier)}
+      sipper={!!activeSipperSettings}
+      onDirty={controller.setFormatTableDirty}
+      onClose={() => finishFormat()}
+      onApply={finishFormat} />;
   }
 
   const instrumentSummary = !detail.acquisitionType
@@ -882,6 +916,8 @@ export function MethodEditorWorkspace({
             {section === 'samples' && (
               <MethodSampleInfoSection active={visible} value={fields.sampleTemplate} methodType={detail.methodType ?? detail.configuration.methodType}
                 registerPendingEdit={registerPendingEdit}
+                onOpenFormat={() => controller.openFormatTable()}
+                formatButtonRef={formatButtonRef}
                 cellSlots={cellChanger?.enabled ? cellChanger.enabledSlots : undefined}
                 sipper={activeSipperSettings}
                 autoSampler={activeSamplerLayout}

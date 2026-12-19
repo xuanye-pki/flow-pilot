@@ -34,7 +34,7 @@ function setup(state: ArchiveSessionState = 'clean') {
 const dialog = () => within(screen.getByRole('dialog', { name: '归档方法' }));
 
 describe('method archive confirmation', () => {
-  it.each(['dirty', 'saving'] as const)('never reads or submits a preview while the open editor is %s', async (state) => {
+  it.each(['dirty', 'saving', 'resolve-edit'] as const)('never reads or submits a preview while the open editor is %s', async (state) => {
     const user = userEvent.setup();
     const { getPreview, archive, onOpenMethod } = setup(state);
     await dialog().findByRole('alert');

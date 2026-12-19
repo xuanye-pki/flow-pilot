@@ -3,7 +3,7 @@ import type { createDocumentStore, DocumentDescriptor } from '../documents';
 
 export interface DocumentSession {
   commitPendingEdit(): Promise<void> | undefined;
-  closeState(): 'clean' | 'dirty' | 'saving';
+  closeState(): 'clean' | 'dirty' | 'saving' | 'resolve-edit';
   save(): Promise<boolean>;
   undo?(): void;
   redo?(): void;
@@ -53,6 +53,11 @@ export function useDocumentSessions<TDocument extends SessionDocument>(
     }
   }
 
+  function unresolvedNotice(document: TDocument, skippedBusy: readonly string[] = []) {
+    return `请先应用或取消「${document.title ?? document.key}」中的编辑。${skippedBusy.length
+      ? `已跳过正在处理中的文档：${skippedBusy.join('、')}` : ''}`;
+  }
+
   async function switchToDocument(key: string) {
     const { documents, active } = store.getState();
     const target = documents.find((item) => item.key === key);
@@ -83,6 +88,11 @@ export function useDocumentSessions<TDocument extends SessionDocument>(
           case 'saving':
             skippedBusy.push(document.title ?? document.key);
             continue;
+          case 'resolve-edit':
+            await switchToDocument(document.key);
+            pendingBatch.current = emptyBatch;
+            setBatchNotice(unresolvedNotice(document, skippedBusy));
+            return;
           case 'dirty':
             pendingBatch.current = { keys: keys.slice(index + 1), keepKey, skippedBusy };
             await switchToDocument(document.key);
@@ -120,6 +130,10 @@ export function useDocumentSessions<TDocument extends SessionDocument>(
         case 'saving':
           setBatchNotice(`无法关闭正在处理中的文档：${document.title ?? document.key}`);
           return;
+        case 'resolve-edit':
+          await switchToDocument(document.key);
+          setBatchNotice(unresolvedNotice(document));
+          return;
         case 'dirty': setCloseTarget(document); return;
         case 'clean':
           session.release();
@@ -137,6 +151,12 @@ export function useDocumentSessions<TDocument extends SessionDocument>(
     setSavingOnClose(true);
     let nextBatch: PendingCloseBatch = emptyBatch;
     try {
+      if (session.closeState() === 'resolve-edit') {
+        setBatchNotice(unresolvedNotice(closeTarget, pendingBatch.current.skippedBusy));
+        pendingBatch.current = emptyBatch;
+        activate(closeTarget);
+        return;
+      }
       if (save) {
         const saved = await saveDocumentSession(session);
         // A successful request only persisted its submitted snapshot. Don't close if edits
