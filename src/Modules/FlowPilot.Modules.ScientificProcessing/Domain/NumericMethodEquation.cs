@@ -5,13 +5,19 @@ namespace FlowPilot.Modules.ScientificProcessing.Domain;
 
 internal static class NumericMethodEquation
 {
-    public static EquationPreviewResult Evaluate(string formula, IReadOnlyList<EquationPreviewInput> inputs)
+    public static EquationPreviewResult Evaluate(string formula, IReadOnlyList<EquationPreviewInput> inputs) =>
+        Evaluate(formula, tree => Calculate(tree, inputs.ToDictionary(input => input.Name, StringComparer.OrdinalIgnoreCase)));
+
+    // In-process only. The numeric API and its public catalogue cannot dispatch recorded spectra.
+    internal static EquationPreviewResult EvaluateGeometry(string formula, string operandName, string datasetName,
+        SpectralPreviewReference input) =>
+        Evaluate(formula, tree => CalculateGeometry(tree, operandName, datasetName, input));
+
+    private static EquationPreviewResult Evaluate(string formula, Func<Node, Value> calculate)
     {
         try
         {
-            var tree = new Parser(formula).Read();
-            var byName = inputs.ToDictionary(input => input.Name, StringComparer.OrdinalIgnoreCase);
-            var value = Calculate(tree, byName);
+            var value = calculate(new Parser(formula).Read());
             var standard = value.Scope == "Standard";
             var target = value.Rows is null ? standard ? "StandardCustom" : "SampleCustom" :
                 standard ? value.IsResult ? "StandardResult" : "Standard" : value.IsResult ? "SampleResult" : "Sample";
@@ -58,6 +64,46 @@ internal static class NumericMethodEquation
 
     private static Number Finite(double v, Span at) => double.IsFinite(v)
         ? new(v, null) : new(null, at.Issue("NonFiniteResult", "The calculation did not produce a finite number."));
+
+    private static Value CalculateGeometry(Node tree, string operandName, string datasetName, SpectralPreviewReference input)
+    {
+        if (tree is not Call call || !NumericEquationCatalog.ByName.TryGetValue(call.Name, out var function) ||
+            function.Name is not ("Npts" or "Start" or "End" or "Interval"))
+            throw Error(tree.Span, "SpectrumGeometrySignatureUnavailable",
+                "Use one Npts, Start, End or Interval call with an explicit spectrum operand.", "Unsupported");
+        if (call.Arguments.Length != 1)
+            throw Error(call.Span, "WrongArgumentCount", $"{function.Name} requires one spectrum operand.");
+        if (call.Arguments[0] is not Variable variable)
+            throw Error(call.Arguments[0].Span, "SpectrumGeometryOperandRequired", "Choose a spectrum operand in brackets.");
+        if (!string.Equals(variable.Name, operandName, StringComparison.OrdinalIgnoreCase))
+            throw Error(variable.Span, "UnboundOperand", $"Supply a local preview spectrum for [{variable.Name}].", "Pending");
+
+        var (spectrum, issue) = SpectralTransforms.ReadSpectrum(datasetName, input.XUnit, input.YUnit, input.Points);
+        if (spectrum is null)
+            throw issue?.Code switch
+            {
+                "PreviewUnsupportedTransformSource" => Error(variable.Span, "SpectrumGeometryUnsupportedSource",
+                    "Geometry requires a named Spectrum dataset in nm and A or %T."),
+                "PreviewInvalidTransformAxis" => Error(variable.Span, "SpectrumGeometryInvalidAxis",
+                    "Spectrum coordinates must be strictly ascending or descending."),
+                _ => Error(variable.Span, "SpectrumGeometryInvalidPoints",
+                    "Geometry requires 1–20000 complete, finite points at positive coordinates."),
+            };
+
+        var points = spectrum.Points;
+        if (function.Name == "Interval" && points.Count < 2)
+            throw Error(variable.Span, "SpectrumGeometryIntervalUnavailable", "Interval requires at least two spectrum points.");
+
+        // The pinned reference uses stored point order, not extrema or the configured scan interval.
+        var result = function.Name switch
+        {
+            "Npts" => points.Count,
+            "Start" => points[0].X,
+            "End" => points[^1].X,
+            _ => Math.Abs(points[1].X - points[0].X),
+        };
+        return new(null, function.Name == "Npts" ? null : input.XUnit, false, Finite(result, call.Span));
+    }
 
     private static Value Calculate(Node node, IReadOnlyDictionary<string, EquationPreviewInput> inputs)
     {
