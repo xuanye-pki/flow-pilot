@@ -61,7 +61,7 @@ import type { RecordedSpectrumPreviewPorts } from './processing/RecordedSpectrum
 import { MethodScanPreviewCard, ScanCycleSection } from './ScanCycleAndPreview';
 import { cyclePaths, parseCycleDraft } from './scanCycleDraft';
 import { compareNumberDrafts } from '../../shared/ui/inputs/numberDraft';
-import { ScanningQuantAcquisition, ScanningQuantSection } from './ScanningQuantSection';
+import { ScanningQuantAcquisition, ScanningQuantAcquisitionPreview, ScanningQuantSection } from './ScanningQuantSection';
 import { legacyAnalyticalPath, quantPaths } from './scanningQuantDraft';
 import { analyticalIdPath, defaultWavelengthQuantSettings, referencedWavelengthIds } from './wavelengthQuantDraft';
 import { WavelengthQuantSection } from './WavelengthQuantSection';
@@ -1034,7 +1034,8 @@ export function MethodEditorWorkspace({
             ? <TimeDriveSchedulePreview fields={timeDrive} native={model === nativeScanModel}
               onChange={section === 'rate' ? (value => controller.setField('timeDrive', value)) : undefined} />
             : section === 'acquisition' ? (wavelengthProgram ? <WavelengthProgramPreview rows={fields.wavelengthRows ?? []} />
-              : scan ? <MethodScanPreviewCard preview={scanPreview} multiple={multipleCycles} /> : undefined) : undefined}
+              : scan ? <MethodScanPreviewCard preview={scanPreview} multiple={multipleCycles} />
+              : quant ? <ScanningQuantAcquisitionPreview fields={fields} speedInput={quant.speedInput} /> : undefined) : undefined}
           canLocate={({ sectionId }) => sectionId !== 'global'} />
       </Box>
 

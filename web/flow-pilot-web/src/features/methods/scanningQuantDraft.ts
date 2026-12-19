@@ -74,6 +74,30 @@ function continuousText(raw: string, range?: typeof bounds): string | undefined 
   return exact && Number(exact) > 0 ? exact : undefined;
 }
 
+export type ScanningQuantAcquisitionInputs = { startWavelengthInput: string; endWavelengthInput: string; intervalInput: string };
+
+function readAcquisition(input: ScanningQuantAcquisitionInputs, speedInput: string) {
+  return {
+    start: continuousText(input.startWavelengthInput, bounds),
+    end: continuousText(input.endWavelengthInput, bounds),
+    interval: continuousText(input.intervalInput),
+    speed: continuousText(speedInput),
+  };
+}
+
+export function estimateScanningQuantAcquisition(input: ScanningQuantAcquisitionInputs, speedInput: string) {
+  const { start, end, interval, speed } = readAcquisition(input, speedInput);
+  if (!start || !end || start === end || !interval || !speed) return null;
+  const scale = (decimal: string) => {
+    const [whole, fraction = ''] = decimal.split('.');
+    return BigInt(whole + fraction.padEnd(28, '0'));
+  };
+  const delta = scale(end) - scale(start);
+  const span = delta < 0n ? -delta : delta;
+  // The interval count uses the accepted decimal text, not the rounded numeric wire aliases.
+  return { start, end, points: span / scale(interval) + 1n, seconds: Number(span) / Number(scale(speed)) * 60 };
+}
+
 const projectionKeys = ['startWavelengthNm', 'endWavelengthNm', 'intervalNm', 'speedNmPerMin', 'analyticalWavelengthNm'] as const;
 export function hasConsistentQuantProjection(config: ScanningQuantConfiguration, input: unknown): input is ScanningQuantDecimalText {
   if (!input || typeof input !== 'object' || Object.keys(input).length !== projectionKeys.length) return false;
@@ -107,15 +131,12 @@ export function serializeScanningQuantDraft(body: CreateMethodPayload | SaveMeth
 }
 
 export function parseScanningQuant(base: ScanningQuantConfiguration,
-  range: { startWavelengthInput: string; endWavelengthInput: string; intervalInput: string },
+  range: ScanningQuantAcquisitionInputs,
   value: ScanningQuantFields,
 ): { configuration: ScanningQuantConfiguration | null; issues: MethodValidationIssue[]; decimalText?: ScanningQuantDecimalText } {
   const issues: MethodValidationIssue[] = [];
   const add = (field: string, message: string) => issues.push({ severity: 'error', field, code: 'InvalidScanningQuantField', message });
-  const start = continuousText(range.startWavelengthInput, bounds);
-  const end = continuousText(range.endWavelengthInput, bounds);
-  const interval = continuousText(range.intervalInput);
-  const speed = continuousText(value.speedInput);
+  const { start, end, interval, speed } = readAcquisition(range, value.speedInput);
   if (start === undefined) add(quantPaths.start, '起始波长须为 190–1100 nm 内可精确保存的数值。');
   if (end === undefined || start === end) add(quantPaths.end, '结束波长须为 190–1100 nm 内可精确保存且不同于起点的数值。');
   if (interval === undefined) add(quantPaths.interval, '请输入可精确保存且大于 0 的采点间隔。');

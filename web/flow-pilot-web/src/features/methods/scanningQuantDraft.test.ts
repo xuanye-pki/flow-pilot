@@ -1,10 +1,37 @@
 import { describe, expect, it } from 'vitest';
-import { defaultScanningQuant, fieldsFromQuant, hasConsistentQuantProjection, parseScanningQuant, quantAfterSave, quantPaths, serializeScanningQuantDraft } from './scanningQuantDraft';
+import { defaultScanningQuant, estimateScanningQuantAcquisition, fieldsFromQuant, hasConsistentQuantProjection, parseScanningQuant,
+  quantAfterSave, quantPaths, serializeScanningQuantDraft } from './scanningQuantDraft';
 
 const range = { startWavelengthInput: '200', endWavelengthInput: '400', intervalInput: '1' };
 const base = defaultScanningQuant('Lambda 365+');
 
 describe('Scanning Quant drafts', () => {
+  it('matches the pinned planning estimate and preserves the current target’s descending draft semantics', () => {
+    expect(estimateScanningQuantAcquisition(range, '480')).toEqual({ start: '200', end: '400', points: 201n, seconds: 25 });
+    const reverse = { ...range, startWavelengthInput: '400', endWavelengthInput: '200' };
+    expect(estimateScanningQuantAcquisition(reverse, '480')).toEqual({ start: '400', end: '200', points: 201n, seconds: 25 });
+    expect(estimateScanningQuantAcquisition({ ...range, intervalInput: '3' }, '480')?.points).toBe(67n);
+  });
+
+  it('does not count a rounded equal-looking endpoint or cap a historically valid exact input', () => {
+    const start = '200.00000000000000000000000001';
+    const interval = '0.0000000000000000000000000001';
+    expect(Number(start)).toBe(200);
+    const short = { startWavelengthInput: start, endWavelengthInput: '201', intervalInput: '1' };
+    expect(estimateScanningQuantAcquisition(short, '480')?.points).toBe(1n);
+    const exact = estimateScanningQuantAcquisition({ ...short, endWavelengthInput: '200', intervalInput: interval }, '480')!;
+    expect(exact.points).toBe(101n);
+    expect(exact.seconds).toBeGreaterThan(0);
+    expect(estimateScanningQuantAcquisition({ ...range, intervalInput: interval }, '480')?.points).toBe(2000000000000000000000000000001n);
+  });
+
+  it.each([
+    [{ startWavelengthInput: '200.' }, '480'], [{ endWavelengthInput: '200' }, '480'],
+    [{ endWavelengthInput: '189' }, '480'], [{ intervalInput: '0' }, '480'], [{}, '-1'], [{}, '480.'],
+  ])('pauses the plan for incomplete, out-of-range, or invalid acquisition values: %j %s', (fields, speed) => {
+    expect(estimateScanningQuantAcquisition({ ...range, ...fields }, speed)).toBeNull();
+  });
+
   it('preserves long signal and boundary values for either acquisition direction', () => {
     const raw = { ...fieldsFromQuant(base), signalStartNm: '255.0000000000000000000000001',
       signalEndNm: '400', basePoint1Nm: '200.00', speedInput: '257.125' };

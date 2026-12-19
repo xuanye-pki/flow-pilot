@@ -1,9 +1,11 @@
-import { Stack, TextField, Typography } from '@mui/material';
+import { Box, Stack, TextField, Typography } from '@mui/material';
+import ArrowRightAltIcon from '@mui/icons-material/ArrowRightAlt';
 import { FormField, FormGrid, FormSection } from '../../shared/ui/forms/FormLayout';
 import { NumberInput } from '../../shared/ui/inputs/NumberInput';
 import { SearchSelect } from '../../shared/ui/inputs/SearchSelect';
 import type { MethodFormFields } from './methodEditorStore';
-import { activeQuantWavelengths, quantPaths, quantUnits, type ScanningQuantFields } from './scanningQuantDraft';
+import { activeQuantWavelengths, estimateScanningQuantAcquisition, quantPaths, quantUnits,
+  type ScanningQuantAcquisitionInputs, type ScanningQuantFields } from './scanningQuantDraft';
 
 type Feedback = {
   inputRef: (path: string) => (node: HTMLElement | null) => void;
@@ -27,6 +29,29 @@ export function ScanningQuantAcquisition({ fields, value, onChange, onSpeedChang
         inputRef={inputRef(quantPaths.interval)} {...feedback(quantPaths.interval)} onChange={raw => onChange('intervalInput', raw)} />
     </FormGrid>
   </FormSection>;
+}
+
+export function ScanningQuantAcquisitionPreview({ fields, speedInput }: {
+  fields: ScanningQuantAcquisitionInputs; speedInput: string;
+}) {
+  const plan = estimateScanningQuantAcquisition(fields, speedInput);
+  return <Box component="section" aria-label="扫描定量预览" sx={{ mb: 1.5, pb: 1.25, borderBottom: '1px solid var(--wb-rule)' }}>
+    <Stack spacing={0.75}>
+      <Typography component="h2" variant="body2" sx={{ fontWeight: 600 }}>扫描预览</Typography>
+      {plan ? <>
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)', alignItems: 'center',
+          gap: 0.5, border: '1px solid var(--wb-rule)', borderRadius: 1, px: 1, py: 0.75, bgcolor: 'background.paper' }}>
+          <Typography variant="caption" sx={{ overflowWrap: 'anywhere' }}>{plan.start} nm</Typography>
+          <ArrowRightAltIcon fontSize="small" color="primary" />
+          <Typography variant="caption" sx={{ textAlign: 'end', overflowWrap: 'anywhere' }}>{plan.end} nm</Typography>
+        </Box>
+        <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>预计采点：{plan.points.toLocaleString('zh-CN')} 点 / 次</Typography>
+        <Typography variant="body2">单次预计耗时：{plan.seconds < 0.1 || plan.seconds >= 1e6
+          ? plan.seconds.toExponential(2) : plan.seconds.toFixed(1)} s</Typography>
+        <Typography variant="caption" color="text.secondary">草稿估算，不含仪器额外耗时，不代表实测数据或可执行性。</Typography>
+      </> : <Typography variant="caption" color="text.secondary">暂无预览。请核对当前采集参数。</Typography>}
+    </Stack>
+  </Box>;
 }
 
 export function ScanningQuantSection({ value, range, onChange, inputRef, feedback }: Feedback & {
