@@ -17,9 +17,12 @@ internal sealed class MethodRevisionLookupPortAdapter(IWavelengthScanMethods met
         var revision = await methods.GetRevisionAsync(revisionId, cancellationToken).ConfigureAwait(false);
         if (revision is { MethodType: WavelengthScanMethodConstants.DefaultMethodType, AcquisitionType: WavelengthScanMethodConstants.MpAcquisitionType })
         {
-            var slitIndex = methods.TryResolveSlitPositionIndex(revision.Parameters.SlitBandwidthNm, out var resolvedSlitIndex)
-                ? resolvedSlitIndex
-                : -1;
+            var publication = revision.Publication;
+            // Revisions published before slit position was stored retain the legacy lookup behavior.
+            var slitIndex = publication?.SlitPositionIndex
+                ?? (methods.TryResolveSlitPositionIndex(revision.Parameters.SlitBandwidthNm, out var resolvedSlitIndex)
+                    ? resolvedSlitIndex
+                    : -1);
 
             return new MethodRevisionLookupOutcome(
                 Status: MethodRevisionLookupStatus.Published,
@@ -41,7 +44,19 @@ internal sealed class MethodRevisionLookupPortAdapter(IWavelengthScanMethods met
                 VisibleLampEnabled: revision.Parameters.VisibleLampEnabled,
                 LampSwitchWavelengthNm: revision.Parameters.LampSwitchWavelengthNm,
                 EffectiveLampSwitchWavelengthNm: revision.EffectiveLampSwitchWavelengthNm,
-                ExpectedPointCount: revision.ExpectedPointCount);
+                ExpectedPointCount: revision.ExpectedPointCount,
+                MethodPublication: new MethodPublicationSnapshot(
+                    revision.DraftVersion,
+                    revision.PublishedAtUtc,
+                    revision.SemanticDigest,
+                    revision.MethodDescription,
+                    revision.AcquisitionType,
+                    publication?.Configuration.SchemaVersion,
+                    publication?.Configuration.InstrumentModel,
+                    publication?.CapabilityVersion,
+                    publication?.ValidationVersion,
+                    publication?.PublishedBy,
+                    publication?.SlitPositionIndex));
         }
 
         var draftMethod = await methods.GetMethodAsync(revisionId, cancellationToken).ConfigureAwait(false);

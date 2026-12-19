@@ -113,7 +113,8 @@ public sealed record ScanRevisionPublication(
     string ValidationVersion,
     string? ProcessingAlgorithmVersion,
     IReadOnlyList<MethodRevisionResourceReference> ResourceReferences,
-    string? PublishedBy);
+    string? PublishedBy,
+    int? SlitPositionIndex = null);
 
 public sealed record MethodRevisionResourceReference(
     string Purpose,

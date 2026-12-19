@@ -971,6 +971,19 @@ export interface components {
       parentFolderId: null | string;
       name: string;
     };
+    MethodPublicationSnapshot: {
+      draftVersion: number;
+      publishedAtUtc: string;
+      sourceSemanticDigest: string;
+      methodDescription: null | string;
+      acquisitionType: string;
+      configurationSchemaVersion: null | number;
+      instrumentModel: null | string;
+      capabilityVersion: null | string;
+      validationVersion: null | string;
+      publishedBy: null | string;
+      publishedSlitPositionIndex?: null | number;
+    };
     MethodPublishConflict: {
       code: string;
       currentDraftVersion?: null | number;
@@ -1068,6 +1081,7 @@ export interface components {
       visibleLampEnabled?: null | boolean;
       lampSwitchWavelengthNm?: null | number;
       effectiveLampSwitchWavelengthNm?: null | number;
+      methodPublication?: null | components["schemas"]["MethodPublicationSnapshot"];
     };
     PendingConfirmationOperationHttpDto: {
       operationId: string;
@@ -1197,6 +1211,7 @@ export interface components {
       processingAlgorithmVersion: null | string;
       resourceReferences: components["schemas"]["MethodRevisionResourceReference"][];
       publishedBy: null | string;
+      slitPositionIndex?: null | number;
     };
     ScanTargetResponse: {
       target: null | components["schemas"]["WorkflowScanTarget"];

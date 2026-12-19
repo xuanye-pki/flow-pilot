@@ -542,7 +542,8 @@ internal sealed class PostgresWavelengthScanMethods(string connectionString) : I
             MpWavelengthScanMethodRules.ValidationVersion,
             ProcessingAlgorithmVersion: null,
             ResourceReferences: [],
-            PublishedBy: updatedBy);
+            PublishedBy: updatedBy,
+            SlitPositionIndex: MpWavelengthScanMethodRules.ResolveSlitPositionIndex(draftParams.SlitBandwidthNm));
 
         var inserted = await connection.QuerySingleAsync<RevisionRow>(new CommandDefinition($"""
             INSERT INTO wavelength_scan_method_revisions (

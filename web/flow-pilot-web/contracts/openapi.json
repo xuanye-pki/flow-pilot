@@ -5332,6 +5332,81 @@
           }
         }
       },
+      "MethodPublicationSnapshot": {
+        "required": [
+          "draftVersion",
+          "publishedAtUtc",
+          "sourceSemanticDigest",
+          "methodDescription",
+          "acquisitionType",
+          "configurationSchemaVersion",
+          "instrumentModel",
+          "capabilityVersion",
+          "validationVersion",
+          "publishedBy"
+        ],
+        "type": "object",
+        "properties": {
+          "draftVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "publishedAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sourceSemanticDigest": {
+            "type": "string"
+          },
+          "methodDescription": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "acquisitionType": {
+            "type": "string"
+          },
+          "configurationSchemaVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "instrumentModel": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "capabilityVersion": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "validationVersion": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "publishedBy": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "publishedSlitPositionIndex": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          }
+        }
+      },
       "MethodPublishConflict": {
         "required": [
           "code"
@@ -5833,6 +5908,16 @@
               "integer"
             ],
             "format": "int32"
+          },
+          "methodPublication": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodPublicationSnapshot"
+              }
+            ]
           }
         }
       },
@@ -6475,6 +6560,13 @@
               "null",
               "string"
             ]
+          },
+          "slitPositionIndex": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         }
       },

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-unset FLOWPILOT_TEST_POSTGRES FLOWPILOT_POSTGRES_ACCEPTANCE FLOWPILOT_TEST_DEVICEHOST_DLL
+unset FLOWPILOT_TEST_POSTGRES FLOWPILOT_TEST_POSTGRES_SECOND FLOWPILOT_POSTGRES_ACCEPTANCE FLOWPILOT_TEST_DEVICEHOST_DLL
 printf '%s\n' 'Quick checks only: PostgreSQL and simulator acceptance are not verified. Run bash scripts/check-postgres.sh separately.'
 dotnet build FlowPilot.sln --no-restore
 dotnet test FlowPilot.sln --no-build --no-restore -m:1 --filter 'RequiresPostgres!=true'

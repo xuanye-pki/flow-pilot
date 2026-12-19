@@ -72,7 +72,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                     "指定标识对应尚未发布的方法草稿，仅已发布修订可用于采集。");
             }
 
-            if (lookup.Status != MethodRevisionLookupStatus.Published)
+            if (lookup.Status != MethodRevisionLookupStatus.Published || lookup.RevisionId != methodRevisionId)
             {
                 return new StartAcquisitionResult(
                     StartAcquisitionStatus.MethodRevisionNotFound,

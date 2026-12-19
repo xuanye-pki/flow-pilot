@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Text.Json.Nodes;
 using Dapper;
 using FlowPilot.HostRuntime;
@@ -12,6 +13,10 @@ using FlowPilot.Server;
 using FlowPilot.Modules.Samples;
 using FlowPilot.Modules.ScientificData;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
+using FlowPilot.Modules.ScientificProcessing;
+using FlowPilot.Modules.ScientificProcessing.Contracts;
+using FlowPilot.Modules.Workflow;
+using FlowPilot.Modules.Workflow.Contracts;
 using FlowPilot.Server.Endpoints;
 using FlowPilot.Server.Integration;
 using FlowPilot.Server.Persistence;
@@ -330,6 +335,220 @@ public sealed class MethodRevisionSelectionApiTests
         }
     }
 
+    private sealed class PostgresB4FactAttribute : FactAttribute
+    {
+        public PostgresB4FactAttribute()
+        {
+            if (Environment.GetEnvironmentVariable("FLOWPILOT_POSTGRES_ACCEPTANCE") != "1" ||
+                string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES_SECOND")))
+            {
+                Skip = "The disposable PostgreSQL acceptance harness and its second database are required.";
+            }
+        }
+    }
+
+    [PostgresB4Fact]
+    public async Task WorkflowKeepsPublishedV1AcquisitionAndIndependentProcessingAcrossV2AndServerRestarts()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES_SECOND")!;
+        var settings = new NpgsqlConnectionStringBuilder(connectionString);
+        Assert.Equal("127.0.0.1", settings.Host);
+        Assert.InRange(settings.Port, 1025, 65535);
+        Assert.NotEqual(55432, settings.Port);
+        Assert.Matches("^fp_accept_[0-9a-f]{24}$", settings.Username ?? "");
+        Assert.Equal(settings.Username + "_second", settings.Database);
+        const string workflow = "/api/workflows/chianti";
+        var v1Configuration = MethodTestBody.Scan(new
+        {
+            startWavelengthNm = 780.0, endWavelengthNm = 380.0, intervalNm = 1.0, scanSpeedCode = 7,
+            measurementMode = "Absorbance", slitBandwidthNm = 1.0, uvLampEnabled = true,
+            visibleLampEnabled = true, lampSwitchWavelengthNm = 350,
+        });
+        Guid methodId;
+        await using (var initial = await FullServerFixture.StartAsync(connectionString, requireEmptyDatabase: true))
+        using (var client = initial.CreateClient())
+        {
+            using var created = await client.PostAsJsonAsync(MethodsUrl, new
+            {
+                requestId = Guid.NewGuid(),
+                name = "Pinned Scan V1",
+                description = "V1 acquisition description",
+                configuration = v1Configuration,
+            });
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            methodId = (await created.Content.ReadFromJsonAsync<JsonObject>())!["methodId"]!.GetValue<Guid>();
+            Assert.Empty((await client.GetFromJsonAsync<JsonArray>(RevisionsUrl))!);
+        }
+
+        Guid revisionId;
+        Guid workflowRevisionId;
+        Guid runId;
+        Guid waitId;
+        JsonObject v1;
+        JsonObject publishedWorkflow;
+        var unknownId = Guid.NewGuid();
+        await using (var editor = await FullServerFixture.StartAsync(connectionString, reuseDatabase: true, includeWorkflow: true))
+        using (var client = editor.CreateClient())
+        {
+            var draft = (await client.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{methodId}"))!;
+            Assert.Equal("Pinned Scan V1", draft["name"]!.GetValue<string>());
+            Assert.Equal(350, draft["configuration"]!["acquisition"]!["lampSwitchWavelengthNm"]!.GetValue<int>());
+            using var publish = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions",
+                new { expectedDraftVersion = 1L, requestId = Guid.NewGuid() });
+            Assert.Equal(HttpStatusCode.Created, publish.StatusCode);
+            v1 = (await publish.Content.ReadFromJsonAsync<JsonObject>())!;
+            revisionId = v1["revisionId"]!.GetValue<Guid>();
+
+            var workflowDraft = (await client.GetFromJsonAsync<JsonObject>($"{workflow}/draft"))!;
+            var definition = workflowDraft["definition"]!.AsObject();
+            var nodes = definition["nodes"]!.AsArray();
+            var scan = nodes.Single(node => node!["typeId"]!.GetValue<string>() == "measurement.scan")!["config"]!;
+            foreach (var invalid in new[] { methodId, unknownId })
+            {
+                scan["methodRevisionId"] = invalid.ToString();
+                using var rejected = await client.PostAsJsonAsync($"{workflow}/validate", definition);
+                Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+                Assert.Contains("MethodRevisionNotFound", await rejected.Content.ReadAsStringAsync());
+            }
+            Assert.Equal(0, await editor.CountRowsAsync("measurement.acquisitions"));
+            Assert.Equal(0, editor.Gateway.DispatchCount);
+
+            scan["methodRevisionId"] = revisionId.ToString();
+            nodes.Single(node => node!["typeId"]!.GetValue<string>() == "processing.scientific")!["config"] =
+                JsonNode.Parse(WorkflowFormulaFixtures.Colour);
+            using var savedWorkflow = await client.PutAsJsonAsync($"{workflow}/draft", new
+            {
+                expectedVersion = workflowDraft["version"]!.GetValue<long>(),
+                definition,
+                positions = workflowDraft["positions"],
+            });
+            Assert.Equal(HttpStatusCode.OK, savedWorkflow.StatusCode);
+            var workflowVersion = (await savedWorkflow.Content.ReadFromJsonAsync<JsonObject>())!["version"]!.GetValue<long>();
+            using var publishWorkflow = await client.PostAsJsonAsync($"{workflow}/revisions", new { expectedVersion = workflowVersion });
+            Assert.Equal(HttpStatusCode.Created, publishWorkflow.StatusCode);
+            publishedWorkflow = (await publishWorkflow.Content.ReadFromJsonAsync<JsonObject>())!;
+            workflowRevisionId = publishedWorkflow["revisionId"]!.GetValue<Guid>();
+            var plan = publishedWorkflow["plan"]!["steps"]!.AsArray();
+            var frozenScan = plan.Single(step => step!["id"]!.GetValue<string>() == "scan")!["scan"]!;
+            var processing = plan.Single(step => step!["typeId"]!.GetValue<string>() == "processing.scientific")!["processing"]!["processingConfigSnapshot"]!;
+            Assert.Equal(revisionId, frozenScan["methodRevisionId"]!.GetValue<Guid>());
+            Assert.Equal("A", frozenScan["resultUnit"]!.GetValue<string>());
+            Assert.Equal("workflow/chianti-colour-analysis/colour", processing["configId"]!.GetValue<string>());
+            Assert.NotEqual(revisionId.ToString(), processing["formulaRevision"]!.GetValue<string>());
+            Assert.Null(processing["methodRevisionId"]);
+            Assert.Equal("Abs", processing["spectrum"]!["unit"]!.GetValue<string>());
+
+            using var saveV2 = await client.PutAsJsonAsync($"{MethodsUrl}/{methodId}/draft", new
+            {
+                expectedDraftVersion = 1L,
+                name = "Different Scan V2",
+                description = "V2 changes the acquisition inputs and unit",
+                configuration = MethodTestBody.Scan(new
+                {
+                    startWavelengthNm = 700.0, endWavelengthNm = 400.0, intervalNm = 2.0, scanSpeedCode = 8,
+                    measurementMode = "PercentTransmittance", slitBandwidthNm = 4.0, uvLampEnabled = false,
+                    visibleLampEnabled = true, lampSwitchWavelengthNm = 340,
+                }),
+            });
+            Assert.Equal(HttpStatusCode.OK, saveV2.StatusCode);
+            using var publishV2 = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions",
+                new { expectedDraftVersion = 2L, requestId = Guid.NewGuid() });
+            Assert.Equal(HttpStatusCode.Created, publishV2.StatusCode);
+            var v2 = (await publishV2.Content.ReadFromJsonAsync<JsonObject>())!;
+            Assert.NotEqual(revisionId, v2["revisionId"]!.GetValue<Guid>());
+            Assert.Equal("%T", v2["resultUnit"]!.GetValue<string>());
+            using var laterDraft = await client.PutAsJsonAsync($"{MethodsUrl}/{methodId}/draft", new
+            {
+                expectedDraftVersion = 2L,
+                name = "Unpublished Scan V3",
+                configuration = v1Configuration,
+            });
+            Assert.Equal(HttpStatusCode.OK, laterDraft.StatusCode);
+
+            using var newSample = await client.PostAsJsonAsync("/api/samples", new { name = "Synthetic reference sample" });
+            Assert.Equal(HttpStatusCode.Created, newSample.StatusCode);
+            var sampleId = (await newSample.Content.ReadFromJsonAsync<JsonObject>())!["sampleId"]!.GetValue<Guid>();
+            using var startRun = await client.PostAsJsonAsync($"{workflow}/runs", new { sampleId, revisionId = workflowRevisionId });
+            Assert.Equal(HttpStatusCode.Created, startRun.StatusCode);
+            var run = (await startRun.Content.ReadFromJsonAsync<JsonObject>())!;
+            runId = run["runId"]!.GetValue<Guid>();
+            waitId = run["preparation"]!["waitId"]!.GetValue<Guid>();
+
+            using var beginEarly = await client.PostAsJsonAsync($"{workflow}/runs/{runId}/scan", new { instrumentId = editor.InstrumentId });
+            Assert.Equal(HttpStatusCode.Conflict, beginEarly.StatusCode);
+            Assert.Equal(0, await editor.CountRowsAsync("measurement.acquisitions"));
+            Assert.Equal(0, await editor.CountRowsAsync("instruments.instrument_operations"));
+            Assert.Equal(0, editor.Gateway.DispatchCount);
+        }
+
+        Guid acquisitionId;
+        JsonNode snapshot;
+        var responseKey = Guid.NewGuid();
+        var confirmation = $"{workflow}/runs/{runId}/waits/{waitId}/confirm";
+        await using (var executor = await FullServerFixture.StartAsync(connectionString, reuseDatabase: true, includeWorkflow: true))
+        using (var client = executor.CreateClient())
+        {
+            var reopened = await client.GetFromJsonAsync<JsonObject>($"{workflow}/revisions/{workflowRevisionId}");
+            Assert.True(JsonNode.DeepEquals(publishedWorkflow, reopened));
+            var run = (await client.GetFromJsonAsync<JsonObject>($"{workflow}/runs/{runId}"))!;
+            Assert.Equal("WaitingForPreparation", run["status"]!.GetValue<string>());
+            var confirmationBody = new { responseKey, operatorName = "Synthetic Operator", instrumentId = executor.InstrumentId };
+            using var accepted = await client.PostAsJsonAsync(confirmation, confirmationBody);
+            Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+            var acquisitions = (await client.GetFromJsonAsync<JsonObject>(AcquisitionsUrl))!;
+            var acquisition = Assert.Single(acquisitions["items"]!.AsArray())!;
+            acquisitionId = acquisition["acquisitionId"]!.GetValue<Guid>();
+            snapshot = acquisition["methodSnapshot"]!;
+            Assert.Equal("PublishedMethod", snapshot["sourceKind"]!.GetValue<string>());
+            Assert.Equal(methodId, snapshot["methodId"]!.GetValue<Guid>());
+            Assert.Equal(revisionId, snapshot["methodRevisionId"]!.GetValue<Guid>());
+            Assert.Equal("Pinned Scan V1", snapshot["methodName"]!.GetValue<string>());
+            Assert.Equal(1, snapshot["methodRevisionNumber"]!.GetValue<int>());
+            Assert.Equal(780.0, snapshot["startWavelengthNm"]!.GetValue<double>());
+            Assert.Equal(380.0, snapshot["endWavelengthNm"]!.GetValue<double>());
+            Assert.Equal(1.0, snapshot["intervalNm"]!.GetValue<double>());
+            Assert.Equal(401, snapshot["expectedPointCount"]!.GetValue<int>());
+            Assert.Equal(7, snapshot["scanSpeedCode"]!.GetValue<int>());
+            Assert.Equal(480.0, snapshot["scanSpeedNmPerMin"]!.GetValue<double>());
+            Assert.Equal("Absorbance", snapshot["measurementMode"]!.GetValue<string>());
+            Assert.Equal("A", snapshot["resultUnit"]!.GetValue<string>());
+            Assert.Equal(1.0, snapshot["slitBandwidthNm"]!.GetValue<double>());
+            Assert.True(snapshot["uvLampEnabled"]!.GetValue<bool>());
+            Assert.True(snapshot["visibleLampEnabled"]!.GetValue<bool>());
+            Assert.Equal(350, snapshot["lampSwitchWavelengthNm"]!.GetValue<int>());
+            Assert.Equal(350, snapshot["effectiveLampSwitchWavelengthNm"]!.GetValue<int>());
+
+            var publication = snapshot["methodPublication"]!;
+            Assert.Equal(v1["draftVersion"]!.GetValue<long>(), publication["draftVersion"]!.GetValue<long>());
+            Assert.Equal(v1["publishedAtUtc"]!.GetValue<DateTimeOffset>(), publication["publishedAtUtc"]!.GetValue<DateTimeOffset>());
+            Assert.Equal(v1["semanticDigest"]!.GetValue<string>(), publication["sourceSemanticDigest"]!.GetValue<string>());
+            Assert.Equal("V1 acquisition description", publication["methodDescription"]!.GetValue<string>());
+            Assert.Equal(v1["acquisitionType"]!.GetValue<string>(), publication["acquisitionType"]!.GetValue<string>());
+            var receipt = v1["publication"]!;
+            Assert.Equal(receipt["slitPositionIndex"]!.GetValue<int>(), snapshot["slitPositionIndex"]!.GetValue<int>());
+            Assert.Equal(receipt["slitPositionIndex"]!.GetValue<int>(), publication["publishedSlitPositionIndex"]!.GetValue<int>());
+            Assert.Equal(receipt["configuration"]!["schemaVersion"]!.GetValue<int>(), publication["configurationSchemaVersion"]!.GetValue<int>());
+            Assert.Equal(receipt["configuration"]!["instrumentModel"]!.GetValue<string>(), publication["instrumentModel"]!.GetValue<string>());
+            Assert.Equal(receipt["capabilityVersion"]!.GetValue<string>(), publication["capabilityVersion"]!.GetValue<string>());
+            Assert.Equal(receipt["validationVersion"]!.GetValue<string>(), publication["validationVersion"]!.GetValue<string>());
+            Assert.Equal("b4-test-operator", receipt["publishedBy"]!.GetValue<string>());
+            Assert.Equal(receipt["publishedBy"]!.GetValue<string>(), publication["publishedBy"]!.GetValue<string>());
+            Assert.Null(snapshot["processingConfigSnapshot"]);
+            Assert.Equal(0, executor.Gateway.DispatchCount);
+        }
+
+        await using var reader = await FullServerFixture.StartAsync(connectionString, reuseDatabase: true, includeWorkflow: true);
+        using var reopenedClient = reader.CreateClient();
+        var frozen = (await reopenedClient.GetFromJsonAsync<JsonObject>($"{AcquisitionsUrl}/{acquisitionId}"))!;
+        Assert.True(JsonNode.DeepEquals(snapshot, frozen["methodSnapshot"]));
+        using var replayed = await reopenedClient.PostAsJsonAsync(confirmation,
+            new { responseKey, operatorName = "Synthetic Operator", instrumentId = reader.InstrumentId });
+        Assert.Equal(HttpStatusCode.OK, replayed.StatusCode);
+        Assert.Equal(1, await reader.CountRowsAsync("measurement.acquisitions"));
+        Assert.Equal(1, await reader.CountRowsAsync("measurement.acquisition_requests"));
+        Assert.Equal(0, reader.Gateway.DispatchCount);
+    }
+
     private sealed class MethodRevisionFixture : IAsyncDisposable
     {
         private readonly string _schema = "methods_sel_test_" + Guid.NewGuid().ToString("N");
@@ -424,7 +643,10 @@ public sealed class MethodRevisionSelectionApiTests
             string hardwareModel = "GA",
             string registeredModel = "Lambda 35 Peak",
             bool instrumentEnabled = true,
-            bool openGate = true)
+            bool openGate = true,
+            bool reuseDatabase = false,
+            bool includeWorkflow = false,
+            bool requireEmptyDatabase = false)
         {
             var tempDir = Path.Combine(Path.GetTempPath(), $"fp-meth-sel-{Guid.NewGuid():N}");
             var storageRoot = Path.Combine(tempDir, "storage");
@@ -432,8 +654,18 @@ public sealed class MethodRevisionSelectionApiTests
             Directory.CreateDirectory(storageRoot);
             Directory.CreateDirectory(lockDir);
 
-            await using (var conn = new NpgsqlConnection(connectionString))
+            if (requireEmptyDatabase)
             {
+                await using var conn = new NpgsqlConnection(connectionString);
+                await conn.OpenAsync();
+                Assert.Equal(0, await conn.ExecuteScalarAsync<int>("""
+                    SELECT count(*) FROM pg_catalog.pg_tables
+                    WHERE schemaname NOT IN ('pg_catalog', 'information_schema');
+                    """));
+            }
+            else if (!reuseDatabase)
+            {
+                await using var conn = new NpgsqlConnection(connectionString);
                 await conn.OpenAsync();
                 await conn.ExecuteAsync(
                     """
@@ -457,9 +689,10 @@ public sealed class MethodRevisionSelectionApiTests
                 await DatabaseMigrationRunner.MigrateAsync(migrationLock, connectionString);
             }
 
-            // Seed instrument matching requested test scenario
-            await using (var conn = new NpgsqlConnection(connectionString))
+            // Seed instrument matching requested test scenario. Restart must not replace saved state.
+            if (!reuseDatabase)
             {
+                await using var conn = new NpgsqlConnection(connectionString);
                 await conn.OpenAsync();
                 await conn.ExecuteAsync(
                     """
@@ -519,7 +752,7 @@ public sealed class MethodRevisionSelectionApiTests
                 DefaultInstrumentId = "inst-phoenix-1",
                 DefaultInstrumentModel = hardwareModel,
                 DefaultInstrumentSerialNumber = "SIM-L35-7001",
-                UseManagedInstrumentSelection = false,
+                UseManagedInstrumentSelection = includeWorkflow,
                 TransportMode = "uds",
             });
             builder.Services.AddMethodsModule();
@@ -541,7 +774,33 @@ public sealed class MethodRevisionSelectionApiTests
                 },
                 new MeasurementAdvancementOptions { EnableBackgroundWorker = false });
 
+            if (includeWorkflow)
+            {
+                builder.Services.AddScientificCalculations(connectionString);
+                builder.Services.AddCalculationArtifactStorage(connectionString);
+                builder.Services.AddSingleton<ICalculationSpectrumSource, ManagedCalculationSpectrumSource>();
+                builder.Services.AddSingleton<ICalculationArtifactStore, ManagedCalculationArtifactStore>();
+                builder.Services.AddSingleton<IWorkflowDependencyLookup, WorkflowDependencyLookupAdapter>();
+                builder.Services.AddSingleton<IWorkflowFormulaValidator, WorkflowFormulaAdapter>();
+                builder.Services.AddSingleton<IWorkflowSampleInputStore, WorkflowSampleInputStoreAdapter>();
+                builder.Services.AddWorkflowDefinitions(connectionString);
+                builder.Services.AddSingleton<WorkflowScanCoordinator>();
+            }
+
             var app = builder.Build();
+            if (includeWorkflow)
+            {
+                await app.Services.GetRequiredService<IWorkstationInstrumentService>().InitializeAsync(CancellationToken.None);
+                app.Use((context, next) =>
+                {
+                    context.User = new ClaimsPrincipal(new ClaimsIdentity(
+                        [new Claim(ClaimTypes.NameIdentifier, "b4-test-operator")], "SyntheticTest"));
+                    return next(context);
+                });
+                app.MapSamplesApi();
+                app.MapWorkflowApi();
+                app.MapWorkflowRunApi();
+            }
             app.MapAcquisitionApi();
             app.MapMethodApi();
             app.MapInstrumentApi();
