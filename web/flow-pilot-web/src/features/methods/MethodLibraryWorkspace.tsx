@@ -637,12 +637,15 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     }
   }, [browseFocusKey, cancelHeaderFocus, listQuery.isError, listQuery.isSuccess, showTable, view]);
 
-  const restoreHeaderFocus = useCallback((field: SortKey, element: HTMLElement) => {
+  const restoreHeaderFocus = useCallback((field: SortKey, element: HTMLElement, revealColumn?: () => void) => {
     const pending = pendingHeaderFocus.current;
     if (!listQuery.isSuccess || !pending || pending.key !== browseFocusKey || field !== pending.field) return;
     cancelHeaderFocus();
     const doc = element.ownerDocument;
-    if (element.isConnected && !pending.source.isConnected && doc.activeElement === doc.body && doc.hasFocus()) element.focus();
+    if (element.isConnected && !pending.source.isConnected && doc.activeElement === doc.body && doc.hasFocus()) {
+      revealColumn?.();
+      element.focus({ preventScroll: Boolean(revealColumn) });
+    }
   }, [browseFocusKey, cancelHeaderFocus, listQuery.isSuccess]);
 
   const emptyNotice = listQuery.isSuccess && rows.length === 0 && children.length === 0 ? (
