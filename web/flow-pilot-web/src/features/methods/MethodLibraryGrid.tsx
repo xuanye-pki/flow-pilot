@@ -36,7 +36,8 @@ type Props = {
 
 export function MethodLibraryGrid({ rows, sort, dense, rowMetadata, onSort, select, open, menu }: Props) {
   const theme = useWorkbenchGrid(dense);
-  const headerOnlyTheme = useMemo(() => theme.withParams({ autoHeightMinBodyHeight: 0 }), [theme]);
+  // Keep AG Grid's 16px overlay scrollbar below the clickable headers when columns overflow.
+  const headerOnlyTheme = useMemo(() => theme.withParams({ autoHeightMinBodyHeight: 16 }), [theme]);
   const [api, setApi] = useState<GridApi<MethodGridRow>>();
 
   useEffect(() => {
@@ -49,8 +50,16 @@ export function MethodLibraryGrid({ rows, sort, dense, rowMetadata, onSort, sele
 
   const columns = useMemo<ColDef<MethodGridRow>[]>(() => {
     const cell = (field: 'name' | 'status' | 'modified' | 'actions') => ({ data }: ICellRendererParams<MethodGridRow>) => data?.[field];
-    const header = (field: SortKey) => ({
+    const header = (field: SortKey): ColDef<MethodGridRow> => ({
       headerName: sortLabels[field],
+      // AG Grid puts keyboard focus on the columnheader, not on its custom sort button.
+      suppressHeaderKeyboardEvent: ({ event }) => {
+        if ((event.key !== 'Enter' && event.key !== ' ') || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+          || !(event.target instanceof HTMLElement) || event.target.getAttribute('role') !== 'columnheader') return false;
+        event.preventDefault();
+        if (!event.repeat) onSort(field);
+        return true;
+      },
       headerComponent: () => (
         <button type="button" className="wb-cell-link"
           aria-label={`按${sortLabels[field]}排序`}

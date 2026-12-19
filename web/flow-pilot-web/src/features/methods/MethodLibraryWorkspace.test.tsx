@@ -84,7 +84,13 @@ describe('C1 method-library navigation and inspection', () => {
     expect(results().queryByRole('button', { name: '打开文件夹 DNA / Purity' })).not.toBeInTheDocument();
     expect(tree().getByRole('treeitem', { name: /DNA \/ Purity/ })).toBeInTheDocument();
 
-    filteredGrid.getByRole('button', { name: '按最后修改排序' }).focus();
+    const modifiedHeader = filteredGrid.getByRole('button', { name: '按最后修改排序' }).closest<HTMLElement>('[role="columnheader"]')!;
+    modifiedHeader.focus();
+    expect(modifiedHeader).toHaveFocus();
+    const sortQueries = vi.mocked(api.browseLibrary!).mock.calls.length;
+    fireEvent.keyDown(modifiedHeader, { key: 'Enter', repeat: true });
+    fireEvent.keyDown(modifiedHeader, { key: 'Enter', ctrlKey: true });
+    expect(api.browseLibrary).toHaveBeenCalledTimes(sortQueries);
     await user.keyboard('{Enter}');
     await waitFor(() => expect(api.browseLibrary).toHaveBeenLastCalledWith(expect.objectContaining({
       Query: 'M-999', FolderOnly: true, FolderId: 'science', Sort: 'modified', Descending: false, Page: 0,
