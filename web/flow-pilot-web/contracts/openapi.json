@@ -2083,7 +2083,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MethodDraftConflict"
+                  "$ref": "#/components/schemas/MethodPublishConflict"
                 }
               }
             }
@@ -5332,6 +5332,63 @@
           }
         }
       },
+      "MethodPublishConflict": {
+        "required": [
+          "code"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "currentDraftVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "currentDraft": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WavelengthScanMethodDetail"
+              }
+            ]
+          },
+          "message": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "MethodRevisionResourceReference": {
+        "required": [
+          "purpose",
+          "resourceId",
+          "version",
+          "contentDigest"
+        ],
+        "type": "object",
+        "properties": {
+          "purpose": {
+            "type": "string"
+          },
+          "resourceId": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "contentDigest": {
+            "type": "string"
+          }
+        }
+      },
       "MethodThermalRampStage": {
         "required": [
           "id",
@@ -5990,15 +6047,21 @@
       },
       "PublishWavelengthScanMethodRequest": {
         "required": [
-          "expectedDraftVersion"
+          "expectedDraftVersion",
+          "requestId"
         ],
         "type": "object",
         "properties": {
           "expectedDraftVersion": {
             "type": "integer",
             "format": "int64"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "PublishWorkflowRequest": {
         "required": [
@@ -6363,6 +6426,55 @@
               "integer"
             ],
             "format": "int32"
+          }
+        }
+      },
+      "ScanRevisionPublication": {
+        "required": [
+          "configuration",
+          "scanSpeedNmPerMin",
+          "resultUnit",
+          "capabilityVersion",
+          "validationVersion",
+          "processingAlgorithmVersion",
+          "resourceReferences",
+          "publishedBy"
+        ],
+        "type": "object",
+        "properties": {
+          "configuration": {
+            "$ref": "#/components/schemas/MethodConfiguration"
+          },
+          "scanSpeedNmPerMin": {
+            "type": "number",
+            "format": "double"
+          },
+          "resultUnit": {
+            "type": "string"
+          },
+          "capabilityVersion": {
+            "type": "string"
+          },
+          "validationVersion": {
+            "type": "string"
+          },
+          "processingAlgorithmVersion": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "resourceReferences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MethodRevisionResourceReference"
+            }
+          },
+          "publishedBy": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -6921,6 +7033,16 @@
           "methodType": {
             "type": "string",
             "default": "Scan"
+          },
+          "publication": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScanRevisionPublication"
+              }
+            ]
           }
         }
       },

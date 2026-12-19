@@ -136,10 +136,10 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
             params: { path: { methodId } }, body: payload,
           }))
         : runMethodCommand(http.POST('/api/methods/validate', { body: payload })),
-    publish: async (methodId: string, expectedDraftVersion: number): Promise<WavelengthScanMethodRevision> =>
+    publish: async (methodId: string, expectedDraftVersion: number, requestId: string): Promise<WavelengthScanMethodRevision> =>
       runMethodCommand(http.POST('/api/methods/{methodId}/revisions', {
         params: { path: { methodId } },
-        body: { expectedDraftVersion },
+        body: { expectedDraftVersion, requestId },
       })),
     listRevisions: async (): Promise<WavelengthScanMethodRevisionSummary[]> => {
       const { data } = await http.GET('/api/methods/revisions');

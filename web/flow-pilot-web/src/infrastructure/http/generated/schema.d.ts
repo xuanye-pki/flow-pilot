@@ -971,6 +971,18 @@ export interface components {
       parentFolderId: null | string;
       name: string;
     };
+    MethodPublishConflict: {
+      code: string;
+      currentDraftVersion?: null | number;
+      currentDraft?: null | components["schemas"]["WavelengthScanMethodDetail"];
+      message?: null | string;
+    };
+    MethodRevisionResourceReference: {
+      purpose: string;
+      resourceId: string;
+      version: string;
+      contentDigest: string;
+    };
     MethodThermalRampStage: {
       id: string;
       targetTemperatureC: number;
@@ -1099,6 +1111,7 @@ export interface components {
     };
     PublishWavelengthScanMethodRequest: {
       expectedDraftVersion: number;
+      requestId: string;
     };
     PublishWorkflowRequest: {
       expectedVersion: number;
@@ -1174,6 +1187,16 @@ export interface components {
       source: string;
       unit: string;
       wavelengthNm?: null | number;
+    };
+    ScanRevisionPublication: {
+      configuration: components["schemas"]["MethodConfiguration"];
+      scanSpeedNmPerMin: number;
+      resultUnit: string;
+      capabilityVersion: string;
+      validationVersion: string;
+      processingAlgorithmVersion: null | string;
+      resourceReferences: components["schemas"]["MethodRevisionResourceReference"][];
+      publishedBy: null | string;
     };
     ScanTargetResponse: {
       target: null | components["schemas"]["WorkflowScanTarget"];
@@ -1283,6 +1306,7 @@ export interface components {
       semanticDigest: string;
       publishedAtUtc: string;
       methodType?: string;
+      publication?: null | components["schemas"]["ScanRevisionPublication"];
     };
     WavelengthScanMethodRevisionSummary: {
       revisionId: string;
@@ -3249,7 +3273,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["MethodDraftConflict"];
+          "application/json": components["schemas"]["MethodPublishConflict"];
         };
       };
     };

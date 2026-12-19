@@ -199,9 +199,19 @@ function createFakeMethodServer(initialMethods: ScanMethodDetail[] = []): {
         parameters: structuredClone(existing.configuration.acquisition),
         effectiveLampSwitchWavelengthNm: validation.effectiveLampSwitchWavelengthNm,
         expectedPointCount: validation.expectedPointCount ?? 201,
-        scanSpeedNmPerMin: capabilitiesFixture.speeds.find((s) => s.code === existing.configuration.acquisition.scanSpeedCode)?.speedNmPerMin ?? 480,
+        scanSpeedNmPerMin: 987.5,
         resultUnit: existing.configuration.acquisition.measurementMode === 'Absorbance' ? 'A' : '%T',
         semanticDigest: `digest-${revNum}`,
+        publication: {
+          configuration: structuredClone(existing.configuration),
+          scanSpeedNmPerMin: 987.5,
+          resultUnit: 'A',
+          capabilityVersion: 'fixture-frozen-capabilities',
+          validationVersion: 'fixture-frozen-validation',
+          processingAlgorithmVersion: null,
+          resourceReferences: [],
+          publishedBy: 'fixture-operator',
+        },
         publishedAtUtc: `2026-12-07T08:1${revNum}:00Z`,
       };
       revisions.set(rev.revisionId, rev);
@@ -612,11 +622,19 @@ describe('Method Library and Editor Workspaces', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await within(activePanel()).findByText(/已发布版本 V2/);
 
-    // Open V1 from Version History -> read-only tab shows frozen V1 parameters (750 nm)
     await user.click(within(activePanel()).getByRole('button', { name: '版本历史' }));
+    await user.click(within(activePanel()).getByRole('button', { name: '查看 V2 只读修订' }));
+    expect(await within(activePanel()).findByRole('row', { name: '配置灯切换波长 340 nm' })).toBeInTheDocument();
+    expect(within(activePanel()).getByRole('row', { name: '有效灯切换波长 未生效（单灯模式）' })).toBeInTheDocument();
+
+    // Return to the editor's history and select immutable V1.
+    await user.click(screen.getByRole('tab', { name: '方法甲' }));
     await user.click(within(activePanel()).getByRole('button', { name: '查看 V1 只读修订' }));
     expect(await within(activePanel()).findByText(/只读修订/)).toBeInTheDocument();
     expect(within(activePanel()).getByText('750 nm')).toBeInTheDocument();
+    expect(within(activePanel()).getByText(/987.5 nm\/min/)).toBeInTheDocument();
+    expect(within(activePanel()).getByText('fixture-frozen-capabilities')).toBeInTheDocument();
+    expect(within(activePanel()).getByText('fixture-operator')).toBeInTheDocument();
   }, 20_000);
 
   it('guards dirty method close with consequence notice, keeps tab open on save failure or conflict, and supports discard/cancel', async () => {

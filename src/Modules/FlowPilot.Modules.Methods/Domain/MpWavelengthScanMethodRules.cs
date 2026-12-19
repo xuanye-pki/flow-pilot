@@ -7,6 +7,10 @@ namespace FlowPilot.Modules.Methods.Domain;
 
 internal static class MpWavelengthScanMethodRules
 {
+    // Bump these when the admitted capability table or validation/derivation semantics change.
+    public const string CapabilityVersion = "lambda35-peak-mp-scan-capabilities-v1";
+    public const string ValidationVersion = "lambda35-peak-mp-scan-validation-v1";
+
     public const double MinWavelengthNm = 190.0;
     public const double MaxWavelengthNm = 1100.0;
     public const int MaxDecimalPlaces = 2;

@@ -109,6 +109,41 @@ describe('methodEditorStore', () => {
     expect(controller.session.closeState()).toBe('dirty');
   });
 
+  it('reconciles an uncertain publish with the same request and keeps newer edits on their original draft version', async () => {
+    const draft = makeMethodDetail();
+    const newerDraft = makeMethodDetail({ draftVersion: 2, name: '由另一个编辑器更改' });
+    const revision: WavelengthScanMethodRevision = {
+      revisionId: 'rev-1', methodId: draft.methodId, methodCode: draft.methodCode, methodName: draft.name, methodDescription: draft.description,
+      acquisitionType: 'MpWavelengthScan', revisionNumber: 1, draftVersion: 1,
+      parameters: draft.configuration.acquisition, effectiveLampSwitchWavelengthNm: 340, expectedPointCount: 201,
+      scanSpeedNmPerMin: 480, resultUnit: 'A', semanticDigest: 'original', publishedAtUtc: '2026-12-07T08:10:00Z',
+    };
+    let resolveReplay!: (value: WavelengthScanMethodRevision) => void;
+    const publish = vi.fn()
+      .mockRejectedValueOnce(new TypeError('lost response'))
+      .mockImplementationOnce(() => new Promise<WavelengthScanMethodRevision>((resolve) => { resolveReplay = resolve; }));
+    const saveDraft = vi.fn(async () => {
+      throw new MethodCommandError(409, 'MethodDraftVersionConflict', '版本冲突', [], 2, newerDraft);
+    });
+    const controller = createMethodEditorController(draft.methodId, {
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+      getMethod: vi.fn().mockResolvedValueOnce(draft).mockResolvedValueOnce(newerDraft),
+      publish, saveDraft, create: vi.fn(), list: vi.fn(), validate: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    });
+    await controller.load();
+    expect(await controller.publish()).toBeNull();
+    const replay = controller.publish();
+    controller.setField('startWavelengthInput', '710');
+    resolveReplay(revision);
+    expect(await replay).toEqual(revision);
+    expect(publish.mock.calls[0]).toEqual([draft.methodId, 1, expect.any(String)]);
+    expect(publish.mock.calls[1]).toEqual(publish.mock.calls[0]);
+    expect(controller.store.getState().detail?.draftVersion).toBe(1);
+    expect(controller.store.getState().fields.startWavelengthInput).toBe('710');
+    expect(await controller.saveDraft()).toBe(false);
+    expect(saveDraft).toHaveBeenCalledWith(draft.methodId, expect.objectContaining({ expectedDraftVersion: 1 }));
+  });
+
   it('tracks dirty state, invalidates validation on edit, and prevents duplicate concurrent submissions', async () => {
     const detail = makeMethodDetail();
     let resolveSave!: (value: ScanMethodDetail) => void;

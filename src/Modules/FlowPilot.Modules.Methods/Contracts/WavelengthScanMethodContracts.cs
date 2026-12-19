@@ -102,7 +102,24 @@ public sealed record WavelengthScanMethodRevision(
     string ResultUnit,
     string SemanticDigest,
     DateTimeOffset PublishedAtUtc,
-    string MethodType = WavelengthScanMethodConstants.DefaultMethodType);
+    string MethodType = WavelengthScanMethodConstants.DefaultMethodType,
+    ScanRevisionPublication? Publication = null);
+
+public sealed record ScanRevisionPublication(
+    MethodConfiguration Configuration,
+    double ScanSpeedNmPerMin,
+    string ResultUnit,
+    string CapabilityVersion,
+    string ValidationVersion,
+    string? ProcessingAlgorithmVersion,
+    IReadOnlyList<MethodRevisionResourceReference> ResourceReferences,
+    string? PublishedBy);
+
+public sealed record MethodRevisionResourceReference(
+    string Purpose,
+    string ResourceId,
+    string Version,
+    string ContentDigest);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CreateMethodDraftRequest(
@@ -125,7 +142,10 @@ public sealed record ValidateMethodDraftRequest(
     [property: JsonRequired] MethodConfiguration Configuration,
     string? Description = null);
 
-public sealed record PublishWavelengthScanMethodRequest(long ExpectedDraftVersion);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record PublishWavelengthScanMethodRequest(
+    [property: JsonRequired] long ExpectedDraftVersion,
+    [property: JsonRequired] Guid RequestId);
 
 public sealed record CreateWavelengthScanMethodResult(
     WavelengthScanMethodDetail? Method = null,
@@ -142,7 +162,8 @@ public sealed record PublishWavelengthScanMethodResult(
     WavelengthScanMethodRevision? Revision = null,
     WavelengthScanMethodDetail? CurrentMethod = null,
     IReadOnlyList<MethodValidationIssue>? Issues = null,
-    bool NotFound = false);
+    bool NotFound = false,
+    bool RequestConflict = false);
 
 public sealed record Lambda35PeakSpeedCapability(
     int Code,

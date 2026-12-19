@@ -272,6 +272,7 @@ export function createMethodEditorController(
   onPersisted?: (detail: WavelengthScanMethodDetail) => void,
 ) {
   let methodId = typeof target === 'string' ? target : '';
+  let pendingPublication: { methodId: string; draftVersion: number; requestId: string } | undefined;
   let pendingFirstSave: { payload: CreateMethodPayload; editSeq: number } | undefined;
   let pendingSaveAs: { payload: CreateMethodPayload; editSeq: number; base: ScanMethodDetail } | undefined;
   const store = createStore<MethodEditorState>()(() => ({
@@ -518,16 +519,26 @@ export function createMethodEditorController(
       conflictActionError: '',
     });
     try {
-      const revision = await api.publish(methodId, submittedDraftVersion);
+      if (pendingPublication?.methodId !== methodId || pendingPublication.draftVersion !== submittedDraftVersion)
+        pendingPublication = { methodId, draftVersion: submittedDraftVersion, requestId: crypto.randomUUID() };
+      const revision = await api.publish(methodId, submittedDraftVersion, pendingPublication.requestId);
       const refreshed = readScanDetail(await api.getMethod(methodId));
+      pendingPublication = undefined;
       if (store.getState().methodId !== methodId) return revision;
       const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
+      const draftAdvanced = refreshed.draftVersion !== submittedDraftVersion;
       store.setState((prev) => ({
-        detail: refreshed,
+        // Edits based on the earlier draft must keep its expected version for the next save.
+        detail: hasNewerEdits && draftAdvanced ? {
+          ...submittedDetail,
+          latestPublishedRevision: refreshed.latestPublishedRevision,
+          revisions: refreshed.revisions,
+          hasUnpublishedChanges: true,
+        } : refreshed,
         fields: hasNewerEdits ? prev.fields : fieldsFromDetail(refreshed),
         currentValidation: hasNewerEdits
           ? prev.currentValidation
-          : {
+          : draftAdvanced ? null : {
               isValid: true,
               expectedPointCount: revision.expectedPointCount,
               effectiveLampSwitchWavelengthNm: revision.effectiveLampSwitchWavelengthNm,
@@ -544,6 +555,8 @@ export function createMethodEditorController(
       notifyMeta();
       return revision;
     } catch (error) {
+      if ((error instanceof MethodCommandError || error instanceof ApiError) && [400, 404, 409].includes(error.status))
+        pendingPublication = undefined;
       if (store.getState().methodId !== methodId) return null;
       const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
       if (error instanceof MethodCommandError && error.status === 409 && error.currentDraft) {
@@ -574,7 +587,7 @@ export function createMethodEditorController(
         }));
       } else {
         store.setState({
-          actionError: error instanceof ApiError ? error.message : '发布失败，请核对版本历史确认结果。',
+          actionError: error instanceof ApiError ? error.message : '未确认发布结果。可再次确认发布以核对原请求，或查看修订历史。',
         });
       }
       notifyMeta();

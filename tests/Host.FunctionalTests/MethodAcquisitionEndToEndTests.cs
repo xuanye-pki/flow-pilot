@@ -415,7 +415,7 @@ public sealed class MethodAcquisitionEndToEndTests : IAsyncLifetime
 
         using var pubResp = await client.PostAsJsonAsync($"/api/methods/{methodId}/revisions", new
         {
-            expectedDraftVersion = draftVersion,
+            expectedDraftVersion = draftVersion, requestId = Guid.NewGuid(),
         });
         Assert.Equal(HttpStatusCode.Created, pubResp.StatusCode);
         var rev = (await pubResp.Content.ReadFromJsonAsync<JsonObject>())!;
@@ -452,7 +452,7 @@ public sealed class MethodAcquisitionEndToEndTests : IAsyncLifetime
         var methodId = methodObj["methodId"]!.GetValue<Guid>();
         var methodCode = methodObj["methodCode"]!.GetValue<string>();
 
-        using var pub1Resp = await harness.HttpClient.PostAsJsonAsync($"/api/methods/{methodId}/revisions", new { expectedDraftVersion = 1L });
+        using var pub1Resp = await harness.HttpClient.PostAsJsonAsync($"/api/methods/{methodId}/revisions", new { expectedDraftVersion = 1L, requestId = Guid.NewGuid() });
         Assert.Equal(HttpStatusCode.Created, pub1Resp.StatusCode);
         var v1RevId = (await pub1Resp.Content.ReadFromJsonAsync<JsonObject>())!["revisionId"]!.GetValue<Guid>();
 
@@ -476,7 +476,7 @@ public sealed class MethodAcquisitionEndToEndTests : IAsyncLifetime
             }),
         });
         Assert.Equal(HttpStatusCode.OK, saveV2Resp.StatusCode);
-        using var pub2Resp = await harness.HttpClient.PostAsJsonAsync($"/api/methods/{methodId}/revisions", new { expectedDraftVersion = 2L });
+        using var pub2Resp = await harness.HttpClient.PostAsJsonAsync($"/api/methods/{methodId}/revisions", new { expectedDraftVersion = 2L, requestId = Guid.NewGuid() });
         Assert.Equal(HttpStatusCode.Created, pub2Resp.StatusCode);
 
         // Start acquisition referencing V1 (passing misleading client parameters to prove Server uses authoritative V1!)
@@ -841,7 +841,7 @@ public sealed class MethodAcquisitionEndToEndTests : IAsyncLifetime
         });
         var methodId = (await createResp.Content.ReadFromJsonAsync<JsonObject>())!["methodId"]!.GetValue<Guid>();
 
-        using var pub1 = await harness.HttpClient.PostAsJsonAsync($"/api/methods/{methodId}/revisions", new { expectedDraftVersion = 1L });
+        using var pub1 = await harness.HttpClient.PostAsJsonAsync($"/api/methods/{methodId}/revisions", new { expectedDraftVersion = 1L, requestId = Guid.NewGuid() });
         var rev1 = (await pub1.Content.ReadFromJsonAsync<JsonObject>())!["revisionId"]!.GetValue<Guid>();
 
         // Save identical parameters to bump draftVersion -> publish V2 with identical 9 parameters
@@ -853,7 +853,7 @@ public sealed class MethodAcquisitionEndToEndTests : IAsyncLifetime
             configuration = MethodTestBody.Scan(identicalParams),
         });
         Assert.Equal(HttpStatusCode.OK, save2.StatusCode);
-        using var pub2 = await harness.HttpClient.PostAsJsonAsync($"/api/methods/{methodId}/revisions", new { expectedDraftVersion = 2L });
+        using var pub2 = await harness.HttpClient.PostAsJsonAsync($"/api/methods/{methodId}/revisions", new { expectedDraftVersion = 2L, requestId = Guid.NewGuid() });
         var rev2 = (await pub2.Content.ReadFromJsonAsync<JsonObject>())!["revisionId"]!.GetValue<Guid>();
         Assert.NotEqual(rev1, rev2);
 
@@ -1012,7 +1012,7 @@ public sealed class MethodAcquisitionEndToEndTests : IAsyncLifetime
 
         using var pubResp = await harness.HttpClient.PostAsJsonAsync(
             $"/api/methods/{methodId}/revisions",
-            new { expectedDraftVersion = 1L });
+            new { expectedDraftVersion = 1L, requestId = Guid.NewGuid() });
         Assert.Equal(HttpStatusCode.Created, pubResp.StatusCode);
         var revision = (await pubResp.Content.ReadFromJsonAsync<JsonObject>())!;
         var revId = revision["revisionId"]!.GetValue<Guid>();

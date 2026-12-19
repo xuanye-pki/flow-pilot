@@ -60,7 +60,7 @@ public sealed class MethodRevisionSelectionApiTests
         Assert.Equal(HttpStatusCode.NotFound, unknownResp.StatusCode);
 
         // Publish V1
-        using var pub1Resp = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 1L });
+        using var pub1Resp = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 1L, requestId = Guid.NewGuid() });
         Assert.Equal(HttpStatusCode.Created, pub1Resp.StatusCode);
         var v1 = (await pub1Resp.Content.ReadFromJsonAsync<JsonObject>())!;
         var v1Id = v1["revisionId"]!.GetValue<Guid>();
@@ -87,7 +87,7 @@ public sealed class MethodRevisionSelectionApiTests
         });
         Assert.Equal(HttpStatusCode.OK, saveV2Resp.StatusCode);
 
-        using var pub2Resp = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 2L });
+        using var pub2Resp = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 2L, requestId = Guid.NewGuid() });
         Assert.Equal(HttpStatusCode.Created, pub2Resp.StatusCode);
         var v2 = (await pub2Resp.Content.ReadFromJsonAsync<JsonObject>())!;
         var v2Id = v2["revisionId"]!.GetValue<Guid>();
@@ -225,7 +225,7 @@ public sealed class MethodRevisionSelectionApiTests
         Assert.Equal("MethodRevisionNotPublished", draftErr["code"]!.GetValue<string>());
 
         // Publish V1
-        using var pub1Resp = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 1L });
+        using var pub1Resp = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 1L, requestId = Guid.NewGuid() });
         Assert.Equal(HttpStatusCode.Created, pub1Resp.StatusCode);
         var v1 = (await pub1Resp.Content.ReadFromJsonAsync<JsonObject>())!;
         var v1Id = v1["revisionId"]!.GetValue<Guid>();
@@ -251,7 +251,7 @@ public sealed class MethodRevisionSelectionApiTests
             configuration = MethodTestBody.Scan(v2Params),
         });
         Assert.Equal(HttpStatusCode.OK, saveV2.StatusCode);
-        using var pub2Resp = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 2L });
+        using var pub2Resp = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 2L, requestId = Guid.NewGuid() });
         Assert.Equal(HttpStatusCode.Created, pub2Resp.StatusCode);
 
         // Check V1 -> still returns V1 parameters, compatible & ready against Lambda 35 Peak
@@ -291,7 +291,7 @@ public sealed class MethodRevisionSelectionApiTests
             using var createResp = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "机型不兼容检查", configuration = MethodTestBody.Scan() });
             var created = (await createResp.Content.ReadFromJsonAsync<JsonObject>())!;
             var methodId = created["methodId"]!.GetValue<Guid>();
-            using var pubResp = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 1L });
+            using var pubResp = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 1L, requestId = Guid.NewGuid() });
             var v1 = (await pubResp.Content.ReadFromJsonAsync<JsonObject>())!;
             var v1Id = v1["revisionId"]!.GetValue<Guid>();
 
@@ -316,7 +316,7 @@ public sealed class MethodRevisionSelectionApiTests
             using var createResp = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "离线阻断检查", configuration = MethodTestBody.Scan() });
             var created = (await createResp.Content.ReadFromJsonAsync<JsonObject>())!;
             var methodId = created["methodId"]!.GetValue<Guid>();
-            using var pubResp = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 1L });
+            using var pubResp = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 1L, requestId = Guid.NewGuid() });
             var v1 = (await pubResp.Content.ReadFromJsonAsync<JsonObject>())!;
             var v1Id = v1["revisionId"]!.GetValue<Guid>();
 
@@ -357,7 +357,7 @@ public sealed class MethodRevisionSelectionApiTests
             try
             {
                 var assembly = typeof(MethodEndpoints).Assembly;
-                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql", "0024_method_draft_versions.sql" })
+                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql", "0024_method_draft_versions.sql", "0025_method_publication_receipts.sql" })
                 {
                     var migration = Assert.Single(assembly.GetManifestResourceNames(),
                         name => name.EndsWith($".Persistence.Migrations.{file}", StringComparison.Ordinal));
