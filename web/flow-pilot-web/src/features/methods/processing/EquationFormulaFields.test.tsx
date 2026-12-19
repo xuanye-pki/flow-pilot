@@ -220,6 +220,18 @@ describe('Method Equation temporary spectrum preview', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it('lists only point-derived MetaD keys in the CSV preview, not in the numeric function guidance', async () => {
+    const user = userEvent.setup();
+    editor();
+    await user.click(screen.getByRole('button', { name: 'Functions' }));
+    expect(screen.queryByText('MetaD([Spectrum], "npts")')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await user.click(await screen.findByRole('button', { name: 'Preview a CSV spectrum' }));
+    await user.click(screen.getByRole('button', { name: 'Functions' }));
+    expect(await screen.findByText('MetaD([Spectrum], "npts")')).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toHaveTextContent('"start", "end" or "interval", from CSV points only.');
+  });
+
   it('invalidates a replaced trace instead of calculating the previous file', async () => {
     const user = userEvent.setup();
     const { container } = editor();

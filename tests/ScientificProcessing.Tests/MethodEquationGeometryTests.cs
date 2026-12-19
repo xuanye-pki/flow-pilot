@@ -49,10 +49,53 @@ public sealed class MethodEquationGeometryTests
     public void PinnedIndependentAscendingFixtureAndExactIrregularDescendingPoints()
     {
         // Spectrum UV 95cca4f tests/processing.test.ts:1719–1723, 1758–1762
-        // independently expects this geometry via MetaD. These tests do not expose MetaD.
+        // independently expects this geometry via MetaD.
         AssertGeometry(new("nm", "A", [new(250, 2), new(260, 2), new(270, 2)]), 3, 250, 270, 10);
         AssertGeometry(new("nm", "%T", [new(270.000049, 45), new(260.000049, 50), new(251.000049, 52)]),
             3, 270.000049, 251.000049, 10);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MetaDUsesOnlyPinnedGeometryFromTheBoundSpectrum(bool descending)
+    {
+        // Spectrum UV 95cca4f tests/processing.test.ts:1719–1723, 1758–1762.
+        SpectralPreviewPoint[] points = [new(250, 2), new(260, 2), new(270, 2)];
+        if (descending) points = [new(270.000049, 52), new(260.000049, 50), new(251.000049, 45)];
+        var spectrum = new SpectralPreviewReference("nm", descending ? "%T" : "A", points);
+        foreach (var (key, expected, unit) in new (string, double, string?)[]
+        {
+            ("\"npts\"", 3, null), ("' StArT '", descending ? 270.000049 : 250, "nm"),
+            ("\"e\\nd\"", descending ? 251.000049 : 270, "nm"), ("'interval'", 10, "nm"),
+        })
+        {
+            var result = Evaluate($"mETAd([CURVE], {key})", spectrum);
+            Assert.Equal("Ready", result.State);
+            Assert.Equal(expected, result.Scalar);
+            Assert.Equal(unit, result.Unit);
+        }
+    }
+
+    [Fact]
+    public void MetaDRejectsUnknownAndExternalMetadataWithExactArgumentDiagnostics()
+    {
+        var one = new SpectralPreviewReference("nm", "A", [new(280.000049, 0)]);
+        Assert.Equal(280.000049, Evaluate("MetaD([curve], 'end')", one).Scalar);
+        Assert.Equal(1d, Evaluate("MetaD([curve], 'npts')", one).Scalar);
+        Refuses("MetaD([curve], 'interval')", one, "Invalid", "SpectrumGeometryIntervalUnavailable", 15, 10);
+        Refuses("MetaD([curve], 'slit')", one, "Unsupported", "SpectrumGeometryMetadataUnavailable", 15, 6);
+        Refuses("MetaD([curve], 'speed')", one, "Unsupported", "SpectrumGeometryMetadataUnavailable", 15, 7);
+        Refuses("MetaD([curve], 'points')", one, "Unsupported", "SpectrumGeometryMetadataUnavailable", 15, 8);
+        Refuses("MetaD([curve], ' ')", one, "Invalid", "SpectrumGeometryMetadataLiteralRequired", 15, 3);
+        Refuses("MetaD([curve], 2)", one, "Invalid", "SpectrumGeometryMetadataLiteralRequired", 15, 1);
+        Refuses("MetaD([curve], [start])", one, "Invalid", "SpectrumGeometryMetadataLiteralRequired", 15, 7);
+        Refuses("MetaD([curve], 'start)", one, "Invalid", "UnterminatedMetadataKey", 15, 7);
+        Refuses("MetaD([other], 'npts')", one, "Pending", "UnboundOperand", 6, 7);
+        Refuses("MetaD('saved', 'npts')", one, "Unsupported", "SyntaxUnavailable", 6, 1);
+        Refuses("MetaD([curve])", one, "Invalid", "WrongArgumentCount", 0, 5);
+        Assert.Equal("SyntaxUnavailable", MethodEquationPreview.Evaluate("MetaD([curve], 'start')", []).Diagnostic!.Code);
+        Assert.False(Assert.Single(MethodEquationPreview.Functions, function => function.Name == "MetaD").SupportsOfflinePreview);
     }
 
     [Fact]

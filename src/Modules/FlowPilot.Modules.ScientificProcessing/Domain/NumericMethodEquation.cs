@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using FlowPilot.Modules.ScientificProcessing.Contracts;
 
 namespace FlowPilot.Modules.ScientificProcessing.Domain;
@@ -10,16 +11,16 @@ internal static class NumericMethodEquation
     public static EquationPreviewResult Evaluate(string formula, IReadOnlyList<EquationPreviewInput> inputs) =>
         Evaluate(formula, tree => Calculate(tree, inputs.ToDictionary(input => input.Name, StringComparer.OrdinalIgnoreCase)));
 
-    // In-process only. The numeric API and its public catalogue cannot dispatch recorded spectra.
+    // Explicit spectrum only. The numeric API and its public catalogue cannot dispatch spectra.
     internal static EquationPreviewResult EvaluateGeometry(string formula, string operandName, string datasetName,
         SpectralPreviewReference input) =>
-        Evaluate(formula, tree => CalculateGeometry(tree, operandName, datasetName, input));
+        Evaluate(formula, tree => CalculateGeometry(tree, operandName, datasetName, input), allowGeometryMetadata: true);
 
-    private static EquationPreviewResult Evaluate(string formula, Func<Node, Value> calculate)
+    private static EquationPreviewResult Evaluate(string formula, Func<Node, Value> calculate, bool allowGeometryMetadata = false)
     {
         try
         {
-            var value = calculate(new Parser(formula).Read());
+            var value = calculate(new Parser(formula, allowGeometryMetadata).Read());
             var standard = value.Scope == "Standard";
             var target = value.Rows is null ? standard ? "StandardCustom" : "SampleCustom" :
                 standard ? value.IsResult ? "StandardResult" : "Standard" : value.IsResult ? "SampleResult" : "Sample";
@@ -47,6 +48,7 @@ internal static class NumericMethodEquation
     private abstract record Node(Span Span);
     private sealed record Constant(double Value, Span At) : Node(At);
     private sealed record Variable(string Name, Span At) : Node(At);
+    private sealed record MetadataKey(string Text, Span At) : Node(At);
     private sealed record Unary(char Operator, Node Operand, Span At) : Node(At);
     private sealed record Binary(char Operator, Node Left, Node Right, Span At) : Node(At);
     private sealed record Call(string Name, Node[] Arguments, Span At) : Node(At);
@@ -71,7 +73,7 @@ internal static class NumericMethodEquation
     {
         if (tree is not Call call || !NumericEquationCatalog.ByName.TryGetValue(call.Name, out var function) ||
             function.Name is not ("Npts" or "Start" or "End" or "Interval" or "Yval" or "Ymax" or "Ymin" or "XYmax" or "XYmin" or
-                "Area" or "Xval" or "Height" or "MaxHt"))
+                "Area" or "Xval" or "Height" or "MaxHt" or "MetaD"))
             throw Error(tree.Span, "SpectrumGeometrySignatureUnavailable",
                 "Use one supported call with an explicit spectrum operand.", "Unsupported");
         var length = call.Arguments.Length;
@@ -84,6 +86,7 @@ internal static class NumericMethodEquation
         {
             "Ymax" or "Ymin" or "XYmax" or "XYmin" => (length is 1 or 3, "a spectrum and either both wavelength limits or neither"),
             "Yval" => (length == 2, "a spectrum and a wavelength in nm"),
+            "MetaD" => (length == 2, "a spectrum and a quoted geometry key"),
             "Area" => (length == 3, "a spectrum and both wavelength limits"),
             "Xval" => (length is 2 or 4, "a spectrum, an ordinate and either both wavelength limits or neither"),
             "Height" => (length is >= 2 and <= 4, "a spectrum, a wavelength and up to two baseline anchors"),
@@ -128,18 +131,38 @@ internal static class NumericMethodEquation
                 new(null, coordinate.Span.Issue("SpectrumWavelengthOutsideRange", "The wavelength is outside the supplied spectrum.")));
         }
 
-        if (function.Name == "Interval" && points.Count < 2)
-            throw Error(variable.Span, "SpectrumGeometryIntervalUnavailable", "Interval requires at least two spectrum points.");
+        var geometry = function.Name;
+        var geometryTarget = variable.Span;
+        if (geometry == "MetaD")
+        {
+            var key = call.Arguments[1];
+            geometryTarget = key.Span;
+            if (key is not MetadataKey literal || string.IsNullOrWhiteSpace(literal.Text))
+                throw Error(geometryTarget, "SpectrumGeometryMetadataLiteralRequired",
+                    "Enter a quoted geometry key: npts, start, end or interval.");
+            geometry = literal.Text.Trim().ToLowerInvariant() switch
+            {
+                "npts" => "Npts",
+                "start" => "Start",
+                "end" => "End",
+                "interval" => "Interval",
+                _ => throw Error(geometryTarget, "SpectrumGeometryMetadataUnavailable",
+                    "Only npts, start, end and interval are available from the supplied spectrum points.", "Unsupported"),
+            };
+        }
 
-        // The pinned reference uses stored point order, not extrema or the configured scan interval.
-        var result = function.Name switch
+        if (geometry == "Interval" && points.Count < 2)
+            throw Error(geometryTarget, "SpectrumGeometryIntervalUnavailable", "Interval requires at least two spectrum points.");
+
+        // Both forms use stored point order, not extrema or the configured scan interval.
+        var result = geometry switch
         {
             "Npts" => points.Count,
             "Start" => points[0].X,
             "End" => points[^1].X,
             _ => Math.Abs(points[1].X - points[0].X),
         };
-        return new(null, function.Name == "Npts" ? null : input.XUnit, false, Finite(result, call.Span));
+        return new(null, geometry == "Npts" ? null : input.XUnit, false, Finite(result, call.Span));
     }
 
     private static double? FiniteLiteral(Node node) => node switch
@@ -580,7 +603,7 @@ internal static class NumericMethodEquation
         return MergeScope(left, right);
     }
 
-    private sealed class Parser(string source)
+    private sealed class Parser(string source, bool allowGeometryMetadata)
     {
         private int position;
         private int nodes;
@@ -660,7 +683,13 @@ internal static class NumericMethodEquation
                     {
                         if (args.Count == 16)
                             throw Error(Here, "TooManyFunctionArguments", "Use up to 16 function arguments.");
-                        args.Add(Expression(0, depth + 1));
+                        White();
+                        // Only scratch MetaD takes a quoted value. Do not extend the numeric grammar or treat it as a spectrum binding.
+                        args.Add(allowGeometryMetadata && args.Count == 1 &&
+                            string.Equals(name, "MetaD", StringComparison.OrdinalIgnoreCase) && Current is '\'' or '"'
+                            ? ReadMetadataKey()
+                            : Expression(0, depth + 1));
+                        White();
                         if (Current != ',') break;
                         position++;
                     } while (true);
@@ -668,6 +697,21 @@ internal static class NumericMethodEquation
                 return Make(new Call(name, args.ToArray(), span));
             }
             throw Unexpected();
+        }
+
+        private Node ReadMetadataKey()
+        {
+            var start = position;
+            var quote = source[position++];
+            var key = new StringBuilder();
+            while (position < source.Length)
+            {
+                var ch = source[position++];
+                if (ch == quote) return Make(new MetadataKey(key.ToString(), new(start, position - start)));
+                // The pinned tokenizer decodes a backslash followed by any single character.
+                key.Append(ch == '\\' && position < source.Length ? source[position++] : ch);
+            }
+            throw Error(new(start, position - start), "UnterminatedMetadataKey", "Close the quoted geometry key.");
         }
 
         private Node Literal()

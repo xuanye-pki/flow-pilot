@@ -109,6 +109,8 @@ public sealed partial class MethodApiTests
         {
             ("Npts([Spectrum])", 4, null), ("Start([Spectrum])", 250, "nm"), ("End([Spectrum])", 260, "nm"),
             ("Interval([Spectrum])", 2, "nm"), ("Yval([Spectrum], 251)", 3, "%T"),
+            ("MetaD([Spectrum], \"npts\")", 4, null), ("MetaD([Spectrum], 'start')", 250, "nm"),
+            ("MetaD([Spectrum], \"END\")", 260, "nm"), ("MetaD([Spectrum], ' interval ')", 2, "nm"),
             ("Ymax([Spectrum], 255, 252)", 6, "%T"), ("Ymin([Spectrum])", 1, "%T"),
             ("XYmax([Spectrum])", 260, "nm"), ("XYmin([Spectrum])", 250, "nm"),
             ("Area([Spectrum], 250, 252)", 6, "%T·nm"), ("Xval([Spectrum], 3)", 251, "nm"),
@@ -127,11 +129,13 @@ public sealed partial class MethodApiTests
         }
 
         using var descending = await client.PostAsJsonAsync(ScratchSpectrumUrl,
-            new { formula = "Start([Spectrum])", operandName = "Spectrum", yUnit = "A", points = spectrum.Reverse() });
+            new { formula = "MetaD([Spectrum], 'start')", operandName = "Spectrum", yUnit = "A", points = spectrum.Reverse() });
         Assert.Equal(260d, (await descending.Content.ReadFromJsonAsync<JsonObject>())!["scalar"]!.GetValue<double>());
 
         foreach (var (formula, code, offset) in new[]
         {
+            ("  MetaD([Spectrum], 'speed')", "SpectrumGeometryMetadataUnavailable", 20),
+            ("  MetaD([Spectrum], 10)", "SpectrumGeometryMetadataLiteralRequired", 20),
             ("  Yval([Spectrum], 500)", "SpectrumWavelengthOutsideRange", 19),
             ("  Yval([Other], 251)", "UnboundOperand", 7),
             ("  PeakX([Spectrum])", "SpectrumGeometrySignatureUnavailable", 2),
@@ -168,10 +172,15 @@ public sealed partial class MethodApiTests
         Assert.Equal(beforeHistory, await fixture.ReadDraftVersionsAsync(id));
         Assert.Equal((0, 0), await fixture.CountPublicationRowsAsync(id));
         var catalogue = (await afterClient.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/equation-functions"))!;
-        Assert.Equal(27, catalogue["functions"]!.AsArray().Count(f => f!["supportsOfflinePreview"]!.GetValue<bool>()));
+        var functions = catalogue["functions"]!.AsArray();
+        Assert.Equal(27, functions.Count(f => f!["supportsOfflinePreview"]!.GetValue<bool>()));
+        Assert.False(Assert.Single(functions, f => f!["name"]!.GetValue<string>() == "MetaD")!["supportsOfflinePreview"]!.GetValue<bool>());
         using var numeric = await afterClient.PostAsJsonAsync($"{MethodsUrl}/equation-preview",
             new { equation = new { kind = "Formula", text = "Yval([Spectrum], 251)", operands = Array.Empty<object>() }, values = Array.Empty<object>() });
         Assert.Equal("FunctionUnavailable", (await numeric.Content.ReadFromJsonAsync<JsonObject>())!["diagnostic"]!["code"]!.GetValue<string>());
+        using var numericMetaD = await afterClient.PostAsJsonAsync($"{MethodsUrl}/equation-preview",
+            new { equation = new { kind = "Formula", text = "MetaD([Spectrum], 'start')", operands = Array.Empty<object>() }, values = Array.Empty<object>() });
+        Assert.Equal("SyntaxUnavailable", (await numericMetaD.Content.ReadFromJsonAsync<JsonObject>())!["diagnostic"]!["code"]!.GetValue<string>());
     }
 
     private static async Task<HttpResponseMessage> PostScratchJsonAsync(HttpClient client, string body, bool chunked = false)
