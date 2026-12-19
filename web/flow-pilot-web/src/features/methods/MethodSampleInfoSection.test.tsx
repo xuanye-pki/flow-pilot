@@ -104,6 +104,26 @@ describe('Method Sample Info', () => {
     expect(screen.queryByRole('columnheader', { name: '进样位置' })).not.toBeInTheDocument();
   });
 
+  it('reveals the exact Sipper sample timing issue on re-enable without showing a dormant column', () => {
+    const first = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const second = addSampleRow(first.template);
+    const bad = { ...second.row, sipper: { fillSecondsOverride: 'unfinished' } };
+    const value = { ...second.template, rows: [bad, first.row] };
+    const change = vi.fn();
+    const path = `${SAMPLE_PATH}.rows[1].sipper.fillSecondsOverride`;
+    const ui = render(<MethodSampleInfoSection value={value} methodType="Scan" onChange={change} />);
+    expect(screen.queryByRole('columnheader', { name: 'Sipper 吸样时间 (s)' })).not.toBeInTheDocument();
+    ui.rerender(<MethodSampleInfoSection value={value} methodType="Scan" sipper={{ enabled: true, fillSeconds: 2 }}
+      onChange={change} locate={{ path, target: { kind: 'row', id: bad.id, field: 'sipper.fillSecondsOverride' } }} />);
+    const input = screen.getByRole('textbox', { name: 'Sipper 吸样时间 (s)' });
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue('unfinished');
+    fireEvent.change(input, { target: { value: '0' } });
+    expect(change).toHaveBeenLastCalledWith(expect.objectContaining({
+      rows: [expect.objectContaining({ id: bad.id, sipper: { fillSecondsOverride: '0' } }), first.row],
+    }));
+  });
+
   it('never sends focus to the previous row index when the target UUID disappeared', () => {
     const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
     const path = `${SAMPLE_PATH}.rows[0].factor`;

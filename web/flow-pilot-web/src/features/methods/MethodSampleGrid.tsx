@@ -9,6 +9,7 @@ import Box from '@mui/material/Box';
 import Chip from '@mui/material/Chip';
 import Typography from '@mui/material/Typography';
 import { useWorkbenchGrid } from '../../shared/ui/workbenchGridTheme';
+import { sipperRowField, sampleSipperValue } from './methodFluidics';
 import { samplerRowField, sampleSamplerValue, type SamplerLayout } from './methodAutoSampler';
 import { SAMPLE_TEMPERATURE } from './methodTemperature';
 import { samplePasteColumns, type SamplePasteAnchor } from './methodSamplePaste';
@@ -23,6 +24,8 @@ const rowSelection = { mode: 'singleRow', checkboxes: false } as const;
 const getRowId = ({ data }: { data: SampleRow }) => data.id;
 function rowValue(row: SampleRow | undefined, key: string) {
   if (!row) return '';
+  const sipperField = sipperRowField(key);
+  if (sipperField) return sampleSipperValue(row, sipperField);
   const samplerField = samplerRowField(key);
   if (samplerField) return sampleSamplerValue(row, samplerField);
   if (key === 'cell') return row.cell == null ? '' : String(row.cell);
@@ -34,6 +37,7 @@ interface MethodSampleGridProps {
   selectedId?: string;
   quantified: boolean;
   factorVisible: boolean;
+  sipper?: boolean;
   autoSampler?: SamplerLayout;
   targetTemperature?: number | null;
   cellSlots?: readonly number[];
@@ -49,7 +53,7 @@ interface MethodSampleGridProps {
 }
 
 export function MethodSampleGrid({
-  template, selectedId, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, fieldErrors, onSelect,
+  template, selectedId, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, sipper, fieldErrors, onSelect,
   onInspectColumn, onCellEdit, onMove, onAnchorChange, onPaste, pasteFocus, registerPendingEdit,
 }: MethodSampleGridProps) {
   const gridTheme = useWorkbenchGrid(false);
@@ -144,8 +148,11 @@ export function MethodSampleGrid({
         return true;
       } : undefined,
       valueGetter: ({ data }) => rowValue(data, key),
-      valueFormatter: ({ value }) => value || (key === SAMPLE_TEMPERATURE || definition.sampler && key !== 'autoSampler.position'
-        ? key === 'autoSampler.returnPosition' ? definition.sampler?.returns[0] ?? '默认' : '默认' : '—'),
+      valueFormatter: ({ value }) => {
+        if (value) return value;
+        if (key === 'autoSampler.returnPosition') return definition.sampler?.returns[0] ?? '默认';
+        return key === SAMPLE_TEMPERATURE || definition.sipper || (definition.sampler && key !== 'autoSampler.position') ? '默认' : '—';
+      },
       cellEditor: choices ? 'agSelectCellEditor' : 'agTextCellEditor',
       cellEditorParams: choices ? { values: choices } : undefined,
       cellClass: numeric ? 'ag-right-aligned-cell' : undefined,
@@ -159,8 +166,9 @@ export function MethodSampleGrid({
   const colDefs: ColDef<SampleRow>[] = [
     { colId: 'sequence', headerName: '#', flex: 0, width: sequenceWidth, minWidth: sequenceWidth, rowDrag: true, editable: false,
       valueGetter: ({ node }) => (node?.rowIndex ?? 0) + 1 },
-    ...samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature, autoSampler).map((definition) => {
+    ...samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, sipper).map((definition) => {
       const col = cell(definition);
+      if (definition.sipper) return { ...col, minWidth: 132 };
       if (definition.sampler) return { ...col, minWidth: definition.id.endsWith('Override') ? 120 : 112 };
       if (definition.id === SAMPLE_TEMPERATURE) return { ...col, minWidth: 136 };
       if (definition.id === 'sampleId') return {

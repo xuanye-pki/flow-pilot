@@ -8,6 +8,7 @@ import { rememberFolder } from './methodFolderPreferences';
 import { defaultWavelengthProgramRows, normalizeWavelengthDecimal, readWavelengthDraft, type WavelengthDecimalText, type WavelengthDraftRow, type WavelengthProgramConfiguration } from './wavelengthProgram';
 import { temperatureDraftIssues, type TemperatureDraftInputs } from './methodTemperature';
 import { changeSamplerRows, samplerDraftIssues, samplerLayout, type SamplerDraftInputs } from './methodAutoSampler';
+import { sipperDraftIssues, type SipperDrafts } from './methodFluidics';
 import { assignSampleCells, type MethodAccessories } from './methodAccessories';
 import type { SampleTemplate } from './methodSampleTemplate';
 import { createStore } from 'zustand/vanilla';
@@ -84,6 +85,7 @@ export interface MethodFormFields extends ScanCycleDraftFields {
   sampleTemplate?: SampleTemplate | null;
   wavelengthRows?: readonly WavelengthDraftRow[];
   timeDrive?: TimeDriveFields;
+  sipperDrafts?: SipperDrafts;
   samplerDraftInputs?: SamplerDraftInputs;
   temperatureDraftInputs?: TemperatureDraftInputs;
   scanningQuant?: ScanningQuantFields;
@@ -309,6 +311,7 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
   if (!previewOnly) {
     if (base.methodType === 'Scan') issues.push(...cycleDraft.issues);
     issues.push(...temperatureDraftIssues(fields.accessories?.peltier, fields.temperatureDraftInputs),
+      ...sipperDraftIssues(fields.accessories?.sipper, fields.sipperDrafts),
       ...samplerDraftIssues(fields.accessories?.legacyAutoSampler, fields.samplerDraftInputs));
   }
   if (!previewOnly && !trimmedName) {
@@ -464,6 +467,7 @@ export function isMethodDirty(detail: EditableMethodDetail | null, fields: Metho
     || JSON.stringify(fields.processing ?? null) !== JSON.stringify(savedFields.processing ?? null)
     || fields.name.trim() !== savedFields.name.trim()
     || fields.description.trim() !== savedFields.description.trim()
+    || sipperDraftIssues(fields.accessories?.sipper, fields.sipperDrafts).length > 0
     || samplerDraftIssues(fields.accessories?.legacyAutoSampler, fields.samplerDraftInputs).length > 0
     || temperatureDraftIssues(fields.accessories?.peltier, fields.temperatureDraftInputs).length > 0
     || fields.accessories !== savedFields.accessories
