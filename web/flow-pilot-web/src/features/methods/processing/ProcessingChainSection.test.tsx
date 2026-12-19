@@ -97,4 +97,45 @@ describe('processing configuration', () => {
       preProcessChain: [{ ...dependant, dependsOn: [] }], postProcessChain: [],
     });
   });
+
+  it('distinguishes identical upstream names by their positions and preserves the selected ID', async () => {
+    const user = userEvent.setup();
+    const first = newProcessingStep('Smooth', []);
+    const second = newProcessingStep('Smooth', [first]);
+    const receiver = newProcessingStep('Equation', [first, second]);
+    const onChange = vi.fn();
+    function Editor() {
+      const [chain, setChain] = useState<'preProcessChain' | 'postProcessChain'>('postProcessChain');
+      const [value, setValue] = useState<ProcessingConfiguration>({
+        preProcessChain: [first, second], postProcessChain: [receiver],
+      });
+      return <>
+        <button onClick={() => setChain('preProcessChain')}>Open pre chain</button>
+        <button onClick={() => setChain('postProcessChain')}>Open post chain</button>
+        <ProcessingChainSection key={chain} methodType="TimeDrive" chain={chain}
+          label={chain === 'preProcessChain' ? 'Processing' : 'Post-Processing'}
+          value={value} onChange={(next) => { setValue(next); onChange(next); }} fieldErrors={{}} />
+      </>;
+    }
+    render(<Editor />);
+    await user.click(screen.getByRole('checkbox', { name: 'Smooth · Processing #2' }));
+    expect(screen.getByRole('checkbox', { name: 'Smooth · Processing #1' })).not.toBeChecked();
+    expect(onChange.mock.lastCall?.[0].postProcessChain[0].dependsOn).toEqual([second.id]);
+
+    await user.click(screen.getByRole('button', { name: 'Open pre chain' }));
+    const secondRow = within(screen.getByRole('list', { name: 'Processing pipeline steps' })).getAllByRole('listitem')[1];
+    await user.click(within(secondRow).getByRole('button', { name: 'Actions for Smooth' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Move up' }));
+    expect(onChange.mock.lastCall?.[0].preProcessChain.map(({ id }: { id: string }) => id)).toEqual([second.id, first.id]);
+
+    await user.click(screen.getByRole('button', { name: 'Open post chain' }));
+    expect(screen.getByRole('checkbox', { name: 'Smooth · Processing #1' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Smooth · Processing #2' })).not.toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Open pre chain' }));
+    const moved = within(screen.getByRole('list', { name: 'Processing pipeline steps' })).getAllByRole('listitem')[0];
+    await user.click(within(moved).getByRole('checkbox', { name: 'Enable Smooth' }));
+    await user.click(screen.getByRole('button', { name: 'Open post chain' }));
+    expect(screen.getByText('Unavailable reference: Smooth · Processing #1 (disabled)')).toBeInTheDocument();
+    expect(onChange.mock.lastCall?.[0].postProcessChain[0].dependsOn).toEqual([second.id]);
+  });
 });
