@@ -12,7 +12,7 @@ import { methodLibraryCloneUnavailableReason, nativeScanModel, readMethodLibrary
 import type { FolderId } from './methodFolderPreferences';
 import { folderPath } from './methodFolderUi';
 import { methodTypeLabel, methodTypeLabels } from './methodTypes';
-import { supportsOfflineThermal } from './thermalRamp';
+import { supportsOfflineThermal, thermalColumns } from './thermalRamp';
 import { StagedMethodFolder } from './StagedMethodFolder';
 
 interface NewMethodDialogProps {
@@ -55,6 +55,9 @@ export function NewMethodDialog({
     ? persisted.data : undefined;
   const cloneDraft = savedSource ? readMethodLibraryClone(savedSource) : undefined;
   const unavailableSource = persisted.isError || (persisted.isSuccess && !cloneDraft);
+  const cloneConfig = cloneDraft?.configuration;
+  const needsThermalFields = cloneConfig?.methodType === 'ThermalDenaturation' &&
+    cloneConfig.ramp.some(stage => thermalColumns.some(({ field }) => stage[field] == null));
   const canSubmit = !!name.trim() && destinationReady && (!stageFolder || !!newFolderName.trim()) &&
     (mode === 'blank' ? methodType !== 'ThermalDenaturation' || supportsOfflineThermal(model)
       : Boolean(cloneDraft && !unavailableSource && !persisted.isFetching));
@@ -153,6 +156,7 @@ export function NewMethodDialog({
             {(cloneList.data?.totalCount ?? 0) > 25 && <Typography variant="caption">显示前 25 项，可按名称或编号缩小范围。</Typography>}
             {source && !cloneList.data?.items.some(({ method }) => method.methodId === source.methodId) &&
               <Typography variant="caption" sx={{ overflowWrap: 'anywhere' }}>来源：{source.name} · 草稿 r{source.draftVersion}</Typography>}
+            {needsThermalFields && <Alert severity="warning">旧版方法缺少部分阶段参数，请在新草稿补齐空白项后再保存。</Alert>}
             {unavailableSource && <Alert severity="warning"
               action={<Button size="small" onClick={() => { setSource(undefined); void cloneList.refetch(); }}>刷新来源</Button>}>
               {savedSource && !savedSource.archivedAtUtc && !persisted.isError

@@ -170,17 +170,54 @@ describe('C1 method-library navigation and inspection', () => {
     expect(newMethod).not.toHaveBeenCalled();
   }, 15_000);
 
-  it('keeps Thermal Denaturation visible but cannot clone it without exact saved input text', async () => {
-    const user = userEvent.setup();
-    const thermal: WavelengthScanMethodSummary = { ...dna, methodId: 'thermal', name: 'Thermal reference', methodType: 'ThermalDenaturation' };
-    const { newMethod } = setup(row => row === thermal
-      ? { ...details(dna), ...thermal, configuration: { methodType: 'ThermalDenaturation', schemaVersion: 1,
-        instrumentModel: 'Lambda 365+', wavelengthNm: 260, ramp: [] } } : details(row), true, [thermal, scan]);
-    await user.click(await tree().findByRole('treeitem', { name: /全部方法/ }));
-    await user.click(await screen.findByRole('button', { name: 'Thermal reference的更多操作' }));
-    expect(screen.getByRole('menuitem', { name: /克隆为新方法.*热变性/ })).toHaveAttribute('aria-disabled', 'true');
-    expect(newMethod).not.toHaveBeenCalled();
-  }, 15_000);
+  it.each(['complete', 'sparse', 'old server', 'wrong stage', 'dormant accessory'] as const)(
+    'opens only a precise, safe Thermal draft locally (%s)', async (variant) => {
+      const user = userEvent.setup();
+      const thermal: WavelengthScanMethodSummary = {
+        ...dna, methodId: 'thermal', name: 'Thermal reference', methodType: 'ThermalDenaturation',
+      };
+      const id = crypto.randomUUID();
+      const sparse = variant === 'sparse';
+      const otherFields = sparse ? {} : { startTemperatureC: 25, intervalTemperatureC: 1,
+        toleranceTemperatureC: 0.2, waitSeconds: 1e-28, cycles: 1 };
+      const projection = variant === 'old server' ? undefined : {
+        wavelengthNm: '260.125000000000000000000001', ramp: [{
+          id: variant === 'wrong stage' ? crypto.randomUUID() : id, targetTemperatureC: '95', rampRateCPerMin: '2.375',
+          holdSeconds: '30.6250000000000000000000001',
+          ...(sparse ? {} : { startTemperatureC: '25', intervalTemperatureC: '1',
+            toleranceTemperatureC: '0.2', waitSeconds: '0.0000000000000000000000000001' }),
+        }],
+      };
+      const detail: WavelengthScanMethodDetail = {
+        ...details(dna), ...thermal, thermalDecimalText: projection,
+        configuration: { methodType: 'ThermalDenaturation', schemaVersion: 1, instrumentModel: 'Lambda 365+', wavelengthNm: 260.125,
+          ramp: [{ id, targetTemperatureC: 95, rampRateCPerMin: 2.375, holdSeconds: 30.625, ...otherFields }],
+          ...(variant === 'dormant accessory' ? { accessories: { sipper: { enabled: false, pumpSpeedRpm: 25 } } } : {}),
+        },
+      };
+      const { api, newMethod } = setup(row => row === thermal ? detail : details(row), true, [thermal, scan]);
+      await user.click(await tree().findByRole('treeitem', { name: /全部方法/ }));
+      await user.click(await screen.findByRole('button', { name: 'Thermal reference的更多操作' }));
+      await user.click(screen.getByRole('menuitem', { name: '克隆为新方法' }));
+      const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
+      const open = dialog.getByRole('button', { name: '克隆并打开编辑器' });
+      if (variant === 'complete' || sparse) {
+        if (sparse) expect(await dialog.findByText(/补齐空白项后再保存/)).toBeInTheDocument();
+        await waitFor(() => expect(open).toBeEnabled());
+        await user.click(open);
+        expect(newMethod).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+          thermalDecimalText: projection, configuration: detail.configuration,
+          origin: { operation: 'Clone', sourceMethodId: 'thermal', sourceDraftVersion: 1 },
+        }));
+      } else {
+        const reason = variant === 'dormant accessory' ? /无法确认保存精度的附件数值/ : /完整精度信息/;
+        expect(await dialog.findByText(reason)).toBeInTheDocument();
+        expect(open).toBeDisabled();
+        expect(newMethod).not.toHaveBeenCalled();
+      }
+      expect(api.create).not.toHaveBeenCalled();
+      expect(api.getRevision).not.toHaveBeenCalled();
+    }, 15_000);
 
   it('shows the actual offline Scan profile and energy mode without a native acquisition', async () => {
     setup((row): WavelengthScanMethodDetail => row === dna ? details(row) : {

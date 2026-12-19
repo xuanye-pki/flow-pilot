@@ -157,14 +157,14 @@ export interface NewMethodDraft extends DraftDestination {
   scanningQuantDecimalText?: ScanningQuantDecimalText | null;
   wavelengthDecimalText?: readonly WavelengthDecimalText[] | null;
   timeDriveDecimalText?: readonly TimeDriveDecimalText[] | null;
+  thermalDecimalText?: ThermalDecimalText | null;
   origin?: CreateMethodPayload['origin'];
 }
 
 export function methodLibraryCloneUnavailableReason(type?: string, accessories?: MethodAccessories | null) {
   if (type === 'Scan') return undefined;
-  // Library Clone remains separately gated; this editor projection does not certify that workflow.
-  if (type === 'ThermalDenaturation') return '热变性方法暂不支持克隆';
-  if (type !== 'ScanningQuant' && type !== 'WavelengthProgram' && type !== 'WavelengthQuant' && type !== 'TimeDrive')
+  if (type !== 'ScanningQuant' && type !== 'WavelengthProgram' && type !== 'WavelengthQuant' &&
+      type !== 'TimeDrive' && type !== 'ThermalDenaturation')
     return '该方法类型暂不支持克隆';
 
   const { legacyAutoSampler: sampler, peltier, sipper } = accessories ?? {};
@@ -182,8 +182,8 @@ export function readMethodLibraryClone(detail: WavelengthScanMethodDetail) {
   if (!detail.methodId || detail.archivedAtUtc ||
       methodLibraryCloneUnavailableReason(detail.configuration.methodType, detail.configuration.accessories)) return undefined;
   try {
-    const { configuration, scanningQuantDecimalText, wavelengthDecimalText, timeDriveDecimalText } = readEditableDetail(detail);
-    return { methodType: configuration.methodType, configuration, scanningQuantDecimalText, wavelengthDecimalText, timeDriveDecimalText };
+    const { configuration, scanningQuantDecimalText, wavelengthDecimalText, timeDriveDecimalText, thermalDecimalText } = readEditableDetail(detail);
+    return { methodType: configuration.methodType, configuration, scanningQuantDecimalText, wavelengthDecimalText, timeDriveDecimalText, thermalDecimalText };
   } catch (error) {
     if (!(error instanceof UnsupportedMethodEditorError)) throw error;
     return undefined;
@@ -212,8 +212,12 @@ function unsavedDetail(draft: NewMethodDraft, capabilities: Lambda35PeakCapabili
   const program = draft.methodType === 'WavelengthProgram';
   const quant = draft.methodType === 'ScanningQuant';
   const thermal = draft.methodType === 'ThermalDenaturation';
-  if (thermal && (!draft.instrumentModel || !supportsOfflineThermal(draft.instrumentModel)))
+  const thermalModel = draft.configuration?.instrumentModel ?? draft.instrumentModel;
+  if (thermal && (!thermalModel || !supportsOfflineThermal(thermalModel)))
     throw new UnsupportedMethodEditorError('此型号不支持热变性。');
+  if (draft.configuration?.methodType === 'ThermalDenaturation' &&
+      !consistentThermalProjection(draft.configuration, draft.thermalDecimalText))
+    throw new UnsupportedMethodEditorError('来源草稿缺少完整的热变性精度信息，请重新选择。');
   const discreteQuant = draft.methodType === 'WavelengthQuant';
   return {
     methodId: '',
@@ -224,7 +228,7 @@ function unsavedDetail(draft: NewMethodDraft, capabilities: Lambda35PeakCapabili
     methodType: draft.methodType,
     draftVersion: 0,
     configuration: draft.configuration ? structuredClone(draft.configuration) : thermal ? {
-      methodType: 'ThermalDenaturation', schemaVersion: 1, instrumentModel: draft.instrumentModel!,
+      methodType: 'ThermalDenaturation', schemaVersion: 1, instrumentModel: thermalModel!,
       wavelengthNm: 260, ramp: [defaultThermalStage()],
     } : program ? {
       methodType: 'WavelengthProgram', schemaVersion: 1, instrumentModel: draft.instrumentModel ?? nativeScanModel,
@@ -247,6 +251,7 @@ function unsavedDetail(draft: NewMethodDraft, capabilities: Lambda35PeakCapabili
     ...(draft.scanningQuantDecimalText ? { scanningQuantDecimalText: { ...draft.scanningQuantDecimalText } } : {}),
     ...(draft.wavelengthDecimalText ? { wavelengthDecimalText: draft.wavelengthDecimalText.map(row => ({ ...row })) } : {}),
     ...(draft.timeDriveDecimalText ? { timeDriveDecimalText: draft.timeDriveDecimalText.map(row => ({ ...row })) } : {}),
+    ...(draft.thermalDecimalText ? { thermalDecimalText: structuredClone(draft.thermalDecimalText) } : {}),
   };
 }
 

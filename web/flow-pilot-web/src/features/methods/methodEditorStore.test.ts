@@ -242,6 +242,50 @@ describe('methodEditorStore', () => {
     expect(source.scanningQuantDecimalText).toEqual(exact);
   });
 
+  it('keeps the Thermal model and exact stages in a detached clone and on its existing first-save command', async () => {
+    const id = crypto.randomUUID();
+    const exact = { wavelengthNm: '260.125000000000000000000001', ramp: [{
+      id, startTemperatureC: '25.0000000000000000000000001', targetTemperatureC: '95',
+      rampRateCPerMin: '2.3750000000000000000000001', intervalTemperatureC: '1', toleranceTemperatureC: '0.2',
+      waitSeconds: '30.6250000000000000000000001', holdSeconds: '0.0000000000000000000000000001',
+    }] };
+    const source: WavelengthScanMethodDetail = {
+      ...makeMethodDetail(), methodType: 'ThermalDenaturation', draftVersion: 6, acquisitionType: null, thermalDecimalText: exact,
+      configuration: { methodType: 'ThermalDenaturation', instrumentModel: 'Lambda 45', schemaVersion: 1, wavelengthNm: 260.125,
+        ramp: [{ id, startTemperatureC: 25, targetTemperatureC: 95, rampRateCPerMin: 2.375, intervalTemperatureC: 1,
+          toleranceTemperatureC: 0.2, waitSeconds: 30.625, holdSeconds: 1e-28, cycles: 1 }] },
+    };
+    const origin = { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: 6 };
+    const saved = { ...source, methodId: 'thermal-copy', methodCode: 'M-9010', draftVersion: 1, name: 'Thermal copy', origin };
+    const create = vi.fn<MethodApiClient['create']>().mockRejectedValueOnce(new TypeError('Uncertain response')).mockResolvedValue(saved);
+    const api: MethodApiClient = {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create,
+      list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    };
+    const cloned = readMethodLibraryClone(source);
+    expect(cloned).toBeDefined();
+    const controller = createMethodEditorController({ ...cloned!, origin, name: 'Thermal copy' }, api);
+    await controller.load();
+    const local = controller.store.getState();
+    expect(local).toMatchObject({ methodId: '', loadState: 'ready', detail: { configuration: { instrumentModel: 'Lambda 45' } },
+      fields: { thermalWavelengthInput: exact.wavelengthNm, thermalRows: [{ id, savedSeconds: {
+        waitSeconds: exact.ramp[0].waitSeconds, holdSeconds: exact.ramp[0].holdSeconds,
+      } }] } });
+    expect(local.detail?.thermalDecimalText?.ramp[0]).not.toBe(exact.ramp[0]);
+    expect(create).not.toHaveBeenCalled();
+    expect(await controller.saveDraft()).toBe(false);
+    controller.setField('name', 'Retain subsequent unsaved edit');
+    expect(await controller.saveDraft()).toBe(true);
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[0][0]).toMatchObject({ name: 'Thermal copy', thermalDecimalText: exact, origin });
+    expect(create.mock.calls[1][0]).toEqual(create.mock.calls[0][0]);
+    expect(controller.store.getState()).toMatchObject({
+      methodId: saved.methodId, detail: { thermalDecimalText: exact, revisions: [] },
+      fields: { name: 'Retain subsequent unsaved edit' },
+    });
+    expect(source.thermalDecimalText).toBe(exact);
+  });
+
   it('refuses newly supported clones with unprojected accessory decimals, including dormant values', () => {
     const source: WavelengthScanMethodDetail = { ...makeMethodDetail(), methodType: 'ScanningQuant',
       configuration: { methodType: 'ScanningQuant', schemaVersion: 1, instrumentModel: 'Lambda 365+',
