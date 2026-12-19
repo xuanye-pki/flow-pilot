@@ -39,6 +39,33 @@ describe('discrete wavelength editor', () => {
     expect(readWavelengthBatch('650', full)).toMatchObject({ values: [], error: expect.stringContaining('超过') });
   });
 
+  it('shows the fixed BCA single-pass estimate only for valid Quant wavelength rows', () => {
+    const bcaRows = [{ id: 'signal', input: '562' }, { id: 'baseline', input: '650' }];
+    const { rerender } = render(<WavelengthProgramPreview rows={bcaRows} showSinglePassEstimate />);
+    expect(screen.getByText('预计采点：2 点 / 次')).toBeVisible();
+    expect(screen.getByText('单次参考耗时：约 3.0 s')).toBeVisible();
+    expect(screen.getByText(/不代表实测耗时或可执行性/u)).toBeVisible();
+
+    for (const input of ['', '562.', '189.999', '1100.001']) {
+      rerender(<WavelengthProgramPreview rows={[{ id: 'signal', input }, bcaRows[1]]} showSinglePassEstimate />);
+      expect(screen.queryByText(/单次参考耗时/u)).not.toBeInTheDocument();
+      expect(screen.queryByText(/预计采点/u)).not.toBeInTheDocument();
+      expect(screen.getByRole('alert')).toBeVisible();
+    }
+    rerender(<WavelengthProgramPreview rows={[]} showSinglePassEstimate />);
+    expect(screen.queryByText(/单次参考耗时/u)).not.toBeInTheDocument();
+
+    const third = [{ id: 'new', input: '500.0000000000000000001' }, ...bcaRows];
+    rerender(<WavelengthProgramPreview rows={third} showSinglePassEstimate />);
+    expect(screen.getByText('预计采点：3 点 / 次')).toBeVisible();
+    expect(screen.getByText('单次参考耗时：约 4.5 s')).toBeVisible();
+    expect(screen.getByRole('img', { name: /3 个配置点/u })).toBeVisible();
+
+    rerender(<WavelengthProgramPreview rows={bcaRows} />);
+    expect(screen.queryByText(/单次参考耗时/u)).not.toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /2 个配置点/u })).toBeVisible();
+  });
+
   it('replaces no rows on rejected input and renders only the valid configured points', async () => {
     const modified = vi.fn();
     function Harness() {

@@ -50,12 +50,21 @@ function DiscretePreview({ rows, decimalText }: { rows: WavelengthRow[]; decimal
   </Box>;
 }
 
-export function WavelengthProgramPreview({ rows }: { rows: readonly WavelengthDraftRow[] }) {
+export function WavelengthProgramPreview({ rows, showSinglePassEstimate = false }: {
+  rows: readonly WavelengthDraftRow[];
+  showSinglePassEstimate?: boolean;
+}) {
   const { values, issues, decimalText } = readWavelengthDraft(rows);
   return <Stack spacing={1} sx={{ mb: 2 }}>
     <Typography component="h2" variant="body2" sx={{ fontWeight: 600 }}>已选波长</Typography>
-    {issues.length === 0 ? <DiscretePreview rows={values} decimalText={decimalText} />
-      : <Alert severity="info">输入完整、有效的离散波长后显示预览。</Alert>}
+    {issues.length === 0 ? <>
+      <DiscretePreview rows={values} decimalText={decimalText} />
+      {showSinglePassEstimate && <>
+        <Typography variant="body2">预计采点：{values.length} 点 / 次</Typography>
+        <Typography variant="body2">单次参考耗时：约 {(values.length * 1.5).toFixed(1)} s</Typography>
+        <Typography variant="caption" color="text.secondary">按参考版本的 1.5 s/点估算，不代表实测耗时或可执行性。</Typography>
+      </>}
+    </> : <Alert severity="info">输入完整、有效的离散波长后显示预览。</Alert>}
   </Stack>;
 }
 
