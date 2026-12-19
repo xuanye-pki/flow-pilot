@@ -177,7 +177,27 @@ export function buildConflictComparisonRows(
     ...(localBase.configuration.methodType === 'WavelengthProgram' ? [{
       key: 'wavelengths', label: '离散波长',
       format: (f: MethodFormFields) => f.wavelengthRows?.map(row => row.input.trim() ? `${row.input.trim()} nm` : '—').join(' → ') ?? '—',
-    }] : [
+    }] : localBase.configuration.methodType === 'TimeDrive' ? [
+      { key: 'wavelengthNm', label: '波长 (nm)', format: (f: MethodFormFields) => f.timeDrive?.values.wavelengthNm ?? '—' },
+      { key: 'durationSeconds', label: '时长 (s)', format: (f: MethodFormFields) => f.timeDrive?.values.durationSeconds ?? '—' },
+      { key: 'durationDisplayUnit', label: '时长单位', format: (f: MethodFormFields) => f.timeDrive?.durationDisplayUnit ?? 's' },
+      { key: 'intervalSeconds', label: '采样间隔 (s)', format: (f: MethodFormFields) => f.timeDrive?.values.intervalSeconds ?? '—' },
+      { key: 'responseSeconds', label: '响应时间 (s)', format: (f: MethodFormFields) => f.timeDrive?.values.responseSeconds ?? '—' },
+      { key: 'rateMode', label: '速率分析模式', format: (f: MethodFormFields) => f.timeDrive?.rateMode ?? 'None' },
+      { key: 'rateEndpoint', label: '终点模式与时间', format: (f: MethodFormFields) => {
+        const time = f.timeDrive;
+        return time?.rateMode === 'Endpoint' ? `${time.endpointMode ?? 'Automatic'} · ${time.values['rate.endpointSeconds']}` : '—';
+      } },
+      { key: 'rateSlope', label: '斜率区间 (s)', format: (f: MethodFormFields) => f.timeDrive?.rateMode === 'Slope'
+        ? `${f.timeDrive.values['rate.startSeconds']} → ${f.timeDrive.values['rate.endSeconds']}` : '—' },
+      { key: 'rateBaseline', label: '基线区间 (s)', format: (f: MethodFormFields) => f.timeDrive &&
+        (f.timeDrive.useBaseline || f.timeDrive.endpointMode === 'BaselineCorrected')
+        ? `${f.timeDrive.values['rate.baselineStartSeconds']} → ${f.timeDrive.values['rate.baselineEndSeconds']}` : '—' },
+      { key: 'rateEnzyme', label: '酶活性', format: (f: MethodFormFields) => f.timeDrive?.calculateEnzyme
+        ? `${f.timeDrive.enzymeName} · ${f.timeDrive.enzymeUnit} · ${f.timeDrive.values['rate.enzymeFactor']}` : '—' },
+      { key: 'rateSubstrate', label: '底物浓度', format: (f: MethodFormFields) => f.timeDrive?.calculateSubstrate
+        ? `${f.timeDrive.substrateName} · ${f.timeDrive.substrateUnit} · ${f.timeDrive.values['rate.substrateMolarMass']} / ${f.timeDrive.values['rate.substratePathLengthCm']} / ${f.timeDrive.values['rate.substrateExtinction']}` : '—' },
+    ] : [
     { key: 'startWavelengthNm', label: '起始波长', numeric: true, format: (f: MethodFormFields) => formatWavelengthValue(f.startWavelengthInput) },
     { key: 'endWavelengthNm', label: '结束波长', numeric: true, format: (f: MethodFormFields) => formatWavelengthValue(f.endWavelengthInput) },
     { key: 'intervalNm', label: '采点间隔', numeric: true, format: (f: MethodFormFields) => formatWavelengthValue(f.intervalInput) },

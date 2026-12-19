@@ -19,7 +19,8 @@ public sealed record MethodSampleTemplateRow(
     string? Concentration,
     string? Factor,
     [property: JsonRequired] IReadOnlyDictionary<Guid, string?> Values,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Cell = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Cell = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TargetTemperatureCOverride = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MethodSampleTemplateColumn(

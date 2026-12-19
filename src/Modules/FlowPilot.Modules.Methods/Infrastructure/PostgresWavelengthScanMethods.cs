@@ -292,13 +292,28 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
 
     public ReferenceScanProfile? GetReferenceScanProfile(string instrumentModel) =>
         ReferenceScanRules.GetProfile(instrumentModel) is { } profile
-            ? profile with { LinearCellChangerSlotCounts = MethodAccessoryRules.CellCounts(instrumentModel) }
+            ? profile with
+            {
+                LinearCellChangerSlotCounts = MethodAccessoryRules.CellCounts(instrumentModel),
+                ReferenceTemperature = MethodPeltierRules.GetCapability(instrumentModel),
+            }
             : null;
+
+    private static WavelengthScanMethodDetail ProjectDecimalWire(WavelengthScanMethodDetail detail) =>
+        TimeDriveDecimalWire.Project(WavelengthDecimalWire.Project(detail));
+
+    private static (MethodConfiguration Configuration, MethodValidationIssue? Issue) ReadDecimalWire(
+        MethodConfiguration configuration, IReadOnlyList<MethodWavelengthDecimalText>? wavelengths,
+        IReadOnlyList<MethodTimeDriveDecimalText>? timeDrive)
+    {
+        var (normalized, issue) = WavelengthDecimalWire.Read(configuration, wavelengths);
+        return issue is null ? TimeDriveDecimalWire.Read(normalized, timeDrive) : (normalized, issue);
+    }
 
     public MethodValidationResult ValidateDraft(ValidateMethodDraftRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var (configuration, precisionIssue) = WavelengthDecimalWire.Read(request.Configuration, request.WavelengthDecimalText);
+        var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText);
         return precisionIssue is null
             ? MethodConfigurationRules.Validate(request.Name?.Trim(), request.Description?.Trim(), configuration)
             : new(false, null, null, [precisionIssue]);
@@ -349,7 +364,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
 
         var name = request.Name?.Trim() ?? string.Empty;
         var description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
-        var (configuration, precisionIssue) = WavelengthDecimalWire.Read(request.Configuration, request.WavelengthDecimalText);
+        var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText);
         if (precisionIssue is not null) return new(Issues: [precisionIssue]);
         var origin = request.Origin;
         var newFolder = request.NewFolder is { } proposed ? proposed with { Name = proposed.Name?.Trim() } : null;
@@ -381,7 +396,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
 
             var original = Deserialize<WavelengthScanMethodDetail>(replay.ResponseJson);
             await transaction.CommitAsync(ct);
-            return new(Method: WavelengthDecimalWire.Project(original));
+            return new(Method: ProjectDecimalWire(original));
         }
 
         // Never take an old receipt as evidence for a guessed issuer, or repeat a verified
@@ -451,7 +466,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
 
         await AppendDraftVersionAsync(connection, transaction, row, ct);
         await transaction.CommitAsync(ct);
-        return new(Method: WavelengthDecimalWire.Project(originalResponse));
+        return new(Method: ProjectDecimalWire(originalResponse));
     }
 
     public async Task<WavelengthScanMethodDetail?> GetMethodAsync(Guid methodId, CancellationToken ct = default)
@@ -485,7 +500,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
     {
         var normalizedName = request.Name?.Trim() ?? string.Empty;
         var normalizedDescription = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
-        var (configuration, precisionIssue) = WavelengthDecimalWire.Read(request.Configuration, request.WavelengthDecimalText);
+        var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText);
         if (precisionIssue is not null) return new(Issues: [precisionIssue]);
         var validation = MethodConfigurationRules.Validate(normalizedName, normalizedDescription, configuration, draftOnly: true);
         if (!validation.IsValid)
@@ -647,6 +662,10 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         if (draftConfiguration is ScanMethodConfiguration { Cycles.Count: > 1 })
             return new(Issues: [new("configuration.cycles.count", "MethodCycleExecutionUnavailable",
                 "多周期扫描仅支持草稿编辑和预估，不能发布为可执行方法。")]);
+
+        if (MethodPeltierRules.HasActiveTemperature(draftConfiguration))
+            return new(Issues: [new("configuration.accessories.peltier.enabled", "MethodTemperatureExecutionUnavailable",
+                "温控附件仅支持离线配置，尚未验证真实执行能力，不能发布。")]);
 
         if (MethodAccessoryRules.HasActiveSampleHandling(draftConfiguration))
             return new(Issues: [new("configuration.accessories.linearCellChanger.enabled", "MethodAccessoryExecutionUnavailable",
@@ -883,7 +902,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
                 : null,
             ArchivedAtUtc: row.ArchivedAtUtc is { } archived ? ToUtcOffset(archived) : null,
             LibraryVersion: row.LibraryVersion);
-        return projectDecimalText ? WavelengthDecimalWire.Project(detail) : detail;
+        return projectDecimalText ? ProjectDecimalWire(detail) : detail;
     }
 
     private static WavelengthScanMethodRevisionSummary ToRevisionSummary(RevisionSummaryRow row)

@@ -32,16 +32,20 @@ import { SearchSelect } from '../../shared/ui/inputs/SearchSelect';
 import type { MethodApiClient, WavelengthScanMethodRevisionSummary } from './methodApi';
 import { methodFoldersKey } from './methodFolderUi';
 import { SaveMethodCopyDialog } from './SaveMethodCopyDialog';
-import { getMethodDraftIssues, isEnergyMode, isMethodDirty, isUnsavedMethod, type MethodEditorController } from './methodEditorStore';
+import { getMethodDraftIssues, isEnergyMode, isMethodDirty, isUnsavedMethod, nativeScanModel, type MethodEditorController } from './methodEditorStore';
 import { MethodIssuesInspector, methodIssueAnchor, resolveMethodIssueTarget, type MethodEditorIssue } from './MethodIssuesInspector';
 import { methodsListKey } from './MethodLibraryWorkspace';
 import { methodTypeLabel } from './methodTypes';
-import { assignSampleCells } from './methodAccessories';
+import { assignSampleCells, type MethodAccessories } from './methodAccessories';
+import { changePeltier, changeTemperatureHolder, routineTarget, type TemperatureDraftInputs } from './methodTemperature';
+import { MethodPeltierSection } from './MethodPeltierSection';
 import { MethodAccessoriesSection } from './MethodAccessoriesSection';
 import { MethodSampleInfoSection } from './MethodSampleInfoSection';
 import { SAMPLE_PATH } from './methodSampleTemplate';
 import { WavelengthProgramPreview, WavelengthProgramSection, type WavelengthBatchDraft } from './WavelengthProgramSection';
 import { wavelengthPath } from './wavelengthProgram';
+import { TimeDriveSchedulePreview, TimeDriveSection } from './TimeDriveSection';
+import { readTimeSchedule, timeFields, timePath } from './timeDriveDraft';
 import { MethodVersionConflictDialog } from './MethodVersionConflictDialog';
 import { hasActiveProcessing, processingSections, type ChainKey } from './processing/processingChains';
 import { ProcessingChainSection } from './processing/ProcessingChainSection';
@@ -50,17 +54,19 @@ import type { RecordedSpectrumPreviewPorts } from './processing/RecordedSpectrum
 import { MethodScanPreviewCard, ScanCycleSection } from './ScanCycleAndPreview';
 import { cyclePaths, parseCycleDraft } from './scanCycleDraft';
 
-type EditorSection = 'general' | 'acquisition' | 'samples' | 'accessories' | 'history' | ChainKey;
+type EditorSection = 'general' | 'acquisition' | 'rate' | 'samples' | 'accessories' | 'history' | ChainKey;
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
 
 const acquisitionFields = new Set([
+  ...timeFields.map(timePath), timePath('durationDisplayUnit'),
   'startWavelengthNm', 'endWavelengthNm', 'intervalNm', 'scanSpeedCode', 'speedNmPerMin',
   'measurementMode', 'slitBandwidthNm', 'uvLampEnabled', 'visibleLampEnabled',
   'lampSwitchWavelengthNm', 'use100Baseline', 'use0Baseline', ...Object.values(cyclePaths),
 ]);
 
 function fieldSection(field: string): EditorSection | 'global' {
+  if (field.startsWith('configuration.rate.')) return 'rate';
   if (field === SAMPLE_PATH || field.startsWith(`${SAMPLE_PATH}.`)) return 'samples';
   if (field.startsWith('configuration.accessories.')) return 'accessories';
   const chain = /^configuration\.processing\.(preProcessChain|postProcessChain)(?:$|[.\[])/u.exec(field)?.[1];
@@ -238,6 +244,8 @@ export function MethodEditorWorkspace({
   const model = detail.configuration.instrumentModel;
   const offline = Boolean(referenceProfile);
   const wavelengthProgram = detail.configuration.methodType === 'WavelengthProgram';
+  const timeDrive = fields.timeDrive;
+  const timeSchedule = timeDrive && readTimeSchedule(timeDrive, model === nativeScanModel);
   const native = detail.configuration.methodType === 'Scan' ? detail.configuration.acquisition : undefined;
   const speedField = offline ? 'speedNmPerMin' : 'scanSpeedCode';
   const speeds = referenceProfile
@@ -263,9 +271,30 @@ export function MethodEditorWorkspace({
   const lampIsActive = fields.uvLampEnabled || fields.visibleLampEnabled;
   const nextRevisionNumber = (latestPublishedRevNumber ?? 0) + 1;
   const cellChanger = fields.accessories?.linearCellChanger;
-  const accessoryExecutionUnavailable = cellChanger?.enabled === true || fields.accessories?.legacyAutoSampler?.enabled === true;
+  const peltier = fields.accessories?.peltier;
+  const accessoryProfile = model === capabilities.targetModel ? capabilities : referenceProfile;
+  const temperature = accessoryProfile?.referenceTemperature;
+  const baseCellCounts = accessoryProfile?.linearCellChangerSlotCounts ?? [];
+  const cellCounts = peltier?.enabled && peltier.kind === 'PTCK' && temperature?.controllerKind === 'PTCK'
+    ? temperature.linkedCellChangerSlotCounts : baseCellCounts;
+  const accessoryExecutionUnavailable = peltier?.enabled === true
+    || cellChanger?.enabled === true || fields.accessories?.legacyAutoSampler?.enabled === true;
+
+  function applyAccessories(next: (current: MethodAccessories | null | undefined) => MethodAccessories, raw?: TemperatureDraftInputs) {
+    controller.session.commitPendingEdit?.();
+    const current = controller.store.getState().fields;
+    const accessories = next(current.accessories);
+    const holder = accessories.linearCellChanger;
+    const previous = current.accessories?.linearCellChanger;
+    const placementChanged = holder?.enabled && (!previous?.enabled || previous.enabledSlots !== holder.enabledSlots);
+    controller.applyFields({
+      accessories,
+      ...(raw === undefined ? {} : { temperatureDraftInputs: raw }),
+      ...(placementChanged ? { sampleTemplate: assignSampleCells(current.sampleTemplate, holder, 'remap') } : {}),
+    });
+  }
   const publishDisabledReason = accessoryExecutionUnavailable
-    ? '启用采样附件时仅支持配置，暂不可发布执行'
+    ? '启用采样或温控附件时仅支持配置，暂不可发布执行'
     : dirty
     ? '请先保存草稿'
     : multipleCycles ? '多周期扫描不可发布执行'
@@ -470,6 +499,14 @@ export function MethodEditorWorkspace({
           >
             采集{issueBadge('acquisition')}
           </Button>
+          {timeDrive && <Button
+            variant={section === 'rate' ? 'outlined' : 'text'}
+            aria-current={section === 'rate' ? 'true' : undefined}
+            aria-description={issueDescription('rate')}
+            color={section === 'rate' ? 'primary' : 'inherit'}
+            sx={{ justifyContent: 'flex-start' }}
+            onClick={() => setSection('rate')}
+          >速率分析{issueBadge('rate')}</Button>}
           <Button
             variant={section === 'samples' ? 'outlined' : 'text'}
             aria-current={section === 'samples' ? 'true' : undefined}
@@ -607,7 +644,11 @@ export function MethodEditorWorkspace({
               />
             )}
 
-            {section === 'acquisition' && !wavelengthProgram && (
+            {timeDrive && (section === 'acquisition' || section === 'rate') &&
+              <TimeDriveSection fields={timeDrive} group={section} native={model === nativeScanModel}
+                setFieldRef={setFieldRef} errors={fieldErrors} onChange={value => controller.setField('timeDrive', value)} />}
+
+            {section === 'acquisition' && detail.configuration.methodType === 'Scan' && (
               <FormSection title={`${methodType} · 采集参数`}>
                 <Stack spacing={2}>
                   <Stack spacing={1.5}>
@@ -708,27 +749,21 @@ export function MethodEditorWorkspace({
               <MethodSampleInfoSection active={visible} value={fields.sampleTemplate} methodType={detail.methodType ?? detail.configuration.methodType}
                 registerPendingEdit={registerPendingEdit}
                 cellSlots={cellChanger?.enabled ? cellChanger.enabledSlots : undefined}
+                targetTemperature={routineTarget(peltier)}
                 onChange={(template) => controller.setField('sampleTemplate', template)}
                 fieldErrors={fieldErrors} locate={locateIssue?.sectionId === 'samples' ? locateIssue : undefined} />
             )}
 
             {section === 'accessories' && (
-              <Box tabIndex={-1} ref={setFieldRef('accessories')}>
-                <MethodAccessoriesSection accessories={fields.accessories}
-                  counts={(model === capabilities.targetModel ? capabilities : referenceProfile)?.linearCellChangerSlotCounts ?? []}
+              <Stack tabIndex={-1} ref={setFieldRef('accessories')} spacing={2}>
+                <MethodAccessoriesSection accessories={fields.accessories} counts={cellCounts}
                   fieldErrors={fieldErrors} focusRef={setFieldRef}
-                  onChange={(linearCellChanger) => {
-                    controller.session.commitPendingEdit?.();
-                    const current = controller.store.getState().fields;
-                    const previous = current.accessories?.linearCellChanger;
-                    const placementChanged = linearCellChanger.enabled
-                      && (!previous?.enabled || previous.enabledSlots !== linearCellChanger.enabledSlots);
-                    controller.applyFields({
-                      accessories: { ...current.accessories, linearCellChanger },
-                      ...(placementChanged ? { sampleTemplate: assignSampleCells(current.sampleTemplate, linearCellChanger, 'remap') } : {}),
-                    });
-                  }} />
-              </Box>
+                  onChange={(holder) => applyAccessories((current) => changeTemperatureHolder(current, holder, baseCellCounts))} />
+                {temperature && <MethodPeltierSection capability={temperature} value={peltier} raw={fields.temperatureDraftInputs}
+                  conflictsWithHolder={fields.accessories?.legacyAutoSampler?.enabled === true}
+                  fieldErrors={fieldErrors} focusRef={setFieldRef}
+                  onChange={(next, raw) => applyAccessories((current) => changePeltier(current, next, temperature, baseCellCounts), raw)} />}
+              </Stack>
             )}
 
             {currentChain && <ProcessingChainSection
@@ -739,8 +774,8 @@ export function MethodEditorWorkspace({
               value={fields.processing}
               onChange={(value) => controller.setField('processing', value)}
               revision={detail.processingRevision}
-              previewPorts={previewPorts}
-              range={!wavelengthProgram && fields.startWavelengthInput.trim() && fields.endWavelengthInput.trim() &&
+              previewPorts={timeDrive ? undefined : previewPorts}
+              range={timeDrive ? (timeSchedule ? [0, timeSchedule.duration] : undefined) : !wavelengthProgram && fields.startWavelengthInput.trim() && fields.endWavelengthInput.trim() &&
                 Number.isFinite(Number(fields.startWavelengthInput)) && Number.isFinite(Number(fields.endWavelengthInput))
                 ? [Math.min(Number(fields.startWavelengthInput), Number(fields.endWavelengthInput)),
                     Math.max(Number(fields.startWavelengthInput), Number(fields.endWavelengthInput))] : undefined}
@@ -803,8 +838,11 @@ export function MethodEditorWorkspace({
           </Stack>
         </Box>
         <MethodIssuesInspector issues={issues} onLocate={focusIssue}
-          preview={section === 'acquisition' ? (wavelengthProgram ? <WavelengthProgramPreview rows={fields.wavelengthRows ?? []} />
-            : <MethodScanPreviewCard preview={scanPreview} multiple={multipleCycles} />) : undefined}
+          preview={timeDrive && (section === 'acquisition' || section === 'rate')
+            ? <TimeDriveSchedulePreview fields={timeDrive} native={model === nativeScanModel}
+              onChange={section === 'rate' ? (value => controller.setField('timeDrive', value)) : undefined} />
+            : section === 'acquisition' ? (wavelengthProgram ? <WavelengthProgramPreview rows={fields.wavelengthRows ?? []} />
+              : <MethodScanPreviewCard preview={scanPreview} multiple={multipleCycles} />) : undefined}
           canLocate={({ sectionId }) => sectionId !== 'global'} />
       </Box>
 

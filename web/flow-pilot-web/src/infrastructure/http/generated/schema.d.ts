@@ -819,6 +819,7 @@ export interface components {
       origin?: null | components["schemas"]["MethodDraftOrigin"];
       newFolder?: null | components["schemas"]["CreateMethodFolderRequest"];
       wavelengthDecimalText?: null | components["schemas"]["MethodWavelengthDecimalText"][];
+      timeDriveDecimalText?: null | components["schemas"]["MethodTimeDriveDecimalText"][];
     };
     CreateMethodFolderRequest: {
       name: null | string;
@@ -988,6 +989,7 @@ export interface components {
       slits: components["schemas"]["Lambda35PeakSlitCapability"][];
       measurementModes: components["schemas"]["Lambda35PeakMeasurementModeCapability"][];
       linearCellChangerSlotCounts?: null | number[];
+      referenceTemperature?: null | components["schemas"]["ReferenceTemperatureCapability"];
     };
     Lambda35PeakMeasurementModeCapability: {
       value: string;
@@ -1028,6 +1030,7 @@ export interface components {
     MethodAccessories: {
       linearCellChanger?: null | components["schemas"]["LinearCellChangerSettings"];
       legacyAutoSampler?: null | components["schemas"]["LegacyAutoSamplerSettings"];
+      peltier?: null | components["schemas"]["MethodPeltierSettings"];
     };
     MethodArchivePreview: {
       methodId: string;
@@ -1103,6 +1106,8 @@ export interface components {
       durationSeconds: number;
       intervalSeconds: number;
       responseSeconds: number;
+      durationDisplayUnit?: null | string;
+      rate?: null | components["schemas"]["TimeDriveRateSettings"];
       schemaVersion: number;
       instrumentModel: string;
       sampleTemplate?: null | components["schemas"]["MethodSampleTemplate"];
@@ -1174,6 +1179,14 @@ export interface components {
       currentLibraryVersion?: null | number;
       currentFolder?: null | components["schemas"]["MethodFolderSummary"];
       currentMethod?: null | components["schemas"]["WavelengthScanMethodSummary"];
+    };
+    MethodPeltierSettings: {
+      enabled: boolean;
+      kind: string;
+      targetTemperatureC?: null | number;
+      description?: null | string;
+      routine?: null | components["schemas"]["RoutinePeltierSettings"];
+      ptck?: null | components["schemas"]["PtckPeltierSettings"];
     };
     MethodProcessingConfiguration: {
       preProcessChain: components["schemas"]["MethodProcessingStep"][];
@@ -1258,6 +1271,7 @@ export interface components {
       factor: null | string;
       values: Record<string, null | string>;
       cell?: null | number;
+      targetTemperatureCOverride?: null | string;
     };
     MethodScanPreview: {
       startWavelengthNm: number;
@@ -1273,6 +1287,10 @@ export interface components {
       targetTemperatureC: number;
       rampRateCPerMin: number;
       holdSeconds: null | number;
+    };
+    MethodTimeDriveDecimalText: {
+      field: string;
+      text: string;
     };
     MethodValidationError: {
       code: string;
@@ -1395,6 +1413,26 @@ export interface components {
       spectrum?: null | components["schemas"]["CalculationSpectrumDeclaration"];
       sampleFields?: null | components["schemas"]["CalculationSampleField"][];
     };
+    PtckPeltierSettings: {
+      errorRangeC?: null | number;
+      monitor?: null | string;
+      displayBlock?: boolean;
+      displayProbe1?: boolean;
+      displayProbe2?: boolean;
+      predicted?: boolean;
+      correction?: null | components["schemas"]["PtckTemperatureCorrection"];
+    };
+    PtckTemperatureCorrection: {
+      startC?: null | number;
+      endC?: null | number;
+      intervalC?: null | number;
+      errorRangeC?: null | number;
+      probe?: null | string;
+      precise?: boolean;
+      rateCPerMin?: null | number;
+      holdMinutes?: null | number;
+      waitMinutes?: null | number;
+    };
     PublishedProcessingConfigSummary: {
       configId: string;
       displayName: string;
@@ -1446,12 +1484,17 @@ export interface components {
       minLampSwitchWavelengthNm: number;
       maxLampSwitchWavelengthNm: number;
       linearCellChangerSlotCounts?: null | number[];
+      referenceTemperature?: null | components["schemas"]["ReferenceTemperatureCapability"];
     };
     ReferenceScanSpeed: {
       speedNmPerMin: number;
       minIntervalNm: number;
       maxIntervalNm: number;
       intervalsNm?: null | number[];
+    };
+    ReferenceTemperatureCapability: {
+      controllerKind: string;
+      linkedCellChangerSlotCounts: number[];
     };
     RegisteredInstrument: {
       instrumentId: string;
@@ -1487,6 +1530,10 @@ export interface components {
       name: null | string;
       expectedLibraryVersion: number;
     };
+    RoutinePeltierSettings: {
+      temperatureControl: boolean;
+      externalProbe: boolean;
+    };
     SampleRecord: {
       sampleId: string;
       name: string;
@@ -1497,6 +1544,7 @@ export interface components {
       configuration: components["schemas"]["MethodConfiguration"];
       description?: null | string;
       wavelengthDecimalText?: null | components["schemas"]["MethodWavelengthDecimalText"][];
+      timeDriveDecimalText?: null | components["schemas"]["MethodTimeDriveDecimalText"][];
     };
     SaveWorkflowDraft: {
       expectedVersion: number;
@@ -1596,6 +1644,26 @@ export interface components {
       instrumentSelection?: null | components["schemas"]["WorkstationInstrumentSelection"];
       currentInstrument?: null | components["schemas"]["CurrentInstrumentHttpResponse"];
     };
+    TimeDriveRateSettings: {
+      mode: string;
+      startSeconds?: null | number;
+      endSeconds?: null | number;
+      endpointSeconds?: null | number;
+      baselineStartSeconds?: null | number;
+      baselineEndSeconds?: null | number;
+      enzymeFactor?: null | number;
+      substrateMolarMass?: null | number;
+      substratePathLengthCm?: null | number;
+      substrateExtinction?: null | number;
+      useBaseline?: boolean;
+      calculateEnzyme?: boolean;
+      calculateSubstrate?: boolean;
+      endpointMode?: null | string;
+      enzymeName?: null | string;
+      enzymeUnit?: null | string;
+      substrateName?: null | string;
+      substrateUnit?: null | string;
+    };
     UpdateInstrument: {
       displayName?: null | string;
       host?: null | string;
@@ -1612,6 +1680,7 @@ export interface components {
       configuration: components["schemas"]["MethodConfiguration"];
       description?: null | string;
       wavelengthDecimalText?: null | components["schemas"]["MethodWavelengthDecimalText"][];
+      timeDriveDecimalText?: null | components["schemas"]["MethodTimeDriveDecimalText"][];
     };
     WavelengthScanMethodDetail: {
       methodId: string;
@@ -1635,6 +1704,7 @@ export interface components {
       archivedAtUtc?: null | string;
       wavelengthDecimalText?: null | components["schemas"]["MethodWavelengthDecimalText"][];
       libraryVersion?: null | number;
+      timeDriveDecimalText?: null | components["schemas"]["MethodTimeDriveDecimalText"][];
     };
     WavelengthScanMethodRevision: {
       revisionId: string;

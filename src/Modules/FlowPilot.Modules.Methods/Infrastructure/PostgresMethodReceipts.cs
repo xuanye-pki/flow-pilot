@@ -18,7 +18,7 @@ internal sealed partial class PostgresWavelengthScanMethods
     {
         await using var connection = new NpgsqlConnection(connectionString);
         var receipt = await ReadCreationReceiptAsync(connection, null, requestId, principal, ct);
-        return receipt is null ? null : WavelengthDecimalWire.Project(Deserialize<WavelengthScanMethodDetail>(receipt.ResponseJson));
+        return receipt is null ? null : ProjectDecimalWire(Deserialize<WavelengthScanMethodDetail>(receipt.ResponseJson));
     }
 
     public async Task<WavelengthScanMethodRevision?> ReadPublishReceiptAsync(

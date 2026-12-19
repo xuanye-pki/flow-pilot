@@ -1,7 +1,9 @@
+import { consistentTimeDriveProjection, defaultTimeDrive, readTimeDriveDraft, timeDriveFieldsFromConfiguration, type TimeDriveConfiguration, type TimeDriveDecimalText, type TimeDriveFields } from './timeDriveDraft';
 import { cycleFieldsFromSettings, defaultCycleFields, parseCycleDraft, type ScanCycleDraftFields } from './scanCycleDraft';
 import type { ProcessingConfiguration } from './processing/processingChains';
 import { rememberFolder } from './methodFolderPreferences';
 import { defaultWavelengthProgramRows, normalizeWavelengthDecimal, readWavelengthDraft, type WavelengthDecimalText, type WavelengthDraftRow, type WavelengthProgramConfiguration } from './wavelengthProgram';
+import { temperatureDraftIssues, type TemperatureDraftInputs } from './methodTemperature';
 import { assignSampleCells, type MethodAccessories } from './methodAccessories';
 import type { SampleTemplate } from './methodSampleTemplate';
 import { createStore } from 'zustand/vanilla';
@@ -28,7 +30,7 @@ export const scanModels = [nativeScanModel, 'Lambda 365+', 'Lambda 365', 'Lambda
 export const isEnergyMode = (mode: string) => mode === 'E1' || mode === 'E2';
 
 export type ScanMethodDetail = WavelengthScanMethodDetail & { configuration: ScanConfiguration };
-export type EditableMethodConfiguration = ScanConfiguration | WavelengthProgramConfiguration;
+export type EditableMethodConfiguration = ScanConfiguration | WavelengthProgramConfiguration | TimeDriveConfiguration;
 export type EditableMethodDetail = WavelengthScanMethodDetail & { configuration: EditableMethodConfiguration };
 
 export function scanConfiguration(acquisition: MpWavelengthScanParameters): ScanConfiguration {
@@ -48,6 +50,11 @@ function readEditableDetail(detail: WavelengthScanMethodDetail): EditableMethodD
       throw new UnsupportedMethodEditorError('服务器未提供完整且一致的离散波长精度信息。为避免改写已有数据，本方法暂不能编辑。');
     return { ...detail, configuration: config };
   }
+  if (config.methodType === 'TimeDrive' && scanModels.some(model => model === config.instrumentModel)) {
+    if (detail.methodId && !consistentTimeDriveProjection(config, detail.timeDriveDecimalText))
+      throw new UnsupportedMethodEditorError('服务器未提供完整且一致的时间序列精度信息。为避免改写已有数据，本方法暂不能编辑。');
+    return { ...detail, configuration: config };
+  }
   if (config.methodType === 'Scan' && scanModels.some((model) => model === config.instrumentModel)
       && (config.instrumentModel === nativeScanModel
         ? config.acquisition && !config.referenceAcquisition
@@ -65,6 +72,8 @@ export interface MethodFormFields extends ScanCycleDraftFields {
   description: string;
   sampleTemplate?: SampleTemplate | null;
   wavelengthRows?: readonly WavelengthDraftRow[];
+  timeDrive?: TimeDriveFields;
+  temperatureDraftInputs?: TemperatureDraftInputs;
   accessories?: MethodAccessories | null;
   startWavelengthInput: string;
   endWavelengthInput: string;
@@ -148,13 +157,13 @@ function unsavedDetail(draft: NewMethodDraft, capabilities: Lambda35PeakCapabili
     methodCode: '',
     name: draft.name,
     description: draft.description ?? null,
-    acquisitionType: program || profile ? null : capabilities.acquisitionType,
+    acquisitionType: draft.methodType !== 'Scan' || profile ? null : capabilities.acquisitionType,
     methodType: draft.methodType,
     draftVersion: 0,
     configuration: draft.configuration ? structuredClone(draft.configuration) : program ? {
       methodType: 'WavelengthProgram', schemaVersion: 1, instrumentModel: draft.instrumentModel ?? nativeScanModel,
       wavelengths: defaultWavelengthProgramRows(),
-    } : profile ? {
+    } : draft.methodType === 'TimeDrive' ? defaultTimeDrive(draft.instrumentModel ?? nativeScanModel) : profile ? {
       methodType: 'Scan',
       schemaVersion: 1,
       instrumentModel: profile.targetModel,
@@ -192,6 +201,12 @@ const emptyFields: MethodFormFields = {
 };
 
 export function fieldsFromDetail(detail: EditableMethodDetail): MethodFormFields {
+  if (detail.configuration.methodType === 'TimeDrive') return {
+    ...emptyFields, name: detail.name, description: detail.description ?? '',
+    accessories: detail.configuration.accessories, sampleTemplate: detail.configuration.sampleTemplate,
+    processing: detail.configuration.processing,
+    timeDrive: timeDriveFieldsFromConfiguration(detail.configuration, detail.timeDriveDecimalText),
+  };
   if (detail.configuration.methodType === 'WavelengthProgram') {
     const exact = new Map(detail.wavelengthDecimalText?.map(row => [row.id, row.text]));
     return {
@@ -241,12 +256,13 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
   description: string | null;
   configuration: EditableMethodConfiguration | null;
   wavelengthDecimalText?: WavelengthDecimalText[];
+  timeDriveDecimalText?: TimeDriveDecimalText[];
   issues: MethodValidationIssue[];
 } {
   const issues: MethodValidationIssue[] = [];
   const trimmedName = fields.name.trim();
   const cycleDraft = parseCycleDraft(fields);
-  if (!previewOnly) issues.push(...cycleDraft.issues);
+  if (!previewOnly) issues.push(...cycleDraft.issues, ...temperatureDraftIssues(fields.accessories?.peltier, fields.temperatureDraftInputs));
   if (!previewOnly && !trimmedName) {
     issues.push({ severity: 'error', field: 'name', code: 'InvalidMethodName', message: '方法名称不能为空。' });
   }
@@ -258,6 +274,20 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
       ...(decimalText.length ? { wavelengthDecimalText: decimalText } : {}),
       configuration: issues.length ? null : {
         ...base, wavelengths: values,
+        ...(fields.accessories === undefined ? {} : { accessories: fields.accessories }),
+        ...(fields.sampleTemplate === undefined ? {} : { sampleTemplate: fields.sampleTemplate }),
+        ...(fields.processing === undefined ? {} : { processing: fields.processing }),
+      },
+    };
+  }
+
+  if (base.methodType === 'TimeDrive') {
+    const draft = readTimeDriveDraft(fields.timeDrive ?? timeDriveFieldsFromConfiguration(base), base);
+    issues.push(...draft.issues);
+    return { name: trimmedName, description: fields.description.trim() || null, issues,
+      timeDriveDecimalText: draft.decimalText,
+      configuration: issues.length ? null : {
+        ...draft.configuration,
         ...(fields.accessories === undefined ? {} : { accessories: fields.accessories }),
         ...(fields.sampleTemplate === undefined ? {} : { sampleTemplate: fields.sampleTemplate }),
         ...(fields.processing === undefined ? {} : { processing: fields.processing }),
@@ -344,9 +374,11 @@ export function isMethodDirty(detail: EditableMethodDetail | null, fields: Metho
     candidateCycles.issues.length > 0
     || JSON.stringify(candidateCycles.settings) !== JSON.stringify(parseCycleDraft(savedFields).settings)
     || JSON.stringify(fields.wavelengthRows ?? null) !== JSON.stringify(savedFields.wavelengthRows ?? null)
+    || JSON.stringify(fields.timeDrive ?? null) !== JSON.stringify(savedFields.timeDrive ?? null)
     || JSON.stringify(fields.processing ?? null) !== JSON.stringify(savedFields.processing ?? null)
     || fields.name.trim() !== savedFields.name.trim()
     || fields.description.trim() !== savedFields.description.trim()
+    || temperatureDraftIssues(fields.accessories?.peltier, fields.temperatureDraftInputs).length > 0
     || fields.accessories !== savedFields.accessories
     || fields.sampleTemplate !== savedFields.sampleTemplate
     || (parseStrictFiniteNumber(fields.startWavelengthInput) ?? fields.startWavelengthInput) !== Number(savedFields.startWavelengthInput)
@@ -624,6 +656,7 @@ export function createMethodEditorController(
             description: parsed.description,
             configuration: parsed.configuration,
             ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
+            ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
           },
         };
       }
@@ -635,6 +668,7 @@ export function createMethodEditorController(
             description: parsed.description,
             configuration: parsed.configuration!,
             ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
+            ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
           }));
       pendingFirstSave = undefined;
       if (!methodId) {
@@ -722,7 +756,7 @@ export function createMethodEditorController(
 
   async function requestScanPreview(signal: AbortSignal) {
     const state = store.getState();
-    if (signal.aborted || state.loadState !== 'ready' || !state.detail || !api.previewScan) return;
+    if (signal.aborted || state.loadState !== 'ready' || state.detail?.configuration.methodType !== 'Scan' || !api.previewScan) return;
     const parsed = parseDraftInputs(state.fields, state.detail.configuration, true);
     if (!parsed.configuration) return; // Incomplete optical text must not reach the chart.
     try {
@@ -764,6 +798,7 @@ export function createMethodEditorController(
         description: parsed.description,
         configuration: parsed.configuration,
         ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
+        ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
       });
       if (store.getState().editSeq === submittedEditSeq) {
         store.setState({
@@ -949,6 +984,7 @@ export function createMethodEditorController(
         requestId: crypto.randomUUID(), name: parsed.name, description: parsed.description,
         configuration: parsed.configuration!, folderId: input.folderId, newFolder: input.newFolder,
         ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
+        ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
         origin: { operation: 'SaveAs', sourceMethodId: state.detail.methodId, sourceDraftVersion: state.detail.draftVersion },
       };
       const created = await api.create(pendingOrdinaryCopy);
@@ -997,6 +1033,7 @@ export function createMethodEditorController(
             description: parsed.description,
             configuration: parsed.configuration!,
             ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
+            ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
             requestId: crypto.randomUUID(),
             origin: { operation: 'SaveAs', sourceMethodId: localBase.methodId, sourceDraftVersion: localBase.draftVersion },
           },

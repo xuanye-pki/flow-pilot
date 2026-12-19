@@ -65,6 +65,24 @@ describe('Method Sample Info', () => {
     expect(input).toHaveValue('not-a-number');
   });
 
+  it('hides dormant Routine values, then focuses the exact invalid row; zero is not inheritance', () => {
+    const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const value = { ...template, rows: [{ ...row, targetTemperatureCOverride: '37 invalid' }] };
+    const change = vi.fn();
+    const path = `${SAMPLE_PATH}.rows[0].targetTemperatureCOverride`;
+    const editor = render(<MethodSampleInfoSection value={value} methodType="Scan" onChange={change} />);
+    expect(screen.queryByRole('columnheader', { name: '样品目标温度 (°C)' })).not.toBeInTheDocument();
+    editor.rerender(<MethodSampleInfoSection value={value} methodType="Scan" targetTemperature={25}
+      onChange={change} locate={{ path, target: { kind: 'row', id: row.id, field: 'targetTemperatureCOverride' } }} />);
+    const input = screen.getByRole('textbox', { name: '样品目标温度 (°C)' });
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue('37 invalid');
+    fireEvent.change(input, { target: { value: '0' } });
+    expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ rows: [expect.objectContaining({ targetTemperatureCOverride: '0' })] }));
+    fireEvent.change(input, { target: { value: '默认' } });
+    expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ rows: [expect.objectContaining({ targetTemperatureCOverride: null })] }));
+  });
+
   it('never sends focus to the previous row index when the target UUID disappeared', () => {
     const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
     const path = `${SAMPLE_PATH}.rows[0].factor`;

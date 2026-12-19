@@ -4906,6 +4906,15 @@
             "items": {
               "$ref": "#/components/schemas/MethodWavelengthDecimalText"
             }
+          },
+          "timeDriveDecimalText": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/MethodTimeDriveDecimalText"
+            }
           }
         },
         "additionalProperties": false
@@ -5709,6 +5718,16 @@
               "type": "integer",
               "format": "int32"
             }
+          },
+          "referenceTemperature": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ReferenceTemperatureCapability"
+              }
+            ]
           }
         }
       },
@@ -5891,6 +5910,16 @@
               },
               {
                 "$ref": "#/components/schemas/LegacyAutoSamplerSettings"
+              }
+            ]
+          },
+          "peltier": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodPeltierSettings"
               }
             ]
           }
@@ -6346,6 +6375,22 @@
             "type": "number",
             "format": "double"
           },
+          "durationDisplayUnit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "rate": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TimeDriveRateSettings"
+              }
+            ]
+          },
           "schemaVersion": {
             "type": "integer",
             "format": "int32"
@@ -6738,6 +6783,55 @@
             ]
           }
         }
+      },
+      "MethodPeltierSettings": {
+        "required": [
+          "enabled",
+          "kind"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "targetTemperatureC": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "description": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "routine": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RoutinePeltierSettings"
+              }
+            ]
+          },
+          "ptck": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PtckPeltierSettings"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "MethodProcessingConfiguration": {
         "required": [
@@ -7181,6 +7275,12 @@
               "integer"
             ],
             "format": "int32"
+          },
+          "targetTemperatureCOverride": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         },
         "additionalProperties": false
@@ -7259,6 +7359,22 @@
               "number"
             ],
             "format": "double"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodTimeDriveDecimalText": {
+        "required": [
+          "field",
+          "text"
+        ],
+        "type": "object",
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -7907,6 +8023,116 @@
           }
         }
       },
+      "PtckPeltierSettings": {
+        "type": "object",
+        "properties": {
+          "errorRangeC": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "monitor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "displayBlock": {
+            "type": "boolean",
+            "default": false
+          },
+          "displayProbe1": {
+            "type": "boolean",
+            "default": false
+          },
+          "displayProbe2": {
+            "type": "boolean",
+            "default": false
+          },
+          "predicted": {
+            "type": "boolean",
+            "default": false
+          },
+          "correction": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PtckTemperatureCorrection"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PtckTemperatureCorrection": {
+        "type": "object",
+        "properties": {
+          "startC": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "endC": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "intervalC": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "errorRangeC": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "probe": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "precise": {
+            "type": "boolean",
+            "default": false
+          },
+          "rateCPerMin": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "holdMinutes": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "waitMinutes": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          }
+        },
+        "additionalProperties": false
+      },
       "PublishedProcessingConfigSummary": {
         "required": [
           "configId",
@@ -8145,6 +8371,16 @@
               "type": "integer",
               "format": "int32"
             }
+          },
+          "referenceTemperature": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ReferenceTemperatureCapability"
+              }
+            ]
           }
         }
       },
@@ -8176,6 +8412,25 @@
             "items": {
               "type": "number",
               "format": "double"
+            }
+          }
+        }
+      },
+      "ReferenceTemperatureCapability": {
+        "required": [
+          "controllerKind",
+          "linkedCellChangerSlotCounts"
+        ],
+        "type": "object",
+        "properties": {
+          "controllerKind": {
+            "type": "string"
+          },
+          "linkedCellChangerSlotCounts": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
             }
           }
         }
@@ -8367,6 +8622,22 @@
           }
         }
       },
+      "RoutinePeltierSettings": {
+        "required": [
+          "temperatureControl",
+          "externalProbe"
+        ],
+        "type": "object",
+        "properties": {
+          "temperatureControl": {
+            "type": "boolean"
+          },
+          "externalProbe": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "SampleRecord": {
         "required": [
           "sampleId",
@@ -8414,6 +8685,15 @@
             ],
             "items": {
               "$ref": "#/components/schemas/MethodWavelengthDecimalText"
+            }
+          },
+          "timeDriveDecimalText": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/MethodTimeDriveDecimalText"
             }
           }
         },
@@ -8903,6 +9183,123 @@
           }
         }
       },
+      "TimeDriveRateSettings": {
+        "required": [
+          "mode"
+        ],
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "startSeconds": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "endSeconds": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "endpointSeconds": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "baselineStartSeconds": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "baselineEndSeconds": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "enzymeFactor": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "substrateMolarMass": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "substratePathLengthCm": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "substrateExtinction": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "useBaseline": {
+            "type": "boolean",
+            "default": false
+          },
+          "calculateEnzyme": {
+            "type": "boolean",
+            "default": false
+          },
+          "calculateSubstrate": {
+            "type": "boolean",
+            "default": false
+          },
+          "endpointMode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "enzymeName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "enzymeUnit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "substrateName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "substrateUnit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "UpdateInstrument": {
         "type": "object",
         "properties": {
@@ -8990,6 +9387,15 @@
             ],
             "items": {
               "$ref": "#/components/schemas/MethodWavelengthDecimalText"
+            }
+          },
+          "timeDriveDecimalText": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/MethodTimeDriveDecimalText"
             }
           }
         },
@@ -9131,6 +9537,15 @@
               "integer"
             ],
             "format": "int64"
+          },
+          "timeDriveDecimalText": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/MethodTimeDriveDecimalText"
+            }
           }
         }
       },

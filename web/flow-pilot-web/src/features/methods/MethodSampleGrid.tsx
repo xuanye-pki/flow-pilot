@@ -9,6 +9,7 @@ import Box from '@mui/material/Box';
 import Chip from '@mui/material/Chip';
 import Typography from '@mui/material/Typography';
 import { useWorkbenchGrid } from '../../shared/ui/workbenchGridTheme';
+import { SAMPLE_TEMPERATURE } from './methodTemperature';
 import { samplePasteColumns, type SamplePasteAnchor } from './methodSamplePaste';
 import { SAMPLE_PATH, sampleGroupId, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
 
@@ -30,6 +31,7 @@ interface MethodSampleGridProps {
   selectedId?: string;
   quantified: boolean;
   factorVisible: boolean;
+  targetTemperature?: number | null;
   cellSlots?: readonly number[];
   fieldErrors: Record<string, string>;
   onSelect: (rowId: string) => void;
@@ -43,7 +45,7 @@ interface MethodSampleGridProps {
 }
 
 export function MethodSampleGrid({
-  template, selectedId, quantified, factorVisible, cellSlots, fieldErrors, onSelect,
+  template, selectedId, quantified, factorVisible, cellSlots, targetTemperature, fieldErrors, onSelect,
   onInspectColumn, onCellEdit, onMove, onAnchorChange, onPaste, pasteFocus, registerPendingEdit,
 }: MethodSampleGridProps) {
   const gridTheme = useWorkbenchGrid(false);
@@ -138,7 +140,7 @@ export function MethodSampleGrid({
         return true;
       } : undefined,
       valueGetter: ({ data }) => rowValue(data, key),
-      valueFormatter: ({ value }) => value || '—',
+      valueFormatter: ({ value }) => value || (key === SAMPLE_TEMPERATURE ? '默认' : '—'),
       cellEditor: choices ? 'agSelectCellEditor' : 'agTextCellEditor',
       cellEditorParams: choices ? { values: choices } : undefined,
       cellClass: numeric ? 'ag-right-aligned-cell' : undefined,
@@ -152,8 +154,9 @@ export function MethodSampleGrid({
   const colDefs: ColDef<SampleRow>[] = [
     { colId: 'sequence', headerName: '#', flex: 0, width: sequenceWidth, minWidth: sequenceWidth, rowDrag: true, editable: false,
       valueGetter: ({ node }) => (node?.rowIndex ?? 0) + 1 },
-    ...samplePasteColumns(template, quantified, factorVisible, cellSlots).map((definition) => {
+    ...samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature).map((definition) => {
       const col = cell(definition);
+      if (definition.id === SAMPLE_TEMPERATURE) return { ...col, minWidth: 136 };
       if (definition.id === 'sampleId') return {
         ...col, flex: 1.3, minWidth: 138,
         cellRenderer: ({ data, valueFormatted }: ICellRendererParams<SampleRow>) => {

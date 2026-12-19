@@ -25,6 +25,7 @@ import {
   moveSampleGroup, removeSampleColumn, removeSampleGroup, SAMPLE_PATH, SAMPLE_TYPES, sampleGroupId,
   type SampleColumn, type SampleRow, type SampleTemplate,
 } from './methodSampleTemplate';
+import { inheritsTargetTemperature, SAMPLE_TEMPERATURE } from './methodTemperature';
 import { MethodSampleGrid } from './MethodSampleGrid';
 import { planSamplePaste, samplePasteColumns, SAMPLE_PASTE_MAX_CHARS, type SamplePasteAnchor, type SamplePasteIssue } from './methodSamplePaste';
 
@@ -32,6 +33,7 @@ import { resolveMethodIssueTarget, type MethodIssueLocation } from './MethodIssu
 
 interface SampleInfoProps {
   value?: SampleTemplate | null;
+  targetTemperature?: number | null;
   cellSlots?: readonly number[];
   methodType: string;
   active?: boolean;
@@ -41,7 +43,7 @@ interface SampleInfoProps {
   registerPendingEdit?: (commit: () => void) => () => void;
 }
 
-export function MethodSampleInfoSection({ value, methodType, cellSlots, active = true, onChange, fieldErrors = {}, locate, registerPendingEdit }: SampleInfoProps) {
+export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTemperature, active = true, onChange, fieldErrors = {}, locate, registerPendingEdit }: SampleInfoProps) {
   const { rows, columns } = value ?? EMPTY_SAMPLE_TEMPLATE;
   const template = value ?? EMPTY_SAMPLE_TEMPLATE;
   const readOnly = !onChange;
@@ -50,7 +52,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, active =
   const ref = useRef<HTMLDivElement>(null);
   const [rowId, setRowId] = useState<string>();
   const [columnId, setColumnId] = useState<string>();
-  const [pasteDialog, setPasteDialog] = useState<{ anchor: SamplePasteAnchor; slotMask?: string }>();
+  const [pasteDialog, setPasteDialog] = useState<{ anchor: SamplePasteAnchor; attachmentColumns: string }>();
   const [pasteDraft, setPasteDraft] = useState('');
   const [pasteReview, setPasteReview] = useState(false);
   const [manualError, setManualError] = useState<string>();
@@ -60,8 +62,8 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, active =
   const clipboardAnchor = useRef<SamplePasteAnchor>({});
   const clipboardSource = useRef<{ text: string; anchor: SamplePasteAnchor } | null>(null);
   const clipboardRequest = useRef<{ template: SampleTemplate } | null>(null);
-  const slotMask = cellSlots?.join(',');
-  useLayoutEffect(() => () => { clipboardRequest.current = null; }, [active, template, slotMask]);
+  const attachmentColumns = JSON.stringify([cellSlots ?? null, targetTemperature !== undefined]);
+  useLayoutEffect(() => () => { clipboardRequest.current = null; }, [active, template, attachmentColumns]);
   const selectionIndex = useRef(0);
   const selectedIndex = rows.findIndex((row) => row.id === rowId);
   // Undo can temporarily remove the selected UUID. Show its nearest neighbor without
@@ -195,6 +197,9 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, active =
       case 'cell':
         if (!cellSlots?.includes(Number(value))) return;
         patch = { cell: Number(value) }; break;
+      case SAMPLE_TEMPERATURE:
+        if (targetTemperature === undefined) return;
+        patch = { targetTemperatureCOverride: inheritsTargetTemperature(value) ? null : value }; break;
       case 'factor': case 'concentration': patch = { [field]: value || null }; break;
       default:
         if (!columns.some((column) => column.id === field)) return;
@@ -205,7 +210,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, active =
 
   function applyPaste(text: string, anchor: SamplePasteAnchor) {
     if (!active || !onChange) return { changed: false };
-    const available = samplePasteColumns(template, quantified, factorVisible, cellSlots);
+    const available = samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature);
     const plan = planSamplePaste(template, text, available, anchor);
     if (plan.fatal) {
       setPasteOutcome({ message: plan.fatal, issues: [], fatal: true });
@@ -240,20 +245,20 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, active =
       setPasteDraft('');
       setPasteReview(false);
       setManualError(undefined);
-      setPasteDialog({ anchor, slotMask });
+      setPasteDialog({ anchor, attachmentColumns });
     }
   }
 
   function locatePasteIssue(issue: SamplePasteIssue) {
     if (issue.rowId && issue.columnId && rows.some((entry) => entry.id === issue.rowId)
-        && samplePasteColumns(template, quantified, factorVisible, cellSlots).some((column) => column.id === issue.columnId)) {
+        && samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature).some((column) => column.id === issue.columnId)) {
       selectRow(issue.rowId);
       setPasteFocus({ rowId: issue.rowId, columnId: issue.columnId });
     } else if (clipboardSource.current) {
       setPasteDraft(clipboardSource.current.text);
       setPasteReview(true);
       setManualError(undefined);
-      setPasteDialog({ anchor: clipboardSource.current.anchor, slotMask });
+      setPasteDialog({ anchor: clipboardSource.current.anchor, attachmentColumns });
     }
   }
 
@@ -311,7 +316,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, active =
             </Alert>
           )}
           {!readOnly ? <MethodSampleGrid template={template} selectedId={row?.id} quantified={quantified}
-            factorVisible={factorVisible} cellSlots={cellSlots} fieldErrors={fieldErrors} registerPendingEdit={registerPendingEdit}
+            factorVisible={factorVisible} cellSlots={cellSlots} targetTemperature={targetTemperature} fieldErrors={fieldErrors} registerPendingEdit={registerPendingEdit}
             onSelect={selectRow}
             onInspectColumn={(id) => {
               if (columns.some((item) => item.id === id)) { setRowId(undefined); setColumnId(id); }
@@ -325,6 +330,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, active =
                 <TableRow>
                   <TableCell>序号</TableCell><TableCell>样品名称</TableCell>
                   {cellSlots && <TableCell>池架槽位</TableCell>}
+                  {targetTemperature !== undefined && <TableCell>样品目标温度 (°C)</TableCell>}
                   <TableCell>类型</TableCell>
                   <TableCell>说明</TableCell>
                   {quantified && <TableCell>浓度</TableCell>}
@@ -360,6 +366,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, active =
                         )}
                       </TableCell>
                       {cellSlots && <TableCell>{item.cell ?? '—'}</TableCell>}
+                      {targetTemperature !== undefined && <TableCell>{item.targetTemperatureCOverride ?? '默认'}</TableCell>}
                       <TableCell>{item.type}</TableCell><TableCell>{item.description || '—'}</TableCell>
                       {quantified && <TableCell>{item.concentration || '—'}</TableCell>}
                       {factorVisible && <TableCell>{item.factor || '—'}</TableCell>}
@@ -372,7 +379,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, active =
                     </TableRow>
                   );
                 })}
-                {!rows.length && <TableRow><TableCell colSpan={5 + Number(quantified) + Number(factorVisible) + Number(!!cellSlots) + columns.length} sx={{ py: 3, color: 'text.secondary' }}>
+                {!rows.length && <TableRow><TableCell colSpan={5 + Number(quantified) + Number(factorVisible) + Number(!!cellSlots) + Number(targetTemperature !== undefined) + columns.length} sx={{ py: 3, color: 'text.secondary' }}>
                   暂无默认样品行。可仅定义输入列，在运行时录入样品。
                 </TableCell></TableRow>}
               </TableBody>
@@ -414,6 +421,10 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, active =
                   : [<MenuItem key="invalid" value={String(row.cell ?? '')} disabled>{row.cell ?? '—'}</MenuItem>]),
                 ...cellSlots.map((slot) => <MenuItem key={slot} value={String(slot)}>{slot}</MenuItem>),
               ],
+            })}
+            {targetTemperature !== undefined && input('样品目标温度 (°C)', `${activeRowPath}.${SAMPLE_TEMPERATURE}`, {
+              value: row.targetTemperatureCOverride ?? '', placeholder: targetTemperature === null ? '默认' : `默认 · ${targetTemperature} °C`,
+              onChange: (event) => editGridCell(row, SAMPLE_TEMPERATURE, event.target.value),
             })}
             {input('备注', `${activeRowPath}.comments`, { value: row.comments ?? '',
               onChange: (e) => onChange?.(editSampleRow(template, row, { comments: e.target.value })) })}
@@ -467,7 +478,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, active =
         <Box component="form" onSubmit={(event) => {
           event.preventDefault();
           if (!pasteDialog || pasteReview || !pasteDraft.trim()) return;
-          if (pasteDialog.slotMask !== slotMask) {
+          if (pasteDialog.attachmentColumns !== attachmentColumns) {
             setManualError('可用槽位已变化。请复制此处内容，关闭后重新打开粘贴。');
             return;
           }

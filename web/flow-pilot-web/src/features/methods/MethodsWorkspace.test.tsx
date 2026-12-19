@@ -1223,7 +1223,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(await screen.findByRole('button', { name: '新建方法' }));
     const createDialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
     expect(createDialog.getByRole('radio', { name: 'Wavelength program' })).toBeEnabled();
-    expect(createDialog.getByRole('radio', { name: 'Time Drive' })).toBeDisabled();
+    expect(createDialog.getByRole('radio', { name: 'Time Drive' })).toBeEnabled();
     await user.type(createDialog.getByRole('textbox', { name: '方法名称' }), '透射率方法');
     await user.click(createDialog.getByRole('button', { name: '创建并打开编辑器' }));
 
