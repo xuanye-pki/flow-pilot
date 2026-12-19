@@ -97,7 +97,7 @@ public sealed class MethodEquationGeometryTests
         Refuses("  End([other])", spectrum, "Pending", "UnboundOperand", 6, 7);
         Refuses("  Start(1)", spectrum, "Invalid", "SpectrumGeometryOperandRequired", 8, 1);
         Refuses("Npts([curve], [curve])", spectrum, "Invalid", "WrongArgumentCount", 0, 4);
-        Refuses("Ymax([curve])", spectrum, "Unsupported", "SpectrumGeometrySignatureUnavailable", 0, 4);
+        Refuses("Area([curve], 250, 252)", spectrum, "Unsupported", "SpectrumGeometrySignatureUnavailable", 0, 4);
         Refuses("Npts([curve])+1", spectrum, "Unsupported", "SpectrumGeometrySignatureUnavailable", 13, 1);
         Assert.Equal(MethodEquationPreview.Evaluate("Npts([curve])!", []).Diagnostic, Evaluate("Npts([curve])!", spectrum).Diagnostic);
     }
@@ -108,6 +108,10 @@ public sealed class MethodEquationGeometryTests
     [InlineData("End")]
     [InlineData("Interval")]
     [InlineData("Yval")]
+    [InlineData("Ymax")]
+    [InlineData("Ymin")]
+    [InlineData("XYmax")]
+    [InlineData("XYmin")]
     public void PublicNumericEvaluatorAndCatalogueDoNotAdmitTheInternalGeometry(string name)
     {
         Assert.False(Assert.Single(MethodEquationPreview.Functions, function => function.Name == name).SupportsOfflinePreview);
@@ -190,6 +194,76 @@ public sealed class MethodEquationGeometryTests
         Refuses("Yval(1, 255)", spectrum, "Invalid", "SpectrumGeometryOperandRequired", 5, 1);
         Refuses("Yval([curve], [wl])", spectrum, "Invalid", "SpectrumWavelengthLiteralRequired", 14, 4);
         Refuses("Yval([curve], 1e999)", spectrum, "Invalid", "InvalidNumber", 14, 5);
+    }
+
+    [Theory]
+    [InlineData("chianti-1", 515, .737873750, 520, .730004677)]
+    [InlineData("chianti-2", 515, .790879534, 520, .786581610)]
+    [InlineData("pinot-grigio", 520, .028816469, 515, .028649948)]
+    [InlineData("pinot-nero", 515, .571059350, 520, .566701378)]
+    [InlineData("vermentino", 518, .015013967, 515, .014588803)]
+    public void ExtremaReadExactValuesAndPositionsWithinAWindowInTheFiveWineFixtures(
+        string sample, double xMax, double yMax, double xMin, double yMin)
+    {
+        var spectrum = ReadWineFixture(sample);
+        AssertExtrema(spectrum, ", 520, 515", xMax, yMax, xMin, yMin);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ExtremaTiesUseExactStoredOrderWithoutWindowAndAscendingOrderWithWindow(bool ascending)
+    {
+        SpectralPreviewPoint[] points =
+            [new(260.000049, 1), new(258.000049, 3), new(254.000049, 3), new(251.000049, 1)];
+        if (ascending) Array.Reverse(points);
+        var spectrum = new SpectralPreviewReference("nm", "%T", points);
+        AssertExtrema(spectrum, "", ascending ? 254.000049 : 258.000049, 3, ascending ? 251.000049 : 260.000049, 1);
+        AssertExtrema(spectrum, ", 260.000049, 251.000049", 254.000049, 3, 251.000049, 1);
+        AssertExtrema(spectrum, ", 251.000049, 260.000049", 254.000049, 3, 251.000049, 1);
+        AssertExtrema(spectrum, ", 253, 255", 254.000049, 3, 254.000049, 3);
+    }
+
+    [Fact]
+    public void ExtremaRefuseUnpairedInvalidOrEmptyWindowsAndDoNotInterpolate()
+    {
+        var spectrum = new SpectralPreviewReference("nm", "A", [new(250, -2), new(260, 1)]);
+        AssertExtrema(spectrum, ", 250, 250", 250, -2, 250, -2);
+        Refuses("Ymax([curve], 252, 258)", spectrum, "Invalid", "SpectrumWindowHasNoPoints", 0, 4);
+        Refuses("XYmax([curve], 254, 254)", spectrum, "Invalid", "SpectrumWindowHasNoPoints", 0, 5);
+        Refuses("Ymax([curve], 250)", spectrum, "Invalid", "WrongArgumentCount", 0, 4);
+        Refuses("Ymin([curve], [low], 250)", spectrum, "Invalid", "SpectrumWindowLimitLiteralRequired", 14, 5);
+        Refuses("Ymax([curve], 250, 1e999)", spectrum, "Invalid", "InvalidNumber", 19, 5);
+        Refuses("XYmin([curve], 261, 249)", spectrum, "Invalid", "SpectrumWindowOutsideRange", 20, 3);
+        Refuses("XYmin([curve], 261, 250)", spectrum, "Invalid", "SpectrumWindowOutsideRange", 15, 3);
+        AssertOrdinate("Yval([curve], 255)", spectrum, -.5);
+    }
+
+    [Fact]
+    public void ExtremaUseTrueEndpointAndMembershipDistancesAndKeepSingleStoredPoints()
+    {
+        var spectrum = new SpectralPreviewReference("nm", "A", [new(1200, 100), new(1100, 0)]);
+        AssertExtrema(spectrum, ", 1099.9999995, 1200.0000005", 1200, 100, 1100, 0);
+        // Just-inside limits may include a point genuinely within the tolerance, not one an extra floating-point bit away.
+        AssertExtrema(spectrum, ", 1100.0000005, 1200", 1200, 100, 1100, 0);
+        AssertExtrema(spectrum, ", 1100.000001, 1200", 1200, 100, 1200, 100);
+        Refuses("Ymin([curve], 1099.999999, 1200)", spectrum, "Invalid", "SpectrumWindowOutsideRange", 14, 11);
+        Refuses("XYmax([curve], 1200.000001, 1100)", spectrum, "Invalid", "SpectrumWindowOutsideRange", 15, 11);
+        AssertExtrema(spectrum with { Points = [new(1100, 0)] }, ", 1100, 1100", 1100, 0, 1100, 0);
+    }
+
+    private static void AssertExtrema(SpectralPreviewReference input, string limits, double xMax, double yMax, double xMin, double yMin)
+    {
+        AssertOrdinate($"Ymax([curve]{limits})", input, yMax);
+        AssertOrdinate($"Ymin([curve]{limits})", input, yMin);
+        var maxPosition = Evaluate($"XYmax([curve]{limits})", input);
+        var minPosition = Evaluate($"XYmin([curve]{limits})", input);
+        Assert.Equal("Ready", maxPosition.State);
+        Assert.Equal("Ready", minPosition.State);
+        Assert.Equal("nm", maxPosition.Unit);
+        Assert.Equal("nm", minPosition.Unit);
+        Assert.Equal(xMax, maxPosition.Scalar);
+        Assert.Equal(xMin, minPosition.Scalar);
     }
 
     private static void AssertOrdinate(string formula, SpectralPreviewReference input, double expected)
