@@ -23,3 +23,13 @@
 - 不开放 `PeakX`：固定版的默认结果只是原始最大点坐标，不能当作局部峰检测；阈值过滤为空时退回原窗口，第六、七参数也没有参与选点。保留现有明确含义的 `XYmax`，不以 Peak Table 的局部检测或拟合行为补齐这些未验证选项。
 - 五份 [wine-analysis](../../tests/fixtures/wine-analysis/README.md) 合成回放 CSV 的几何固定为 401 点、780→380 nm、间距 1 nm。另用[固定参考的独立 EQ-704 向量](https://github.com/xuanye/spectrum-uv/blob/95cca4f6bfed288b2c152949bcd5c37f76421658/tests/processing.test.ts#L1701-L1762)及非等距降序向量验证，不以重建数据作为实测验证。CSV 仅复制到测试输出目录。
 - 调用方必须提供类型化数据和明确的谱名；对数据做结构校验不等于权属、来源或权限验证。正式结果、V1、UI 及数据库均未接入。后续开放历史谱前，仍须核实对象级读权限、固定来源身份和版本，且不可静默替换来源。
+
+
+## 调用者提供的临时测试光谱
+
+`POST /api/methods/equation-spectrum-preview` 明确计算调用者本次提供的测试数组。请求包括 `formula`、`operandName`、`yUnit`（仅 `A` / `%T`）和 `points`（数值 `x/y`）。X 固定 nm，点数 1–4000，坐标正而有限、严格升序或降序；不排序、不补值。请求体在 JSON 解析前限制为 256 KiB，不依赖客户端提供长度。操作数是 1–48 个可打印 ASCII 字符，不含方括号或首尾空格；公式不超过 512 个字符。
+
+此入口仅派发上面已验证的 13 种受限单谱签名，复用现有公式状态、诊断位置、标量和单位，不更改数值函数目录。它不会查找已保存的谱、文件、样品、仪器或修订，不写入工作流及方法草稿；响应不缓存。格式错误返回 400，过大返回 413，不支持的 Content-Type 返回无正文的 415；公式与谱内容不适用时返回明确的未就绪结果，不返回编造的零。只提供允许提交到当前 Flow Pilot Server 的测试数据，不使用机密、客户或实测生产数据。
+
+
+在「Processing → Equation → Preview a CSV spectrum」中，临时公式使用独立的 `[Spectrum]` 变量。支持 UTF-8 两列 CSV，第一列为 `wavelength_nm`，第二列为 `absorbance`、`absorbance_reconstructed` 或 `percent_transmittance`。文件名和原始文件不上传，仅在点击 Calculate 时以类型化点数组提交；切换方法或步骤后清空临时状态。多列文件不会自动选择列。

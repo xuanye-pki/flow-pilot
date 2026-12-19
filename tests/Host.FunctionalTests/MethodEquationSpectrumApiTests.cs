@@ -1,0 +1,184 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json.Nodes;
+using FlowPilot.Server.Endpoints;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace FlowPilot.Tests.Host;
+
+public sealed partial class MethodApiTests
+{
+    private const string ScratchSpectrumUrl = "/api/methods/equation-spectrum-preview";
+    private const string BasicScratchRequest = """
+        {"formula":"Yval([Spectrum], 251)","operandName":"Spectrum","yUnit":"A","points":[{"x":250,"y":1},{"x":252,"y":5}]}
+        """;
+
+    [Fact]
+    public async Task ScratchSpectrumKestrelNeedsNoMethodOrStorageServicesAndBoundsJsonBeforeParsing()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(server => server.Listen(IPAddress.Loopback, 0));
+        await using var app = builder.Build();
+        app.MapGroup("/api/methods").MapEquationPreview();
+        await app.StartAsync();
+        using var client = new HttpClient { BaseAddress = new Uri(Assert.Single(app.Urls)) };
+
+        using var wrongMedia = await client.PostAsync(ScratchSpectrumUrl, new StringContent(BasicScratchRequest, Encoding.UTF8, "text/plain"));
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, wrongMedia.StatusCode);
+        Assert.Empty(await wrongMedia.Content.ReadAsByteArrayAsync());
+
+        using var accepted = await PostScratchJsonAsync(client, BasicScratchRequest);
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        Assert.True(accepted.Headers.CacheControl?.NoStore);
+        var result = (await accepted.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal(3d, result["scalar"]!.GetValue<double>());
+        using var signed = await PostScratchJsonAsync(client, BasicScratchRequest
+            .Replace("[Spectrum], 251", "[Spectrum], 250").Replace(":1}", ":-0}"));
+        var signedValue = (await signed.Content.ReadFromJsonAsync<JsonObject>())!["scalar"]!.GetValue<double>();
+        Assert.Equal(BitConverter.DoubleToInt64Bits(-0d), BitConverter.DoubleToInt64Bits(signedValue));
+
+        const int limit = 256 * 1024;
+        var atLimit = BasicScratchRequest.PadRight(limit, ' ');
+        using var exact = await PostScratchJsonAsync(client, atLimit, chunked: true);
+        Assert.Equal(HttpStatusCode.OK, exact.StatusCode);
+        foreach (var chunked in new[] { false, true })
+        {
+            using var oversized = await PostScratchJsonAsync(client, atLimit + " ", chunked);
+            Assert.Equal(HttpStatusCode.RequestEntityTooLarge, oversized.StatusCode);
+            Assert.Equal("SpectrumEquationPreviewTooLarge", (await oversized.Content.ReadFromJsonAsync<JsonObject>())!["code"]!.GetValue<string>());
+        }
+
+        foreach (var bad in new[]
+        {
+            "{", "null", "{}", BasicScratchRequest.Replace("\"operandName\":\"Spectrum\",", ""),
+            BasicScratchRequest.Replace("\"formula\":", "\"acquisitionId\":\"synthetic\",\"formula\":"),
+            BasicScratchRequest.Replace("\"x\":250", "\"xUnit\":\"nm\",\"x\":250"),
+            BasicScratchRequest.Replace("\"x\":250", "\"x\":\"250\""),
+            BasicScratchRequest.Replace("\"x\":250", "\"x\":1e999"),
+            BasicScratchRequest.Replace("\"y\":1", "\"y\":null"),
+            BasicScratchRequest.Replace("\"y\":1", "\"y\":1e999"),
+            BasicScratchRequest.Replace("\"x\":250,\"y\":1", "\"x\":250"),
+            BasicScratchRequest.Replace("{\"x\":250,\"y\":1}", "null"),
+            BasicScratchRequest.Replace("\"yUnit\":\"A\"", "\"yUnit\":\"a\""),
+            BasicScratchRequest.Replace("\"operandName\":\"Spectrum\"", "\"operandName\":\" Spectrum\""),
+            BasicScratchRequest.Replace("\"operandName\":\"Spectrum\"", "\"operandName\":\"[Spectrum]\""),
+            BasicScratchRequest.Replace("\"operandName\":\"Spectrum\"", "\"operandName\":\"Spéctrum\""),
+        })
+        {
+            using var response = await PostScratchJsonAsync(client, bad);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            var invalid = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+            Assert.Equal("SpectrumEquationPreviewRequestInvalid", invalid["code"]!.GetValue<string>());
+            Assert.True(response.Headers.CacheControl?.NoStore);
+        }
+
+        var points = Enumerable.Range(0, 4_001).Select(i => new { x = i + 250, y = 1 }).ToArray();
+        using var max = await client.PostAsJsonAsync(ScratchSpectrumUrl,
+            new { formula = "Npts([Spectrum])", operandName = "Spectrum", yUnit = "A", points = points.Take(4_000) });
+        Assert.Equal(4_000d, (await max.Content.ReadFromJsonAsync<JsonObject>())!["scalar"]!.GetValue<double>());
+        using var tooMany = await client.PostAsJsonAsync(ScratchSpectrumUrl,
+            new { formula = "Npts([Spectrum])", operandName = "Spectrum", yUnit = "A", points });
+        Assert.Equal(HttpStatusCode.BadRequest, tooMany.StatusCode);
+        Assert.Equal("SpectrumEquationPreviewRequestInvalid", (await tooMany.Content.ReadFromJsonAsync<JsonObject>())!["code"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task ScratchSpectrumSupportsOnlyVerifiedFunctionsAndDoesNotChangeThePostgresDraft()
+    {
+        var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connection)) return;
+        await using var fixture = await MethodApiFixture.StartAsync(connection);
+        using var client = fixture.CreateClient();
+        var config = WithProcessing(ProcessingScan(), new(ProcessingStep("Equation", Guid.NewGuid())));
+        using var created = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Scratch preview assertion", configuration = config });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = (await created.Content.ReadFromJsonAsync<JsonObject>())!["methodId"]!.GetValue<Guid>();
+        var methodUrl = $"{MethodsUrl}/{id}";
+        var before = (await client.GetFromJsonAsync<JsonObject>(methodUrl))!;
+        var beforeHistory = await fixture.ReadDraftVersionsAsync(id);
+        var version = before["processingRevision"]!.GetValue<string>();
+        var revisionUrl = $"{methodUrl}/processing-revisions/{version}";
+        var beforeRevision = await client.GetFromJsonAsync<JsonObject>(revisionUrl);
+
+        var spectrum = new[] { new { x = 250, y = 1d }, new { x = 252, y = 5d }, new { x = 255, y = 6d }, new { x = 260, y = 10d } };
+        foreach (var (formula, value, unit) in new (string, double, string?)[]
+        {
+            ("Npts([Spectrum])", 4, null), ("Start([Spectrum])", 250, "nm"), ("End([Spectrum])", 260, "nm"),
+            ("Interval([Spectrum])", 2, "nm"), ("Yval([Spectrum], 251)", 3, "%T"),
+            ("Ymax([Spectrum], 255, 252)", 6, "%T"), ("Ymin([Spectrum])", 1, "%T"),
+            ("XYmax([Spectrum])", 260, "nm"), ("XYmin([Spectrum])", 250, "nm"),
+            ("Area([Spectrum], 250, 252)", 6, "%T·nm"), ("Xval([Spectrum], 3)", 251, "nm"),
+            ("Height([Spectrum], 252, 250, 260)", 2.2, "%T"), ("MaxHt([Spectrum], 250, 260, 250, 260)", 0, "%T"),
+        })
+        {
+            using var response = await client.PostAsJsonAsync(ScratchSpectrumUrl, new { formula, operandName = "Spectrum", yUnit = "%T", points = spectrum });
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            var result = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+            Assert.Equal("Ready", result["state"]!.GetValue<string>());
+            Assert.Equal("Scalar", result["shape"]!.GetValue<string>());
+            Assert.Equal(value, result["scalar"]!.GetValue<double>(), 12);
+            Assert.Equal(unit, result["unit"]?.GetValue<string>());
+            Assert.Null(result["rows"]);
+        }
+
+        using var descending = await client.PostAsJsonAsync(ScratchSpectrumUrl,
+            new { formula = "Start([Spectrum])", operandName = "Spectrum", yUnit = "A", points = spectrum.Reverse() });
+        Assert.Equal(260d, (await descending.Content.ReadFromJsonAsync<JsonObject>())!["scalar"]!.GetValue<double>());
+
+        foreach (var (formula, code, offset) in new[]
+        {
+            ("  Yval([Spectrum], 500)", "SpectrumWavelengthOutsideRange", 19),
+            ("  Yval([Other], 251)", "UnboundOperand", 7),
+            ("  PeakX([Spectrum])", "SpectrumGeometrySignatureUnavailable", 2),
+            ("  Area([Spectrum], 250, 252, 251)", "SpectrumAreaBaselineUnavailable", 2),
+        })
+        {
+            using var response = await client.PostAsJsonAsync(ScratchSpectrumUrl, new { formula, operandName = "Spectrum", yUnit = "A", points = spectrum });
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var result = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+            Assert.Null(result["scalar"]);
+            Assert.Equal(code, result["diagnostic"]!["code"]!.GetValue<string>());
+            Assert.Equal(offset, result["diagnostic"]!["start"]!.GetValue<int>());
+        }
+
+        foreach (var (points, code) in new[]
+        {
+            (new[] { spectrum[0], spectrum[2], spectrum[1] }, "SpectrumGeometryInvalidAxis"),
+            (new[] { spectrum[0], spectrum[0] }, "SpectrumGeometryInvalidAxis"),
+            (new[] { new { x = 0, y = 1d }, spectrum[0] }, "SpectrumGeometryInvalidPoints"),
+        })
+        {
+            using var response = await client.PostAsJsonAsync(ScratchSpectrumUrl,
+                new { formula = "Npts([Spectrum])", operandName = "Spectrum", yUnit = "A", points });
+            var result = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Null(result["scalar"]);
+            Assert.Equal(code, result["diagnostic"]!["code"]!.GetValue<string>());
+        }
+
+        await using var reopened = await fixture.ReopenAsync();
+        using var afterClient = reopened.CreateClient();
+        Assert.True(JsonNode.DeepEquals(before, await afterClient.GetFromJsonAsync<JsonObject>(methodUrl)));
+        Assert.True(JsonNode.DeepEquals(beforeRevision, await afterClient.GetFromJsonAsync<JsonObject>(revisionUrl)));
+        Assert.Equal(beforeHistory, await fixture.ReadDraftVersionsAsync(id));
+        Assert.Equal((0, 0), await fixture.CountPublicationRowsAsync(id));
+        var catalogue = (await afterClient.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/equation-functions"))!;
+        Assert.Equal(27, catalogue["functions"]!.AsArray().Count(f => f!["supportsOfflinePreview"]!.GetValue<bool>()));
+        using var numeric = await afterClient.PostAsJsonAsync($"{MethodsUrl}/equation-preview",
+            new { equation = new { kind = "Formula", text = "Yval([Spectrum], 251)", operands = Array.Empty<object>() }, values = Array.Empty<object>() });
+        Assert.Equal("FunctionUnavailable", (await numeric.Content.ReadFromJsonAsync<JsonObject>())!["diagnostic"]!["code"]!.GetValue<string>());
+    }
+
+    private static async Task<HttpResponseMessage> PostScratchJsonAsync(HttpClient client, string body, bool chunked = false)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, ScratchSpectrumUrl);
+        request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        if (chunked) request.Headers.TransferEncodingChunked = true;
+        return await client.SendAsync(request);
+    }
+}

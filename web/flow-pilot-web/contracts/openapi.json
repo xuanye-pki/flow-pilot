@@ -2292,6 +2292,59 @@
         }
       }
     },
+    "/api/methods/equation-spectrum-preview": {
+      "post": {
+        "tags": [
+          "MethodEquationPreviewEndpoints"
+        ],
+        "operationId": "PreviewMethodEquationSpectrum",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EquationSpectrumPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EquationPreviewResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported Media Type"
+          }
+        }
+      }
+    },
     "/api/methods/{methodId}/archive-preview": {
       "get": {
         "tags": [
@@ -5452,6 +5505,61 @@
             ]
           }
         }
+      },
+      "EquationSpectrumPreviewPoint": {
+        "required": [
+          "x",
+          "y"
+        ],
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "number",
+            "format": "double"
+          },
+          "y": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false
+      },
+      "EquationSpectrumPreviewRequest": {
+        "required": [
+          "formula",
+          "operandName",
+          "yUnit",
+          "points"
+        ],
+        "type": "object",
+        "properties": {
+          "formula": {
+            "maxLength": 512,
+            "minLength": 0,
+            "type": "string"
+          },
+          "operandName": {
+            "maxLength": 48,
+            "minLength": 1,
+            "type": "string"
+          },
+          "yUnit": {
+            "enum": [
+              "A",
+              "%T"
+            ],
+            "type": "string"
+          },
+          "points": {
+            "maxItems": 4000,
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EquationSpectrumPreviewPoint"
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "ExecutedStepVersion": {
         "required": [

@@ -24,4 +24,9 @@ public static class MethodEquationPreview
 
     public static EquationPreviewResult Evaluate(string formula, IReadOnlyList<EquationPreviewInput> inputs) =>
         Domain.NumericMethodEquation.Evaluate(formula, inputs);
+
+    /// <summary>Calculates from one caller-supplied test spectrum. No acquisition or persistence.</summary>
+    public static EquationPreviewResult EvaluateSpectrum(string formula, string operandName, string yUnit,
+        IReadOnlyList<SpectralPreviewPoint> points) =>
+        Domain.NumericMethodEquation.EvaluateGeometry(formula, operandName, "Spectrum", new("nm", yUnit, points));
 }
