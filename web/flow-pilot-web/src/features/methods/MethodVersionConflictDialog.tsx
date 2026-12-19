@@ -177,7 +177,7 @@ export function buildConflictComparisonRows(
     ...(localBase.configuration.methodType === 'ThermalDenaturation' ? [{
       key: 'thermalWavelength', label: '采集波长', numeric: true,
       format: (f: MethodFormFields) => formatWavelengthValue(f.thermalWavelengthInput ?? ''),
-    }] : localBase.configuration.methodType === 'WavelengthProgram' ? [{
+    }] : (localBase.configuration.methodType === 'WavelengthProgram' || localBase.configuration.methodType === 'WavelengthQuant') ? [{
       key: 'wavelengths', label: '离散波长',
       format: (f: MethodFormFields) => f.wavelengthRows?.map(row => row.input.trim() ? `${row.input.trim()} nm` : '—').join(' → ') ?? '—',
     }] : localBase.configuration.methodType === 'TimeDrive' ? [
@@ -223,6 +223,17 @@ export function buildConflictComparisonRows(
       ['ordinateMode', '信号类型'], ['signalStartNm', '信号起始波长'], ['signalEndNm', '信号结束波长'],
       ['baselineMode', '基线模式'], ['basePoint1Nm', '基线点 1'], ['basePoint2Nm', '基线点 2'],
     ] as const) specs.push({ key, label, format: f => formatOptionalText(f.scanningQuant?.[key] ?? '') });
+  } else if (localBase.configuration.methodType === 'WavelengthQuant') {
+    const boundText = (f: MethodFormFields, id?: string | null) => {
+      if (!id) return '—';
+      const row = f.wavelengthRows?.find(row => row.id === id);
+      return row ? `${row.input} nm (${id})` : `引用不可用 (${id})`;
+    };
+    specs.push({ key: 'analyticalWavelengthId', label: '定量波长绑定',
+      format: f => boundText(f, f.wavelengthQuant?.analyticalWavelengthId) });
+    for (const [key, label] of [['signalEndWavelengthId', '信号结束波长绑定'],
+      ['basePoint1WavelengthId', '基线点 1 绑定'], ['basePoint2WavelengthId', '基线点 2 绑定']] as const)
+      specs.push({ key, label, format: f => boundText(f, f.wavelengthQuant?.quant?.[key]) });
   }
   if (localBase.configuration.methodType === 'Scan') specs.push(
     { key: 'use100Baseline', label: '100%T / 0A 基线', format: (f) => formatLampState(f.use100Baseline) },

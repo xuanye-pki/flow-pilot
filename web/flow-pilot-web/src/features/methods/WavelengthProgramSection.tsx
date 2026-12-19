@@ -1,8 +1,11 @@
 import AddOutlinedIcon from '@mui/icons-material/AddOutlined';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlined';
+import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
+import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import { Alert, Box, Button, Chip, IconButton, Stack, TextField, Typography } from '@mui/material';
 import { FormSection } from '../../shared/ui/forms/FormLayout';
 import { NumberInput } from '../../shared/ui/inputs/NumberInput';
+import { compareNumberDrafts } from '../../shared/ui/inputs/numberDraft';
 import {
   discreteWavelengthLimits as limits, readWavelengthBatch, readWavelengthDraft, wavelengthPath, wavelengthRowPath,
   type WavelengthDecimalText, type WavelengthDraftRow, type WavelengthRow,
@@ -12,6 +15,7 @@ export type WavelengthBatchDraft = { input: string; error: string; notice: strin
 
 interface Props {
   rows: readonly WavelengthDraftRow[];
+  referencedIds?: readonly string[];
   onChange: (rows: readonly WavelengthDraftRow[]) => void;
   fieldErrors: Record<string, string>;
   batch: WavelengthBatchDraft;
@@ -55,7 +59,7 @@ export function WavelengthProgramPreview({ rows }: { rows: readonly WavelengthDr
   </Stack>;
 }
 
-export function WavelengthProgramSection({ rows, onChange, fieldErrors, batch, onBatchChange, batchInputRef, rowInputRef }: Props) {
+export function WavelengthProgramSection({ rows, referencedIds, onChange, fieldErrors, batch, onBatchChange, batchInputRef, rowInputRef }: Props) {
   const { issues } = readWavelengthDraft(rows);
   const errors = Object.fromEntries(issues.map(({ field, message }) => [field, message]));
 
@@ -70,11 +74,26 @@ export function WavelengthProgramSection({ rows, onChange, fieldErrors, batch, o
       : `添加 ${result.values.length} 个波长。` });
   }
 
-  return <FormSection title="Wavelength Program · 离散波长">
+  function move(index: number, delta: number) {
+    const next = [...rows];
+    const target = index + delta;
+    if (target < 0 || target >= rows.length) return;
+    [next[index], next[target]] = [next[target]!, next[index]!];
+    onChange(next);
+  }
+
+  return <FormSection title={referencedIds ? 'Wavelength Quant · 离散波长' : 'Wavelength Program · 离散波长'}>
     <Stack spacing={1.5}>
       <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
         <Typography variant="body2" color="text.secondary">190–1100 nm · 按下表顺序 · 仅离线配置</Typography>
-        <Chip size="small" color="primary" variant="outlined" label={`${rows.length} 个波长`} />
+        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+          {referencedIds && <Button size="small" disabled={issues.length > 0 || rows.length < 2}
+            onClick={() => onChange([...rows].sort((left, right) =>
+              compareNumberDrafts(left.input.trim(), right.input.trim(), { allowScientificNotation: true }) ?? 0))}>
+            按波长升序
+          </Button>}
+          <Chip size="small" color="primary" variant="outlined" label={`${rows.length} 个波长`} />
+        </Stack>
       </Stack>
       <Stack component="ol" aria-label="离散波长顺序" spacing={1} sx={{ m: 0, p: 0.75, listStyle: 'none',
         maxHeight: 340, overflow: 'auto', border: 1, borderColor: 'divider', borderRadius: 1 }}>
@@ -90,6 +109,13 @@ export function WavelengthProgramSection({ rows, onChange, fieldErrors, batch, o
                 onChange={raw => onChange(rows.map(row => row.id === id ? { ...row, input: raw } : row))}
               />
             </Box>
+            {referencedIds?.includes(id) && <Chip size="small" variant="outlined" label="已绑定" />}
+            {referencedIds && <>
+              <IconButton size="small" aria-label={`上移第 ${index + 1} 行波长`} disabled={index === 0}
+                onClick={() => move(index, -1)}><ArrowUpwardIcon fontSize="small" /></IconButton>
+              <IconButton size="small" aria-label={`下移第 ${index + 1} 行波长`} disabled={index + 1 === rows.length}
+                onClick={() => move(index, 1)}><ArrowDownwardIcon fontSize="small" /></IconButton>
+            </>}
             <IconButton size="small" aria-label={`删除第 ${index + 1} 行波长`}
               onClick={() => onChange(rows.filter(row => row.id !== id))}><DeleteOutlineIcon fontSize="small" /></IconButton>
           </Box>;

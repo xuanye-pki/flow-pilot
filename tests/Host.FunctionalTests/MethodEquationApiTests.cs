@@ -1,0 +1,140 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+
+namespace FlowPilot.Tests.Host;
+
+public sealed partial class MethodApiTests
+{
+    [Fact]
+    public async Task EquationPreviewAndExactRawDraftReopenWithoutPersistingPreviewValuesOrAllowingPublication()
+    {
+        var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connection)) return;
+        await using var fixture = await MethodApiFixture.StartAsync(connection);
+        using var client = fixture.CreateClient();
+
+        var catalog = (await client.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/equation-functions"))!;
+        Assert.Equal("equation-numeric-preview/1", catalog["version"]!.GetValue<string>());
+        Assert.Equal(47, catalog["functions"]!.AsArray().Count);
+        Assert.Equal(11, catalog["functions"]!.AsArray().Count(item => item!["supportsOfflinePreview"]!.GetValue<bool>()));
+
+        var step = ProcessingStep("Equation", Guid.Parse("697780b6-b581-477a-b1f5-74bebd843258"));
+        step["parameters"]!["variableName"] = "Estimate";
+        var configuration = WithProcessing(ProcessingScan(), new(step));
+        var requestId = Guid.NewGuid();
+        const string name = "Equation draft";
+        using var create = await client.PostAsJsonAsync(MethodsUrl, new { requestId, name, configuration });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var legacy = (await create.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("p1-3dbc67c1b57c2eb108e950a576e0ea92bc536276d66b6a65db890665b3705fab",
+            legacy["processingRevision"]!.GetValue<string>());
+        var id = legacy["methodId"]!.GetValue<Guid>();
+        var methodUrl = $"{MethodsUrl}/{id}";
+        var equation = JsonNode.Parse("""
+            {"kind":"Formula","text":"  Mean([Abs A]+[Abs B])  ",
+             "operands":[{"name":"Abs A","shape":"NumericSeries","scope":"Sample","unit":"Abs","isResult":false},
+                         {"name":"Abs B","shape":"NumericSeries","scope":"Sample","unit":"Abs","isResult":true}]}
+            """)!.AsObject();
+        step["equation"] = equation;
+        using var save = await client.PutAsJsonAsync($"{methodUrl}/draft",
+            new { expectedDraftVersion = 1, name, configuration });
+        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        var saved = (await save.Content.ReadFromJsonAsync<JsonObject>())!;
+        var savedRevision = saved["processingRevision"]!.GetValue<string>();
+        Assert.NotEqual(legacy["processingRevision"]!.GetValue<string>(), savedRevision);
+
+        await using var secondHost = await fixture.ReopenAsync();
+        using var secondClient = secondHost.CreateClient();
+        var reopened = (await secondClient.GetFromJsonAsync<JsonObject>(methodUrl))!;
+        var raw = reopened["configuration"]!["processing"]!["preProcessChain"]![0]!["equation"];
+        Assert.True(JsonNode.DeepEquals(equation, raw));
+        var values = JsonNode.Parse("""
+            [{"name":"Abs A","rows":[{"sampleId":"S1","value":1},{"sampleId":"S2","value":2},{"sampleId":"S4","value":4}]},
+             {"name":"abs b","rows":[{"sampleId":"S4","value":40},{"sampleId":"S2","value":null},{"sampleId":"S1","value":10}]}]
+            """);
+        using var preview = await secondClient.PostAsJsonAsync($"{MethodsUrl}/equation-preview", new { equation = raw, values });
+        Assert.Equal(HttpStatusCode.OK, preview.StatusCode);
+        var result = (await preview.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("Ready", result["state"]!.GetValue<string>());
+        Assert.Equal("SampleCustom", result["target"]!.GetValue<string>());
+        Assert.Equal(27.5, result["scalar"]!.GetValue<double>());
+        Assert.Equal("Abs", result["unit"]!.GetValue<string>());
+        Assert.True(JsonNode.DeepEquals(reopened, await secondClient.GetFromJsonAsync<JsonObject>(methodUrl)));
+        Assert.DoesNotContain("S4", string.Join(' ', (await fixture.ReadDraftVersionsAsync(id)).Select(x => x.Configuration)));
+
+        var invalid = equation.DeepClone().AsObject();
+        invalid["text"] = "   Mean([";
+        step["equation"] = invalid;
+        using var preserve = await secondClient.PutAsJsonAsync($"{methodUrl}/draft",
+            new { expectedDraftVersion = 2, name, configuration });
+        Assert.Equal(HttpStatusCode.OK, preserve.StatusCode);
+        var after = (await secondClient.GetFromJsonAsync<JsonObject>(methodUrl))!;
+        Assert.True(JsonNode.DeepEquals(invalid, after["configuration"]!["processing"]!["preProcessChain"]![0]!["equation"]));
+        var historical = (await secondClient.GetFromJsonAsync<JsonObject>($"{methodUrl}/processing-revisions/{savedRevision}"))!;
+        Assert.True(JsonNode.DeepEquals(equation, historical["configuration"]!["preProcessChain"]![0]!["equation"]));
+
+        using var publish = await secondClient.PostAsJsonAsync($"{methodUrl}/revisions",
+            new { expectedDraftVersion = 3, requestId = Guid.NewGuid() });
+        Assert.Equal(HttpStatusCode.BadRequest, publish.StatusCode);
+        Assert.Equal((0, 0), await fixture.CountPublicationRowsAsync(id));
+    }
+
+    [Theory]
+    [InlineData("  Sqrt([A])", "InvalidNumericDomain", 2, 4, -1d)]
+    [InlineData("2/[A]", "DivisionByZero", 1, 1, 0d)]
+    public async Task EquationPreviewCarriesPerRowRuntimeSpansAndSeparateMissingValues(
+        string text, string error, int start, int length, double invalidValue)
+    {
+        var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connection)) return;
+        await using var fixture = await MethodApiFixture.StartAsync(connection);
+        using var client = fixture.CreateClient();
+        var values = new[] { new { name = "A", rows = new[]
+        {
+            new { sampleId = "s1", value = (double?)invalidValue },
+            new { sampleId = "s2", value = (double?)null },
+            new { sampleId = "s3", value = (double?)4 },
+        } } };
+        using var preview = await client.PostAsJsonAsync($"{MethodsUrl}/equation-preview", new
+        {
+            equation = new { kind = "Formula", text, operands = new[] { new { name = "A", shape = "NumericSeries", scope = "Sample" } } },
+            values,
+        });
+        Assert.Equal(HttpStatusCode.OK, preview.StatusCode);
+        var data = (await preview.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("Ready", data["state"]!.GetValue<string>());
+        var rows = data["rows"]!.AsArray();
+        var invalid = rows[0]!["diagnostic"]!;
+        Assert.Equal(error, invalid["code"]!.GetValue<string>());
+        Assert.Equal((start, length), (invalid["start"]!.GetValue<int>(), invalid["length"]!.GetValue<int>()));
+        Assert.NotEmpty(invalid["message"]!.GetValue<string>());
+        Assert.Null(rows[0]!["value"]);
+        Assert.Null(rows[1]!["value"]);
+        Assert.Equal("MissingNumericValue", rows[1]!["diagnostic"]!["code"]!.GetValue<string>());
+        Assert.Null(rows[2]!["diagnostic"]);
+        Assert.True(rows[2]!["value"]!.GetValue<double>() is 0.5d or 2d);
+        Assert.Empty((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
+    }
+
+    [Theory]
+    [InlineData("""[{"name":"undeclared","scalar":6}]""")]
+    [InlineData("""[{"name":"A","rows":[{"sampleId":"s","value":1},{"sampleId":"s","value":2}]}]""")]
+    [InlineData("""[{"name":"A","rows":[]},{"name":"a","rows":[]}]""")]
+    [InlineData("""[{"name":"A","rows":[{"sampleId":"s","value":1e9999}]}]""")]
+    [InlineData("""[{"name":"A","scalar":6}]""")]
+    public async Task EquationPreviewRejectsUnknownDuplicateWrongShapeAndNonFiniteInputs(string payload)
+    {
+        var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connection)) return;
+        await using var fixture = await MethodApiFixture.StartAsync(connection);
+        using var client = fixture.CreateClient();
+        using var rejected = await client.PostAsJsonAsync($"{MethodsUrl}/equation-preview", new
+        {
+            equation = new { kind = "Formula", text = "[A]", operands = new[] { new { name = "A", shape = "NumericSeries", scope = "Sample" } } },
+            values = JsonNode.Parse(payload),
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        Assert.Empty((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
+    }
+}

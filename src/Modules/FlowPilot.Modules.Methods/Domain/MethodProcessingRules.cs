@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using FlowPilot.Modules.Methods.Contracts;
 
 namespace FlowPilot.Modules.Methods.Domain;
@@ -90,6 +91,8 @@ internal static class MethodProcessingRules
                 if (step.Type is "Arithmetic" or "Difference" &&
                     step.Parameters.Keys.Any(MethodSpectrumReference.IsPinField) && MethodSpectrumReference.Read(step.Parameters) is null)
                     Add("parameters.referenceAcquisitionId", "InvalidProcessingReference", "请重新选择完整的参考谱版本。");
+                if (step.Equation is { } equation && (step.Type != "Equation" || !equation.IsWellFormed()))
+                    Add("equation", "InvalidEquationDefinition", "公式或其输入声明超出草稿支持的范围。");
 
                 if (!step.Enabled) continue;
                 if (step.Type == "Smooth" && step.Parameters.GetValueOrDefault("overRange") == "true")
@@ -131,15 +134,17 @@ internal static class MethodProcessingRules
     {
         if (value is null) return null;
         // Canonicalize only the unordered parts; chain order and IDs remain significant.
-        static object[] Canonical(IReadOnlyList<MethodProcessingStep> steps) => steps.Select(step => new
-        {
-            step.Id, step.Type, step.Name, step.Enabled,
-            DependsOn = step.DependsOn.Order().ToArray(),
-            Parameters = step.Parameters.OrderBy(item => item.Key, StringComparer.Ordinal).ToArray(),
-        }).ToArray<object>();
+        static CanonicalStep[] Canonical(IReadOnlyList<MethodProcessingStep> steps) => steps.Select(step =>
+            new CanonicalStep(step.Id, step.Type, step.Name, step.Enabled, step.DependsOn.Order().ToArray(),
+                step.Parameters.OrderBy(item => item.Key, StringComparer.Ordinal).ToArray(), step.Equation)).ToArray();
         var bytes = JsonSerializer.SerializeToUtf8Bytes(new[] { Canonical(value.PreProcessChain), Canonical(value.PostProcessChain) });
         return $"p1-{Convert.ToHexStringLower(SHA256.HashData(bytes))}";
     }
+
+    // A missing Equation must serialize to the original p1 canonical shape, byte for byte.
+    private sealed record CanonicalStep(Guid Id, string Type, string Name, bool Enabled, Guid[] DependsOn,
+        KeyValuePair<string, string>[] Parameters,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodEquationDefinition? Equation);
 
     private static bool ValidParameter(string? type, string key, string? value)
     {

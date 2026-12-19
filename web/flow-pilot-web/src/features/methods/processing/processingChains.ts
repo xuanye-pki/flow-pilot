@@ -127,6 +127,7 @@ export function newProcessingStep(
     enabled: source?.enabled ?? true,
     dependsOn: [...(source?.dependsOn ?? [])],
     parameters: values,
+    ...(source?.equation ? { equation: source.equation } : {}),
   };
 }
 

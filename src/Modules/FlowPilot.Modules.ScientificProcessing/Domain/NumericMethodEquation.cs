@@ -1,0 +1,356 @@
+using System.Globalization;
+using FlowPilot.Modules.ScientificProcessing.Contracts;
+
+namespace FlowPilot.Modules.ScientificProcessing.Domain;
+
+internal static class NumericMethodEquation
+{
+    public static EquationPreviewResult Evaluate(string formula, IReadOnlyList<EquationPreviewInput> inputs)
+    {
+        try
+        {
+            var tree = new Parser(formula).Read();
+            var byName = inputs.ToDictionary(input => input.Name, StringComparer.OrdinalIgnoreCase);
+            var value = Calculate(tree, byName);
+            var standard = value.Scope == "Standard";
+            var target = value.Rows is null ? standard ? "StandardCustom" : "SampleCustom" :
+                standard ? value.IsResult ? "StandardResult" : "Standard" : value.IsResult ? "SampleResult" : "Sample";
+            if (value.Rows is null && value.Scalar.Issue is { } issue)
+                return new("Invalid", target, "Scalar", value.Scope ?? "Sample", value.Unit, Diagnostic: issue);
+
+            return new("Ready", target, value.Rows is null ? "Scalar" : "NumericSeries", value.Scope ?? "Sample",
+                value.Unit, value.Scalar.Value, value.Rows?.Select(row =>
+                    new EquationPreviewRow(row.Id, row.Number.Value, row.Number.Issue)).ToArray());
+        }
+        catch (FormulaError e)
+        {
+            return new(e.State, "Pending", Diagnostic: e.Diagnostic);
+        }
+    }
+
+    private sealed record Value(string? Scope, string? Unit, bool IsResult, Number Scalar, Row[]? Rows = null);
+    private readonly record struct Number(double? Value, EquationPreviewDiagnostic? Issue);
+    private sealed record Row(string Id, Number Number);
+    private readonly record struct Span(int Start, int Length)
+    {
+        public EquationPreviewDiagnostic Issue(string code, string message) => new(code, message, Start, Length);
+    }
+
+    private abstract record Node(Span Span);
+    private sealed record Constant(double Value, Span At) : Node(At);
+    private sealed record Variable(string Name, Span At) : Node(At);
+    private sealed record Unary(char Operator, Node Operand, Span At) : Node(At);
+    private sealed record Binary(char Operator, Node Left, Node Right, Span At) : Node(At);
+    private sealed record Call(string Name, Node[] Arguments, Span At) : Node(At);
+
+    private sealed class FormulaError(string state, EquationPreviewDiagnostic diagnostic) : Exception(diagnostic.Message)
+    {
+        public string State { get; } = state;
+        public EquationPreviewDiagnostic Diagnostic { get; } = diagnostic;
+    }
+
+    private static FormulaError Error(Span span, string code, string message, string state = "Invalid") =>
+        new(state, span.Issue(code, message));
+
+    private static Number Numeric(double? v, Span at) => v is null
+        ? new(null, at.Issue("MissingNumericValue", "No value was supplied for this operand or sample."))
+        : Finite(v.Value, at);
+
+    private static Number Finite(double v, Span at) => double.IsFinite(v)
+        ? new(v, null) : new(null, at.Issue("NonFiniteResult", "The calculation did not produce a finite number."));
+
+    private static Value Calculate(Node node, IReadOnlyDictionary<string, EquationPreviewInput> inputs)
+    {
+        var at = node.Span;
+        switch (node)
+        {
+            case Constant c: return new(null, null, false, Numeric(c.Value, at));
+            case Variable v:
+                if (!inputs.TryGetValue(v.Name, out var input) || !input.HasValues)
+                    throw Error(at, "UnboundOperand", $"Supply a local preview input for [{v.Name}].", "Pending");
+
+                return new(input.Scope, input.Unit, input.IsResult,
+                    input.Rows is null ? Numeric(input.Scalar, at) : default,
+                    input.Rows?.Select(row => new Row(row.SampleId, Numeric(row.Value, at))).ToArray());
+            case Unary unary:
+                return Map(Calculate(unary.Operand, inputs), (n) =>
+                    n.Value is double value ? Finite(unary.Operator == '-' ? -value : value, at) : n);
+            case Binary binary:
+                var left = Calculate(binary.Left, inputs);
+                var right = Calculate(binary.Right, inputs);
+                var unit = binary.Operator switch
+                {
+                    '+' or '-' when left.Unit == right.Unit => left.Unit,
+                    '*' when left.Unit is null => right.Unit,
+                    '*' or '/' when right.Unit is null => left.Unit,
+                    '/' when left.Unit == right.Unit => null,
+                    _ => throw Error(at, "UnitMismatch", "These units cannot be combined without a defined conversion."),
+                };
+                return Lift(left, right, unit, at, (a, b) => binary.Operator switch
+                {
+                    '+' => Finite(a + b, at),
+                    '-' => Finite(a - b, at),
+                    '*' => Finite(a * b, at),
+                    '/' when b == 0 => new(null, at.Issue("DivisionByZero", "Cannot divide by zero.")),
+                    '/' => Finite(a / b, at),
+                    _ => throw new InvalidOperationException("The parser admitted an unrecognized operator."),
+                });
+            case Call call:
+                return EvaluateCall(call, inputs);
+            default:
+                throw new InvalidOperationException("The parser produced an unrecognized syntax node.");
+        }
+    }
+
+    private static Value EvaluateCall(Call call, IReadOnlyDictionary<string, EquationPreviewInput> inputs)
+    {
+        var at = call.Span;
+        if (!NumericEquationCatalog.ByName.TryGetValue(call.Name, out var function))
+            throw Error(at, "UnknownFunction", $"Unknown Equation function '{call.Name}'.");
+        if (function.PreviewMaxArguments is not { } max)
+            throw Error(at, "FunctionUnavailable", $"{function.Name} is not available in the offline numeric preview.", "Unsupported");
+        if (call.Arguments.Length < function.SpectrumUvMinArguments || call.Arguments.Length > function.SpectrumUvMaxArguments)
+            throw Error(at, "WrongArgumentCount", $"{function.Name} requires {function.SpectrumUvMinArguments}–{function.SpectrumUvMaxArguments} arguments.");
+        if (call.Arguments.Length > max)
+            throw Error(at, "SignatureUnavailable", $"This {function.Name} signature needs spectrum inputs.", "Unsupported");
+
+        var args = call.Arguments.Select(arg => Calculate(arg, inputs)).ToArray();
+        if (function.Name == "Pi") return new(null, null, false, Numeric(Math.PI, at));
+        var first = args[0];
+        if (function.Name is "Mean" or "SD" or "RMS")
+        {
+            var numbers = (first.Rows?.Select(row => row.Number) ?? [first.Scalar])
+                .Where(number => number.Value.HasValue).Select(number => number.Value!.Value).ToArray();
+            if (numbers.Length < (function.Name == "SD" ? 2 : 1))
+                return new(first.Scope, first.Unit, true, new(null, at.Issue("InsufficientNumericValues",
+                    $"{function.Name} has too few finite input values.")));
+            var mean = numbers.Average();
+            var output = function.Name switch
+            {
+                "Mean" => mean,
+                "SD" => Math.Sqrt(numbers.Sum(number => (number - mean) * (number - mean)) / (numbers.Length - 1)),
+                _ => Math.Sqrt(numbers.Sum(number => number * number) / numbers.Length),
+            };
+            return new(first.Scope, first.Unit, true, Finite(output, at));
+        }
+        if (function.Name is "Min" or "Max")
+            return args.Skip(1).Aggregate(first, (a, b) =>
+            {
+                if (a.Unit != b.Unit) throw Error(at, "UnitMismatch", $"{function.Name} inputs must have the same unit.");
+                return Lift(a, b, a.Unit, at, (x, y) => Finite(function.Name == "Min" ? Math.Min(x, y) : Math.Max(x, y), at));
+            });
+
+        if (args.Any(arg => arg.Unit is not null))
+            throw Error(at, "DimensionlessInputRequired", $"{function.Name} needs dimensionless input in this preview.");
+        Number DomainFailure(string message) => new(null, at.Issue("InvalidNumericDomain", message));
+        if (function.Name == "Log" && args.Length == 2)
+            return Lift(first, args[1], null, at, (x, b) => x > 0 && b > 0 && b != 1
+                ? Finite(Math.Log(x) / Math.Log(b), at) : DomainFailure("Log needs positive values and a base other than 1."));
+
+        return Map(first, number => number.Value is not double x ? number : function.Name switch
+        {
+            "Exp" => Finite(Math.Exp(x), at),
+            "Log" when x > 0 => Finite(Math.Log10(x), at),
+            "Ln" when x > 0 => Finite(Math.Log(x), at),
+            "Sqr" => Finite(x * x, at),
+            "Sqrt" when x >= 0 => Finite(Math.Sqrt(x), at),
+            _ => DomainFailure($"{function.Name} is undefined for this input."),
+        });
+    }
+
+    private static Value Map(Value input, Func<Number, Number> function) => input.Rows is null
+        ? input with { Scalar = function(input.Scalar) }
+        : input with { Rows = input.Rows.Select(row => new Row(row.Id, function(row.Number))).ToArray() };
+
+    private static Value Lift(Value left, Value right, string? unit, Span at, Func<double, double, Number> function)
+    {
+        var isResult = left.IsResult || right.IsResult;
+        Number Apply(Number a, Number b) => a.Value is not double av ? a : b.Value is not double bv ? b : function(av, bv);
+        if (left.Rows is not { } aRows)
+            return right.Rows is { } rs
+                ? new(right.Scope, unit, isResult, default, rs.Select(row => new Row(row.Id, Apply(left.Scalar, row.Number))).ToArray())
+                : new(MergeScalarScope(left.Scope, right.Scope, at), unit, isResult, Apply(left.Scalar, right.Scalar));
+        if (right.Rows is not { } bRows)
+            return new(left.Scope, unit, isResult, default, aRows.Select(row => new Row(row.Id, Apply(row.Number, right.Scalar))).ToArray());
+
+        var aScope = left.Scope!;
+        var bScope = right.Scope!;
+        if (aScope != bScope && (aScope, bScope) is not (("All", "Sample") or ("Sample", "All")))
+        {
+            if (IsReference(bScope) && aScope is "Sample" or "Standard")
+            {
+                var reference = ReferenceMean(bRows);
+                return new(aScope, unit, isResult, default, aRows.Select(row =>
+                    new Row(row.Id, Apply(row.Number, reference))).ToArray());
+            }
+            if (IsReference(aScope) && bScope is "Sample" or "Standard")
+            {
+                var reference = ReferenceMean(aRows);
+                return new(bScope, unit, isResult, default, bRows.Select(row =>
+                    new Row(row.Id, Apply(reference, row.Number))).ToArray());
+            }
+            // Outside the evidenced domain combinations, never pick a scope on the caller's behalf.
+            throw Error(at, "IncompatibleScopes", $"Cannot combine {aScope} and {bScope} series.", "Pending");
+        }
+
+        var a = aRows.ToDictionary(row => row.Id, row => row.Number, StringComparer.Ordinal);
+        var b = bRows.ToDictionary(row => row.Id, row => row.Number, StringComparer.Ordinal);
+        var keys = aScope == "All" && bScope != "All" ? bRows.Select(row => row.Id) :
+            bScope == "All" && aScope != "All" ? aRows.Select(row => row.Id) :
+            aRows.Select(row => row.Id).Where(b.ContainsKey);
+        var missing = new Number(null, at.Issue("MissingSampleValue", "This sample ID has no value on the other side."));
+        var rows = keys.Select(id => new Row(id, Apply(a.GetValueOrDefault(id, missing), b.GetValueOrDefault(id, missing)))).ToArray();
+        if (rows.Length == 0) throw Error(at, "NoMatchingSamples", "There are no matching samples to align.");
+        return new(MergeScope(aScope, bScope), unit, isResult, default, rows);
+
+        static bool IsReference(string scope) => scope is "Blank" or "Control";
+        Number ReferenceMean(Row[] references)
+        {
+            var usable = references.Where(row => row.Number.Value.HasValue).Select(row => row.Number.Value!.Value).ToArray();
+            return usable.Length == 0 ? new(null, at.Issue("MissingReferenceValue", "The reference group has no finite value."))
+                : Finite(usable.Average(), at);
+        }
+    }
+
+    private static string? MergeScope(string? left, string? right) =>
+        left is null or "All" ? right ?? left : left;
+
+    private static string? MergeScalarScope(string? left, string? right, Span at)
+    {
+        if (left is "Blank" or "Control") return right ?? left;
+        if (right is "Blank" or "Control") return left ?? right;
+        if ((left, right) is ("Sample", "Standard") or ("Standard", "Sample") or ("All", "Standard") or ("Standard", "All"))
+            throw Error(at, "IncompatibleScopes", $"Cannot infer a target for {left} and {right} summaries.", "Pending");
+        return MergeScope(left, right);
+    }
+
+    private sealed class Parser(string source)
+    {
+        private int position;
+        private int nodes;
+        private char Current => position < source.Length ? source[position] : '\0';
+        private Span Here => new(position, position < source.Length ? 1 : 0);
+
+        public Node Read()
+        {
+            if (source.Length > 512) throw Error(new(512, source.Length - 512), "FormulaTooLong", "Use at most 512 characters.");
+            White();
+            if (position == source.Length) throw Error(Here, "EmptyFormula", "Enter an Equation formula.", "Pending");
+            var result = Expression(0, 0);
+            if (position != source.Length) throw Unexpected();
+            return result;
+        }
+
+        private Node Expression(int min, int depth)
+        {
+            if (depth > 32) throw Error(Here, "FormulaTooDeep", "Use at most 32 levels of nesting.");
+            White();
+            var left = Atom(depth);
+            White();
+            while (Precedence(Current) is var precedence && precedence >= min && precedence >= 0)
+            {
+                var at = Here;
+                var op = source[position++];
+                var right = Expression(precedence + 1, depth + 1);
+                left = Make(new Binary(op, left, right, at));
+                White();
+            }
+            return left;
+        }
+
+        private static int Precedence(char token) => token switch { '+' or '-' => 0, '*' or '/' => 1, _ => -1 };
+
+        private Node Atom(int depth)
+        {
+            var at = Here;
+            switch (Current)
+            {
+                case '+' or '-':
+                    var op = source[position++];
+                    return Make(new Unary(op, Expression(2, depth + 1), at));
+                case '(':
+                    position++;
+                    var group = Expression(0, depth + 1);
+                    Expect(')');
+                    return group;
+                case '[':
+                    var start = ++position;
+                    while (position < source.Length && Current != ']')
+                    {
+                        if (Current == '[' || char.IsControl(Current)) throw Unexpected();
+                        position++;
+                    }
+                    var name = source[start..position].Trim();
+                    Expect(']');
+                    var span = new Span(at.Start, position - at.Start);
+                    if (name.Length == 0) throw Error(span, "MissingOperandName", "Enter an operand name inside brackets.");
+                    return Make(new Variable(name, span));
+            }
+            if (char.IsAsciiDigit(Current) || Current == '.') return Literal();
+            if (char.IsAsciiLetter(Current))
+            {
+                position++;
+                while (char.IsAsciiLetterOrDigit(Current) || Current == '_') position++;
+                var name = source[at.Start..position];
+                var span = new Span(at.Start, name.Length);
+                White();
+                if (Current != '(')
+                    throw Error(span, "ExpectedFunctionCall", "Call a function with parentheses or put an operand name in brackets.");
+                position++;
+                White();
+                var args = new List<Node>();
+                if (Current != ')')
+                    do
+                    {
+                        if (args.Count == 16)
+                            throw Error(Here, "TooManyFunctionArguments", "Use up to 16 function arguments.");
+                        args.Add(Expression(0, depth + 1));
+                        if (Current != ',') break;
+                        position++;
+                    } while (true);
+                Expect(')');
+                return Make(new Call(name, args.ToArray(), span));
+            }
+            throw Unexpected();
+        }
+
+        private Node Literal()
+        {
+            var start = position;
+            while (char.IsAsciiDigit(Current)) position++;
+            if (Current == '.')
+            {
+                position++;
+                while (char.IsAsciiDigit(Current)) position++;
+            }
+            if (Current is 'e' or 'E')
+            {
+                position++;
+                if (Current is '+' or '-') position++;
+                while (char.IsAsciiDigit(Current)) position++;
+            }
+            var span = new Span(start, position - start);
+            if (!double.TryParse(source.AsSpan(start, span.Length), NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ||
+                !double.IsFinite(number))
+                throw Error(span, "InvalidNumber", "Use a finite number with a decimal point.");
+            return Make(new Constant(number, span));
+        }
+
+        private void White() { while (position < source.Length && char.IsWhiteSpace(Current)) position++; }
+
+        private void Expect(char token)
+        {
+            White();
+            if (Current != token) throw Unexpected($"Expected '{token}'.");
+            position++;
+        }
+
+        private Node Make(Node node) => ++nodes <= 160 ? node :
+            throw Error(node.Span, "FormulaTooComplex", "Use at most 160 formula terms.");
+
+        private FormulaError Unexpected(string message = "Unexpected formula character.") =>
+            Current is '^' or '<' or '>' or '=' or '\'' or '"'
+                ? Error(Here, "SyntaxUnavailable", "This syntax is not available in the offline numeric preview.", "Unsupported")
+                : Error(Here, "UnexpectedToken", message);
+    }
+}

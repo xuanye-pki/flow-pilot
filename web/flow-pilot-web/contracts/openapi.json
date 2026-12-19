@@ -2232,6 +2232,66 @@
         }
       }
     },
+    "/api/methods/equation-functions": {
+      "get": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "ListMethodEquationFunctions",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EquationFunctionCatalogResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/methods/equation-preview": {
+      "post": {
+        "tags": [
+          "MethodEquationPreviewEndpoints"
+        ],
+        "operationId": "PreviewMethodEquation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EquationPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EquationPreviewResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/methods/{methodId}/archive-preview": {
       "get": {
         "tags": [
@@ -5151,6 +5211,242 @@
           }
         }
       },
+      "EquationFunctionCapability": {
+        "required": [
+          "name",
+          "category",
+          "spectrumUvMinArguments",
+          "spectrumUvMaxArguments",
+          "previewMaxArguments"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "spectrumUvMinArguments": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "spectrumUvMaxArguments": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "previewMaxArguments": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "supportsOfflinePreview": {
+            "type": "boolean"
+          }
+        }
+      },
+      "EquationFunctionCatalogResponse": {
+        "required": [
+          "version",
+          "functions"
+        ],
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "functions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EquationFunctionCapability"
+            }
+          }
+        }
+      },
+      "EquationPreviewDiagnostic": {
+        "required": [
+          "code",
+          "message",
+          "start",
+          "length"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "start": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "length": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "EquationPreviewInputRow": {
+        "required": [
+          "sampleId",
+          "value"
+        ],
+        "type": "object",
+        "properties": {
+          "sampleId": {
+            "type": "string"
+          },
+          "value": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          }
+        },
+        "additionalProperties": false
+      },
+      "EquationPreviewOperandValues": {
+        "required": [
+          "name",
+          "scalar",
+          "rows"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "scalar": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "rows": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/EquationPreviewInputRow"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "EquationPreviewRequest": {
+        "required": [
+          "equation",
+          "values"
+        ],
+        "type": "object",
+        "properties": {
+          "equation": {
+            "$ref": "#/components/schemas/MethodEquationDefinition"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EquationPreviewOperandValues"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "EquationPreviewResult": {
+        "required": [
+          "state",
+          "target"
+        ],
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "shape": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "scope": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "unit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "scalar": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "rows": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/EquationPreviewRow"
+            }
+          },
+          "diagnostic": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EquationPreviewDiagnostic"
+              }
+            ]
+          }
+        }
+      },
+      "EquationPreviewRow": {
+        "required": [
+          "sampleId",
+          "value"
+        ],
+        "type": "object",
+        "properties": {
+          "sampleId": {
+            "type": "string"
+          },
+          "value": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "diagnostic": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EquationPreviewDiagnostic"
+              }
+            ]
+          }
+        }
+      },
       "ExecutedStepVersion": {
         "required": [
           "processorId",
@@ -6851,6 +7147,26 @@
             "type": "string",
             "format": "uuid"
           },
+          "quant": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WavelengthQuantSettings"
+              }
+            ]
+          },
+          "calibration": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodCalibrationSettings"
+              }
+            ]
+          },
           "schemaVersion": {
             "type": "integer",
             "format": "int32"
@@ -6929,6 +7245,59 @@
           "sourceDraftVersion": {
             "type": "integer",
             "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodEquationDefinition": {
+        "required": [
+          "kind",
+          "text",
+          "operands"
+        ],
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "operands": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MethodEquationOperand"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodEquationOperand": {
+        "required": [
+          "name",
+          "shape",
+          "scope"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "shape": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "unit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "isResult": {
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false
@@ -7387,6 +7756,16 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "equation": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodEquationDefinition"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -10214,6 +10593,54 @@
         },
         "additionalProperties": false
       },
+      "WavelengthQuantSettings": {
+        "required": [
+          "componentName",
+          "concentrationUnit",
+          "ordinateMode",
+          "baselineMode",
+          "signalEndWavelengthId",
+          "basePoint1WavelengthId",
+          "basePoint2WavelengthId"
+        ],
+        "type": "object",
+        "properties": {
+          "componentName": {
+            "type": "string"
+          },
+          "concentrationUnit": {
+            "type": "string"
+          },
+          "ordinateMode": {
+            "type": "string"
+          },
+          "baselineMode": {
+            "type": "string"
+          },
+          "signalEndWavelengthId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "basePoint1WavelengthId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "basePoint2WavelengthId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
       "WavelengthScanMethodDetail": {
         "required": [
           "methodId",
@@ -12539,6 +12966,9 @@
     },
     {
       "name": "MethodProcessingPreviewEndpoints"
+    },
+    {
+      "name": "MethodEquationPreviewEndpoints"
     },
     {
       "name": "WorkflowRunEndpoints"

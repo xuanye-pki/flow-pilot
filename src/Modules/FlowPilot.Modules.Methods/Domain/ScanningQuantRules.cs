@@ -25,16 +25,8 @@ internal static class ScanningQuantRules
             return;
         }
 
-        if (q.ComponentName?.Contains('\0') == true)
-            Reject(false, "quant.componentName", "分析物名称不能包含空字符。");
-        else
-            Reject(!string.IsNullOrWhiteSpace(q.ComponentName) && q.ComponentName.Length <= 200,
-                "quant.componentName", "请输入 1–200 字的分析物名称。");
-        Reject(q.ConcentrationUnit is "ng/µL" or "mg/mL" or "µg/mL" or "mg/L" or "mol/L" or "ppm" or "%",
-            "quant.concentrationUnit", "请选择浓度单位。");
-        Reject(q.OrdinateMode is "Wavelength" or "PeakHeight" or "PeakArea", "quant.ordinateMode", "请选择有效信号类型。");
-        Reject(q.BaselineMode is "None" or "OnePoint" or "TwoPoint", "quant.baselineMode", "请选择有效基线模式。");
-        var peak = q.OrdinateMode is "PeakHeight" or "PeakArea";
+        QuantAnalysisRules.Validate(q.ComponentName, q.ConcentrationUnit, q.OrdinateMode, q.BaselineMode, Reject);
+        var peak = QuantAnalysisRules.IsPeak(q.OrdinateMode);
         var start = Wavelength(q.SignalStartNm, "signalStartNm", "信号起始波长", true);
         if (start.HasValue)
             Reject(ScanningQuantDecimalWire.AgreesWith(q.SignalStartNm, configuration.AnalyticalWavelengthNm),
@@ -42,7 +34,7 @@ internal static class ScanningQuantRules
         var end = Wavelength(q.SignalEndNm, "signalEndNm", "信号结束波长", peak);
         if (peak && start is { } lo && end is { } hi)
             Reject(lo < hi, "quant.signalEndNm", "峰信号的结束波长必须大于起始波长。");
-        Wavelength(q.BasePoint1Nm, "basePoint1Nm", "基线点 1", q.BaselineMode is "OnePoint" or "TwoPoint");
+        Wavelength(q.BasePoint1Nm, "basePoint1Nm", "基线点 1", QuantAnalysisRules.UsesFirstBaseline(q.BaselineMode));
         Wavelength(q.BasePoint2Nm, "basePoint2Nm", "基线点 2", q.BaselineMode is "TwoPoint");
 
         decimal? Wavelength(string? text, string field, string label, bool active)

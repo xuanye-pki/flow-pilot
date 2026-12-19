@@ -90,8 +90,20 @@ public sealed record WavelengthProgramMethodConfiguration(int SchemaVersion, str
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WavelengthQuantMethodConfiguration(int SchemaVersion, string InstrumentModel,
     [property: JsonRequired] IReadOnlyList<MethodWavelength> Wavelengths,
-    [property: JsonRequired] Guid AnalyticalWavelengthId)
+    [property: JsonRequired] Guid AnalyticalWavelengthId,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WavelengthQuantSettings? Quant = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodCalibrationSettings? Calibration = null)
     : MethodConfiguration(SchemaVersion, InstrumentModel);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WavelengthQuantSettings(
+    [property: JsonRequired] string ComponentName,
+    [property: JsonRequired] string ConcentrationUnit,
+    [property: JsonRequired] string OrdinateMode,
+    [property: JsonRequired] string BaselineMode,
+    Guid? SignalEndWavelengthId,
+    Guid? BasePoint1WavelengthId,
+    Guid? BasePoint2WavelengthId);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record TimeDriveMethodConfiguration(int SchemaVersion, string InstrumentModel,

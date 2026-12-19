@@ -21,6 +21,7 @@ import Switch from '@mui/material/Switch';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import { RecordedSpectrumPreview, type RecordedSpectrumPreviewPorts } from './RecordedSpectrumPreview';
 import { ProcessingReferenceField, referenceFields, referenceRequired } from './ProcessingReferenceField';
+import { EquationFormulaFields } from './EquationFormulaFields';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
 import type { MethodIssueLocation } from '../MethodIssuesInspector';
 import {
@@ -283,6 +284,8 @@ export function ProcessingChainSection({
                 for (const key of referenceFields) delete parameters[key];
                 edit(selected.id, { parameters: { ...parameters, ...pin } });
               }} />}
+            {selected.type === 'Equation' && <EquationFormulaFields key={selected.id} formula={selected.equation}
+              fieldError={fieldErrors[`${activePath}.equation`]} onChange={(equation) => edit(selected.id, { equation })} />}
             <Box component="fieldset" tabIndex={-1} data-processing-field="dependsOn" sx={{ border: '1px solid var(--wb-rule)', m: 0, px: 1, borderRadius: 1, minWidth: 0 }}>
               <Typography component="legend" variant="caption" sx={{ px: 0.5 }}>References to earlier steps</Typography>
               {candidateIds.size === 0 && invalidDependencies.length === 0 &&
