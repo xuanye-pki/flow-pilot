@@ -179,4 +179,106 @@ public sealed partial class MethodApiTests
         Assert.Contains(SipperRowPath + "purgeSecondsOverride", await rejected.Content.ReadAsStringAsync());
         Assert.Equal(2, (int?)(await fresh.GetFromJsonAsync<JsonObject>(url))!["draftVersion"]);
     }
+
+    [FolderDeleteAcceptanceFact]
+    public async Task SipperDecimalTextPreservesRenameExactHistoryStaleAndReceipt()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = ReceiptClient(fixture, "tenant-a");
+        const string firstPump = "25.0000000000000000000000001";
+        const string secondPump = "25.0000000000000000000000002";
+        var settings = new JsonObject { ["enabled"] = true, ["flush"] = false,
+            ["fillSeconds"] = 2m, ["purgeSeconds"] = 3m, ["delaySeconds"] = 4m, ["pumpSpeedRpm"] = 25m };
+        var configuration = FluidicsProgram("Lambda 365+", settings, new JsonObject { ["enabled"] = false },
+            FluidicsRow(new JsonObject { ["fillSecondsOverride"] = "1.23000" }));
+        var first = new JsonObject { ["fillSeconds"] = "2.000000000000000000000000001",
+            ["purgeSeconds"] = "3.000000000000000000000000001", ["delaySeconds"] = "4.000000000000000000000000001", ["pumpSpeedRpm"] = firstPump };
+        var second = first.DeepClone().AsObject();
+        second["pumpSpeedRpm"] = secondPump;
+        var requestId = Guid.NewGuid();
+        object Create(JsonObject text) => new { requestId, name = "Exact Sipper", configuration, sipperDecimalText = text };
+        using var created = await client.PostAsJsonAsync(MethodsUrl, Create(first));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var v1 = (await created.Content.ReadFromJsonAsync<JsonObject>())!;
+        var id = v1["methodId"]!.GetValue<Guid>();
+        var url = MethodsUrl + "/" + id;
+        Assert.True(JsonNode.DeepEquals(first, v1["sipperDecimalText"]));
+        Task<HttpResponseMessage> Save(int version, JsonObject text) =>
+            client.PutAsJsonAsync(url + "/draft", new { expectedDraftVersion = version,
+                name = "Only rename, then edit pump", configuration, sipperDecimalText = text });
+        using var rename = await Save(1, first);
+        Assert.Equal(HttpStatusCode.OK, rename.StatusCode);
+        var v2 = (await rename.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.True(JsonNode.DeepEquals(v1["configuration"], v2["configuration"]));
+        using var changed = await Save(2, second);
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        var v3 = (await changed.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.True(JsonNode.DeepEquals(second, v3["sipperDecimalText"]));
+        using var stale = await Save(2, first);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.True(JsonNode.DeepEquals(second, (await stale.Content.ReadFromJsonAsync<JsonObject>())!["currentDraft"]!["sipperDecimalText"]));
+        await using var restarted = await fixture.ReopenAsync();
+        using var fresh = ReceiptClient(restarted, "tenant-a-renamed");
+        Assert.True(JsonNode.DeepEquals(v3, await fresh.GetFromJsonAsync<JsonObject>(url)));
+        Assert.True(JsonNode.DeepEquals(v1, await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/commands/create/{requestId}")));
+        using var replay = await fresh.PostAsJsonAsync(MethodsUrl, Create(first));
+        Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
+        Assert.True(JsonNode.DeepEquals(v1, await replay.Content.ReadFromJsonAsync<JsonObject>()));
+        await AssertCode(HttpStatusCode.Conflict, "MethodCreateRequestConflict", fresh.PostAsJsonAsync(MethodsUrl, Create(second)));
+        Assert.DoesNotContain("sipperDecimalText", await restarted.ReadCreateReceiptAsync(id));
+        var versions = await restarted.ReadDraftVersionsAsync(id);
+        Assert.Equal(new long[] { 1, 2, 3 }, versions.Select(row => row.Version));
+        Assert.Equal(new[] { 25.0000000000000000000000001m, 25.0000000000000000000000001m, 25.0000000000000000000000002m },
+            versions.Select(row => JsonNode.Parse(row.Configuration)!["accessories"]!["sipper"]!["pumpSpeedRpm"]!.GetValue<decimal>()));
+    }
+
+    [FolderDeleteAcceptanceFact]
+    public async Task SipperDecimalTextChecksBoundsShapeAndExposesHiddenOldNumericValues()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = fixture.CreateClient();
+        var sipper = SipperSetup();
+        var configuration = FluidicsProgram("Lambda 365+", sipper, new JsonObject { ["enabled"] = false }, FluidicsRow(new JsonObject()));
+        var exact = new JsonObject { ["fillSeconds"] = "0", ["purgeSeconds"] = "9999", ["delaySeconds"] = "2", ["pumpSpeedRpm"] = "0.01" };
+        async Task<JsonArray> Issues(JsonObject companion)
+        {
+            using var response = await client.PostAsJsonAsync(MethodsUrl + "/validate", new { name = "Validate Sipper", configuration, sipperDecimalText = companion });
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<JsonObject>())!["issues"]!.AsArray();
+        }
+        Assert.Empty(await Issues(exact));
+        foreach (var (field, raw) in new (string Field, string? Text)[] {
+            ("fillSeconds", null), ("purgeSeconds", "09999"), ("delaySeconds", "2.0"),
+            ("pumpSpeedRpm", "0.02"), ("pumpSpeedRpm", "0.0100000000000000000000000000001"),
+        })
+        {
+            var bad = exact.DeepClone().AsObject();
+            bad[field] = raw;
+            var issue = Assert.Single(await Issues(bad))!;
+            Assert.Equal("InvalidSipperDecimalText", (string?)issue["code"]);
+            Assert.Equal(SipperPath + field, (string?)issue["field"]);
+        }
+        var below = exact.DeepClone().AsObject();
+        below["pumpSpeedRpm"] = "0.0099999999999999999999999999";
+        Assert.Equal("InvalidFluidicSetting", (string?)Assert.Single(await Issues(below))!["code"]);
+        var unknown = exact.DeepClone().AsObject();
+        unknown["temperatureC"] = "25";
+        using var invalid = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Invalid precision", configuration, sipperDecimalText = unknown });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Empty((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
+        configuration["instrumentModel"] = "Lambda 45";
+        sipper["pumpSpeedRpm"] = decimal.MaxValue;
+        var hidden = exact.DeepClone().AsObject();
+        hidden["pumpSpeedRpm"] = "79228162514264337593543950335";
+        Assert.Empty(await Issues(hidden));
+        using var legacy = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Legacy hidden numeric", configuration });
+        Assert.Equal(HttpStatusCode.Created, legacy.StatusCode);
+        Assert.True(JsonNode.DeepEquals(hidden, (await legacy.Content.ReadFromJsonAsync<JsonObject>())!["sipperDecimalText"]));
+        sipper.Clear();
+        sipper["enabled"] = false;
+        using var absent = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Sparse legacy Sipper", configuration });
+        Assert.Equal(HttpStatusCode.Created, absent.StatusCode);
+        Assert.Null((await absent.Content.ReadFromJsonAsync<JsonObject>())!["sipperDecimalText"]);
+        Assert.Equal(SipperPath.TrimEnd('.'), (string?)Assert.Single(await Issues(hidden))!["field"]);
+    }
 }

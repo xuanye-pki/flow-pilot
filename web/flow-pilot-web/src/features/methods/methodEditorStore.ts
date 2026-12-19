@@ -9,7 +9,7 @@ import { rememberFolder } from './methodFolderPreferences';
 import { defaultWavelengthProgramRows, normalizeWavelengthDecimal, readWavelengthDraft, type WavelengthDecimalText, type WavelengthDraftRow, type WavelengthProgramConfiguration } from './wavelengthProgram';
 import { temperatureDraftIssues, type TemperatureDraftInputs } from './methodTemperature';
 import { changeSamplerRows, samplerDraftIssues, samplerLayout, type SamplerDraftInputs } from './methodAutoSampler';
-import { sipperDraftIssues, type SipperDrafts } from './methodFluidics';
+import { consistentSipperProjection, sipperDraftIssues, sipperTextForSettings, type SipperDecimalText, type SipperDrafts } from './methodFluidics';
 import { assignSampleCells, type MethodAccessories } from './methodAccessories';
 import { EMPTY_SAMPLE_TEMPLATE, type SampleTemplate } from './methodSampleTemplate';
 import type { SampleTableDisplay } from './sampleTableDisplay';
@@ -44,8 +44,15 @@ export function scanConfiguration(acquisition: MpWavelengthScanParameters): Scan
   return { methodType: 'Scan', schemaVersion: 1, instrumentModel: nativeScanModel, acquisition };
 }
 
+const sipperPrecisionUnavailable = '服务器未提供可靠的 Sipper 数值精度。请更新服务器后重新打开，避免改写原有数值。';
+
+function hasSipperPrecision(detail: WavelengthScanMethodDetail) {
+  return consistentSipperProjection(detail.configuration.accessories?.sipper, detail.sipperDecimalText);
+}
+
 function readEditableDetail(detail: WavelengthScanMethodDetail): EditableMethodDetail {
   const config = detail.configuration;
+  if (detail.methodId && !hasSipperPrecision(detail)) throw new UnsupportedMethodEditorError(sipperPrecisionUnavailable);
   if (config.methodType === 'ScanningQuant' && config.acquisition && scanModels.some(model => model === config.instrumentModel)) {
     if (detail.methodId && !hasConsistentQuantProjection(config, detail.scanningQuantDecimalText))
       throw new UnsupportedMethodEditorError('服务器未提供完整且一致的扫描定量精度信息。为避免改写已有数据，本方法暂不能编辑。');
@@ -91,6 +98,7 @@ export interface MethodFormFields extends ScanCycleDraftFields {
   wavelengthRows?: readonly WavelengthDraftRow[];
   timeDrive?: TimeDriveFields;
   sipperDrafts?: SipperDrafts;
+  sipperDecimalText?: SipperDecimalText | null;
   samplerDraftInputs?: SamplerDraftInputs;
   temperatureDraftInputs?: TemperatureDraftInputs;
   scanningQuant?: ScanningQuantFields;
@@ -158,6 +166,7 @@ export interface NewMethodDraft extends DraftDestination {
   wavelengthDecimalText?: readonly WavelengthDecimalText[] | null;
   timeDriveDecimalText?: readonly TimeDriveDecimalText[] | null;
   thermalDecimalText?: ThermalDecimalText | null;
+  sipperDecimalText?: SipperDecimalText | null;
   origin?: CreateMethodPayload['origin'];
 }
 
@@ -182,8 +191,9 @@ export function readMethodLibraryClone(detail: WavelengthScanMethodDetail) {
   if (!detail.methodId || detail.archivedAtUtc ||
       methodLibraryCloneUnavailableReason(detail.configuration.methodType, detail.configuration.accessories)) return undefined;
   try {
-    const { configuration, scanningQuantDecimalText, wavelengthDecimalText, timeDriveDecimalText, thermalDecimalText } = readEditableDetail(detail);
-    return { methodType: configuration.methodType, configuration, scanningQuantDecimalText, wavelengthDecimalText, timeDriveDecimalText, thermalDecimalText };
+    const { configuration, scanningQuantDecimalText, wavelengthDecimalText, timeDriveDecimalText, thermalDecimalText, sipperDecimalText } = readEditableDetail(detail);
+    return { methodType: configuration.methodType, configuration, scanningQuantDecimalText, wavelengthDecimalText, timeDriveDecimalText, thermalDecimalText,
+      ...(sipperDecimalText ? { sipperDecimalText } : {}) };
   } catch (error) {
     if (!(error instanceof UnsupportedMethodEditorError)) throw error;
     return undefined;
@@ -252,6 +262,7 @@ function unsavedDetail(draft: NewMethodDraft, capabilities: Lambda35PeakCapabili
     ...(draft.wavelengthDecimalText ? { wavelengthDecimalText: draft.wavelengthDecimalText.map(row => ({ ...row })) } : {}),
     ...(draft.timeDriveDecimalText ? { timeDriveDecimalText: draft.timeDriveDecimalText.map(row => ({ ...row })) } : {}),
     ...(draft.thermalDecimalText ? { thermalDecimalText: structuredClone(draft.thermalDecimalText) } : {}),
+    ...(draft.sipperDecimalText ? { sipperDecimalText: structuredClone(draft.sipperDecimalText) } : {}),
   };
 }
 
@@ -275,6 +286,10 @@ const emptyFields: MethodFormFields = {
 };
 
 export function fieldsFromDetail(detail: EditableMethodDetail): MethodFormFields {
+  return { ...regularFieldsFromDetail(detail), sipperDecimalText: detail.sipperDecimalText };
+}
+
+function regularFieldsFromDetail(detail: EditableMethodDetail): MethodFormFields {
   if (detail.configuration.methodType === 'TimeDrive') return {
     ...emptyFields, name: detail.name, description: detail.description ?? '',
     accessories: detail.configuration.accessories, sampleTemplate: detail.configuration.sampleTemplate,
@@ -514,6 +529,9 @@ export function isMethodDirty(detail: EditableMethodDetail | null, fields: Metho
   // A new method exists only locally until its first save.
   if (isUnsavedMethod(detail)) return true;
   const savedFields = fieldsFromDetail(detail);
+  const sipper = sipperTextForSettings(fields.accessories?.sipper, fields.sipperDecimalText);
+  const savedSipper = sipperTextForSettings(savedFields.accessories?.sipper, savedFields.sipperDecimalText);
+  if (JSON.stringify(sipper) !== JSON.stringify(savedSipper)) return true;
   if (detail.configuration.methodType === 'ScanningQuant' || detail.configuration.methodType === 'WavelengthQuant') {
     const candidate = parseDraftInputs(fields, detail.configuration);
     const saved = parseDraftInputs(savedFields, detail.configuration);
@@ -819,6 +837,11 @@ export function createMethodEditorController(
     return true;
   }
 
+  function sipperCommandText(fields: MethodFormFields) {
+    const text = sipperTextForSettings(fields.accessories?.sipper, fields.sipperDecimalText);
+    return text ? { sipperDecimalText: text } : {};
+  }
+
   async function saveDraft(): Promise<boolean> {
     if (!guardFormatTable()) return false;
     const state = store.getState();
@@ -863,6 +886,7 @@ export function createMethodEditorController(
             ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
             ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
             ...(parsed.thermalDecimalText ? { thermalDecimalText: parsed.thermalDecimalText } : {}),
+            ...sipperCommandText(state.fields),
           },
         };
       }
@@ -877,6 +901,7 @@ export function createMethodEditorController(
             ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
             ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
             ...(parsed.thermalDecimalText ? { thermalDecimalText: parsed.thermalDecimalText } : {}),
+            ...sipperCommandText(state.fields),
           }));
       pendingFirstSave = undefined;
       if (!methodId) {
@@ -935,6 +960,11 @@ export function createMethodEditorController(
       if (store.getState().methodId !== methodId) return false;
       const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
       if (error instanceof MethodCommandError && error.status === 409 && error.currentDraft) {
+        if (!hasSipperPrecision(error.currentDraft)) {
+          store.setState({ actionError: sipperPrecisionUnavailable + ' 当前编辑已保留。' });
+          notifyMeta();
+          return false;
+        }
         if (submittedDetail.configuration.methodType === 'ThermalDenaturation' &&
             error.currentDraft.configuration.methodType === 'ThermalDenaturation' &&
             !consistentThermalProjection(error.currentDraft.configuration, error.currentDraft.thermalDecimalText)) {
@@ -982,6 +1012,7 @@ export function createMethodEditorController(
     try {
       const result = await api.previewScan({
         name: '扫描预估', description: null,
+        ...sipperCommandText(state.fields),
         configuration: { ...parsed.configuration, sampleTemplate: undefined, processing: undefined },
       }, signal);
       if (signal.aborted || store.getState().editSeq !== state.editSeq) return;
@@ -1042,6 +1073,7 @@ export function createMethodEditorController(
         ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
         ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
         ...(parsed.thermalDecimalText ? { thermalDecimalText: parsed.thermalDecimalText } : {}),
+        ...sipperCommandText(state.fields),
       });
       if (store.getState().editSeq === submittedEditSeq) {
         store.setState({
@@ -1130,6 +1162,11 @@ export function createMethodEditorController(
       if (store.getState().methodId !== methodId) return null;
       const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
       if (error instanceof MethodCommandError && error.status === 409 && error.currentDraft) {
+        if (!hasSipperPrecision(error.currentDraft)) {
+          store.setState({ actionError: sipperPrecisionUnavailable + ' 当前编辑已保留。' });
+          notifyMeta();
+          return null;
+        }
         store.setState({
           actionError: error.message,
           conflict: {
@@ -1232,6 +1269,7 @@ export function createMethodEditorController(
         ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
         ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
         ...(parsed.thermalDecimalText ? { thermalDecimalText: parsed.thermalDecimalText } : {}),
+        ...sipperCommandText(state.fields),
         origin: { operation: 'SaveAs', sourceMethodId: state.detail.methodId, sourceDraftVersion: state.detail.draftVersion },
       };
       const created = await api.create(pendingOrdinaryCopy);
@@ -1283,6 +1321,7 @@ export function createMethodEditorController(
             ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
             ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
             ...(parsed.thermalDecimalText ? { thermalDecimalText: parsed.thermalDecimalText } : {}),
+            ...sipperCommandText(state.fields),
             requestId: crypto.randomUUID(),
             origin: { operation: 'SaveAs', sourceMethodId: localBase.methodId, sourceDraftVersion: localBase.draftVersion },
           },

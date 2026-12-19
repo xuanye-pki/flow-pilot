@@ -852,6 +852,7 @@ export interface components {
       timeDriveDecimalText?: null | components["schemas"]["MethodTimeDriveDecimalText"][];
       scanningQuantDecimalText?: null | components["schemas"]["ScanningQuantDecimalText"];
       thermalDecimalText?: null | components["schemas"]["ThermalDecimalText"];
+      sipperDecimalText?: null | components["schemas"]["SipperDecimalText"];
     };
     CreateMethodFolderRequest: {
       name: null | string;
@@ -1797,6 +1798,7 @@ export interface components {
       timeDriveDecimalText?: null | components["schemas"]["MethodTimeDriveDecimalText"][];
       scanningQuantDecimalText?: null | components["schemas"]["ScanningQuantDecimalText"];
       thermalDecimalText?: null | components["schemas"]["ThermalDecimalText"];
+      sipperDecimalText?: null | components["schemas"]["SipperDecimalText"];
     };
     SaveWorkflowDraft: {
       expectedVersion: number;
@@ -1868,6 +1870,12 @@ export interface components {
     };
     SetMethodFavoriteRequest: {
       isFavorite: boolean;
+    };
+    SipperDecimalText: {
+      fillSeconds?: null | string;
+      purgeSeconds?: null | string;
+      delaySeconds?: null | string;
+      pumpSpeedRpm?: null | string;
     };
     SpectralPreviewIssue: {
       code: string;
@@ -1976,6 +1984,7 @@ export interface components {
       timeDriveDecimalText?: null | components["schemas"]["MethodTimeDriveDecimalText"][];
       scanningQuantDecimalText?: null | components["schemas"]["ScanningQuantDecimalText"];
       thermalDecimalText?: null | components["schemas"]["ThermalDecimalText"];
+      sipperDecimalText?: null | components["schemas"]["SipperDecimalText"];
     };
     WavelengthQuantSettings: {
       componentName: string;
@@ -2011,6 +2020,7 @@ export interface components {
       timeDriveDecimalText?: null | components["schemas"]["MethodTimeDriveDecimalText"][];
       scanningQuantDecimalText?: null | components["schemas"]["ScanningQuantDecimalText"];
       thermalDecimalText?: null | components["schemas"]["ThermalDecimalText"];
+      sipperDecimalText?: null | components["schemas"]["SipperDecimalText"];
     };
     WavelengthScanMethodRevision: {
       revisionId: string;

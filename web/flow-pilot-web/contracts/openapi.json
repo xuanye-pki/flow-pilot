@@ -5048,6 +5048,16 @@
                 "$ref": "#/components/schemas/ThermalDecimalText"
               }
             ]
+          },
+          "sipperDecimalText": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SipperDecimalText"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -10061,6 +10071,16 @@
                 "$ref": "#/components/schemas/ThermalDecimalText"
               }
             ]
+          },
+          "sipperDecimalText": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SipperDecimalText"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -10406,6 +10426,36 @@
             "type": "boolean"
           }
         }
+      },
+      "SipperDecimalText": {
+        "type": "object",
+        "properties": {
+          "fillSeconds": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "purgeSeconds": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "delaySeconds": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "pumpSpeedRpm": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "SpectralPreviewIssue": {
         "required": [
@@ -10964,6 +11014,16 @@
                 "$ref": "#/components/schemas/ThermalDecimalText"
               }
             ]
+          },
+          "sipperDecimalText": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SipperDecimalText"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -11179,6 +11239,16 @@
               },
               {
                 "$ref": "#/components/schemas/ThermalDecimalText"
+              }
+            ]
+          },
+          "sipperDecimalText": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SipperDecimalText"
               }
             ]
           }

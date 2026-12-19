@@ -189,7 +189,7 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
           }))
         : runMethodCommand(http.POST('/api/methods/validate', { body: payload, bodySerializer: () => serializeScanningQuantDraft(payload) })),
     previewScan: async (payload: ValidateMethodPayload, signal: AbortSignal): Promise<MethodValidationResult> =>
-      runMethodCommand(http.POST('/api/methods/validate', { body: payload, signal })),
+      runMethodCommand(http.POST('/api/methods/validate', { body: payload, signal, bodySerializer: () => serializeScanningQuantDraft(payload) })),
     previewCalibration: async (payload: ValidateMethodPayload, signal: AbortSignal): Promise<MethodValidationResult> =>
       runMethodCommand(http.POST('/api/methods/validate', { body: payload, signal, bodySerializer: () => serializeScanningQuantDraft(payload) })),
     publish: async (methodId: string, expectedDraftVersion: number, requestId: string): Promise<WavelengthScanMethodRevision> =>

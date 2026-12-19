@@ -1,4 +1,5 @@
 import { compareNumberDrafts, parseNumberDraft, shiftDecimal } from '../../shared/ui/inputs/numberDraft';
+import { sipperWireNumbers } from './methodFluidics';
 import type { CreateMethodPayload, MethodValidationIssue, SaveMethodDraftPayload, ValidateMethodPayload, WavelengthScanMethodDetail } from './methodApi';
 
 export type ScanningQuantConfiguration = Extract<CreateMethodPayload['configuration'], { methodType: 'ScanningQuant' }>;
@@ -109,25 +110,37 @@ export function hasConsistentQuantProjection(config: ScanningQuantConfiguration,
   });
 }
 
-export function serializeScanningQuantDraft(body: CreateMethodPayload | SaveMethodDraftPayload | ValidateMethodPayload): string {
-  const { configuration, ...request } = body;
-  const exact = body.scanningQuantDecimalText;
-  if (configuration.methodType !== 'ScanningQuant' || !configuration.acquisition ||
-      !hasConsistentQuantProjection(configuration, exact)) return JSON.stringify(body);
+// Plain JSON sections; only the validated numeric lexemes below bypass Number spelling.
+function objectWire(object: object, replacements: ReadonlyArray<readonly [string, string]>): string {
+  return '{' + Object.entries(object).filter(([, value]) => value !== undefined).map(([key, value]) => {
+    const raw = replacements.find(([name]) => name === key)?.[1];
+    return JSON.stringify(key) + ':' + (raw ?? JSON.stringify(value));
+  }).join(',') + '}';
+}
 
-  const { acquisition, ...settings } = configuration;
-  const { intervalNm, speedNmPerMin, ...range } = acquisition;
-  // At Decimal.MaxValue a JS Number's default spelling exceeds the server's decimal
-  // range. Retain only those already-validated numeric lexemes, not arbitrary raw JSON.
-  const wireNumber = (alias: number, text: string) => {
-    const spelling = String(alias);
-    return exactDecimal(shiftDecimal(spelling, 0) ?? '') ? spelling : text;
-  };
-  const interval = wireNumber(intervalNm, exact.intervalNm);
-  const speed = wireNumber(speedNmPerMin, exact.speedNmPerMin);
-  if (interval === String(intervalNm) && speed === String(speedNmPerMin)) return JSON.stringify(body);
-  const wire = `${JSON.stringify(range).slice(0, -1)},"intervalNm":${interval},"speedNmPerMin":${speed}}`;
-  return `${JSON.stringify(request).slice(0, -1)},"configuration":${JSON.stringify(settings).slice(0, -1)},"acquisition":${wire}}}`;
+export function serializeScanningQuantDraft(body: CreateMethodPayload | SaveMethodDraftPayload | ValidateMethodPayload): string {
+  const { configuration } = body;
+  const replacements: [string, string][] = [];
+  const exact = body.scanningQuantDecimalText;
+  if (configuration.methodType === 'ScanningQuant' && configuration.acquisition &&
+      hasConsistentQuantProjection(configuration, exact)) {
+    const { intervalNm, speedNmPerMin } = configuration.acquisition;
+    // At Decimal.MaxValue a JS Number's default spelling exceeds the server's decimal range.
+    const opticalRaw = [
+      ...(exactDecimal(shiftDecimal(String(intervalNm), 0) ?? '') ? [] : [['intervalNm', exact.intervalNm] as const]),
+      ...(exactDecimal(shiftDecimal(String(speedNmPerMin), 0) ?? '') ? [] : [['speedNmPerMin', exact.speedNmPerMin] as const]),
+    ];
+    if (opticalRaw.length) replacements.push(['acquisition', objectWire(configuration.acquisition, opticalRaw)]);
+  }
+
+  const accessories = configuration.accessories;
+  const sipper = accessories?.sipper;
+  const sipperRaw = sipperWireNumbers(sipper, body.sipperDecimalText);
+  if (accessories && sipper && sipperRaw.length)
+    replacements.push(['accessories', objectWire(accessories, [['sipper', objectWire(sipper, sipperRaw)]])]);
+
+  return replacements.length ? objectWire(body, [['configuration', objectWire(configuration, replacements)]])
+    : JSON.stringify(body);
 }
 
 export function parseScanningQuant(base: ScanningQuantConfiguration,

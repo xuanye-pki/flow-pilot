@@ -10,6 +10,7 @@ import {
 } from './methodApi';
 import { createMethodEditorController, getMethodDraftIssues, readMethodLibraryClone, scanConfiguration, type ScanMethodDetail } from './methodEditorStore';
 import { addSampleRow, EMPTY_SAMPLE_TEMPLATE } from './methodSampleTemplate';
+import { defaultScanningQuant } from './scanningQuantDraft';
 import { newProcessingStep } from './processing/processingChains';
 import { saveDocumentSession } from '../../workbench/sessions/useDocumentSessions';
 
@@ -108,6 +109,75 @@ describe('methodEditorStore', () => {
     }));
     expect(ready.store.getState()).toMatchObject({ busy: null, conflict: null, conflictDialogOpen: false,
       fields: { name: 'Only rename' }, actionError: expect.stringContaining('当前编辑已保留') });
+  });
+
+  it('tracks same-alias edits and preserves precise Sipper values through an old-server conflict', async () => {
+    const setup = { enabled: true, flush: false, fillSeconds: 2, purgeSeconds: 3, delaySeconds: 4, pumpSpeedRpm: 25 };
+    const detail: WavelengthScanMethodDetail = {
+      ...makeMethodDetail(), methodType: 'ScanningQuant', acquisitionType: null,
+      configuration: { ...defaultScanningQuant('Lambda 365+'), accessories: { sipper: setup } },
+      scanningQuantDecimalText: { startWavelengthNm: '200', endWavelengthNm: '400', intervalNm: '1', speedNmPerMin: '480', analyticalWavelengthNm: '255' },
+      sipperDecimalText: { fillSeconds: '2.000000000000000000000000001', purgeSeconds: '3', delaySeconds: '4',
+        pumpSpeedRpm: '25.0000000000000000000000001' },
+    };
+    const unprojected = { ...detail, sipperDecimalText: undefined };
+    const getMethod = vi.fn<MethodApiClient['getMethod']>().mockResolvedValueOnce(unprojected).mockResolvedValue(detail);
+    const saveDraft = vi.fn<MethodApiClient['saveDraft']>().mockRejectedValue(
+      new MethodCommandError(409, 'MethodDraftVersionConflict', '版本冲突', [], 2, { ...unprojected, draftVersion: 2 }));
+    const api: MethodApiClient = {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod, create: vi.fn(),
+      list: vi.fn(), saveDraft, validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    };
+    const unavailable = createMethodEditorController(detail.methodId, api);
+    await unavailable.load();
+    expect(unavailable.store.getState()).toMatchObject({ loadState: 'error', loadError: expect.stringContaining('Sipper') });
+    expect(await unavailable.saveDraft()).toBe(false);
+    expect(saveDraft).not.toHaveBeenCalled();
+
+    const ready = createMethodEditorController(detail.methodId, api);
+    await ready.load();
+    expect(ready.session.closeState()).toBe('clean');
+    const edit = '25.0000000000000000000000002';
+    expect(Number(edit)).toBe(setup.pumpSpeedRpm);
+    ready.applyFields({ sipperDrafts: { pumpSpeedRpm: edit }, sipperDecimalText: { ...detail.sipperDecimalText, pumpSpeedRpm: edit } });
+    expect(ready.session.closeState()).toBe('dirty');
+    ready.session.undo?.();
+    expect(ready.session.closeState()).toBe('clean');
+    ready.session.redo?.();
+    expect(ready.session.closeState()).toBe('dirty');
+    ready.setField('name', 'Rename plus explicit precise edit');
+    expect(await ready.saveDraft()).toBe(false);
+    expect(saveDraft).toHaveBeenCalledExactlyOnceWith(detail.methodId, expect.objectContaining({
+      name: 'Rename plus explicit precise edit', expectedDraftVersion: 1,
+      sipperDecimalText: { ...detail.sipperDecimalText, pumpSpeedRpm: edit },
+    }));
+    expect(ready.store.getState()).toMatchObject({ busy: null, conflict: null, actionError: expect.stringContaining('当前编辑已保留'),
+      fields: { name: 'Rename plus explicit precise edit', sipperDecimalText: { pumpSpeedRpm: edit } } });
+  });
+
+  it('forwards verified Sipper text on the currently supported Scan clone first save', async () => {
+    const old = makeMethodDetail();
+    const sipperDecimalText = { fillSeconds: '0.0000000000000000000000000001', pumpSpeedRpm: '25.0000000000000000000000001' };
+    const source = makeMethodDetail({
+      configuration: { ...old.configuration, accessories: { sipper: { enabled: false, fillSeconds: 1e-28, pumpSpeedRpm: 25 } } },
+      sipperDecimalText,
+    });
+    const cloned = readMethodLibraryClone(source);
+    expect(cloned?.sipperDecimalText).toEqual(sipperDecimalText);
+    expect(readMethodLibraryClone({ ...source, sipperDecimalText: undefined })).toBeUndefined();
+    const create = vi.fn<MethodApiClient['create']>().mockResolvedValue({ ...source, methodId: 'new', name: 'Clone' });
+    const controller = createMethodEditorController({
+      ...cloned!, name: 'Clone', origin: { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: source.draftVersion },
+    }, {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create,
+      list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    });
+    await controller.load();
+    expect(create).not.toHaveBeenCalled();
+    expect(controller.store.getState().fields.sipperDecimalText).not.toBe(sipperDecimalText);
+    expect(await controller.saveDraft()).toBe(true);
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sipperDecimalText,
+      origin: expect.objectContaining({ operation: 'Clone' }) }));
   });
 
   it('keeps Format Table local, blocks method commands beforehand, and applies one exact undo record', async () => {

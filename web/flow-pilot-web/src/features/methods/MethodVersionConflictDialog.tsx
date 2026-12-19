@@ -73,7 +73,7 @@ function formatLampSwitchValue(fields: MethodFormFields): string {
 
 function readSipperPumpSpeed(fields: MethodFormFields): string | undefined {
   const stored = fields.accessories?.sipper?.pumpSpeedRpm;
-  return fields.sipperDrafts?.pumpSpeedRpm ?? (stored == null ? undefined : String(stored));
+  return fields.sipperDrafts?.pumpSpeedRpm ?? fields.sipperDecimalText?.pumpSpeedRpm ?? (stored == null ? undefined : String(stored));
 }
 
 function samePumpSpeed(left: string | undefined, right: string | undefined): boolean {

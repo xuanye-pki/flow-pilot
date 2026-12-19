@@ -91,6 +91,14 @@ public sealed record MethodSipperSettings(
     decimal? PumpSpeedRpm = null,
     string? Description = null);
 
+// Exact companion for these four method-level default values only, not per-sample overrides.
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record SipperDecimalText(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FillSeconds = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PurgeSeconds = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DelaySeconds = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PumpSpeedRpm = null);
+
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MethodStirrerSettings(
     [property: JsonRequired] bool Enabled,

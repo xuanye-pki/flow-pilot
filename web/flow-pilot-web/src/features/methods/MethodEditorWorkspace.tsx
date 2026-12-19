@@ -390,12 +390,13 @@ export function MethodEditorWorkspace({
     controller.applyFields(patch);
   }
 
-  function applyFluidics(change: Pick<MethodAccessories, 'sipper' | 'stirrer'>, raw?: SipperDrafts) {
+  function applyFluidics(change: Pick<MethodAccessories, 'sipper' | 'stirrer'>, raw?: SipperDrafts, accepted?: SipperDrafts) {
     controller.session.commitPendingEdit?.();
     const current = controller.store.getState().fields;
     controller.applyFields({
       accessories: { ...current.accessories, ...change },
       ...(raw === undefined ? {} : { sipperDrafts: raw }),
+      ...(accepted === undefined ? {} : { sipperDecimalText: { ...current.sipperDecimalText, ...accepted } }),
     });
   }
 
@@ -951,9 +952,9 @@ export function MethodEditorWorkspace({
                   conflictsWithHolder={fields.accessories?.legacyAutoSampler?.enabled === true}
                   fieldErrors={fieldErrors} focusRef={setFieldRef}
                   onChange={(next, raw) => applyAccessories((current) => changePeltier(current, next, temperature, baseCellCounts), raw)} />}
-                <MethodFluidicsSection capability={fluidicCapability} sipper={sipper} stirrer={stirrer} raw={fields.sipperDrafts}
+                <MethodFluidicsSection capability={fluidicCapability} sipper={sipper} stirrer={stirrer} raw={fields.sipperDrafts} exact={fields.sipperDecimalText}
                   fieldErrors={fieldErrors} focusRef={setFieldRef}
-                  onSipperChange={(value, raw) => applyFluidics({ sipper: value }, raw)}
+                  onSipperChange={(value, raw, accepted) => applyFluidics({ sipper: value }, raw, accepted)}
                   onStirrerChange={(value) => applyFluidics({ stirrer: value })} />
               </Stack>
             )}

@@ -12,8 +12,8 @@ import { FormGrid, FormSection } from '../../shared/ui/forms/FormLayout';
 import { formControlSx } from '../../shared/ui/forms/formStyles';
 import { NumberInput } from '../../shared/ui/inputs/NumberInput';
 import {
-  defaultSipper, defaultStirrer, SIPPER_PATH, STIRRER_PATH, sipperRawNumber,
-  type FluidicsCapability, type SipperDrafts, type SipperSettings, type SipperValue, type StirrerSettings,
+  defaultSipper, defaultStirrer, SIPPER_PATH, STIRRER_PATH, sipperDefaultText,
+  type FluidicsCapability, type SipperDecimalText, type SipperDrafts, type SipperSettings, type SipperValue, type StirrerSettings,
 } from './methodFluidics';
 
 interface Props {
@@ -21,13 +21,14 @@ interface Props {
   sipper?: SipperSettings | null;
   stirrer?: StirrerSettings | null;
   raw?: SipperDrafts;
+  exact?: SipperDecimalText | null;
   fieldErrors: Record<string, string>;
   focusRef: (anchor: string) => (node: HTMLElement | null) => void;
-  onSipperChange: (next: SipperSettings, raw?: SipperDrafts) => void;
+  onSipperChange: (next: SipperSettings, raw?: SipperDrafts, accepted?: SipperDrafts) => void;
   onStirrerChange: (next: StirrerSettings) => void;
 }
 
-export function MethodFluidicsSection({ capability, sipper, stirrer, raw, fieldErrors, focusRef, onSipperChange, onStirrerChange }: Props) {
+export function MethodFluidicsSection({ capability, sipper, stirrer, raw, exact, fieldErrors, focusRef, onSipperChange, onStirrerChange }: Props) {
   const sip = { ...defaultSipper(capability), ...sipper };
   const mix = { ...defaultStirrer, ...stirrer };
   const speed = capability?.sipperPumpSpeed;
@@ -38,11 +39,12 @@ export function MethodFluidicsSection({ capability, sipper, stirrer, raw, fieldE
   const patchStirrer = (change: Partial<StirrerSettings>) => onStirrerChange({ ...mix, ...change });
   const numeric = (field: SipperValue, label: string, min = 0, max = 9999, unitLabel = 's') =>
     <NumberInput label={label} unitLabel={unitLabel} required allowScientificNotation min={min} max={max}
-      value={raw?.[field] ?? String(sip[field] ?? '')}
+      value={raw?.[field] ?? exact?.[field] ?? String(sip[field] ?? '')}
       error={!!error(SIPPER_PATH, field)} helperText={error(SIPPER_PATH, field)} inputRef={anchor(SIPPER_PATH, field)}
       onChange={(text) => {
-        const next = sipperRawNumber(text, min, max);
-        onSipperChange(next === undefined ? sip : { ...sip, [field]: next }, { ...raw, [field]: text });
+        const next = sipperDefaultText(text, min, max);
+        onSipperChange(next === undefined ? sip : { ...sip, [field]: Number(next) }, { ...raw, [field]: text },
+          next === undefined ? undefined : { [field]: next });
       }} />;
   const description = (path: string, label: string, value: string | null | undefined, onChange: (text: string | null) => void) =>
     <TextField label={label} size="small" value={value ?? ''} error={!!error(path, 'description')} helperText={error(path, 'description')}

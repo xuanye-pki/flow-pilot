@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { addSampleRow, EMPTY_SAMPLE_TEMPLATE } from './methodSampleTemplate';
 import { planSamplePaste, samplePasteColumns } from './methodSamplePaste';
 import {
-  activeSipper, defaultSipper, defaultStirrer, sipperDraftIssues, type FluidicsCapability,
+  activeSipper, consistentSipperProjection, defaultSipper, defaultStirrer, sipperDefaultText, sipperDraftIssues,
+  sipperTextForSettings, type FluidicsCapability,
 } from './methodFluidics';
+
+import { defaultScanningQuant, serializeScanningQuantDraft } from './scanningQuantDraft';
 
 const pump: FluidicsCapability = {
   sipperAvailable: true, sipperPumpSpeed: { minRpm: 0.01, maxRpm: 100 }, stirrerSpeeds: ['Stop', 'Low', 'Medium', 'High'],
@@ -30,6 +33,31 @@ describe('Sipper and magnetic stirrer reference editor choices', () => {
       .toBe('configuration.accessories.sipper.fillSeconds');
     expect(sipperDraftIssues(active, { pumpSpeedRpm: '0.0100000000000000000000', fillSeconds: '9.999e3' })).toEqual([]);
     expect(sipperDraftIssues({ ...active, enabled: false }, { pumpSpeedRpm: 'bad' })).toEqual([]);
+  });
+
+  it('accepts only the four canonical leaves and combines CLR-maximum optical and hidden Sipper numbers safely', () => {
+    const max = '79228162514264337593543950335';
+    const small = '0.0000000000000000000000000001';
+    const sipper = { enabled: false, fillSeconds: 1e-28, pumpSpeedRpm: Number(max) };
+    const configuration = { ...defaultScanningQuant('Lambda 365+'), accessories: { sipper } };
+    configuration.acquisition.speedNmPerMin = Number(max);
+    const sipperDecimalText = { fillSeconds: small, pumpSpeedRpm: max };
+    const scanningQuantDecimalText = { startWavelengthNm: '200', endWavelengthNm: '400', intervalNm: '1', speedNmPerMin: max, analyticalWavelengthNm: '255' };
+    const command = { name: 'Fixture', configuration, scanningQuantDecimalText, sipperDecimalText };
+    expect(consistentSipperProjection(sipper, sipperDecimalText)).toBe(true);
+    for (const malformed of [undefined, {}, { ...sipperDecimalText, pumpSpeedRpm: '25' }, { ...sipperDecimalText, purgeSeconds: '0' },
+      { ...sipperDecimalText, delaySeconds: 0 }, { ...sipperDecimalText, foreign: '0' },
+      { ...sipperDecimalText, pumpSpeedRpm: '7.922816251426434e+28' }])
+      expect(consistentSipperProjection(sipper, malformed)).toBe(false);
+    expect(consistentSipperProjection({ enabled: false }, undefined)).toBe(true);
+    expect(sipperDefaultText('0.00000000000000000000000000001')).toBeUndefined();
+    expect(sipperDefaultText('1e-28')).toBe(small);
+    const wire = serializeScanningQuantDraft(command);
+    expect(JSON.parse(wire)).toEqual(command);
+    expect(wire).toContain('"pumpSpeedRpm":' + max);
+    expect(wire).toContain('"speedNmPerMin":' + max);
+    expect(wire).not.toContain('e+28');
+    expect(sipperTextForSettings(sipper, sipperDecimalText)).toEqual(sipperDecimalText);
   });
 
   it('preserves exact Sipper override lexemes and blocks inactive headers and invalid rows before editing names', () => {
