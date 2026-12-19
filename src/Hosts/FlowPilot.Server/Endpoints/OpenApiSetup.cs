@@ -93,6 +93,14 @@ public static class OpenApiSetup
                     (schema.Required ??= new HashSet<string>(StringComparer.Ordinal)).Add("methodType");
                 }
 
+                if (context.JsonTypeInfo.Type == typeof(MethodSampleTemplateRow) &&
+                    schema.Properties?.TryGetValue("values", out var sampleValues) == true &&
+                    sampleValues is OpenApiSchema { AdditionalProperties: OpenApiSchema valueSchema })
+                {
+                    // ASP.NET does not infer nullable element values inside this dictionary.
+                    valueSchema.Type = JsonSchemaType.String | JsonSchemaType.Null;
+                }
+
                 if (context.JsonTypeInfo.Type == typeof(WorkflowNode) && schema.Properties is { } properties)
                 {
                     var formula = await context.GetOrCreateSchemaAsync(typeof(WorkflowFormula), null, ct);

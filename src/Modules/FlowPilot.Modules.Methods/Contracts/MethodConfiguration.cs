@@ -13,6 +13,12 @@ public abstract record MethodConfiguration(
     [property: JsonRequired] int SchemaVersion,
     [property: JsonRequired] string InstrumentModel)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MethodSampleTemplate? SampleTemplate { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MethodProcessingConfiguration? Processing { get; init; }
+
     [JsonIgnore]
     public string Type => this switch
     {
@@ -28,8 +34,23 @@ public abstract record MethodConfiguration(
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ScanMethodConfiguration(int SchemaVersion, string InstrumentModel,
-    [property: JsonRequired] MpWavelengthScanParameters Acquisition)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MpWavelengthScanParameters? Acquisition = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ReferenceScanAcquisition? ReferenceAcquisition = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Use100Baseline = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Use0Baseline = false)
     : MethodConfiguration(SchemaVersion, InstrumentModel);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ReferenceScanAcquisition(
+    [property: JsonRequired] decimal StartWavelengthNm,
+    [property: JsonRequired] decimal EndWavelengthNm,
+    [property: JsonRequired] decimal IntervalNm,
+    [property: JsonRequired] decimal SpeedNmPerMin,
+    [property: JsonRequired] string MeasurementMode,
+    [property: JsonRequired] decimal SlitBandwidthNm,
+    [property: JsonRequired] bool UvLampEnabled,
+    [property: JsonRequired] bool VisibleLampEnabled,
+    [property: JsonRequired] decimal? LampSwitchWavelengthNm);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ScanningQuantMethodConfiguration(int SchemaVersion, string InstrumentModel,

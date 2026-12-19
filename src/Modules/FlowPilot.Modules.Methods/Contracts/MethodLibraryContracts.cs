@@ -10,6 +10,16 @@ public sealed record RenameMethodFolderRequest(string? Name);
 
 public sealed record MoveMethodFolderRequest([property: JsonRequired] Guid? ParentFolderId);
 
+public sealed record MethodFolderPermissions(bool CanDelete);
+
+public sealed record MethodFolderDeleteImpact(
+    [property: JsonRequired] Guid[] FolderIds,
+    [property: JsonRequired] Guid[] MethodIds);
+
+public sealed record DeleteMethodFolderRequest(
+    [property: JsonRequired] Guid? ReassignFolderId,
+    [property: JsonRequired] MethodFolderDeleteImpact ExpectedImpact);
+
 public sealed record MoveMethodRequest([property: JsonRequired] Guid? FolderId);
 
 public enum MethodLibraryError
@@ -21,6 +31,8 @@ public enum MethodLibraryError
     InvalidFolderMove,
     MethodNotFound,
     FolderUnchanged,
+    InvalidFolderDeletePreview,
+    FolderDeleteImpactChanged,
 }
 
 public sealed record MethodLibraryResult<T>(T? Value = null, MethodLibraryError? Error = null) where T : class;

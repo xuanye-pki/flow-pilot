@@ -1,6 +1,6 @@
 import { ApiError, requireData } from '../../infrastructure/http/apiError';
 import { createApiClient, type ApiHttpClient } from '../../infrastructure/http/client';
-import type { components } from '../../infrastructure/http/generated/schema';
+import type { components, operations } from '../../infrastructure/http/generated/schema';
 
 type Schemas = components['schemas'];
 
@@ -12,11 +12,16 @@ export type WavelengthScanMethodRevisionSummary = Schemas['WavelengthScanMethodR
 export type WavelengthScanMethodDetail = Schemas['WavelengthScanMethodDetail'];
 export type WavelengthScanMethodRevision = Schemas['WavelengthScanMethodRevision'];
 export type ScanConfiguration = Schemas['MethodConfigurationScanMethodConfiguration'] & { methodType: 'Scan' };
+export type ReferenceScanProfile = Schemas['ReferenceScanProfile'];
 export type Lambda35PeakCapabilities = Schemas['Lambda35PeakCapabilities'];
 export type CreateMethodPayload = Schemas['CreateMethodDraftRequest'];
 export type SaveMethodDraftPayload = Schemas['SaveMethodDraftRequest'];
 export type ValidateMethodPayload = Schemas['ValidateMethodDraftRequest'];
 export type MethodFolder = Schemas['MethodFolderSummary'];
+export type MethodLibraryPage = Schemas['MethodLibraryPage'];
+export type MethodLibraryQuery = NonNullable<operations['BrowseMethodLibrary']['parameters']['query']>;
+export type MethodFolderPermissions = Schemas['MethodFolderPermissions'];
+export type MethodFolderDeleteImpact = Schemas['MethodFolderDeleteImpact'];
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -105,10 +110,17 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
       const { data } = await http.GET('/api/methods/capabilities/lambda35-peak');
       return requireData(data);
     },
+    getReferenceScanProfile: async (instrumentModel: string): Promise<ReferenceScanProfile> =>
+      runMethodCommand(http.GET('/api/methods/capabilities/reference-scan', { params: { query: { instrumentModel } } })),
     list: async (query?: string): Promise<WavelengthScanMethodSummary[]> => {
       const trimmed = query?.trim();
       const { data } = await http.GET('/api/methods', trimmed ? { params: { query: { query: trimmed } } } : undefined);
       return requireData(data);
+    },
+    browseLibrary: async (query: MethodLibraryQuery): Promise<MethodLibraryPage> =>
+      runMethodCommand(http.GET('/api/methods/library', { params: { query } })),
+    setFavorite: async (methodId: string, isFavorite: boolean): Promise<void> => {
+      await http.PUT('/api/methods/{methodId}/favorite', { params: { path: { methodId } }, body: { isFavorite } });
     },
     listFolders: async (): Promise<MethodFolder[]> => runMethodCommand(http.GET('/api/methods/folders')),
     createFolder: async (name: string, parentFolderId: string | null): Promise<MethodFolder> =>
@@ -117,6 +129,12 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
       runMethodCommand(http.PUT('/api/methods/folders/{folderId}', { params: { path: { folderId } }, body: { name } })),
     moveFolder: async (folderId: string, parentFolderId: string | null): Promise<MethodFolder> =>
       runMethodCommand(http.PUT('/api/methods/folders/{folderId}/parent', { params: { path: { folderId } }, body: { parentFolderId } })),
+    getFolderPermissions: async (): Promise<MethodFolderPermissions> =>
+      runMethodCommand(http.GET('/api/methods/folders/permissions')),
+    getFolderDeleteImpact: async (folderId: string): Promise<MethodFolderDeleteImpact> =>
+      runMethodCommand(http.GET('/api/methods/folders/{folderId}/deletion-preview', { params: { path: { folderId } } })),
+    deleteFolder: async (folderId: string, reassignFolderId: string | null, expectedImpact: MethodFolderDeleteImpact): Promise<MethodFolderDeleteImpact> =>
+      runMethodCommand(http.DELETE('/api/methods/folders/{folderId}', { params: { path: { folderId } }, body: { reassignFolderId, expectedImpact } })),
     moveMethod: async (methodId: string, folderId: string | null): Promise<WavelengthScanMethodSummary> =>
       runMethodCommand(http.PUT('/api/methods/{methodId}/folder', { params: { path: { methodId } }, body: { folderId } })),
     create: async (payload: CreateMethodPayload): Promise<WavelengthScanMethodDetail> =>
@@ -155,5 +173,5 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
 }
 
 type FullMethodApiClient = ReturnType<typeof createMethodApiClient>;
-type LibraryCommands = 'listFolders' | 'createFolder' | 'renameFolder' | 'moveFolder' | 'moveMethod';
+type LibraryCommands = 'browseLibrary' | 'setFavorite' | 'listFolders' | 'createFolder' | 'renameFolder' | 'moveFolder' | 'getFolderPermissions' | 'getFolderDeleteImpact' | 'deleteFolder' | 'moveMethod' | 'getReferenceScanProfile';
 export type MethodApiClient = Omit<FullMethodApiClient, LibraryCommands> & Partial<Pick<FullMethodApiClient, LibraryCommands>>;

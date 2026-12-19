@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useTheme } from '@mui/material/styles';
 import { themeQuartz } from 'ag-grid-community';
-import { colors, radii, spacing, typography } from '../../shared/tokens/designTokens';
+import { colors, radii, spacing, typography } from '../tokens/designTokens';
 
 export function useWorkbenchGrid(dense: boolean) {
   const { palette } = useTheme();

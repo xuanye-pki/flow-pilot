@@ -14,7 +14,8 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import CloseOutlinedIcon from '@mui/icons-material/CloseOutlined';
 import NoteAddOutlinedIcon from '@mui/icons-material/NoteAddOutlined';
-import type { NewMethodDraft } from './methodEditorStore';
+import MenuItem from '@mui/material/MenuItem';
+import { nativeScanModel, scanModels, type NewMethodDraft } from './methodEditorStore';
 import { methodTypeLabels } from './methodTypes';
 
 interface NewMethodDialogProps {
@@ -28,6 +29,7 @@ interface NewMethodDialogProps {
 // Nothing is persisted here; the method is created on its first draft save.
 export function NewMethodDialog({ onClose, onCreate, folderPicker, destinationSummary, destinationReady = true }: NewMethodDialogProps) {
   const [methodType, setMethodType] = useState('Scan');
+  const [model, setModel] = useState<typeof scanModels[number]>(nativeScanModel);
   const [name, setName] = useState('');
 
   return (
@@ -39,7 +41,9 @@ export function NewMethodDialog({ onClose, onCreate, folderPicker, destinationSu
       onClose={onClose}
       onSubmit={(event) => {
         event.preventDefault();
-        if (name.trim() && destinationReady && methodType === 'Scan') onCreate({ methodType, name: name.trim() });
+        if (name.trim() && destinationReady && methodType === 'Scan') {
+          onCreate({ methodType, name: name.trim(), ...(model === nativeScanModel ? {} : { instrumentModel: model }) });
+        }
       }}
       slotProps={{ paper: { component: 'form', sx: folderPicker ? { height: 'min(580px, calc(100dvh - 48px))' } : undefined } }}
     >
@@ -71,6 +75,13 @@ export function NewMethodDialog({ onClose, onCreate, folderPicker, destinationSu
               ))}
             </RadioGroup>
           </FormControl>
+          <TextField label="目标仪器型号" select fullWidth size="small" value={model}
+            onChange={(event) => {
+              const selection = scanModels.find((item) => item === event.target.value);
+              if (selection) setModel(selection);
+            }}>
+            {scanModels.map((item) => <MenuItem key={item} value={item}>{item}</MenuItem>)}
+          </TextField>
           <TextField label="方法名称" name="name" autoFocus required fullWidth
             value={name} onChange={(event) => setName(event.target.value)} slotProps={{ htmlInput: { maxLength: 200 } }} />
         </Stack>

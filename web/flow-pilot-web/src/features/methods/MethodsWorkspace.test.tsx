@@ -1,3 +1,4 @@
+import { mockPagedMethodLibrary } from './methodLibraryTestFixture';
 import { scanConfiguration, type ScanMethodDetail } from './methodEditorStore';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -162,8 +163,8 @@ function createFakeMethodServer(initialMethods: ScanMethodDetail[] = []): {
         description: payload.description ?? null,
         draftVersion: existing.draftVersion + 1,
         configuration: requireScan(payload.configuration),
-        effectiveLampSwitchWavelengthNm: requireScan(payload.configuration).acquisition.uvLampEnabled && requireScan(payload.configuration).acquisition.visibleLampEnabled
-          ? requireScan(payload.configuration).acquisition.lampSwitchWavelengthNm
+        effectiveLampSwitchWavelengthNm: requireScan(payload.configuration).acquisition!.uvLampEnabled && requireScan(payload.configuration).acquisition!.visibleLampEnabled
+          ? requireScan(payload.configuration).acquisition!.lampSwitchWavelengthNm
           : null,
         hasUnpublishedChanges: true,
         updatedAtUtc: '2026-12-07T08:05:00Z',
@@ -171,7 +172,7 @@ function createFakeMethodServer(initialMethods: ScanMethodDetail[] = []): {
       methods.set(methodId, updated);
       return structuredClone(updated);
     }),
-    validate: vi.fn(async (_methodId, payload) => validateParams(payload.name, requireScan(payload.configuration).acquisition)),
+    validate: vi.fn(async (_methodId, payload) => validateParams(payload.name, requireScan(payload.configuration).acquisition!)),
     publish: vi.fn(async (methodId, expectedDraftVersion) => {
       const existing = methods.get(methodId)!;
       if (existing.draftVersion !== expectedDraftVersion) {
@@ -184,7 +185,7 @@ function createFakeMethodServer(initialMethods: ScanMethodDetail[] = []): {
           structuredClone(existing),
         );
       }
-      const validation = validateParams(existing.name, existing.configuration.acquisition);
+      const validation = validateParams(existing.name, existing.configuration.acquisition!);
       const revNum = existing.revisions.length + 1;
       const rev: WavelengthScanMethodRevision = {
         revisionId: `rev-${methodId}-${revNum}`,
@@ -196,11 +197,11 @@ function createFakeMethodServer(initialMethods: ScanMethodDetail[] = []): {
         methodType: existing.methodType,
         revisionNumber: revNum,
         draftVersion: expectedDraftVersion,
-        parameters: structuredClone(existing.configuration.acquisition),
+        parameters: structuredClone(existing.configuration.acquisition!),
         effectiveLampSwitchWavelengthNm: validation.effectiveLampSwitchWavelengthNm,
         expectedPointCount: validation.expectedPointCount ?? 201,
         scanSpeedNmPerMin: 987.5,
-        resultUnit: existing.configuration.acquisition.measurementMode === 'Absorbance' ? 'A' : '%T',
+        resultUnit: existing.configuration.acquisition!.measurementMode === 'Absorbance' ? 'A' : '%T',
         semanticDigest: `digest-${revNum}`,
         publication: {
           configuration: structuredClone(existing.configuration),
@@ -243,6 +244,7 @@ function createFakeMethodServer(initialMethods: ScanMethodDetail[] = []): {
     getRevision: vi.fn(async (revisionId) => structuredClone(revisions.get(revisionId)!)),
   };
 
+  mockPagedMethodLibrary(api, row => methods.get(row.methodId)?.configuration.instrumentModel ?? 'Lambda 35 Peak');
   return { api, methods, revisions };
 }
 
@@ -325,7 +327,8 @@ describe('Method Library and Editor Workspaces', () => {
     ]);
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
     await user.click(within(screen.getByRole('navigation', { name: '工作台活动栏' })).getByRole('button', { name: '打开 方法库' }));
-    await user.click(await screen.findByRole('button', { name: '打开文件夹 区域' }));
+    await user.click(await screen.findByText('方法文件夹', { exact: true }));
+    await user.click(screen.getByRole('button', { name: '打开文件夹 区域' }));
     await user.click(screen.getByRole('button', { name: '打开文件夹 质控' }));
     expect(screen.getByRole('tree', { name: '方法库目录树' })).toBeInTheDocument();
     expect(screen.getByRole('separator', { name: '调整目录和方法列表宽度' })).toBeInTheDocument();
@@ -352,7 +355,7 @@ describe('Method Library and Editor Workspaces', () => {
     expect(screen.getByRole('button', { name: '卡片' })).toHaveAttribute('aria-pressed', 'true');
     const card = screen.getByRole('button', { name: '打开 嵌套目录方法' }).closest('[tabindex="0"]:not(button)') as HTMLElement;
     card.focus();
-    await user.keyboard('{Enter}');
+    await user.keyboard(' ');
     const details = () => within(screen.getByLabelText('方法详情'));
     expect(details().getByRole('heading', { name: '嵌套目录方法' })).toBeInTheDocument();
     await user.click(details().getByRole('button', { name: '关闭详情' }));
@@ -362,7 +365,6 @@ describe('Method Library and Editor Workspaces', () => {
 
     await user.click(screen.getByRole('button', { name: '收藏 嵌套目录方法' }));
     expect(screen.getByRole('button', { name: '取消收藏 嵌套目录方法' })).toHaveAttribute('aria-pressed', 'true');
-    localStorage.removeItem('flow-pilot-method-favorites');
     await user.click(within(screen.getByLabelText('当前目录路径')).getByRole('button', { name: '方法库' }));
     expect(details().getByText('选择一个方法或文件夹查看详情。')).toBeInTheDocument();
   }, 15000);
@@ -431,7 +433,7 @@ describe('Method Library and Editor Workspaces', () => {
 
     // Switch back to Method Library tab and create second method
     await user.click(screen.getByRole('tab', { name: '方法库' }));
-    expect(within(await screen.findByRole('table', { name: '方法库列表' })).getByText('Scan')).toBeInTheDocument();
+    expect(within(await screen.findByRole('grid', { name: '方法库列表' })).getByText('Scan')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '新建方法' }));
     dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
     expect(dialog.getByRole('radio', { name: 'Scan' })).toBeChecked();
@@ -453,7 +455,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.keyboard('M-002');
     expect(search).toHaveValue('M-002');
     await waitFor(() => {
-      const table = within(libraryPanel()).getByRole('table', { name: '方法库列表' });
+      const table = within(libraryPanel()).getByRole('grid', { name: '方法库列表' });
       expect(within(table).getByText('M-002')).toBeInTheDocument();
       expect(within(table).queryByText('M-001')).not.toBeInTheDocument();
     });
@@ -463,7 +465,7 @@ describe('Method Library and Editor Workspaces', () => {
     expect(await within(libraryPanel()).findByText(/未找到匹配的方法/)).toBeInTheDocument();
   }, 25_000);
 
-  it('keeps two independent method sessions, deduplicates tab open, validates with invalidation and single-lamp notice', async () => {
+  it('isolates half-entered values, focus, async saves and validation between method tabs', async () => {
     const user = userEvent.setup();
     const m1: ScanMethodDetail = {
       methodId: 'm1',
@@ -498,7 +500,14 @@ describe('Method Library and Editor Workspaces', () => {
       description: '说明乙',
     };
 
-    const { api } = createFakeMethodServer([m1, m2]);
+    const { api, methods } = createFakeMethodServer([m1, m2]);
+    let completeASave!: () => void;
+    const pendingA = new Promise<void>((resolve) => { completeASave = resolve; });
+    const saveDraft = api.saveDraft;
+    api.saveDraft = vi.fn(async (id, payload) => {
+      if (id === m1.methodId) await pendingA;
+      return saveDraft(id, payload);
+    });
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
 
     const activity = within(screen.getByRole('navigation', { name: '工作台活动栏' }));
@@ -506,24 +515,76 @@ describe('Method Library and Editor Workspaces', () => {
     const tabs = within(screen.getByRole('tablist', { name: '工作台文档' }));
     const activePanel = () => screen.getByRole('tabpanel');
 
-    // Open Method 1 and edit start wavelength
+    const wave = () => within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' });
+    const tabA = () => tabs.getByRole('tab', { name: '方法甲' });
+    const tabB = () => tabs.getByRole('tab', { name: '方法乙' });
+    const saveActive = () => within(activePanel()).getByRole('button', { name: '保存草稿' });
+
     await user.click(await within(activePanel()).findByRole('button', { name: '打开 方法甲' }));
     await within(activePanel()).findByDisplayValue('方法甲');
     await user.click(within(activePanel()).getByRole('button', { name: '采集' }));
-    fireEvent.change(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' }), { target: { value: '750' } });
+    await user.clear(wave());
+    await user.type(wave(), '750.');
 
-    // Open Method 2 -> independent draft
+    // Save B while A has an incomplete decimal, then return to A's field.
     await user.click(tabs.getByRole('tab', { name: '方法库' }));
     await user.click(within(activePanel()).getByRole('button', { name: '打开 方法乙' }));
     await within(activePanel()).findByDisplayValue('方法乙');
     await user.click(within(activePanel()).getByRole('button', { name: '采集' }));
-    expect(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' })).toHaveValue('600');
+    expect(wave()).toHaveValue('600');
+    fireEvent.change(wave(), { target: { value: '725' } });
+    await user.click(saveActive());
+    await within(activePanel()).findByText(/草稿已保存/);
+    expect(methods.get('m2')?.configuration.acquisition?.startWavelengthNm).toBe(725);
 
-    // Re-opening Method 1 from library deduplicates tab and preserves unsaved edit 750
+    await user.click(tabA());
+    expect(wave()).toHaveValue('750.');
+    expect(wave()).toHaveFocus();
+    expect(tabA().closest('.wb-tab')).toHaveAttribute('data-dirty', 'true');
+    expect(tabB().closest('.wb-tab')).not.toHaveAttribute('data-dirty');
+
+    // Keyboard tab-strip navigation still retains focus within the tab strip.
+    tabA().focus();
+    await user.keyboard('{ArrowRight}');
+    expect(tabB()).toHaveFocus();
+    expect(tabB()).toHaveAttribute('aria-selected', 'true');
+    await user.keyboard('{ArrowLeft}');
+    expect(tabA()).toHaveFocus();
+    expect(tabA()).toHaveAttribute('aria-selected', 'true');
+
+    const originalTab = tabA();
     await user.click(tabs.getByRole('tab', { name: '方法库' }));
     await user.click(within(activePanel()).getByRole('button', { name: '打开 方法甲' }));
-    expect(tabs.getAllByRole('tab').filter((t) => t.textContent === '方法甲')).toHaveLength(1);
-    expect(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' })).toHaveValue('750');
+    expect(tabs.getAllByRole('tab', { name: '方法甲' })).toHaveLength(1);
+    // The library inspector also queries method detail; the editor identity and raw value are the contract.
+    expect(tabA()).toBe(originalTab);
+    expect(wave()).toHaveValue('750.');
+    expect(wave()).toHaveFocus();
+
+    // Reselecting the already active A from the overflow popover restores its field
+    // after the modal focus trap has gone away, rather than focusing the popup button.
+    await user.click(screen.getByRole('button', { name: '所有已打开页签' }));
+    const openTabs = screen.getByRole('dialog', { name: '所有已打开页签' });
+    await user.click(within(openTabs).getByRole('button', { name: '方法甲' }));
+    await waitFor(() => expect(wave()).toHaveFocus());
+
+    // A's completion updates its persisted baseline while B stays active. A's later
+    // work remains in A; neither that text nor the response can cross to B.
+    fireEvent.change(wave(), { target: { value: '750' } });
+    await user.click(saveActive());
+    await waitFor(() => expect(api.saveDraft).toHaveBeenCalledWith('m1', expect.anything()));
+    fireEvent.change(wave(), { target: { value: '755' } });
+    await user.click(tabB());
+    expect(wave()).toHaveValue('725');
+    completeASave();
+    await waitFor(() => expect(methods.get('m1')?.configuration.acquisition?.startWavelengthNm).toBe(750));
+    expect(tabB()).toHaveAttribute('aria-selected', 'true');
+    expect(wave()).toHaveValue('725');
+
+    await user.click(tabA());
+    await within(activePanel()).findByText(/当前工作副本仍包含后续未保存修改/);
+    expect(wave()).toHaveValue('755');
+    expect(tabA().closest('.wb-tab')).toHaveAttribute('data-dirty', 'true');
 
     // Speed-interval mismatch -> validate -> field error; then edit invalidates validation
     await user.click(within(activePanel()).getByRole('combobox', { name: '扫描速度 (nm/min)' }));
@@ -635,6 +696,89 @@ describe('Method Library and Editor Workspaces', () => {
     expect(within(activePanel()).getByText(/987.5 nm\/min/)).toBeInTheDocument();
     expect(within(activePanel()).getByText('fixture-frozen-capabilities')).toBeInTheDocument();
     expect(within(activePanel()).getByText('fixture-operator')).toBeInTheDocument();
+    expect(within(activePanel()).queryByRole('button', { name: '保存草稿' })).not.toBeInTheDocument();
+    await user.keyboard('{Control>}s{/Control}');
+    expect(api.saveDraft).toHaveBeenCalledTimes(1);
+  }, 20_000);
+
+  it('routes button, shortcut and modal save to current raw input; issues and section counts share focus targets', async () => {
+    const user = userEvent.setup();
+    const { api } = createFakeMethodServer();
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+    const active = () => within(screen.getByRole('tabpanel'));
+    const scanField = () => active().getByRole('textbox', { name: '起始波长 (nm)' });
+    await user.click(screen.getByRole('button', { name: '打开 方法库' }));
+    await user.click(await active().findByRole('button', { name: '新建方法' }));
+    const create = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    await user.type(create.getByRole('textbox', { name: '方法名称' }), '校验路径');
+    await user.click(create.getByRole('button', { name: '创建并打开编辑器' }));
+    await user.click(await active().findByRole('button', { name: '采集' }));
+    scanField().focus();
+    fireEvent.change(scanField(), { target: { value: '712.' } });
+    const inspector = () => within(active().getByRole('complementary', { name: '方法检查器' }));
+    expect(inspector().getByRole('heading', { name: '问题 (1)' })).toBeInTheDocument();
+    expect(active().getByRole('button', { name: '采集' })).toHaveAccessibleDescription('1 项问题');
+
+    // A focused text input owns native undo; document history runs only outside it.
+    const textUndo = fireEvent.keyDown(scanField(), { key: 'z', ctrlKey: true });
+    expect(textUndo).toBe(true);
+    expect(scanField()).toHaveValue('712.');
+    await user.keyboard('{Control>}s{/Control}');
+    expect(scanField()).toHaveValue('712.');
+    expect(api.create).not.toHaveBeenCalled();
+    expect(scanField()).toHaveAccessibleDescription(/起始波长必须为有效数值/);
+
+    await user.click(active().getByRole('button', { name: '保存草稿' }));
+    expect(api.create).not.toHaveBeenCalled();
+    await user.click(active().getByRole('button', { name: '常规' }));
+    await user.click(inspector().getByRole('button', { name: '起始波长必须为有效数值。' }));
+    expect(scanField()).toHaveFocus();
+    expect(scanField()).toHaveValue('712.');
+
+    const close = screen.getByRole('button', { name: '关闭 校验路径' });
+    await user.click(close);
+    const modal = within(await screen.findByRole('dialog', { name: /保存 校验路径 的草稿/ }));
+    modal.getByRole('button', { name: '取消关闭' }).focus();
+    await user.keyboard('{Control>}zs{/Control}');
+    expect(api.create).not.toHaveBeenCalled();
+    await user.click(modal.getByRole('button', { name: '保存并关闭' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.create).not.toHaveBeenCalled();
+    expect(scanField()).toHaveValue('712.');
+
+    await user.click(active().getByRole('button', { name: '撤销' }));
+    expect(scanField()).toHaveValue('600');
+    expect(inspector().getByRole('heading', { name: '问题 (0)' })).toBeInTheDocument();
+    await user.keyboard('{Control>}{Shift>}z{/Shift}{/Control}');
+    expect(scanField()).toHaveValue('712.');
+    expect(inspector().getByRole('heading', { name: '问题 (1)' })).toBeInTheDocument();
+    const lamp = active().getByRole('checkbox', { name: 'UV 灯（氘灯）' });
+    lamp.focus();
+    await user.keyboard(' ');
+    expect(lamp).not.toBeChecked();
+    expect(lamp).toHaveFocus();
+    await user.keyboard('{Control>}z{/Control}');
+    expect(lamp).toBeChecked();
+    expect(lamp).toHaveFocus();
+    await user.keyboard('{Control>}y{/Control}');
+    expect(lamp).not.toBeChecked();
+    await user.keyboard('{Control>}z{/Control}');
+    expect(lamp).toBeChecked();
+
+    fireEvent.change(scanField(), { target: { value: '712.25' } });
+    vi.mocked(api.create).mockRejectedValueOnce(new MethodCommandError(400, 'FolderDoesNotExist', '文件夹已不存在。', [
+      { field: 'folderId', code: 'FolderDoesNotExist', message: '文件夹已不存在。', severity: 'error' },
+    ]));
+    await user.keyboard('{Control>}s{/Control}');
+    expect(await inspector().findByText('文件夹已不存在。')).toBeInTheDocument();
+    expect(inspector().queryByRole('button', { name: '文件夹已不存在。' })).not.toBeInTheDocument();
+    expect(active().getByRole('button', { name: '采集' })).not.toHaveAttribute('aria-description');
+    expect(active().getByRole('button', { name: '常规' })).not.toHaveAttribute('aria-description');
+    await user.keyboard('{Control>}s{/Control}');
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(2));
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
+      configuration: expect.objectContaining({ acquisition: expect.objectContaining({ startWavelengthNm: 712.25 }) }),
+    }));
   }, 20_000);
 
   it('guards dirty method close with consequence notice, keeps tab open on save failure or conflict, and supports discard/cancel', async () => {
@@ -704,7 +848,7 @@ describe('Method Library and Editor Workspaces', () => {
       ...m1,
       draftVersion: 2,
       name: '方法甲-服务端更新',
-      configuration: scanConfiguration({ ...m1.configuration.acquisition, endWavelengthNm: 320 }),
+      configuration: scanConfiguration({ ...m1.configuration.acquisition!, endWavelengthNm: 320 }),
     });
 
     await user.click(screen.getByRole('button', { name: '关闭 方法甲' }));
@@ -797,7 +941,7 @@ describe('Method Library and Editor Workspaces', () => {
       description: '服务端修改说明',
       hasUnpublishedChanges: true,
       configuration: scanConfiguration({
-        ...m1.configuration.acquisition,
+        ...m1.configuration.acquisition!,
         endWavelengthNm: 350,
         slitBandwidthNm: 4,
       }),
@@ -843,12 +987,12 @@ describe('Method Library and Editor Workspaces', () => {
 
     // Method Library lists M-002 and M-001 (with V1 intact)
     await user.click(screen.getByRole('tab', { name: '方法库' }));
-    const libTable = await within(activePanel()).findByRole('table', { name: '方法库列表' });
+    const libTable = await within(activePanel()).findByRole('grid', { name: '方法库列表' });
     expect(within(libTable).getAllByRole('row')).toHaveLength(3);
     const librarySearch = within(activePanel()).getByRole('textbox', { name: '搜索方法' });
     librarySearch.focus();
     await user.keyboard('M-002');
-    const resultsTable = () => within(within(activePanel()).getByRole('table', { name: '方法库列表' }));
+    const resultsTable = () => within(within(activePanel()).getByRole('grid', { name: '方法库列表' }));
     await waitFor(() => expect(resultsTable().getByText('M-002')).toBeInTheDocument());
     await user.clear(librarySearch);
     librarySearch.focus();
@@ -862,7 +1006,7 @@ describe('Method Library and Editor Workspaces', () => {
     methods.set('m1', {
       ...methods.get('m1')!,
       draftVersion: 3,
-      configuration: scanConfiguration({ ...m1.configuration.acquisition, startWavelengthNm: 680, endWavelengthNm: 350 }),
+      configuration: scanConfiguration({ ...m1.configuration.acquisition!, startWavelengthNm: 680, endWavelengthNm: 350 }),
     });
 
     await user.click(within(activePanel()).getByRole('button', { name: '保存草稿' }));
@@ -948,7 +1092,7 @@ describe('Method Library and Editor Workspaces', () => {
     const serverV2 = {
       ...m1,
       draftVersion: 2,
-      configuration: scanConfiguration({ ...m1.configuration.acquisition, endWavelengthNm: 360 }),
+      configuration: scanConfiguration({ ...m1.configuration.acquisition!, endWavelengthNm: 360 }),
     };
     methods.set('m1', serverV2);
     rejectDeferredSave(new MethodCommandError(409, 'MethodDraftVersionConflict', '版本冲突', [], 2, serverV2));
@@ -1011,7 +1155,7 @@ describe('Method Library and Editor Workspaces', () => {
     methods.set('m1', {
       ...m1,
       draftVersion: 2,
-      configuration: scanConfiguration({ ...m1.configuration.acquisition, startWavelengthNm: 640 }),
+      configuration: scanConfiguration({ ...m1.configuration.acquisition!, startWavelengthNm: 640 }),
     });
 
     await user.click(within(activePanel()).getByRole('button', { name: '发布' }));
@@ -1053,7 +1197,7 @@ describe('Method Library and Editor Workspaces', () => {
 
     await user.click(within(activePanel()).getByRole('button', { name: '保存草稿' }));
     await waitFor(() => {
-      expect(methods.get('method-1')?.configuration.acquisition.measurementMode).toBe('PercentTransmittance');
+      expect(methods.get('method-1')?.configuration.acquisition!.measurementMode).toBe('PercentTransmittance');
     });
 
     await user.click(within(activePanel()).getByRole('button', { name: '发布' }));

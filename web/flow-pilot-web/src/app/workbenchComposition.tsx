@@ -17,7 +17,7 @@ import { useAcquisitionConsole, type AcquisitionClients } from '../features/meas
 import { createMethodApiClient, type MethodApiClient } from '../features/methods/methodApi';
 import { createMethodEditorController, type NewMethodDraft } from '../features/methods/methodEditorStore';
 import { MethodEditorWorkspace } from '../features/methods/MethodEditorWorkspace';
-import { MethodLibraryWorkspace } from '../features/methods/MethodLibraryWorkspace';
+import { MethodLibraryWorkspace, methodsListKey } from '../features/methods/MethodLibraryWorkspace';
 import { MethodRevisionDocument } from '../features/methods/MethodRevisionDocument';
 import { createWorkflowClient } from '../features/workflows/designer/workflowClient';
 import { createWorkflowDocument } from '../features/workflows/designer/workflowDocument';
@@ -35,6 +35,7 @@ interface WorkspaceView {
   runtime: AcquisitionConsole;
   dense: boolean;
   visible: boolean;
+  editorFocusRequest?: number;
   openDocument: (document: WorkbenchDocument) => void;
 }
 
@@ -182,11 +183,11 @@ function createWorkbenchComposition(
   const persistedMethodKeys = new Map<string, string>();
   let newMethodSeq = 0;
 
-  function openMethod(method: { methodId: string; name: string }) {
+  function openMethod(method: { methodId: string; name: string }, activate: WorkspaceView['openDocument']) {
     const keys = [`method:${method.methodId}`, persistedMethodKeys.get(method.methodId)];
     const existing = documents.getState().documents.find((doc) => keys.includes(doc.key));
     if (existing) {
-      documents.getState().open(existing);
+      activate(existing);
       return;
     }
     openMethodEditor(`method:${method.methodId}`, method.name, method.methodId);
@@ -205,8 +206,12 @@ function createWorkbenchComposition(
         documents.getState().updateTitle(key, title);
         documents.getState().setDirty(key, dirty);
       },
-      undefined,
+      () => {
+        const id = controller.store.getState().methodId;
+        if (persistedMethodKeys.get(id) === key) persistedMethodKeys.delete(id);
+      },
       (saved) => persistedMethodKeys.set(saved.methodId, key),
+      () => { void query.invalidateQueries({ queryKey: methodsListKey }); },
     );
     documents.getState().open({
       key,
@@ -214,10 +219,11 @@ function createWorkbenchComposition(
       navigationKey: 'methods',
       dirty: false,
       session: controller.session,
-      render: ({ runtime, visible }) => (
+      render: ({ runtime, visible, editorFocusRequest, openDocument }) => (
         <MethodEditorWorkspace
           controller={controller}
           visible={visible}
+          editorFocusRequest={editorFocusRequest}
           instrumentReadiness={{
             serverReachable: runtime.serverReachable,
             canAcceptNewWork: runtime.systemStatus?.canAcceptNewWork,
@@ -225,7 +231,7 @@ function createWorkbenchComposition(
             canExecuteNewScan: runtime.systemStatus?.deviceHostReadiness.canExecuteNewScan,
           }}
           onOpenRevision={openRevision}
-          onOpenMethod={openMethod}
+          onOpenMethod={(method) => openMethod(method, openDocument)}
         />
       ),
     });
@@ -235,11 +241,11 @@ function createWorkbenchComposition(
     key: 'methods',
     title: '方法库',
     navigationKey: 'methods',
-    render: ({ dense }) => (
+    render: ({ dense, openDocument }) => (
       <MethodLibraryWorkspace
         api={methodsClient}
         dense={dense}
-        onOpenMethod={openMethod}
+        onOpenMethod={(method) => openMethod(method, openDocument)}
         onNewMethod={openNewMethod}
       />
     ),

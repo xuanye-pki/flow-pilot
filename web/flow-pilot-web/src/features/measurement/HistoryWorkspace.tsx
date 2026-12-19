@@ -7,7 +7,7 @@ import { ClientSideRowModelModule, type ColDef, type ICellRendererParams } from 
 import { AgGridReact } from 'ag-grid-react';
 import type { AcquisitionRecord } from './acquisitionTypes';
 import { acquisitionTitle, coverageLabels, stateLabels, type AcquisitionConsole } from './AcquisitionWorkspaces';
-import { useWorkbenchGrid } from './gridTheme';
+import { useWorkbenchGrid } from '../../shared/ui/workbenchGridTheme';
 
 const modules = [ClientSideRowModelModule];
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });

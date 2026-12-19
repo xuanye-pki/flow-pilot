@@ -1,4 +1,4 @@
-import { Activity, Suspense, useMemo, useState } from 'react';
+import { Activity, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -19,7 +19,7 @@ import WarningAmberOutlinedIcon from '@mui/icons-material/WarningAmberOutlined';
 import brandLogoUrl from '../assets/brand-logo.png';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { useStore } from 'zustand';
-import { useDocumentSessions } from '../workbench/sessions/useDocumentSessions';
+import { saveDocumentSession, useDocumentSessions } from '../workbench/sessions/useDocumentSessions';
 import { colors, radii, spacing, typography } from '../shared/tokens/designTokens';
 import { createWorkbenchTheme } from './theme';
 import { liveDocuments, useWorkbenchComposition, type WorkbenchProps } from './workbenchComposition';
@@ -35,6 +35,13 @@ function writePreference(key: string, value: string) {
   try { localStorage.setItem(`flow-pilot-${key}-v1`, value); } catch { /* The active session still uses this preference. */ }
 }
 
+const textInputTypes = new Set(['text', 'search', 'url', 'tel', 'email', 'password', 'number']);
+function hasNativeTextHistory(owner: Element | null): boolean {
+  if (owner instanceof HTMLInputElement) return !owner.readOnly && textInputTypes.has(owner.type);
+  if (owner instanceof HTMLTextAreaElement) return !owner.readOnly;
+  return Boolean(owner?.closest('[contenteditable]:not([contenteditable="false"])'));
+}
+
 const signalLabels = { connecting: '连接中', connected: '已连接', reconnecting: '正在重连', disconnected: '已断开' };
 const cssPixels = (value: number) => `${value}px`;
 
@@ -43,6 +50,7 @@ export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProp
     useWorkbenchComposition(offlineWorkflow, clients);
   const [dark, setDark] = useState(() => (preference('theme') ?? (offlineWorkflow ? 'dark' : 'light')) === 'dark');
   const [dense, setDense] = useState(() => preference('density') === 'compact');
+  const [editorFocusRequest, setEditorFocusRequest] = useState<{ key: string; sequence: number } | null>(null);
   const desktop = isWailsWindow(window.location);
   const canCloseDesktop = () => documentsStore.getState().documents.every(
     ({ session }) => !session || session.closeState() === 'clean',
@@ -59,10 +67,50 @@ export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProp
     activate, requestClose, requestCloseOthers, closeTarget, savingOnClose, finishClose, cancelClose,
     batchNotice, clearBatchNotice,
   } = useDocumentSessions(documentsStore);
+  const activateFromTab = useCallback((document: typeof active, restoreEditorFocus = false) => {
+    setEditorFocusRequest((previous) => restoreEditorFocus
+      ? { key: document.key, sequence: (previous?.sequence ?? 0) + 1 }
+      : null);
+    activate(document);
+  }, [activate]);
+  const reopenFromWorkspace = useCallback((document: typeof active) => activateFromTab(document, true), [activateFromTab]);
   const { systemStatus, serverReachable, statusError, realtimeState } = runtime;
   const status = systemStatus?.deviceHostReadiness;
   const current = systemStatus?.currentInstrument;
   const renderExplorer = active.renderExplorer;
+
+  useEffect(() => {
+    // Browsers can return focus to body when Undo disables its own toolbar button.
+    // Handle commands there too, while leaving focused controls and local editors in charge.
+    function handleDocumentShortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.altKey) return;
+      const owner = event.target instanceof Element ? event.target : document.activeElement;
+      const blocked = closeTarget !== null || Boolean(owner?.closest(
+        '[role="dialog"], [role="alertdialog"], [data-document-shortcuts="local"]',
+      ));
+      const session = active.session;
+      if (event.key === 'F5' && (session?.undo || blocked)) {
+        // Starting acquisition is a separate, device-gated command. Don't reload an editable document.
+        event.preventDefault();
+        return;
+      }
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      if (key === 's' && (session || blocked)) {
+        event.preventDefault();
+        if (session && !blocked && !event.shiftKey) void saveDocumentSession(session);
+      } else if (!blocked && !hasNativeTextHistory(owner)) {
+        const action = key === 'z' && !event.shiftKey ? session?.undo
+          : key === 'y' || (key === 'z' && event.shiftKey) ? session?.redo : undefined;
+        if (action) {
+          event.preventDefault();
+          action();
+        }
+      }
+    }
+    window.addEventListener('keydown', handleDocumentShortcut);
+    return () => window.removeEventListener('keydown', handleDocumentShortcut);
+  }, [active.session, closeTarget]);
 
   return <ThemeProvider theme={theme}><QueryClientProvider client={query}>
     <CssBaseline enableColorScheme />
@@ -95,16 +143,11 @@ export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProp
       '--wb-tab-menu-btn': cssPixels(spacing.documentTab.menuButtonHeight),
       '--wb-tab-action': cssPixels(spacing.documentTab.iconButtonSize),
       colorScheme: theme.palette.mode,
-    }} onKeyDown={(event) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && active.session) {
-        event.preventDefault();
-        void active.session.save();
-      }
     }}>
       <header className="wb-top" data-desktop={desktop || undefined}>
         <div className="wb-brand"><span className="wb-mark"><img src={brandLogoUrl} alt="" aria-hidden="true" /></span><strong>Flow Pilot</strong><span className="wb-separator" /><span>光谱工作站</span></div>
         {desktop && <DesktopChrome area="menu"
-          save={active.session ? async () => { await active.session?.save(); } : undefined}
+          save={active.session ? async () => { if (active.session) await saveDocumentSession(active.session); } : undefined}
           closeDocument={() => requestClose(active)}
           canClose={canCloseDesktop}
           view={navigation.map(({ document }) => ({
@@ -137,7 +180,7 @@ export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProp
           documents={documents}
           activeKey={active.key}
           pinnedKeys={pinnedKeys}
-          onActivate={activate}
+          onActivate={activateFromTab}
           onClose={(document) => void requestClose(document)}
           onTogglePin={togglePin}
           onCloseOthers={(keepKey) => void requestCloseOthers(keepKey)}
@@ -148,7 +191,11 @@ export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProp
           return <Activity key={key} mode={visible ? 'visible' : 'hidden'}>
             <div id={`panel-${key}`} role="tabpanel" aria-labelledby={`tab-${key}`} className="wb-document">
               <Suspense fallback={<div className="wb-workspace" aria-busy="true">正在打开文档…</div>}>
-                {document.render({ runtime, dense, visible, openDocument: activate })}
+                {document.render({
+                  runtime, dense, visible,
+                  editorFocusRequest: editorFocusRequest?.key === key ? editorFocusRequest.sequence : undefined,
+                  openDocument: reopenFromWorkspace,
+                })}
               </Suspense>
             </div>
           </Activity>;

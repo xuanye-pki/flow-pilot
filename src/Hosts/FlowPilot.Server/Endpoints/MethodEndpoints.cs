@@ -8,15 +8,25 @@ namespace FlowPilot.Server.Endpoints;
 
 public static class MethodEndpoints
 {
+    // This role must be mapped by trusted host authentication, never from request data.
+    private const string MethodFolderAdministratorRole = "MethodLibraryAdministrator";
+
     public static IEndpointRouteBuilder MapMethodApi(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/methods");
         MapLibrary(group);
+        MapLibraryBrowse(group);
 
         group.MapGet("/capabilities/lambda35-peak", ([FromServices] IWavelengthScanMethods methods) =>
             Results.Ok(methods.GetLambda35PeakCapabilities()))
             .WithName("GetLambda35PeakMethodCapabilities")
             .Produces<Lambda35PeakCapabilities>();
+
+        group.MapGet("/capabilities/reference-scan", (string instrumentModel, [FromServices] IWavelengthScanMethods methods) =>
+            methods.GetReferenceScanProfile(instrumentModel) is { } profile ? Results.Ok(profile) : Results.NotFound())
+            .WithName("GetReferenceScanProfile")
+            .Produces<ReferenceScanProfile>()
+            .Produces(StatusCodes.Status404NotFound);
 
         group.MapGet("", async (string? query, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
             Results.Ok(await methods.ListAsync(query, ct)))
@@ -145,8 +155,64 @@ public static class MethodEndpoints
             .Produces<WavelengthScanMethodRevision>()
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
 
+        group.MapGet("/{methodId:guid}/processing-revisions/{revision}", async (
+            Guid methodId, string revision, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+            await methods.GetProcessingRevisionAsync(methodId, revision, ct) is { } snapshot
+                ? Results.Ok(snapshot)
+                : Results.NotFound(new ApiErrorResponse("MethodProcessingRevisionNotFound", "未找到指定的处理配置修订。")))
+            .WithName("GetMethodProcessingRevision")
+            .Produces<MethodProcessingRevision>()
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
+
         return app;
     }
+
+    private static void MapLibraryBrowse(RouteGroupBuilder group)
+    {
+        group.MapGet("/library", async (
+            [AsParameters] LibrarySearchParameters parameters, HttpContext context,
+            [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "private, no-store";
+            var query = new MethodLibraryQuery(parameters.Query, parameters.FolderOnly ?? false, parameters.FolderId,
+                parameters.MethodType, parameters.Status, parameters.FavoritesOnly ?? false, parameters.Sort ?? "name",
+                parameters.Descending ?? false, parameters.Page ?? 0, parameters.PageSize ?? 25);
+            if (!query.IsValid())
+                return Results.BadRequest(new ApiErrorResponse("InvalidMethodLibraryQuery", "方法筛选、排序或分页参数无效。"));
+            return Results.Ok(await methods.BrowseLibraryAsync(query, FavoriteOwner(context), ct));
+        })
+            .WithName("BrowseMethodLibrary")
+            .Produces<MethodLibraryPage>()
+            .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest);
+
+        group.MapPut("/{methodId:guid}/favorite", async (
+            Guid methodId, SetMethodFavoriteRequest request, HttpContext context,
+            [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+        {
+            if (FavoriteOwner(context) is not { } owner)
+                return Results.Json(new ApiErrorResponse("MethodFavoritesRequireVerifiedIdentity", "登录后才能使用个人收藏。"),
+                    statusCode: StatusCodes.Status401Unauthorized);
+            return await methods.SetFavoriteAsync(methodId, owner, request.IsFavorite, ct) ? Results.NoContent() : MethodNotFound();
+        })
+            .WithName("SetMethodFavorite")
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces<ApiErrorResponse>(StatusCodes.Status401Unauthorized)
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
+    }
+
+    private static MethodFavoriteOwner? FavoriteOwner(HttpContext context)
+    {
+        var identity = context.User.Identities.FirstOrDefault(candidate => candidate.IsAuthenticated);
+        var subject = identity?.FindFirst(ClaimTypes.NameIdentifier);
+        if (subject is null || string.IsNullOrWhiteSpace(subject.Value) || subject.Value.Length > 512 ||
+            string.IsNullOrWhiteSpace(subject.Issuer) || subject.Issuer.Length > 512)
+            return null;
+        return new(subject.Issuer, subject.Value);
+    }
+
+    private sealed record LibrarySearchParameters(
+        string? Query, bool? FolderOnly, Guid? FolderId, string? MethodType, string? Status,
+        bool? FavoritesOnly, string? Sort, bool? Descending, int? Page, int? PageSize);
 
     private static void MapLibrary(RouteGroupBuilder group)
     {
@@ -183,6 +249,42 @@ public static class MethodEndpoints
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
             .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
 
+        group.MapGet("/folders/permissions", (HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "private, no-store";
+            return Results.Ok(new MethodFolderPermissions(MethodFolderAdministrator(context.User) is not null));
+        })
+            .WithName("GetMethodFolderPermissions")
+            .Produces<MethodFolderPermissions>();
+
+        group.MapGet("/folders/{folderId:guid}/deletion-preview", async (Guid folderId, HttpContext context, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "private, no-store";
+            return MethodFolderAdministrator(context.User) is not null
+                ? LibraryResult(await methods.GetFolderDeleteImpactAsync(folderId, ct))
+                : FolderPermissionDenied(context.User);
+        })
+            .WithName("GetMethodFolderDeleteImpact")
+            .Produces<MethodFolderDeleteImpact>()
+            .Produces<ApiErrorResponse>(StatusCodes.Status401Unauthorized)
+            .Produces<ApiErrorResponse>(StatusCodes.Status403Forbidden)
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
+
+        group.MapDelete("/folders/{folderId:guid}", async (Guid folderId, [FromBody] DeleteMethodFolderRequest request, HttpContext context, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+        {
+            var actor = MethodFolderAdministrator(context.User);
+            return actor is not null
+                ? LibraryResult(await methods.DeleteFolderAsync(folderId, request, ct, actor.Name ?? actor.FindFirst(ClaimTypes.NameIdentifier)?.Value))
+                : FolderPermissionDenied(context.User);
+        })
+            .WithName("DeleteMethodFolder")
+            .Produces<MethodFolderDeleteImpact>()
+            .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
+            .Produces<ApiErrorResponse>(StatusCodes.Status401Unauthorized)
+            .Produces<ApiErrorResponse>(StatusCodes.Status403Forbidden)
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
+
         group.MapPut("/{methodId:guid}/folder", async (Guid methodId, MoveMethodRequest request, HttpContext context, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
             LibraryResult(await methods.MoveMethodAsync(methodId, request, ct, AuthenticatedActor(context))))
             .WithName("MoveMethodToFolder")
@@ -190,6 +292,15 @@ public static class MethodEndpoints
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
             .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
     }
+
+    private static ClaimsIdentity? MethodFolderAdministrator(ClaimsPrincipal principal) =>
+        principal.Identities.FirstOrDefault(identity =>
+            identity.IsAuthenticated && identity.HasClaim(identity.RoleClaimType, MethodFolderAdministratorRole));
+
+    private static IResult FolderPermissionDenied(ClaimsPrincipal principal) =>
+        principal.Identities.Any(identity => identity.IsAuthenticated)
+            ? Results.Json(new ApiErrorResponse("MethodFolderAdministrationRequired", "只有方法库管理员可以删除文件夹。"), statusCode: StatusCodes.Status403Forbidden)
+            : Results.Json(new ApiErrorResponse("MethodFolderAuthenticationRequired", "请先登录具有方法库管理权限的账号。"), statusCode: StatusCodes.Status401Unauthorized);
 
     private static IResult LibraryResult<T>(MethodLibraryResult<T> result) where T : class =>
         result.Value is { } value ? Results.Ok(value) : LibraryError(result.Error!.Value);
@@ -204,6 +315,8 @@ public static class MethodEndpoints
             MethodLibraryError.FolderNameConflict => (StatusCodes.Status409Conflict, "目标位置已有同名文件夹。"),
             MethodLibraryError.InvalidFolderMove => (StatusCodes.Status409Conflict, "文件夹不能移动到自身或子目录。"),
             MethodLibraryError.MethodNotFound => (StatusCodes.Status404NotFound, "未找到指定方法。"),
+            MethodLibraryError.InvalidFolderDeletePreview => (StatusCodes.Status400BadRequest, "缺少有效的删除预览。"),
+            MethodLibraryError.FolderDeleteImpactChanged => (StatusCodes.Status409Conflict, "文件夹内容已变更，请重新核对删除预览。"),
             MethodLibraryError.FolderUnchanged => (StatusCodes.Status409Conflict, "已在此文件夹。"),
             _ => throw new ArgumentOutOfRangeException(nameof(error)),
         };

@@ -126,7 +126,8 @@ internal static class MpWavelengthScanMethodRules
         string? name,
         string? description,
         MpWavelengthScanParameters parameters,
-        bool allowIncompleteLampSetup = false)
+        bool allowIncompleteLampSetup = false,
+        bool allowReferenceModes = false)
     {
         var issues = new List<MethodValidationIssue>();
         ValidateMetadata(name, description, issues);
@@ -186,7 +187,8 @@ internal static class MpWavelengthScanMethodRules
         {
             var modeCapability = ModeTable.FirstOrDefault(m =>
                 string.Equals(m.Value, parameters.MeasurementMode, StringComparison.Ordinal));
-            if (modeCapability is null || !modeCapability.Enabled)
+            if ((modeCapability is null || !modeCapability.Enabled)
+                && !(allowReferenceModes && ReferenceScanRules.IsReferenceMode(parameters.MeasurementMode)))
             {
                 issues.Add(new MethodValidationIssue(
                     "measurementMode",

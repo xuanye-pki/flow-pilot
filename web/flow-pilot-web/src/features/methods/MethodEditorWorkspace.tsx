@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -25,22 +25,37 @@ import { useStore } from 'zustand';
 import { typography } from '../../shared/tokens/designTokens';
 import { FormField, FormGrid, FormSection } from '../../shared/ui/forms/FormLayout';
 import { formControlSx } from '../../shared/ui/forms/formStyles';
-import { ValidationSummary } from '../../shared/ui/forms/ValidationSummary';
+import { saveDocumentSession } from '../../workbench/sessions/useDocumentSessions';
 import { IntegerInput, NumberInput } from '../../shared/ui/inputs/NumberInput';
 import { ReadOnlyField } from '../../shared/ui/inputs/ReadOnlyField';
 import { SearchSelect } from '../../shared/ui/inputs/SearchSelect';
 import type { WavelengthScanMethodRevisionSummary } from './methodApi';
-import { isMethodDirty, isUnsavedMethod, type MethodEditorController } from './methodEditorStore';
+import { getMethodDraftIssues, isEnergyMode, isMethodDirty, isUnsavedMethod, type MethodEditorController } from './methodEditorStore';
+import { MethodIssuesInspector, methodIssueAnchor, resolveMethodIssueTarget, type MethodEditorIssue } from './MethodIssuesInspector';
 import { methodsListKey } from './MethodLibraryWorkspace';
 import { methodTypeLabel } from './methodTypes';
+import { MethodSampleInfoSection } from './MethodSampleInfoSection';
+import { SAMPLE_PATH } from './methodSampleTemplate';
 import { MethodVersionConflictDialog } from './MethodVersionConflictDialog';
+import { hasActiveProcessing, processingSections, type ChainKey } from './processing/processingChains';
+import { ProcessingChainSection } from './processing/ProcessingChainSection';
 
-type EditorSection = 'general' | 'acquisition' | 'history';
+type EditorSection = 'general' | 'acquisition' | 'samples' | 'history' | ChainKey;
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
 
-function fieldSection(field: string) {
-  return field === 'name' || field === 'description' ? 'general' : 'acquisition';
+const acquisitionFields = new Set([
+  'startWavelengthNm', 'endWavelengthNm', 'intervalNm', 'scanSpeedCode', 'speedNmPerMin',
+  'measurementMode', 'slitBandwidthNm', 'uvLampEnabled', 'visibleLampEnabled',
+  'lampSwitchWavelengthNm', 'use100Baseline', 'use0Baseline',
+]);
+
+function fieldSection(field: string): EditorSection | 'global' {
+  if (field === SAMPLE_PATH || field.startsWith(`${SAMPLE_PATH}.`)) return 'samples';
+  const chain = /^configuration\.processing\.(preProcessChain|postProcessChain)(?:$|[.\[])/u.exec(field)?.[1];
+  if (chain === 'preProcessChain' || chain === 'postProcessChain') return chain;
+  if (field === 'name' || field === 'description') return 'general';
+  return acquisitionFields.has(field) ? 'acquisition' : 'global';
 }
 
 export interface MethodInstrumentReadiness {
@@ -54,6 +69,7 @@ export interface MethodEditorWorkspaceProps {
   controller: MethodEditorController;
   instrumentReadiness: MethodInstrumentReadiness;
   visible?: boolean;
+  editorFocusRequest?: number;
   onOpenRevision: (revision: WavelengthScanMethodRevisionSummary) => void;
   onOpenMethod?: (method: { methodId: string; name: string }) => void;
 }
@@ -62,12 +78,15 @@ export function MethodEditorWorkspace({
   controller,
   instrumentReadiness,
   visible = true,
+  editorFocusRequest,
   onOpenRevision,
   onOpenMethod,
 }: MethodEditorWorkspaceProps) {
   const queryClient = useQueryClient();
   const state = useStore(controller.store);
+  const { registerPendingEdit } = controller;
   const [section, setSection] = useState<EditorSection>('general');
+  const [entityLocate, setEntityLocate] = useState<{ issue: MethodEditorIssue; editSeq: number }>();
   const [confirmPublishOpen, setConfirmPublishOpen] = useState(false);
 
   const saveButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -75,7 +94,8 @@ export function MethodEditorWorkspace({
   const conflictTriggerKindRef = useRef<'save' | 'publish'>('save');
   const pendingFocusKindRef = useRef<'restoreTrigger' | 'afterReload' | null>(null);
   const fieldRefs = useRef<Record<string, HTMLElement | null>>({});
-  const pendingFieldFocus = useRef<string | null>(null);
+  const pendingFieldFocus = useRef<{ anchor: string; editSeq: number } | null>(null);
+  const lastFocusedField = useRef<string | null>(null);
   const setFieldRef = (field: string) => (el: HTMLElement | null) => {
     fieldRefs.current[field] = el;
   };
@@ -85,12 +105,19 @@ export function MethodEditorWorkspace({
   }, [controller]);
 
   useEffect(() => {
-    const field = pendingFieldFocus.current;
-    if (visible && field !== null) {
+    const pending = pendingFieldFocus.current;
+    if (visible && pending) {
       pendingFieldFocus.current = null;
+      if (pending.editSeq === controller.store.getState().editSeq) (fieldRefs.current[pending.anchor] ?? fieldRefs.current[section])?.focus();
+    }
+  }, [controller, section, visible]);
+
+  useLayoutEffect(() => {
+    const field = lastFocusedField.current;
+    if (visible && editorFocusRequest !== undefined && field !== null && pendingFieldFocus.current === null) {
       fieldRefs.current[field]?.focus();
     }
-  }, [section, visible]);
+  }, [editorFocusRequest, visible]);
 
   if (state.loadState === 'idle' || state.loadState === 'loading') {
     return (
@@ -116,12 +143,15 @@ export function MethodEditorWorkspace({
   const {
     detail,
     capabilities,
+    referenceProfile,
     fields,
     busy,
     actionError,
     actionNotice,
     currentValidation,
     fieldErrors,
+    undoStack,
+    redoStack,
     conflict,
     conflictDialogOpen,
     conflictActionError,
@@ -129,23 +159,87 @@ export function MethodEditorWorkspace({
   const dirty = isMethodDirty(detail, fields);
   const unsaved = isUnsavedMethod(detail);
   const methodType = methodTypeLabel(detail.methodType);
+  const chains = processingSections(detail.configuration.methodType);
+  const currentChain = chains.find(({ key }) => section === key);
+  const seenIssues = new Set<string>();
+  const issues: MethodEditorIssue[] = getMethodDraftIssues(fields, currentValidation, detail.configuration).flatMap(
+    ({ field, message, severity }) => {
+      // Older Server diagnostics can duplicate one path and message for several bad parameters.
+      const key = JSON.stringify([field, message, severity]);
+      if (seenIssues.has(key)) return [];
+      seenIssues.add(key);
+      const candidate = fieldSection(field);
+      const chainMissing = (candidate === 'preProcessChain' || candidate === 'postProcessChain')
+        && !chains.some(({ key }) => key === candidate);
+      return [{
+        path: field, sectionId: chainMissing ? 'global' : candidate, message,
+        severity: severity === 'warning' || severity === 'info' ? severity : 'error',
+        target: resolveMethodIssueTarget(field, fields.sampleTemplate, fields.processing),
+      } satisfies MethodEditorIssue];
+    },
+  );
+  function sectionIssueCount(section: EditorSection) {
+    return issues.filter(({ sectionId }) => sectionId === section).length;
+  }
+  function issueBadge(section: EditorSection) {
+    const count = sectionIssueCount(section);
+    return count > 0 ? <Chip component="span" size="small" label={count} aria-hidden="true" sx={{ ml: 'auto' }} /> : null;
+  }
+  function issueDescription(section: EditorSection) {
+    const count = sectionIssueCount(section);
+    return count ? `${count} 项问题` : undefined;
+  }
+  const errorCount = issues.filter(({ severity }) => severity === 'error').length;
+  const locateIssue = entityLocate?.editSeq === state.editSeq ? entityLocate.issue : undefined;
+  const processingExecutionUnavailable = hasActiveProcessing(fields.processing);
   const latestPublishedRevNumber = detail.latestPublishedRevision?.revisionNumber ?? null;
   const alreadyPublishedUnchanged = !dirty && !detail.hasUnpublishedChanges && latestPublishedRevNumber !== null;
   const dualLamp = fields.uvLampEnabled && fields.visibleLampEnabled;
-  const selectedSpeed = capabilities.speeds.find((s) => s.code === fields.scanSpeedCode);
+  const useEnergy = isEnergyMode(fields.measurementMode);
+  const model = detail.configuration.instrumentModel;
+  const offline = Boolean(referenceProfile);
+  const native = detail.configuration.acquisition;
+  const speedField = offline ? 'speedNmPerMin' : 'scanSpeedCode';
+  const speeds = referenceProfile
+    ? referenceProfile.speeds.map((speed) => ({
+        ...speed, code: speed.speedNmPerMin, label: `${speed.speedNmPerMin} nm/min`,
+      }))
+    : capabilities.speeds;
+  const selectedSpeed = speeds.find((speed) => speed.code === fields.scanSpeedCode);
+  const intervals = referenceProfile?.speeds.find((speed) => speed.speedNmPerMin === fields.scanSpeedCode)?.intervalsNm;
+  const slits = referenceProfile
+    ? referenceProfile.slits.map((bandwidthNm) => ({ bandwidthNm, label: `${bandwidthNm} nm` }))
+    : capabilities.slits;
+  const options = [
+    ...capabilities.measurementModes,
+    { value: 'PercentReflectance', label: '反射率 (%R)', enabled: true },
+    { value: 'E1', label: 'E1', enabled: true },
+    { value: 'E2', label: 'E2', enabled: true },
+  ];
+  const waveRange = `${capabilities.minWavelengthNm}–${capabilities.maxWavelengthNm} nm`;
+  const lampMin = referenceProfile?.minLampSwitchWavelengthNm ?? capabilities.minLampSwitchWavelengthNm;
+  const lampMax = referenceProfile?.maxLampSwitchWavelengthNm ?? capabilities.maxLampSwitchWavelengthNm;
+  const LampSwitchInput = offline ? NumberInput : IntegerInput;
+  const lampIsActive = fields.uvLampEnabled || fields.visibleLampEnabled;
   const nextRevisionNumber = (latestPublishedRevNumber ?? 0) + 1;
   const publishDisabledReason = dirty
     ? '请先保存草稿'
-    : alreadyPublishedUnchanged
-      ? `当前草稿已发布为 V${latestPublishedRevNumber}`
-      : '';
+    : !detail.acquisitionType
+      ? '当前配置仅用于离线编辑，不可发布执行'
+      : alreadyPublishedUnchanged ? `当前草稿已发布为 V${latestPublishedRevNumber}`
+        : processingExecutionUnavailable ? '已启用的处理步骤仅支持编辑，暂不能发布。' : '';
 
-  function focusField(field: string) {
-    const nextSection = fieldSection(field);
-    if (nextSection === section) {
-      fieldRefs.current[field]?.focus();
+  function focusIssue(issue: MethodEditorIssue) {
+    const field = methodIssueAnchor(issue);
+    const nextSection = fieldSection(issue.path);
+    if (nextSection === 'global' || issue.sectionId !== nextSection) return;
+    if (nextSection === 'samples' || nextSection === 'preProcessChain' || nextSection === 'postProcessChain') {
+      setEntityLocate({ issue, editSeq: state.editSeq });
+      setSection(nextSection);
+    } else if (nextSection === section) {
+      (fieldRefs.current[field] ?? fieldRefs.current[nextSection])?.focus();
     } else {
-      pendingFieldFocus.current = field;
+      pendingFieldFocus.current = { anchor: field, editSeq: state.editSeq };
       setSection(nextSection);
     }
   }
@@ -156,10 +250,7 @@ export function MethodEditorWorkspace({
 
   async function handleSave() {
     conflictTriggerKindRef.current = 'save';
-    const ok = await controller.saveDraft();
-    if (ok) {
-      void queryClient.invalidateQueries({ queryKey: methodsListKey });
-    }
+    await saveDocumentSession(controller.session);
   }
 
   async function handleConfirmPublish() {
@@ -221,7 +312,9 @@ export function MethodEditorWorkspace({
     }
   }
 
-  const instrumentSummary = !instrumentReadiness.serverReachable
+  const instrumentSummary = !detail.acquisitionType
+    ? '当前配置仅用于离线编辑，不关联设备就绪状态'
+    : !instrumentReadiness.serverReachable
     ? 'Server 待连接'
     : !instrumentReadiness.linkState
       ? '未获取'
@@ -230,7 +323,10 @@ export function MethodEditorWorkspace({
         : `不可执行新扫描（${instrumentReadiness.linkState}）`;
 
   return (
-    <Box className="wb-workspace">
+    <Box className="wb-workspace" onFocusCapture={(event) => {
+      const focused = Object.keys(fieldRefs.current).find((field) => fieldRefs.current[field] === event.target);
+      if (focused) lastFocusedField.current = focused;
+    }}>
       <header className="wb-workspace-heading">
         <div>
           <Box component="h1" sx={{ flexWrap: 'wrap', overflowWrap: 'anywhere' }}>
@@ -240,7 +336,7 @@ export function MethodEditorWorkspace({
             {dirty && <Chip size="small" color="warning" variant="outlined" label="未保存更改" />}
           </Box>
           <p>
-            {capabilities.targetModel}
+            {model}
             <span>·</span>
             {!unsaved && (
               <>
@@ -254,6 +350,12 @@ export function MethodEditorWorkspace({
           </p>
         </div>
         <div className="wb-command-bar">
+          <Button color="inherit" title="撤销 (Ctrl+Z)" disabled={!undoStack.length || busy === 'reload'} onClick={controller.session.undo}>
+            撤销
+          </Button>
+          <Button color="inherit" title="重做 (Ctrl+Y)" disabled={!redoStack.length || busy === 'reload'} onClick={controller.session.redo}>
+            重做
+          </Button>
           <Button
             ref={saveButtonRef}
             variant="outlined"
@@ -270,7 +372,7 @@ export function MethodEditorWorkspace({
               <Button
                 ref={publishButtonRef}
                 variant="contained"
-                disabled={busy !== null || dirty || alreadyPublishedUnchanged}
+                disabled={busy !== null || Boolean(publishDisabledReason)}
                 onClick={() => setConfirmPublishOpen(true)}
               >
                 {busy === 'publish' ? '发布中…' : '发布'}
@@ -309,21 +411,44 @@ export function MethodEditorWorkspace({
           <Button
             variant={section === 'general' ? 'outlined' : 'text'}
             aria-current={section === 'general' ? 'true' : undefined}
+            aria-description={issueDescription('general')}
             color={section === 'general' ? 'primary' : 'inherit'}
             sx={{ justifyContent: 'flex-start' }}
             onClick={() => setSection('general')}
           >
-            常规
+            常规{issueBadge('general')}
           </Button>
           <Button
             variant={section === 'acquisition' ? 'outlined' : 'text'}
             aria-current={section === 'acquisition' ? 'true' : undefined}
+            aria-description={issueDescription('acquisition')}
             color={section === 'acquisition' ? 'primary' : 'inherit'}
             sx={{ justifyContent: 'flex-start' }}
             onClick={() => setSection('acquisition')}
           >
-            采集
+            采集{issueBadge('acquisition')}
           </Button>
+          <Button
+            variant={section === 'samples' ? 'outlined' : 'text'}
+            aria-current={section === 'samples' ? 'true' : undefined}
+            aria-description={issueDescription('samples')}
+            color={section === 'samples' ? 'primary' : 'inherit'}
+            sx={{ justifyContent: 'flex-start' }}
+            onClick={() => { setEntityLocate(undefined); setSection('samples'); }}
+          >
+            样品信息{issueBadge('samples')}
+          </Button>
+          {chains.map(({ key, label }) => <Button
+            key={key}
+            variant={section === key ? 'outlined' : 'text'}
+            aria-current={section === key ? 'true' : undefined}
+            aria-description={issueDescription(key)}
+            color={section === key ? 'primary' : 'inherit'}
+            sx={{ justifyContent: 'flex-start' }}
+            onClick={() => { setEntityLocate(undefined); setSection(key); }}
+          >
+            {label}{issueBadge(key)}
+          </Button>)}
           <Divider sx={{ my: 0.75, display: { xs: 'none', sm: 'block' } }} />
           <Typography variant="caption" color="text.secondary" sx={{ px: 1, py: 0.5, display: { xs: 'none', sm: 'block' } }}>
             修订管理
@@ -340,7 +465,7 @@ export function MethodEditorWorkspace({
         </Box>
 
         <Box sx={{ flex: 1, overflow: 'auto', p: 'var(--wb-workspace-inset)', bgcolor: 'background.paper' }}>
-          <Stack spacing={2} sx={{ maxWidth: 720 }}>
+          <Stack spacing={2} sx={{ maxWidth: section === 'samples' ? 'none' : currentChain ? 1280 : 720 }}>
             {conflict && !conflictDialogOpen && (
               <Alert
                 severity="warning"
@@ -353,15 +478,13 @@ export function MethodEditorWorkspace({
                 服务端已存在更新草稿版本（v{conflict.serverDraft.draftVersion}），您的工作副本已保留。
               </Alert>
             )}
-            {actionError && <Alert severity="error">{actionError}</Alert>}
+            {actionError && !issues.some(({ message }) => message === actionError) && <Alert severity="error">{actionError}</Alert>}
             {actionNotice && <Alert severity="success" role="status">{actionNotice}</Alert>}
 
             {/* Draft validation status (independent of instrument readiness) */}
-            {currentValidation === null ? (
-              <Alert severity="info">
-                参数校验：待校验
-              </Alert>
-            ) : currentValidation.isValid ? (
+            {currentValidation === null && issues.length === 0 ? (!currentChain && (
+              <Alert severity="info">参数校验：待校验</Alert>
+            )) : currentValidation?.isValid ? (
               <Alert severity="success">
                 参数校验通过 · 预计采点数：{currentValidation.expectedPointCount ?? '—'} 点
                 {currentValidation.effectiveLampSwitchWavelengthNm !== null && currentValidation.effectiveLampSwitchWavelengthNm !== undefined
@@ -369,18 +492,14 @@ export function MethodEditorWorkspace({
                   : ' · 单灯模式下切换点未生效'}
               </Alert>
             ) : (
-              <Stack spacing={0.5}>
-                <Typography variant="body2" color="error">
-                  参数校验未通过（{currentValidation.issues.length} 项需修正）
-                </Typography>
-                <ValidationSummary issues={currentValidation.issues.map(({ field, message }) => ({
-                  path: field, sectionId: fieldSection(field), message, severity: 'error',
-                }))} onLocate={({ path }) => focusField(path)} />
-              </Stack>
+              <Typography variant="body2" color="error">
+                参数校验未通过（{errorCount} 项需修正）
+              </Typography>
             )}
 
+
             {/* Instrument readiness status (explicitly separated) */}
-            <Box
+            {!currentChain && <Box
               sx={{
                 px: 1.5,
                 py: 1,
@@ -392,7 +511,7 @@ export function MethodEditorWorkspace({
               <Typography variant="body2" color="text.secondary">
                 实际设备准备：{instrumentSummary}
               </Typography>
-            </Box>
+            </Box>}
 
             {section === 'general' && (
               <FormSection title="常规信息">
@@ -405,7 +524,7 @@ export function MethodEditorWorkspace({
                     )}
                   </FormField>
                   <FormGrid>
-                    <ReadOnlyField label="仪器型号" value={capabilities.targetModel} />
+                    <ReadOnlyField label="仪器型号" value={model} />
                     <ReadOnlyField label="方法类型" value={methodType} />
                   </FormGrid>
                   <FormField label="方法说明（可选）" {...fieldFeedback('description')}>
@@ -427,18 +546,27 @@ export function MethodEditorWorkspace({
                     <FormGrid>
                       <NumberInput label="起始波长 (nm)" required allowScientificNotation value={fields.startWavelengthInput}
                         inputRef={setFieldRef('startWavelengthNm')} {...fieldFeedback('startWavelengthNm')}
+                        helperText={fieldErrors.startWavelengthNm ?? waveRange}
                         onChange={(value) => controller.setField('startWavelengthInput', value)} />
                       <NumberInput label="结束波长 (nm)" required allowScientificNotation value={fields.endWavelengthInput}
                         inputRef={setFieldRef('endWavelengthNm')} {...fieldFeedback('endWavelengthNm')}
+                        helperText={fieldErrors.endWavelengthNm ?? (offline ? `${waveRange}，大于起始波长` : waveRange)}
                         onChange={(value) => controller.setField('endWavelengthInput', value)} />
                       <SearchSelect label="扫描速度 (nm/min)" required clearable={false} value={String(fields.scanSpeedCode)}
-                        inputRef={setFieldRef('scanSpeedCode')} {...fieldFeedback('scanSpeedCode')}
-                        options={capabilities.speeds.map(({ code, label }) => ({ value: String(code), label }))}
+                        inputRef={setFieldRef(speedField)} {...fieldFeedback(speedField)}
+                        options={speeds.map(({ code, label }) => ({ value: String(code), label }))}
                         onChange={(value) => { if (value !== null) controller.setField('scanSpeedCode', Number(value)); }} />
-                      <NumberInput label="采点间隔 (nm)" required allowScientificNotation value={fields.intervalInput}
-                        inputRef={setFieldRef('intervalNm')} {...fieldFeedback('intervalNm')}
-                        helperText={fieldErrors.intervalNm ?? (selectedSpeed ? `${selectedSpeed.minIntervalNm}–${selectedSpeed.maxIntervalNm} nm` : undefined)}
-                        onChange={(value) => controller.setField('intervalInput', value)} />
+                      {intervals ? (
+                        <SearchSelect label="采点间隔 (nm)" required clearable={false} value={fields.intervalInput}
+                          inputRef={setFieldRef('intervalNm')} {...fieldFeedback('intervalNm')}
+                          options={intervals.map((interval) => ({ value: String(interval), label: `${interval} nm` }))}
+                          onChange={(value) => { if (value !== null) controller.setField('intervalInput', value); }} />
+                      ) : (
+                        <NumberInput label="采点间隔 (nm)" required allowScientificNotation value={fields.intervalInput}
+                          inputRef={setFieldRef('intervalNm')} {...fieldFeedback('intervalNm')}
+                          helperText={fieldErrors.intervalNm ?? (selectedSpeed ? `${selectedSpeed.minIntervalNm}–${selectedSpeed.maxIntervalNm} nm` : undefined)}
+                          onChange={(value) => controller.setField('intervalInput', value)} />
+                      )}
                     </FormGrid>
                   </Stack>
 
@@ -449,13 +577,28 @@ export function MethodEditorWorkspace({
                     <FormGrid>
                       <SearchSelect label="测量模式" required clearable={false} value={fields.measurementMode}
                         inputRef={setFieldRef('measurementMode')} {...fieldFeedback('measurementMode')}
-                        options={capabilities.measurementModes.map(({ value, label, enabled }) => ({
+                        options={options.map(({ value, label, enabled }) => ({
                           value, label, disabled: !enabled, disabledReason: enabled ? undefined : '暂不可用',
                         }))} onChange={(value) => { if (value !== null) controller.setField('measurementMode', value); }} />
-                      <SearchSelect label="狭缝带宽 (nm)" required clearable={false} value={String(fields.slitBandwidthNm)}
-                        inputRef={setFieldRef('slitBandwidthNm')} {...fieldFeedback('slitBandwidthNm')}
-                        options={capabilities.slits.map(({ bandwidthNm, label }) => ({ value: String(bandwidthNm), label }))}
-                        onChange={(value) => { if (value !== null) controller.setField('slitBandwidthNm', Number(value)); }} />
+                      {slits.length === 1 ? <ReadOnlyField label="狭缝带宽 (nm)" value={slits[0].label} /> : (
+                        <SearchSelect label="狭缝带宽 (nm)" required clearable={false} value={String(fields.slitBandwidthNm)}
+                          inputRef={setFieldRef('slitBandwidthNm')} {...fieldFeedback('slitBandwidthNm')}
+                          options={slits.map(({ bandwidthNm, label }) => ({ value: String(bandwidthNm), label }))}
+                          onChange={(value) => { if (value !== null) controller.setField('slitBandwidthNm', Number(value)); }} />
+                      )}
+                      {([{ field: 'use100Baseline', label: '100%T / 0A 基线' }, { field: 'use0Baseline', label: '0%T 基线' }] as const)
+                        .map(({ field, label }) => (
+                          <FormField key={field} {...fieldFeedback(field)}>
+                            {(attributes) => <FormControlLabel label={label} disabled={useEnergy} control={
+                              <Checkbox checked={fields[field]} slotProps={{ input: { ...attributes, ref: setFieldRef(field) } }}
+                                onChange={(_, checked) => controller.setField(field, checked)} />
+                            } />}
+                          </FormField>
+                        ))}
+                      {useEnergy && <Typography variant="caption" color="text.secondary">E1 / E2 不使用基线。</Typography>}
+                      {!offline && (fields.use100Baseline || fields.use0Baseline || !capabilities.measurementModes.some(({ value }) => value === fields.measurementMode)) && (
+                        <Typography variant="caption" color="text.secondary">当前光学配置可保存为草稿，但不支持发布执行。</Typography>
+                      )}
                     </FormGrid>
                   </Stack>
 
@@ -476,15 +619,37 @@ export function MethodEditorWorkspace({
                             onChange={(_, checked) => controller.setField('visibleLampEnabled', checked)} />
                         } />}
                       </FormField>
-                      <IntegerInput label="灯切换波长 (nm)" value={fields.lampSwitchWavelengthInput} disabled={!dualLamp}
+                      <LampSwitchInput label="灯切换波长 (nm)" value={fields.lampSwitchWavelengthInput} disabled={!dualLamp}
                         inputRef={setFieldRef('lampSwitchWavelengthNm')} error={dualLamp && Boolean(fieldErrors.lampSwitchWavelengthNm)}
-                        helperText={dualLamp ? fieldErrors.lampSwitchWavelengthNm : '单灯模式下当前不生效'}
+                        helperText={dualLamp
+                          ? fieldErrors.lampSwitchWavelengthNm ?? `${lampMin}–${lampMax} nm`
+                          : lampIsActive ? '单灯模式下当前不生效' : '未启用光源，切换波长不生效'}
                         onChange={(value) => controller.setField('lampSwitchWavelengthInput', value)} />
                     </FormGrid>
                   </Stack>
                 </Stack>
               </FormSection>
             )}
+
+            {section === 'samples' && (
+              <MethodSampleInfoSection value={fields.sampleTemplate} methodType={detail.methodType ?? detail.configuration.methodType}
+                registerPendingEdit={registerPendingEdit}
+                onChange={(template) => controller.setField('sampleTemplate', template)}
+                fieldErrors={fieldErrors} locate={locateIssue?.sectionId === 'samples' ? locateIssue : undefined} />
+            )}
+
+            {currentChain && <ProcessingChainSection
+              key={currentChain.key}
+              methodType={detail.configuration.methodType}
+              chain={currentChain.key}
+              label={currentChain.label}
+              value={fields.processing}
+              onChange={(value) => controller.setField('processing', value)}
+              revision={detail.processingRevision}
+              fieldErrors={fieldErrors}
+              focusRef={setFieldRef(currentChain.key)}
+              locate={locateIssue?.sectionId === currentChain.key ? locateIssue : undefined}
+            />}
 
             {section === 'history' && (
               <Stack spacing={1.5}>
@@ -539,10 +704,12 @@ export function MethodEditorWorkspace({
             )}
           </Stack>
         </Box>
+        <MethodIssuesInspector issues={issues} onLocate={focusIssue}
+          canLocate={({ sectionId }) => sectionId !== 'global'} />
       </Box>
 
       <Dialog
-        open={confirmPublishOpen}
+        open={confirmPublishOpen && Boolean(native)}
         onClose={() => { if (busy !== 'publish') setConfirmPublishOpen(false); }}
         fullWidth
         maxWidth="sm"
@@ -566,15 +733,15 @@ export function MethodEditorWorkspace({
                   拟发布版本：V{nextRevisionNumber}（来源草稿版本 {detail.draftVersion}）
                 </Typography>
                 <Typography variant="body2" sx={{ ...typography.code }}>
-                  波长：{detail.configuration.acquisition.startWavelengthNm} → {detail.configuration.acquisition.endWavelengthNm} nm · 间隔 {detail.configuration.acquisition.intervalNm} nm
+                  波长：{native?.startWavelengthNm} → {native?.endWavelengthNm} nm · 间隔 {native?.intervalNm} nm
                 </Typography>
                 <Typography variant="body2" sx={{ ...typography.code }}>
-                  速度：{selectedSpeed?.label ?? detail.configuration.acquisition.scanSpeedCode} · 狭缝：{detail.configuration.acquisition.slitBandwidthNm} nm · 模式：{capabilities.measurementModes.find((m) => m.value === detail.configuration.acquisition.measurementMode)?.label ?? (detail.configuration.acquisition.measurementMode === 'PercentTransmittance' ? '透射率 (%T)' : detail.configuration.acquisition.measurementMode === 'Absorbance' ? '吸光度 (A)' : detail.configuration.acquisition.measurementMode)}
+                  速度：{selectedSpeed?.label ?? native?.scanSpeedCode} · 狭缝：{native?.slitBandwidthNm} nm · 模式：{capabilities.measurementModes.find((m) => m.value === native?.measurementMode)?.label ?? native?.measurementMode}
                 </Typography>
                 <Typography variant="body2">
-                  光源：{detail.configuration.acquisition.uvLampEnabled ? 'UV 开' : 'UV 关'} / {detail.configuration.acquisition.visibleLampEnabled ? '可见光 开' : '可见光 关'}
-                  {detail.configuration.acquisition.uvLampEnabled && detail.configuration.acquisition.visibleLampEnabled
-                    ? ` · 切换波长 ${detail.configuration.acquisition.lampSwitchWavelengthNm} nm`
+                  光源：{native?.uvLampEnabled ? 'UV 开' : 'UV 关'} / {native?.visibleLampEnabled ? '可见光 开' : '可见光 关'}
+                  {native?.uvLampEnabled && native?.visibleLampEnabled
+                    ? ` · 切换波长 ${native?.lampSwitchWavelengthNm} nm`
                     : ' · 单灯模式下切换点不生效'}
                 </Typography>
               </Stack>

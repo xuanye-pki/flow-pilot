@@ -5,7 +5,15 @@ export interface DocumentSession {
   commitPendingEdit(): Promise<void> | undefined;
   closeState(): 'clean' | 'dirty' | 'saving';
   save(): Promise<boolean>;
+  undo?(): void;
+  redo?(): void;
   release(): void;
+}
+
+export async function saveDocumentSession(session: DocumentSession): Promise<boolean> {
+  const pending = session.commitPendingEdit();
+  if (pending) await pending;
+  return session.save();
 }
 
 interface SessionDocument extends DocumentDescriptor {
@@ -129,11 +137,16 @@ export function useDocumentSessions<TDocument extends SessionDocument>(
     setSavingOnClose(true);
     let nextBatch: PendingCloseBatch = emptyBatch;
     try {
-      if (save && !await session.save()) {
-        flushSkippedNotice(pendingBatch.current.skippedBusy);
-        pendingBatch.current = emptyBatch;
-        activate(closeTarget);
-        return;
+      if (save) {
+        const saved = await saveDocumentSession(session);
+        // A successful request only persisted its submitted snapshot. Don't close if edits
+        // made during the request still belong to this session.
+        if (!saved || session.closeState() !== 'clean') {
+          flushSkippedNotice(pendingBatch.current.skippedBusy);
+          pendingBatch.current = emptyBatch;
+          activate(closeTarget);
+          return;
+        }
       }
       session.release();
       store.getState().close(closeTarget.key);

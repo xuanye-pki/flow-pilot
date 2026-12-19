@@ -38,14 +38,15 @@ interface FolderPickerState {
   select: (id: FolderId) => void;
   disabledReason?: (id: FolderId) => string | undefined;
   showPath: boolean;
+  rootLabel?: string;
 }
 
 // Compose existing controls; the owning dialog handles the save and the selected destination.
 export function renderFolderPicker(state: FolderPickerState) {
-  const { folders, destination, current, select, filter, setFilter, disabledReason, showPath } = state;
+  const { folders, destination, current, select, filter, setFilter, disabledReason, showPath, rootLabel } = state;
   const terms = filter.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const choices = [null, ...folders.map((folder) => folder.folderId)].map((id) => ({
-    id, path: folderPath(folders, id), reason: disabledReason?.(id),
+    id, path: id === null && rootLabel ? rootLabel : folderPath(folders, id), reason: disabledReason?.(id),
   })).filter(({ path }) => terms.every((term) => path.toLocaleLowerCase().includes(term)))
     .sort((left, right) => left.path.localeCompare(right.path, 'zh-CN', { numeric: true }));
   const quickIds = terms.length ? [] : Array.from(new Set([current, ...readRecentFolders()]))
@@ -90,8 +91,8 @@ export function renderFolderPicker(state: FolderPickerState) {
   );
 }
 
-export function renderFolderDestination(folders: MethodFolder[], destination: FolderId | undefined, label: string, showPath: boolean, onTogglePath: () => void) {
-  const parts = destination === undefined ? [] : ['方法库', ...folderChain(folders, destination).map((entry) => entry.name)];
+export function renderFolderDestination(folders: MethodFolder[], destination: FolderId | undefined, label: string, showPath: boolean, onTogglePath: () => void, rootLabel = '方法库') {
+  const parts = destination === undefined ? [] : [destination === null ? rootLabel : '方法库', ...folderChain(folders, destination).map((entry) => entry.name)];
   const showDetails = parts.length > 1;
   return (
     <Box sx={{ flex: 1, minWidth: 0, pr: 1, display: 'flex', gap: 1, alignItems: 'flex-start' }}>

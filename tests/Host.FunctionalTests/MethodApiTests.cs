@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Dapper;
 using FlowPilot.Modules.Methods;
+using FlowPilot.Modules.Methods.Contracts;
 using FlowPilot.Server.Endpoints;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
@@ -16,7 +17,7 @@ namespace FlowPilot.Tests.Host;
 
 [Collection("Postgres")]
 [Trait("RequiresPostgres", "true")]
-public sealed class MethodApiTests
+public sealed partial class MethodApiTests
 {
     private const string MethodsUrl = "/api/methods";
     private const string RevisionsUrl = "/api/methods/revisions";
@@ -136,12 +137,122 @@ public sealed class MethodApiTests
         using var unsupportedScan = await client.PostAsJsonAsync(MethodsUrl,
             new { requestId = Guid.NewGuid(), name = "No guessed scan speed code", configuration = offlineScan });
         Assert.Equal(HttpStatusCode.BadRequest, unsupportedScan.StatusCode);
-        Assert.Equal("ScanProfileNotModeled", (await unsupportedScan.Content.ReadFromJsonAsync<JsonObject>())!["issues"]![0]!["code"]!.GetValue<string>());
+        Assert.Equal("InvalidScanProfile", (await unsupportedScan.Content.ReadFromJsonAsync<JsonObject>())!["issues"]![0]!["code"]!.GetValue<string>());
         using var publish = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 1, requestId = Guid.NewGuid() });
         Assert.Equal(HttpStatusCode.BadRequest, publish.StatusCode);
         Assert.Equal("MethodExecutionUnavailable", (await publish.Content.ReadFromJsonAsync<JsonObject>())!["issues"]![0]!["code"]!.GetValue<string>());
         Assert.Empty((await client.GetFromJsonAsync<JsonArray>(RevisionsUrl))!);
         Assert.Single((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
+    }
+
+    [Theory]
+    [InlineData("Lambda 365+", 5, 5)]
+    [InlineData("Lambda 365", 5, 5)]
+    [InlineData("Lambda 45", 4, 1)]
+    public async Task ReferenceScanSettingsSurviveReloadWithoutBecomingExecutable(string model, int speeds, int slits)
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString)) return;
+
+        await using var fixture = await MethodApiFixture.StartAsync(connectionString);
+        using var client = fixture.CreateClient();
+        var caps = (await client.GetFromJsonAsync<JsonObject>(
+            $"{MethodsUrl}/capabilities/reference-scan?instrumentModel={Uri.EscapeDataString(model)}"))!;
+        Assert.Equal(model, caps["targetModel"]!.GetValue<string>());
+        Assert.Equal(speeds, caps["speeds"]!.AsArray().Count);
+        Assert.Equal(slits, caps["slits"]!.AsArray().Count);
+        var acquisition = caps["defaults"]!.DeepClone().AsObject();
+        Assert.Equal(480m, acquisition["speedNmPerMin"]!.GetValue<decimal>());
+        Assert.Equal(319.2m, acquisition["lampSwitchWavelengthNm"]!.GetValue<decimal>());
+        var configuration = new JsonObject
+        {
+            ["methodType"] = "Scan",
+            ["schemaVersion"] = 1,
+            ["instrumentModel"] = model,
+            ["use100Baseline"] = true,
+            ["referenceAcquisition"] = acquisition,
+        };
+
+        using var first = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = model, configuration });
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        var method = (await first.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Null(method["acquisitionType"]);
+        Assert.Equal(319.2m, method["effectiveLampSwitchWavelengthNm"]!.GetValue<decimal>());
+        Assert.True(JsonNode.DeepEquals(configuration, method["configuration"]));
+        var methodId = method["methodId"]!.GetValue<Guid>();
+        var url = $"{MethodsUrl}/{methodId}";
+
+        acquisition["measurementMode"] = "E2";
+        using var incompatibleBaseline = await client.PutAsJsonAsync(url + "/draft", new { expectedDraftVersion = 1, name = model, configuration });
+        Assert.Equal(HttpStatusCode.BadRequest, incompatibleBaseline.StatusCode);
+        Assert.Equal("use100Baseline", (await incompatibleBaseline.Content.ReadFromJsonAsync<JsonObject>())!["issues"]![0]!["field"]!.GetValue<string>());
+
+        configuration.Remove("use100Baseline");
+        acquisition["intervalNm"] = 0.05m;
+        using var invalidInterval = await client.PutAsJsonAsync(url + "/draft", new { expectedDraftVersion = 1, name = model, configuration });
+        Assert.Equal(HttpStatusCode.BadRequest, invalidInterval.StatusCode);
+        Assert.Equal("intervalNm", (await invalidInterval.Content.ReadFromJsonAsync<JsonObject>())!["issues"]![0]!["field"]!.GetValue<string>());
+        acquisition["intervalNm"] = 1m;
+        acquisition["visibleLampEnabled"] = false;
+        acquisition["lampSwitchWavelengthNm"] = 405.5m; // Inactive; keep raw setpoint without reporting it.
+        using var singleLamp = await client.PutAsJsonAsync(url + "/draft", new { expectedDraftVersion = 1, name = model, configuration });
+        Assert.Equal(HttpStatusCode.OK, singleLamp.StatusCode);
+        using var reader = fixture.CreateClient();
+        var reopened = (await reader.GetFromJsonAsync<JsonObject>(url))!;
+        Assert.Equal(2L, reopened["draftVersion"]!.GetValue<long>());
+        Assert.True(JsonNode.DeepEquals(configuration, reopened["configuration"]));
+        Assert.Null(reopened["effectiveLampSwitchWavelengthNm"]);
+        using var checkedDraft = await reader.PostAsync(url + "/validate", null);
+        var validation = (await checkedDraft.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.True(validation["isValid"]!.GetValue<bool>());
+        Assert.Equal(201, validation["expectedPointCount"]!.GetValue<int>());
+        Assert.Empty(validation["issues"]!.AsArray());
+
+        using var publish = await client.PostAsJsonAsync(url + "/revisions", new { expectedDraftVersion = 2, requestId = Guid.NewGuid() });
+        Assert.Equal(HttpStatusCode.BadRequest, publish.StatusCode);
+        Assert.Empty((await client.GetFromJsonAsync<JsonArray>(RevisionsUrl))!);
+        Assert.Equal(2, (await fixture.ReadDraftVersionsAsync(methodId)).Count);
+    }
+
+    [Fact]
+    public async Task NativeEnergyDraftKeepsPublishedNativeRevisionButCannotPublishEnergy()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString)) return;
+        await using var fixture = await MethodApiFixture.StartAsync(connectionString);
+        using var client = fixture.CreateClient();
+        using var created = await client.PostAsJsonAsync(MethodsUrl, new
+        {
+            requestId = Guid.NewGuid(), name = "Native scan", configuration = MethodTestBody.Scan(),
+        });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var url = $"{MethodsUrl}/{(await created.Content.ReadFromJsonAsync<JsonObject>())!["methodId"]!.GetValue<Guid>()}";
+        using var initial = await client.PostAsJsonAsync(url + "/revisions", new { expectedDraftVersion = 1, requestId = Guid.NewGuid() });
+        Assert.Equal(HttpStatusCode.Created, initial.StatusCode);
+        var published = (await initial.Content.ReadFromJsonAsync<JsonObject>())!;
+
+        var native = ValidParameters();
+        native["measurementMode"] = "E1";
+        using var saved = await client.PutAsJsonAsync(url + "/draft", new
+        {
+            expectedDraftVersion = 1, name = "Energy scan", configuration = MethodTestBody.Scan(native),
+        });
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        var energy = (await saved.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Null(energy["acquisitionType"]);
+        Assert.Equal("E1", energy["configuration"]!["acquisition"]!["measurementMode"]!.GetValue<string>());
+        using var blocked = await client.PostAsJsonAsync(url + "/revisions", new { expectedDraftVersion = 2, requestId = Guid.NewGuid() });
+        Assert.Equal(HttpStatusCode.BadRequest, blocked.StatusCode);
+        Assert.True(JsonNode.DeepEquals(published,
+            await client.GetFromJsonAsync<JsonObject>($"{RevisionsUrl}/{published["revisionId"]!.GetValue<Guid>()}")));
+        Assert.Single((await client.GetFromJsonAsync<JsonArray>(RevisionsUrl))!);
+
+        using var restored = await client.PutAsJsonAsync(url + "/draft", new
+        {
+            expectedDraftVersion = 2, name = "Native scan again", configuration = MethodTestBody.Scan(),
+        });
+        Assert.Equal(HttpStatusCode.OK, restored.StatusCode);
+        Assert.Equal("MpWavelengthScan", (await restored.Content.ReadFromJsonAsync<JsonObject>())!["acquisitionType"]!.GetValue<string>());
     }
 
     [Fact]
@@ -888,6 +999,252 @@ public sealed class MethodApiTests
         Assert.Contains(replies, reply => reply.StatusCode == HttpStatusCode.Conflict);
     }
 
+    [FolderDeleteAcceptanceFact]
+    public async Task FolderDeleteAndItsPreviewRequireAnAuthenticatedAdministratorIdentity()
+    {
+        var connectionString = GuardedFolderDeleteTestConnection();
+        await using var fixture = await MethodApiFixture.StartAsync(connectionString, trustedUser: FolderAdmin());
+        using var administrator = fixture.CreateClient();
+        var source = await CreateTestFolder(administrator, "Access-controlled");
+        var method = await CreateTestFolderMethod(administrator, source);
+        var preview = await ReadDeleteImpact(administrator, source);
+        var command = new DeleteMethodFolderRequest(null, preview);
+        const string permissionUrl = MethodsUrl + "/folders/permissions";
+        var previewUrl = FolderUrl(source) + "/deletion-preview";
+
+        await using var anonymousHost = await fixture.ReopenAsync();
+        using var anonymous = anonymousHost.CreateClient();
+        Assert.False((await anonymous.GetFromJsonAsync<MethodFolderPermissions>(permissionUrl))!.CanDelete);
+        await AssertCode(HttpStatusCode.Unauthorized, "MethodFolderAuthenticationRequired", anonymous.GetAsync(previewUrl));
+        await AssertCode(HttpStatusCode.Unauthorized, "MethodFolderAuthenticationRequired", DeleteFolder(anonymous, source, command));
+
+        var nonAdmin = new ClaimsPrincipal([
+            new ClaimsIdentity([new Claim(ClaimTypes.Name, "Ordinary operator")], "FunctionalTest"),
+            new ClaimsIdentity([new Claim(ClaimTypes.Role, "MethodLibraryAdministrator")]),
+        ]);
+        await using var ordinaryHost = await fixture.ReopenAsync(nonAdmin);
+        using var ordinary = ordinaryHost.CreateClient();
+        Assert.False((await ordinary.GetFromJsonAsync<MethodFolderPermissions>(permissionUrl))!.CanDelete);
+        await AssertCode(HttpStatusCode.Forbidden, "MethodFolderAdministrationRequired", ordinary.GetAsync(previewUrl));
+        await AssertCode(HttpStatusCode.Forbidden, "MethodFolderAdministrationRequired", DeleteFolder(ordinary, source, command));
+        Assert.Equal(source, await ReadMethodFolder(administrator, method));
+
+        Assert.True((await administrator.GetFromJsonAsync<MethodFolderPermissions>(permissionUrl))!.CanDelete);
+        using var success = await DeleteFolder(administrator, source, command);
+        Assert.Equal(HttpStatusCode.OK, success.StatusCode);
+        var updated = (await administrator.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{method}"))!;
+        Assert.Null(updated["folderId"]);
+        Assert.Equal("Methods administrator", updated["updatedBy"]!.GetValue<string>());
+    }
+
+    private static ClaimsPrincipal FolderAdmin() => new(new ClaimsIdentity([
+        new Claim(ClaimTypes.Name, "Methods administrator"),
+        new Claim(ClaimTypes.Role, "MethodLibraryAdministrator"),
+    ], "FunctionalTest"));
+
+    [FolderDeleteAcceptanceFact]
+    public async Task DeleteNestedMethodFoldersRequiresExactPreviewAndNeverAltersDraftHistoryOrPublishedRevision()
+    {
+        var connectionString = GuardedFolderDeleteTestConnection();
+
+        await using var fixture = await MethodApiFixture.StartAsync(connectionString, trustedUser: FolderAdmin());
+        using var client = fixture.CreateClient();
+        var root = await CreateTestFolder(client, "Source");
+        var child = await CreateTestFolder(client, "Nested", root);
+        var grandchild = await CreateTestFolder(client, "Deeply nested", child);
+        var target = await CreateTestFolder(client, "Destination");
+        var targetChild = await CreateTestFolder(client, "Nested", target);
+        await AssertCode(HttpStatusCode.Conflict, "FolderNameConflict",
+            client.PostAsJsonAsync(MethodsUrl + "/folders", new { name = " NESTED ", parentFolderId = target }));
+        await AssertCode(HttpStatusCode.Conflict, "FolderNameConflict",
+            client.PutAsJsonAsync(FolderUrl(child) + "/parent", new { parentFolderId = target }));
+        await AssertCode(HttpStatusCode.Conflict, "InvalidFolderMove",
+            client.PutAsJsonAsync(FolderUrl(root) + "/parent", new { parentFolderId = root }));
+
+        var method = await CreateTestFolderMethod(client, root);
+        var nestedMethod = await CreateTestFolderMethod(client, grandchild);
+        var unaffected = await CreateTestFolderMethod(client, targetChild);
+        using var publish = await client.PostAsJsonAsync($"{MethodsUrl}/{nestedMethod}/revisions", new { expectedDraftVersion = 1L, requestId = Guid.NewGuid() });
+        Assert.Equal(HttpStatusCode.Created, publish.StatusCode);
+        var revision = (await publish.Content.ReadFromJsonAsync<JsonObject>())!;
+        var revisionId = revision["revisionId"]!.GetValue<Guid>();
+        var history = await fixture.ReadDraftVersionsAsync(nestedMethod);
+
+        var impact = await ReadDeleteImpact(client, root);
+        Assert.Equal(new[] { root, child, grandchild }.Order(), impact.FolderIds.Order());
+        Assert.Equal(new[] { method, nestedMethod }.Order(), impact.MethodIds.Order());
+        using var missingDestination = await DeleteFolder(client, root, new { expectedImpact = impact });
+        Assert.Equal(HttpStatusCode.BadRequest, missingDestination.StatusCode);
+        await AssertCode(HttpStatusCode.Conflict, "InvalidFolderMove", DeleteFolder(client, root, new DeleteMethodFolderRequest(root, impact)));
+        await AssertCode(HttpStatusCode.Conflict, "InvalidFolderMove", DeleteFolder(client, root, new DeleteMethodFolderRequest(grandchild, impact)));
+        await AssertCode(HttpStatusCode.NotFound, "DestinationFolderNotFound", DeleteFolder(client, root, new DeleteMethodFolderRequest(Guid.NewGuid(), impact)));
+
+        // Same counts, different IDs: the operator must confirm the new affected set.
+        using var movedOut = await client.PutAsJsonAsync($"{MethodsUrl}/{method}/folder", new { folderId = target });
+        Assert.Equal(HttpStatusCode.OK, movedOut.StatusCode);
+        var newMethod = await CreateTestFolderMethod(client, root);
+        await AssertCode(HttpStatusCode.Conflict, "FolderDeleteImpactChanged", DeleteFolder(client, root, new DeleteMethodFolderRequest(target, impact)));
+        Assert.Equal(grandchild, await ReadMethodFolder(client, nestedMethod));
+        Assert.Equal(root, await ReadMethodFolder(client, newMethod));
+
+        using var removed = await DeleteFolder(client, root, new DeleteMethodFolderRequest(target, await ReadDeleteImpact(client, root)));
+        Assert.Equal(HttpStatusCode.OK, removed.StatusCode);
+        var result = (await removed.Content.ReadFromJsonAsync<MethodFolderDeleteImpact>())!;
+        Assert.Equal(3, result.FolderIds.Length);
+        Assert.Equal(2, result.MethodIds.Length);
+
+        await using var reopened = await fixture.ReopenAsync(FolderAdmin());
+        using var reloaded = reopened.CreateClient();
+        var folders = (await reloaded.GetFromJsonAsync<MethodFolderSummary[]>(MethodsUrl + "/folders"))!;
+        Assert.Equal(new[] { target, targetChild }.Order(), folders.Select(folder => folder.FolderId).Order());
+        Assert.Equal(target, Assert.Single(folders, folder => folder.FolderId == targetChild).ParentFolderId);
+        Assert.Equal(target, await ReadMethodFolder(reloaded, method));
+        Assert.Equal(target, await ReadMethodFolder(reloaded, newMethod));
+        Assert.Equal(target, await ReadMethodFolder(reloaded, nestedMethod));
+        Assert.Equal(targetChild, await ReadMethodFolder(reloaded, unaffected));
+        Assert.Equal(history, await fixture.ReadDraftVersionsAsync(nestedMethod));
+        Assert.True(JsonNode.DeepEquals(revision, await reloaded.GetFromJsonAsync<JsonObject>($"{RevisionsUrl}/{revisionId}")));
+        Assert.Equal(4, (await ReadDeleteImpact(reloaded, target)).MethodIds.Length);
+
+        using var unassigned = await DeleteFolder(reloaded, target, new DeleteMethodFolderRequest(null, await ReadDeleteImpact(reloaded, target)));
+        Assert.Equal(HttpStatusCode.OK, unassigned.StatusCode);
+        Assert.Empty((await reloaded.GetFromJsonAsync<MethodFolderSummary[]>(MethodsUrl + "/folders"))!);
+        Assert.Null(await ReadMethodFolder(reloaded, nestedMethod));
+        Assert.Null(await ReadMethodFolder(reloaded, unaffected));
+    }
+
+    [FolderDeleteAcceptanceFact]
+    public async Task FolderDeleteRollsBackMethodReassignmentsWhenFinalDeleteFails()
+    {
+        var connectionString = GuardedFolderDeleteTestConnection();
+
+        await using var fixture = await MethodApiFixture.StartAsync(connectionString, trustedUser: FolderAdmin());
+        using var client = fixture.CreateClient();
+        var root = await CreateTestFolder(client, "Rollback tree");
+        var nested = await CreateTestFolder(client, "Nested", root);
+        var destination = await CreateTestFolder(client, "Destination");
+        var first = await CreateTestFolderMethod(client, root);
+        var second = await CreateTestFolderMethod(client, nested);
+        var impact = await ReadDeleteImpact(client, root);
+        await fixture.BlockFolderDeletionAsync(nested);
+
+        var failure = await Assert.ThrowsAsync<PostgresException>(
+            () => DeleteFolder(client, root, new DeleteMethodFolderRequest(destination, impact)));
+        Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, failure.SqlState);
+        Assert.Equal("test_retains_folder_folder_id_fkey", failure.ConstraintName);
+
+        using var reloaded = fixture.CreateClient();
+        Assert.Equal(root, await ReadMethodFolder(reloaded, first));
+        Assert.Equal(nested, await ReadMethodFolder(reloaded, second));
+        var unchanged = await ReadDeleteImpact(reloaded, root);
+        Assert.Equal(impact.FolderIds, unchanged.FolderIds);
+        Assert.Equal(impact.MethodIds, unchanged.MethodIds);
+    }
+
+    [FolderDeleteAcceptanceTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FolderDeleteSerializesWithConcurrentNewOrMovedMethods(bool moveExisting)
+    {
+        var connectionString = GuardedFolderDeleteTestConnection();
+
+        await using var fixture = await MethodApiFixture.StartAsync(connectionString, trustedUser: FolderAdmin());
+        using var client = fixture.CreateClient();
+        using var other = fixture.CreateClient();
+        var root = await CreateTestFolder(client, "Race tree");
+        var nested = await CreateTestFolder(client, "Nested", root);
+        var existing = moveExisting ? await CreateTestFolderMethod(client, null) : Guid.Empty;
+        var impact = await ReadDeleteImpact(client, root);
+        Assert.Empty(impact.MethodIds);
+
+        var replies = await Task.WhenAll(
+            DeleteFolder(client, root, new DeleteMethodFolderRequest(null, impact)),
+            moveExisting
+                ? other.PutAsJsonAsync($"{MethodsUrl}/{existing}/folder", new { folderId = nested })
+                : other.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Racing method", folderId = nested, configuration = MethodTestBody.Scan(ValidParameters()) }));
+        using var deletion = replies[0];
+        using var assignment = replies[1];
+        if (deletion.StatusCode == HttpStatusCode.OK)
+        {
+            Assert.Equal(moveExisting ? HttpStatusCode.NotFound : HttpStatusCode.BadRequest, assignment.StatusCode);
+            using var after = await client.GetAsync(FolderUrl(root) + "/deletion-preview");
+            Assert.Equal(HttpStatusCode.NotFound, after.StatusCode);
+            if (moveExisting) Assert.Null(await ReadMethodFolder(client, existing));
+        }
+        else
+        {
+            Assert.Equal(HttpStatusCode.Conflict, deletion.StatusCode);
+            Assert.Equal(moveExisting ? HttpStatusCode.OK : HttpStatusCode.Created, assignment.StatusCode);
+            var methodId = (await assignment.Content.ReadFromJsonAsync<JsonObject>())!["methodId"]!.GetValue<Guid>();
+            Assert.Equal(nested, await ReadMethodFolder(client, methodId));
+            Assert.Equal(methodId, Assert.Single((await ReadDeleteImpact(client, root)).MethodIds));
+        }
+    }
+
+    private static string? FolderDeleteAcceptanceSkip =>
+        Environment.GetEnvironmentVariable("FLOWPILOT_POSTGRES_ACCEPTANCE") == "1" &&
+        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES"))
+            ? null : "Run the isolated PostgreSQL acceptance lane for folder reassignment.";
+
+    private sealed class FolderDeleteAcceptanceFactAttribute : FactAttribute
+    {
+        public FolderDeleteAcceptanceFactAttribute() => Skip = FolderDeleteAcceptanceSkip;
+    }
+
+    private sealed class FolderDeleteAcceptanceTheoryAttribute : TheoryAttribute
+    {
+        public FolderDeleteAcceptanceTheoryAttribute() => Skip = FolderDeleteAcceptanceSkip;
+    }
+
+    private static string GuardedFolderDeleteTestConnection()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")!;
+        var settings = new NpgsqlConnectionStringBuilder(connectionString);
+        Assert.Equal("127.0.0.1", settings.Host);
+        Assert.InRange(settings.Port, 1025, 65535);
+        Assert.NotEqual(55432, settings.Port);
+        Assert.Matches("^fp_accept_[a-f0-9]{24}$", settings.Database!);
+        Assert.Equal(settings.Database, settings.Username);
+        return connectionString;
+    }
+
+    private static string FolderUrl(Guid folderId) => $"{MethodsUrl}/folders/{folderId}";
+    private static async Task<Guid> CreateTestFolder(HttpClient client, string name, Guid? parentFolderId = null)
+    {
+        using var response = await client.PostAsJsonAsync(MethodsUrl + "/folders", new { name, parentFolderId });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<MethodFolderSummary>())!.FolderId;
+    }
+
+    private static async Task<Guid> CreateTestFolderMethod(HttpClient client, Guid? folderId)
+    {
+        using var response = await client.PostAsJsonAsync(MethodsUrl, new
+        {
+            requestId = Guid.NewGuid(), name = "Method for deletion test", folderId, configuration = MethodTestBody.Scan(ValidParameters()),
+        });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<JsonObject>())!["methodId"]!.GetValue<Guid>();
+    }
+
+    private static async Task<Guid?> ReadMethodFolder(HttpClient client, Guid methodId) =>
+        (await client.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{methodId}"))!["folderId"]?.GetValue<Guid>();
+
+    private static async Task<MethodFolderDeleteImpact> ReadDeleteImpact(HttpClient client, Guid folderId) =>
+        (await client.GetFromJsonAsync<MethodFolderDeleteImpact>(FolderUrl(folderId) + "/deletion-preview"))!;
+
+    private static async Task<HttpResponseMessage> DeleteFolder(HttpClient client, Guid folderId, object body)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Delete, FolderUrl(folderId)) { Content = JsonContent.Create(body) };
+        return await client.SendAsync(request);
+    }
+
+    private static async Task AssertCode(HttpStatusCode status, string code, Task<HttpResponseMessage> request)
+    {
+        using var response = await request;
+        Assert.Equal(status, response.StatusCode);
+        Assert.Equal(code, (await response.Content.ReadFromJsonAsync<JsonObject>())!["code"]!.GetValue<string>());
+    }
+
     private static JsonObject ValidParameters() => new()
     {
         ["startWavelengthNm"] = 600,
@@ -903,12 +1260,15 @@ public sealed class MethodApiTests
 
     private sealed class MethodApiFixture : IAsyncDisposable
     {
-        private readonly string _schema = "methods_test_" + Guid.NewGuid().ToString("N");
+        private readonly string _schema;
+        private readonly bool _ownsSchema;
         private readonly string _connectionString;
         private readonly WebApplication _app;
 
-        private MethodApiFixture(string connectionString, bool oneConnection)
+        private MethodApiFixture(string connectionString, bool oneConnection, string? reopenSchema = null, ClaimsPrincipal? trustedUser = null)
         {
+            _schema = reopenSchema ?? "methods_test_" + Guid.NewGuid().ToString("N");
+            _ownsSchema = reopenSchema is null;
             _connectionString = connectionString;
             var settings = new NpgsqlConnectionStringBuilder(connectionString) { SearchPath = _schema, Pooling = oneConnection };
             if (oneConnection)
@@ -926,7 +1286,9 @@ public sealed class MethodApiTests
             // Synthetic identity at the test boundary; production continues to use its principal.
             _app.Use(async (context, next) =>
             {
-                if (context.Request.Headers.TryGetValue("X-Test-Publisher", out var publisher))
+                if (trustedUser is not null)
+                    context.User = trustedUser;
+                else if (context.Request.Headers.TryGetValue("X-Test-Publisher", out var publisher))
                     context.User = CreateTestPrincipal(publisher.ToString());
                 await next(context);
             });
@@ -961,6 +1323,22 @@ public sealed class MethodApiTests
                 """);
         }
 
+        public async Task<MethodApiFixture> ReopenAsync(ClaimsPrincipal? trustedUser = null)
+        {
+            var reopened = new MethodApiFixture(_connectionString, oneConnection: false, reopenSchema: _schema, trustedUser: trustedUser);
+            await reopened._app.StartAsync();
+            return reopened;
+        }
+
+        public async Task BlockFolderDeletionAsync(Guid folderId)
+        {
+            await using var connection = new NpgsqlConnection(_connectionString);
+            await connection.ExecuteAsync($"""
+                CREATE TABLE {_schema}.test_retains_folder (folder_id uuid REFERENCES {_schema}.method_folders(folder_id));
+                INSERT INTO {_schema}.test_retains_folder VALUES (@FolderId);
+                """, new { FolderId = folderId });
+        }
+
         public HttpClient CreateClient() => _app.GetTestClient();
 
         public async Task<(int Revisions, int Receipts)> CountPublicationRowsAsync(Guid methodId)
@@ -983,13 +1361,14 @@ public sealed class MethodApiTests
         }
 
         public static async Task<MethodApiFixture> StartAsync(
-            string connectionString, bool oneConnection = false, Func<NpgsqlConnection, Task>? beforeDraftHistory = null)
+            string connectionString, bool oneConnection = false, Func<NpgsqlConnection, Task>? beforeDraftHistory = null,
+            ClaimsPrincipal? trustedUser = null)
         {
-            var fixture = new MethodApiFixture(connectionString, oneConnection);
+            var fixture = new MethodApiFixture(connectionString, oneConnection, trustedUser: trustedUser);
             try
             {
                 var assembly = typeof(MethodEndpoints).Assembly;
-                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql", "0024_method_draft_versions.sql", "0025_method_publication_receipts.sql" })
+                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql", "0024_method_draft_versions.sql", "0025_method_publication_receipts.sql", "0026_reference_scan_drafts.sql", "0027_method_processing_revisions.sql", "0028_method_favorites.sql" })
                 {
                     if (file == "0024_method_draft_versions.sql" && beforeDraftHistory is not null)
                     {
@@ -1021,7 +1400,8 @@ public sealed class MethodApiTests
         public async ValueTask DisposeAsync()
         {
             await _app.DisposeAsync();
-            await ExecuteAsync($"DROP SCHEMA IF EXISTS {_schema} CASCADE;");
+            if (_ownsSchema)
+                await ExecuteAsync($"DROP SCHEMA IF EXISTS {_schema} CASCADE;");
         }
 
         private async Task ExecuteAsync(string sql)

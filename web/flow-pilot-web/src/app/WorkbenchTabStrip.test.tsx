@@ -406,6 +406,84 @@ describe('WorkbenchTabStrip', () => {
     expect(result.current.batchNotice).toBe('已跳过正在处理中的文档：正在保存的工作流');
   });
 
+  it('settles only the current inline edit before choosing a tab or checking whether a close is clean', async () => {
+    let pending = false;
+    let dirty = false;
+    const commitA = vi.fn(() => {
+      if (pending) dirty = true;
+      pending = false;
+      return undefined;
+    });
+    const commitB = vi.fn();
+    const sessionA: DocumentSession = {
+      commitPendingEdit: commitA,
+      closeState: () => dirty ? 'dirty' : 'clean',
+      save: async () => true,
+      release: vi.fn(),
+    };
+    const sessionB: DocumentSession = { ...sessionA, commitPendingEdit: commitB };
+    const a = { key: 'a', title: 'A', session: sessionA };
+    const b = { key: 'b', title: 'B', session: sessionB };
+    const store = createDocumentStore(a);
+    const { result } = renderHook(() => useDocumentSessions(store));
+
+    pending = true;
+    act(() => result.current.activate(b));
+    expect(dirty).toBe(true);
+    expect(store.getState().active).toBe(b);
+    expect(commitA).toHaveBeenCalledTimes(1);
+    expect(commitB).not.toHaveBeenCalled();
+
+    act(() => result.current.activate(a));
+    dirty = false;
+    pending = true;
+    await act(() => result.current.requestClose(a));
+    expect(pending).toBe(false);
+    expect(result.current.closeTarget?.key).toBe(a.key);
+    expect(store.getState().documents).toEqual([a, b]);
+  });
+
+  it('protects new working edits when save and close persists an earlier snapshot', async () => {
+    let state: ReturnType<DocumentSession['closeState']> = 'dirty';
+    let completeSave!: (saved: boolean) => void;
+    const pending = new Promise<boolean>((resolve) => { completeSave = resolve; });
+    const release = vi.fn();
+    const session: DocumentSession = {
+      commitPendingEdit: () => undefined,
+      closeState: () => state,
+      save: vi.fn(() => {
+        state = 'saving';
+        return pending;
+      }),
+      release,
+    };
+    type Doc = { key: string; title: string; session?: DocumentSession };
+    const keep: Doc = { key: 'keep', title: '保留文档' };
+    const target: Doc = { key: 'method:a', title: '方法甲', session };
+    const other: Doc = { key: 'method:b', title: '方法乙' };
+    const store = createDocumentStore(keep);
+    store.getState().open(target);
+    store.getState().open(other);
+    const { result } = renderHook(() => useDocumentSessions(store));
+
+    await act(() => result.current.requestCloseOthers(keep.key));
+    expect(result.current.closeTarget?.key).toBe(target.key);
+    let close!: Promise<void>;
+    act(() => { close = result.current.finishClose(true); });
+    expect(result.current.savingOnClose).toBe(true);
+
+    // A completion and its current working copy are separate concerns.
+    await act(async () => {
+      state = 'dirty';
+      completeSave(true);
+      await close;
+    });
+    expect(result.current.closeTarget).toBeNull();
+    expect(store.getState().active.key).toBe(target.key);
+    expect(store.getState().documents).toEqual([keep, target, other]);
+    expect(release).not.toHaveBeenCalled();
+  });
+
   it('updates document title and dirty state in createDocumentStore and renders dirty dot and readOnly indicator in WorkbenchTabStrip', () => {
     const store = createDocumentStore<{ key: string; title: string; dirty?: boolean; readOnly?: boolean }>({
       key: 'method:1',

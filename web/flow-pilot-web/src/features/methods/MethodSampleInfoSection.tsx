@@ -1,0 +1,345 @@
+import { useEffect, useRef, useState, type HTMLAttributes } from 'react';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Checkbox from '@mui/material/Checkbox';
+import Chip from '@mui/material/Chip';
+import FormControlLabel from '@mui/material/FormControlLabel';
+import MenuItem from '@mui/material/MenuItem';
+import Stack from '@mui/material/Stack';
+import Table from '@mui/material/Table';
+import TableBody from '@mui/material/TableBody';
+import TableCell from '@mui/material/TableCell';
+import TableContainer from '@mui/material/TableContainer';
+import TableHead from '@mui/material/TableHead';
+import TableRow from '@mui/material/TableRow';
+import TextField, { type TextFieldProps } from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
+import {
+  addSampleRow, changeSampleGroup, COLUMN_KINDS, duplicateSampleGroup, editSampleRow, EMPTY_SAMPLE_TEMPLATE, isQuant, isRepeatable,
+  moveSampleGroup, removeSampleColumn, removeSampleGroup, SAMPLE_PATH, SAMPLE_TYPES, sampleGroupId,
+  type SampleColumn, type SampleRow, type SampleTemplate,
+} from './methodSampleTemplate';
+import { MethodSampleGrid } from './MethodSampleGrid';
+
+import { resolveMethodIssueTarget, type MethodIssueLocation } from './MethodIssuesInspector';
+
+interface SampleInfoProps {
+  value?: SampleTemplate | null;
+  methodType: string;
+  onChange?: (value: SampleTemplate) => void;
+  fieldErrors?: Record<string, string>;
+  locate?: MethodIssueLocation;
+  registerPendingEdit?: (commit: () => void) => () => void;
+}
+
+export function MethodSampleInfoSection({ value, methodType, onChange, fieldErrors = {}, locate, registerPendingEdit }: SampleInfoProps) {
+  const { rows, columns } = value ?? EMPTY_SAMPLE_TEMPLATE;
+  const template = value ?? EMPTY_SAMPLE_TEMPLATE;
+  const readOnly = !onChange;
+  const quantified = isQuant(methodType);
+  const factorVisible = !quantified && methodType !== 'TimeDrive';
+  const ref = useRef<HTMLDivElement>(null);
+  const [rowId, setRowId] = useState<string>();
+  const [columnId, setColumnId] = useState<string>();
+  const selectionIndex = useRef(0);
+  const selectedIndex = rows.findIndex((row) => row.id === rowId);
+  // Undo can temporarily remove the selected UUID. Show its nearest neighbor without
+  // replacing the UUID so Redo restores the original selected row.
+  const rowIndex = rowId && selectedIndex === -1 ? Math.min(selectionIndex.current, rows.length - 1) : selectedIndex;
+  useEffect(() => { if (selectedIndex >= 0) selectionIndex.current = selectedIndex; }, [selectedIndex]);
+  const columnIndex = columns.findIndex((column) => column.id === columnId);
+  const row = rowIndex < 0 ? undefined : rows[rowIndex];
+  const column = columnIndex < 0 ? undefined : columns[columnIndex];
+  const activeRowPath = row ? `${SAMPLE_PATH}.rows[${rowIndex}]` : '';
+  const activeColumnPath = column ? `${SAMPLE_PATH}.columns[${columnIndex}]` : '';
+  const pendingFocus = useRef<MethodIssueLocation | null>(null);
+  const receivedLocate = useRef<MethodIssueLocation | undefined>(undefined);
+  const groups = new Map<string, string[]>();
+  for (const item of rows) {
+    const key = sampleGroupId(item);
+    const members = groups.get(key);
+    if (members) members.push(item.id);
+    else groups.set(key, [item.id]);
+  }
+  const groupMembers = row ? groups.get(sampleGroupId(row)) ?? [] : [];
+  const groupIds = [...groups.keys()];
+  const selectedGroupIndex = row ? groupIds.indexOf(sampleGroupId(row)) : -1;
+  const badRows = new Set(Object.keys(fieldErrors).flatMap((path) => {
+    const index = path.startsWith(SAMPLE_PATH) ? /\.rows\[(\d+)\]/u.exec(path)?.[1] : undefined;
+    return index === undefined ? [] : [Number(index)];
+  }));
+
+  useEffect(() => {
+    if (locate === receivedLocate.current) return;
+    receivedLocate.current = locate;
+    const target = locate?.target ?? (locate && resolveMethodIssueTarget(locate.path, { rows, columns }, undefined));
+    pendingFocus.current = locate ? { path: locate.path, target } : null;
+    if (target?.kind === 'row') {
+      setColumnId(undefined);
+      setRowId(target.id);
+    } else if (target?.kind === 'column') {
+      setRowId(undefined);
+      setColumnId(target.id);
+    }
+  }, [locate, rows, columns]);
+
+  useEffect(() => {
+    const request = pendingFocus.current;
+    if (!request) return;
+    const identity = request.target;
+    const targetRow = identity?.kind === 'row' ? rows.find((item) => item.id === identity.id) : undefined;
+    const targetColumn = identity?.kind === 'column' ? columns.find((item) => item.id === identity.id) : undefined;
+    if ((identity?.kind === 'row' && !targetRow) || (identity?.kind === 'column' && !targetColumn)) {
+      pendingFocus.current = null;
+      ref.current?.focus();
+      return;
+    }
+    if ((targetRow && row?.id !== targetRow.id) || (targetColumn && column?.id !== targetColumn.id)) return;
+    const prefix = targetRow ? activeRowPath : targetColumn ? activeColumnPath : '';
+    const path = prefix && identity?.field ? `${prefix}.${identity.field}` : request.path;
+    pendingFocus.current = null;
+    const target = Array.from(ref.current?.querySelectorAll<HTMLElement>('[data-sample-field]') ?? [])
+      .find((element) => element.dataset.sampleField === path) ?? ref.current;
+    target?.focus();
+  }, [locate, rows, columns, row?.id, column?.id, activeRowPath, activeColumnPath]);
+
+  function feedback(path: string) {
+    return fieldErrors[path] ? { error: true, helperText: fieldErrors[path] } : {};
+  }
+
+  function input(label: string, path: string, props: TextFieldProps) {
+    return <TextField
+      key={path} size="small" label={label} fullWidth disabled={readOnly}
+      {...feedback(path)} {...props}
+      slotProps={props.select
+        ? { inputLabel: { shrink: true }, select: {
+          displayEmpty: true, SelectDisplayProps: { 'data-sample-field': path } as HTMLAttributes<HTMLDivElement>,
+        } }
+        : { htmlInput: { 'data-sample-field': path } }}
+    />;
+  }
+
+  function editColumn(update: Partial<SampleColumn>) {
+    if (!column) return;
+    onChange?.({ ...template, columns: columns.map((item) => item.id === column.id ? { ...item, ...update } : item) });
+  }
+
+  function addColumn() {
+    const id = crypto.randomUUID();
+    const defaultColumn: SampleColumn = { id, name: '', kind: 'DataEntry', fieldType: 'Text', unit: null, required: false, choices: [] };
+    onChange?.({ ...template, columns: [...columns, defaultColumn] });
+    setRowId(undefined);
+    setColumnId(id);
+  }
+
+  function addRow() {
+    const added = addSampleRow(template);
+    onChange?.(added.template);
+    setColumnId(undefined);
+    setRowId(added.row.id);
+  }
+
+  function selectRow(id?: string) {
+    setColumnId(undefined);
+    setRowId(id);
+  }
+
+  function duplicate() {
+    if (!row) return;
+    const next = duplicateSampleGroup(template, row);
+    if (!next.row) return;
+    onChange?.(next.template);
+    selectRow(next.row.id);
+  }
+
+  function move(from: SampleRow, to: string) {
+    const next = moveSampleGroup(template, sampleGroupId(from), to);
+    if (next !== template) onChange?.(next);
+    selectRow(from.id);
+  }
+
+  function remove() {
+    if (!row) return;
+    const next = removeSampleGroup(template, sampleGroupId(row));
+    onChange?.(next.template);
+    selectRow(next.row?.id);
+  }
+
+  function editGridCell(selected: SampleRow, field: string, value: string) {
+    const current = rows.find((item) => item.id === selected.id);
+    if (!current) return;
+    let patch: Partial<SampleRow>;
+    switch (field) {
+      case 'sampleId': case 'type': case 'description': case 'comments': patch = { [field]: value }; break;
+      case 'factor': case 'concentration': patch = { [field]: value || null }; break;
+      default:
+        if (!columns.some((column) => column.id === field)) return;
+        patch = { values: { ...current.values, [field]: value || null } };
+    }
+    onChange?.(editSampleRow(template, current, patch));
+  }
+
+  return (
+    <Box ref={ref} tabIndex={-1} aria-label={readOnly ? '冻结的样品信息' : '样品信息编辑器'} sx={{ outline: 0 }}>
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'baseline', mb: 1 }}>
+        <Typography variant="h2">{readOnly ? '冻结的样品信息' : '样品信息'}</Typography>
+        <Typography variant="body2" color="text.secondary">{rows.length} 行 · 可选默认样品</Typography>
+      </Stack>
+      <Box sx={{
+        display: 'grid', alignItems: 'start', gap: 1.5, gridTemplateColumns: 'minmax(0, 1fr)',
+        '@media (min-width: 1120px)': { gridTemplateColumns: 'minmax(0, 1fr) minmax(250px, 310px)' },
+      }}>
+        <Stack spacing={1.25} sx={{ minWidth: 0 }}>
+          {!readOnly && <Stack direction="row" sx={{ gap: 0.75, flexWrap: 'wrap' }}>
+            <Button size="small" variant="outlined" onClick={addRow}>新增样品行</Button>
+            <Button size="small" variant="outlined" disabled={!row} onClick={duplicate}>复制</Button>
+            <Button size="small" variant="outlined" aria-label="上移样品组" disabled={!row || selectedGroupIndex < 1}
+              onClick={() => { if (row) move(row, groupIds[selectedGroupIndex - 1]!); }}>上移</Button>
+            <Button size="small" variant="outlined" aria-label="下移样品组" disabled={!row || selectedGroupIndex >= groupIds.length - 1}
+              onClick={() => { if (row) move(row, groupIds[selectedGroupIndex + 1]!); }}>下移</Button>
+            <Button size="small" variant="outlined" color="error" disabled={!row} onClick={remove}>
+              {groupMembers.length > 1 ? `移除重复组（${groupMembers.length} 行）` : '移除样品行'}
+            </Button>
+            <Button size="small" variant="outlined" onClick={addColumn}>新增自定义列</Button>
+          </Stack>}
+          {!readOnly ? <MethodSampleGrid template={template} selectedId={row?.id} quantified={quantified}
+            factorVisible={factorVisible} fieldErrors={fieldErrors} registerPendingEdit={registerPendingEdit}
+            onSelect={selectRow}
+            onInspectColumn={(id) => {
+              if (columns.some((item) => item.id === id)) { setRowId(undefined); setColumnId(id); }
+            }}
+            onCellEdit={editGridCell} onMove={(from, to) => move(from, sampleGroupId(to))} />
+            : <TableContainer sx={{ border: '1px solid var(--wb-rule)' }}>
+            <Table size="small" aria-label="方法样品模板" sx={{ '& td, & th': { whiteSpace: 'nowrap' } }}>
+              <TableHead sx={{ bgcolor: 'var(--wb-subtle)' }}>
+                <TableRow>
+                  <TableCell>序号</TableCell><TableCell>样品名称</TableCell><TableCell>类型</TableCell>
+                  <TableCell>说明</TableCell>
+                  {quantified && <TableCell>浓度</TableCell>}
+                  {factorVisible && <TableCell>因子</TableCell>}
+                  <TableCell>备注</TableCell>
+                  {columns.map((item, i) => (
+                    <TableCell key={item.id}>
+                      <Button size="small" variant="text" aria-pressed={columnId === item.id}
+                        onClick={() => { setRowId(undefined); setColumnId(item.id); }}>
+                        {item.name || `未命名列 ${i + 1}`}{item.unit ? ` (${item.unit})` : ''}
+                      </Button>
+                    </TableCell>
+                  ))}
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {rows.map((item, i) => {
+                  const siblings = groups.get(sampleGroupId(item))!;
+                  return (
+                    <TableRow key={item.id} selected={rowId === item.id} hover
+                      onClick={() => { setColumnId(undefined); setRowId(item.id); }} sx={{ cursor: 'pointer' }}>
+                      <TableCell>{i + 1}</TableCell>
+                      <TableCell>
+                        <Button size="small" variant="text" aria-label={`检查第 ${i + 1} 行：${item.sampleId || '未命名样品'}`}
+                          aria-pressed={rowId === item.id} color={badRows.has(i) ? 'error' : 'primary'}
+                        >
+                          {item.sampleId || '未命名样品'}
+                        </Button>
+                        {siblings.length > 1 && (
+                          <Typography variant="caption" color="text.secondary">
+                            {siblings.indexOf(item.id) + 1}/{siblings.length}
+                          </Typography>
+                        )}
+                      </TableCell>
+                      <TableCell>{item.type}</TableCell><TableCell>{item.description || '—'}</TableCell>
+                      {quantified && <TableCell>{item.concentration || '—'}</TableCell>}
+                      {factorVisible && <TableCell>{item.factor || '—'}</TableCell>}
+                      <TableCell>{item.comments || '—'}</TableCell>
+                      {columns.map((field) => {
+                        const entry = item.values[field.id];
+                        return <TableCell key={field.id}>{field.kind === 'SampleTag' && entry
+                          ? <Chip size="small" variant="outlined" label={entry} /> : entry || '—'}</TableCell>;
+                      })}
+                    </TableRow>
+                  );
+                })}
+                {!rows.length && <TableRow><TableCell colSpan={5 + Number(quantified) + Number(factorVisible) + columns.length} sx={{ py: 3, color: 'text.secondary' }}>
+                  暂无默认样品行。可仅定义输入列，在运行时录入样品。
+                </TableCell></TableRow>}
+              </TableBody>
+            </Table>
+          </TableContainer>}
+        </Stack>
+        <Stack component="aside" aria-label="样品检查器" spacing={1.5}
+          sx={{ p: 1.25, border: '1px solid var(--wb-rule)', bgcolor: 'var(--wb-subtle)' }}>
+          <Typography variant="subtitle2">{row ? '选中样品' : column ? '自定义列' : '样品检查器'}</Typography>
+          {row && <>
+            {input('样品名称', `${activeRowPath}.sampleId`, { required: true, value: row.sampleId,
+              onChange: (e) => onChange?.(editSampleRow(template, row, { sampleId: e.target.value })) })}
+            {input('样品类型', `${activeRowPath}.type`, { select: true, value: row.type,
+              onChange: (e) => onChange?.(editSampleRow(template, row, { type: e.target.value })),
+              children: SAMPLE_TYPES.map((type) => <MenuItem key={type} value={type}>{type}</MenuItem>) })}
+            {isRepeatable(row.type) && input('重复样品组', `${activeRowPath}.groupId`, {
+              select: true, value: groupMembers.length > 1 ? sampleGroupId(row) : '',
+              onChange: (e) => onChange?.(changeSampleGroup(template, row, rows.find((item) => sampleGroupId(item) === e.target.value))),
+              children: [
+                <MenuItem key="single" value="">独立样品</MenuItem>,
+                ...Array.from(new Map(rows.filter((item) => item.type === row.type &&
+                  (item.id !== row.id || groupMembers.length > 1)).map((item) => [sampleGroupId(item), item])).entries())
+                  .map(([id, item]) => <MenuItem key={id} value={id}>{item.sampleId}</MenuItem>),
+              ],
+            })}
+            {input('样品说明', `${activeRowPath}.description`, { value: row.description ?? '',
+              onChange: (e) => onChange?.(editSampleRow(template, row, { description: e.target.value })) })}
+            {quantified && input('浓度', `${activeRowPath}.concentration`, {
+              required: row.type === 'Standard' || row.type === 'Control', value: row.concentration ?? '',
+              onChange: (e) => onChange?.(editSampleRow(template, row, { concentration: e.target.value || null })),
+            })}
+            {factorVisible && input('因子', `${activeRowPath}.factor`, { value: row.factor ?? '',
+              onChange: (e) => onChange?.(editSampleRow(template, row, { factor: e.target.value || null })) })}
+            {input('备注', `${activeRowPath}.comments`, { value: row.comments ?? '',
+              onChange: (e) => onChange?.(editSampleRow(template, row, { comments: e.target.value })) })}
+            {columns.map((field, i) => input(field.name || `未命名列 ${i + 1}`, `${activeRowPath}.values.${field.id}`, {
+              required: field.required, value: row.values[field.id] ?? '', select: field.fieldType === 'Enum',
+              onChange: (e) => onChange?.(editSampleRow(template, row, { values: { ...row.values, [field.id]: e.target.value || null } })),
+              children: field.fieldType === 'Enum' ? [
+                <MenuItem key="none" value="">未填写</MenuItem>,
+                ...Array.from(new Set([...field.choices.filter(Boolean), ...(row.values[field.id] ? [row.values[field.id]!] : [])]))
+                  .map((choice) => <MenuItem key={choice} value={choice}>{choice}</MenuItem>),
+              ] : undefined,
+            }))}
+          </>}
+          {column && <>
+            {input('列名称', `${activeColumnPath}.name`, { required: true, value: column.name, onChange: (e) => editColumn({ name: e.target.value }) })}
+            {input('列用途', `${activeColumnPath}.kind`, {
+              select: true, value: column.kind,
+              onChange: (e) => editColumn({ kind: e.target.value,
+                fieldType: e.target.value === 'DataEntry' ? 'Text' : 'Enum',
+                choices: e.target.value === 'DataEntry' ? [] : column.choices }),
+              children: COLUMN_KINDS.map((kind) => <MenuItem key={kind.value} value={kind.value}
+                disabled={kind.value === 'SampleTag' && columns.some((item) => item.id !== column.id && item.kind === 'SampleTag')}>
+                {kind.label}
+              </MenuItem>),
+            })}
+            {column.kind === 'DataEntry' && input('字段类型', `${activeColumnPath}.fieldType`, {
+              select: true, value: column.fieldType, onChange: (e) => editColumn({ fieldType: e.target.value }),
+              children: [<MenuItem key="Text" value="Text">文本</MenuItem>, <MenuItem key="Number" value="Number">数字</MenuItem>],
+            })}
+            {column.fieldType === 'Enum' && input('选项（每行一项）', `${activeColumnPath}.choices`, {
+              multiline: true, minRows: 2, value: column.choices.join('\n'),
+              onChange: (e) => editColumn({ choices: e.target.value ? e.target.value.split(/\r?\n/u) : [] }),
+              onBlur: () => {
+                const choices = column.choices.map((choice) => choice.trim()).filter(Boolean);
+                if (choices.join('\n') !== column.choices.join('\n')) editColumn({ choices });
+              },
+            })}
+            {input('单位', `${activeColumnPath}.unit`, { value: column.unit ?? '', onChange: (e) => editColumn({ unit: e.target.value || null }) })}
+            <FormControlLabel label="必填" control={<Checkbox size="small" disabled={readOnly} checked={column.required ?? false}
+              onChange={(e) => editColumn({ required: e.target.checked })} />} />
+            {!readOnly && <Box><Button size="small" color="error" onClick={() => {
+              onChange?.(removeSampleColumn(template, column.id));
+              setColumnId(undefined);
+            }}>移除此列</Button></Box>}
+          </>}
+          {!row && !column && <Typography variant="body2" color="text.secondary">选中样品或列标题查看详情。</Typography>}
+        </Stack>
+      </Box>
+    </Box>
+  );
+}
