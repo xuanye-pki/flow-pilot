@@ -22,6 +22,8 @@ export type MethodLibraryPage = Schemas['MethodLibraryPage'];
 export type MethodLibraryQuery = NonNullable<operations['BrowseMethodLibrary']['parameters']['query']>;
 export type MethodFolderPermissions = Schemas['MethodFolderPermissions'];
 export type MethodFolderDeleteImpact = Schemas['MethodFolderDeleteImpact'];
+export type MethodArchivePreview = Schemas['MethodArchivePreview'];
+export type ArchiveMethodRequest = Schemas['ArchiveMethodRequest'];
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -135,6 +137,10 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
       runMethodCommand(http.GET('/api/methods/folders/{folderId}/deletion-preview', { params: { path: { folderId } } })),
     deleteFolder: async (folderId: string, reassignFolderId: string | null, expectedImpact: MethodFolderDeleteImpact): Promise<MethodFolderDeleteImpact> =>
       runMethodCommand(http.DELETE('/api/methods/folders/{folderId}', { params: { path: { folderId } }, body: { reassignFolderId, expectedImpact } })),
+    getMethodArchivePreview: async (methodId: string): Promise<MethodArchivePreview> =>
+      runMethodCommand(http.GET('/api/methods/{methodId}/archive-preview', { params: { path: { methodId } } })),
+    archiveMethod: async (methodId: string, body: ArchiveMethodRequest): Promise<Schemas['MethodArchiveReceipt']> =>
+      runMethodCommand(http.DELETE('/api/methods/{methodId}', { params: { path: { methodId } }, body })),
     moveMethod: async (methodId: string, folderId: string | null): Promise<WavelengthScanMethodSummary> =>
       runMethodCommand(http.PUT('/api/methods/{methodId}/folder', { params: { path: { methodId } }, body: { folderId } })),
     create: async (payload: CreateMethodPayload): Promise<WavelengthScanMethodDetail> =>
@@ -173,5 +179,5 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
 }
 
 type FullMethodApiClient = ReturnType<typeof createMethodApiClient>;
-type LibraryCommands = 'browseLibrary' | 'setFavorite' | 'listFolders' | 'createFolder' | 'renameFolder' | 'moveFolder' | 'getFolderPermissions' | 'getFolderDeleteImpact' | 'deleteFolder' | 'moveMethod' | 'getReferenceScanProfile';
+type LibraryCommands = 'browseLibrary' | 'setFavorite' | 'listFolders' | 'createFolder' | 'renameFolder' | 'moveFolder' | 'getFolderPermissions' | 'getFolderDeleteImpact' | 'deleteFolder' | 'getMethodArchivePreview' | 'archiveMethod' | 'moveMethod' | 'getReferenceScanProfile';
 export type MethodApiClient = Omit<FullMethodApiClient, LibraryCommands> & Partial<Pick<FullMethodApiClient, LibraryCommands>>;

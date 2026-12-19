@@ -35,6 +35,7 @@ export const stateLabels = {
 export const coverageLabels = { Full: '完整', Partial: '部分', None: '未采集' };
 
 export type AcquisitionConsole = ReturnType<typeof useAcquisitionConsole>;
+export const measurementMethodRevisionsKey = ['measurement', 'method-revisions'] as const;
 
 function InstrumentLabel(runtime: AcquisitionConsole) {
   const current = runtime.systemStatus?.currentInstrument;
@@ -84,15 +85,17 @@ export function MeasurementWorkspace({
   const [pinnedRevision, setPinnedRevision] = useState<PublishedMethodRevisionSummary | null>(null);
 
   const revisionsQuery = useQuery({
-    queryKey: ['measurement', 'method-revisions'],
+    queryKey: measurementMethodRevisionsKey,
     queryFn: () => listMethodRevisions!(),
     enabled: Boolean(listMethodRevisions) && parameterSource === 'method',
+    refetchOnWindowFocus: true,
     retry: false,
   });
 
-  const revisions = revisionsQuery.data ?? [];
+  const revisionCatalog = revisionsQuery.data ?? [];
+  const revisions = revisionCatalog.filter((revision) => !revision.isArchived);
   const selectedRevision =
-    (selectedRevisionId ? revisions.find((r) => r.revisionId === selectedRevisionId) : undefined) ??
+    (selectedRevisionId ? revisionCatalog.find((r) => r.revisionId === selectedRevisionId) : undefined) ??
     (pinnedRevision?.revisionId === selectedRevisionId ? pinnedRevision : null);
 
   const newerRevision = selectedRevision
@@ -123,7 +126,7 @@ export function MeasurementWorkspace({
   const methodCheckQuery = useQuery({
     queryKey: ['measurement', 'method-check', selectedRevisionId, targetInstrumentId ?? '', readinessKey],
     queryFn: () => runtime.api.checkMethodRevision!(selectedRevisionId, targetInstrumentId),
-    enabled: hasServerCheck && parameterSource === 'method' && selectedRevisionId.length > 0,
+    enabled: hasServerCheck && parameterSource === 'method' && selectedRevisionId.length > 0 && !selectedRevision?.isArchived,
     staleTime: 0,
     retry: false,
   });
@@ -137,7 +140,9 @@ export function MeasurementWorkspace({
 
   const canStartInMethodMode = Boolean(
     selectedRevision &&
+      !selectedRevision.isArchived &&
       permitted &&
+      !revisionsQuery.isFetching &&
       !methodCheckQuery.isFetching &&
       !methodCheckError &&
       (hasServerCheck ? methodCheckResult?.isCompatible && methodCheckResult?.canStartAcquisition : true),
@@ -157,6 +162,8 @@ export function MeasurementWorkspace({
     } else if (parameterSource === 'method') {
       if (!selectedRevisionId || !selectedRevision) {
         startBlockedReason = '请先选择一个已发布的方法修订。';
+      } else if (selectedRevision.isArchived) {
+        startBlockedReason = '该方法已归档。可查看固定修订；开始新扫描前请选择其他方法。';
       } else if (methodCheckQuery.isFetching) {
         startBlockedReason = '正在核对方法修订兼容性与仪器状态…';
       } else if (methodCheckError) {
@@ -228,7 +235,7 @@ export function MeasurementWorkspace({
         }}
         onRefreshMethodRevisions={() => {
           void revisionsQuery.refetch();
-          if (selectedRevisionId && hasServerCheck) {
+          if (selectedRevisionId && hasServerCheck && !selectedRevision?.isArchived) {
             void methodCheckQuery.refetch();
           }
         }}

@@ -1245,6 +1245,111 @@ public sealed partial class MethodApiTests
         Assert.Equal(code, (await response.Content.ReadFromJsonAsync<JsonObject>())!["code"]!.GetValue<string>());
     }
 
+    [Fact]
+    public async Task C5CloneRejectsStaleSourcesAndFirstSaveReplaysWithoutDuplicatingTheMethodOrStagedFolder()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString)) return;
+        await using var fixture = await MethodApiFixture.StartAsync(connectionString);
+        using var client = fixture.CreateClient();
+        var config = MethodTestBody.Scan(ValidParameters());
+        using var sourceResponse = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Source", configuration = config });
+        Assert.Equal(HttpStatusCode.Created, sourceResponse.StatusCode);
+        var sourceId = (await sourceResponse.Content.ReadFromJsonAsync<JsonObject>())!["methodId"]!.GetValue<Guid>();
+        var sourcePath = $"{MethodsUrl}/{sourceId}";
+        using var publish = await client.PostAsJsonAsync(sourcePath + "/revisions", new { expectedDraftVersion = 1, requestId = Guid.NewGuid() });
+        Assert.Equal(HttpStatusCode.Created, publish.StatusCode);
+        var published = (await publish.Content.ReadFromJsonAsync<JsonObject>())!;
+        var revisionId = published["revisionId"]!.GetValue<Guid>();
+        var nextParams = ValidParameters();
+        nextParams["startWavelengthNm"] = 660.25m;
+        var nextConfig = MethodTestBody.Scan(nextParams);
+        using var saved = await client.PutAsJsonAsync(sourcePath + "/draft", new { name = "Source v2", expectedDraftVersion = 1, configuration = nextConfig });
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        var frozen = (await client.GetFromJsonAsync<JsonObject>(sourcePath))!;
+
+        using var stale = await client.PostAsJsonAsync(MethodsUrl, new {
+            requestId = Guid.NewGuid(), name = "Stale clone", configuration = config,
+            origin = new { operation = "Clone", sourceMethodId = sourceId, sourceDraftVersion = 1 },
+            newFolder = new { name = "Must not exist" },
+        });
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal("MethodCloneSourceChanged", (await stale.Content.ReadFromJsonAsync<JsonObject>())!["code"]!.GetValue<string>());
+        Assert.Empty((await client.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!);
+        Assert.Single((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
+
+        var request = new {
+            requestId = Guid.NewGuid(), name = "Independent clone", description = "From an exact committed draft", configuration = nextConfig,
+            origin = new { operation = "Clone", sourceMethodId = sourceId, sourceDraftVersion = 2 },
+            newFolder = new { name = "Staged target" },
+        };
+        using var reply = await client.PostAsJsonAsync(MethodsUrl, request);
+        Assert.Equal(HttpStatusCode.Created, reply.StatusCode);
+        var copy = (await reply.Content.ReadFromJsonAsync<JsonObject>())!;
+        var copyId = copy["methodId"]!.GetValue<Guid>();
+        Assert.NotEqual(sourceId, copyId);
+        Assert.Equal(1, copy["draftVersion"]!.GetValue<long>());
+        Assert.Empty(copy["revisions"]!.AsArray());
+        Assert.Equal(sourceId, copy["origin"]!["sourceMethodId"]!.GetValue<Guid>());
+        Assert.Equal(2, copy["origin"]!["sourceDraftVersion"]!.GetValue<long>());
+        Assert.True(JsonNode.DeepEquals(frozen, await client.GetFromJsonAsync<JsonObject>(sourcePath)));
+        Assert.True(JsonNode.DeepEquals(published, await client.GetFromJsonAsync<JsonObject>($"{RevisionsUrl}/{revisionId}")));
+        Assert.Equal(copy["folderId"]!.GetValue<Guid>(),
+            Assert.Single((await client.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!)!["folderId"]!.GetValue<Guid>());
+        Assert.True(JsonNode.DeepEquals(copy, await client.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{copyId}")));
+
+        using var later = await client.PutAsJsonAsync(sourcePath + "/draft", new { name = "Source v3", expectedDraftVersion = 2, configuration = nextConfig });
+        Assert.Equal(HttpStatusCode.OK, later.StatusCode);
+        using var replay = await client.PostAsJsonAsync(MethodsUrl, request);
+        Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
+        Assert.True(JsonNode.DeepEquals(copy, await replay.Content.ReadFromJsonAsync<JsonObject>()));
+        Assert.Equal(2, (await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!.Count);
+        Assert.Single((await client.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!);
+    }
+
+    [Fact]
+    public async Task C5SaveAsCanUseAnOlderVerifiedBaseAndRollsBackAnAlreadyInsertedFolderOnFailure()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString)) return;
+        await using var fixture = await MethodApiFixture.StartAsync(connectionString);
+        using var client = fixture.CreateClient();
+        var config = MethodTestBody.Scan(ValidParameters());
+        using var sourceResponse = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Original", configuration = config });
+        Assert.Equal(HttpStatusCode.Created, sourceResponse.StatusCode);
+        var sourceId = (await sourceResponse.Content.ReadFromJsonAsync<JsonObject>())!["methodId"]!.GetValue<Guid>();
+        var sourcePath = $"{MethodsUrl}/{sourceId}";
+        using var later = await client.PutAsJsonAsync(sourcePath + "/draft", new { name = "Server changed", expectedDraftVersion = 1, configuration = config });
+        Assert.Equal(HttpStatusCode.OK, later.StatusCode);
+        var serverDraft = (await client.GetFromJsonAsync<JsonObject>(sourcePath))!;
+        var copyParams = ValidParameters();
+        copyParams["startWavelengthNm"] = 701.25m;
+        var candidate = new {
+            requestId = Guid.NewGuid(), name = "Working copy", description = "Keep source unchanged",
+            configuration = MethodTestBody.Scan(copyParams),
+            origin = new { operation = "SaveAs", sourceMethodId = sourceId, sourceDraftVersion = 1 },
+            newFolder = new { name = "Atomic destination" },
+        };
+
+        await fixture.BlockNewDraftVersionsAsync(true);
+        await Assert.ThrowsAsync<PostgresException>(() => client.PostAsJsonAsync(MethodsUrl, candidate));
+        Assert.Empty((await client.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!);
+        Assert.Single((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
+        await fixture.BlockNewDraftVersionsAsync(false);
+        using var copyReply = await client.PostAsJsonAsync(MethodsUrl, candidate);
+        Assert.Equal(HttpStatusCode.Created, copyReply.StatusCode);
+        var copy = (await copyReply.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("SaveAs", copy["origin"]!["operation"]!.GetValue<string>());
+        Assert.Equal(1, copy["origin"]!["sourceDraftVersion"]!.GetValue<long>());
+        Assert.Equal(701.25m, copy["configuration"]!["acquisition"]!["startWavelengthNm"]!.GetValue<decimal>());
+        using var collision = await client.PostAsJsonAsync(MethodsUrl, candidate with { requestId = Guid.NewGuid() });
+        Assert.Equal(HttpStatusCode.Conflict, collision.StatusCode);
+        Assert.Equal("MethodDestinationFolderConflict", (await collision.Content.ReadFromJsonAsync<JsonObject>())!["code"]!.GetValue<string>());
+        Assert.True(JsonNode.DeepEquals(serverDraft, await client.GetFromJsonAsync<JsonObject>(sourcePath)));
+        Assert.Equal(2, (await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!.Count);
+        Assert.Single((await client.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!);
+    }
+
     private static JsonObject ValidParameters() => new()
     {
         ["startWavelengthNm"] = 600,
@@ -1314,6 +1419,11 @@ public sealed partial class MethodApiTests
             };
         }
 
+        public Task BlockNewDraftVersionsAsync(bool blocked) => ExecuteAsync($"""
+            ALTER TABLE {_schema}.wavelength_scan_method_draft_versions
+                {(blocked ? "ADD CONSTRAINT test_refuse_new_draft CHECK (false) NOT VALID" : "DROP CONSTRAINT test_refuse_new_draft")};
+            """);
+
         public async Task SetReceiptInsertFailureAsync(bool fail)
         {
             await using var connection = new NpgsqlConnection(_connectionString);
@@ -1368,7 +1478,7 @@ public sealed partial class MethodApiTests
             try
             {
                 var assembly = typeof(MethodEndpoints).Assembly;
-                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql", "0024_method_draft_versions.sql", "0025_method_publication_receipts.sql", "0026_reference_scan_drafts.sql", "0027_method_processing_revisions.sql", "0028_method_favorites.sql" })
+                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql", "0024_method_draft_versions.sql", "0025_method_publication_receipts.sql", "0026_reference_scan_drafts.sql", "0027_method_processing_revisions.sql", "0028_method_favorites.sql", "0029_method_draft_origin.sql", "0030_method_archive.sql" })
                 {
                     if (file == "0024_method_draft_versions.sql" && beforeDraftHistory is not null)
                     {

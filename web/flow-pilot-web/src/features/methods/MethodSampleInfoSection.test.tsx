@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MethodSampleInfoSection } from './MethodSampleInfoSection';
 import {
   addSampleRow, changeSampleGroup, duplicateSampleGroup, editSampleRow, EMPTY_SAMPLE_TEMPLATE, SAMPLE_PATH,
@@ -155,6 +155,27 @@ describe('Method Sample Info', () => {
     expect(screen.getByRole('textbox', { name: /样品名称/ })).toHaveValue('Sample_2');
     await user.click(screen.getByRole('button', { name: '移除样品行' }));
     expect(screen.getByRole('textbox', { name: /样品名称/ })).toHaveValue('Sample_1');
+  });
+
+  it('makes source-only diagnostics read-only instead of replaying already applied rows', async () => {
+    const user = userEvent.setup();
+    render(<Fixture />);
+    const clipboard = vi.spyOn(navigator.clipboard, 'readText').mockRejectedValueOnce(new DOMException('Denied', 'NotAllowedError'));
+    await user.click(screen.getByRole('button', { name: '粘贴 Excel / CSV' }));
+    const manual = within(await screen.findByRole('dialog', { name: '从 Excel / CSV 粘贴' }));
+    const text = 'Factor\n1.0500\ninvalid';
+    fireEvent.change(manual.getByRole('textbox', { name: /表格数据/ }), { target: { value: text } });
+    await user.click(manual.getByRole('button', { name: /^粘贴$/ }));
+    clipboard.mockRestore();
+    expect(await screen.findByText('1 行 · 可选默认样品')).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: /粘贴第 3 行 · 因子/ }));
+    const dialog = within(await screen.findByRole('dialog', { name: '查看原始粘贴内容' }));
+    const source = dialog.getByRole('textbox', { name: /表格数据/ });
+    expect(source).toHaveValue(text);
+    expect(source).toHaveAttribute('readonly');
+    expect(dialog.queryByRole('button', { name: /^粘贴$/ })).not.toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: '关闭' }));
+    expect(screen.getByText('1 行 · 可选默认样品')).toBeInTheDocument();
   });
 
 });

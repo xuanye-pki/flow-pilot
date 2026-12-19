@@ -61,8 +61,12 @@ describe('processing configuration', () => {
     expect(screen.getByRole('textbox', { name: 'Step name' })).toHaveFocus();
     view.rerender(<ProcessingChainSection {...props}
       locate={{ path: 'configuration.processing.preProcessChain[1].parameters', target: { kind: 'step', id: bad.id, field: 'parameters' } }} />);
-    expect(screen.getByRole('textbox', { name: 'Window width' })).toHaveValue('8');
-    expect(screen.getByRole('textbox', { name: 'Window width' })).toHaveFocus();
+    expect(screen.getByLabelText('Step Parameters')).toHaveFocus();
+    view.rerender(<ProcessingChainSection {...props}
+      locate={{ path: 'configuration.processing.preProcessChain[1].parameters.width', target: { kind: 'step', id: bad.id, field: 'parameters.width' } }} />);
+    const width = screen.getByRole('combobox', { name: 'Window width (pts)' });
+    expect(width).toHaveTextContent('8 (unsupported)');
+    expect(width).toHaveFocus();
   });
 
   it('requires confirmation and does not silently remove dependent references', async () => {

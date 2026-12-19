@@ -22,5 +22,6 @@ public sealed record MethodLibraryQuery(
 public sealed record MethodLibraryItem(WavelengthScanMethodSummary Method, string? InstrumentModel, bool IsFavorite);
 public sealed record MethodLibraryFolderCount(Guid? FolderId, int MethodCount, int FavoriteCount);
 public sealed record MethodLibraryPage(
-    IReadOnlyList<MethodLibraryItem> Items, int TotalCount, bool CanFavorite, IReadOnlyList<MethodLibraryFolderCount> FolderCounts);
+    IReadOnlyList<MethodLibraryItem> Items, int TotalCount, bool CanFavorite, IReadOnlyList<MethodLibraryFolderCount> FolderCounts,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CanArchive = false);
 public sealed record SetMethodFavoriteRequest([property: JsonRequired] bool IsFavorite);

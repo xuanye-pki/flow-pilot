@@ -1,5 +1,5 @@
 import type { ProcessingConfiguration } from './processing/processingChains';
-import { rememberFolder, type FolderId } from './methodFolderPreferences';
+import { rememberFolder } from './methodFolderPreferences';
 import type { SampleTemplate } from './methodSampleTemplate';
 import { createStore } from 'zustand/vanilla';
 import { ApiError } from '../../infrastructure/http/apiError';
@@ -88,13 +88,24 @@ export interface MethodEditorState {
   conflict: MethodVersionConflict | null;
   conflictDialogOpen: boolean;
   conflictActionError: string;
+  firstSaveDestination: DraftDestination;
+  firstSaveRecovery: { kind: 'destination' | 'clone-source'; message: string } | null;
 }
 
-export interface NewMethodDraft {
+export type DraftDestination = Pick<CreateMethodPayload, 'folderId' | 'newFolder'>;
+
+export interface NewMethodDraft extends DraftDestination {
   methodType: 'Scan';
   instrumentModel?: typeof scanModels[number];
   name: string;
-  folderId?: FolderId;
+  description?: string;
+  configuration?: ScanConfiguration;
+  origin?: CreateMethodPayload['origin'];
+}
+
+export interface SaveMethodCopyInput extends DraftDestination {
+  name: string;
+  description: string;
 }
 
 // Mirrors the server's MpWavelengthScanMethodRules.DefaultParameters for drafts not yet persisted.
@@ -115,11 +126,11 @@ function unsavedDetail(draft: NewMethodDraft, capabilities: Lambda35PeakCapabili
     methodId: '',
     methodCode: '',
     name: draft.name,
-    description: null,
+    description: draft.description ?? null,
     acquisitionType: profile ? null : capabilities.acquisitionType,
     methodType: 'Scan',
     draftVersion: 0,
-    configuration: profile ? {
+    configuration: draft.configuration ? structuredClone(draft.configuration) : profile ? {
       methodType: 'Scan',
       schemaVersion: 1,
       instrumentModel: profile.targetModel,
@@ -132,6 +143,8 @@ function unsavedDetail(draft: NewMethodDraft, capabilities: Lambda35PeakCapabili
     revisions: [],
     createdAtUtc: '',
     updatedAtUtc: '',
+    folderId: draft.folderId,
+    origin: draft.origin,
   };
 }
 
@@ -344,6 +357,7 @@ export function createMethodEditorController(
   let methodId = typeof target === 'string' ? target : '';
   let pendingPublication: { methodId: string; draftVersion: number; requestId: string } | undefined;
   let pendingFirstSave: { payload: CreateMethodPayload; editSeq: number } | undefined;
+  let pendingOrdinaryCopy: CreateMethodPayload | undefined;
   let pendingSaveAs: { payload: CreateMethodPayload; editSeq: number; base: ScanMethodDetail } | undefined;
   let inlineEdit: { commit: () => void } | undefined;
   const store = createStore<MethodEditorState>()(() => ({
@@ -365,6 +379,8 @@ export function createMethodEditorController(
     conflict: null,
     conflictDialogOpen: false,
     conflictActionError: '',
+    firstSaveDestination: typeof target === 'string' ? {} : { folderId: target.folderId, newFolder: target.newFolder },
+    firstSaveRecovery: null,
   }));
 
   function notifyMeta() {
@@ -384,7 +400,8 @@ export function createMethodEditorController(
         methodId ? api.getMethod(methodId) : Promise.resolve(null),
         store.getState().capabilities ? Promise.resolve(store.getState().capabilities!) : api.getCapabilities(),
       ]);
-      const model = loaded?.configuration.instrumentModel ?? (target as NewMethodDraft).instrumentModel ?? nativeScanModel;
+      const model = loaded?.configuration.instrumentModel ??
+        (typeof target === 'string' ? undefined : target.configuration?.instrumentModel ?? target.instrumentModel) ?? nativeScanModel;
       const referenceProfile = model !== nativeScanModel
         ? await api.getReferenceScanProfile?.(model) ?? null : null;
       if (model !== nativeScanModel && !referenceProfile) throw new UnsupportedMethodEditorError();
@@ -493,9 +510,16 @@ export function createMethodEditorController(
     changeWorkingCopy(next, [...state.undoStack, state.fields], state.redoStack.slice(0, -1));
   }
 
+  function setFirstSaveDestination(destination: DraftDestination): boolean {
+    const { busy, firstSaveRecovery } = store.getState();
+    if (methodId || busy !== null || pendingFirstSave || firstSaveRecovery?.kind === 'clone-source') return false;
+    store.setState({ firstSaveDestination: destination, firstSaveRecovery: null, actionError: '' });
+    return true;
+  }
+
   async function saveDraft(): Promise<boolean> {
     const state = store.getState();
-    if (state.loadState !== 'ready' || !state.detail || state.busy !== null) return false;
+    if (state.loadState !== 'ready' || !state.detail || state.busy !== null || state.firstSaveRecovery) return false;
     const parsed = parseDraftInputs(state.fields, state.detail.configuration);
     if (!parsed.configuration && !pendingFirstSave) {
       store.setState({
@@ -526,7 +550,9 @@ export function createMethodEditorController(
           editSeq: state.editSeq,
           payload: {
             requestId: crypto.randomUUID(),
-            ...(typeof target !== 'string' && target.folderId !== undefined ? { folderId: target.folderId } : {}),
+            ...(state.firstSaveDestination.folderId !== undefined ? { folderId: state.firstSaveDestination.folderId } : {}),
+            ...(state.firstSaveDestination.newFolder ? { newFolder: state.firstSaveDestination.newFolder } : {}),
+            ...(typeof target !== 'string' && target.origin ? { origin: target.origin } : {}),
             name: parsed.name,
             description: parsed.description,
             configuration: parsed.configuration,
@@ -543,7 +569,7 @@ export function createMethodEditorController(
           }));
       pendingFirstSave = undefined;
       if (!methodId) {
-        if (typeof target !== 'string' && target.folderId !== undefined) rememberFolder(target.folderId);
+        if (state.firstSaveDestination.folderId !== undefined || state.firstSaveDestination.newFolder) rememberFolder(saved.folderId ?? null);
         methodId = saved.methodId;
         store.setState({ methodId });
         onPersisted?.(saved);
@@ -552,6 +578,7 @@ export function createMethodEditorController(
       const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
       store.setState((prev) => ({
         detail: saved,
+        firstSaveRecovery: null,
         fields: hasNewerEdits ? prev.fields : fieldsFromDetail(saved),
         conflict: null,
         conflictDialogOpen: false,
@@ -566,8 +593,24 @@ export function createMethodEditorController(
       onSaved?.();
       return true;
     } catch (error) {
-      if ((error instanceof MethodCommandError || error instanceof ApiError) && error.status === 400)
-        pendingFirstSave = undefined;
+      if (pendingFirstSave && (error instanceof MethodCommandError || error instanceof ApiError)) {
+        const codes = [error.code, ...(error instanceof MethodCommandError ? error.issues.map(issue => issue.code) : [])];
+        const recovery = codes.some(code => ['MethodCloneSourceChanged', 'MethodOriginNotFound', 'MethodCloneSourceArchived'].includes(code))
+          ? 'clone-source'
+          : codes.some(code => ['MethodDestinationFolderConflict', 'DestinationFolderNotFound', 'InvalidFolderName', 'AmbiguousMethodDestination'].includes(code))
+            ? 'destination' : null;
+        // Definitive rejections did not create either row. Uncertain transport still replays the same receipt.
+        if (error.status === 400 || recovery) pendingFirstSave = undefined;
+        if (recovery) {
+          store.setState({ firstSaveRecovery: {
+            kind: recovery,
+            message: recovery === 'clone-source'
+              ? `${error.message} 当前标签会保留，可回方法库选择最新来源后重新克隆。`
+              : `${error.message} 更改保存位置后即可重试，编辑内容会保留。`,
+          } });
+          return false;
+        }
+      }
       if (store.getState().methodId !== methodId) return false;
       const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
       if (error instanceof MethodCommandError && error.status === 409 && error.currentDraft) {
@@ -790,11 +833,52 @@ export function createMethodEditorController(
     }
   }
 
+  async function saveMethodCopy(input: SaveMethodCopyInput): Promise<WavelengthScanMethodDetail | null> {
+    commitPendingEdit();
+    const state = store.getState();
+    if (state.loadState !== 'ready' || !state.detail || isUnsavedMethod(state.detail) || state.busy !== null) return null;
+    const parsed = parseDraftInputs({ ...state.fields, name: input.name, description: input.description }, state.detail.configuration);
+    if (!parsed.configuration && !pendingOrdinaryCopy) {
+      store.setState({ actionError: parsed.issues[0]?.message ?? '修正工作副本的无效输入后才能另存。',
+        currentValidation: diagnostics(parsed.issues), fieldErrors: toFieldErrorMap(parsed.issues) });
+      return null;
+    }
+
+    store.setState({ busy: 'saveAsNew', actionError: '', actionNotice: '' });
+    try {
+      // After uncertain transport, only repeat the original request; never create a second copy implicitly.
+      pendingOrdinaryCopy ??= {
+        requestId: crypto.randomUUID(), name: parsed.name, description: parsed.description,
+        configuration: parsed.configuration!, folderId: input.folderId, newFolder: input.newFolder,
+        origin: { operation: 'SaveAs', sourceMethodId: state.detail.methodId, sourceDraftVersion: state.detail.draftVersion },
+      };
+      const created = await api.create(pendingOrdinaryCopy);
+      pendingOrdinaryCopy = undefined;
+      rememberFolder(created.folderId ?? null);
+      store.setState({ actionNotice: `已另存为「${created.name}」。原方法与未保存的工作副本未改变。` });
+      onSaved?.();
+      return created;
+    } catch (error) {
+      if ((error instanceof MethodCommandError || error instanceof ApiError) &&
+        (error.status === 400 || (error.status === 409 && error.code !== 'MethodCreateRequestConflict')))
+        pendingOrdinaryCopy = undefined;
+      store.setState({
+        actionError: pendingOrdinaryCopy
+          ? '尚未确认另存结果。再次确认只会核对原提交，不会使用后来修改的内容。'
+          : error instanceof MethodCommandError || error instanceof ApiError ? error.message : '另存失败，原工作副本已保留。',
+      });
+      return null;
+    } finally {
+      store.setState({ busy: null });
+    }
+  }
+
   async function saveAsNewDraft(customName?: string): Promise<WavelengthScanMethodDetail | null> {
     commitPendingEdit();
     const state = store.getState();
-    if (state.loadState !== 'ready' || !state.detail || state.busy !== null) return null;
-    const parsed = parseDraftInputs(state.fields, state.detail.configuration);
+    if (state.loadState !== 'ready' || !state.detail || isUnsavedMethod(state.detail) || state.busy !== null) return null;
+    const localBase = state.conflict?.localBase ?? state.detail;
+    const parsed = parseDraftInputs(state.fields, localBase.configuration);
     if (!parsed.configuration && !pendingSaveAs) {
       store.setState({
         currentValidation: diagnostics(parsed.issues),
@@ -814,6 +898,7 @@ export function createMethodEditorController(
             description: parsed.description,
             configuration: parsed.configuration!,
             requestId: crypto.randomUUID(),
+            origin: { operation: 'SaveAs', sourceMethodId: localBase.methodId, sourceDraftVersion: localBase.draftVersion },
           },
           editSeq: state.editSeq,
           base: state.conflict?.serverDraft ?? state.detail,
@@ -881,6 +966,7 @@ export function createMethodEditorController(
     session,
     load,
     setField,
+    setFirstSaveDestination,
     applyFields,
     registerPendingEdit,
     saveDraft: () => {
@@ -893,6 +979,7 @@ export function createMethodEditorController(
     reopenConflictDialog,
     reloadFromServer,
     saveAsNewDraft,
+    saveMethodCopy,
   };
 }
 

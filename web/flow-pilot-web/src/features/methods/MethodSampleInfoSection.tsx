@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type HTMLAttributes } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes } from 'react';
+import Alert from '@mui/material/Alert';
+import Dialog from '@mui/material/Dialog';
+import DialogTitle from '@mui/material/DialogTitle';
+import DialogContent from '@mui/material/DialogContent';
+import DialogActions from '@mui/material/DialogActions';
+import Pagination from '@mui/material/Pagination';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -20,19 +26,21 @@ import {
   type SampleColumn, type SampleRow, type SampleTemplate,
 } from './methodSampleTemplate';
 import { MethodSampleGrid } from './MethodSampleGrid';
+import { planSamplePaste, samplePasteColumns, SAMPLE_PASTE_MAX_CHARS, type SamplePasteAnchor, type SamplePasteIssue } from './methodSamplePaste';
 
 import { resolveMethodIssueTarget, type MethodIssueLocation } from './MethodIssuesInspector';
 
 interface SampleInfoProps {
   value?: SampleTemplate | null;
   methodType: string;
+  active?: boolean;
   onChange?: (value: SampleTemplate) => void;
   fieldErrors?: Record<string, string>;
   locate?: MethodIssueLocation;
   registerPendingEdit?: (commit: () => void) => () => void;
 }
 
-export function MethodSampleInfoSection({ value, methodType, onChange, fieldErrors = {}, locate, registerPendingEdit }: SampleInfoProps) {
+export function MethodSampleInfoSection({ value, methodType, active = true, onChange, fieldErrors = {}, locate, registerPendingEdit }: SampleInfoProps) {
   const { rows, columns } = value ?? EMPTY_SAMPLE_TEMPLATE;
   const template = value ?? EMPTY_SAMPLE_TEMPLATE;
   const readOnly = !onChange;
@@ -41,6 +49,17 @@ export function MethodSampleInfoSection({ value, methodType, onChange, fieldErro
   const ref = useRef<HTMLDivElement>(null);
   const [rowId, setRowId] = useState<string>();
   const [columnId, setColumnId] = useState<string>();
+  const [pasteDialog, setPasteDialog] = useState<SamplePasteAnchor>();
+  const [pasteDraft, setPasteDraft] = useState('');
+  const [pasteReview, setPasteReview] = useState(false);
+  const [manualError, setManualError] = useState<string>();
+  const [pasteOutcome, setPasteOutcome] = useState<{ message: string; issues: SamplePasteIssue[]; fatal?: boolean }>();
+  const [issuePage, setIssuePage] = useState(1);
+  const [pasteFocus, setPasteFocus] = useState<Required<SamplePasteAnchor>>();
+  const clipboardAnchor = useRef<SamplePasteAnchor>({});
+  const clipboardSource = useRef<{ text: string; anchor: SamplePasteAnchor } | null>(null);
+  const clipboardRequest = useRef<{ template: SampleTemplate } | null>(null);
+  useLayoutEffect(() => () => { clipboardRequest.current = null; }, [active, template]);
   const selectionIndex = useRef(0);
   const selectedIndex = rows.findIndex((row) => row.id === rowId);
   // Undo can temporarily remove the selected UUID. Show its nearest neighbor without
@@ -179,6 +198,67 @@ export function MethodSampleInfoSection({ value, methodType, onChange, fieldErro
     onChange?.(editSampleRow(template, current, patch));
   }
 
+  function applyPaste(text: string, anchor: SamplePasteAnchor) {
+    if (!active || !onChange) return { changed: false };
+    const available = samplePasteColumns(template, quantified, factorVisible);
+    const plan = planSamplePaste(template, text, available, anchor);
+    if (plan.fatal) {
+      setPasteOutcome({ message: plan.fatal, issues: [], fatal: true });
+      return { changed: false, fatal: plan.fatal };
+    }
+    const changed = plan.template !== template;
+    // The command owns all row additions and valid edits in one document-history step.
+    if (changed) {
+      onChange(plan.template);
+      if (plan.lastRowId) selectRow(plan.lastRowId);
+    }
+    clipboardSource.current = plan.issues.length ? { text, anchor } : null;
+    setIssuePage(1);
+    setPasteOutcome({
+      message: changed ? `已粘贴 ${plan.editedCells} 个值，新增 ${plan.addedRows} 行。` : '没有可粘贴的更改。',
+      issues: plan.issues,
+    });
+    return { changed };
+  }
+
+  async function pasteFromClipboard() {
+    if (!active || !onChange) return;
+    const request = { template };
+    clipboardRequest.current = request;
+    const anchor = clipboardAnchor.current;
+    let text: string | undefined;
+    try { text = await navigator.clipboard?.readText(); } catch { /* Manual entry when the browser denies clipboard read. */ }
+    if (clipboardRequest.current !== request) return;
+    clipboardRequest.current = null;
+    if (text !== undefined) applyPaste(text, anchor);
+    else {
+      setPasteDraft('');
+      setPasteReview(false);
+      setManualError(undefined);
+      setPasteDialog(anchor);
+    }
+  }
+
+  function locatePasteIssue(issue: SamplePasteIssue) {
+    if (issue.rowId && issue.columnId && rows.some((entry) => entry.id === issue.rowId)
+        && samplePasteColumns(template, quantified, factorVisible).some((column) => column.id === issue.columnId)) {
+      selectRow(issue.rowId);
+      setPasteFocus({ rowId: issue.rowId, columnId: issue.columnId });
+    } else if (clipboardSource.current) {
+      setPasteDraft(clipboardSource.current.text);
+      setPasteReview(true);
+      setManualError(undefined);
+      setPasteDialog(clipboardSource.current.anchor);
+    }
+  }
+
+  function closePasteDialog() {
+    setPasteDialog(undefined);
+    setPasteDraft('');
+    setPasteReview(false);
+    setManualError(undefined);
+  }
+
   return (
     <Box ref={ref} tabIndex={-1} aria-label={readOnly ? '冻结的样品信息' : '样品信息编辑器'} sx={{ outline: 0 }}>
       <Stack direction="row" spacing={1} sx={{ alignItems: 'baseline', mb: 1 }}>
@@ -200,15 +280,40 @@ export function MethodSampleInfoSection({ value, methodType, onChange, fieldErro
             <Button size="small" variant="outlined" color="error" disabled={!row} onClick={remove}>
               {groupMembers.length > 1 ? `移除重复组（${groupMembers.length} 行）` : '移除样品行'}
             </Button>
+            <Button size="small" variant="outlined" onClick={() => void pasteFromClipboard()}>粘贴 Excel / CSV</Button>
             <Button size="small" variant="outlined" onClick={addColumn}>新增自定义列</Button>
           </Stack>}
+          {!readOnly && rows.length > 2_000 && (
+            <Alert severity="warning">{rows.length.toLocaleString('en-US')} 行。超过 2,000 行时，表格操作可能变慢。</Alert>
+          )}
+          {!readOnly && pasteOutcome && (
+            <Alert severity={pasteOutcome.fatal ? 'error' : pasteOutcome.issues.length ? 'warning' : 'info'}
+              onClose={() => { setPasteOutcome(undefined); clipboardSource.current = null; }}>
+              {pasteOutcome.message}
+              {pasteOutcome.issues.length > 0 && ` 跳过 ${pasteOutcome.issues.length} 个无效单元格。`}
+              {pasteOutcome.issues.length > 0 && (
+                <Stack sx={{ alignItems: 'flex-start' }}>
+                  {pasteOutcome.issues.slice((issuePage - 1) * 20, issuePage * 20).map((error, index) => (
+                    <Button key={index} size="small" color="inherit" onClick={() => locatePasteIssue(error)}
+                      disabled={!error.rowId && !clipboardSource.current} sx={{ textAlign: 'start' }}>
+                      粘贴第 {error.sourceRow} 行 · {error.label}：{error.reason}
+                    </Button>
+                  ))}
+                  {pasteOutcome.issues.length > 20 && <Pagination size="small" page={issuePage}
+                    count={Math.ceil(pasteOutcome.issues.length / 20)} onChange={(_, page) => setIssuePage(page)} />}
+                </Stack>
+              )}
+            </Alert>
+          )}
           {!readOnly ? <MethodSampleGrid template={template} selectedId={row?.id} quantified={quantified}
             factorVisible={factorVisible} fieldErrors={fieldErrors} registerPendingEdit={registerPendingEdit}
             onSelect={selectRow}
             onInspectColumn={(id) => {
               if (columns.some((item) => item.id === id)) { setRowId(undefined); setColumnId(id); }
             }}
-            onCellEdit={editGridCell} onMove={(from, to) => move(from, sampleGroupId(to))} />
+            onCellEdit={editGridCell} onMove={(from, to) => move(from, sampleGroupId(to))}
+            onAnchorChange={(anchor) => { clipboardAnchor.current = anchor; }}
+            onPaste={(text, anchor) => applyPaste(text, anchor).changed} pasteFocus={pasteFocus} />
             : <TableContainer sx={{ border: '1px solid var(--wb-rule)' }}>
             <Table size="small" aria-label="方法样品模板" sx={{ '& td, & th': { whiteSpace: 'nowrap' } }}>
               <TableHead sx={{ bgcolor: 'var(--wb-subtle)' }}>
@@ -340,6 +445,30 @@ export function MethodSampleInfoSection({ value, methodType, onChange, fieldErro
           {!row && !column && <Typography variant="body2" color="text.secondary">选中样品或列标题查看详情。</Typography>}
         </Stack>
       </Box>
+      <Dialog open={active && !!pasteDialog} onClose={closePasteDialog} aria-labelledby="sample-paste-title" maxWidth="sm" fullWidth>
+        <DialogTitle id="sample-paste-title">{pasteReview ? '查看原始粘贴内容' : '从 Excel / CSV 粘贴'}</DialogTitle>
+        <Box component="form" onSubmit={(event) => {
+          event.preventDefault();
+          if (!pasteDialog || pasteReview || !pasteDraft.trim()) return;
+          const outcome = applyPaste(pasteDraft, pasteDialog);
+          if (outcome.fatal) setManualError(outcome.fatal);
+          else closePasteDialog();
+        }}>
+          <DialogContent>
+            {manualError && <Alert severity="error" sx={{ mb: 1 }}>{manualError}</Alert>}
+            {pasteReview && <Alert severity="info" sx={{ mb: 1 }}>
+              不会重复粘贴。若要重试整批，请先撤销本次已应用的更改；也可以只补粘缺失的行。
+            </Alert>}
+            <TextField label="表格数据（TSV 或 CSV）" multiline minRows={6} fullWidth autoFocus
+              value={pasteDraft} onChange={(event) => { setPasteDraft(event.target.value); setManualError(undefined); }}
+              slotProps={{ input: { readOnly: pasteReview }, htmlInput: { maxLength: SAMPLE_PASTE_MAX_CHARS + 1 } }} />
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={closePasteDialog}>{pasteReview ? '关闭' : '取消'}</Button>
+            {!pasteReview && <Button type="submit" variant="contained" disabled={!pasteDraft.trim()}>粘贴</Button>}
+          </DialogActions>
+        </Box>
+      </Dialog>
     </Box>
   );
 }

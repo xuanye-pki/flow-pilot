@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <None Include="../fixtures/spectral-filter-preview.json" Link="spectral-filter-preview.json" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/Modules/FlowPilot.Modules.ScientificProcessing/FlowPilot.Modules.ScientificProcessing.csproj" />
   </ItemGroup>
 </Project>

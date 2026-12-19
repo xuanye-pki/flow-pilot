@@ -27,12 +27,12 @@ import { methodTypeLabel, methodTypeLabels } from './methodTypes';
 import type { NewMethodDraft } from './methodEditorStore';
 import { NewMethodDialog } from './NewMethodDialog';
 import { MethodFolderDeleteDialog } from './MethodFolderDeleteDialog';
-import { folderChain, folderPath, renderFolderDestination, renderFolderPicker } from './methodFolderUi';
+import { MethodArchiveDialog, type ArchiveSessionState } from './MethodArchiveDialog';
+import { folderChain, folderPath, methodFoldersKey, renderFolderDestination, renderFolderPicker } from './methodFolderUi';
 import { rememberFolder, type FolderId } from './methodFolderPreferences';
 import { MethodLibraryGrid, sortLabels, type LibraryEntry, type LibrarySort, type MethodGridRow, type SortKey } from './MethodLibraryGrid';
 
 export const methodsListKey = ['methods', 'list'] as const;
-const foldersListKey = ['methods', 'folders'] as const;
 const pageSize = 25;
 const statusLabels: Record<string, string> = { draft: '未发布', published: '已发布', modified: '草稿已修改' };
 const emptyFolders: MethodFolder[] = [];
@@ -140,9 +140,11 @@ export interface MethodLibraryWorkspaceProps {
   dense?: boolean;
   onOpenMethod: (method: { methodId: string; name: string }) => void;
   onNewMethod: (draft: NewMethodDraft) => void;
+  checkArchiveSession?: (methodId: string) => Promise<ArchiveSessionState>;
+  onMethodArchived?: (methodId: string) => void | Promise<void>;
 }
 
-export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNewMethod }: MethodLibraryWorkspaceProps) {
+export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNewMethod, checkArchiveSession, onMethodArchived }: MethodLibraryWorkspaceProps) {
   const client = useQueryClient();
   const compactWorkspace = useMediaQuery('(max-width: 1380px)');
   const [search, setSearch] = useState('');
@@ -168,6 +170,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const [detailFolderId, setDetailFolderId] = useState<string>();
   const [menu, setMenu] = useState<EntryMenu>();
   const [newOpen, setNewOpen] = useState(false);
+  const [cloneSource, setCloneSource] = useState<WavelengthScanMethodSummary>();
   const [operation, setOperation] = useState<Operation>();
   const [destination, setDestination] = useState<FolderId>();
   const [destinationFilter, setDestinationFilter] = useState('');
@@ -176,6 +179,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const [actionError, setActionError] = useState('');
   const [working, setWorking] = useState(false);
   const [deletingFolder, setDeletingFolder] = useState<MethodFolder>();
+  const [archivingMethod, setArchivingMethod] = useState<WavelengthScanMethodSummary>();
   const draggedFolder = useRef<MethodFolder | undefined>(undefined);
   const [dropTarget, setDropTarget] = useState<FolderId>();
   const [rootDropOpen, setRootDropOpen] = useState(false);
@@ -192,7 +196,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const onlyFavorites = scope === 'favorites' || favoriteFilter;
   const hasFolders = Boolean(api.listFolders);
   const folderQuery = useQuery({
-    queryKey: foldersListKey,
+    queryKey: methodFoldersKey,
     queryFn: () => api.listFolders?.() ?? Promise.resolve(emptyFolders),
     enabled: hasFolders,
   });
@@ -218,6 +222,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const rows = result?.items.map(item => item.method) ?? [];
   const byId = new Map(result?.items.map(item => [item.method.methodId, item]));
   const canFavorite = !!(result?.canFavorite && api.setFavorite);
+  const canArchive = !!(result?.canArchive && api.archiveMethod && api.getMethodArchivePreview && checkArchiveSession);
   const pageCount = Math.max(1, Math.ceil((result?.totalCount ?? 0) / pageSize));
   useEffect(() => {
     if (result && page >= pageCount) setPage(pageCount - 1);
@@ -288,7 +293,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     setFolderName(op?.kind === 'renameFolder' ? op.folder.name : '');
     setDestination(!op || op.kind === 'createFolder' ? defaultParent : undefined);
     if (op) setOperation(op);
-    else setNewOpen(true);
+    else { setCloneSource(undefined); setNewOpen(true); }
   }
 
   async function submitOperation() {
@@ -306,7 +311,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
       if (wantsDestination) rememberFolder(parent);
       setOperation(undefined);
       await Promise.all([
-        client.invalidateQueries({ queryKey: foldersListKey }),
+        client.invalidateQueries({ queryKey: methodFoldersKey }),
         client.invalidateQueries({ queryKey: methodsListKey }),
       ]);
     } catch (error) {
@@ -352,10 +357,10 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
       await api.moveFolder(source.folderId, id);
       rememberFolder(id);
       setExpanded((old) => [...new Set([...(old ?? initiallyExpanded), rootTreeId, ...folderChain(folders, id).map((part) => part.folderId)])]);
-      await client.invalidateQueries({ queryKey: foldersListKey });
+      await client.invalidateQueries({ queryKey: methodFoldersKey });
     } catch (error) {
       setDragError(error instanceof ApiError ? error.message : '移动文件夹失败。');
-      await client.invalidateQueries({ queryKey: foldersListKey });
+      await client.invalidateQueries({ queryKey: methodFoldersKey });
     } finally {
       setWorking(false);
     }
@@ -804,6 +809,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                 {detail && <>
                   <Button size="small" variant="outlined" sx={{ flex: 1 }} onClick={() => open(detail)}>打开方法</Button>
                   {api.moveMethod && ready && <Button size="small" onClick={() => begin({ kind: 'moveMethod', method: detail })}>移动</Button>}
+                  {canArchive && <Button size="small" color="error" onClick={() => setArchivingMethod(detail)}>归档</Button>}
                 </>}
                 {detailFolder && <>
                   <Button size="small" variant="outlined" onClick={() => openFolder(detailFolder.folderId)}>打开文件夹</Button>
@@ -819,16 +825,34 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
       <Menu anchorEl={menu?.anchor} anchorReference={menu?.position ? 'anchorPosition' : 'anchorEl'}
         anchorPosition={menu?.position} open={Boolean(menu)} onClose={() => setMenu(undefined)}>
         {menuMethod && <MenuItem onClick={() => { setMenu(undefined); selectMethod(menuMethod.methodId); open(menuMethod); }}>打开方法</MenuItem>}
+        {menuMethod?.methodType === 'Scan' && api.browseLibrary && <MenuItem onClick={() => {
+          setMenu(undefined); begin(); setCloneSource(menuMethod); setDestination(menuMethod.folderId ?? null);
+        }}>克隆为新方法</MenuItem>}
         {menuMethod && global && (menuMethod.folderId == null || folders.some((item) => item.folderId === menuMethod.folderId)) &&
           <MenuItem onClick={() => { selectMethod(menuMethod.methodId); openFolder(menuMethod.folderId ?? null, true); setMenu(undefined); }}>转到目录</MenuItem>}
         {menuMethod && api.moveMethod && ready &&
           <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'moveMethod', method: menuMethod }); }}>移动</MenuItem>}
+        {menuMethod && canArchive && <MenuItem sx={{ color: 'error.main' }}
+          onClick={() => { setMenu(undefined); setArchivingMethod(menuMethod); }}>归档方法</MenuItem>}
         {menuFolder && <MenuItem onClick={() => { setMenu(undefined); openFolder(menuFolder.folderId); }}>打开文件夹</MenuItem>}
         {menuFolder && api.createFolder && <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'createFolder' }, menuFolder.folderId); }}>新建子文件夹</MenuItem>}
         {menuFolder && api.renameFolder && <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'renameFolder', folder: menuFolder }); }}>重命名</MenuItem>}
         {menuFolder && api.moveFolder && <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'moveFolder', folder: menuFolder }); }}>移动</MenuItem>}
         {menuFolder && canDeleteFolder && <MenuItem sx={{ color: 'error.main' }} onClick={() => { setMenu(undefined); setDeletingFolder(menuFolder); }}>删除文件夹</MenuItem>}
       </Menu>
+      {archivingMethod && api.getMethodArchivePreview && api.archiveMethod && checkArchiveSession &&
+        <MethodArchiveDialog method={archivingMethod} getPreview={api.getMethodArchivePreview} archive={api.archiveMethod}
+          checkSession={checkArchiveSession} onClose={() => setArchivingMethod(undefined)}
+          onOpenMethod={() => { setArchivingMethod(undefined); open(archivingMethod); }}
+          onArchived={() => {
+            setArchivingMethod(undefined);
+            void onMethodArchived?.(archivingMethod.methodId);
+            if (detailId === archivingMethod.methodId) clearDetail();
+            void Promise.all([
+              client.invalidateQueries({ queryKey: methodsListKey }),
+              client.invalidateQueries({ queryKey: ['methods', 'library-inspector', archivingMethod.methodId] }),
+            ]);
+          }} />}
       {deletingFolder && api.getFolderDeleteImpact && api.deleteFolder && <MethodFolderDeleteDialog
         folder={deletingFolder} folders={folders} getImpact={api.getFolderDeleteImpact} remove={api.deleteFolder}
         onClose={() => setDeletingFolder(undefined)}
@@ -837,18 +861,19 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
           else if (detailFolderId && impact.folderIds.includes(detailFolderId)) clearDetail();
           setDeletingFolder(undefined);
           void Promise.all([
-            client.invalidateQueries({ queryKey: foldersListKey }),
+            client.invalidateQueries({ queryKey: methodFoldersKey }),
             client.invalidateQueries({ queryKey: methodsListKey }),
             client.invalidateQueries({ queryKey: ['methods', 'library-inspector'] }),
           ]);
         }} />}
-      {newOpen && <NewMethodDialog onClose={() => setNewOpen(false)}
+      {newOpen && <NewMethodDialog api={api} initialSource={cloneSource} folders={folders} destination={destination}
+        onClose={() => setNewOpen(false)}
         folderPicker={hasFolders ? picker() : undefined}
         destinationSummary={hasFolders ? renderFolderDestination(folders, destination, '保存到', showPath, () => setShowPath(!showPath)) : undefined}
         destinationReady={!hasFolders || destination !== undefined}
         onCreate={(draft) => {
           setNewOpen(false);
-          onNewMethod(hasFolders ? { ...draft, folderId: destination ?? null } : draft);
+          onNewMethod(hasFolders && !draft.newFolder ? { ...draft, folderId: destination ?? null } : draft);
         }} />}
       {operation && <Dialog open fullWidth maxWidth={wantsDestination ? 'sm' : 'xs'} aria-labelledby="method-library-operation-title"
         onClose={() => { if (!working) setOperation(undefined); }}

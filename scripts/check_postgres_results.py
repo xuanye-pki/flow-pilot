@@ -8,6 +8,7 @@ from pathlib import Path
 
 # These exercised paths span two projects. This gate cannot succeed with an empty or unrelated filter.
 STARTUP_TEST = ("ProductionProgramSmokeTests", "PersistsWorkflowDraftAcrossProductionProgramRestart")
+SPECTRAL_PREVIEW_TEST = ("MethodAcquisitionEndToEndTests", "SpectralFilterPreviewRepeatsFromTheSavedDraftAndSealedSpectrumAfterServerRestart")
 REQUIRED_TESTS = {
     ("PostgresMigrationTests", "MigrationsIdempotentlyCreateS1SchemasTablesAndConstraints"),
     ("WorkflowDefinitionApiTests", "PublishedRevisionFreezesTheOrderedPlanAcrossLayoutAndDraftEdits"),
@@ -15,6 +16,7 @@ REQUIRED_TESTS = {
     ("S1FaultGatesAndMultiProcessTests", "ManagedSelectionRecoversOnlyTheOriginalInstrumentAndPreselectsAfterIdleRestart"),
     ("ManagedSpectrumStoragePhaseATests", "DuplicateChunkSameKeySameContentReturnsOriginalDurableAckIdempotently"),
     ("MethodRevisionSelectionApiTests", "WorkflowKeepsPublishedV1AcquisitionAndIndependentProcessingAcrossV2AndServerRestarts"),
+    SPECTRAL_PREVIEW_TEST,
     STARTUP_TEST,
 }
 

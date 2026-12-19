@@ -651,4 +651,50 @@ describe('Method-based acquisition and device evidence UI', () => {
       expect(screen.queryByText(/^A$/)).not.toBeInTheDocument();
     });
   }, 20_000);
+
+  it('keeps an archived selected revision visible for inspection but blocks new measurements and fresh choices', async () => {
+    const user = userEvent.setup();
+    const original = makeRevision();
+    const active = { ...toSummary(original), revisionId: 'another-revision', methodId: 'another-method', methodName: '备用方法' };
+    let catalogue = [toSummary(original), active];
+    const methods: MethodApiClient = {
+      getCapabilities: vi.fn(), list: vi.fn(), create: vi.fn(), getMethod: vi.fn(), saveDraft: vi.fn(),
+      validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(async () => catalogue), getRevision: vi.fn(async () => original),
+    };
+    const status = makeOpenStatus();
+    const startAcquisition = vi.fn();
+    const apiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => status),
+      listAcquisitions: vi.fn(async () => ({ items: [], totalCount: 0 })),
+      getAcquisition: vi.fn(), getSpectrum: vi.fn(), getArtifactInfo: vi.fn(), startAcquisition, stopAcquisition: vi.fn(),
+      confirmRecovery: vi.fn(), rebuildInstrumentSession: vi.fn(),
+    };
+    const workspace = () => <Workbench methods={methods} apiClient={apiClient} realtimeClient={makeRealtime()} />;
+    const opened = render(workspace());
+    await user.click(await screen.findByRole('button', { name: '使用已发布方法' }));
+    const selector = await screen.findByRole('combobox', { name: '已发布方法修订' });
+    await within(selector).findByRole('option', { name: /吸光度光学方法/ });
+    await user.selectOptions(selector, original.revisionId);
+    const start = screen.getByRole('button', { name: '开始扫描' });
+    await waitFor(() => expect(start).toBeEnabled());
+
+    catalogue = [{ ...toSummary(original), isArchived: true }, active];
+    await user.click(screen.getByRole('button', { name: '刷新修订' }));
+    const retained = await within(selector).findByRole('option', { name: /吸光度光学方法.*已归档/ });
+    expect(retained).toBeDisabled();
+    expect(selector).toHaveValue(original.revisionId);
+    expect(start).toBeDisabled();
+    expect(screen.getByText(/归档.*开始新扫描/)).toBeVisible();
+    expect(startAcquisition).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '查看只读修订' }));
+    await waitFor(() => expect(methods.getRevision).toHaveBeenCalledWith(original.revisionId));
+
+    opened.unmount();
+    render(workspace());
+    await user.click(await screen.findByRole('button', { name: '使用已发布方法' }));
+    const reopened = await screen.findByRole('combobox', { name: '已发布方法修订' });
+    expect(await within(reopened).findByRole('option', { name: /备用方法/ })).toBeEnabled();
+    expect(within(reopened).queryByRole('option', { name: /吸光度光学方法/ })).not.toBeInTheDocument();
+    expect(reopened).toHaveValue('');
+  });
 });

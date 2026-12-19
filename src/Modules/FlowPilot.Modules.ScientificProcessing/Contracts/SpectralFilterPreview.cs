@@ -1,0 +1,22 @@
+using FlowPilot.Modules.ScientificProcessing.Domain;
+
+namespace FlowPilot.Modules.ScientificProcessing.Contracts;
+
+public sealed record SpectralPreviewPoint(double X, double? Y);
+
+public sealed record SpectralPreviewStep(
+    Guid Id, string Type, bool Enabled, IReadOnlyList<Guid> DependsOn, IReadOnlyDictionary<string, string> Parameters);
+
+public sealed record SpectralPreviewIssue(string Code, string Message, Guid? StepId = null);
+
+public sealed record SpectralPreviewResult(
+    IReadOnlyList<SpectralPreviewPoint>? Output, bool RawOverlayCompatible, SpectralPreviewIssue? Issue = null);
+
+/// <summary>Non-persisting method-editor preview, not a formal calculation or an acquisition.</summary>
+public static class SpectralFilterPreview
+{
+    public const int MaxInputPoints = 20_000;
+    public static SpectralPreviewResult Calculate(IReadOnlyList<SpectralPreviewPoint> input,
+        IReadOnlyList<SpectralPreviewStep> steps, Guid? throughStepId = null, CancellationToken ct = default) =>
+        SpectralFilters.Preview(input, steps, throughStepId, ct);
+}

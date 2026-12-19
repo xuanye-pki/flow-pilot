@@ -68,6 +68,136 @@ function makeMethodDetail(overrides: Partial<ScanMethodDetail> = {}): ScanMethod
 }
 
 describe('methodEditorStore', () => {
+  it('saves an independent copy and reconciles an uncertain response without dropping source edits', async () => {
+    const source = makeMethodDetail({ methodId: 'source', draftVersion: 3 });
+    const copy = makeMethodDetail({ methodId: 'created-copy', folderId: 'staged-id', name: 'Copy from initial submission' });
+    const create = vi.fn<MethodApiClient['create']>()
+      .mockRejectedValueOnce(new Error('response interrupted')).mockResolvedValueOnce(copy);
+    const api: MethodApiClient = {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(async () => source), create,
+      list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    };
+    const controller = createMethodEditorController(source.methodId, api);
+    await controller.load();
+    controller.setField('startWavelengthInput', '701.25');
+    const submitted = { name: copy.name, description: 'copy description', newFolder: { name: 'staged', parentFolderId: null } };
+    expect(await controller.saveMethodCopy(submitted)).toBeNull();
+    const payload = create.mock.calls[0][0];
+    expect(payload).toMatchObject({
+      ...submitted,
+      origin: { operation: 'SaveAs', sourceMethodId: 'source', sourceDraftVersion: 3 },
+      configuration: { acquisition: { startWavelengthNm: 701.25 } },
+    });
+    expect(payload.folderId).toBeUndefined();
+
+    controller.setField('startWavelengthInput', '712.25');
+    expect(await controller.saveMethodCopy({ name: 'Changed after interrupted response', description: '' })).toEqual(copy);
+    expect(create.mock.calls[1][0]).toEqual(payload);
+    expect(api.saveDraft).not.toHaveBeenCalled();
+    expect(controller.store.getState().detail).toMatchObject({ methodId: 'source', draftVersion: 3 });
+    expect(controller.store.getState().fields.startWavelengthInput).toBe('712.25');
+    expect(controller.session.closeState()).toBe('dirty');
+  });
+
+  it.each(['MethodDestinationFolderConflict', 'DestinationFolderNotFound'])(
+    'preserves input and retries with a new destination only after explicit recovery: %s', async (code) => {
+      const saved = makeMethodDetail({ folderId: 'chosen-folder' });
+      const failure = code === 'MethodDestinationFolderConflict'
+        ? new MethodCommandError(409, code, '目录已存在')
+        : new MethodCommandError(400, 'InvalidMethodDraft', '目录已消失',
+            [{ severity: 'error', field: 'folderId', code, message: '目录已消失' }]);
+      const create = vi.fn<MethodApiClient['create']>().mockRejectedValueOnce(failure).mockResolvedValueOnce(saved);
+      const api: MethodApiClient = {
+        getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create,
+        list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+      };
+      const controller = createMethodEditorController({ name: 'Working draft', methodType: 'Scan',
+        newFolder: { name: 'original folder', parentFolderId: null } }, api);
+      await controller.load();
+      controller.setField('startWavelengthInput', '701.25');
+      expect(await controller.saveDraft()).toBe(false);
+      expect(controller.store.getState().firstSaveRecovery).toMatchObject({ kind: 'destination' });
+      controller.setField('startWavelengthInput', '711.25');
+      await controller.validate();
+      expect(controller.store.getState().firstSaveRecovery).toMatchObject({ kind: 'destination', message: expect.stringContaining('更改保存位置') });
+      expect(controller.store.getState().fields.startWavelengthInput).toBe('711.25');
+      expect(await controller.saveDraft()).toBe(false);
+      expect(create).toHaveBeenCalledTimes(1);
+
+      expect(controller.setFirstSaveDestination({ folderId: 'chosen-folder' })).toBe(true);
+      expect(await controller.saveDraft()).toBe(true);
+      expect(create.mock.calls[1][0]).toMatchObject({ folderId: 'chosen-folder',
+        configuration: { acquisition: { startWavelengthNm: 711.25 } } });
+      expect(create.mock.calls[1][0].newFolder).toBeUndefined();
+      expect(create.mock.calls[1][0].requestId).not.toBe(create.mock.calls[0][0].requestId);
+    },
+  );
+
+  it('leaves stale clone work intact and does not resurrect it with a different destination or source', async () => {
+    const source = makeMethodDetail();
+    const create = vi.fn<MethodApiClient['create']>().mockRejectedValue(
+      new MethodCommandError(409, 'MethodCloneSourceChanged', '来源已更新'),
+    );
+    const controller = createMethodEditorController({ name: 'Clone', methodType: 'Scan', configuration: source.configuration,
+      origin: { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: 1 } }, {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create,
+      list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    });
+    await controller.load();
+    controller.setField('startWavelengthInput', '708.25');
+    expect(await controller.saveDraft()).toBe(false);
+    expect(controller.store.getState().firstSaveRecovery).toMatchObject({ kind: 'clone-source' });
+    controller.setField('startWavelengthInput', '718.25');
+    await controller.validate();
+    expect(controller.store.getState().firstSaveRecovery).toMatchObject({ kind: 'clone-source', message: expect.stringContaining('重新克隆') });
+    expect(controller.store.getState().fields.startWavelengthInput).toBe('718.25');
+    expect(controller.setFirstSaveDestination({ folderId: null })).toBe(false);
+    expect(await controller.saveDraft()).toBe(false);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('copies the local base, not the updated server snapshot, after a publish conflict', async () => {
+    const local = makeMethodDetail({ draftVersion: 3 });
+    const remote = makeMethodDetail({ draftVersion: 4,
+      configuration: scanConfiguration({ ...local.configuration.acquisition!, startWavelengthNm: 720 }) });
+    const created = makeMethodDetail({ methodId: 'copy-of-3' });
+    const create = vi.fn<MethodApiClient['create']>().mockResolvedValue(created);
+    const controller = createMethodEditorController(local.methodId, {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(async () => local), create,
+      list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+      publish: vi.fn(async () => { throw new MethodCommandError(409, 'MethodDraftVersionConflict', '发布冲突', [], 4, remote); }),
+    });
+    await controller.load();
+    expect(await controller.publish()).toBeNull();
+    expect(controller.store.getState().conflict?.operation).toBe('publish');
+    expect(await controller.saveAsNewDraft()).toEqual(created);
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      origin: { operation: 'SaveAs', sourceMethodId: local.methodId, sourceDraftVersion: 3 },
+      configuration: expect.objectContaining({ acquisition: expect.objectContaining({ startWavelengthNm: 600 }) }),
+    }));
+  });
+
+  it('only submits a staged method folder alongside its first method save', async () => {
+    const saved = makeMethodDetail({ folderId: 'staged-id', name: 'Blank draft' });
+    const create = vi.fn<MethodApiClient['create']>().mockResolvedValue(saved);
+    const api: MethodApiClient = {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create,
+      list: vi.fn(), listFolders: vi.fn(), createFolder: vi.fn(),
+      saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    };
+    const newFolder = { name: 'staged', parentFolderId: null };
+    const controller = createMethodEditorController({ name: 'Blank draft', methodType: 'Scan', newFolder }, api);
+    await controller.load();
+    expect(create).not.toHaveBeenCalled();
+    expect(api.createFolder).not.toHaveBeenCalled();
+
+    expect(await controller.saveDraft()).toBe(true);
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: 'Blank draft', newFolder }));
+    expect(create.mock.calls[0][0].folderId).toBeUndefined();
+    expect(api.createFolder).not.toHaveBeenCalled();
+    expect(controller.store.getState().detail?.folderId).toBe('staged-id');
+  });
+
   it('undoes and redoes one composite working-copy edit without touching the other document', async () => {
     const api: MethodApiClient = {
       getCapabilities: vi.fn(async () => capabilitiesFixture),
@@ -442,6 +572,7 @@ describe('methodEditorStore', () => {
     expect(api.create).toHaveBeenCalledWith({
       name: '本地修改名称（副本）',
       description: '初始说明',
+      origin: { operation: 'SaveAs', sourceMethodId: 'method-1', sourceDraftVersion: 1 },
       configuration: expect.objectContaining({ acquisition: expect.objectContaining({ startWavelengthNm: 720 }) }),
       requestId: expect.any(String),
     });

@@ -276,8 +276,9 @@ export function PassiveScanPanel({
                 </option>
                 {selectedRevision &&
                   !methodRevisions.some((r) => r.revisionId === selectedRevision.revisionId) && (
-                    <option value={selectedRevision.revisionId}>
-                      {selectedRevision.methodCode} · {selectedRevision.methodName} · V{selectedRevision.revisionNumber}（已固定）
+                    <option value={selectedRevision.revisionId} disabled={selectedRevision.isArchived}>
+                      {selectedRevision.methodCode} · {selectedRevision.methodName} · V{selectedRevision.revisionNumber}
+                      {selectedRevision.isArchived ? '（已归档，固定修订）' : '（已固定）'}
                     </option>
                   )}
                 {methodRevisions.map((rev) => (

@@ -2050,6 +2050,267 @@
         }
       }
     },
+    "/api/methods/processing-preview": {
+      "post": {
+        "tags": [
+          "MethodProcessingPreviewEndpoints"
+        ],
+        "operationId": "PreviewMethodProcessing",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MethodProcessingPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MethodProcessingPreviewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/methods/{methodId}/archive-preview": {
+      "get": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "GetMethodArchivePreview",
+        "parameters": [
+          {
+            "name": "methodId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MethodArchivePreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/methods/{methodId}": {
+      "delete": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "ArchiveMethod",
+        "parameters": [
+          {
+            "name": "methodId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArchiveMethodRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MethodArchiveReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "GetMethod",
+        "parameters": [
+          {
+            "name": "methodId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WavelengthScanMethodDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/methods/capabilities/lambda35-peak": {
       "get": {
         "tags": [
@@ -2206,47 +2467,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MethodValidationResult"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/methods/{methodId}": {
-      "get": {
-        "tags": [
-          "FlowPilot.Server"
-        ],
-        "operationId": "GetMethod",
-        "parameters": [
-          {
-            "name": "methodId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WavelengthScanMethodDetail"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
                 }
               }
             }
@@ -3721,6 +3941,26 @@
           }
         }
       },
+      "ArchiveMethodRequest": {
+        "required": [
+          "expectedMethodId",
+          "expectedVersion",
+          "expectedReferences"
+        ],
+        "type": "object",
+        "properties": {
+          "expectedMethodId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedVersion": {
+            "$ref": "#/components/schemas/MethodArchiveVersion"
+          },
+          "expectedReferences": {
+            "$ref": "#/components/schemas/WorkflowMethodReferences"
+          }
+        }
+      },
       "ArtifactInfoHttpResponse": {
         "required": [
           "artifactId",
@@ -4495,6 +4735,26 @@
               "string"
             ],
             "format": "uuid"
+          },
+          "origin": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodDraftOrigin"
+              }
+            ]
+          },
+          "newFolder": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CreateMethodFolderRequest"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -5396,6 +5656,79 @@
           }
         }
       },
+      "MethodArchivePreview": {
+        "required": [
+          "methodId",
+          "name",
+          "version",
+          "references"
+        ],
+        "type": "object",
+        "properties": {
+          "methodId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "$ref": "#/components/schemas/MethodArchiveVersion"
+          },
+          "references": {
+            "$ref": "#/components/schemas/WorkflowMethodReferences"
+          }
+        }
+      },
+      "MethodArchiveReceipt": {
+        "required": [
+          "methodId",
+          "archivedAtUtc",
+          "archivedBy"
+        ],
+        "type": "object",
+        "properties": {
+          "methodId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "archivedAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "archivedBy": {
+            "type": "string"
+          }
+        }
+      },
+      "MethodArchiveVersion": {
+        "required": [
+          "draftVersion",
+          "folderId",
+          "latestPublishedRevisionId"
+        ],
+        "type": "object",
+        "properties": {
+          "draftVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "folderId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "latestPublishedRevisionId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "MethodCheckTargetInstrumentHttpDto": {
         "required": [
           "instrumentId",
@@ -5882,6 +6215,28 @@
           }
         }
       },
+      "MethodDraftOrigin": {
+        "required": [
+          "operation",
+          "sourceMethodId",
+          "sourceDraftVersion"
+        ],
+        "type": "object",
+        "properties": {
+          "operation": {
+            "type": "string"
+          },
+          "sourceMethodId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sourceDraftVersion": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
       "MethodFolderDeleteImpact": {
         "required": [
           "folderIds",
@@ -6014,6 +6369,10 @@
             "items": {
               "$ref": "#/components/schemas/MethodLibraryFolderCount"
             }
+          },
+          "canArchive": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -6038,6 +6397,89 @@
           }
         },
         "additionalProperties": false
+      },
+      "MethodProcessingPreviewRequest": {
+        "required": [
+          "acquisitionId",
+          "steps"
+        ],
+        "type": "object",
+        "properties": {
+          "acquisitionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MethodProcessingStep"
+            }
+          },
+          "throughStepId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "MethodProcessingPreviewResponse": {
+        "required": [
+          "acquisitionId",
+          "artifactId",
+          "xUnit",
+          "yUnit",
+          "raw",
+          "output",
+          "rawOverlayCompatible",
+          "issue"
+        ],
+        "type": "object",
+        "properties": {
+          "acquisitionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "artifactId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "xUnit": {
+            "type": "string"
+          },
+          "yUnit": {
+            "type": "string"
+          },
+          "raw": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpectralPreviewPoint"
+            }
+          },
+          "output": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/SpectralPreviewPoint"
+            }
+          },
+          "rawOverlayCompatible": {
+            "type": "boolean"
+          },
+          "issue": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SpectralPreviewIssue"
+              }
+            ]
+          }
+        }
       },
       "MethodProcessingRevision": {
         "required": [
@@ -7734,6 +8176,48 @@
           }
         }
       },
+      "SpectralPreviewIssue": {
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "stepId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "SpectralPreviewPoint": {
+        "required": [
+          "x",
+          "y"
+        ],
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "number",
+            "format": "double"
+          },
+          "y": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          }
+        }
+      },
       "SpectrumCoverageState": {
         "type": "integer"
       },
@@ -8097,6 +8581,23 @@
               "null",
               "string"
             ]
+          },
+          "origin": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodDraftOrigin"
+              }
+            ]
+          },
+          "archivedAtUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
           }
         }
       },
@@ -8266,6 +8767,10 @@
           "methodType": {
             "type": "string",
             "default": "Scan"
+          },
+          "isArchived": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -8596,6 +9101,22 @@
           }
         }
       },
+      "WorkflowDraftMethodReference": {
+        "required": [
+          "definitionId",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "definitionId": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "WorkflowEdge": {
         "required": [
           "id",
@@ -8915,6 +9436,28 @@
           "role": {
             "type": "string",
             "default": "preparation"
+          }
+        }
+      },
+      "WorkflowMethodReferences": {
+        "required": [
+          "publishedWorkflowRevisionIds",
+          "drafts"
+        ],
+        "type": "object",
+        "properties": {
+          "publishedWorkflowRevisionIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "drafts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowDraftMethodReference"
+            }
           }
         }
       },
@@ -10217,6 +10760,9 @@
     },
     {
       "name": "WorkflowFormulaTraceEndpoints"
+    },
+    {
+      "name": "MethodProcessingPreviewEndpoints"
     },
     {
       "name": "WorkflowRunEndpoints"

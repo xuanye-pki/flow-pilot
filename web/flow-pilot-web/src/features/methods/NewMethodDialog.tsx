@@ -1,99 +1,170 @@
 import { useState, type ReactNode } from 'react';
-import Button from '@mui/material/Button';
-import Dialog from '@mui/material/Dialog';
-import DialogActions from '@mui/material/DialogActions';
-import DialogContent from '@mui/material/DialogContent';
-import DialogTitle from '@mui/material/DialogTitle';
-import FormControl from '@mui/material/FormControl';
-import FormControlLabel from '@mui/material/FormControlLabel';
-import FormLabel from '@mui/material/FormLabel';
-import IconButton from '@mui/material/IconButton';
-import Radio from '@mui/material/Radio';
-import RadioGroup from '@mui/material/RadioGroup';
-import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
+import {
+  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, FormControlLabel,
+  FormLabel, IconButton, List, ListItemButton, Radio, RadioGroup, Stack, TextField, ToggleButton,
+  ToggleButtonGroup, Typography,
+} from '@mui/material';
 import CloseOutlinedIcon from '@mui/icons-material/CloseOutlined';
 import NoteAddOutlinedIcon from '@mui/icons-material/NoteAddOutlined';
-import MenuItem from '@mui/material/MenuItem';
+import { useQuery } from '@tanstack/react-query';
+import type { MethodApiClient, MethodFolder, WavelengthScanMethodSummary } from './methodApi';
 import { nativeScanModel, scanModels, type NewMethodDraft } from './methodEditorStore';
+import type { FolderId } from './methodFolderPreferences';
+import { folderPath } from './methodFolderUi';
 import { methodTypeLabels } from './methodTypes';
+import { StagedMethodFolder } from './StagedMethodFolder';
 
 interface NewMethodDialogProps {
+  api: MethodApiClient;
+  initialSource?: WavelengthScanMethodSummary;
   onClose: () => void;
   onCreate: (draft: NewMethodDraft) => void;
+  folders: MethodFolder[];
+  destination?: FolderId;
   folderPicker?: ReactNode;
   destinationSummary?: ReactNode;
   destinationReady?: boolean;
 }
 
-// Nothing is persisted here; the method is created on its first draft save.
-export function NewMethodDialog({ onClose, onCreate, folderPicker, destinationSummary, destinationReady = true }: NewMethodDialogProps) {
-  const [methodType, setMethodType] = useState('Scan');
+// Nothing is persisted here; a new method and any requested folder are created on the first draft save.
+export function NewMethodDialog({
+  api, initialSource, onClose, onCreate, folders, destination, folderPicker, destinationSummary, destinationReady = true,
+}: NewMethodDialogProps) {
+  const [mode, setMode] = useState<'blank' | 'clone'>(initialSource ? 'clone' : 'blank');
   const [model, setModel] = useState<typeof scanModels[number]>(nativeScanModel);
-  const [name, setName] = useState('');
+  const [source, setSource] = useState<WavelengthScanMethodSummary | undefined>(initialSource);
+  const [sourceSearch, setSourceSearch] = useState('');
+  const [name, setName] = useState(initialSource ? copyName(initialSource.name) : '');
+  const [description, setDescription] = useState(initialSource?.description ?? '');
+  const [stageFolder, setStageFolder] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+
+  const cloneList = useQuery({
+    queryKey: ['methods', 'list', 'clone-sources', sourceSearch.trim()],
+    queryFn: () => api.browseLibrary!({ Query: sourceSearch.trim() || undefined, MethodType: 'Scan', PageSize: 25 }),
+    enabled: mode === 'clone' && !!api.browseLibrary,
+  });
+  const persisted = useQuery({
+    queryKey: ['methods', 'clone-source', source?.methodId, source?.draftVersion],
+    queryFn: () => api.getMethod(source!.methodId), enabled: mode === 'clone' && !!source,
+  });
+  const cloneConfiguration = persisted.data?.configuration.methodType === 'Scan' ? persisted.data.configuration : undefined;
+  const staleSource = persisted.data && persisted.data.draftVersion !== source?.draftVersion;
+  const canSubmit = !!name.trim() && destinationReady && (!stageFolder || !!newFolderName.trim()) &&
+    (mode === 'blank' || Boolean(source && cloneConfiguration && !staleSource && !persisted.isFetching));
+
+  function chooseSource(row: WavelengthScanMethodSummary) {
+    setSource(row);
+    setName(copyName(row.name));
+    setDescription(row.description ?? '');
+  }
 
   return (
-    <Dialog
-      open
-      fullWidth
-      maxWidth={folderPicker ? 'sm' : 'xs'}
-      aria-labelledby="new-method-title"
-      onClose={onClose}
+    <Dialog open fullWidth maxWidth="md" aria-labelledby="new-method-title" onClose={onClose}
       onSubmit={(event) => {
         event.preventDefault();
-        if (name.trim() && destinationReady && methodType === 'Scan') {
-          onCreate({ methodType, name: name.trim(), ...(model === nativeScanModel ? {} : { instrumentModel: model }) });
+        if (!canSubmit) return;
+        const target = stageFolder ? { newFolder: { name: newFolderName.trim(), parentFolderId: destination ?? null } } : {};
+        const metadata = { name: name.trim(), ...(description.trim() ? { description: description.trim() } : {}) };
+        if (mode === 'clone' && source && cloneConfiguration) {
+          onCreate({ ...metadata, ...target, methodType: 'Scan', configuration: cloneConfiguration,
+            origin: { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: source.draftVersion } });
+        } else if (mode === 'blank') {
+          onCreate({ ...metadata, ...target, methodType: 'Scan', ...(model === nativeScanModel ? {} : { instrumentModel: model }) });
         }
       }}
-      slotProps={{ paper: { component: 'form', sx: folderPicker ? { height: 'min(580px, calc(100dvh - 48px))' } : undefined } }}
-    >
-      <DialogTitle aria-labelledby="new-method-title" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+      slotProps={{ paper: { component: 'form', sx: { height: 'min(590px, calc(100dvh - 48px))' } } }}>
+      <DialogTitle id="new-method-heading-layout" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
         <NoteAddOutlinedIcon fontSize="small" color="primary" />
         <span id="new-method-title">新建方法</span>
-        <IconButton size="small" aria-label="关闭新建方法" onClick={onClose} sx={{ ml: 'auto' }}>
-          <CloseOutlinedIcon fontSize="small" />
-        </IconButton>
+        <IconButton size="small" aria-label="关闭新建方法" onClick={onClose} sx={{ ml: 'auto' }}><CloseOutlinedIcon fontSize="small" /></IconButton>
       </DialogTitle>
-      <DialogContent dividers sx={folderPicker ? { display: 'flex', flexDirection: 'column', gap: 1, overflow: 'hidden' } : undefined}>
-        <Stack spacing={2}>
-          <FormControl>
-            <FormLabel id="new-method-type-label">方法类型</FormLabel>
-            <RadioGroup aria-labelledby="new-method-type-label" value={methodType} onChange={(_, value) => setMethodType(value)}
-              sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 0.5, mt: 0.5 }}>
-              {Object.entries(methodTypeLabels).map(([type, label]) => (
-                <FormControlLabel key={type} value={type} control={<Radio size="small" />} disabled={type !== 'Scan'} label={label}
-                  sx={{
-                    m: 0,
-                    pr: 1,
-                    border: 1,
-                    borderColor: 'divider',
-                    borderRadius: 1,
-                    gridColumn: type === 'WavelengthProgram' ? '1 / -1' : undefined,
-                    ...(methodType === type && { bgcolor: 'action.selected', borderColor: 'primary.main', color: 'primary.main' }),
-                  }}
-                />
+      <DialogContent dividers sx={{ display: 'flex', gap: 2, overflow: 'hidden' }}>
+        <Stack spacing={1.5} sx={{ flex: '0 0 46%', minWidth: 0, minHeight: 0 }}>
+          <ToggleButtonGroup exclusive size="small" value={mode} aria-label="新建方法方式"
+            sx={{ '& .MuiToggleButton-root.Mui-selected': { color: 'primary.main', bgcolor: 'action.selected' } }}
+            onChange={(_, value: typeof mode | null) => { if (value) setMode(value); }}>
+            <ToggleButton value="blank">空白方法</ToggleButton>
+            <ToggleButton value="clone">克隆现有方法</ToggleButton>
+          </ToggleButtonGroup>
+          {mode === 'blank' ? <>
+            <Stack spacing={0.5}>
+              <Typography id="new-method-model-label" variant="subtitle2">目标仪器型号</Typography>
+              <ToggleButtonGroup aria-labelledby="new-method-model-label" exclusive size="small" value={model}
+                onChange={(_, selection: typeof model | null) => { if (selection) setModel(selection); }}
+                sx={{ '& .MuiToggleButton-root': { flex: 1, lineHeight: 1.3, px: 0.5 },
+                  '& .MuiToggleButton-root.Mui-selected': { color: 'primary.main', bgcolor: 'action.selected' } }}>
+                {scanModels.map(item => <ToggleButton key={item} value={item}>{item}</ToggleButton>)}
+              </ToggleButtonGroup>
+            </Stack>
+            <FormControl>
+              <FormLabel id="new-method-type-label">方法类型</FormLabel>
+              <RadioGroup aria-labelledby="new-method-type-label" value="Scan"
+                sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 0.5, mt: 0.5 }}>
+                {Object.entries(methodTypeLabels).map(([type, label]) => (
+                  <FormControlLabel key={type} value={type} control={<Radio size="small" />} disabled={type !== 'Scan'} label={label}
+                    sx={{ m: 0, pr: 1, border: 1, borderColor: 'divider', borderRadius: 1,
+                      ...(type === 'Scan' && { bgcolor: 'action.selected', borderColor: 'primary.main', color: 'primary.main' }) }} />
+                ))}
+              </RadioGroup>
+            </FormControl>
+            <Typography variant="caption" color="text.secondary">
+              {model === nativeScanModel ? 'Lambda 35 Peak 不支持热变性。' : '此型号的 Scan 方法仅供离线编辑。'}
+              其他方法类型等待专用编辑器接通。
+            </Typography>
+          </> : <>
+            <TextField label="搜索来源方法" size="small" value={sourceSearch}
+              onChange={event => setSourceSearch(event.target.value)}
+              onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }} />
+            {cloneList.isError && <Alert severity="error" action={<Button onClick={() => void cloneList.refetch()}>重试</Button>}>加载克隆来源失败。</Alert>}
+            <List dense disablePadding aria-label="克隆来源" sx={{ flex: 1, minHeight: 0, overflow: 'auto', border: 1, borderColor: 'divider' }}>
+              {cloneList.data?.items.map(({ method, instrumentModel }) => (
+                <ListItemButton key={method.methodId} selected={method.methodId === source?.methodId}
+                  aria-pressed={method.methodId === source?.methodId} onClick={() => chooseSource(method)}>
+                  <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                    <Typography variant="body2">{method.name}</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {method.methodCode} · r{method.draftVersion} · {instrumentModel} · {folderPath(folders, method.folderId ?? null)}
+                    </Typography>
+                    {method.description && <Typography variant="caption" color="text.secondary"
+                      sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                      {method.description}
+                    </Typography>}
+                  </Box>
+                </ListItemButton>
               ))}
-            </RadioGroup>
-          </FormControl>
-          <TextField label="目标仪器型号" select fullWidth size="small" value={model}
-            onChange={(event) => {
-              const selection = scanModels.find((item) => item === event.target.value);
-              if (selection) setModel(selection);
-            }}>
-            {scanModels.map((item) => <MenuItem key={item} value={item}>{item}</MenuItem>)}
-          </TextField>
-          <TextField label="方法名称" name="name" autoFocus required fullWidth
-            value={name} onChange={(event) => setName(event.target.value)} slotProps={{ htmlInput: { maxLength: 200 } }} />
+              {cloneList.isSuccess && cloneList.data.items.length === 0 &&
+                <Typography component="li" variant="body2" sx={{ p: 1 }}>没有匹配的 Scan 方法。</Typography>}
+            </List>
+            {(cloneList.data?.totalCount ?? 0) > 25 && <Typography variant="caption">显示前 25 项，可按名称或编号缩小范围。</Typography>}
+            {(staleSource || persisted.isError) && <Alert severity="warning"
+              action={<Button size="small" onClick={() => { setSource(undefined); void cloneList.refetch(); }}>刷新来源</Button>}>
+              来源草稿已变化或不可用，请重新选择。
+            </Alert>}
+          </>}
         </Stack>
-        {folderPicker}
+        <Stack spacing={1} sx={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+          <TextField label="方法名称" name="name" autoFocus required fullWidth size="small"
+            value={name} onChange={event => setName(event.target.value)} slotProps={{ htmlInput: { maxLength: 200 } }} />
+          <TextField label="方法说明（可选）" fullWidth size="small" multiline rows={2}
+            value={description} onChange={event => setDescription(event.target.value)} slotProps={{ htmlInput: { maxLength: 1000 } }} />
+          {folderPicker && <StagedMethodFolder enabled={stageFolder} name={newFolderName}
+            onEnable={setStageFolder} onName={setNewFolderName} />}
+          {folderPicker}
+        </Stack>
       </DialogContent>
       <DialogActions>
-        {destinationSummary}
+        {stageFolder && newFolderName.trim() ? <Typography variant="body2" role="status"
+          sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+          保存到：{folderPath(folders, destination ?? null)} / {newFolderName.trim()}（首存创建）
+        </Typography> : destinationSummary}
         <Button onClick={onClose}>取消</Button>
-        <Button variant="contained" type="submit" disabled={!name.trim() || !destinationReady}>
-          创建并打开编辑器
+        <Button variant="contained" type="submit" disabled={!canSubmit}>
+          {mode === 'clone' ? '克隆并打开编辑器' : '创建并打开编辑器'}
         </Button>
       </DialogActions>
     </Dialog>
   );
 }
+
+function copyName(name: string) { return `${name.slice(0, 195)}_Copy`.slice(0, 200); }

@@ -136,6 +136,39 @@ internal sealed class PostgresWorkflowDefinitions(
         return new(Revision: ToRevision(row));
     }
 
+    public async Task<WorkflowMethodReferences> FindMethodReferencesAsync(
+        Guid methodId, Guid[] methodRevisionIds, CancellationToken ct = default)
+    {
+        if (methodRevisionIds.Length == 0) return new([], []);
+
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
+        using var rows = await connection.QueryMultipleAsync(new CommandDefinition("""
+            SELECT DISTINCT revision_id
+            FROM definition_revisions
+            CROSS JOIN LATERAL jsonb_array_elements(execution_plan -> 'steps') AS step(data)
+            WHERE step.data -> 'scan' ->> 'methodId' = @MethodId
+            ORDER BY revision_id;
+
+            SELECT definition_id AS DefinitionId, version AS Version,
+                node.data -> 'config' ->> 'methodRevisionId' AS MethodRevisionId
+            FROM definition_drafts
+            CROSS JOIN LATERAL jsonb_array_elements(definition -> 'nodes') AS node(data)
+            WHERE node.data ->> 'typeId' = @ScanType;
+            """, new { MethodId = methodId.ToString("D"), ScanType = WorkflowNodeTypes.MeasurementScan }, transaction, cancellationToken: ct));
+        var published = (await rows.ReadAsync<Guid>()).ToArray();
+        var known = methodRevisionIds.ToHashSet();
+        var drafts = (await rows.ReadAsync<DraftMethodReferenceRow>())
+            .Where(row => Guid.TryParse(row.MethodRevisionId, out var id) && known.Contains(id))
+            .Select(row => new WorkflowDraftMethodReference(row.DefinitionId, row.Version))
+            .Distinct().OrderBy(row => row.DefinitionId, StringComparer.Ordinal).ThenBy(row => row.Version).ToArray();
+        await transaction.CommitAsync(ct);
+        return new(published, drafts);
+    }
+
+    private sealed record DraftMethodReferenceRow(string DefinitionId, long Version, string? MethodRevisionId);
+
     public async Task<WorkflowRevision?> GetRevisionAsync(Guid revisionId, CancellationToken ct = default)
     {
         await using var connection = new NpgsqlConnection(connectionString);

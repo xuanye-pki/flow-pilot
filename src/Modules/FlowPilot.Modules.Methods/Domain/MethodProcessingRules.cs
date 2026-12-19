@@ -48,6 +48,7 @@ internal static class MethodProcessingRules
             }
 
             var hasPeakTable = false;
+            var bounds = BaseAxisBounds(configuration);
             for (var i = 0; i < steps.Count; i++)
             {
                 var path = $"{chainPath}[{i}]";
@@ -85,6 +86,36 @@ internal static class MethodProcessingRules
                 foreach (var (key, value) in step.Parameters)
                     if (!ValidParameter(step.Type, key, value))
                         Add("parameters", "InvalidProcessingParameters", "步骤参数不适用于此类型，或超出允许范围。");
+
+                if (!step.Enabled) continue;
+                if (step.Type == "Smooth" && step.Parameters.GetValueOrDefault("overRange") == "true")
+                {
+                    CheckPosition("start");
+                    CheckPosition("end");
+                    if (ParseNumber(step.Parameters.GetValueOrDefault("start"), out var start) &&
+                        ParseNumber(step.Parameters.GetValueOrDefault("end"), out var end) && start == end)
+                        Add("parameters.start", "InvalidProcessingRange", "平滑范围的起点和终点不能相同。");
+                }
+                if (step.Type == "Normalize")
+                {
+                    if (step.Parameters.GetValueOrDefault("flag") == "AbscissaPoint")
+                        CheckPosition("abscissaPoint");
+                    else
+                    {
+                        CheckPosition("start");
+                        CheckPosition("end");
+                    }
+                    if (step.Parameters.GetValueOrDefault("zeroPoint") == "Manualzero") CheckPosition("manualVal");
+                }
+                // Do not guess an axis after a converter/interpolator whose implementation owns it.
+                if (step.Type is "ConvertX" or "Interpolate") bounds = null;
+
+                void CheckPosition(string key)
+                {
+                    if (bounds is { } range && ParseNumber(step.Parameters.GetValueOrDefault(key), out var x) &&
+                        (x < range.Min - 0.000001m || x > range.Max + 0.000001m))
+                        Add($"parameters.{key}", "InvalidProcessingRange", "位置必须在采集轴范围内。");
+                }
             }
         }
     }
@@ -110,15 +141,21 @@ internal static class MethodProcessingRules
     {
         if (value is null || value.Length is 0 or > 100 || value.Contains('\0')) return false;
 
-        bool Number(out decimal number) => decimal.TryParse(value, NumberStyles.AllowLeadingSign |
-            NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent, CultureInfo.InvariantCulture, out number);
+        bool Number(out decimal number) => ParseNumber(value, out number);
         bool Positive() => Number(out var number) && number > 0m;
-        bool OddWidth() => Number(out var number) && number is >= 3 and <= 999 && number % 2m == 1m;
         return (type, key) switch
         {
-            ("Smooth" or "Derivative", "width") => OddWidth(),
+            // Older drafts allowed a larger set of odd widths. Keep them editable; the
+            // frozen-source preview reports non-preset widths instead of rounding or rewriting them.
+            ("Smooth" or "Derivative", "width") => Number(out var width) && width is >= 3 and <= 999 && width % 2m == 1m,
             ("Derivative", "order") => value is "1" or "2" or "3" or "4",
-            ("Normalize" or "Arithmetic", "value") or ("Difference", "factor") => Number(out _),
+            ("Smooth", "smoothType") => value is "SavitzkyGolay" or "Triangular" or "BlockAverage",
+            ("Smooth", "overRange") => value is "true" or "false",
+            ("Smooth" or "Normalize", "start" or "end") or ("Normalize", "abscissaPoint" or "manualVal") => Number(out _),
+            ("Normalize", "value") => Number(out var target) && target is >= 0.001m and <= 100m,
+            ("Normalize", "flag") => value is "MaximumOrdinate" or "AbscissaPoint",
+            ("Normalize", "zeroPoint") => value is "Off" or "Autozero" or "Manualzero",
+            ("Arithmetic", "value") or ("Difference", "factor") => Number(out _),
             ("Arithmetic", "operator") => value is "+" or "-" or "*" or "/",
             ("ConvertX", "unit") => value is "nm" or "cm-1" or "um" or "A" or "s" or "min" or "h",
             ("ConvertY", "unit") => value is "A" or "%T" or "%R" or "log(1/R)",
@@ -127,6 +164,25 @@ internal static class MethodProcessingRules
             _ => false,
         };
     }
+
+    private static (decimal Min, decimal Max)? BaseAxisBounds(MethodConfiguration configuration)
+    {
+        static (decimal, decimal) Ordered(decimal a, decimal b) => (Math.Min(a, b), Math.Max(a, b));
+        return configuration switch
+        {
+            ScanMethodConfiguration { Acquisition: { } a } when
+                a.StartWavelengthNm is >= 0 and <= 2000 && a.EndWavelengthNm is >= 0 and <= 2000 =>
+                Ordered((decimal)a.StartWavelengthNm, (decimal)a.EndWavelengthNm),
+            ScanMethodConfiguration { ReferenceAcquisition: { } a } => Ordered(a.StartWavelengthNm, a.EndWavelengthNm),
+            ScanningQuantMethodConfiguration { Acquisition: { } a } => Ordered(a.StartWavelengthNm, a.EndWavelengthNm),
+            TimeDriveMethodConfiguration a => Ordered(0, a.DurationSeconds),
+            _ => null,
+        };
+    }
+
+    private static bool ParseNumber(string? value, out decimal number) =>
+        decimal.TryParse(value, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint |
+            NumberStyles.AllowExponent, CultureInfo.InvariantCulture, out number);
 
     private static bool ValidVariableName(string value) => (char.IsAsciiLetter(value[0]) || value[0] == '_') &&
         value.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');

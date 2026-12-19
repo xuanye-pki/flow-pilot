@@ -17,11 +17,14 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { FormGrid } from '../../../shared/ui/forms/FormLayout';
+import Switch from '@mui/material/Switch';
+import FormControlLabel from '@mui/material/FormControlLabel';
+import { RecordedSpectrumPreview, type RecordedSpectrumPreviewPorts } from './RecordedSpectrumPreview';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
 import type { MethodIssueLocation } from '../MethodIssuesInspector';
 import {
   allowedStepTypes, downstreamSteps, emptyProcessing, maxStepsPerChain,
-  newProcessingStep, stepTypes, type StepParameter, type ChainKey, type ProcessingConfiguration, type ProcessingStep, type StepType,
+  newProcessingStep, stepTypes, type StepParameter, type ProcessingAxisRange, type ChainKey, type ProcessingConfiguration, type ProcessingStep, type StepType,
 } from './processingChains';
 
 interface Props {
@@ -31,6 +34,8 @@ interface Props {
   value?: ProcessingConfiguration | null;
   onChange: (value: ProcessingConfiguration) => void;
   revision?: string | null;
+  range?: ProcessingAxisRange;
+  previewPorts?: RecordedSpectrumPreviewPorts;
   fieldErrors: Record<string, string>;
   focusRef?: (element: HTMLElement | null) => void;
   locate?: MethodIssueLocation;
@@ -46,15 +51,23 @@ function PanelHeading({ children, action }: { children: React.ReactNode; action?
 const panelSx = { border: '1px solid var(--wb-rule)', borderRadius: 1, minWidth: 0, overflow: 'hidden' };
 
 function stepSummary(step: ProcessingStep): string {
-  const { order, width, variableName } = step.parameters;
-  if (step.type === 'Smooth' && width) return `${width} pts`;
+  const { order, width, variableName, smoothType = 'SavitzkyGolay', value, flag, zeroPoint } = step.parameters;
+  if (step.type === 'Smooth' && width) return `${parameterOptionLabel(smoothType)} · ${width} pts`;
   if (step.type === 'Derivative' && order && width) return `Order ${order} · ${width} pts`;
+  if (step.type === 'Normalize')
+    return `Target ${value ?? '1'} · ${flag === 'AbscissaPoint' ? 'At point' : 'Maximum'}${zeroPoint && zeroPoint !== 'Off' ? ` · ${parameterOptionLabel(zeroPoint)}` : ''}`;
   if (step.type === 'Equation' && variableName) return variableName;
   return Object.values(step.parameters).filter(Boolean).join(' · ') || (stepTypes[step.type as StepType]?.label ?? step.type);
 }
 
+const parameterLabels: Record<string, string> = {
+  SavitzkyGolay: 'Savitzky–Golay', BlockAverage: 'Block average', MaximumOrdinate: 'Maximum ordinate', AbscissaPoint: 'Abscissa point',
+  Autozero: 'Autozero', Manualzero: 'Manual zero',
+};
+const parameterOptionLabel = (value: string) => parameterLabels[value] ?? value;
+
 export function ProcessingChainSection({
-  methodType, chain, label, value, onChange, revision, fieldErrors, focusRef, locate,
+  methodType, chain, label, value, onChange, revision, range, previewPorts, fieldErrors, focusRef, locate,
 }: Props) {
   const [selectedId, setSelectedId] = useState<string>();
   const sectionRef = useRef<HTMLDivElement>(null);
@@ -66,6 +79,8 @@ export function ProcessingChainSection({
   const [draggedId, setDraggedId] = useState<string>();
   const configuration = value ?? emptyProcessing;
   const steps = configuration[chain];
+  const recordedPreview = chain === 'preProcessChain' && steps.some((step) =>
+    ['Smooth', 'Derivative', 'Normalize'].includes(step.type)) ? previewPorts : undefined;
   const allSteps = [...configuration.preProcessChain, ...configuration.postProcessChain];
   const types = allowedStepTypes(methodType, chain);
   const selectedIndex = Math.max(0, steps.findIndex(({ id }) => id === selectedId));
@@ -122,7 +137,7 @@ export function ProcessingChainSection({
   }
 
   function insert(type: StepType, after: number, source?: ProcessingStep) {
-    const added = newProcessingStep(type, allSteps, source);
+    const added = newProcessingStep(type, allSteps, source, range);
     update([...steps.slice(0, after + 1), added, ...steps.slice(after + 1)]);
     setSelectedId(added.id);
   }
@@ -232,18 +247,28 @@ export function ProcessingChainSection({
                 onChange={(event) => edit(selected.id, { name: event.target.value })}
                 error={Boolean(fieldErrors[`${activePath}.name`])} helperText={fieldErrors[`${activePath}.name`]}
                 slotProps={{ htmlInput: { maxLength: 100, 'data-processing-field': 'name' } }} />
-              {selectedSpec?.parameters.map((parameter) => <TextField
-                key={parameter.key} label={parameter.label} size="small" select={Boolean(parameter.options)}
-                value={selected.parameters[parameter.key] ?? ''} sx={formControlSx}
-                error={Boolean(fieldErrors[`${activePath}.parameters`])}
-                onChange={(event) => edit(selected.id, {
-                  parameters: { ...selected.parameters, [parameter.key]: event.target.value },
-                })}
-                slotProps={parameter.options
-                  ? { select: { SelectDisplayProps: { 'data-processing-field': `parameters.${parameter.key}` } as HTMLAttributes<HTMLDivElement> } }
-                  : { htmlInput: { maxLength: 100, 'data-processing-field': `parameters.${parameter.key}` } }}>
-                {parameter.options?.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
-              </TextField>)}
+              {selectedSpec?.parameters.filter((parameter) => parameter.visible?.(selected.parameters) ?? true).map((parameter) => {
+                const current = selected.parameters[parameter.key] ?? parameter.initial;
+                const set = (value: string) => edit(selected.id, {
+                  parameters: { ...selected.parameters, [parameter.key]: value },
+                });
+                if (parameter.key === 'overRange') return <FormControlLabel key={parameter.key}
+                  label={parameter.label} control={<Switch size="small" checked={current === 'true'}
+                    slotProps={{ input: { 'data-processing-field': 'parameters.overRange' } as HTMLAttributes<HTMLInputElement> }}
+                    onChange={(_, checked) => set(String(checked))} />} />;
+                return <TextField
+                  key={parameter.key} label={parameter.label} size="small" select={Boolean(parameter.options)}
+                  value={current} sx={formControlSx}
+                  error={Boolean(fieldErrors[`${activePath}.parameters`] || fieldErrors[`${activePath}.parameters.${parameter.key}`])}
+                  onChange={(event) => set(event.target.value)}
+                  slotProps={parameter.options
+                    ? { select: { SelectDisplayProps: { 'data-processing-field': `parameters.${parameter.key}` } as HTMLAttributes<HTMLDivElement> } }
+                    : { htmlInput: { maxLength: 100, 'data-processing-field': `parameters.${parameter.key}` } }}>
+                  {parameter.options?.map((option) => <MenuItem key={option} value={option}>{parameterOptionLabel(option)}</MenuItem>)}
+                  {parameter.options && current && !parameter.options.includes(current) &&
+                    <MenuItem value={current} disabled>{current} (unsupported)</MenuItem>}
+                </TextField>;
+              })}
             </FormGrid>
             <Box component="fieldset" tabIndex={-1} data-processing-field="dependsOn" sx={{ border: '1px solid var(--wb-rule)', m: 0, px: 1, borderRadius: 1, minWidth: 0 }}>
               <Typography component="legend" variant="caption" sx={{ px: 0.5 }}>References to earlier steps</Typography>
@@ -271,9 +296,17 @@ export function ProcessingChainSection({
         </Box>}
       </Box>
       <Box sx={panelSx}>
-        <PanelHeading>Configuration Preview</PanelHeading>
+        <PanelHeading>{recordedPreview ? 'Spectrum Preview' : 'Configuration Preview'}</PanelHeading>
         <Stack spacing={0.75} sx={{ p: 1.25 }}>
-          <Typography variant="caption" color="text.secondary">Configuration and impact only. No data is processed.</Typography>
+          {recordedPreview && <>
+            <RecordedSpectrumPreview steps={steps} selectedId={selected?.id} ports={recordedPreview} />
+            <Typography variant="subtitle2" sx={{ borderTop: '1px solid var(--wb-rule)', pt: 1 }}>
+              Configuration &amp; impact
+            </Typography>
+          </>}
+          {!recordedPreview && <Typography variant="caption" color="text.secondary">
+            Configuration and impact only. No data is processed.
+          </Typography>}
           {selected && <>
             <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{selected.name || '(Unnamed step)'} · {selected.enabled ? 'Active' : 'Disabled'}</Typography>
             {Object.entries(selected.parameters).map(([key, value]) =>

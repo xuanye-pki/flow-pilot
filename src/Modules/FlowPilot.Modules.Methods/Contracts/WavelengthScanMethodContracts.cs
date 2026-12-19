@@ -51,7 +51,8 @@ public sealed record WavelengthScanMethodRevisionSummary(
     double ScanSpeedNmPerMin,
     string ResultUnit,
     DateTimeOffset PublishedAtUtc,
-    string MethodType = WavelengthScanMethodConstants.DefaultMethodType);
+    string MethodType = WavelengthScanMethodConstants.DefaultMethodType,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IsArchived = false);
 
 public sealed record WavelengthScanMethodSummary(
     Guid MethodId,
@@ -86,7 +87,9 @@ public sealed record WavelengthScanMethodDetail(
     string MethodType = WavelengthScanMethodConstants.DefaultMethodType,
     Guid? FolderId = null,
     string? UpdatedBy = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProcessingRevision = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProcessingRevision = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodDraftOrigin? Origin = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ArchivedAtUtc = null);
 
 public sealed record WavelengthScanMethodRevision(
     Guid RevisionId,
@@ -131,7 +134,15 @@ public sealed record CreateMethodDraftRequest(
     [property: JsonRequired] string Name,
     [property: JsonRequired] MethodConfiguration Configuration,
     string? Description = null,
-    Guid? FolderId = null);
+    Guid? FolderId = null,
+    MethodDraftOrigin? Origin = null,
+    CreateMethodFolderRequest? NewFolder = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record MethodDraftOrigin(
+    [property: JsonRequired] string Operation,
+    [property: JsonRequired] Guid SourceMethodId,
+    [property: JsonRequired] long SourceDraftVersion);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SaveMethodDraftRequest(
@@ -154,20 +165,25 @@ public sealed record PublishWavelengthScanMethodRequest(
 public sealed record CreateWavelengthScanMethodResult(
     WavelengthScanMethodDetail? Method = null,
     IReadOnlyList<MethodValidationIssue>? Issues = null,
-    bool RequestConflict = false);
+    bool RequestConflict = false,
+    MethodDraftCreateConflict? Conflict = null);
+
+public sealed record MethodDraftCreateConflict(string Code, string Message);
 
 public sealed record SaveWavelengthScanMethodDraftResult(
     WavelengthScanMethodDetail? Method = null,
     WavelengthScanMethodDetail? CurrentMethod = null,
     IReadOnlyList<MethodValidationIssue>? Issues = null,
-    bool NotFound = false);
+    bool NotFound = false,
+    bool Archived = false);
 
 public sealed record PublishWavelengthScanMethodResult(
     WavelengthScanMethodRevision? Revision = null,
     WavelengthScanMethodDetail? CurrentMethod = null,
     IReadOnlyList<MethodValidationIssue>? Issues = null,
     bool NotFound = false,
-    bool RequestConflict = false);
+    bool RequestConflict = false,
+    bool Archived = false);
 
 public sealed record Lambda35PeakSpeedCapability(
     int Code,
@@ -241,5 +257,7 @@ public interface IWavelengthScanMethods
     Task<MethodLibraryResult<MethodFolderSummary>> MoveFolderAsync(Guid folderId, MoveMethodFolderRequest request, CancellationToken ct = default);
     Task<MethodLibraryResult<MethodFolderDeleteImpact>> GetFolderDeleteImpactAsync(Guid folderId, CancellationToken ct = default);
     Task<MethodLibraryResult<MethodFolderDeleteImpact>> DeleteFolderAsync(Guid folderId, DeleteMethodFolderRequest request, CancellationToken ct = default, string? updatedBy = null);
+    Task<MethodLibraryResult<MethodArchiveSource>> GetArchiveSourceAsync(Guid methodId, CancellationToken ct = default);
+    Task<MethodLibraryResult<MethodArchiveReceipt>> ArchiveMethodAsync(Guid methodId, MethodArchiveVersion expected, string actor, CancellationToken ct = default);
     Task<MethodLibraryResult<WavelengthScanMethodSummary>> MoveMethodAsync(Guid methodId, MoveMethodRequest request, CancellationToken ct = default, string? updatedBy = null);
 }
