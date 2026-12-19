@@ -1,0 +1,863 @@
+{
+  "reference": "Spectrum UV 95cca4f6bfed288b2c152949bcd5c37f76421658 src/utils/spectrumEngine.ts applySpectralStep",
+  "tolerance": {
+    "smooth": 0.00001,
+    "normalize": 0.00001,
+    "derivative": 0.000001
+  },
+  "vectors": [
+    {
+      "name": "smooth-SavitzkyGolay",
+      "xUnit": "nm",
+      "yUnit": "A",
+      "input": [
+        {"x": 200, "y": 0.2},
+        {"x": 201, "y": 0.8},
+        {"x": 202, "y": 0.3},
+        {"x": 203, "y": 1.4},
+        {"x": 204, "y": 0.5},
+        {"x": 205, "y": 0.4},
+        {"x": 206, "y": 0.9}
+      ],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Smooth",
+          "type": "Smooth",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "smoothType": "SavitzkyGolay",
+            "width": "5",
+            "overRange": "false",
+            "start": "200",
+            "end": "206"
+          }
+        }
+      ],
+      "expected": [
+        {"x": 200, "y": 0.39714},
+        {"x": 201, "y": 0.42286},
+        {"x": 202, "y": 0.84},
+        {"x": 203, "y": 0.85143},
+        {"x": 204, "y": 0.75714},
+        {"x": 205, "y": 0.47714},
+        {"x": 206, "y": 0.76286}
+      ],
+      "rawOverlayCompatible": true
+    },
+    {
+      "name": "smooth-BlockAverage",
+      "xUnit": "nm",
+      "yUnit": "A",
+      "input": [
+        {"x": 200, "y": 0.2},
+        {"x": 201, "y": 0.8},
+        {"x": 202, "y": 0.3},
+        {"x": 203, "y": 1.4},
+        {"x": 204, "y": 0.5},
+        {"x": 205, "y": 0.4},
+        {"x": 206, "y": 0.9}
+      ],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Smooth",
+          "type": "Smooth",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "smoothType": "BlockAverage",
+            "width": "5",
+            "overRange": "false",
+            "start": "200",
+            "end": "206"
+          }
+        }
+      ],
+      "expected": [
+        {"x": 200, "y": 0.34},
+        {"x": 201, "y": 0.58},
+        {"x": 202, "y": 0.64},
+        {"x": 203, "y": 0.68},
+        {"x": 204, "y": 0.7},
+        {"x": 205, "y": 0.82},
+        {"x": 206, "y": 0.72}
+      ],
+      "rawOverlayCompatible": true
+    },
+    {
+      "name": "smooth-Triangular",
+      "xUnit": "nm",
+      "yUnit": "A",
+      "input": [
+        {"x": 200, "y": 0.2},
+        {"x": 201, "y": 0.8},
+        {"x": 202, "y": 0.3},
+        {"x": 203, "y": 1.4},
+        {"x": 204, "y": 0.5},
+        {"x": 205, "y": 0.4},
+        {"x": 206, "y": 0.9}
+      ],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Smooth",
+          "type": "Smooth",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "smoothType": "Triangular",
+            "width": "5",
+            "overRange": "false",
+            "start": "200",
+            "end": "206"
+          }
+        }
+      ],
+      "expected": [
+        {"x": 200, "y": 0.34444},
+        {"x": 201, "y": 0.55556},
+        {"x": 202, "y": 0.66667},
+        {"x": 203, "y": 0.77778},
+        {"x": 204, "y": 0.7},
+        {"x": 205, "y": 0.7},
+        {"x": 206, "y": 0.74444}
+      ],
+      "rawOverlayCompatible": true
+    },
+    {
+      "name": "smooth-reversed-bounds",
+      "xUnit": "nm",
+      "yUnit": "A",
+      "input": [
+        {"x": 200, "y": 0.2},
+        {"x": 201, "y": 0.8},
+        {"x": 202, "y": 0.3},
+        {"x": 203, "y": 1.4},
+        {"x": 204, "y": 0.5},
+        {"x": 205, "y": 0.4},
+        {"x": 206, "y": 0.9}
+      ],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Smooth",
+          "type": "Smooth",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "smoothType": "SavitzkyGolay",
+            "width": "9",
+            "overRange": "true",
+            "start": "204",
+            "end": "202"
+          }
+        }
+      ],
+      "expected": [
+        {"x": 200, "y": 0.2},
+        {"x": 201, "y": 0.8},
+        {"x": 202, "y": 0.64545},
+        {"x": 203, "y": 0.71385},
+        {"x": 204, "y": 0.75411},
+        {"x": 205, "y": 0.4},
+        {"x": 206, "y": 0.9}
+      ],
+      "rawOverlayCompatible": true
+    },
+    {
+      "name": "derivative-descending-1",
+      "xUnit": "nm",
+      "yUnit": "A",
+      "input": [
+        {"x": 500, "y": 3},
+        {"x": 499.75, "y": 3.515625},
+        {"x": 499.5, "y": 4.125},
+        {"x": 499.25, "y": 4.921875},
+        {"x": 499, "y": 6},
+        {"x": 498.75, "y": 7.453125},
+        {"x": 498.5, "y": 9.375}
+      ],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Derivative",
+          "type": "Derivative",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "order": "1",
+            "width": "5"
+          }
+        }
+      ],
+      "expected": [
+        {"x": 500, "y": 1},
+        {"x": 499.75, "y": 2.359375},
+        {"x": 499.5, "y": 2.75},
+        {"x": 499.25, "y": 3.6875},
+        {"x": 499, "y": 5},
+        {"x": 498.75, "y": 7.515625},
+        {"x": 498.5, "y": 4}
+      ],
+      "rawOverlayCompatible": false
+    },
+    {
+      "name": "derivative-descending-2",
+      "xUnit": "nm",
+      "yUnit": "A",
+      "input": [
+        {"x": 500, "y": 3},
+        {"x": 499.75, "y": 3.515625},
+        {"x": 499.5, "y": 4.125},
+        {"x": 499.25, "y": 4.921875},
+        {"x": 499, "y": 6},
+        {"x": 498.75, "y": 7.453125},
+        {"x": 498.5, "y": 9.375}
+      ],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Derivative",
+          "type": "Derivative",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "order": "2",
+            "width": "5"
+          }
+        }
+      ],
+      "expected": [
+        {"x": 500, "y": 3.964286},
+        {"x": 499.75, "y": 3.857143},
+        {"x": 499.5, "y": 3},
+        {"x": 499.25, "y": 4.5},
+        {"x": 499, "y": 6},
+        {"x": 498.75, "y": -3.857143},
+        {"x": 498.5, "y": -11.035714}
+      ],
+      "rawOverlayCompatible": false
+    },
+    {
+      "name": "derivative-descending-3",
+      "xUnit": "nm",
+      "yUnit": "A",
+      "input": [
+        {"x": 500, "y": 3},
+        {"x": 499.75, "y": 3.515625},
+        {"x": 499.5, "y": 4.125},
+        {"x": 499.25, "y": 4.921875},
+        {"x": 499, "y": 6},
+        {"x": 498.75, "y": 7.453125},
+        {"x": 498.5, "y": 9.375}
+      ],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Derivative",
+          "type": "Derivative",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "order": "3",
+            "width": "5"
+          }
+        }
+      ],
+      "expected": [
+        {"x": 500, "y": 3},
+        {"x": 499.75, "y": -10.5},
+        {"x": 499.5, "y": 6},
+        {"x": 499.25, "y": 6},
+        {"x": 499, "y": 6},
+        {"x": 498.75, "y": -73.5},
+        {"x": 498.5, "y": -15}
+      ],
+      "rawOverlayCompatible": false
+    },
+    {
+      "name": "derivative-descending-4",
+      "xUnit": "nm",
+      "yUnit": "A",
+      "input": [
+        {"x": 500, "y": 3},
+        {"x": 499.75, "y": 3.515625},
+        {"x": 499.5, "y": 4.125},
+        {"x": 499.25, "y": 4.921875},
+        {"x": 499, "y": 6},
+        {"x": 498.75, "y": 7.453125},
+        {"x": 498.5, "y": 9.375}
+      ],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Derivative",
+          "type": "Derivative",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "order": "4",
+            "width": "5"
+          }
+        }
+      ],
+      "expected": [
+        {"x": 500, "y": -240},
+        {"x": 499.75, "y": 132},
+        {"x": 499.5, "y": 0},
+        {"x": 499.25, "y": 0},
+        {"x": 499, "y": 0},
+        {"x": 498.75, "y": -636},
+        {"x": 498.5, "y": 1104}
+      ],
+      "rawOverlayCompatible": false
+    },
+    {
+      "name": "normalize-max-offset",
+      "xUnit": "nm",
+      "yUnit": "A",
+      "input": [
+        {"x": 200, "y": 0.2},
+        {"x": 201, "y": 0.8},
+        {"x": 202, "y": 0.3},
+        {"x": 203, "y": 1.4},
+        {"x": 204, "y": 0.5},
+        {"x": 205, "y": 0.4},
+        {"x": 206, "y": 0.9}
+      ],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Normalize",
+          "type": "Normalize",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "value": "10",
+            "flag": "MaximumOrdinate",
+            "start": "201",
+            "end": "205",
+            "abscissaPoint": "203",
+            "zeroPoint": "Autozero",
+            "manualVal": "200"
+          }
+        }
+      ],
+      "expected": [
+        {"x": 200, "y": 0},
+        {"x": 201, "y": 5},
+        {"x": 202, "y": 0.83333},
+        {"x": 203, "y": 10},
+        {"x": 204, "y": 2.5},
+        {"x": 205, "y": 1.66667},
+        {"x": 206, "y": 5.83333}
+      ],
+      "rawOverlayCompatible": true
+    },
+    {
+      "name": "normalize-point-with-ties",
+      "xUnit": "nm",
+      "yUnit": "A",
+      "input": [
+        {"x": 200, "y": 0.2},
+        {"x": 201, "y": 0.8},
+        {"x": 202, "y": 0.3},
+        {"x": 203, "y": 1.4},
+        {"x": 204, "y": 0.5},
+        {"x": 205, "y": 0.4},
+        {"x": 206, "y": 0.9}
+      ],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Normalize",
+          "type": "Normalize",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "value": "2",
+            "flag": "AbscissaPoint",
+            "start": "200",
+            "end": "206",
+            "abscissaPoint": "203.5",
+            "zeroPoint": "Manualzero",
+            "manualVal": "201.5"
+          }
+        }
+      ],
+      "expected": [
+        {"x": 200, "y": -2},
+        {"x": 201, "y": 0},
+        {"x": 202, "y": -1.66667},
+        {"x": 203, "y": 2},
+        {"x": 204, "y": -1},
+        {"x": 205, "y": -1.33333},
+        {"x": 206, "y": 0.33333}
+      ],
+      "rawOverlayCompatible": true
+    },
+    {
+      "name": "normalize-constant",
+      "xUnit": "nm",
+      "yUnit": "%T",
+      "input": [
+        {"x": 200, "y": 0.5},
+        {"x": 201, "y": 0.5},
+        {"x": 202, "y": 0.5},
+        {"x": 203, "y": 0.5},
+        {"x": 204, "y": 0.5},
+        {"x": 205, "y": 0.5},
+        {"x": 206, "y": 0.5}
+      ],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Normalize",
+          "type": "Normalize",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "value": "1",
+            "flag": "MaximumOrdinate",
+            "start": "200",
+            "end": "206",
+            "abscissaPoint": "203",
+            "zeroPoint": "Off",
+            "manualVal": "200"
+          }
+        }
+      ],
+      "expected": [
+        {"x": 200, "y": 1},
+        {"x": 201, "y": 1},
+        {"x": 202, "y": 1},
+        {"x": 203, "y": 1},
+        {"x": 204, "y": 1},
+        {"x": 205, "y": 1},
+        {"x": 206, "y": 1}
+      ],
+      "rawOverlayCompatible": true
+    },
+    {
+      "name": "normalize-zero-denominator",
+      "xUnit": "nm",
+      "yUnit": "A",
+      "input": [
+        {"x": 200, "y": 0.5},
+        {"x": 201, "y": 0.5},
+        {"x": 202, "y": 0.5},
+        {"x": 203, "y": 0.5},
+        {"x": 204, "y": 0.5},
+        {"x": 205, "y": 0.5},
+        {"x": 206, "y": 0.5}
+      ],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Normalize",
+          "type": "Normalize",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "value": "1",
+            "flag": "MaximumOrdinate",
+            "start": "200",
+            "end": "206",
+            "abscissaPoint": "203",
+            "zeroPoint": "Autozero",
+            "manualVal": "200"
+          }
+        }
+      ],
+      "expected": [
+        {"x": 200, "y": 0},
+        {"x": 201, "y": 0},
+        {"x": 202, "y": 0},
+        {"x": 203, "y": 0},
+        {"x": 204, "y": 0},
+        {"x": 205, "y": 0},
+        {"x": 206, "y": 0}
+      ],
+      "rawOverlayCompatible": true
+    },
+    {
+      "name": "smooth-constant",
+      "xUnit": "nm",
+      "yUnit": "A",
+      "input": [
+        {"x": 200, "y": 0.5},
+        {"x": 201, "y": 0.5},
+        {"x": 202, "y": 0.5},
+        {"x": 203, "y": 0.5},
+        {"x": 204, "y": 0.5},
+        {"x": 205, "y": 0.5},
+        {"x": 206, "y": 0.5}
+      ],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Smooth",
+          "type": "Smooth",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "smoothType": "SavitzkyGolay",
+            "width": "49",
+            "overRange": "false",
+            "start": "200",
+            "end": "206"
+          }
+        }
+      ],
+      "expected": [
+        {"x": 200, "y": 0.5},
+        {"x": 201, "y": 0.5},
+        {"x": 202, "y": 0.5},
+        {"x": 203, "y": 0.5},
+        {"x": 204, "y": 0.5},
+        {"x": 205, "y": 0.5},
+        {"x": 206, "y": 0.5}
+      ],
+      "rawOverlayCompatible": true
+    },
+    {
+      "name": "derivative-constant",
+      "xUnit": "nm",
+      "yUnit": "A",
+      "input": [
+        {"x": 200, "y": 0.5},
+        {"x": 201, "y": 0.5},
+        {"x": 202, "y": 0.5},
+        {"x": 203, "y": 0.5},
+        {"x": 204, "y": 0.5},
+        {"x": 205, "y": 0.5},
+        {"x": 206, "y": 0.5}
+      ],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Derivative",
+          "type": "Derivative",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "order": "4",
+            "width": "49"
+          }
+        }
+      ],
+      "expected": [
+        {"x": 200, "y": 0},
+        {"x": 201, "y": 0},
+        {"x": 202, "y": 0},
+        {"x": 203, "y": 0},
+        {"x": 204, "y": 0},
+        {"x": 205, "y": 0},
+        {"x": 206, "y": 0}
+      ],
+      "rawOverlayCompatible": false
+    },
+    {
+      "name": "derivative-uneven-measured-grid",
+      "xUnit": "nm",
+      "yUnit": "A",
+      "input": [
+        {"x": 200, "y": 0.2},
+        {"x": 201.012, "y": 0.8},
+        {"x": 202, "y": 0.3},
+        {"x": 203.012, "y": 1.4},
+        {"x": 204, "y": 0.5},
+        {"x": 205.012, "y": 0.4},
+        {"x": 206, "y": 0.9}
+      ],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Derivative",
+          "type": "Derivative",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "order": "1",
+            "width": "5"
+          }
+        }
+      ],
+      "expected": [
+        {"x": 200, "y": 0.387022},
+        {"x": 201.012, "y": -0.032938},
+        {"x": 202, "y": 0.370553},
+        {"x": 203.012, "y": 0.16469},
+        {"x": 204, "y": -0.708169},
+        {"x": 205.012, "y": 0.304677},
+        {"x": 206, "y": 0.296443}
+      ],
+      "rawOverlayCompatible": false
+    },
+    {
+      "name": "sequential-smooth-derivative-normalize",
+      "xUnit": "nm",
+      "yUnit": "A",
+      "input": [
+        {"x": 200, "y": 0.2},
+        {"x": 201, "y": 0.8},
+        {"x": 202, "y": 0.3},
+        {"x": 203, "y": 1.4},
+        {"x": 204, "y": 0.5},
+        {"x": 205, "y": 0.4},
+        {"x": 206, "y": 0.9}
+      ],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Smooth",
+          "type": "Smooth",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "smoothType": "SavitzkyGolay",
+            "width": "5",
+            "overRange": "false",
+            "start": "200",
+            "end": "206"
+          }
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Derivative",
+          "type": "Derivative",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "order": "1",
+            "width": "5"
+          }
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000003",
+          "name": "Normalize",
+          "type": "Normalize",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "value": "0.5",
+            "flag": "MaximumOrdinate",
+            "start": "200",
+            "end": "206",
+            "abscissaPoint": "203",
+            "zeroPoint": "Off",
+            "manualVal": "200"
+          }
+        }
+      ],
+      "expected": [
+        {"x": 200, "y": -0.03838},
+        {"x": 201, "y": 0.5},
+        {"x": 202, "y": 0.49676},
+        {"x": 203, "y": -0.1161},
+        {"x": 204, "y": -0.47225},
+        {"x": 205, "y": 0.02175},
+        {"x": 206, "y": 0.36911}
+      ],
+      "rawOverlayCompatible": false
+    }
+  ],
+  "failures": [
+    {
+      "name": "missing-input",
+      "input": [],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Smooth",
+          "type": "Smooth",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "smoothType": "SavitzkyGolay",
+            "width": "5",
+            "overRange": "false",
+            "start": "200",
+            "end": "206"
+          }
+        }
+      ],
+      "issueCode": "PreviewSpectrumInputInvalid"
+    },
+    {
+      "name": "missing-reading",
+      "input": [
+        {"x": 200, "y": null}
+      ],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Smooth",
+          "type": "Smooth",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "smoothType": "SavitzkyGolay",
+            "width": "5",
+            "overRange": "false",
+            "start": "200",
+            "end": "206"
+          }
+        }
+      ],
+      "issueCode": "PreviewSpectrumInputInvalid"
+    },
+    {
+      "name": "invalid-width",
+      "input": [
+        {"x": 200, "y": 0.2},
+        {"x": 201, "y": 0.8},
+        {"x": 202, "y": 0.3},
+        {"x": 203, "y": 1.4},
+        {"x": 204, "y": 0.5},
+        {"x": 205, "y": 0.4},
+        {"x": 206, "y": 0.9}
+      ],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Smooth",
+          "type": "Smooth",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "width": "4"
+          }
+        }
+      ],
+      "issueCode": "PreviewInvalidParameter"
+    },
+    {
+      "name": "outside-axis",
+      "input": [
+        {"x": 200, "y": 0.2},
+        {"x": 201, "y": 0.8},
+        {"x": 202, "y": 0.3},
+        {"x": 203, "y": 1.4},
+        {"x": 204, "y": 0.5},
+        {"x": 205, "y": 0.4},
+        {"x": 206, "y": 0.9}
+      ],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Smooth",
+          "type": "Smooth",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "overRange": "true",
+            "start": "199",
+            "end": "205"
+          }
+        }
+      ],
+      "issueCode": "PreviewInvalidParameter"
+    },
+    {
+      "name": "equal-range-bounds",
+      "input": [
+        {"x": 200, "y": 0.2},
+        {"x": 201, "y": 0.8},
+        {"x": 202, "y": 0.3},
+        {"x": 203, "y": 1.4},
+        {"x": 204, "y": 0.5},
+        {"x": 205, "y": 0.4},
+        {"x": 206, "y": 0.9}
+      ],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Smooth",
+          "type": "Smooth",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "overRange": "true",
+            "start": "203",
+            "end": "203"
+          }
+        }
+      ],
+      "issueCode": "PreviewInvalidParameter"
+    },
+    {
+      "name": "invalid-normalize-target",
+      "input": [
+        {"x": 200, "y": 0.2},
+        {"x": 201, "y": 0.8},
+        {"x": 202, "y": 0.3},
+        {"x": 203, "y": 1.4},
+        {"x": 204, "y": 0.5},
+        {"x": 205, "y": 0.4},
+        {"x": 206, "y": 0.9}
+      ],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Normalize",
+          "type": "Normalize",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "value": "0"
+          }
+        }
+      ],
+      "issueCode": "PreviewInvalidParameter"
+    },
+    {
+      "name": "short-derivative",
+      "input": [
+        {"x": 200, "y": 0.2}
+      ],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Derivative",
+          "type": "Derivative",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "order": "1",
+            "width": "5"
+          }
+        }
+      ],
+      "issueCode": "PreviewDerivativeInputTooShort"
+    },
+    {
+      "name": "nonmonotonic-derivative-axis",
+      "input": [
+        {"x": 200, "y": 0.2},
+        {"x": 201, "y": 0.8},
+        {"x": 200, "y": 0.2},
+        {"x": 203, "y": 1.4},
+        {"x": 204, "y": 0.5},
+        {"x": 205, "y": 0.4},
+        {"x": 206, "y": 0.9}
+      ],
+      "steps": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Derivative",
+          "type": "Derivative",
+          "enabled": true,
+          "dependsOn": [],
+          "parameters": {
+            "order": "1",
+            "width": "5"
+          }
+        }
+      ],
+      "issueCode": "PreviewDerivativeAxis"
+    }
+  ]
+}

@@ -303,6 +303,36 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/methods/processing-preview": {
+    post: operations["PreviewMethodProcessing"];
+    get?: never;
+    put?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/methods/{methodId}/archive-preview": {
+    get: operations["GetMethodArchivePreview"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/methods/{methodId}": {
+    get: operations["GetMethod"];
+    delete: operations["ArchiveMethod"];
+    put?: never;
+    post?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/methods/capabilities/lambda35-peak": {
     get: operations["GetLambda35PeakMethodCapabilities"];
     put?: never;
@@ -337,16 +367,6 @@ export interface paths {
     post: operations["ValidateCandidateMethodDraft"];
     get?: never;
     put?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/methods/{methodId}": {
-    get: operations["GetMethod"];
-    put?: never;
-    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -619,6 +639,11 @@ export interface components {
       code: string;
       message: string;
     };
+    ArchiveMethodRequest: {
+      expectedMethodId: string;
+      expectedVersion: components["schemas"]["MethodArchiveVersion"];
+      expectedReferences: components["schemas"]["WorkflowMethodReferences"];
+    };
     ArtifactInfoHttpResponse: {
       artifactId: string;
       formatId: string;
@@ -771,6 +796,8 @@ export interface components {
       configuration: components["schemas"]["MethodConfiguration"];
       description?: null | string;
       folderId?: null | string;
+      origin?: null | components["schemas"]["MethodDraftOrigin"];
+      newFolder?: null | components["schemas"]["CreateMethodFolderRequest"];
     };
     CreateMethodFolderRequest: {
       name: null | string;
@@ -965,6 +992,22 @@ export interface components {
       resultingRuntimeVersion: number;
       confirmedAtUtc: string;
     };
+    MethodArchivePreview: {
+      methodId: string;
+      name: string;
+      version: components["schemas"]["MethodArchiveVersion"];
+      references: components["schemas"]["WorkflowMethodReferences"];
+    };
+    MethodArchiveReceipt: {
+      methodId: string;
+      archivedAtUtc: string;
+      archivedBy: string;
+    };
+    MethodArchiveVersion: {
+      draftVersion: number;
+      folderId: null | string;
+      latestPublishedRevisionId: null | string;
+    };
     MethodCheckTargetInstrumentHttpDto: {
       instrumentId: null | string;
       displayName: null | string;
@@ -1045,6 +1088,11 @@ export interface components {
       currentDraftVersion: number;
       currentDraft: components["schemas"]["WavelengthScanMethodDetail"];
     };
+    MethodDraftOrigin: {
+      operation: string;
+      sourceMethodId: string;
+      sourceDraftVersion: number;
+    };
     MethodFolderDeleteImpact: {
       folderIds: string[];
       methodIds: string[];
@@ -1072,10 +1120,26 @@ export interface components {
       totalCount: number;
       canFavorite: boolean;
       folderCounts: components["schemas"]["MethodLibraryFolderCount"][];
+      canArchive?: boolean;
     };
     MethodProcessingConfiguration: {
       preProcessChain: components["schemas"]["MethodProcessingStep"][];
       postProcessChain: components["schemas"]["MethodProcessingStep"][];
+    };
+    MethodProcessingPreviewRequest: {
+      acquisitionId: string;
+      steps: components["schemas"]["MethodProcessingStep"][];
+      throughStepId?: null | string;
+    };
+    MethodProcessingPreviewResponse: {
+      acquisitionId: string;
+      artifactId: string;
+      xUnit: string;
+      yUnit: string;
+      raw: components["schemas"]["SpectralPreviewPoint"][];
+      output: null | components["schemas"]["SpectralPreviewPoint"][];
+      rawOverlayCompatible: boolean;
+      issue: null | components["schemas"]["SpectralPreviewIssue"];
     };
     MethodProcessingRevision: {
       methodId: string;
@@ -1409,6 +1473,15 @@ export interface components {
     SetMethodFavoriteRequest: {
       isFavorite: boolean;
     };
+    SpectralPreviewIssue: {
+      code: string;
+      message: string;
+      stepId?: null | string;
+    };
+    SpectralPreviewPoint: {
+      x: number;
+      y: null | number;
+    };
     SpectrumCoverageState: number;
     SpectrumPointJsonDto: {
       wavelengthNm: number;
@@ -1478,6 +1551,8 @@ export interface components {
       folderId?: null | string;
       updatedBy?: null | string;
       processingRevision?: null | string;
+      origin?: null | components["schemas"]["MethodDraftOrigin"];
+      archivedAtUtc?: null | string;
     };
     WavelengthScanMethodRevision: {
       revisionId: string;
@@ -1513,6 +1588,7 @@ export interface components {
       resultUnit: string;
       publishedAtUtc: string;
       methodType?: string;
+      isArchived?: boolean;
     };
     WavelengthScanMethodSummary: {
       methodId: string;
@@ -1580,6 +1656,10 @@ export interface components {
       code: string;
       currentVersion: number;
     };
+    WorkflowDraftMethodReference: {
+      definitionId: string;
+      version: number;
+    };
     WorkflowEdge: {
       id: string;
       source: string;
@@ -1646,6 +1726,10 @@ export interface components {
     WorkflowManualConfirmation: {
       instruction: string;
       role?: string;
+    };
+    WorkflowMethodReferences: {
+      publishedWorkflowRevisionIds: string[];
+      drafts: components["schemas"]["WorkflowDraftMethodReference"][];
     };
     WorkflowNode: {
       id: string;
@@ -3412,6 +3496,200 @@ export interface operations {
       };
     };
   };
+  PreviewMethodProcessing: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MethodProcessingPreviewRequest"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MethodProcessingPreviewResponse"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  GetMethodArchivePreview: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        methodId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MethodArchivePreview"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  GetMethod: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        methodId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WavelengthScanMethodDetail"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  ArchiveMethod: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        methodId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ArchiveMethodRequest"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MethodArchiveReceipt"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
   GetLambda35PeakMethodCapabilities: {
     parameters: {
       query?: never;
@@ -3537,35 +3815,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["MethodValidationResult"];
-        };
-      };
-    };
-  };
-  GetMethod: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        methodId: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["WavelengthScanMethodDetail"];
-        };
-      };
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ApiErrorResponse"];
         };
       };
     };

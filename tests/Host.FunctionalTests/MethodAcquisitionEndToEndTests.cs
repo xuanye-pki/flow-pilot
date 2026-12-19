@@ -35,7 +35,7 @@ namespace FlowPilot.Tests.Host;
 
 [Collection("Postgres")]
 [Trait("RequiresPostgres", "true")]
-public sealed class MethodAcquisitionEndToEndTests : IAsyncLifetime
+public sealed partial class MethodAcquisitionEndToEndTests : IAsyncLifetime
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 

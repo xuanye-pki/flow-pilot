@@ -1,6 +1,8 @@
 import { lazy, useCallback, useEffect, useState, type ReactNode } from 'react';
 import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
 import DeveloperBoardOutlinedIcon from '@mui/icons-material/DeveloperBoardOutlined';
+import Box from '@mui/material/Box';
+import Typography from '@mui/material/Typography';
 import FolderOpenOutlinedIcon from '@mui/icons-material/FolderOpenOutlined';
 import HistoryIcon from '@mui/icons-material/History';
 import SettingsInputComponentOutlinedIcon from '@mui/icons-material/SettingsInputComponentOutlined';
@@ -9,15 +11,19 @@ import PlayCircleOutlinedIcon from '@mui/icons-material/PlayCircleOutlined';
 import { createWorkbenchQueryClient } from '../infrastructure/query/queryClient';
 import { InstrumentsWorkspace } from '../features/instruments/InstrumentsWorkspace';
 import {
-  AcquisitionWorkspace, acquisitionTitle, MeasurementWorkspace, RecoveryWorkspace, type AcquisitionConsole,
+  AcquisitionWorkspace, acquisitionTitle, MeasurementWorkspace, measurementMethodRevisionsKey, RecoveryWorkspace, type AcquisitionConsole,
 } from '../features/measurement/AcquisitionWorkspaces';
 import type { MethodRevisionLinkRef } from '../features/measurement/AcquisitionDetailPanel';
-import type { AcquisitionRecord } from '../features/measurement/acquisitionTypes';
+import type { AcquisitionRecord, PublishedMethodRevisionSummary } from '../features/measurement/acquisitionTypes';
+import { createHttpApiClient } from '../features/measurement/acquisitionApi';
+import { SpectrumPlot } from '../features/measurement/SpectrumPlot';
 import { useAcquisitionConsole, type AcquisitionClients } from '../features/measurement/useAcquisitionConsole';
 import { createMethodApiClient, type MethodApiClient } from '../features/methods/methodApi';
 import { createMethodEditorController, type NewMethodDraft } from '../features/methods/methodEditorStore';
 import { MethodEditorWorkspace } from '../features/methods/MethodEditorWorkspace';
 import { MethodLibraryWorkspace, methodsListKey } from '../features/methods/MethodLibraryWorkspace';
+import type { RecordedSpectrumPreviewPorts } from '../features/methods/processing/RecordedSpectrumPreview';
+import { methodFoldersKey } from '../features/methods/methodFolderUi';
 import { MethodRevisionDocument } from '../features/methods/MethodRevisionDocument';
 import { createWorkflowClient } from '../features/workflows/designer/workflowClient';
 import { createWorkflowDocument } from '../features/workflows/designer/workflowDocument';
@@ -30,6 +36,26 @@ const WorkflowDesigner = lazy(async () => ({ default: (await import('../features
 const WorkflowExplorer = lazy(async () => ({ default: (await import('../features/workflows/designer/WorkflowDesignerDemo')).WorkflowExplorer }));
 const WorkflowRuns = lazy(async () => ({ default: (await import('../features/workflows/runs/WorkflowRuns')).WorkflowRuns }));
 const WorkflowRunDetails = lazy(async () => ({ default: (await import('../features/workflows/runs/WorkflowRuns')).WorkflowRunDetails }));
+
+const recordedSpectrumPreviewPorts: RecordedSpectrumPreviewPorts = {
+  async listSources() {
+    const { items } = await createHttpApiClient().listAcquisitions(50, 0);
+    return items.filter((item) => item.state === 'Completed' && item.coverageState === 'Full' && item.artifactId)
+      .map((item) => ({
+        acquisitionId: item.acquisitionId,
+        label: item.sampleLabel || item.methodName || item.acquisitionId,
+        createdAtUtc: item.createdAtUtc,
+      }));
+  },
+  renderCurve({ name, points, xUnit, yUnit }) {
+    return <Box component="section" aria-label={name} sx={{ minWidth: 0 }}>
+      <Typography variant="subtitle2">{name}</Typography>
+      <Box sx={{ height: 175, '& .wb-plot-frame': { height: '100%', minHeight: 0 }, '& .wb-plot': { minHeight: 0 } }}>
+        <SpectrumPlot points={points.map(({ x, y }) => ({ wavelengthNm: x, signalValue: y }))} xUnit={xUnit} yUnit={yUnit} />
+      </Box>
+    </Box>;
+  },
+};
 
 interface WorkspaceView {
   runtime: AcquisitionConsole;
@@ -183,9 +209,33 @@ function createWorkbenchComposition(
   const persistedMethodKeys = new Map<string, string>();
   let newMethodSeq = 0;
 
+  function findOpenMethod(methodId: string) {
+    const keys = [`method:${methodId}`, persistedMethodKeys.get(methodId)];
+    return documents.getState().documents.find((doc) => keys.includes(doc.key));
+  }
+
+  async function checkArchiveSession(methodId: string) {
+    await findOpenMethod(methodId)?.session?.commitPendingEdit();
+    return findOpenMethod(methodId)?.session?.closeState() ?? 'clean';
+  }
+
+  async function handleMethodArchived(methodId: string) {
+    workflow.markMethodArchived(methodId);
+    void workflow.refreshCatalogs();
+    await query.cancelQueries({ queryKey: measurementMethodRevisionsKey });
+    query.setQueryData<PublishedMethodRevisionSummary[]>(measurementMethodRevisionsKey, revisions =>
+      revisions?.map(revision => revision.methodId === methodId ? { ...revision, isArchived: true } : revision));
+    void query.invalidateQueries({ queryKey: measurementMethodRevisionsKey });
+
+    if (await checkArchiveSession(methodId) !== 'clean') return;
+    const existing = findOpenMethod(methodId);
+    if (!existing?.session || existing.session.closeState() !== 'clean') return;
+    existing.session.release();
+    documents.getState().close(existing.key);
+  }
+
   function openMethod(method: { methodId: string; name: string }, activate: WorkspaceView['openDocument']) {
-    const keys = [`method:${method.methodId}`, persistedMethodKeys.get(method.methodId)];
-    const existing = documents.getState().documents.find((doc) => keys.includes(doc.key));
+    const existing = findOpenMethod(method.methodId);
     if (existing) {
       activate(existing);
       return;
@@ -210,7 +260,10 @@ function createWorkbenchComposition(
         const id = controller.store.getState().methodId;
         if (persistedMethodKeys.get(id) === key) persistedMethodKeys.delete(id);
       },
-      (saved) => persistedMethodKeys.set(saved.methodId, key),
+      (saved) => {
+        persistedMethodKeys.set(saved.methodId, key);
+        void query.invalidateQueries({ queryKey: methodFoldersKey });
+      },
       () => { void query.invalidateQueries({ queryKey: methodsListKey }); },
     );
     documents.getState().open({
@@ -222,6 +275,12 @@ function createWorkbenchComposition(
       render: ({ runtime, visible, editorFocusRequest, openDocument }) => (
         <MethodEditorWorkspace
           controller={controller}
+          previewPorts={recordedSpectrumPreviewPorts}
+          methodFolderApi={methodsClient}
+          onRestartClone={() => {
+            void query.invalidateQueries({ queryKey: methodsListKey });
+            openDocument(methodsLibrary);
+          }}
           visible={visible}
           editorFocusRequest={editorFocusRequest}
           instrumentReadiness={{
@@ -247,6 +306,8 @@ function createWorkbenchComposition(
         dense={dense}
         onOpenMethod={(method) => openMethod(method, openDocument)}
         onNewMethod={openNewMethod}
+        checkArchiveSession={checkArchiveSession}
+        onMethodArchived={handleMethodArchived}
       />
     ),
   };

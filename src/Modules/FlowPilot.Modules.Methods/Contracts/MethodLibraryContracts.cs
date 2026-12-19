@@ -30,6 +30,8 @@ public enum MethodLibraryError
     FolderNameConflict,
     InvalidFolderMove,
     MethodNotFound,
+    MethodArchived,
+    MethodArchiveVersionChanged,
     FolderUnchanged,
     InvalidFolderDeletePreview,
     FolderDeleteImpactChanged,

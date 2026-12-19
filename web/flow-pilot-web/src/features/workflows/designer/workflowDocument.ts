@@ -98,6 +98,15 @@ export function createWorkflowDocument(client?: WorkflowClient) {
     validation: null,
   }));
 
+  const confirmedArchives = new Set<string>();
+  const applyConfirmedArchives = (revisions: MethodRevisionSummary[]) =>
+    revisions.map(revision => confirmedArchives.has(revision.methodId) ? { ...revision, isArchived: true } : revision);
+
+  function markMethodArchived(methodId: string) {
+    confirmedArchives.add(methodId);
+    store.setState(({ methodRevisions }) => ({ methodRevisions: applyConfirmedArchives(methodRevisions) }));
+  }
+
   async function legacyConfigs(nodes: CanvasNode[]) {
     if (!client || !nodes.some(({ data: { step } }) =>
       step.typeId === 'processing.scientific' && 'configId' in step.config)) return [];
@@ -110,7 +119,7 @@ export function createWorkflowDocument(client?: WorkflowClient) {
       client.listMethodRevisions().catch(() => store.getState().methodRevisions),
       legacyConfigs(store.getState().nodes),
     ]);
-    store.setState({ methodRevisions, processingConfigs });
+    store.setState({ methodRevisions: applyConfirmedArchives(methodRevisions), processingConfigs });
   }
 
   async function load() {
@@ -130,7 +139,7 @@ export function createWorkflowDocument(client?: WorkflowClient) {
         saved: workflowContent(canvas),
         version: result.version,
         latestRevision: result.latestRevision,
-        methodRevisions,
+        methodRevisions: applyConfirmedArchives(methodRevisions),
         processingConfigs,
         loadState: 'ready',
       });
@@ -320,6 +329,7 @@ export function createWorkflowDocument(client?: WorkflowClient) {
     serverBacked: !!client,
     load,
     refreshCatalogs,
+    markMethodArchived,
     validate,
     checkDefinition,
     applyFormula,

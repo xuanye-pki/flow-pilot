@@ -9,6 +9,8 @@ import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
 import type { MethodFolder } from './methodApi';
 import { readRecentFolders, type FolderId } from './methodFolderPreferences';
 
+export const methodFoldersKey = ['methods', 'folders'] as const;
+
 export function folderChain(folders: MethodFolder[], folderId: FolderId): MethodFolder[] {
   const index = new Map(folders.map((folder) => [folder.folderId, folder]));
   const visited = new Set<string>();

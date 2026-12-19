@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ClipboardEvent } from 'react';
 import {
-  CellStyleModule, ClientSideRowModelModule, RowDragModule, RowSelectionModule,
+  CellApiModule, CellStyleModule, ClientSideRowModelModule, RowDragModule, RowSelectionModule, ScrollApiModule,
   SelectEditorModule, TextEditorModule, RowApiModule,
   type CellEditRequestEvent, type ColDef, type GridApi, type GridReadyEvent, type ICellRendererParams,
 } from 'ag-grid-community';
@@ -9,10 +9,11 @@ import Box from '@mui/material/Box';
 import Chip from '@mui/material/Chip';
 import Typography from '@mui/material/Typography';
 import { useWorkbenchGrid } from '../../shared/ui/workbenchGridTheme';
-import { SAMPLE_PATH, SAMPLE_TYPES, sampleGroupId, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
+import { samplePasteColumns, type SamplePasteAnchor } from './methodSamplePaste';
+import { SAMPLE_PATH, sampleGroupId, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
 
 const modules = [
-  CellStyleModule, ClientSideRowModelModule, RowDragModule, RowSelectionModule,
+  CellApiModule, CellStyleModule, ClientSideRowModelModule, RowDragModule, RowSelectionModule, ScrollApiModule,
   SelectEditorModule, TextEditorModule, RowApiModule,
 ];
 const defaultColDef: ColDef<SampleRow> = { sortable: false, suppressMovable: true, cellDataType: false, editable: true, minWidth: 92, flex: 1 };
@@ -33,16 +34,20 @@ interface MethodSampleGridProps {
   onInspectColumn: (columnId: string) => void;
   onCellEdit: (row: SampleRow, field: string, value: string) => void;
   onMove: (from: SampleRow, to: SampleRow) => void;
+  onAnchorChange: (anchor: SamplePasteAnchor) => void;
+  onPaste: (text: string, anchor: SamplePasteAnchor) => boolean;
+  pasteFocus?: Required<SamplePasteAnchor>;
   registerPendingEdit?: (commit: () => void) => () => void;
 }
 
 export function MethodSampleGrid({
   template, selectedId, quantified, factorVisible, fieldErrors, onSelect,
-  onInspectColumn, onCellEdit, onMove, registerPendingEdit,
+  onInspectColumn, onCellEdit, onMove, onAnchorChange, onPaste, pasteFocus, registerPendingEdit,
 }: MethodSampleGridProps) {
   const gridTheme = useWorkbenchGrid(false);
   const apiRef = useRef<GridApi<SampleRow> | null>(null);
   const flushing = useRef(false);
+  const focusedPasteIssue = useRef<Required<SamplePasteAnchor> | undefined>(undefined);
   const groups = new Map<string, string[]>();
   for (const row of template.rows) {
     const id = sampleGroupId(row);
@@ -63,6 +68,33 @@ export function MethodSampleGrid({
 
   useEffect(() => { syncSelection(); }, [selectedId]); // Row-data events cover additions when the node isn't ready.
   useEffect(() => registerPendingEdit?.(flushEditor), [registerPendingEdit, onCellEdit]);
+  useEffect(() => { focusPasteIssue(); }, [pasteFocus]);
+
+  function focusPasteIssue(api = apiRef.current) {
+    if (!api || api.isDestroyed() || !pasteFocus || focusedPasteIssue.current === pasteFocus) return;
+    const node = api.getRowNode(pasteFocus.rowId);
+    if (node?.rowIndex == null) return;
+    focusedPasteIssue.current = pasteFocus;
+    api.ensureIndexVisible(node.rowIndex, 'middle');
+    api.ensureColumnVisible(pasteFocus.columnId);
+    api.setFocusedCell(node.rowIndex, pasteFocus.columnId);
+  }
+
+  function handlePaste(event: ClipboardEvent<HTMLDivElement>) {
+    const api = apiRef.current;
+    if (!api || api.isDestroyed()) return;
+    const text = event.clipboardData.getData('text/plain');
+    if (!text) return;
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const inline = !!target?.closest('.ag-cell-inline-editing');
+    const control = !!target?.closest('input,textarea,select,[contenteditable="true"]');
+    if ((inline || control) && (!inline || !/[\t\r\n]/u.test(text))) return;
+    event.preventDefault();
+    const cell = api.getFocusedCell();
+    const row = cell && !cell.rowPinned ? api.getDisplayedRowAtIndex(cell.rowIndex)?.data : undefined;
+    // Rejecting an empty or malformed batch must not clear a pending inline edit.
+    if (onPaste(text, { rowId: row?.id, columnId: cell?.column.getColId() }) && inline) api.stopEditing(true);
+  }
 
   function flushEditor() {
     const api = apiRef.current;
@@ -91,10 +123,10 @@ export function MethodSampleGrid({
     if (raw !== (oldValue ?? '')) onCellEdit(data, column.getColId(), raw);
   }
 
-  function cell(key: string, headerName: string, numeric = false): ColDef<SampleRow> {
-    const custom = template.columns.find((column) => column.id === key);
-    const choices = key === 'type' ? [...SAMPLE_TYPES]
-      : custom?.fieldType === 'Enum' ? ['', ...custom.choices.filter(Boolean)] : undefined;
+  function cell(definition: ReturnType<typeof samplePasteColumns>[number]): ColDef<SampleRow> {
+    const { id: key, title, unit, custom, numeric, choices: values, required } = definition;
+    const headerName = title + (unit ? ` (${unit})` : '');
+    const choices = values ? [...(required ? [] : ['']), ...values.filter(Boolean)] : undefined;
     return {
       colId: key, headerName, headerClass: custom ? 'wb-sample-column-heading' : undefined,
       headerTooltip: custom ? '选择列标题可查看定义' : undefined,
@@ -114,30 +146,33 @@ export function MethodSampleGrid({
     };
   }
 
+  const sequenceWidth = 66 + 8 * (String(template.rows.length).length - 1);
   const colDefs: ColDef<SampleRow>[] = [
-    { colId: 'sequence', headerName: '#', flex: 0, width: 66, minWidth: 66, rowDrag: true, editable: false,
+    { colId: 'sequence', headerName: '#', flex: 0, width: sequenceWidth, minWidth: sequenceWidth, rowDrag: true, editable: false,
       valueGetter: ({ node }) => (node?.rowIndex ?? 0) + 1 },
-    { ...cell('sampleId', '样品名称'), flex: 1.3, minWidth: 138,
-      cellRenderer: ({ data, valueFormatted }: ICellRendererParams<SampleRow>) => {
-        const members = data && groups.get(sampleGroupId(data));
-        return <>{valueFormatted}{members && members.length > 1 &&
-          <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 0.75 }}>
-            {members.indexOf(data!.id) + 1}/{members.length}
-          </Typography>}</>;
-      } },
-    cell('type', '类型'), cell('description', '说明'),
-    ...(quantified ? [cell('concentration', '浓度', true)] : []),
-    ...(factorVisible ? [cell('factor', '因子', true)] : []),
-    cell('comments', '备注'),
-    ...template.columns.map((column, index) => ({
-      ...cell(column.id, `${column.name || `未命名列 ${index + 1}`}${column.unit ? ` (${column.unit})` : ''}`, column.fieldType === 'Number'),
-      cellRenderer: column.kind === 'SampleTag' ? ({ value, valueFormatted }: ICellRendererParams<SampleRow>) =>
-        value ? <Chip size="small" variant="outlined" label={value} /> : valueFormatted : undefined,
-    })),
+    ...samplePasteColumns(template, quantified, factorVisible).map((definition) => {
+      const col = cell(definition);
+      if (definition.id === 'sampleId') return {
+        ...col, flex: 1.3, minWidth: 138,
+        cellRenderer: ({ data, valueFormatted }: ICellRendererParams<SampleRow>) => {
+          const members = data && groups.get(sampleGroupId(data));
+          return <>{valueFormatted}{members && members.length > 1 &&
+            <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 0.75 }}>
+              {members.indexOf(data!.id) + 1}/{members.length}
+            </Typography>}</>;
+        },
+      };
+      if (template.columns.find(({ id }) => id === definition.id)?.kind === 'SampleTag') return {
+        ...col,
+        cellRenderer: ({ value, valueFormatted }: ICellRendererParams<SampleRow>) =>
+          value ? <Chip size="small" variant="outlined" label={value} /> : valueFormatted,
+      };
+      return col;
+    }),
   ];
 
   return (
-    <Box aria-label="方法样品模板" onBlurCapture={(event) => {
+    <Box aria-label="方法样品模板" onPaste={handlePaste} onBlurCapture={(event) => {
       if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) flushEditor();
     }} sx={{
       height: 'clamp(280px, 43vh, 520px)',
@@ -149,12 +184,15 @@ export function MethodSampleGrid({
         getRowId={getRowId} rowSelection={rowSelection} animateRows={false}
         singleClickEdit readOnlyEdit stopEditingWhenCellsLoseFocus
         overlayNoRowsTemplate="<span>暂无默认样品行。可仅定义输入列，在运行时录入样品。</span>"
-        onGridReady={({ api }: GridReadyEvent<SampleRow>) => { apiRef.current = api; syncSelection(api); }}
-        onRowDataUpdated={({ api }) => syncSelection(api)}
+        onGridReady={({ api }: GridReadyEvent<SampleRow>) => { apiRef.current = api; syncSelection(api); focusPasteIssue(api); }}
+        onRowDataUpdated={({ api }) => { syncSelection(api); focusPasteIssue(api); }}
         onCellEditRequest={editCell}
-        onCellFocused={({ api, rowIndex }) => {
+        onCellFocused={({ api, rowIndex, column }) => {
           const row = rowIndex === null ? undefined : api.getDisplayedRowAtIndex(rowIndex)?.data;
-          if (row) onSelect(row.id);
+          if (row) {
+            onSelect(row.id);
+            onAnchorChange({ rowId: row.id, columnId: typeof column === 'string' ? column : column?.getColId() });
+          }
         }}
         onColumnHeaderClicked={({ column }) => {
           if ('getColId' in column) onInspectColumn(column.getColId());

@@ -28,15 +28,37 @@ export function processingSections(methodType: string): ChainSpec[] {
   }
 }
 
-export type StepParameter = { key: string; label: string; initial: string; options?: readonly string[] };
-const width: StepParameter = { key: 'width', label: 'Window width', initial: '9' };
+export type StepParameter = {
+  key: string; label: string; initial: string;
+  options?: readonly string[];
+  visible?: (params: Record<string, string>) => boolean;
+};
+export type ProcessingAxisRange = readonly [number, number];
+const width: StepParameter = { key: 'width', label: 'Window width (pts)', initial: '9',
+  options: ['5', '9', '13', '19', '25', '37', '49'] };
+const smoothRange = (params: Record<string, string>) => params.overRange === 'true';
+const maxBasis = (params: Record<string, string>) => params.flag !== 'AbscissaPoint';
+
 const delta: StepParameter = { key: 'delta', label: 'Interval', initial: '1' };
 export const stepTypes = {
-  Smooth: { label: 'Smooth', parameters: [width] },
+  Smooth: { label: 'Smooth', parameters: [
+    { key: 'smoothType', label: 'Smoothing algorithm', initial: 'SavitzkyGolay', options: ['BlockAverage', 'Triangular', 'SavitzkyGolay'] },
+    width, { key: 'overRange', label: 'Smooth over range', initial: 'false', options: ['false', 'true'] },
+    { key: 'start', label: 'Start', initial: '', visible: smoothRange },
+    { key: 'end', label: 'End', initial: '', visible: smoothRange },
+  ] },
   Derivative: { label: 'Derivative', parameters: [
     { key: 'order', label: 'Derivative order', initial: '1', options: ['1', '2', '3', '4'] }, width,
   ] },
-  Normalize: { label: 'Normalize', parameters: [{ key: 'value', label: 'Normalization value', initial: '1' }] },
+  Normalize: { label: 'Normalize', parameters: [
+    { key: 'value', label: 'Normalize to', initial: '1' },
+    { key: 'flag', label: 'Normalize on', initial: 'MaximumOrdinate', options: ['MaximumOrdinate', 'AbscissaPoint'] },
+    { key: 'start', label: 'Start', initial: '', visible: maxBasis },
+    { key: 'end', label: 'End', initial: '', visible: maxBasis },
+    { key: 'abscissaPoint', label: 'Abscissa point', initial: '', visible: (params: Record<string, string>) => !maxBasis(params) },
+    { key: 'zeroPoint', label: 'Zero point', initial: 'Off', options: ['Off', 'Autozero', 'Manualzero'] },
+    { key: 'manualVal', label: 'Manual zero position', initial: '', visible: (params: Record<string, string>) => params.zeroPoint === 'Manualzero' },
+  ] },
   Arithmetic: { label: 'Arithmetic', parameters: [
     { key: 'operator', label: 'Operator', initial: '+', options: ['+', '-', '*', '/'] },
     { key: 'value', label: 'Operand', initial: '0.1' },
@@ -73,10 +95,19 @@ export function newProcessingStep(
   type: StepType,
   steps: ProcessingStep[],
   source?: ProcessingStep,
+  range?: ProcessingAxisRange,
 ): ProcessingStep {
   const { label, parameters }: { label: string; parameters: StepParameter[] } = stepTypes[type];
   const values = source ? { ...source.parameters } :
-    Object.fromEntries(parameters.map(({ key, initial }) => [key, initial]));
+    Object.fromEntries(parameters.filter(({ initial }) => initial !== '').map(({ key, initial }) => [key, initial]));
+  if (!source && (type === 'Smooth' || type === 'Normalize') && range) {
+    values.start = String(range[0]);
+    values.end = String(range[1]);
+    if (type === 'Normalize') {
+      values.abscissaPoint = String(Number(((range[0] + range[1]) / 2).toFixed(1)));
+      values.manualVal = values.start;
+    }
+  }
   if (type === 'Equation') {
     const used = new Set(steps.filter((step) => step.type === 'Equation').map((step) =>
       step.parameters.variableName?.toLowerCase()));

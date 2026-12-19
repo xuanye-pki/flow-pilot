@@ -337,7 +337,12 @@ function NodeInspector({
                 已引用修订 ({step.config.methodRevisionId})
               </MenuItem>
             )}
-            {methodRevisions.map((rev) => (
+            {selectedMethod?.isArchived && (
+              <MenuItem value={selectedMethod.revisionId} disabled>
+                {selectedMethod.methodName} · V{selectedMethod.revisionNumber}（已归档，固定修订）
+              </MenuItem>
+            )}
+            {methodRevisions.filter(rev => !rev.isArchived).map((rev) => (
               <MenuItem key={rev.revisionId} value={rev.revisionId}>
                 {rev.methodName} · V{rev.revisionNumber} ({rev.parameters.startWavelengthNm}→{rev.parameters.endWavelengthNm} nm · {rev.resultUnit})
               </MenuItem>

@@ -192,8 +192,15 @@ public interface IWorkflowDefinitions
     Task<WorkflowPublicationResult> PublishAsync(long expectedVersion, CancellationToken ct = default, string? publishedBy = null);
 }
 
+public sealed record WorkflowDraftMethodReference(string DefinitionId, long Version);
+public sealed record WorkflowMethodReferences(
+    [property: JsonRequired] Guid[] PublishedWorkflowRevisionIds,
+    [property: JsonRequired] WorkflowDraftMethodReference[] Drafts);
+
 public interface IWorkflowRevisions
 {
+    Task<WorkflowMethodReferences> FindMethodReferencesAsync(
+        Guid methodId, Guid[] methodRevisionIds, CancellationToken ct = default);
     Task<WorkflowRevision?> GetRevisionAsync(Guid revisionId, CancellationToken ct = default);
     Task<WorkflowRevision?> GetLatestRevisionAsync(CancellationToken ct = default);
     Task<IReadOnlyList<WorkflowRevisionSummary>> ListRevisionsAsync(CancellationToken ct = default);

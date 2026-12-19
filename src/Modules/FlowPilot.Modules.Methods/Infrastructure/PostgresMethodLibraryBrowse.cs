@@ -41,7 +41,7 @@ internal sealed partial class PostgresWavelengthScanMethods
         };
         var direction = query.Descending ? "DESC" : "ASC";
         var where = $"""
-            WHERE (NOT @FolderOnly OR folder_id IS NOT DISTINCT FROM @FolderId)
+            WHERE archived_at_utc IS NULL AND (NOT @FolderOnly OR folder_id IS NOT DISTINCT FROM @FolderId)
               AND (CAST(@MethodType AS text) IS NULL OR method_type = @MethodType)
               AND (CAST(@Status AS text) IS NULL OR ({DraftState}) = @Status)
               AND (NOT @FavoritesOnly OR COALESCE(is_favorite, false))
@@ -69,6 +69,7 @@ internal sealed partial class PostgresWavelengthScanMethods
             SELECT folder_id AS FolderId, count(*)::integer AS MethodCount,
                    count(*) FILTER (WHERE is_favorite)::integer AS FavoriteCount
             FROM wavelength_scan_methods m {FavoriteLookup}
+            WHERE archived_at_utc IS NULL
             GROUP BY folder_id;
             """, args, transaction, cancellationToken: ct));
         var items = (await results.ReadAsync<MethodRow>())
@@ -96,7 +97,7 @@ internal sealed partial class PostgresWavelengthScanMethods
         await using var transaction = await connection.BeginTransactionAsync(ct);
         var args = new { MethodId = methodId, owner.Issuer, owner.Subject };
         var method = await connection.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
-            SELECT method_id FROM wavelength_scan_methods WHERE method_id = @MethodId FOR KEY SHARE;
+            SELECT method_id FROM wavelength_scan_methods WHERE method_id = @MethodId AND archived_at_utc IS NULL FOR SHARE;
             """, args, transaction, cancellationToken: ct));
         if (method is null)
             return false;

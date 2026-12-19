@@ -68,6 +68,7 @@ public sealed partial class MethodApiTests
         Assert.Equal(revision, acquisitionOnly["processingRevision"]!.GetValue<string>());
         Assert.Equal(2, acquisitionOnly["draftVersion"]!.GetValue<int>());
 
+        // The pre-F4 editable odd width must still round-trip without conversion.
         smooth["parameters"]!["width"] = "11";
         using var updateProcessing = await client.PutAsJsonAsync($"{draftUrl}/draft", new { expectedDraftVersion = 2, name, configuration });
         Assert.Equal(HttpStatusCode.OK, updateProcessing.StatusCode);
@@ -135,6 +136,8 @@ public sealed partial class MethodApiTests
     [InlineData("duplicate-peak", "DuplicatePeakTable", "preProcessChain[1].type")]
     [InlineData("wrong-chain", "UnsupportedProcessingStep", "postProcessChain[0].type")]
     [InlineData("bad-parameter", "InvalidProcessingParameters", "preProcessChain[0].parameters")]
+    [InlineData("smooth-outside", "InvalidProcessingRange", "preProcessChain[0].parameters.start")]
+    [InlineData("normalize-outside", "InvalidProcessingRange", "preProcessChain[0].parameters.manualVal")]
     public async Task ProcessingRejectsInvalidDraftWithoutAdvancingVersion(string scenario, string code, string path)
     {
         var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
@@ -171,6 +174,13 @@ public sealed partial class MethodApiTests
                 break;
             case "bad-parameter":
                 first["parameters"]!["width"] = "2";
+                break;
+            case "smooth-outside":
+                first["parameters"] = new JsonObject { ["overRange"] = "true", ["start"] = "399", ["end"] = "600" };
+                break;
+            case "normalize-outside":
+                first["type"] = "Normalize";
+                first["parameters"] = new JsonObject { ["zeroPoint"] = "Manualzero", ["manualVal"] = "601" };
                 break;
         }
         const string name = "Invalid chain test";

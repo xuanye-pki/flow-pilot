@@ -1,0 +1,95 @@
+import { useState } from 'react';
+import SaveOutlinedIcon from '@mui/icons-material/SaveOutlined';
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
+import { useQuery } from '@tanstack/react-query';
+import type { MethodApiClient, WavelengthScanMethodDetail } from './methodApi';
+import type { FolderId } from './methodFolderPreferences';
+import { folderPath, methodFoldersKey, renderFolderDestination, renderFolderPicker } from './methodFolderUi';
+import type { DraftDestination, SaveMethodCopyInput } from './methodEditorStore';
+import { StagedMethodFolder } from './StagedMethodFolder';
+
+interface Props {
+  api: Pick<MethodApiClient, 'listFolders'>;
+  detail: WavelengthScanMethodDetail;
+  open: boolean;
+  firstSaveDestination?: DraftDestination;
+  workingName: string;
+  workingDescription: string;
+  busy: boolean;
+  error: string;
+  onClose: () => void;
+  onSave: (input: SaveMethodCopyInput) => void;
+}
+
+export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, workingName, workingDescription, busy, error, onClose, onSave }: Props) {
+  const retarget = firstSaveDestination !== undefined;
+  const [name, setName] = useState(`${workingName.trim().slice(0, 195)}_Copy`);
+  const [description, setDescription] = useState(workingDescription);
+  const initialFolder = retarget
+    ? firstSaveDestination.newFolder ? firstSaveDestination.newFolder.parentFolderId : firstSaveDestination.folderId
+    : detail.folderId;
+  const [destination, setDestination] = useState<FolderId>(initialFolder ?? null);
+  const [filter, setFilter] = useState('');
+  const [showPath, setShowPath] = useState(false);
+  const [stageFolder, setStageFolder] = useState(!!firstSaveDestination?.newFolder);
+  const [newFolderName, setNewFolderName] = useState(firstSaveDestination?.newFolder?.name ?? '');
+  const [attempted, setAttempted] = useState(false);
+  const folderQuery = useQuery({
+    queryKey: methodFoldersKey, enabled: !!api.listFolders && open, queryFn: () => api.listFolders!(),
+    refetchOnMount: retarget ? 'always' : true,
+  });
+  const folders = folderQuery.data ?? [];
+  const destinationValid = !api.listFolders || (folderQuery.isSuccess &&
+    (!retarget || !folderQuery.isFetching) && (destination === null || folders.some(folder => folder.folderId === destination)));
+  const canSave = !busy && (retarget || !!name.trim()) && destinationValid && (!stageFolder || !!newFolderName.trim());
+
+  return <Dialog open={open} fullWidth maxWidth="md" aria-labelledby="save-method-copy-title"
+    onClose={() => { if (!busy) onClose(); }}
+    onSubmit={event => {
+      event.preventDefault();
+      if (!canSave) return;
+      setAttempted(true);
+      onSave({
+        name: name.trim(), description: description.trim(),
+        ...(stageFolder ? { newFolder: { name: newFolderName.trim(), parentFolderId: destination } } : { folderId: destination }),
+      });
+    }}
+    slotProps={{ paper: { component: 'form', sx: { height: 'min(520px, calc(100dvh - 48px))' } } }}>
+    <DialogTitle id="save-method-copy-title" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+      <SaveOutlinedIcon fontSize="small" color="primary" />
+      {retarget ? '更改保存位置' : '另存为方法'}
+    </DialogTitle>
+    <DialogContent dividers sx={{ display: 'flex', gap: 2, overflow: 'hidden' }}>
+      {api.listFolders && <Stack spacing={1} sx={{ flex: retarget ? 1 : '0 0 39%', minWidth: 0, minHeight: 0 }}>
+        <Typography variant="subtitle2">目标目录</Typography>
+        {folderQuery.isPending && <Typography role="status" variant="caption">正在加载目录…</Typography>}
+        {folderQuery.isError && <Alert severity="error" action={<Button onClick={() => void folderQuery.refetch()}>重试</Button>}>加载目标目录失败。</Alert>}
+        {folderQuery.isSuccess && !folderQuery.isFetching && !destinationValid && <Alert severity="warning">原目标目录已不存在，请重新选择。</Alert>}
+        {folderQuery.isSuccess && <StagedMethodFolder enabled={stageFolder} name={newFolderName}
+          onEnable={setStageFolder} onName={setNewFolderName} />}
+        {folderQuery.isSuccess && renderFolderPicker({
+          folders, destination, current: detail.folderId ?? null, filter, showPath,
+          setFilter: value => { setFilter(value); setShowPath(false); }, select: setDestination,
+        })}
+      </Stack>}
+      {!retarget && <Stack spacing={1.25} sx={{ flex: 1, minWidth: 0 }}>
+        <TextField label="新方法名称" autoFocus fullWidth size="small" required value={name}
+          disabled={busy} onChange={event => setName(event.target.value)} slotProps={{ htmlInput: { maxLength: 200 } }} />
+        <TextField label="方法说明（可选）" fullWidth size="small" multiline rows={3} value={description}
+          disabled={busy} onChange={event => setDescription(event.target.value)} slotProps={{ htmlInput: { maxLength: 1000 } }} />
+        <Typography variant="body2" color="text.secondary">
+          来源：{detail.methodCode}（草稿 r{detail.draftVersion}）。原方法、工作副本和已发布修订不变。
+        </Typography>
+        {attempted && error && <Alert severity="error">{error}</Alert>}
+      </Stack>}
+    </DialogContent>
+    <DialogActions>
+      {stageFolder && newFolderName.trim() ? <Typography variant="body2" role="status"
+        sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+        保存到：{folderPath(folders, destination)} / {newFolderName.trim()}（首存创建）
+      </Typography> : api.listFolders && renderFolderDestination(folders, destination, '保存到', showPath, () => setShowPath(!showPath))}
+      <Button disabled={busy} onClick={onClose}>取消</Button>
+      <Button type="submit" variant="contained" disabled={!canSave}>{retarget ? '更新保存位置' : busy ? '正在另存…' : '保存独立副本'}</Button>
+    </DialogActions>
+  </Dialog>;
+}

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { createApiClient } from '../../../infrastructure/http/client';
@@ -367,5 +367,52 @@ describe('WorkflowDesigner', () => {
     await user.click(screen.getByRole('combobox', { name: '已发布采集方法' }));
     const listbox = await screen.findByRole('listbox');
     expect(within(listbox).getByText(/V4/)).toBeInTheDocument();
+  });
+
+  it('shows the exact archived pin on a saved workflow without offering it as a fresh binding', async () => {
+    const user = userEvent.setup();
+    const pinned = makeMethodRevision(1, '11111111-1111-1111-1111-111111111101');
+    const active = { ...makeMethodRevision(2, '11111111-1111-1111-1111-111111111102'), methodId: 'other', methodName: 'Active revision' };
+    const archivedPin = { ...pinned, isArchived: true };
+    const definition = structuredClone(chiantiDefinition);
+    const scan = definition.nodes.find(node => node.typeId === 'measurement.scan')!;
+    if (scan.typeId === 'measurement.scan') scan.config.methodRevisionId = pinned.revisionId;
+    const draft: WorkflowDraftResponse = {
+      version: 3, definition, latestRevision: null,
+      positions: { prepare: { x: 0, y: 0 }, scan: { x: 236, y: 0 }, colour: { x: 236, y: 140 }, register: { x: 472, y: 0 } },
+    };
+    const client: WorkflowClient = {
+      getDraft: vi.fn(async () => draft),
+      saveDraft: vi.fn(),
+      publish: vi.fn(),
+      validate: vi.fn(),
+      listMethodRevisions: vi.fn(async () => [pinned, active]),
+      listProcessingConfigs: vi.fn(async () => []),
+    };
+
+    const open = createWorkflowDocument(client);
+    const first = render(<WorkflowDesigner document={open} visible />);
+    const picker = () => screen.getByRole('combobox', { name: '已发布采集方法' });
+    expect(await screen.findByRole('combobox', { name: '已发布采集方法' })).toHaveTextContent('V1');
+    act(() => open.markMethodArchived(pinned.methodId));
+    expect(picker()).toHaveTextContent('已归档，固定修订');
+    await act(() => open.refreshCatalogs()); // Simulate an older response already in flight.
+    expect(picker()).toHaveTextContent('已归档，固定修订');
+    expect(open.session.closeState()).toBe('clean');
+    first.unmount();
+
+    vi.mocked(client.listMethodRevisions).mockResolvedValue([archivedPin, active]);
+    const reopened = createWorkflowDocument(client);
+    render(<WorkflowDesigner document={reopened} visible />);
+    expect(await screen.findByRole('combobox', { name: '已发布采集方法' })).toHaveTextContent('已归档，固定修订');
+    expect(reopened.session.closeState()).toBe('clean');
+    await user.click(picker());
+    const options = within(await screen.findByRole('listbox'));
+    expect(options.getByRole('option', { name: /V1.*已归档/ })).toHaveAttribute('aria-disabled', 'true');
+    await user.click(options.getByRole('option', { name: /Active revision.*V2/ }));
+    expect(picker()).toHaveTextContent('Active revision');
+    await user.click(picker());
+    expect(within(await screen.findByRole('listbox')).queryByRole('option', { name: /V1/ })).not.toBeInTheDocument();
+    expect(client.saveDraft).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,7 @@
 using System.Security.Claims;
+using System.Text.Json.Serialization;
 using FlowPilot.Modules.Methods.Contracts;
+using FlowPilot.Modules.Workflow.Contracts;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using ApiErrorResponse = FlowPilot.Server.Endpoints.AcquisitionEndpoints.ApiErrorResponse;
@@ -16,6 +18,8 @@ public static class MethodEndpoints
         var group = app.MapGroup("/api/methods");
         MapLibrary(group);
         MapLibraryBrowse(group);
+        group.MapProcessingPreview();
+        MapArchive(group);
 
         group.MapGet("/capabilities/lambda35-peak", ([FromServices] IWavelengthScanMethods methods) =>
             Results.Ok(methods.GetLambda35PeakCapabilities()))
@@ -42,6 +46,8 @@ public static class MethodEndpoints
             var result = await methods.CreateAsync(request, ct, AuthenticatedActor(context));
             if (result.RequestConflict)
                 return Results.Conflict(new ApiErrorResponse("MethodCreateRequestConflict", "此保存请求已用于不同的内容。"));
+            if (result.Conflict is { } conflict)
+                return Results.Conflict(new ApiErrorResponse(conflict.Code, conflict.Message));
 
             return result.Method is { } method
                 ? Results.Created($"/api/methods/{method.MethodId}", method)
@@ -78,6 +84,8 @@ public static class MethodEndpoints
                 return MethodNotFound();
             }
 
+            if (result.Archived)
+                return Results.Conflict(new ApiErrorResponse("MethodArchived", "已归档的方法不能保存草稿。"));
             if (result.Method is { } method)
             {
                 return Results.Ok(method);
@@ -127,6 +135,8 @@ public static class MethodEndpoints
                 return MethodNotFound();
             }
 
+            if (result.Archived)
+                return Results.Conflict(new ApiErrorResponse("MethodArchived", "已归档的方法不能发布新修订。"));
             if (result.Revision is { } revision)
             {
                 return Results.Created($"/api/methods/revisions/{revision.RevisionId}", revision);
@@ -179,7 +189,8 @@ public static class MethodEndpoints
                 parameters.Descending ?? false, parameters.Page ?? 0, parameters.PageSize ?? 25);
             if (!query.IsValid())
                 return Results.BadRequest(new ApiErrorResponse("InvalidMethodLibraryQuery", "方法筛选、排序或分页参数无效。"));
-            return Results.Ok(await methods.BrowseLibraryAsync(query, FavoriteOwner(context), ct));
+            var page = await methods.BrowseLibraryAsync(query, FavoriteOwner(context), ct);
+            return Results.Ok(page with { CanArchive = MethodArchiveActor(context.User) is not null });
         })
             .WithName("BrowseMethodLibrary")
             .Produces<MethodLibraryPage>()
@@ -213,6 +224,85 @@ public static class MethodEndpoints
     private sealed record LibrarySearchParameters(
         string? Query, bool? FolderOnly, Guid? FolderId, string? MethodType, string? Status,
         bool? FavoritesOnly, string? Sort, bool? Descending, int? Page, int? PageSize);
+
+    private static void MapArchive(RouteGroupBuilder group)
+    {
+        group.MapGet("/{methodId:guid}/archive-preview", async (
+            Guid methodId, HttpContext context, [FromServices] IWavelengthScanMethods methods,
+            [FromServices] IWorkflowRevisions workflows, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "private, no-store";
+            if (MethodArchiveActor(context.User) is null)
+                return ArchivePermissionDenied(context.User);
+            var source = await methods.GetArchiveSourceAsync(methodId, ct);
+            if (source.Value is not { } current)
+                return LibraryError(source.Error!.Value);
+            var references = await workflows.FindMethodReferencesAsync(methodId, current.PublishedMethodRevisionIds, ct);
+            return Results.Ok(new MethodArchivePreview(current.MethodId, current.Name, current.Version, references));
+        })
+            .WithName("GetMethodArchivePreview")
+            .Produces<MethodArchivePreview>()
+            .Produces<ApiErrorResponse>(StatusCodes.Status401Unauthorized)
+            .Produces<ApiErrorResponse>(StatusCodes.Status403Forbidden)
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
+
+        group.MapDelete("/{methodId:guid}", async (
+            Guid methodId, [FromBody] ArchiveMethodRequest request, HttpContext context,
+            [FromServices] IWavelengthScanMethods methods, [FromServices] IWorkflowRevisions workflows, CancellationToken ct) =>
+        {
+            if (MethodArchiveActor(context.User) is not { } actor)
+                return ArchivePermissionDenied(context.User);
+            if (request.ExpectedMethodId != methodId || request.ExpectedVersion is not { DraftVersion: > 0 } expected ||
+                request.ExpectedReferences is not { PublishedWorkflowRevisionIds: not null, Drafts: not null } reviewed)
+                return Results.BadRequest(new ApiErrorResponse("InvalidMethodArchivePreview", "缺少此方法的有效归档预览。"));
+
+            var source = await methods.GetArchiveSourceAsync(methodId, ct);
+            if (source.Value is not { } current)
+                return LibraryError(source.Error!.Value);
+            if (current.Version != expected)
+                return LibraryError(MethodLibraryError.MethodArchiveVersionChanged);
+
+            // Reads are owned by Workflow. References known at submission must match the
+            // reviewed set. There is no new-binding fence; existing and concurrent pins
+            // remain valid because archiving never changes a published method revision.
+            var references = await workflows.FindMethodReferencesAsync(methodId, current.PublishedMethodRevisionIds, ct);
+            if (!SameReviewedSet(reviewed.PublishedWorkflowRevisionIds, references.PublishedWorkflowRevisionIds) ||
+                !SameReviewedSet(reviewed.Drafts, references.Drafts))
+                return Results.Conflict(new ApiErrorResponse("MethodArchiveReferencesChanged", "工作流引用已变更，请重新核对归档预览。"));
+
+            return LibraryResult(await methods.ArchiveMethodAsync(methodId, expected, actor, ct));
+        })
+            .WithName("ArchiveMethod")
+            .Produces<MethodArchiveReceipt>()
+            .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
+            .Produces<ApiErrorResponse>(StatusCodes.Status401Unauthorized)
+            .Produces<ApiErrorResponse>(StatusCodes.Status403Forbidden)
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
+    }
+
+    private static bool SameReviewedSet<T>(T[] reviewed, T[] current) =>
+        reviewed.Length == current.Length && reviewed.ToHashSet().SetEquals(current);
+
+    private static string? MethodArchiveActor(ClaimsPrincipal principal)
+    {
+        var administrator = MethodFolderAdministrator(principal);
+        var actor = administrator?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (string.IsNullOrWhiteSpace(actor)) actor = administrator?.Name;
+        return string.IsNullOrWhiteSpace(actor) ? null : actor;
+    }
+
+    private static IResult ArchivePermissionDenied(ClaimsPrincipal principal) =>
+        principal.Identities.Any(identity => identity.IsAuthenticated)
+            ? Results.Json(new ApiErrorResponse("MethodArchiveAdministratorRequired", "只有已识别的方法库管理员可以归档方法。"), statusCode: StatusCodes.Status403Forbidden)
+            : Results.Json(new ApiErrorResponse("MethodArchiveAuthenticationRequired", "请先登录具有方法库管理权限的账号。"), statusCode: StatusCodes.Status401Unauthorized);
+
+    public sealed record MethodArchivePreview(Guid MethodId, string Name, MethodArchiveVersion Version, WorkflowMethodReferences References);
+    public sealed record ArchiveMethodRequest(
+        [property: JsonRequired] Guid ExpectedMethodId,
+        [property: JsonRequired] MethodArchiveVersion ExpectedVersion,
+        [property: JsonRequired] WorkflowMethodReferences ExpectedReferences);
 
     private static void MapLibrary(RouteGroupBuilder group)
     {
@@ -315,6 +405,8 @@ public static class MethodEndpoints
             MethodLibraryError.FolderNameConflict => (StatusCodes.Status409Conflict, "目标位置已有同名文件夹。"),
             MethodLibraryError.InvalidFolderMove => (StatusCodes.Status409Conflict, "文件夹不能移动到自身或子目录。"),
             MethodLibraryError.MethodNotFound => (StatusCodes.Status404NotFound, "未找到指定方法。"),
+            MethodLibraryError.MethodArchived => (StatusCodes.Status409Conflict, "此方法已归档。"),
+            MethodLibraryError.MethodArchiveVersionChanged => (StatusCodes.Status409Conflict, "方法版本或目录已变更，请重新核对归档预览。"),
             MethodLibraryError.InvalidFolderDeletePreview => (StatusCodes.Status400BadRequest, "缺少有效的删除预览。"),
             MethodLibraryError.FolderDeleteImpactChanged => (StatusCodes.Status409Conflict, "文件夹内容已变更，请重新核对删除预览。"),
             MethodLibraryError.FolderUnchanged => (StatusCodes.Status409Conflict, "已在此文件夹。"),

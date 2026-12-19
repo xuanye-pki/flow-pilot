@@ -5,7 +5,7 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from check_postgres_results import REQUIRED_TESTS, STARTUP_TEST, verify
+from check_postgres_results import REQUIRED_TESTS, SPECTRAL_PREVIEW_TEST, STARTUP_TEST, verify
 
 
 def write_trx(directory, outcomes):
@@ -46,14 +46,24 @@ class PostgresResultTests(unittest.TestCase):
             fake_docker = Path(directory) / "docker"
             fake_docker.write_text("#!/bin/sh\nprintf 'Docker unexpectedly invoked' >&2\nexit 42\n", encoding="utf-8")
             fake_docker.chmod(0o700)
-            result = subprocess.run(
-                ["bash", wrapper],
-                env=os.environ | {"PATH": directory + os.pathsep + os.environ["PATH"], "FLOWPILOT_TEST_POSTGRES": "do-not-use"},
-                capture_output=True, text=True, check=False,
-            )
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("unset external test/development database", result.stderr)
-        self.assertNotIn("Docker unexpectedly invoked", result.stderr)
+            for variable in ("FLOWPILOT_TEST_POSTGRES", "FLOWPILOT_TEST_POSTGRES_SECOND", "FLOWPILOT_TEST_POSTGRES_SPECTRAL_PREVIEW"):
+                with self.subTest(variable=variable):
+                    result = subprocess.run(
+                        ["bash", wrapper],
+                        env=os.environ | {"PATH": directory + os.pathsep + os.environ["PATH"], variable: "do-not-use"},
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("unset external test/development database", result.stderr)
+                    self.assertNotIn("Docker unexpectedly invoked", result.stderr)
+
+    def test_skipped_spectral_preview_does_not_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            results = Path(directory)
+            outcomes = dict.fromkeys(REQUIRED_TESTS, "Passed") | {SPECTRAL_PREVIEW_TEST: "NotExecuted"}
+            write_trx(results, outcomes)
+            with self.assertRaisesRegex(ValueError, SPECTRAL_PREVIEW_TEST[1]):
+                verify(results)
 
 
 if __name__ == "__main__":

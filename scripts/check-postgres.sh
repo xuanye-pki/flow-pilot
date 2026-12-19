@@ -75,17 +75,21 @@ actual="$("${compose[@]}" exec -T postgres sh -ec '
 ')" || fail 'could not authenticate against the disposable PostgreSQL instance'
 [[ "$actual" == "$POSTGRES_DB|$POSTGRES_USER|t" ]] || fail 'PostgreSQL identity or empty database check failed'
 
-# B4 owns a separate, empty database so schema-reset fixtures cannot touch its evidence.
+# B4 and spectral preview each require their own fresh database. Neither resets schemas.
 second_db="${POSTGRES_DB}_second"
+spectral_preview_db="${POSTGRES_DB}_spectral_preview"
 "${compose[@]}" exec -T postgres sh -ec '
     export PGPASSWORD="$POSTGRES_PASSWORD"
-    createdb -h 127.0.0.1 -U "$POSTGRES_USER" -T template0 "$1"
-' sh "$second_db" || fail 'could not create the dedicated B4 database'
+    for database in "$@"; do
+        createdb -h 127.0.0.1 -U "$POSTGRES_USER" -T template0 "$database"
+    done
+' sh "$second_db" "$spectral_preview_db" || fail 'could not create the dedicated B4 and spectral preview databases'
 
 printf '%s\n' 'Verifying the disposable PostgreSQL connection and real Server startup before running schema-reset fixtures.'
 dotnet build FlowPilot.sln --no-restore
 export FLOWPILOT_TEST_POSTGRES="Host=127.0.0.1;Port=$port;Database=$POSTGRES_DB;Username=$POSTGRES_USER;Password=$POSTGRES_PASSWORD;Timeout=5"
 export FLOWPILOT_TEST_POSTGRES_SECOND="Host=127.0.0.1;Port=$port;Database=$second_db;Username=$POSTGRES_USER;Password=$POSTGRES_PASSWORD;Timeout=5"
+export FLOWPILOT_TEST_POSTGRES_SPECTRAL_PREVIEW="Host=127.0.0.1;Port=$port;Database=$spectral_preview_db;Username=$POSTGRES_USER;Password=$POSTGRES_PASSWORD;Timeout=5"
 export FLOWPILOT_POSTGRES_ACCEPTANCE=1
 startup_test="FlowPilot.Tests.Host.ProductionProgramSmokeTests.PersistsWorkflowDraftAcrossProductionProgramRestart"
 dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-build --no-restore -m:1 \

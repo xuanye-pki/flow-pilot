@@ -29,7 +29,9 @@ import { saveDocumentSession } from '../../workbench/sessions/useDocumentSession
 import { IntegerInput, NumberInput } from '../../shared/ui/inputs/NumberInput';
 import { ReadOnlyField } from '../../shared/ui/inputs/ReadOnlyField';
 import { SearchSelect } from '../../shared/ui/inputs/SearchSelect';
-import type { WavelengthScanMethodRevisionSummary } from './methodApi';
+import type { MethodApiClient, WavelengthScanMethodRevisionSummary } from './methodApi';
+import { methodFoldersKey } from './methodFolderUi';
+import { SaveMethodCopyDialog } from './SaveMethodCopyDialog';
 import { getMethodDraftIssues, isEnergyMode, isMethodDirty, isUnsavedMethod, type MethodEditorController } from './methodEditorStore';
 import { MethodIssuesInspector, methodIssueAnchor, resolveMethodIssueTarget, type MethodEditorIssue } from './MethodIssuesInspector';
 import { methodsListKey } from './MethodLibraryWorkspace';
@@ -39,6 +41,7 @@ import { SAMPLE_PATH } from './methodSampleTemplate';
 import { MethodVersionConflictDialog } from './MethodVersionConflictDialog';
 import { hasActiveProcessing, processingSections, type ChainKey } from './processing/processingChains';
 import { ProcessingChainSection } from './processing/ProcessingChainSection';
+import type { RecordedSpectrumPreviewPorts } from './processing/RecordedSpectrumPreview';
 
 type EditorSection = 'general' | 'acquisition' | 'samples' | 'history' | ChainKey;
 
@@ -66,27 +69,35 @@ export interface MethodInstrumentReadiness {
 }
 
 export interface MethodEditorWorkspaceProps {
+  previewPorts?: RecordedSpectrumPreviewPorts;
   controller: MethodEditorController;
   instrumentReadiness: MethodInstrumentReadiness;
   visible?: boolean;
   editorFocusRequest?: number;
   onOpenRevision: (revision: WavelengthScanMethodRevisionSummary) => void;
   onOpenMethod?: (method: { methodId: string; name: string }) => void;
+  methodFolderApi?: Pick<MethodApiClient, 'listFolders'>;
+  onRestartClone?: () => void;
 }
 
 export function MethodEditorWorkspace({
+  previewPorts,
   controller,
   instrumentReadiness,
   visible = true,
   editorFocusRequest,
   onOpenRevision,
   onOpenMethod,
+  methodFolderApi,
+  onRestartClone,
 }: MethodEditorWorkspaceProps) {
   const queryClient = useQueryClient();
   const state = useStore(controller.store);
   const { registerPendingEdit } = controller;
   const [section, setSection] = useState<EditorSection>('general');
   const [entityLocate, setEntityLocate] = useState<{ issue: MethodEditorIssue; editSeq: number }>();
+  const [copyOpen, setCopyOpen] = useState(false);
+  const { firstSaveRecovery, firstSaveDestination } = state;
   const [confirmPublishOpen, setConfirmPublishOpen] = useState(false);
 
   const saveButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -359,11 +370,15 @@ export function MethodEditorWorkspace({
           <Button
             ref={saveButtonRef}
             variant="outlined"
-            disabled={busy !== null || !dirty}
+            disabled={busy !== null || !dirty || Boolean(firstSaveRecovery)}
             onClick={() => void handleSave()}
           >
             {busy === 'save' ? '保存中…' : '保存草稿'}
           </Button>
+          {methodFolderApi && !isUnsavedMethod(detail) && <Button variant="outlined" disabled={busy !== null}
+            onClick={() => { controller.session.commitPendingEdit?.(); setCopyOpen(true); }}>
+            另存为
+          </Button>}
           <Button variant="outlined" disabled={busy !== null} onClick={() => void controller.validate()}>
             {busy === 'validate' ? '校验中…' : '校验'}
           </Button>
@@ -478,6 +493,12 @@ export function MethodEditorWorkspace({
                 服务端已存在更新草稿版本（v{conflict.serverDraft.draftVersion}），您的工作副本已保留。
               </Alert>
             )}
+            {firstSaveRecovery && <Alert severity="error"
+              action={firstSaveRecovery.kind === 'destination' && methodFolderApi
+                ? <Button onClick={() => setCopyOpen(true)}>更改保存位置</Button>
+                : firstSaveRecovery.kind === 'clone-source' && onRestartClone
+                  ? <Button onClick={onRestartClone}>返回方法库重新克隆</Button>
+                  : undefined}>{firstSaveRecovery.message}</Alert>}
             {actionError && !issues.some(({ message }) => message === actionError) && <Alert severity="error">{actionError}</Alert>}
             {actionNotice && <Alert severity="success" role="status">{actionNotice}</Alert>}
 
@@ -632,7 +653,7 @@ export function MethodEditorWorkspace({
             )}
 
             {section === 'samples' && (
-              <MethodSampleInfoSection value={fields.sampleTemplate} methodType={detail.methodType ?? detail.configuration.methodType}
+              <MethodSampleInfoSection active={visible} value={fields.sampleTemplate} methodType={detail.methodType ?? detail.configuration.methodType}
                 registerPendingEdit={registerPendingEdit}
                 onChange={(template) => controller.setField('sampleTemplate', template)}
                 fieldErrors={fieldErrors} locate={locateIssue?.sectionId === 'samples' ? locateIssue : undefined} />
@@ -646,6 +667,11 @@ export function MethodEditorWorkspace({
               value={fields.processing}
               onChange={(value) => controller.setField('processing', value)}
               revision={detail.processingRevision}
+              previewPorts={previewPorts}
+              range={fields.startWavelengthInput.trim() && fields.endWavelengthInput.trim() &&
+                Number.isFinite(Number(fields.startWavelengthInput)) && Number.isFinite(Number(fields.endWavelengthInput))
+                ? [Math.min(Number(fields.startWavelengthInput), Number(fields.endWavelengthInput)),
+                    Math.max(Number(fields.startWavelengthInput), Number(fields.endWavelengthInput))] : undefined}
               fieldErrors={fieldErrors}
               focusRef={setFieldRef(currentChain.key)}
               locate={locateIssue?.sectionId === currentChain.key ? locateIssue : undefined}
@@ -761,6 +787,21 @@ export function MethodEditorWorkspace({
         </DialogActions>
       </Dialog>
 
+      {copyOpen && methodFolderApi && <SaveMethodCopyDialog api={methodFolderApi} detail={detail} open={visible}
+        firstSaveDestination={unsaved ? firstSaveDestination : undefined}
+        workingName={fields.name} workingDescription={fields.description} busy={busy === 'saveAsNew'} error={state.actionError}
+        onClose={() => setCopyOpen(false)} onSave={input => {
+          if (unsaved) {
+            if (controller.setFirstSaveDestination({ folderId: input.folderId, newFolder: input.newFolder })) setCopyOpen(false);
+            return;
+          }
+          void controller.saveMethodCopy(input).then(created => {
+            if (!created) return;
+            setCopyOpen(false);
+            void queryClient.invalidateQueries({ queryKey: methodFoldersKey });
+            onOpenMethod?.({ methodId: created.methodId, name: created.name });
+          });
+        }} />}
       <MethodVersionConflictDialog
         open={visible && conflictDialogOpen}
         conflict={conflict}

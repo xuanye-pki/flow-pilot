@@ -387,7 +387,7 @@ public sealed class MethodRevisionSelectionApiTests
         JsonObject v1;
         JsonObject publishedWorkflow;
         var unknownId = Guid.NewGuid();
-        await using (var editor = await FullServerFixture.StartAsync(connectionString, reuseDatabase: true, includeWorkflow: true))
+        await using (var editor = await FullServerFixture.StartAsync(connectionString, reuseDatabase: true, includeWorkflow: true, libraryAdministrator: true))
         using (var client = editor.CreateClient())
         {
             var draft = (await client.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{methodId}"))!;
@@ -457,6 +457,12 @@ public sealed class MethodRevisionSelectionApiTests
             var v2 = (await publishV2.Content.ReadFromJsonAsync<JsonObject>())!;
             Assert.NotEqual(revisionId, v2["revisionId"]!.GetValue<Guid>());
             Assert.Equal("%T", v2["resultUnit"]!.GetValue<string>());
+            var archiveUrl = $"{MethodsUrl}/{methodId}";
+            var previewUrl = archiveUrl + "/archive-preview";
+            var reviewedV2 = (await client.GetFromJsonAsync<JsonObject>(previewUrl))!;
+            Assert.Equal(workflowRevisionId, Assert.Single(reviewedV2["references"]!["publishedWorkflowRevisionIds"]!.AsArray())!.GetValue<Guid>());
+            Assert.Equal(workflowVersion, Assert.Single(reviewedV2["references"]!["drafts"]!.AsArray())!["version"]!.GetValue<long>());
+
             using var laterDraft = await client.PutAsJsonAsync($"{MethodsUrl}/{methodId}/draft", new
             {
                 expectedDraftVersion = 2L,
@@ -464,6 +470,80 @@ public sealed class MethodRevisionSelectionApiTests
                 configuration = v1Configuration,
             });
             Assert.Equal(HttpStatusCode.OK, laterDraft.StatusCode);
+            using var staleVersion = await ConfirmArchive(client, archiveUrl, reviewedV2);
+            Assert.Equal(HttpStatusCode.Conflict, staleVersion.StatusCode);
+            Assert.Contains("MethodArchiveVersionChanged", await staleVersion.Content.ReadAsStringAsync());
+
+            var reviewedV3 = (await client.GetFromJsonAsync<JsonObject>(previewUrl))!;
+            using var newerWorkflowDraft = await client.PutAsJsonAsync($"{workflow}/draft", new
+            {
+                expectedVersion = workflowVersion, definition, positions = workflowDraft["positions"],
+            });
+            Assert.Equal(HttpStatusCode.OK, newerWorkflowDraft.StatusCode);
+            using var staleReferences = await ConfirmArchive(client, archiveUrl, reviewedV3);
+            Assert.Equal(HttpStatusCode.Conflict, staleReferences.StatusCode);
+            Assert.Contains("MethodArchiveReferencesChanged", await staleReferences.Content.ReadAsStringAsync());
+            Assert.Null((await client.GetFromJsonAsync<JsonObject>(archiveUrl))!["archivedAtUtc"]);
+
+            var reviewed = (await client.GetFromJsonAsync<JsonObject>(previewUrl))!;
+            await using (var anonymous = await FullServerFixture.StartAsync(connectionString, reuseDatabase: true, includeWorkflow: true, useTestPrincipal: false))
+            using (var anonymousClient = anonymous.CreateClient())
+            {
+                using var inaccessiblePreview = await anonymousClient.GetAsync(previewUrl);
+                Assert.Equal(HttpStatusCode.Unauthorized, inaccessiblePreview.StatusCode);
+                using var unauthorizedArchive = await ConfirmArchive(anonymousClient, archiveUrl, reviewed);
+                Assert.Equal(HttpStatusCode.Unauthorized, unauthorizedArchive.StatusCode);
+            }
+            await using (var ordinary = await FullServerFixture.StartAsync(connectionString, reuseDatabase: true, includeWorkflow: true))
+            using (var ordinaryClient = ordinary.CreateClient())
+            {
+                using var forbiddenPreview = await ordinaryClient.GetAsync(previewUrl);
+                Assert.Equal(HttpStatusCode.Forbidden, forbiddenPreview.StatusCode);
+                using var forbiddenArchive = await ConfirmArchive(ordinaryClient, archiveUrl, reviewed);
+                Assert.Equal(HttpStatusCode.Forbidden, forbiddenArchive.StatusCode);
+            }
+            var competing = await Task.WhenAll(ConfirmArchive(client, archiveUrl, reviewed), ConfirmArchive(client, archiveUrl, reviewed));
+            try
+            {
+                Assert.Single(competing, response => response.StatusCode == HttpStatusCode.OK);
+                Assert.Single(competing, response => response.StatusCode == HttpStatusCode.Conflict);
+                var receipt = (await competing.Single(response => response.IsSuccessStatusCode).Content.ReadFromJsonAsync<JsonObject>())!;
+                Assert.Equal("b4-test-operator", receipt["archivedBy"]!.GetValue<string>());
+                Assert.NotNull(receipt["archivedAtUtc"]);
+            }
+            finally
+            {
+                foreach (var response in competing) response.Dispose();
+            }
+            Assert.Empty((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
+            Assert.Empty((await client.GetFromJsonAsync<JsonArray>(MethodsUrl + "?query=Unpublished"))!);
+            var library = (await client.GetFromJsonAsync<JsonObject>(MethodsUrl + "/library"))!;
+            Assert.Empty(library["items"]!.AsArray());
+            Assert.Empty(library["folderCounts"]!.AsArray());
+            Assert.Equal(0, library["totalCount"]!.GetValue<int>());
+            var archived = (await client.GetFromJsonAsync<JsonObject>(archiveUrl))!;
+            Assert.Equal(3L, archived["draftVersion"]!.GetValue<long>());
+            Assert.Equal("Unpublished Scan V3", archived["name"]!.GetValue<string>());
+            Assert.NotNull(archived["archivedAtUtc"]);
+            Assert.True(JsonNode.DeepEquals(v1, await client.GetFromJsonAsync<JsonObject>($"{RevisionsUrl}/{revisionId}")));
+            var archivedRevisions = (await client.GetFromJsonAsync<JsonArray>(RevisionsUrl))!;
+            Assert.Equal(2, archivedRevisions.Count);
+            Assert.All(archivedRevisions, revision => Assert.True(revision!["isArchived"]!.GetValue<bool>()));
+            Assert.Equal("A", Assert.Single(archivedRevisions, revision =>
+                revision!["revisionId"]!.GetValue<Guid>() == revisionId)!["resultUnit"]!.GetValue<string>());
+            Assert.True(JsonNode.DeepEquals(v2, await client.GetFromJsonAsync<JsonObject>($"{RevisionsUrl}/{v2["revisionId"]!.GetValue<Guid>()}")));
+            using var blockedSave = await client.PutAsJsonAsync($"{archiveUrl}/draft", new
+            {
+                expectedDraftVersion = 3L, name = "Blocked write", configuration = v1Configuration,
+            });
+            Assert.Equal(HttpStatusCode.Conflict, blockedSave.StatusCode);
+            Assert.Contains("MethodArchived", await blockedSave.Content.ReadAsStringAsync());
+            using var blockedPublish = await client.PostAsJsonAsync($"{archiveUrl}/revisions", new { expectedDraftVersion = 3L, requestId = Guid.NewGuid() });
+            Assert.Equal(HttpStatusCode.Conflict, blockedPublish.StatusCode);
+            Assert.Contains("MethodArchived", await blockedPublish.Content.ReadAsStringAsync());
+            using var blockedMove = await client.PutAsJsonAsync($"{archiveUrl}/folder", new { folderId = (Guid?)null });
+            Assert.Equal(HttpStatusCode.Conflict, blockedMove.StatusCode);
+            Assert.Contains("MethodArchived", await blockedMove.Content.ReadAsStringAsync());
 
             using var newSample = await client.PostAsJsonAsync("/api/samples", new { name = "Synthetic reference sample" });
             Assert.Equal(HttpStatusCode.Created, newSample.StatusCode);
@@ -490,6 +570,31 @@ public sealed class MethodRevisionSelectionApiTests
         {
             var reopened = await client.GetFromJsonAsync<JsonObject>($"{workflow}/revisions/{workflowRevisionId}");
             Assert.True(JsonNode.DeepEquals(publishedWorkflow, reopened));
+            var retired = (await client.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{methodId}"))!;
+            var sourceDraft = retired["configuration"]!.DeepClone();
+            foreach (var operation in new[] { "Clone", "SaveAs" })
+            {
+                using var copy = await client.PostAsJsonAsync(MethodsUrl, new
+                {
+                    requestId = Guid.NewGuid(),
+                    name = "Recover archived draft",
+                    configuration = sourceDraft,
+                    origin = new { operation, sourceMethodId = methodId, sourceDraftVersion = 3L },
+                });
+                Assert.Equal(operation == "Clone" ? HttpStatusCode.Conflict : HttpStatusCode.Created, copy.StatusCode);
+                var payload = (await copy.Content.ReadFromJsonAsync<JsonObject>())!;
+                if (operation == "Clone")
+                    Assert.Equal("MethodCloneSourceArchived", payload["code"]!.GetValue<string>());
+                else
+                {
+                    Assert.NotEqual(methodId, payload["methodId"]!.GetValue<Guid>());
+                    Assert.Equal(methodId, payload["origin"]!["sourceMethodId"]!.GetValue<Guid>());
+                    Assert.Null(payload["archivedAtUtc"]);
+                }
+            }
+            var archiveCatalogueAfterRestart = (await client.GetFromJsonAsync<JsonArray>(RevisionsUrl))!;
+            Assert.All(archiveCatalogueAfterRestart, revision => Assert.True(revision!["isArchived"]!.GetValue<bool>()));
+            Assert.True(JsonNode.DeepEquals(v1, await client.GetFromJsonAsync<JsonObject>($"{RevisionsUrl}/{revisionId}")));
             var run = (await client.GetFromJsonAsync<JsonObject>($"{workflow}/runs/{runId}"))!;
             Assert.Equal("WaitingForPreparation", run["status"]!.GetValue<string>());
             var confirmationBody = new { responseKey, operatorName = "Synthetic Operator", instrumentId = executor.InstrumentId };
@@ -549,6 +654,20 @@ public sealed class MethodRevisionSelectionApiTests
         Assert.Equal(0, reader.Gateway.DispatchCount);
     }
 
+    private static async Task<HttpResponseMessage> ConfirmArchive(HttpClient client, string url, JsonObject preview)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Delete, url)
+        {
+            Content = JsonContent.Create(new
+            {
+                expectedMethodId = preview["methodId"],
+                expectedVersion = preview["version"],
+                expectedReferences = preview["references"],
+            }),
+        };
+        return await client.SendAsync(request);
+    }
+
     private sealed class MethodRevisionFixture : IAsyncDisposable
     {
         private readonly string _schema = "methods_sel_test_" + Guid.NewGuid().ToString("N");
@@ -576,7 +695,7 @@ public sealed class MethodRevisionSelectionApiTests
             try
             {
                 var assembly = typeof(MethodEndpoints).Assembly;
-                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql", "0024_method_draft_versions.sql", "0025_method_publication_receipts.sql", "0026_reference_scan_drafts.sql", "0027_method_processing_revisions.sql" })
+                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql", "0024_method_draft_versions.sql", "0025_method_publication_receipts.sql", "0026_reference_scan_drafts.sql", "0027_method_processing_revisions.sql", "0028_method_favorites.sql", "0029_method_draft_origin.sql", "0030_method_archive.sql" })
                 {
                     var migration = Assert.Single(assembly.GetManifestResourceNames(),
                         name => name.EndsWith($".Persistence.Migrations.{file}", StringComparison.Ordinal));
@@ -646,7 +765,9 @@ public sealed class MethodRevisionSelectionApiTests
             bool openGate = true,
             bool reuseDatabase = false,
             bool includeWorkflow = false,
-            bool requireEmptyDatabase = false)
+            bool requireEmptyDatabase = false,
+            bool useTestPrincipal = true,
+            bool libraryAdministrator = false)
         {
             var tempDir = Path.Combine(Path.GetTempPath(), $"fp-meth-sel-{Guid.NewGuid():N}");
             var storageRoot = Path.Combine(tempDir, "storage");
@@ -791,12 +912,18 @@ public sealed class MethodRevisionSelectionApiTests
             if (includeWorkflow)
             {
                 await app.Services.GetRequiredService<IWorkstationInstrumentService>().InitializeAsync(CancellationToken.None);
-                app.Use((context, next) =>
+                if (useTestPrincipal)
                 {
-                    context.User = new ClaimsPrincipal(new ClaimsIdentity(
-                        [new Claim(ClaimTypes.NameIdentifier, "b4-test-operator")], "SyntheticTest"));
-                    return next(context);
-                });
+                    app.Use((context, next) =>
+                    {
+                        var identity = new ClaimsIdentity(
+                            [new Claim(ClaimTypes.NameIdentifier, "b4-test-operator")], "SyntheticTest");
+                        if (libraryAdministrator)
+                            identity.AddClaim(new Claim(ClaimTypes.Role, "MethodLibraryAdministrator"));
+                        context.User = new ClaimsPrincipal(identity);
+                        return next(context);
+                    });
+                }
                 app.MapSamplesApi();
                 app.MapWorkflowApi();
                 app.MapWorkflowRunApi();

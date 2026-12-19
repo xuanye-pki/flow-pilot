@@ -1,0 +1,129 @@
+import { describe, expect, it } from 'vitest';
+import {
+  parseSampleClipboard, planSamplePaste, samplePasteColumns,
+  SAMPLE_PASTE_MAX_CHARS, SAMPLE_PASTE_MAX_ROWS,
+} from './methodSamplePaste';
+import { removeSampleColumn, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
+
+const sample = (id: string, sampleId: string, patch?: Partial<SampleRow>): SampleRow => ({
+  id, groupId: null, sampleId, type: 'Sample', description: '', comments: '',
+  concentration: null, factor: '1', values: {}, ...patch,
+});
+
+function setup() {
+  const template: SampleTemplate = {
+    rows: [sample('existing', 'Base', { values: { batch: 'Routine' } })],
+    columns: [
+      { id: 'batch', name: 'Batch', kind: 'SampleTag', fieldType: 'Enum', choices: ['QC', 'Routine'], required: false, unit: null },
+      { id: 'path', name: 'Path length', kind: 'DataEntry', fieldType: 'Number', choices: [], required: false, unit: 'mm' },
+    ],
+  };
+  let id = 100;
+  return { template, columns: samplePasteColumns(template, false, true), makeId: () => String(id++) };
+}
+
+describe('sample paste', () => {
+  it('parses BOM, CRLF and quoted Excel fields without losing a trailing explicit empty cell', () => {
+    expect(parseSampleClipboard('\uFEFFSample ID\tComments\tFactor\r\nA\t"one\r\ntwo ""Q"""\t\r\n')).toEqual({
+      rows: [['Sample ID', 'Comments', 'Factor'], ['A', 'one\ntwo "Q"', '']],
+    });
+    expect(parseSampleClipboard('A,"x,y",1.0500\n')).toEqual({ rows: [['A', 'x,y', '1.0500']] });
+    expect(parseSampleClipboard('A,"broken').error).toContain('引号未闭合');
+    expect(parseSampleClipboard('A,"closed"junk').error).toContain('引号格式无效');
+  });
+
+  it('maps headers by unique names, preserves exact numbers, skips bad cells and extends rows once', () => {
+    const { template, columns, makeId } = setup();
+    const text = 'Batch,Factor,Sample ID,Path length (mm),Comments\nqc,nope,Base,1.0500,"note, with comma"\nRoutine,1.2500,Second,2.00,';
+    const plan = planSamplePaste(template, text, columns, { rowId: 'existing', columnId: 'factor' }, makeId);
+    expect(plan.issues).toEqual([expect.objectContaining({ sourceRow: 2, sourceColumn: 2, rowId: 'existing', columnId: 'factor' })]);
+    expect(plan.template.rows).toEqual([
+      sample('existing', 'Base', { comments: 'note, with comma', values: { batch: 'QC', path: '1.0500' } }),
+      sample('100', 'Second', { factor: '1.2500', values: { batch: 'Routine', path: '2.00' } }),
+    ]);
+    expect(plan.addedRows).toBe(1);
+    expect(template.rows[0]?.values).toEqual({ batch: 'Routine' });
+  });
+
+  it('maps headerless data from the focused UUID and column; explicit empty clears but does not synthesize missing values', () => {
+    const { template, columns, makeId } = setup();
+    const plan = planSamplePaste(template, '1.030\tquoted note\t\n1.2500\tnew row', columns,
+      { rowId: 'existing', columnId: 'factor' }, makeId);
+    expect(plan.template.rows).toEqual([
+      sample('existing', 'Base', { factor: '1.030', comments: 'quoted note', values: { batch: null } }),
+      sample('100', 'Sample_1', { factor: '1.2500', comments: 'new row' }),
+    ]);
+  });
+
+  it('rejects mixed, duplicate or ambiguous headers, stale targets and resource overflows before applying anything', () => {
+    const { template, columns, makeId } = setup();
+    for (const raw of [
+      'Sample ID,Unknown\nRenamed,9',
+      'Sample ID,sampleId\nRenamed,9',
+      'Path length (cm)\n3',
+      'Sample ID,Factor\nRenamed,"unclosed',
+      'a'.repeat(SAMPLE_PASTE_MAX_CHARS + 1),
+      'x\n'.repeat(SAMPLE_PASTE_MAX_ROWS + 1),
+      ','.repeat(100_001),
+    ]) {
+      const plan = planSamplePaste(template, raw, columns, { rowId: 'existing' }, makeId);
+      expect(plan.fatal).toBeTruthy();
+      expect(plan.template).toBe(template);
+      expect(plan.editedCells).toBe(0);
+    }
+    const stale = planSamplePaste(template, '1.0', columns, { rowId: 'deleted', columnId: 'factor' });
+    expect(stale.fatal).toBeTruthy();
+    expect(stale.template).toBe(template);
+  });
+
+
+  it('rejects a removed focused column for positional data without overriding explicit mapped headers', () => {
+    const { template } = setup();
+    const withoutBatch = removeSampleColumn(template, 'batch');
+    const cols = samplePasteColumns(withoutBatch, false, true);
+    const stale = { rowId: 'existing', columnId: 'batch' };
+    const rejected = planSamplePaste(withoutBatch, 'Overwritten', cols, stale);
+    expect(rejected.fatal).toContain('原目标列已移除或隐藏');
+    expect(rejected.template).toBe(withoutBatch);
+    expect(rejected.editedCells).toBe(0);
+    const mapped = planSamplePaste(withoutBatch, 'Factor\n1.0500', cols, stale);
+    expect(mapped.template.rows[0]).toMatchObject({ sampleId: 'Base', factor: '1.0500' });
+    const deliberate = planSamplePaste(withoutBatch, 'New name', cols, { rowId: 'existing', columnId: 'sequence' });
+    expect(deliberate.template.rows[0]?.sampleId).toBe('New name');
+  });
+
+  it('attaches a bad cell to a new row if another pasted value created that row', () => {
+    const { template, columns, makeId } = setup();
+    const plan = planSamplePaste(template, 'Sample ID,Factor\nAppended,NaN', columns, {}, makeId);
+    expect(plan.template.rows.at(-1)).toMatchObject({ id: '100', sampleId: 'Appended', factor: '1' });
+    expect(plan.issues[0]).toMatchObject({ rowId: '100', columnId: 'factor' });
+  });
+
+  it('does not append rows containing only invalid values or overwrite an existing UUID', () => {
+    const { template, columns, makeId } = setup();
+    const plan = planSamplePaste(template, 'Factor\nOops\nNaN', columns, {}, makeId);
+    expect(plan.issues).toHaveLength(2);
+    expect(plan.template).toBe(template);
+    expect(plan.addedRows).toBe(0);
+  });
+
+  it('shares repeat-group identity, reports conflicting names, and moves no unrelated rows', () => {
+    const { template, columns, makeId } = setup();
+    template.rows.push(sample('another', 'Other'), sample('repeat', 'Base', { groupId: 'existing' }));
+    const plan = planSamplePaste(template, 'Sample ID,Comments\nNew group,first\nOther,ordinary\nConflicting,second', columns,
+      { rowId: 'existing' }, makeId);
+    expect(plan.template.rows.map((row) => [row.id, row.sampleId, row.comments])).toEqual([
+      ['existing', 'New group', 'first'], ['another', 'Other', 'ordinary'], ['repeat', 'New group', 'second'],
+    ]);
+    expect(plan.issues[0]).toMatchObject({ rowId: 'repeat', columnId: 'sampleId' });
+  });
+
+  it('accepts 2,001 rows losslessly (warn threshold is not a parser cap)', () => {
+    const { template, columns, makeId } = setup();
+    const csv = 'Sample ID,Factor\n' + Array.from({ length: 2001 }, (_, i) => `Batch_${i},1.0500`).join('\n');
+    const plan = planSamplePaste({ ...template, rows: [] }, csv, columns, {}, makeId);
+    expect(plan.issues).toEqual([]);
+    expect(plan.addedRows).toBe(2001);
+    expect(plan.template.rows.at(-1)).toMatchObject({ sampleId: 'Batch_2000', factor: '1.0500' });
+  });
+});
