@@ -39,6 +39,8 @@ import { methodTypeLabel } from './methodTypes';
 import { assignSampleCells, type MethodAccessories } from './methodAccessories';
 import { changePeltier, changeTemperatureHolder, routineTarget, type TemperatureDraftInputs } from './methodTemperature';
 import { changeSamplerRows, samplerLayout, type AutoSampler, type SamplerDraftInputs } from './methodAutoSampler';
+import { activeSipper, type SipperDrafts } from './methodFluidics';
+import { MethodFluidicsSection } from './MethodFluidicsSection';
 import { MethodAutoSamplerSection } from './MethodAutoSamplerSection';
 import { MethodPeltierSection } from './MethodPeltierSection';
 import { MethodAccessoriesSection } from './MethodAccessoriesSection';
@@ -313,6 +315,10 @@ export function MethodEditorWorkspace({
   const legacyAutoSampler = fields.accessories?.legacyAutoSampler;
   const samplerCapability = accessoryProfile?.referenceAutoSampler;
   const activeSamplerLayout = samplerLayout(legacyAutoSampler, samplerCapability);
+  const fluidicCapability = accessoryProfile?.referenceFluidics;
+  const sipper = fields.accessories?.sipper;
+  const stirrer = fields.accessories?.stirrer;
+  const activeSipperSettings = activeSipper(sipper, fluidicCapability);
   const temperature = accessoryProfile?.referenceTemperature;
   const baseCellCounts = accessoryProfile?.linearCellChangerSlotCounts ?? [];
   const cellCounts = peltier?.enabled && peltier.kind === 'PTCK' && temperature?.controllerKind === 'PTCK'
@@ -357,12 +363,23 @@ export function MethodEditorWorkspace({
     controller.applyFields(patch);
   }
 
+  function applyFluidics(change: Pick<MethodAccessories, 'sipper' | 'stirrer'>, raw?: SipperDrafts) {
+    controller.session.commitPendingEdit?.();
+    const current = controller.store.getState().fields;
+    controller.applyFields({
+      accessories: { ...current.accessories, ...change },
+      ...(raw === undefined ? {} : { sipperDrafts: raw }),
+    });
+  }
+
   function confirmSamplerChange() {
     if (!pendingSampler || pendingSampler.editSeq !== controller.store.getState().editSeq) return;
     controller.applyFields(pendingSampler.patch);
     setPendingSampler(undefined);
   }
-  const publishDisabledReason = accessoryExecutionUnavailable
+  const publishDisabledReason = sipper?.enabled || stirrer?.enabled
+    ? 'Sipper 和磁力搅拌器仅支持离线配置，暂不可发布执行'
+    : accessoryExecutionUnavailable
     ? '启用采样或温控附件时仅支持配置，暂不可发布执行'
     : dirty
     ? '请先保存草稿'
@@ -859,6 +876,7 @@ export function MethodEditorWorkspace({
               <MethodSampleInfoSection active={visible} value={fields.sampleTemplate} methodType={detail.methodType ?? detail.configuration.methodType}
                 registerPendingEdit={registerPendingEdit}
                 cellSlots={cellChanger?.enabled ? cellChanger.enabledSlots : undefined}
+                sipper={activeSipperSettings}
                 autoSampler={activeSamplerLayout}
                 targetTemperature={routineTarget(peltier)}
                 onChange={(template) => controller.setField('sampleTemplate', template)}
@@ -877,6 +895,10 @@ export function MethodEditorWorkspace({
                   conflictsWithHolder={fields.accessories?.legacyAutoSampler?.enabled === true}
                   fieldErrors={fieldErrors} focusRef={setFieldRef}
                   onChange={(next, raw) => applyAccessories((current) => changePeltier(current, next, temperature, baseCellCounts), raw)} />}
+                <MethodFluidicsSection capability={fluidicCapability} sipper={sipper} stirrer={stirrer} raw={fields.sipperDrafts}
+                  fieldErrors={fieldErrors} focusRef={setFieldRef}
+                  onSipperChange={(value, raw) => applyFluidics({ sipper: value }, raw)}
+                  onStirrerChange={(value) => applyFluidics({ stirrer: value })} />
               </Stack>
             )}
 

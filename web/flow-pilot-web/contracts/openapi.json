@@ -5748,6 +5748,16 @@
                 "$ref": "#/components/schemas/ReferenceAutoSamplerCapability"
               }
             ]
+          },
+          "referenceFluidics": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ReferenceFluidicsCapability"
+              }
+            ]
           }
         }
       },
@@ -6000,6 +6010,26 @@
               },
               {
                 "$ref": "#/components/schemas/MethodPeltierSettings"
+              }
+            ]
+          },
+          "sipper": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodSipperSettings"
+              }
+            ]
+          },
+          "stirrer": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodStirrerSettings"
               }
             ]
           }
@@ -7536,6 +7566,30 @@
         },
         "additionalProperties": false
       },
+      "MethodSampleSipper": {
+        "type": "object",
+        "properties": {
+          "fillSecondsOverride": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "purgeSecondsOverride": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "delaySecondsOverride": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "MethodSampleTemplate": {
         "required": [
           "rows",
@@ -7687,6 +7741,16 @@
                 "$ref": "#/components/schemas/MethodSampleAutoSampler"
               }
             ]
+          },
+          "sipper": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodSampleSipper"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -7737,6 +7801,88 @@
             "format": "double"
           }
         }
+      },
+      "MethodSipperSettings": {
+        "required": [
+          "enabled"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "flush": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "promptBeforeFlushing": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "fillSeconds": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "purgeSeconds": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "delaySeconds": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "pumpSpeedRpm": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "description": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodStirrerSettings": {
+        "required": [
+          "enabled"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "speed": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "description": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "MethodThermalRampStage": {
         "required": [
@@ -8775,6 +8921,35 @@
           }
         }
       },
+      "ReferenceFluidicsCapability": {
+        "required": [
+          "sipperAvailable",
+          "sipperPumpSpeed",
+          "stirrerSpeeds"
+        ],
+        "type": "object",
+        "properties": {
+          "sipperAvailable": {
+            "type": "boolean"
+          },
+          "sipperPumpSpeed": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ReferenceSipperPumpSpeed"
+              }
+            ]
+          },
+          "stirrerSpeeds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "ReferenceScanAcquisition": {
         "required": [
           "startWavelengthNm",
@@ -8895,6 +9070,16 @@
                 "$ref": "#/components/schemas/ReferenceAutoSamplerCapability"
               }
             ]
+          },
+          "referenceFluidics": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ReferenceFluidicsCapability"
+              }
+            ]
           }
         }
       },
@@ -8927,6 +9112,23 @@
               "type": "number",
               "format": "double"
             }
+          }
+        }
+      },
+      "ReferenceSipperPumpSpeed": {
+        "required": [
+          "minRpm",
+          "maxRpm"
+        ],
+        "type": "object",
+        "properties": {
+          "minRpm": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxRpm": {
+            "type": "number",
+            "format": "double"
           }
         }
       },

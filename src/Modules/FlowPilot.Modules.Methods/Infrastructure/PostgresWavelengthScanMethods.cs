@@ -292,6 +292,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         {
             LinearCellChangerSlotCounts = MethodAccessoryRules.CellCounts(MethodConfigurationRules.ScanModel),
             ReferenceAutoSampler = MethodAutoSamplerRules.GetCapability(MethodConfigurationRules.ScanModel),
+            ReferenceFluidics = MethodFluidicRules.GetCapability(MethodConfigurationRules.ScanModel),
         };
 
     public ReferenceScanProfile? GetReferenceScanProfile(string instrumentModel) =>
@@ -301,6 +302,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
                 LinearCellChangerSlotCounts = MethodAccessoryRules.CellCounts(instrumentModel),
                 ReferenceTemperature = MethodPeltierRules.GetCapability(instrumentModel),
                 ReferenceAutoSampler = MethodAutoSamplerRules.GetCapability(instrumentModel),
+                ReferenceFluidics = MethodFluidicRules.GetCapability(instrumentModel),
             }
             : null;
 
@@ -673,6 +675,13 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         if (MethodPeltierRules.HasActiveTemperature(draftConfiguration))
             return new(Issues: [new("configuration.accessories.peltier.enabled", "MethodTemperatureExecutionUnavailable",
                 "温控附件仅支持离线配置，尚未验证真实执行能力，不能发布。")]);
+
+        if (MethodFluidicRules.HasActiveFluidics(draftConfiguration))
+        {
+            var field = draftConfiguration.Accessories?.Sipper?.Enabled == true ? "sipper" : "stirrer";
+            return new(Issues: [new($"configuration.accessories.{field}.enabled", "MethodFluidicsExecutionUnavailable",
+                "Sipper 和磁力搅拌器仅支持离线配置，尚未验证真实执行能力，不能发布。")]);
+        }
 
         if (MethodAutoSamplerRules.IsActive(draftConfiguration))
             return new(Issues: [new("configuration.accessories.legacyAutoSampler.enabled", "MethodAutoSamplerExecutionUnavailable",

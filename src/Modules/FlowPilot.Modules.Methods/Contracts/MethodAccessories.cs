@@ -6,7 +6,9 @@ namespace FlowPilot.Modules.Methods.Contracts;
 public sealed record MethodAccessories(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LinearCellChangerSettings? LinearCellChanger = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LegacyAutoSamplerSettings? LegacyAutoSampler = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodPeltierSettings? Peltier = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodPeltierSettings? Peltier = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodSipperSettings? Sipper = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodStirrerSettings? Stirrer = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record LinearCellChangerSettings(
@@ -77,3 +79,25 @@ public sealed record PtckTemperatureCorrection(
 
 // Intended reference editor settings only; not a connected instrument capability.
 public sealed record ReferenceTemperatureCapability(string ControllerKind, IReadOnlyList<int> LinkedCellChangerSlotCounts);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record MethodSipperSettings(
+    [property: JsonRequired] bool Enabled,
+    bool? Flush = null,
+    bool? PromptBeforeFlushing = null,
+    decimal? FillSeconds = null,
+    decimal? PurgeSeconds = null,
+    decimal? DelaySeconds = null,
+    decimal? PumpSpeedRpm = null,
+    string? Description = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record MethodStirrerSettings(
+    [property: JsonRequired] bool Enabled,
+    string? Speed = null,
+    string? Description = null);
+
+// Independent, reference editor-only pump capability. Absence cannot be inferred from another accessory.
+public sealed record ReferenceSipperPumpSpeed(decimal MinRpm, decimal MaxRpm);
+public sealed record ReferenceFluidicsCapability(
+    bool SipperAvailable, ReferenceSipperPumpSpeed? SipperPumpSpeed, IReadOnlyList<string> StirrerSpeeds);

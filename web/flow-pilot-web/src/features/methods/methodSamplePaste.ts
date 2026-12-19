@@ -1,3 +1,4 @@
+import { sipperColumnId, sipperPasteValue, sipperRowColumns, sipperRowField, sampleSipperValue, withSipperRowValue } from './methodFluidics';
 import { samplerColumnId, samplerPasteValue, samplerRowColumns, samplerRowField, sampleSamplerValue, withSamplerRowValue, type SamplerLayout } from './methodAutoSampler';
 import { sampleTargetValue, SAMPLE_TEMPERATURE } from './methodTemperature';
 import { parseNumberDraft } from '../../shared/ui/inputs/numberDraft';
@@ -42,11 +43,12 @@ interface PasteColumn {
   numeric?: boolean;
   required?: boolean;
   choices?: readonly string[];
+  sipper?: boolean;
   sampler?: SamplerLayout;
   maxLength: number;
 }
 
-export function samplePasteColumns(template: SampleTemplate, quantified: boolean, factorVisible: boolean, cellSlots?: readonly number[], targetTemperature?: number | null, autoSampler?: SamplerLayout): PasteColumn[] {
+export function samplePasteColumns(template: SampleTemplate, quantified: boolean, factorVisible: boolean, cellSlots?: readonly number[], targetTemperature?: number | null, autoSampler?: SamplerLayout, sipper = false): PasteColumn[] {
   return [
     { id: 'sampleId', title: '样品名称', aliases: ['Sample ID', 'Sample Name'], required: true, maxLength: 160 },
     ...(cellSlots ? [{ id: 'cell', title: CELL_SLOT_TITLE, aliases: CELL_SLOT_HEADERS,
@@ -59,6 +61,9 @@ export function samplePasteColumns(template: SampleTemplate, quantified: boolean
       numeric: column.field !== 'returnPosition',
       choices: column.field === 'position' ? autoSampler.positions : (column.field === 'returnPosition' ? autoSampler.returns : undefined),
       required: column.field === 'position', maxLength: 64, sampler: autoSampler,
+    })) : []),
+    ...(sipper ? sipperRowColumns.map(({ field, title, aliases }) => ({
+      id: sipperColumnId(field), title, aliases: [...aliases], unit: 's', numeric: true, maxLength: 64, sipper: true,
     })) : []),
     { id: 'type', title: '类型', aliases: ['Type', 'Sample Type', '样品类型'], required: true, choices: SAMPLE_TYPES, maxLength: 20 },
     { id: 'description', title: '说明', aliases: ['Description', '样品说明'], maxLength: 1000 },
@@ -158,6 +163,7 @@ function mapHeaders(firstRow: string[], columns: PasteColumn[]) {
   // Hidden accessory headers (including ids) or wrong units must not become positional data.
   const accessoryHeaders = [
     CELL_SLOT_TITLE, ...CELL_SLOT_HEADERS, SAMPLE_TEMPERATURE, SAMPLE_TARGET_TITLE, ...SAMPLE_TARGET_ALIASES,
+    ...sipperRowColumns.flatMap(({ field, title, aliases }) => [sipperColumnId(field), title, ...aliases]),
     ...samplerRowColumns.flatMap(({ field, title, aliases }) => [samplerColumnId(field), title, ...aliases]),
   ].map(normalizeHeader);
   if (!normalized.some((label) => {
@@ -178,6 +184,10 @@ function mapHeaders(firstRow: string[], columns: PasteColumn[]) {
 
 function validValue(raw: string, column: PasteColumn, concentrationRequired: boolean): { value?: string; reason?: string } {
   const value = raw.trim();
+  if (column.sipper) {
+    const parsed = sipperPasteValue(raw);
+    return parsed === undefined ? { reason: 'Sipper 时间须使用方法默认值，或 0 至 9999 s。' } : { value: parsed };
+  }
   const samplerField = samplerRowField(column.id);
   if (samplerField && column.sampler) {
     const parsed = samplerPasteValue(samplerField, raw, column.sampler);
@@ -287,6 +297,9 @@ export function planSamplePaste(
         if (column.id === 'cell') {
           rejectedPlacement = true;
           issue(r + 1, c + 1, '槽位无效，未粘贴此行。请选择已启用的槽位。', idRow, column);
+        } else if (column.sipper) {
+          rejectedPlacement = true;
+          issue(r + 1, c + 1, 'Sipper 时间无效，未粘贴此行。', idRow, column);
         } else if (column.sampler) {
           rejectedPlacement = true;
           issue(r + 1, c + 1, '自动进样器设置无效，未粘贴此行。', idRow, column);
@@ -350,6 +363,10 @@ export function planSamplePaste(
       } else if (key === SAMPLE_TEMPERATURE) {
         if ((row.targetTemperatureCOverride ?? '') === value) continue;
         row = { ...row, targetTemperatureCOverride: value || null };
+      } else if (column.sipper) {
+        const field = sipperRowField(key);
+        if (!field || sampleSipperValue(row, field) === value) continue;
+        row = { ...row, sipper: withSipperRowValue(row, field, value) };
       } else if (column.sampler) {
         const field = samplerRowField(key);
         if (!field || sampleSamplerValue(row, field) === value) continue;

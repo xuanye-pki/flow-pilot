@@ -16,7 +16,8 @@ internal static class MethodConfigurationRules
             Use100Baseline: false,
             Use0Baseline: false
         } scan && (scan.Cycles is null or { Count: 1 }) && !MethodAccessoryRules.HasActiveSampleHandling(configuration)
-            && !MethodPeltierRules.HasActiveTemperature(configuration);
+            && !MethodPeltierRules.HasActiveTemperature(configuration)
+            && !MethodFluidicRules.HasActiveFluidics(configuration);
 
     public static MethodValidationResult Validate(string? name, string? description, MethodConfiguration? configuration, bool draftOnly = false)
     {
@@ -41,6 +42,7 @@ internal static class MethodConfigurationRules
 
         MethodAccessoryRules.Validate(configuration, issues);
         MethodPeltierRules.Validate(configuration, issues);
+        MethodFluidicRules.Validate(configuration, issues);
         MethodSampleTemplateRules.Validate(configuration, issues);
         MethodProcessingRules.Validate(configuration, issues);
         if (configuration is ScanMethodConfiguration scan)

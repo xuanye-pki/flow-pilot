@@ -25,6 +25,7 @@ import {
   moveSampleGroup, removeSampleColumn, removeSampleGroup, SAMPLE_PATH, SAMPLE_TYPES, sampleGroupId,
   type SampleColumn, type SampleRow, type SampleTemplate,
 } from './methodSampleTemplate';
+import { sipperColumnId, sipperRowColumns, sipperRowField, sampleSipperValue, withSipperRowValue, type SipperSettings } from './methodFluidics';
 import { samplerColumnId, samplerRowColumns, samplerRowField, sampleSamplerValue, withSamplerRowValue, type SamplerLayout } from './methodAutoSampler';
 import { inheritsTargetTemperature, SAMPLE_TEMPERATURE } from './methodTemperature';
 import { MethodSampleGrid } from './MethodSampleGrid';
@@ -34,6 +35,7 @@ import { resolveMethodIssueTarget, type MethodIssueLocation } from './MethodIssu
 
 interface SampleInfoProps {
   value?: SampleTemplate | null;
+  sipper?: SipperSettings;
   autoSampler?: SamplerLayout;
   targetTemperature?: number | null;
   cellSlots?: readonly number[];
@@ -45,7 +47,7 @@ interface SampleInfoProps {
   registerPendingEdit?: (commit: () => void) => () => void;
 }
 
-export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTemperature, autoSampler, active = true, onChange, fieldErrors = {}, locate, registerPendingEdit }: SampleInfoProps) {
+export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTemperature, autoSampler, sipper, active = true, onChange, fieldErrors = {}, locate, registerPendingEdit }: SampleInfoProps) {
   const { rows, columns } = value ?? EMPTY_SAMPLE_TEMPLATE;
   const template = value ?? EMPTY_SAMPLE_TEMPLATE;
   const readOnly = !onChange;
@@ -64,7 +66,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   const clipboardAnchor = useRef<SamplePasteAnchor>({});
   const clipboardSource = useRef<{ text: string; anchor: SamplePasteAnchor } | null>(null);
   const clipboardRequest = useRef<{ template: SampleTemplate } | null>(null);
-  const attachmentColumns = JSON.stringify([cellSlots ?? null, targetTemperature !== undefined, autoSampler ?? null]);
+  const attachmentColumns = JSON.stringify([cellSlots ?? null, targetTemperature !== undefined, autoSampler ?? null, !!sipper]);
   useLayoutEffect(() => () => { clipboardRequest.current = null; }, [active, template, attachmentColumns]);
   const selectionIndex = useRef(0);
   const selectedIndex = rows.findIndex((row) => row.id === rowId);
@@ -194,6 +196,11 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
     const current = rows.find((item) => item.id === selected.id);
     if (!current) return;
     let patch: Partial<SampleRow>;
+    const sipperField = sipperRowField(field);
+    if (sipperField) {
+      if (sipper) onChange?.(editSampleRow(template, current, { sipper: withSipperRowValue(current, sipperField, value) }));
+      return;
+    }
     const samplerField = samplerRowField(field);
     if (samplerField) {
       if (!autoSampler) return;
@@ -220,7 +227,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
 
   function applyPaste(text: string, anchor: SamplePasteAnchor) {
     if (!active || !onChange) return { changed: false };
-    const available = samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature, autoSampler);
+    const available = samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, !!sipper);
     const plan = planSamplePaste(template, text, available, anchor);
     if (plan.fatal) {
       setPasteOutcome({ message: plan.fatal, issues: [], fatal: true });
@@ -261,7 +268,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
 
   function locatePasteIssue(issue: SamplePasteIssue) {
     if (issue.rowId && issue.columnId && rows.some((entry) => entry.id === issue.rowId)
-        && samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature, autoSampler).some((column) => column.id === issue.columnId)) {
+        && samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, !!sipper).some((column) => column.id === issue.columnId)) {
       selectRow(issue.rowId);
       setPasteFocus({ rowId: issue.rowId, columnId: issue.columnId });
     } else if (clipboardSource.current) {
@@ -326,7 +333,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             </Alert>
           )}
           {!readOnly ? <MethodSampleGrid template={template} selectedId={row?.id} quantified={quantified}
-            factorVisible={factorVisible} cellSlots={cellSlots} targetTemperature={targetTemperature} autoSampler={autoSampler} fieldErrors={fieldErrors} registerPendingEdit={registerPendingEdit}
+            factorVisible={factorVisible} cellSlots={cellSlots} targetTemperature={targetTemperature} autoSampler={autoSampler} sipper={!!sipper} fieldErrors={fieldErrors} registerPendingEdit={registerPendingEdit}
             onSelect={selectRow}
             onInspectColumn={(id) => {
               if (columns.some((item) => item.id === id)) { setRowId(undefined); setColumnId(id); }
@@ -342,6 +349,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                   {cellSlots && <TableCell>池架槽位</TableCell>}
                   {targetTemperature !== undefined && <TableCell>样品目标温度 (°C)</TableCell>}
                   {autoSampler && samplerRowColumns.map(({ field, title }) => <TableCell key={field}>{title}</TableCell>)}
+                  {sipper && sipperRowColumns.map(({ field, title }) => <TableCell key={field}>{title}</TableCell>)}
                   <TableCell>类型</TableCell>
                   <TableCell>说明</TableCell>
                   {quantified && <TableCell>浓度</TableCell>}
@@ -381,6 +389,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                       {autoSampler && samplerRowColumns.map(({ field }) => <TableCell key={field}>
                         {sampleSamplerValue(item, field) || (field === 'returnPosition' ? autoSampler.returns[0] : '—')}
                       </TableCell>)}
+                      {sipper && sipperRowColumns.map(({ field }) => <TableCell key={field}>{sampleSipperValue(item, field) || '默认'}</TableCell>)}
                       <TableCell>{item.type}</TableCell><TableCell>{item.description || '—'}</TableCell>
                       {quantified && <TableCell>{item.concentration || '—'}</TableCell>}
                       {factorVisible && <TableCell>{item.factor || '—'}</TableCell>}
@@ -393,7 +402,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                     </TableRow>
                   );
                 })}
-                {!rows.length && <TableRow><TableCell colSpan={5 + Number(quantified) + Number(factorVisible) + Number(!!cellSlots) + Number(targetTemperature !== undefined) + (autoSampler ? samplerRowColumns.length : 0) + columns.length} sx={{ py: 3, color: 'text.secondary' }}>
+                {!rows.length && <TableRow><TableCell colSpan={5 + Number(quantified) + Number(factorVisible) + Number(!!cellSlots) + Number(targetTemperature !== undefined) + (autoSampler ? samplerRowColumns.length : 0) + (sipper ? sipperRowColumns.length : 0) + columns.length} sx={{ py: 3, color: 'text.secondary' }}>
                   暂无默认样品行。可仅定义输入列，在运行时录入样品。
                 </TableCell></TableRow>}
               </TableBody>
@@ -455,6 +464,10 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                 value: saved, onChange: (event) => editGridCell(row, samplerColumnId(field), event.target.value),
               });
             })}
+            {sipper && sipperRowColumns.map(({ field, title, methodField }) => input(title + ' (s)', `${activeRowPath}.${sipperColumnId(field)}`, {
+              value: sampleSipperValue(row, field), placeholder: sipper[methodField] == null ? '默认' : `默认 · ${sipper[methodField]} s`,
+              onChange: (event) => editGridCell(row, sipperColumnId(field), event.target.value),
+            }))}
             {input('备注', `${activeRowPath}.comments`, { value: row.comments ?? '',
               onChange: (e) => onChange?.(editSampleRow(template, row, { comments: e.target.value })) })}
             {columns.map((field, i) => input(field.name || `未命名列 ${i + 1}`, `${activeRowPath}.values.${field.id}`, {

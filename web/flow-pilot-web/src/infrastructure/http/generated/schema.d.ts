@@ -992,6 +992,7 @@ export interface components {
       linearCellChangerSlotCounts?: null | number[];
       referenceTemperature?: null | components["schemas"]["ReferenceTemperatureCapability"];
       referenceAutoSampler?: null | components["schemas"]["ReferenceAutoSamplerCapability"];
+      referenceFluidics?: null | components["schemas"]["ReferenceFluidicsCapability"];
     };
     Lambda35PeakMeasurementModeCapability: {
       value: string;
@@ -1042,6 +1043,8 @@ export interface components {
       linearCellChanger?: null | components["schemas"]["LinearCellChangerSettings"];
       legacyAutoSampler?: null | components["schemas"]["LegacyAutoSamplerSettings"];
       peltier?: null | components["schemas"]["MethodPeltierSettings"];
+      sipper?: null | components["schemas"]["MethodSipperSettings"];
+      stirrer?: null | components["schemas"]["MethodStirrerSettings"];
     };
     MethodArchivePreview: {
       methodId: string;
@@ -1319,6 +1322,11 @@ export interface components {
       purgeSecondsOverride?: null | string;
       delaySecondsOverride?: null | string;
     };
+    MethodSampleSipper: {
+      fillSecondsOverride?: null | string;
+      purgeSecondsOverride?: null | string;
+      delaySecondsOverride?: null | string;
+    };
     MethodSampleTemplate: {
       rows: components["schemas"]["MethodSampleTemplateRow"][];
       columns: components["schemas"]["MethodSampleTemplateColumn"][];
@@ -1345,6 +1353,7 @@ export interface components {
       cell?: null | number;
       targetTemperatureCOverride?: null | string;
       autoSampler?: null | components["schemas"]["MethodSampleAutoSampler"];
+      sipper?: null | components["schemas"]["MethodSampleSipper"];
     };
     MethodScanPreview: {
       startWavelengthNm: number;
@@ -1354,6 +1363,21 @@ export interface components {
       totalIsLowerBound: boolean;
       pointsPerScan: number;
       lampSwitchWavelengthNm: null | number;
+    };
+    MethodSipperSettings: {
+      enabled: boolean;
+      flush?: null | boolean;
+      promptBeforeFlushing?: null | boolean;
+      fillSeconds?: null | number;
+      purgeSeconds?: null | number;
+      delaySeconds?: null | number;
+      pumpSpeedRpm?: null | number;
+      description?: null | string;
+    };
+    MethodStirrerSettings: {
+      enabled: boolean;
+      speed?: null | string;
+      description?: null | string;
     };
     MethodThermalRampStage: {
       id: string;
@@ -1555,6 +1579,11 @@ export interface components {
       model: string;
       trayPositions: number[];
     };
+    ReferenceFluidicsCapability: {
+      sipperAvailable: boolean;
+      sipperPumpSpeed: null | components["schemas"]["ReferenceSipperPumpSpeed"];
+      stirrerSpeeds: string[];
+    };
     ReferenceScanAcquisition: {
       startWavelengthNm: number;
       endWavelengthNm: number;
@@ -1576,12 +1605,17 @@ export interface components {
       linearCellChangerSlotCounts?: null | number[];
       referenceTemperature?: null | components["schemas"]["ReferenceTemperatureCapability"];
       referenceAutoSampler?: null | components["schemas"]["ReferenceAutoSamplerCapability"];
+      referenceFluidics?: null | components["schemas"]["ReferenceFluidicsCapability"];
     };
     ReferenceScanSpeed: {
       speedNmPerMin: number;
       minIntervalNm: number;
       maxIntervalNm: number;
       intervalsNm?: null | number[];
+    };
+    ReferenceSipperPumpSpeed: {
+      minRpm: number;
+      maxRpm: number;
     };
     ReferenceTemperatureCapability: {
       controllerKind: string;
