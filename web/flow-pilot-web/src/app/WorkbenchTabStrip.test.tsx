@@ -484,6 +484,53 @@ describe('WorkbenchTabStrip', () => {
     expect(release).not.toHaveBeenCalled();
   });
 
+  it('reactivates a tab with a resolvable edit rather than silently closing or saving it', async () => {
+    const release = vi.fn();
+    const save = vi.fn();
+    const session: DocumentSession = { closeState: () => 'resolve-edit', commitPendingEdit: vi.fn(), release, save };
+    const home = { key: 'home', title: '首页' };
+    const pending = { key: 'format', title: '待应用格式的方法', session };
+    const store = createDocumentStore<typeof home & { session?: DocumentSession }>(home);
+    store.getState().open(pending);
+    store.getState().open(home);
+    const { result } = renderHook(() => useDocumentSessions(store));
+
+    await act(async () => result.current.requestClose(pending));
+    expect(store.getState().active.key).toBe('format');
+    expect(result.current.closeTarget).toBeNull();
+    expect(result.current.batchNotice).toContain('请先应用或取消');
+    expect(store.getState().documents).toContainEqual(pending);
+    expect(release).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+
+    store.getState().open(home);
+    await act(async () => result.current.requestCloseOthers(home.key));
+    expect(store.getState().active.key).toBe('format');
+    expect(store.getState().documents).toContainEqual(pending);
+    expect(release).not.toHaveBeenCalled();
+  });
+
+  it('does not confirm an older discard when the document now has a resolvable edit', async () => {
+    const release = vi.fn();
+    const save = vi.fn();
+    let closeState: ReturnType<DocumentSession['closeState']> = 'dirty';
+    const session: DocumentSession = { closeState: () => closeState, commitPendingEdit: vi.fn(), release, save };
+    const home = { key: 'home', title: '首页' };
+    const pending = { key: 'method-edit', title: '方法', session };
+    const store = createDocumentStore<typeof home & { session?: DocumentSession }>(home);
+    store.getState().open(pending);
+    const { result } = renderHook(() => useDocumentSessions(store));
+    await act(async () => result.current.requestClose(pending));
+    expect(result.current.closeTarget).toEqual(pending);
+    closeState = 'resolve-edit';
+    await act(async () => result.current.finishClose(false));
+    expect(result.current.closeTarget).toBeNull();
+    expect(result.current.batchNotice).toContain('请先应用或取消');
+    expect(store.getState().documents).toContainEqual(pending);
+    expect(release).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it('updates document title and dirty state in createDocumentStore and renders dirty dot and readOnly indicator in WorkbenchTabStrip', () => {
     const store = createDocumentStore<{ key: string; title: string; dirty?: boolean; readOnly?: boolean }>({
       key: 'method:1',

@@ -11,7 +11,8 @@ import { temperatureDraftIssues, type TemperatureDraftInputs } from './methodTem
 import { changeSamplerRows, samplerDraftIssues, samplerLayout, type SamplerDraftInputs } from './methodAutoSampler';
 import { sipperDraftIssues, type SipperDrafts } from './methodFluidics';
 import { assignSampleCells, type MethodAccessories } from './methodAccessories';
-import type { SampleTemplate } from './methodSampleTemplate';
+import { EMPTY_SAMPLE_TEMPLATE, type SampleTemplate } from './methodSampleTemplate';
+import type { SampleTableDisplay } from './sampleTableDisplay';
 import { createStore } from 'zustand/vanilla';
 import { ApiError } from '../../infrastructure/http/apiError';
 import { parseNumberDraft, shiftDecimal } from '../../shared/ui/inputs/numberDraft';
@@ -126,6 +127,7 @@ export interface MethodEditorState {
   referenceProfile: ReferenceScanProfile | null;
   fields: MethodFormFields;
   editSeq: number;
+  formatTable: { base: SampleTemplate | null | undefined; dirty: boolean; notice?: string } | null;
   undoStack: readonly MethodFormFields[];
   redoStack: readonly MethodFormFields[];
   busy: 'save' | 'validate' | 'publish' | 'reload' | 'saveAsNew' | null;
@@ -568,6 +570,7 @@ export function createMethodEditorController(
     referenceProfile: null,
     fields: emptyFields,
     editSeq: 0,
+    formatTable: null,
     undoStack: [],
     redoStack: [],
     busy: null,
@@ -705,7 +708,38 @@ export function createMethodEditorController(
     applyFields(nextFields, intervalAdjustment);
   }
 
+  function openFormatTable(): boolean {
+    commitPendingEdit();
+    const state = store.getState();
+    if (state.loadState !== 'ready' || state.busy !== null || state.formatTable) return false;
+    store.setState({ formatTable: { base: state.fields.sampleTemplate, dirty: false } });
+    return true;
+  }
+
+  function setFormatTableDirty(dirty: boolean) {
+    const { formatTable } = store.getState();
+    if (formatTable && formatTable.dirty !== dirty)
+      store.setState({ formatTable: { ...formatTable, dirty, notice: undefined } });
+  }
+
+  function finishFormatTable(display?: SampleTableDisplay): boolean {
+    const state = store.getState();
+    if (!state.formatTable || (display && (state.busy !== null || !state.formatTable.dirty ||
+        state.formatTable.base !== state.fields.sampleTemplate))) return false;
+    store.setState({ formatTable: null });
+    if (display) applyFields({ sampleTemplate: { ...(state.fields.sampleTemplate ?? EMPTY_SAMPLE_TEMPLATE), display } });
+    return true;
+  }
+
+  function guardFormatTable(): boolean {
+    const { formatTable } = store.getState();
+    if (!formatTable) return true;
+    store.setState({ formatTable: { ...formatTable, notice: '请先应用或取消表格格式，再执行方法命令。' } });
+    return false;
+  }
+
   function undo() {
+    if (!guardFormatTable()) return;
     commitPendingEdit();
     const state = store.getState();
     const previous = state.undoStack.at(-1);
@@ -714,6 +748,7 @@ export function createMethodEditorController(
   }
 
   function redo() {
+    if (!guardFormatTable()) return;
     commitPendingEdit();
     const state = store.getState();
     const next = state.redoStack.at(-1);
@@ -729,6 +764,7 @@ export function createMethodEditorController(
   }
 
   async function saveDraft(): Promise<boolean> {
+    if (!guardFormatTable()) return false;
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || state.busy !== null || state.firstSaveRecovery) return false;
     const parsed = parseDraftInputs(state.fields, state.detail.configuration);
@@ -914,6 +950,7 @@ export function createMethodEditorController(
   }
 
   async function validate(): Promise<MethodValidationResult | null> {
+    if (!guardFormatTable()) return null;
     commitPendingEdit();
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || state.busy !== null) return null;
@@ -960,6 +997,7 @@ export function createMethodEditorController(
   }
 
   async function publish(): Promise<WavelengthScanMethodRevision | null> {
+    if (!guardFormatTable()) return null;
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || state.busy !== null) return null;
     if (isMethodDirty(state.detail, state.fields)) {
@@ -1107,6 +1145,7 @@ export function createMethodEditorController(
   }
 
   async function saveMethodCopy(input: SaveMethodCopyInput): Promise<WavelengthScanMethodDetail | null> {
+    if (!guardFormatTable()) return null;
     commitPendingEdit();
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || isUnsavedMethod(state.detail) || state.busy !== null) return null;
@@ -1227,9 +1266,11 @@ export function createMethodEditorController(
     closeState: () => {
       const state = store.getState();
       if (state.busy !== null || state.loadState === 'loading') return 'saving';
+      if (state.formatTable?.dirty) return 'resolve-edit';
       return state.loadState === 'ready' && isMethodDirty(state.detail, state.fields) ? 'dirty' : 'clean';
     },
     save: () => {
+      if (!guardFormatTable()) return Promise.resolve(false);
       const state = store.getState();
       if (state.loadState !== 'ready' || !state.detail) return Promise.resolve(false);
       if (!isMethodDirty(state.detail, state.fields)) return Promise.resolve(true);
@@ -1249,6 +1290,9 @@ export function createMethodEditorController(
     setFirstSaveDestination,
     applyFields,
     registerPendingEdit,
+    openFormatTable,
+    setFormatTableDirty,
+    finishFormatTable,
     saveDraft: () => {
       commitPendingEdit();
       return saveDraft();

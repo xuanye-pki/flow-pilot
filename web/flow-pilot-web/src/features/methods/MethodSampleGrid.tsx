@@ -13,14 +13,14 @@ import { sipperRowField, sampleSipperValue } from './methodFluidics';
 import { samplerRowField, sampleSamplerValue, type SamplerLayout } from './methodAutoSampler';
 import { SAMPLE_TEMPERATURE } from './methodTemperature';
 import { samplePasteColumns, type SamplePasteAnchor } from './methodSamplePaste';
-import { displaySampleNumber, projectSampleColumns } from './sampleTableDisplay';
+import { configurableSampleColumn, displaySampleNumber, projectSampleColumns } from './sampleTableDisplay';
 import { SAMPLE_PATH, sampleGroupId, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
 
 const modules = [
   CellApiModule, CellStyleModule, ClientSideRowModelModule, RowDragModule, RowSelectionModule, ScrollApiModule,
   SelectEditorModule, TextEditorModule, RowApiModule,
 ];
-const defaultColDef: ColDef<SampleRow> = { sortable: false, suppressMovable: true, cellDataType: false, editable: true, useValueFormatterForExport: false, minWidth: 92, flex: 1 };
+const defaultColDef: ColDef<SampleRow> = { sortable: false, suppressMovable: true, cellDataType: false, useValueFormatterForExport: false, minWidth: 92, flex: 1 };
 const rowSelection = { mode: 'singleRow', checkboxes: false } as const;
 const getRowId = ({ data }: { data: SampleRow }) => data.id;
 function rowValue(row: SampleRow | undefined, key: string) {
@@ -43,21 +43,23 @@ interface MethodSampleGridProps {
   targetTemperature?: number | null;
   cellSlots?: readonly number[];
   fieldErrors: Record<string, string>;
-  onSelect: (rowId: string) => void;
+  onSelect?: (rowId: string) => void;
   onInspectColumn: (columnId: string) => void;
-  onCellEdit: (row: SampleRow, field: string, value: string) => void;
-  onMove: (from: SampleRow, to: SampleRow) => void;
-  onAnchorChange: (anchor: SamplePasteAnchor) => void;
-  onPaste: (text: string, anchor: SamplePasteAnchor) => boolean;
+  onCellEdit?: (row: SampleRow, field: string, value: string) => void;
+  onMove?: (from: SampleRow, to: SampleRow) => void;
+  onAnchorChange?: (anchor: SamplePasteAnchor) => void;
+  onPaste?: (text: string, anchor: SamplePasteAnchor) => boolean;
   pasteFocus?: Required<SamplePasteAnchor>;
+  previewSelectedColumn?: string;
   registerPendingEdit?: (commit: () => void) => () => void;
 }
 
 export function MethodSampleGrid({
   template, selectedId, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, sipper, fieldErrors, onSelect,
-  onInspectColumn, onCellEdit, onMove, onAnchorChange, onPaste, pasteFocus, registerPendingEdit,
+  onInspectColumn, onCellEdit, onMove, onAnchorChange, onPaste, pasteFocus, previewSelectedColumn, registerPendingEdit,
 }: MethodSampleGridProps) {
   const gridTheme = useWorkbenchGrid(false);
+  const preview = previewSelectedColumn !== undefined;
   const apiRef = useRef<GridApi<SampleRow> | null>(null);
   const flushing = useRef(false);
   const focusedPasteIssue = useRef<Required<SamplePasteAnchor> | undefined>(undefined);
@@ -95,7 +97,7 @@ export function MethodSampleGrid({
 
   function handlePaste(event: ClipboardEvent<HTMLDivElement>) {
     const api = apiRef.current;
-    if (!api || api.isDestroyed()) return;
+    if (!api || api.isDestroyed() || !onPaste) return;
     const text = event.clipboardData.getData('text/plain');
     if (!text) return;
     const target = event.target instanceof HTMLElement ? event.target : null;
@@ -125,7 +127,7 @@ export function MethodSampleGrid({
       const oldValue = rowValue(node.data, cell.column.getColId());
       const raw = String(editor.getValue() ?? '');
       api.stopEditing(true);
-      if (raw !== (oldValue ?? '')) onCellEdit(node.data, cell.column.getColId(), raw);
+      if (raw !== (oldValue ?? '')) onCellEdit?.(node.data, cell.column.getColId(), raw);
     } finally {
       flushing.current = false;
     }
@@ -133,7 +135,7 @@ export function MethodSampleGrid({
 
   function editCell({ data, column, oldValue, newValue }: CellEditRequestEvent<SampleRow>) {
     const raw = String(newValue ?? '');
-    if (raw !== (oldValue ?? '')) onCellEdit(data, column.getColId(), raw);
+    if (raw !== (oldValue ?? '')) onCellEdit?.(data, column.getColId(), raw);
   }
 
   const displayById = new Map(template.display?.columns.map((item) => [item.columnId, item]));
@@ -142,10 +144,12 @@ export function MethodSampleGrid({
     const { id: key, title, unit, custom, numeric, choices: values, required } = definition;
     const headerName = title + (unit ? ` (${unit})` : '');
     const choices = values ? [...(required ? [] : ['']), ...values.filter(Boolean)] : undefined;
+    const inspectable = preview ? configurableSampleColumn(definition) : custom;
     return {
-      colId: key, headerName, headerClass: custom ? 'wb-sample-column-heading' : undefined,
-      headerTooltip: custom ? '选择列标题可查看定义' : undefined,
-      suppressHeaderKeyboardEvent: custom ? ({ event }) => {
+      colId: key, headerName, editable: !preview,
+      headerClass: [inspectable && 'wb-sample-column-heading', previewSelectedColumn === key && 'wb-sample-selected-column'].filter(Boolean).join(' '),
+      headerTooltip: inspectable ? preview ? '查看此列的显示格式' : '选择列标题可查看定义' : undefined,
+      suppressHeaderKeyboardEvent: inspectable ? ({ event }) => {
         if (event.key !== 'Enter') return false;
         onInspectColumn(key);
         return true;
@@ -168,7 +172,7 @@ export function MethodSampleGrid({
   const definitions = samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, sipper);
   const sequenceWidth = 66 + 8 * (String(template.rows.length).length - 1);
   const colDefs: ColDef<SampleRow>[] = [
-    { colId: 'sequence', headerName: '#', flex: 0, width: sequenceWidth, minWidth: sequenceWidth, rowDrag: true, editable: false,
+    { colId: 'sequence', headerName: '#', flex: 0, width: sequenceWidth, minWidth: sequenceWidth, rowDrag: !preview, editable: false,
       valueGetter: ({ node }) => (node?.rowIndex ?? 0) + 1 },
     ...projectSampleColumns(definitions, template.display).map((definition) => {
       const col = cell(definition);
@@ -195,17 +199,18 @@ export function MethodSampleGrid({
   ];
 
   return (
-    <Box aria-label="方法样品模板" onPaste={handlePaste} onBlurCapture={(event) => {
+    <Box aria-label={preview ? "样品表显示预览" : "方法样品模板"} onPaste={preview ? undefined : handlePaste} onBlurCapture={(event) => {
       if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) flushEditor();
     }} sx={{
-      height: 'clamp(280px, 43vh, 520px)',
+      height: preview ? '100%' : 'clamp(280px, 43vh, 520px)',
       '& .wb-sample-column-heading': { cursor: 'pointer' },
+      '& .wb-sample-selected-column': { bgcolor: 'var(--wb-selection)' },
       '& .wb-sample-cell-invalid': { boxShadow: (theme) => `inset 3px 0 0 ${theme.palette.error.main}` },
     }}>
       <AgGridReact<SampleRow>
         modules={modules} theme={gridTheme} rowData={template.rows} columnDefs={colDefs} defaultColDef={defaultColDef}
         getRowId={getRowId} rowSelection={rowSelection} animateRows={false}
-        singleClickEdit readOnlyEdit stopEditingWhenCellsLoseFocus
+        singleClickEdit={!preview} readOnlyEdit stopEditingWhenCellsLoseFocus
         overlayNoRowsTemplate="<span>暂无默认样品行。可仅定义输入列，在运行时录入样品。</span>"
         onGridReady={({ api }: GridReadyEvent<SampleRow>) => { apiRef.current = api; syncSelection(api); focusPasteIssue(api); }}
         onRowDataUpdated={({ api }) => { syncSelection(api); focusPasteIssue(api); }}
@@ -213,15 +218,15 @@ export function MethodSampleGrid({
         onCellFocused={({ api, rowIndex, column }) => {
           const row = rowIndex === null ? undefined : api.getDisplayedRowAtIndex(rowIndex)?.data;
           if (row) {
-            onSelect(row.id);
-            onAnchorChange({ rowId: row.id, columnId: typeof column === 'string' ? column : column?.getColId() });
+            onSelect?.(row.id);
+            onAnchorChange?.({ rowId: row.id, columnId: typeof column === 'string' ? column : column?.getColId() });
           }
         }}
         onColumnHeaderClicked={({ column }) => {
           if ('getColId' in column) onInspectColumn(column.getColId());
         }}
         onRowDragEnd={({ node, overNode }) => {
-          if (node.data && overNode?.data) onMove(node.data, overNode.data);
+          if (node.data && overNode?.data) onMove?.(node.data, overNode.data);
         }}
       />
     </Box>

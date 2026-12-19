@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { MethodSampleInfoSection } from './MethodSampleInfoSection';
@@ -17,64 +17,6 @@ function Fixture({ methodType = 'Scan', locate, fieldErrors = {} }: {
 }
 
 describe('Method Sample Info', () => {
-  it('stages visual precision until Apply, retains raw cells, and requires explicit discard', async () => {
-    const user = userEvent.setup();
-    const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
-    const original = { ...template, rows: [{ ...row, factor: '0.0250050000010000' }] };
-    const update = vi.fn();
-    render(<MethodSampleInfoSection value={original} methodType="Scan" onChange={update} />);
-    async function select(label: string, option: string) {
-      await user.click(screen.getByRole('combobox', { name: label }));
-      await user.click(screen.getByRole('option', { name: option }));
-    }
-    await user.click(screen.getByRole('button', { name: 'Format Table' }));
-    const format = within(screen.getByRole('dialog', { name: /Format Table/ }));
-    expect(format.getByRole('checkbox', { name: '显示此列' })).toBeDisabled();
-    await select('列', '因子');
-    await select('数字格式', '小数位数');
-    const digits = format.getByRole('textbox', { name: '小数位数' });
-    await user.clear(digits);
-    await user.type(digits, '10');
-    expect(digits).toHaveValue('10');
-    expect(format.getByRole('button', { name: '应用格式' })).toBeDisabled();
-    await user.clear(digits);
-    await user.type(digits, '2');
-    expect(format.getByRole('cell', { name: '0.03' })).toBeVisible();
-    expect(update).not.toHaveBeenCalled();
-    await user.click(format.getByRole('button', { name: '取消' }));
-    expect(format.getByRole('alert')).toHaveTextContent('放弃未应用的表格格式');
-    await user.click(format.getByRole('button', { name: '继续编辑' }));
-    await user.click(format.getByRole('button', { name: '应用格式' }));
-    expect(update).toHaveBeenCalledOnce();
-    expect(update.mock.calls[0]?.[0].rows).toBe(original.rows);
-    expect(update.mock.calls[0]?.[0].display.columns.find((col: { columnId: string }) => col.columnId === 'factor'))
-      .toEqual({ columnId: 'factor', precisionMode: 'DecimalPlaces', digits: 2 });
-  });
-
-  it('keeps unapplied formats on the original view and refuses to apply a stale copy', async () => {
-    const user = userEvent.setup();
-    const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
-    const update = vi.fn();
-    const editor = render(<MethodSampleInfoSection value={template} methodType="Scan" onChange={update} />);
-    const open = () => user.click(screen.getByRole('button', { name: 'Format Table' }));
-    await open();
-    const modal = () => within(screen.getByRole('dialog', { name: /Format Table/ }));
-    await user.click(modal().getByRole('button', { name: '下移列' }));
-    expect(modal().getByRole('button', { name: '应用格式' })).toBeEnabled();
-    editor.rerender(<MethodSampleInfoSection value={template} methodType="Scan" active={false} onChange={update} />);
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    const changed = { ...template, rows: [{ ...row, factor: '2' }] };
-    editor.rerender(<MethodSampleInfoSection value={changed} methodType="Scan" active onChange={update} />);
-    expect(modal().getByRole('alert')).toHaveTextContent('样品模板已在其他操作中变化');
-    expect(modal().getByRole('button', { name: '应用格式' })).toBeDisabled();
-    await user.click(modal().getByRole('button', { name: '取消' }));
-    await user.click(modal().getByRole('button', { name: '放弃格式更改' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    await open();
-    expect(modal().getByRole('button', { name: '应用格式' })).toBeDisabled();
-    expect(update).not.toHaveBeenCalled();
-  });
-
   it('defaults to empty method rows, adds a standard row, and adapts concentration to the role', async () => {
     const user = userEvent.setup();
     render(<Fixture methodType="WavelengthQuant" />);

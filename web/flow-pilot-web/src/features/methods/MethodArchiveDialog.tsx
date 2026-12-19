@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ApiError } from '../../infrastructure/http/apiError';
 import type { MethodApiClient, WavelengthScanMethodSummary } from './methodApi';
 
-export type ArchiveSessionState = 'clean' | 'dirty' | 'saving';
+export type ArchiveSessionState = 'clean' | 'dirty' | 'saving' | 'resolve-edit';
 
 interface Props {
   method: WavelengthScanMethodSummary;
@@ -19,7 +19,7 @@ interface Props {
 export function MethodArchiveDialog({ method, getPreview, archive, checkSession, onOpenMethod, onClose, onArchived }: Props) {
   const submitting = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [blocked, setBlocked] = useState<'dirty' | 'saving'>();
+  const [blocked, setBlocked] = useState<Exclude<ArchiveSessionState, 'clean'>>();
   const [error, setError] = useState('');
   const preview = useQuery({
     queryKey: ['method-archive-preview', method.methodId],
@@ -63,9 +63,10 @@ export function MethodArchiveDialog({ method, getPreview, archive, checkSession,
       <DialogContent dividers>
         <Stack spacing={1}>
           <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{reviewed?.name ?? method.name}</Typography>
-          {(session === 'dirty' || session === 'saving') && (
+          {(session === 'dirty' || session === 'saving' || session === 'resolve-edit') && (
             <Alert severity="warning" action={<Button size="small" onClick={onOpenMethod}>返回方法</Button>}>
-              {session === 'dirty' ? '方法有未保存的改动。请先保存或关闭时放弃，再重新归档。' : '方法正在保存或发布，完成后再归档。'}
+              {session === 'resolve-edit' ? '方法中有尚未应用的编辑。请返回方法应用或取消后重试。'
+                : session === 'dirty' ? '方法有未保存的改动。请先保存或关闭时放弃，再重新归档。' : '方法正在保存或发布，完成后再归档。'}
             </Alert>
           )}
           {preview.isFetching && !reviewed && <Typography variant="body2" role="status">正在核对工作流引用…</Typography>}

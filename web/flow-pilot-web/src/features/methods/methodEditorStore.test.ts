@@ -71,6 +71,40 @@ function makeMethodDetail(overrides: Partial<ScanMethodDetail> = {}): ScanMethod
 }
 
 describe('methodEditorStore', () => {
+  it('keeps Format Table local, blocks method commands beforehand, and applies one exact undo record', async () => {
+    const source = makeMethodDetail();
+    const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const existing = { ...template, rows: [{ ...row, factor: '0.0250050000010000' }] };
+    source.configuration.sampleTemplate = existing;
+    const api: MethodApiClient = {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(async () => source), create: vi.fn(),
+      list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    };
+    const controller = createMethodEditorController(source.methodId, api);
+    await controller.load();
+    expect(controller.openFormatTable()).toBe(true);
+    expect(await saveDocumentSession(controller.session)).toBe(false);
+    expect(controller.session.closeState()).toBe('clean');
+    controller.setFormatTableDirty(true);
+    expect(controller.session.closeState()).toBe('resolve-edit');
+    expect(await controller.saveDraft()).toBe(false);
+    expect(await controller.publish()).toBeNull();
+    expect(await controller.validate()).toBeNull();
+    expect(api.saveDraft).not.toHaveBeenCalled();
+    expect(api.publish).not.toHaveBeenCalled();
+    expect(api.validate).not.toHaveBeenCalled();
+    expect(controller.store.getState().undoStack).toHaveLength(0);
+    expect(controller.store.getState().fields.sampleTemplate).toBe(existing);
+    const display = { columns: [{ columnId: 'factor', digits: 2, precisionMode: 'DecimalPlaces' }] };
+    expect(controller.finishFormatTable(display)).toBe(true);
+    expect(controller.session.closeState()).toBe('dirty');
+    expect(controller.store.getState().fields.sampleTemplate).toEqual({ ...existing, display });
+    expect(controller.store.getState().undoStack).toHaveLength(1);
+    controller.session.undo?.();
+    expect(controller.store.getState().fields.sampleTemplate).toBe(existing);
+    expect(controller.session.closeState()).toBe('clean');
+  });
+
   it('saves an independent copy and reconciles an uncertain response without dropping source edits', async () => {
     const source = makeMethodDetail({ methodId: 'source', draftVersion: 3 });
     const copy = makeMethodDetail({ methodId: 'created-copy', folderId: 'staged-id', name: 'Copy from initial submission' });

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type Ref } from 'react';
 import Alert from '@mui/material/Alert';
 import Dialog from '@mui/material/Dialog';
 import DialogTitle from '@mui/material/DialogTitle';
@@ -29,7 +29,6 @@ import { sipperColumnId, sipperRowColumns, sipperRowField, sampleSipperValue, wi
 import { samplerColumnId, samplerRowColumns, samplerRowField, sampleSamplerValue, withSamplerRowValue, type SamplerLayout } from './methodAutoSampler';
 import { inheritsTargetTemperature, SAMPLE_TEMPERATURE } from './methodTemperature';
 import { MethodSampleGrid } from './MethodSampleGrid';
-import { MethodSampleDisplayDialog } from './MethodSampleDisplayDialog';
 import { displaySampleNumber, projectSampleColumns, reconcileSampleTableDisplay } from './sampleTableDisplay';
 import { planSamplePaste, samplePasteColumns, SAMPLE_PASTE_MAX_CHARS, type PasteColumn, type SamplePasteAnchor, type SamplePasteIssue } from './methodSamplePaste';
 
@@ -43,13 +42,15 @@ interface SampleInfoProps {
   cellSlots?: readonly number[];
   methodType: string;
   active?: boolean;
+  onOpenFormat?: () => void;
+  formatButtonRef?: Ref<HTMLButtonElement>;
   onChange?: (value: SampleTemplate) => void;
   fieldErrors?: Record<string, string>;
   locate?: MethodIssueLocation;
   registerPendingEdit?: (commit: () => void) => () => void;
 }
 
-export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTemperature, autoSampler, sipper, active = true, onChange, fieldErrors = {}, locate, registerPendingEdit }: SampleInfoProps) {
+export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTemperature, autoSampler, sipper, active = true, onChange, onOpenFormat, formatButtonRef, fieldErrors = {}, locate, registerPendingEdit }: SampleInfoProps) {
   const { rows, columns } = value ?? EMPTY_SAMPLE_TEMPLATE;
   const template = value ?? EMPTY_SAMPLE_TEMPLATE;
   const readOnly = !onChange;
@@ -58,7 +59,6 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   const ref = useRef<HTMLDivElement>(null);
   const [rowId, setRowId] = useState<string>();
   const [columnId, setColumnId] = useState<string>();
-  const [formatBase, setFormatBase] = useState<SampleTemplate>();
   const sampleColumns = samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, !!sipper);
   const displayColumns = projectSampleColumns(sampleColumns, template.display);
   const displayById = new Map(template.display?.columns.map((item) => [item.columnId, item]));
@@ -308,13 +308,6 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
 
   return (
     <Box ref={ref} tabIndex={-1} aria-label={readOnly ? '冻结的样品信息' : '样品信息编辑器'} sx={{ outline: 0 }}>
-      {formatBase && <MethodSampleDisplayDialog active={active} stale={formatBase !== template} columns={sampleColumns}
-        rows={rows} value={formatBase.display} rawValue={tableValue} onClose={() => setFormatBase(undefined)}
-        onApply={(display) => {
-          if (!active || formatBase !== template || !onChange) return;
-          onChange({ ...template, display });
-          setFormatBase(undefined);
-        }} />}
       <Stack direction="row" spacing={1} sx={{ alignItems: 'baseline', mb: 1 }}>
         <Typography variant="h2">{readOnly ? '冻结的样品信息' : '样品信息'}</Typography>
         <Typography variant="body2" color="text.secondary">{rows.length} 行 · 可选默认样品</Typography>
@@ -336,7 +329,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             </Button>
             <Button size="small" variant="outlined" onClick={() => void pasteFromClipboard()}>粘贴 Excel / CSV</Button>
             <Button size="small" variant="outlined" onClick={addColumn}>新增自定义列</Button>
-            <Button size="small" variant="outlined" onClick={() => setFormatBase(template)}>Format Table</Button>
+            {onOpenFormat && <Button ref={formatButtonRef} size="small" variant="outlined" onClick={onOpenFormat}>Format Table</Button>}
           </Stack>}
           {!readOnly && rows.length > 2_000 && (
             <Alert severity="warning">{rows.length.toLocaleString('en-US')} 行。超过 2,000 行时，表格操作可能变慢。</Alert>
