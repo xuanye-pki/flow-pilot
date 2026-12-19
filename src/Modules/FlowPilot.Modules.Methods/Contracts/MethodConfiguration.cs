@@ -67,7 +67,8 @@ public sealed record ReferenceScanAcquisition(
 public sealed record ScanningQuantMethodConfiguration(int SchemaVersion, string InstrumentModel,
     [property: JsonRequired] ContinuousWavelengthSettings Acquisition,
     [property: JsonRequired] decimal AnalyticalWavelengthNm,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ScanningQuantSettings? Quant = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ScanningQuantSettings? Quant = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodCalibrationSettings? Calibration = null)
     : MethodConfiguration(SchemaVersion, InstrumentModel);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

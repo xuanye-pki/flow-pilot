@@ -6084,6 +6084,211 @@
           }
         }
       },
+      "MethodCalibrationCoordinate": {
+        "required": [
+          "concentration",
+          "response"
+        ],
+        "type": "object",
+        "properties": {
+          "concentration": {
+            "type": "number",
+            "format": "double"
+          },
+          "response": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "MethodCalibrationPoint": {
+        "required": [
+          "rowId",
+          "concentration",
+          "response",
+          "residual"
+        ],
+        "type": "object",
+        "properties": {
+          "rowId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "concentration": {
+            "type": "number",
+            "format": "double"
+          },
+          "response": {
+            "type": "number",
+            "format": "double"
+          },
+          "residual": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          }
+        }
+      },
+      "MethodCalibrationPreview": {
+        "required": [
+          "status",
+          "coefficients",
+          "rSquared",
+          "rSquaredMeetsLimit",
+          "points",
+          "curve"
+        ],
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "coefficients": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "rSquared": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "rSquaredMeetsLimit": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MethodCalibrationPoint"
+            }
+          },
+          "curve": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MethodCalibrationCoordinate"
+            }
+          }
+        }
+      },
+      "MethodCalibrationSettings": {
+        "required": [
+          "type",
+          "curveType",
+          "forceZero",
+          "factor",
+          "slope",
+          "intercept",
+          "forceRecalibration",
+          "recalDays",
+          "checkR2",
+          "r2Limit",
+          "checkStandardTolerance",
+          "standardTolerance",
+          "checkControlTolerance",
+          "controlTolerance",
+          "allowExtrapolation",
+          "standardLevel",
+          "standards"
+        ],
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "curveType": {
+            "type": "string"
+          },
+          "forceZero": {
+            "type": "boolean"
+          },
+          "factor": {
+            "type": "string"
+          },
+          "slope": {
+            "type": "string"
+          },
+          "intercept": {
+            "type": "string"
+          },
+          "forceRecalibration": {
+            "type": "boolean"
+          },
+          "recalDays": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "checkR2": {
+            "type": "boolean"
+          },
+          "r2Limit": {
+            "type": "string"
+          },
+          "checkStandardTolerance": {
+            "type": "boolean"
+          },
+          "standardTolerance": {
+            "type": "string"
+          },
+          "checkControlTolerance": {
+            "type": "boolean"
+          },
+          "controlTolerance": {
+            "type": "string"
+          },
+          "allowExtrapolation": {
+            "type": "boolean"
+          },
+          "standardLevel": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "standards": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MethodCalibrationStandard"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodCalibrationStandard": {
+        "required": [
+          "rowId",
+          "response",
+          "excluded"
+        ],
+        "type": "object",
+        "properties": {
+          "rowId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "response": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "excluded": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "MethodCheckTargetInstrumentHttpDto": {
         "required": [
           "instrumentId",
@@ -6324,6 +6529,16 @@
               },
               {
                 "$ref": "#/components/schemas/ScanningQuantSettings"
+              }
+            ]
+          },
+          "calibration": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodCalibrationSettings"
               }
             ]
           },
@@ -6980,7 +7195,8 @@
           "raw",
           "output",
           "rawOverlayCompatible",
-          "issue"
+          "issue",
+          "references"
         ],
         "type": "object",
         "properties": {
@@ -7025,6 +7241,53 @@
                 "$ref": "#/components/schemas/SpectralPreviewIssue"
               }
             ]
+          },
+          "references": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/MethodProcessingReferenceEvidence"
+            }
+          }
+        }
+      },
+      "MethodProcessingReferenceEvidence": {
+        "required": [
+          "stepId",
+          "acquisitionId",
+          "artifactId",
+          "formatId",
+          "contentSha256",
+          "differenceFactor"
+        ],
+        "type": "object",
+        "properties": {
+          "stepId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "acquisitionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "artifactId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "formatId": {
+            "type": "string"
+          },
+          "contentSha256": {
+            "type": "string"
+          },
+          "differenceFactor": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
           }
         }
       },
@@ -7637,6 +7900,16 @@
               },
               {
                 "$ref": "#/components/schemas/MethodScanPreview"
+              }
+            ]
+          },
+          "calibrationPreview": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodCalibrationPreview"
               }
             ]
           }

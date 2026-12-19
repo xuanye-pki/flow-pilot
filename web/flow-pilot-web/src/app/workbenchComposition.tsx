@@ -47,6 +47,13 @@ const recordedSpectrumPreviewPorts: RecordedSpectrumPreviewPorts = {
         createdAtUtc: item.createdAtUtc,
       }));
   },
+  async readReferencePin(acquisitionId) {
+    const artifact = await createHttpApiClient().getArtifactInfo(acquisitionId);
+    return artifact && !artifact.isPartial && artifact.pointCount >= 2 && artifact.pointCount <= 20_000 &&
+      artifact.byteLength > 0 && artifact.byteLength <= 4 * 1024 * 1024
+      ? { referenceAcquisitionId: acquisitionId, referenceArtifactId: artifact.artifactId,
+        referenceFormatId: artifact.formatId, referenceSha256: artifact.contentSha256.toLowerCase() } : null;
+  },
   renderCurve({ name, points, xUnit, yUnit }) {
     return <Box component="section" aria-label={name} sx={{ minWidth: 0 }}>
       <Typography variant="subtitle2">{name}</Typography>

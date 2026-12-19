@@ -190,6 +190,8 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
         : runMethodCommand(http.POST('/api/methods/validate', { body: payload, bodySerializer: () => serializeScanningQuantDraft(payload) })),
     previewScan: async (payload: ValidateMethodPayload, signal: AbortSignal): Promise<MethodValidationResult> =>
       runMethodCommand(http.POST('/api/methods/validate', { body: payload, signal })),
+    previewCalibration: async (payload: ValidateMethodPayload, signal: AbortSignal): Promise<MethodValidationResult> =>
+      runMethodCommand(http.POST('/api/methods/validate', { body: payload, signal, bodySerializer: () => serializeScanningQuantDraft(payload) })),
     publish: async (methodId: string, expectedDraftVersion: number, requestId: string): Promise<WavelengthScanMethodRevision> =>
       withReceipt(
         () => runMethodCommand(http.POST('/api/methods/{methodId}/revisions', {
@@ -211,5 +213,5 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
 }
 
 type FullMethodApiClient = ReturnType<typeof createMethodApiClient>;
-type OptionalMethodCommands = 'getCreateReceipt' | 'getPublishReceipt' | 'browseLibrary' | 'setFavorite' | 'listFolders' | 'createFolder' | 'renameFolder' | 'moveFolder' | 'getFolderPermissions' | 'getFolderDeleteImpact' | 'deleteFolder' | 'moveMethod' | 'getReferenceScanProfile' | 'getMethodArchivePreview' | 'archiveMethod' | 'previewScan';
+type OptionalMethodCommands = 'getCreateReceipt' | 'getPublishReceipt' | 'browseLibrary' | 'setFavorite' | 'listFolders' | 'createFolder' | 'renameFolder' | 'moveFolder' | 'getFolderPermissions' | 'getFolderDeleteImpact' | 'deleteFolder' | 'moveMethod' | 'getReferenceScanProfile' | 'getMethodArchivePreview' | 'archiveMethod' | 'previewScan' | 'previewCalibration';
 export type MethodApiClient = Omit<FullMethodApiClient, OptionalMethodCommands> & Partial<Pick<FullMethodApiClient, OptionalMethodCommands>>;

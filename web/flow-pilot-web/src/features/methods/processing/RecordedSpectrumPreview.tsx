@@ -14,11 +14,18 @@ import type { ProcessingStep } from './processingChains';
 type PreviewResponse = components['schemas']['MethodProcessingPreviewResponse'];
 type PreviewPoint = components['schemas']['SpectralPreviewPoint'];
 const api = createApiClient();
-type RecordedSource = { acquisitionId: string; label: string; createdAtUtc: string };
+export type RecordedSource = { acquisitionId: string; label: string; createdAtUtc: string };
+export type ReferencePin = {
+  referenceAcquisitionId: string;
+  referenceArtifactId: string;
+  referenceFormatId: string;
+  referenceSha256: string;
+};
 type Curve = { name: string; points: PreviewPoint[]; xUnit: string; yUnit: string };
 
 export interface RecordedSpectrumPreviewPorts {
   listSources: () => Promise<RecordedSource[]>;
+  readReferencePin?: (acquisitionId: string) => Promise<ReferencePin | null>;
   renderCurve: (curve: Curve) => ReactNode;
 }
 
@@ -85,8 +92,18 @@ export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
     {displayed?.error && <Alert severity="error">{displayed.error}</Alert>}
     {displayed?.data && (() => {
       const { data } = displayed;
+      const failedStep = steps.find(step => step.id === data.issue?.stepId);
       return <>
-        {data.issue && <Alert severity="warning">{data.issue.message}</Alert>}
+        {data.issue && <Alert severity="warning">
+          {failedStep ? `${failedStep.name}: ` : ''}
+          {data.issue.message}
+        </Alert>}
+        {data.references?.map(reference => <Stack key={reference.stepId} spacing={0.25}>
+          <Typography variant="caption" sx={{ overflowWrap: 'anywhere' }}>
+            Verified reference: {reference.artifactId}{reference.differenceFactor == null ? '' : ` · Factor ${reference.differenceFactor.toPrecision(8)}`}
+          </Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{reference.formatId} · SHA-256: {reference.contentSha256}</Typography>
+        </Stack>)}
         {data.output && <>
           {!data.rawOverlayCompatible && <Typography variant="caption" color="text.secondary">
             Derivative changes the ordinate scale, so the curves use separate axes. Preview scales by the first sampling interval in recorded point order.

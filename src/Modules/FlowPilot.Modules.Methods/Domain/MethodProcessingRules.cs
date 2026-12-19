@@ -87,6 +87,10 @@ internal static class MethodProcessingRules
                     if (!ValidParameter(step.Type, key, value))
                         Add("parameters", "InvalidProcessingParameters", "步骤参数不适用于此类型，或超出允许范围。");
 
+                if (step.Type is "Arithmetic" or "Difference" &&
+                    step.Parameters.Keys.Any(MethodSpectrumReference.IsPinField) && MethodSpectrumReference.Read(step.Parameters) is null)
+                    Add("parameters.referenceAcquisitionId", "InvalidProcessingReference", "请重新选择完整的参考谱版本。");
+
                 if (!step.Enabled) continue;
                 if (step.Type == "Smooth" && step.Parameters.GetValueOrDefault("overRange") == "true")
                 {
@@ -157,6 +161,9 @@ internal static class MethodProcessingRules
             ("Normalize", "zeroPoint") => value is "Off" or "Autozero" or "Manualzero",
             ("Arithmetic", "value") or ("Difference", "factor") => Number(out _),
             ("Arithmetic", "operator") => value is "+" or "-" or "*" or "/",
+            ("Arithmetic", "operand") => value is "Constant" or "Reference",
+            ("Difference", "autoFactor") => value is "true" or "false",
+            ("Arithmetic" or "Difference", _) when MethodSpectrumReference.IsPinField(key) => true,
             ("ConvertX", "unit") => value is "nm" or "cm-1" or "um" or "A" or "s" or "min" or "h",
             ("ConvertY", "unit") => value is "A" or "%T" or "%R" or "log(1/R)",
             ("ConvertX" or "Interpolate", "delta") or ("PeakTable", "threshold") => Positive(),

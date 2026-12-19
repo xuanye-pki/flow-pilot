@@ -61,9 +61,13 @@ export const stepTypes = {
   ] },
   Arithmetic: { label: 'Arithmetic', parameters: [
     { key: 'operator', label: 'Operator', initial: '+', options: ['+', '-', '*', '/'] },
-    { key: 'value', label: 'Operand', initial: '0.1' },
+    { key: 'operand', label: 'Operand source', initial: 'Constant', options: ['Constant', 'Reference'] },
+    { key: 'value', label: 'Constant', initial: '0.1', visible: params => params.operand !== 'Reference' },
   ] },
-  Difference: { label: 'Difference', parameters: [{ key: 'factor', label: 'Scale factor', initial: '1' }] },
+  Difference: { label: 'Difference', parameters: [
+    { key: 'autoFactor', label: 'Auto factor', initial: 'false', options: ['false', 'true'] },
+    { key: 'factor', label: 'Manual scale factor', initial: '1', visible: params => params.autoFactor !== 'true' },
+  ] },
   ConvertX: { label: 'Convert X', parameters: [
     { key: 'unit', label: 'X unit', initial: 'cm-1', options: ['nm', 'cm-1', 'um', 'A', 's', 'min', 'h'] }, delta,
   ] },
@@ -100,6 +104,7 @@ export function newProcessingStep(
   const { label, parameters }: { label: string; parameters: StepParameter[] } = stepTypes[type];
   const values = source ? { ...source.parameters } :
     Object.fromEntries(parameters.filter(({ initial }) => initial !== '').map(({ key, initial }) => [key, initial]));
+  if (!source && type === 'Difference') values.autoFactor = 'true';
   if (!source && (type === 'Smooth' || type === 'Normalize') && range) {
     values.start = String(range[0]);
     values.end = String(range[1]);

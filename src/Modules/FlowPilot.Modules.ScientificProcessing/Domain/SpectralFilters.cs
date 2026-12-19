@@ -5,13 +5,14 @@ namespace FlowPilot.Modules.ScientificProcessing.Domain;
 
 // Preview behavior sourced from Spectrum UV 95cca4f, utils/spectrumEngine.ts and processingChain.ts.
 // A preview preserves the raw data and never fills missing input with synthesized measurements.
-internal static class SpectralFilters
+internal static partial class SpectralFilters
 {
     private static readonly int[] FilterWidths = [5, 9, 13, 19, 25, 37, 49];
     private const int MaxSteps = 64;
 
     public static SpectralPreviewResult Preview(IReadOnlyList<SpectralPreviewPoint> input,
-        IReadOnlyList<SpectralPreviewStep> steps, Guid? through, CancellationToken ct)
+        IReadOnlyList<SpectralPreviewStep> steps, Guid? through, CancellationToken ct,
+        string? xUnit, string? yUnit, IReadOnlyDictionary<Guid, SpectralPreviewReferenceInput>? references)
     {
         if (input.Count is 0 or > SpectralFilterPreview.MaxInputPoints ||
             input.Any(point => point.Y is not { } y || !double.IsFinite(y) || !double.IsFinite(point.X)))
@@ -25,6 +26,7 @@ internal static class SpectralFilters
         var xMin = input.Min(point => point.X);
         var xMax = input.Max(point => point.X);
         var canOverlay = true;
+        var referenceUses = new List<SpectralPreviewReferenceUse>();
         var previous = new Dictionary<Guid, bool>();
         foreach (var step in steps)
         {
@@ -57,6 +59,28 @@ internal static class SpectralFilters
                             CheckKeys(parameters, "value", "flag", "start", "end", "abscissaPoint", "zeroPoint", "manualVal");
                             yValues = Normalize(input, yValues, parameters, xMin, xMax);
                             break;
+                        case "Arithmetic" or "Difference":
+                            if (step.Type == "Arithmetic" && Choice(parameters, "operand", "Constant", "Reference") == "Constant")
+                            {
+                                CheckKeys(parameters, "operator", "operand", "value", "referenceAcquisitionId", "referenceArtifactId",
+                                    "referenceFormatId", "referenceSha256");
+                                yValues = ArithmeticConstant(yValues, parameters);
+                                break;
+                            }
+                            CheckKeys(parameters, step.Type == "Arithmetic"
+                                ? ["operator", "operand", "value", "referenceAcquisitionId", "referenceArtifactId", "referenceFormatId", "referenceSha256"]
+                                : ["autoFactor", "factor", "referenceAcquisitionId", "referenceArtifactId", "referenceFormatId", "referenceSha256"]);
+                            if (!canOverlay)
+                                return Failure("PreviewReferenceUnitMismatch", "A reference cannot be combined with a derived ordinate.", step.Id);
+                            var reference = references?.GetValueOrDefault(step.Id);
+                            if (reference?.Issue is { } issue)
+                                return Failure(issue.Code, issue.Message, step.Id);
+                            if (reference?.Spectrum is not { } operand)
+                                return Failure("PreviewReferenceRequired", "Choose a sealed reference spectrum for this step.", step.Id);
+                            var (transformed, factor) = ArithmeticReference(input, yValues, operand, xUnit, yUnit, step);
+                            yValues = transformed;
+                            referenceUses.Add(new(step.Id, factor));
+                            break;
                         default:
                             return Failure("PreviewUnsupportedOperator", $"{step.Type} is not supported in this preview.", step.Id);
                     }
@@ -70,7 +94,8 @@ internal static class SpectralFilters
             }
             if (step.Id == through) break;
         }
-        return new(input.Select((point, index) => new SpectralPreviewPoint(point.X, yValues[index])).ToArray(), canOverlay);
+        return new(input.Select((point, index) => new SpectralPreviewPoint(point.X, yValues[index])).ToArray(), canOverlay,
+            ReferenceUses: referenceUses.Count == 0 ? null : referenceUses);
     }
 
     private static double[] Smooth(IReadOnlyList<SpectralPreviewPoint> input, double[] yValues,

@@ -20,6 +20,7 @@ import { FormGrid } from '../../../shared/ui/forms/FormLayout';
 import Switch from '@mui/material/Switch';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import { RecordedSpectrumPreview, type RecordedSpectrumPreviewPorts } from './RecordedSpectrumPreview';
+import { ProcessingReferenceField, referenceFields, referenceRequired } from './ProcessingReferenceField';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
 import type { MethodIssueLocation } from '../MethodIssuesInspector';
 import {
@@ -57,6 +58,8 @@ function stepSummary(step: ProcessingStep): string {
   if (step.type === 'Normalize')
     return `Target ${value ?? '1'} · ${flag === 'AbscissaPoint' ? 'At point' : 'Maximum'}${zeroPoint && zeroPoint !== 'Off' ? ` · ${parameterOptionLabel(zeroPoint)}` : ''}`;
   if (step.type === 'Equation' && variableName) return variableName;
+  if (step.type === 'Arithmetic') return `Sample ${step.parameters.operator ?? '+'} ${step.parameters.operand === 'Reference' ? 'Reference' : value ?? '0.1'}`;
+  if (step.type === 'Difference') return `Reference · ${step.parameters.autoFactor === 'true' ? 'Auto factor' : `Scale ${step.parameters.factor ?? '1'}`}`;
   return Object.values(step.parameters).filter(Boolean).join(' · ') || (stepTypes[step.type as StepType]?.label ?? step.type);
 }
 
@@ -80,7 +83,7 @@ export function ProcessingChainSection({
   const configuration = value ?? emptyProcessing;
   const steps = configuration[chain];
   const recordedPreview = chain === 'preProcessChain' && steps.some((step) =>
-    ['Smooth', 'Derivative', 'Normalize'].includes(step.type)) ? previewPorts : undefined;
+    ['Smooth', 'Derivative', 'Normalize', 'Arithmetic', 'Difference'].includes(step.type)) ? previewPorts : undefined;
   const allSteps = [...configuration.preProcessChain, ...configuration.postProcessChain];
   const types = allowedStepTypes(methodType, chain);
   const selectedIndex = Math.max(0, steps.findIndex(({ id }) => id === selectedId));
@@ -249,6 +252,8 @@ export function ProcessingChainSection({
                 slotProps={{ htmlInput: { maxLength: 100, 'data-processing-field': 'name' } }} />
               {selectedSpec?.parameters.filter((parameter) => parameter.visible?.(selected.parameters) ?? true).map((parameter) => {
                 const current = selected.parameters[parameter.key] ?? parameter.initial;
+                const options = selected.type === 'Arithmetic' && parameter.key === 'operator' && selected.parameters.operand === 'Reference'
+                  ? ['+', '-'] : parameter.options;
                 const set = (value: string) => edit(selected.id, {
                   parameters: { ...selected.parameters, [parameter.key]: value },
                 });
@@ -257,19 +262,27 @@ export function ProcessingChainSection({
                     slotProps={{ input: { 'data-processing-field': 'parameters.overRange' } as HTMLAttributes<HTMLInputElement> }}
                     onChange={(_, checked) => set(String(checked))} />} />;
                 return <TextField
-                  key={parameter.key} label={parameter.label} size="small" select={Boolean(parameter.options)}
+                  key={parameter.key} label={parameter.label} size="small" select={Boolean(options)}
                   value={current} sx={formControlSx}
                   error={Boolean(fieldErrors[`${activePath}.parameters`] || fieldErrors[`${activePath}.parameters.${parameter.key}`])}
                   onChange={(event) => set(event.target.value)}
-                  slotProps={parameter.options
+                  slotProps={options
                     ? { select: { SelectDisplayProps: { 'data-processing-field': `parameters.${parameter.key}` } as HTMLAttributes<HTMLDivElement> } }
                     : { htmlInput: { maxLength: 100, 'data-processing-field': `parameters.${parameter.key}` } }}>
-                  {parameter.options?.map((option) => <MenuItem key={option} value={option}>{parameterOptionLabel(option)}</MenuItem>)}
-                  {parameter.options && current && !parameter.options.includes(current) &&
+                  {options?.map((option) => <MenuItem key={option} value={option}>{parameterOptionLabel(option)}</MenuItem>)}
+                  {options && current && !options.includes(current) &&
                     <MenuItem value={current} disabled>{current} (unsupported)</MenuItem>}
                 </TextField>;
               })}
             </FormGrid>
+            {previewPorts && referenceRequired(selected.type, selected.parameters) && <ProcessingReferenceField
+              key={selected.id} params={selected.parameters} ports={previewPorts}
+              error={fieldErrors[`${activePath}.parameters.referenceAcquisitionId`]}
+              onPin={pin => {
+                const parameters = { ...selected.parameters };
+                for (const key of referenceFields) delete parameters[key];
+                edit(selected.id, { parameters: { ...parameters, ...pin } });
+              }} />}
             <Box component="fieldset" tabIndex={-1} data-processing-field="dependsOn" sx={{ border: '1px solid var(--wb-rule)', m: 0, px: 1, borderRadius: 1, minWidth: 0 }}>
               <Typography component="legend" variant="caption" sx={{ px: 0.5 }}>References to earlier steps</Typography>
               {candidateIds.size === 0 && invalidDependencies.length === 0 &&
@@ -309,7 +322,7 @@ export function ProcessingChainSection({
           </Typography>}
           {selected && <>
             <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{selected.name || '(Unnamed step)'} · {selected.enabled ? 'Active' : 'Disabled'}</Typography>
-            {Object.entries(selected.parameters).map(([key, value]) =>
+            {Object.entries(selected.parameters).filter(([key]) => !referenceFields.some(field => field === key)).map(([key, value]) =>
               <Typography key={key} variant="caption" sx={{ overflowWrap: 'anywhere' }}>{key}: {value || '—'}</Typography>)}
             <Typography variant="subtitle2">Downstream order</Typography>
             {later.length ? later.map((step) => <Typography key={step.id} variant="body2" sx={{ overflowWrap: 'anywhere' }}>

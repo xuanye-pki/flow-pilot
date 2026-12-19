@@ -2,6 +2,8 @@ using System.Text.Json.Serialization;
 using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.Methods.Contracts;
 using FlowPilot.Modules.ScientificProcessing.Contracts;
+using FlowPilot.Modules.ScientificData.Contracts.SpFormat;
+using FlowPilot.Modules.ScientificData.Contracts.Storage;
 using Microsoft.AspNetCore.Mvc;
 using ApiErrorResponse = FlowPilot.Server.Endpoints.AcquisitionEndpoints.ApiErrorResponse;
 
@@ -48,11 +50,115 @@ internal static class MethodProcessingPreviewEndpoints
             double.IsFinite(point.SignalValue) ? point.SignalValue : null)).ToArray();
         var steps = request.Steps.Select(step => new SpectralPreviewStep(step.Id, step.Type, step.Enabled,
             step.DependsOn, step.Parameters)).ToArray();
-        var result = SpectralFilterPreview.Calculate(raw, steps, request.ThroughStepId, ct);
+        var references = new Dictionary<Guid, SpectralPreviewReferenceInput>();
+        var pins = new Dictionary<Guid, MethodSpectrumReference>();
+        var cache = new Dictionary<MethodSpectrumReference, SpectralPreviewReferenceInput>();
+        // Only read the requested prefix and reuse the same verified artifact within a preview.
+        if (request.ThroughStepId is null || steps.Any(step => step.Id == request.ThroughStepId))
+        {
+            foreach (var step in steps)
+            {
+                if (step.Enabled && MethodSpectrumReference.RequiresReference(step.Type, step.Parameters))
+                {
+                    var pin = MethodSpectrumReference.Read(step.Parameters);
+                    if (pin is null)
+                    {
+                        references[step.Id] = step.Parameters.Keys.Any(MethodSpectrumReference.IsPinField)
+                            ? ReferenceIssue("PreviewReferencePinInvalid", "The reference pin is incomplete or invalid. Select it again.")
+                            : ReferenceIssue("PreviewReferenceRequired", "Choose a sealed reference spectrum for this step.");
+                    }
+                    else
+                    {
+                        pins[step.Id] = pin;
+                        if (!cache.TryGetValue(pin, out var input))
+                        {
+                            input = cache.Count < 8
+                                ? await ReadReferenceAsync(pin, measurement, services.GetService<IManagedSpectrumStorage>(),
+                                    services.GetService<ISpSpectrumCodec>(), ct)
+                                : ReferenceIssue("PreviewReferenceLimit", "A preview can use up to eight distinct reference artifacts.");
+                            if (cache.Count < 8) cache.Add(pin, input);
+                        }
+                        references[step.Id] = input;
+                    }
+                }
+                if (step.Id == request.ThroughStepId) break;
+            }
+        }
+        var result = SpectralFilterPreview.Calculate(raw, steps, request.ThroughStepId, ct, spectrum.XUnit, spectrum.YUnit, references);
+        var used = result.ReferenceUses?.Select(use =>
+        {
+            var pin = pins[use.StepId];
+            return new MethodProcessingReferenceEvidence(use.StepId, pin.AcquisitionId, pin.ArtifactId, pin.FormatId,
+                pin.ContentSha256, use.DifferenceFactor);
+        }).ToArray();
 
         return Results.Ok(new MethodProcessingPreviewResponse(request.AcquisitionId, artifact,
-            spectrum.XUnit, spectrum.YUnit, raw, result.Output, result.RawOverlayCompatible, result.Issue));
+            spectrum.XUnit, spectrum.YUnit, raw, result.Output, result.RawOverlayCompatible, result.Issue, used));
     }
+
+    private static async Task<SpectralPreviewReferenceInput> ReadReferenceAsync(MethodSpectrumReference pin,
+        IMeasurementAcquisitionService measurement, IManagedSpectrumStorage? storage, ISpSpectrumCodec? codec, CancellationToken ct)
+    {
+        if (storage is null || codec is null)
+            return ReferenceIssue("PreviewReferenceUnavailable", "Managed reference storage is unavailable.");
+        var recorded = await measurement.GetAcquisitionAsync(pin.AcquisitionId, ct);
+        if (recorded is null)
+            return ReferenceIssue("PreviewReferenceUnavailable", "The pinned reference acquisition is unavailable.");
+        if (recorded.ArtifactId != pin.ArtifactId)
+            return ReferenceIssue("PreviewReferenceChanged", "The pinned acquisition no longer identifies this artifact.");
+        if (recorded.State != AcquisitionState.Completed || recorded.CoverageState != SpectrumCoverageState.Full ||
+            recorded.OperationId is null || recorded.ReceivedPointCount is < 2 or > SpectralFilterPreview.MaxInputPoints)
+            return ReferenceIssue("PreviewReferenceIncomplete", "The reference must be a complete saved spectrum of 2–20,000 points.");
+
+        var artifact = await storage.GetArtifactAsync(pin.ArtifactId, ct);
+        if (artifact is null)
+            return ReferenceIssue("PreviewReferenceUnavailable", "The pinned reference artifact is unavailable.");
+        if (!string.Equals(artifact.ContentSha256, pin.ContentSha256, StringComparison.OrdinalIgnoreCase) ||
+            artifact.FormatId != pin.FormatId)
+            return ReferenceIssue("PreviewReferenceChanged", "The reference format or content digest no longer matches the saved pin.");
+        if (artifact.IsPartial || artifact.FormatId != ManagedStorageOptions.DefaultArtifactFormatId ||
+            artifact.PointCount != recorded.ReceivedPointCount || artifact.ByteLength is <= 0 or > 4 * 1024 * 1024)
+            return ReferenceIssue("PreviewReferenceIncomplete", "The pinned reference is incomplete or exceeds the supported preview size.");
+
+        try
+        {
+            // Owner checks bytes against its stored digest. Never process staged fallback data or another spectrum.
+            if (await storage.ReadArtifactBytesAsync(pin.ArtifactId, ct) is not { } source)
+                return ReferenceIssue("PreviewReferenceUnavailable", "The pinned reference file is unavailable.");
+            if (source.Artifact.FormatId != pin.FormatId || source.Artifact.PointCount != artifact.PointCount ||
+                source.Artifact.ByteLength != artifact.ByteLength || source.Content.Length != artifact.ByteLength ||
+                !string.Equals(source.Artifact.ContentSha256, pin.ContentSha256, StringComparison.OrdinalIgnoreCase))
+                return ReferenceIssue("PreviewReferenceChanged", "The reference no longer matches the saved pin.");
+            var doc = codec.Decode(source.Content);
+            var metadata = doc.AcquisitionMetadata;
+            if (metadata is null || metadata.IsPartial || metadata.ReceivedPointCount != artifact.PointCount ||
+                !Guid.TryParse(metadata.AcquisitionId, out var acquisition) || acquisition != pin.AcquisitionId ||
+                !Guid.TryParse(metadata.OperationId, out var operation) || operation != recorded.OperationId ||
+                !doc.DSets.TryGetValue(SpDSetNames.Spectrum, out var data) ||
+                data.X.Values.Length != artifact.PointCount || data.Y.Values.Length != artifact.PointCount)
+                return ReferenceIssue("PreviewReferenceIntegrity", "The pinned spectrum does not match its immutable acquisition provenance.");
+            var unit = data.Y.UnitType switch
+            {
+                SpUnitType.Absorbance => "A",
+                SpUnitType.PercentTransmittance => "%T",
+                _ => null,
+            };
+            if (data.X.UnitType != SpUnitType.Nanometer || unit is null)
+                return ReferenceIssue("PreviewReferenceUnitMismatch", "Only saved wavelength spectra in Absorbance or %T can be used as references.");
+            return new(new("nm", unit, data.X.Values.Zip(data.Y.Values,
+                (x, y) => new SpectralPreviewPoint(x, y)).ToArray()));
+        }
+        catch (FileNotFoundException)
+        {
+            return ReferenceIssue("PreviewReferenceUnavailable", "The pinned reference file is unavailable.");
+        }
+        catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException or FormatException)
+        {
+            return ReferenceIssue("PreviewReferenceIntegrity", "The pinned reference cannot be verified or decoded.");
+        }
+    }
+
+    private static SpectralPreviewReferenceInput ReferenceIssue(string code, string message) => new(null, new(code, message));
 
     private static IResult IncompleteSpectrum() =>
         Results.UnprocessableEntity(new ApiErrorResponse("PreviewSpectrumIncomplete",
@@ -66,5 +172,9 @@ internal static class MethodProcessingPreviewEndpoints
     internal sealed record MethodProcessingPreviewResponse(
         Guid AcquisitionId, Guid ArtifactId, string XUnit, string YUnit,
         IReadOnlyList<SpectralPreviewPoint> Raw, IReadOnlyList<SpectralPreviewPoint>? Output,
-        bool RawOverlayCompatible, SpectralPreviewIssue? Issue);
+        bool RawOverlayCompatible, SpectralPreviewIssue? Issue,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodProcessingReferenceEvidence>? References);
+
+    internal sealed record MethodProcessingReferenceEvidence(Guid StepId, Guid AcquisitionId, Guid ArtifactId,
+        string FormatId, string ContentSha256, double? DifferenceFactor);
 }

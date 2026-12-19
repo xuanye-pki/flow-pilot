@@ -1,0 +1,134 @@
+import { compareNumberDrafts, parseNumberDraft, shiftDecimal } from '../../shared/ui/inputs/numberDraft';
+import type { components } from '../../infrastructure/http/generated/schema';
+import type { MethodValidationIssue } from './methodApi';
+import type { SampleTemplate } from './methodSampleTemplate';
+
+export type CalibrationSettings = components['schemas']['MethodCalibrationSettings'];
+export type CalibrationStandard = components['schemas']['MethodCalibrationStandard'];
+export type CalibrationPreview = components['schemas']['MethodCalibrationPreview'];
+export type CalibrationFields = Omit<CalibrationSettings, 'recalDays' | 'standardLevel'> & { recalDaysInput: string; standardLevel: string };
+
+const prefix = 'configuration.calibration.';
+export const calibrationField = (field: string) => prefix + field;
+export const responseField = (id: string) => calibrationField(`standards.${id}.response`);
+export const calibrationDetailFields = new Set(['factor', 'slope', 'intercept', 'standards', 'standardLevel']);
+export const calibrationSection = (path: string) => path.startsWith(prefix)
+  ? (calibrationDetailFields.has(path.slice(prefix.length).split('.')[0]!) ? 'calibration' : 'quant')
+  : undefined;
+
+export const defaultCalibration: CalibrationSettings = {
+  type: 'MultiStandard', curveType: 'Linear', forceZero: false, factor: '50', slope: '1', intercept: '0',
+  forceRecalibration: true, recalDays: 7, checkR2: true, r2Limit: '0.995',
+  checkStandardTolerance: true, standardTolerance: '5', checkControlTolerance: true, controlTolerance: '10',
+  allowExtrapolation: false, standardLevel: null, standards: [],
+};
+
+export function calibrationFields(settings = defaultCalibration): CalibrationFields {
+  const { recalDays, standardLevel, ...rest } = settings;
+  return { ...rest, recalDaysInput: String(recalDays), standardLevel: standardLevel ?? '' };
+}
+
+const maxCoefficient = '79228162514264337593543950335';
+export function exactCalibrationNumber(raw: string): string | null {
+  if (raw.length > 64 || parseNumberDraft(raw, { allowScientificNotation: true }).status !== 'valid') return null;
+  const canonical = shiftDecimal(raw, 0);
+  if (canonical === null) return null;
+  const [whole, fraction = ''] = canonical.replace(/^-/, '').split('.');
+  const digits = (whole + fraction).replace(/^0+/, '');
+  return fraction.length > 28 || digits.length > 29 || (digits.length === 29 && digits > maxCoefficient) ? null : canonical;
+}
+
+export function standardRows(template: SampleTemplate | null | undefined, fields: CalibrationFields) {
+  const entries = new Map(fields.standards.map(entry => [entry.rowId, entry]));
+  return (template?.rows ?? []).filter(row => row.type === 'Standard').map(row => ({
+    row, concentration: exactCalibrationNumber(row.concentration?.trim() ?? ''),
+    response: entries.get(row.id)?.response ?? '',
+    excluded: entries.get(row.id)?.excluded ?? false,
+  }));
+}
+
+export function standardLevels(rows: ReturnType<typeof standardRows>, fields: CalibrationFields) {
+  const levels = [...new Set(rows.flatMap(({ excluded, concentration }) =>
+    !excluded && concentration !== null && Number(concentration) > 0 ? [concentration] : []))];
+  const wanted = exactCalibrationNumber(fields.standardLevel);
+  return { levels, selected: wanted !== null && levels.includes(wanted) ? wanted : levels[0] ?? '' };
+}
+
+export function setStandard(fields: CalibrationFields, rowId: string, patch: Partial<Pick<CalibrationStandard, 'response' | 'excluded'>>): CalibrationFields {
+  const current = fields.standards.find(entry => entry.rowId === rowId) ?? { rowId, response: null, excluded: false };
+  const updated = { ...current, ...patch };
+  const standards = fields.standards.filter(entry => entry.rowId !== rowId);
+  if (updated.response || updated.excluded) standards.push(updated);
+  return { ...fields, standards };
+}
+
+export function parseCalibration(fields: CalibrationFields, template: SampleTemplate | null | undefined,
+  saved = defaultCalibration): { settings: CalibrationSettings | null; issues: MethodValidationIssue[] } {
+  const issues: MethodValidationIssue[] = [];
+  const check = (key: string, valid: boolean, message: string) => {
+    if (!valid) issues.push({ severity: 'error', field: calibrationField(key), code: 'InvalidMethodCalibration', message });
+  };
+  const { recalDaysInput, standardLevel, standards: workingStandards, ...parameters } = fields;
+  const recalDays = Number(recalDaysInput);
+  check('recalDays', parseNumberDraft(recalDaysInput, { integer: true, min: 1, max: 365 }).status === 'valid',
+    '重校准周期须为 1–365 天。');
+  check('type', ['MultiStandard', 'SingleStandard', 'Factor', 'SlopeIntercept'].includes(fields.type), '请选择校准类型。');
+  check('curveType', ['Linear', 'Quadratic', 'Cubic'].includes(fields.curveType), '请选择曲线拟合类型。');
+  const r2 = exactCalibrationNumber(fields.r2Limit);
+  check('r2Limit', r2 !== null && Number(r2) > 0 && (compareNumberDrafts(r2, '1') ?? 1) <= 0, 'R² 阈值必须大于 0 且不超过 1。');
+  for (const [key, label] of [['standardTolerance', '标准容差'], ['controlTolerance', '质控容差']] as const) {
+    const value = exactCalibrationNumber(fields[key]);
+    check(key, value !== null && Number(value) > 0, label + '必须大于 0%。');
+  }
+
+  // A partial inactive coefficient remains in the working copy, not in persisted settings.
+  for (const [key, active, label] of [
+    ['factor', fields.type === 'Factor', '因子必须为有效数值，启用时不能为 0。'],
+    ['slope', fields.type === 'SlopeIntercept', '斜率必须为有效数值，启用时不能为 0。'],
+    ['intercept', fields.type === 'SlopeIntercept', '请输入有效截距。'],
+  ] as const) {
+    const text = exactCalibrationNumber(fields[key]);
+    if (active) check(key, text !== null && (key === 'intercept' || Number(text) !== 0), label);
+    else if (text === null) parameters[key] = saved[key];
+  }
+
+  const rows = standardRows(template, fields);
+  const { selected } = standardLevels(rows, fields);
+  const standards: CalibrationStandard[] = [];
+  const lastResponses = new Map(saved.standards.map(entry => [entry.rowId, entry.response]));
+  for (const rowState of rows) {
+    const { row, response, excluded } = rowState;
+    if (!response && !excluded) continue;
+    const valid = !response || exactCalibrationNumber(response) !== null;
+    if (!inactiveStandard(rowState, fields, selected))
+      check(`standards.${row.id}.response`, valid, '请输入有效标准响应或留空。');
+    const persisted = valid ? response || null : lastResponses.get(row.id) ?? null;
+    if (persisted !== null || excluded) standards.push({ rowId: row.id, response: persisted, excluded });
+  }
+  const selectedInput = exactCalibrationNumber(standardLevel);
+  const currentLevel = fields.type === 'SingleStandard'
+    ? (selectedInput === selected ? standardLevel : selected || null)
+    : (selectedInput !== null && Number(selectedInput) > 0 ? standardLevel : null);
+  return { settings: issues.length ? null : { ...parameters, recalDays, standardLevel: currentLevel, standards }, issues };
+}
+
+function inactiveStandard(row: ReturnType<typeof standardRows>[number], fields: CalibrationFields, selected: string) {
+  return row.excluded || (fields.type === 'SingleStandard' && Boolean(selected) && row.concentration !== selected);
+}
+
+export function preserveInactiveCalibration(saved: CalibrationFields, working: CalibrationFields,
+  template: SampleTemplate | null | undefined): CalibrationFields {
+  const rows = standardRows(template, working);
+  const { selected } = standardLevels(rows, working);
+  let preserved = saved;
+  for (const row of rows) {
+    if (row.response && exactCalibrationNumber(row.response) === null && inactiveStandard(row, working, selected))
+      preserved = setStandard(preserved, row.row.id, { response: row.response });
+  }
+  return {
+    ...preserved,
+    ...(saved.type !== 'Factor' && exactCalibrationNumber(working.factor) === null ? { factor: working.factor } : {}),
+    ...(saved.type !== 'SlopeIntercept' && exactCalibrationNumber(working.slope) === null ? { slope: working.slope } : {}),
+    ...(saved.type !== 'SlopeIntercept' && exactCalibrationNumber(working.intercept) === null ? { intercept: working.intercept } : {}),
+  };
+}

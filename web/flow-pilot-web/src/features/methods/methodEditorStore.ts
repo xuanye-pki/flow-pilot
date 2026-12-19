@@ -1,4 +1,5 @@
 import { consistentTimeDriveProjection, defaultTimeDrive, readTimeDriveDraft, timeDriveFieldsFromConfiguration, type TimeDriveConfiguration, type TimeDriveDecimalText, type TimeDriveFields } from './timeDriveDraft';
+import { calibrationFields, defaultCalibration, parseCalibration, preserveInactiveCalibration, type CalibrationFields } from './calibrationDraft';
 import { defaultScanningQuant, fieldsFromQuant, hasConsistentQuantProjection, parseScanningQuant, quantAfterSave, type ScanningQuantConfiguration, type ScanningQuantDecimalText, type ScanningQuantFields } from './scanningQuantDraft';
 import { defaultThermalStage, readThermalDraft, readThermalWavelength, supportsOfflineThermal, thermalDraftFrom, type ThermalConfiguration, type ThermalDraftRow } from './thermalRamp';
 import { cycleFieldsFromSettings, defaultCycleFields, parseCycleDraft, type ScanCycleDraftFields } from './scanCycleDraft';
@@ -88,6 +89,7 @@ export interface MethodFormFields extends ScanCycleDraftFields {
   scanningQuant?: ScanningQuantFields;
   thermalWavelengthInput?: string;
   thermalRows?: readonly ThermalDraftRow[];
+  calibration?: CalibrationFields;
   accessories?: MethodAccessories | null;
   startWavelengthInput: string;
   endWavelengthInput: string;
@@ -236,7 +238,8 @@ export function fieldsFromDetail(detail: EditableMethodDetail): MethodFormFields
       startWavelengthInput: exact?.startWavelengthNm ?? String(a.startWavelengthNm),
       endWavelengthInput: exact?.endWavelengthNm ?? String(a.endWavelengthNm),
       intervalInput: exact?.intervalNm ?? (shiftDecimal(String(a.intervalNm), 0) ?? String(a.intervalNm)),
-      scanningQuant: fieldsFromQuant(detail.configuration, exact) };
+      scanningQuant: fieldsFromQuant(detail.configuration, exact),
+      calibration: detail.configuration.calibration ? calibrationFields(detail.configuration.calibration) : undefined };
   }
   if (detail.configuration.methodType === 'ThermalDenaturation') {
     const config = detail.configuration;
@@ -314,11 +317,13 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
 
   if (base.methodType === 'ScanningQuant') {
     const parsed = parseScanningQuant(base, fields, fields.scanningQuant ?? fieldsFromQuant(base));
-    issues.push(...parsed.issues);
+    const calibration = fields.calibration ? parseCalibration(fields.calibration, fields.sampleTemplate, base.calibration ?? undefined) : null;
+    issues.push(...parsed.issues, ...(calibration?.issues ?? []));
     return { name: trimmedName, description: fields.description.trim() || null, issues,
       scanningQuantDecimalText: parsed.decimalText,
       configuration: !parsed.configuration || issues.length ? null : {
         ...parsed.configuration,
+        ...(calibration?.settings ? { calibration: calibration.settings } : {}),
         ...(fields.sampleTemplate === undefined ? {} : { sampleTemplate: fields.sampleTemplate }),
         ...(fields.processing === undefined ? {} : { processing: fields.processing }),
         ...(fields.accessories === undefined ? {} : { accessories: fields.accessories }),
@@ -775,6 +780,8 @@ export function createMethodEditorController(
           ...savedFields,
           ...(savedFields.scanningQuant && prev.fields.scanningQuant
             ? { scanningQuant: quantAfterSave(savedFields.scanningQuant, prev.fields.scanningQuant) } : {}),
+          ...(savedFields.calibration && prev.fields.calibration
+            ? { calibration: preserveInactiveCalibration(savedFields.calibration, prev.fields.calibration, savedFields.sampleTemplate) } : {}),
           // A hidden, unfinished interval is a local edit, never a persisted timing value.
           ...(!parseCycleDraft(prev.fields).timed && parseNumberDraft(prev.fields.cycleIntervalInput, { min: 1 }).status !== 'valid'
             ? { cycleIntervalInput: prev.fields.cycleIntervalInput } : {}),
@@ -862,6 +869,23 @@ export function createMethodEditorController(
         : null });
     } catch {
       if (!signal.aborted && store.getState().editSeq === state.editSeq) store.setState({ scanPreview: null });
+    }
+  }
+
+  async function requestCalibrationPreview(signal: AbortSignal) {
+    const state = store.getState();
+    if (signal.aborted || state.loadState !== 'ready' || state.detail?.configuration.methodType !== 'ScanningQuant' || !api.previewCalibration) return null;
+    const parsed = parseDraftInputs(state.fields, state.detail.configuration, true);
+    if (parsed.configuration?.methodType !== 'ScanningQuant') return null;
+    try {
+      const result = await api.previewCalibration({
+        name: '校准预览', description: null, scanningQuantDecimalText: parsed.scanningQuantDecimalText,
+        configuration: { ...parsed.configuration, calibration: parsed.configuration.calibration ?? defaultCalibration,
+          accessories: undefined, processing: undefined },
+      }, signal);
+      return signal.aborted || store.getState().editSeq !== state.editSeq ? null : result.calibrationPreview ?? null;
+    } catch {
+      return null;
     }
   }
 
@@ -1207,6 +1231,7 @@ export function createMethodEditorController(
     },
     validate,
     requestScanPreview,
+    requestCalibrationPreview,
     publish,
     dismissConflictDialog,
     reopenConflictDialog,

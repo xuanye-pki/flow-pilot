@@ -1,0 +1,102 @@
+using System.Text.Json;
+using FlowPilot.Modules.ScientificProcessing.Contracts;
+
+namespace FlowPilot.Tests.ScientificProcessing;
+
+public sealed class SpectralReferencePreviewTests
+{
+    private static readonly Fixture Cases = JsonSerializer.Deserialize<Fixture>(
+        File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "spectral-reference-preview.json")),
+        new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+
+    [Fact]
+    public void FrozenReferenceVectorsPreserveSampleAndReferenceArrays()
+    {
+        var originalSample = Cases.Sample.ToArray();
+        var originalReference = Cases.Reference.ToArray();
+        foreach (var vector in Cases.Vectors)
+        {
+            var step = Step(vector.Type, vector.Parameters);
+            var result = Calculate(step, reference: new("nm", "Abs", Cases.Reference));
+            Assert.Null(result.Issue);
+            Assert.Equal(vector.Expected, result.Output!.Select(point => point.Y!.Value));
+            Assert.Equal(Cases.Sample.Select(p => p.X), result.Output!.Select(p => p.X));
+            Assert.Equal(vector.Factor, result.ReferenceUses?.Single().DifferenceFactor);
+            Assert.Equal(originalSample, Cases.Sample);
+            Assert.Equal(originalReference, Cases.Reference);
+        }
+    }
+
+    [Fact]
+    public void AReferenceIsResampledIndependentlyOnEachSampleGridInItsOriginalOrder()
+    {
+        var step = Step("Difference", new() { ["autoFactor"] = "true" });
+        var reverseReference = Cases.Reference.Reverse().ToArray();
+        var reference = new SpectralPreviewReference("nm", "A", reverseReference);
+        var one = Calculate(step, reference: reference);
+        var samples = new Dictionary<string, IReadOnlyList<SpectralPreviewPoint>>
+        {
+            ["sample-b"] = [new(200, 1), new(220, 3)], ["sample-a"] = Cases.Sample,
+        };
+        var byId = samples.ToDictionary(pair => pair.Key, pair => Calculate(step, pair.Value, reference));
+        Assert.Equal(new[] { 0d, 0d }, byId["sample-b"].Output!.Select(p => p.Y!.Value));
+        Assert.Equal(2d, byId["sample-b"].ReferenceUses!.Single().DifferenceFactor);
+        Assert.Equal(one.Output, byId["sample-a"].Output);
+        Assert.Equal(one.ReferenceUses, byId["sample-a"].ReferenceUses);
+    }
+
+    [Fact]
+    public void NoDerivedResultForMissingUnitsCoordinatesOutsideRangeOrAnUnsupportedZeroDivisor()
+    {
+        var step = Step("Arithmetic", new() { ["operand"] = "Reference", ["operator"] = "-" });
+        AssertFailure(Calculate(step), "PreviewReferenceRequired", step);
+        AssertFailure(Calculate(step, reference: new("nm", "%T", Cases.Reference)), "PreviewReferenceUnitMismatch", step);
+        AssertFailure(Calculate(step, reference: new("s", "A", Cases.Reference)), "PreviewReferenceUnitMismatch", step);
+        AssertFailure(Calculate(step, reference: new("nm", "A", [new(201, 1), new(220, 2)])), "PreviewReferenceRange", step);
+        AssertFailure(Calculate(step, reference: new("nm", "A", [new(200, 1), new(220, 2), new(220, 3)])), "PreviewReferenceCoordinates", step);
+        AssertFailure(Calculate(step, reference: new("nm", "A", [new(200, 1), new(220, null)])), "PreviewReferenceCoordinates", step);
+        var division = Step("Arithmetic", new() { ["operand"] = "Reference", ["operator"] = "/" });
+        AssertFailure(Calculate(division, reference: new("nm", "A", [new(200, 0), new(220, 1)])), "PreviewReferenceDivisionUnsupported", division);
+        var scalar = Step("Arithmetic", new() { ["operator"] = "/", ["value"] = "0" });
+        AssertFailure(Calculate(scalar), "PreviewDivideByZero", scalar);
+        var derivative = Step("Derivative", new() { ["order"] = "1", ["width"] = "5" });
+        AssertFailure(SpectralFilterPreview.Calculate(Cases.Sample, [derivative, step], xUnit: "nm", yUnit: "A",
+            references: new Dictionary<Guid, SpectralPreviewReferenceInput> { [step.Id] = new(new("nm", "A", Cases.Reference)) }),
+            "PreviewReferenceUnitMismatch", step);
+    }
+
+    [Fact]
+    public void AutoFactorClampsAndReferenceEndpointsDoNotExtrapolate()
+    {
+        var step = Step("Difference", new() { ["autoFactor"] = "true" });
+        var constant = new SpectralPreviewReference("nm", "A", [new(200, 0.5), new(220, 0.5)]);
+        var near = Calculate(step, [new(199.9999995, 4), new(220.0000005, 4)], constant);
+        Assert.Equal(5d, near.ReferenceUses!.Single().DifferenceFactor);
+        Assert.Equal(new[] { 1.5, 1.5 }, near.Output!.Select(p => p.Y!.Value));
+        AssertFailure(Calculate(step, [new(199.999998, 4), new(220, 4)], constant), "PreviewReferenceRange", step);
+        var negative = Calculate(step, [new(200, -4), new(220, -4)], constant);
+        Assert.Equal(0.1d, negative.ReferenceUses!.Single().DifferenceFactor);
+        var zero = Calculate(step, reference: new("nm", "A", [new(200, 0), new(220, 0)]));
+        Assert.Equal(1d, zero.ReferenceUses!.Single().DifferenceFactor);
+        Assert.Equal(Cases.Sample, zero.Output);
+    }
+
+    private static SpectralPreviewStep Step(string type, Dictionary<string, string> parameters) =>
+        new(Guid.NewGuid(), type, true, [], parameters);
+
+    private static SpectralPreviewResult Calculate(SpectralPreviewStep step,
+        IReadOnlyList<SpectralPreviewPoint>? sample = null, SpectralPreviewReference? reference = null) =>
+        SpectralFilterPreview.Calculate(sample ?? Cases.Sample, [step], xUnit: "nm", yUnit: "A", references: reference is null
+            ? null : new Dictionary<Guid, SpectralPreviewReferenceInput> { [step.Id] = new(reference) });
+
+    private static void AssertFailure(SpectralPreviewResult result, string code, SpectralPreviewStep step)
+    {
+        Assert.Equal(code, result.Issue?.Code);
+        Assert.Equal(step.Id, result.Issue?.StepId);
+        Assert.Null(result.Output);
+    }
+
+    private sealed record Fixture(IReadOnlyList<SpectralPreviewPoint> Sample, IReadOnlyList<SpectralPreviewPoint> Reference,
+        IReadOnlyList<Vector> Vectors);
+    private sealed record Vector(string Type, Dictionary<string, string> Parameters, double? Factor, IReadOnlyList<double> Expected);
+}
