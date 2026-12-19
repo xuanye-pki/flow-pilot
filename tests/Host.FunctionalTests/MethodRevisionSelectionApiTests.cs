@@ -474,6 +474,19 @@ public sealed class MethodRevisionSelectionApiTests
             Assert.Equal(HttpStatusCode.Conflict, staleVersion.StatusCode);
             Assert.Contains("MethodArchiveVersionChanged", await staleVersion.Content.ReadAsStringAsync());
 
+            var oldPlacement = (await client.GetFromJsonAsync<JsonObject>(previewUrl))!;
+            var oldLibraryVersion = oldPlacement["version"]!["libraryVersion"]!.GetValue<long>();
+            using var createdTemporaryFolder = await client.PostAsJsonAsync(MethodsUrl + "/folders", new { name = "Archive CAS trial" });
+            Assert.Equal(HttpStatusCode.Created, createdTemporaryFolder.StatusCode);
+            var tempFolder = (await createdTemporaryFolder.Content.ReadFromJsonAsync<JsonObject>())!["folderId"]!.GetValue<Guid>();
+            using var moved = await client.PutAsJsonAsync(archiveUrl + "/folder", new { folderId = tempFolder, expectedLibraryVersion = oldLibraryVersion });
+            Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
+            using var movedBack = await client.PutAsJsonAsync(archiveUrl + "/folder", new { folderId = oldPlacement["version"]!["folderId"], expectedLibraryVersion = oldLibraryVersion + 1 });
+            Assert.Equal(HttpStatusCode.OK, movedBack.StatusCode);
+            using var rejectedOldPlacement = await ConfirmArchive(client, archiveUrl, oldPlacement);
+            Assert.Equal(HttpStatusCode.Conflict, rejectedOldPlacement.StatusCode);
+            Assert.Contains("MethodArchiveVersionChanged", await rejectedOldPlacement.Content.ReadAsStringAsync());
+
             var reviewedV3 = (await client.GetFromJsonAsync<JsonObject>(previewUrl))!;
             using var newerWorkflowDraft = await client.PutAsJsonAsync($"{workflow}/draft", new
             {
@@ -541,7 +554,7 @@ public sealed class MethodRevisionSelectionApiTests
             using var blockedPublish = await client.PostAsJsonAsync($"{archiveUrl}/revisions", new { expectedDraftVersion = 3L, requestId = Guid.NewGuid() });
             Assert.Equal(HttpStatusCode.Conflict, blockedPublish.StatusCode);
             Assert.Contains("MethodArchived", await blockedPublish.Content.ReadAsStringAsync());
-            using var blockedMove = await client.PutAsJsonAsync($"{archiveUrl}/folder", new { folderId = (Guid?)null });
+            using var blockedMove = await client.PutAsJsonAsync($"{archiveUrl}/folder", new { folderId = (Guid?)null, expectedLibraryVersion = reviewed["version"]!["libraryVersion"]!.GetValue<long>() });
             Assert.Equal(HttpStatusCode.Conflict, blockedMove.StatusCode);
             Assert.Contains("MethodArchived", await blockedMove.Content.ReadAsStringAsync());
 
@@ -695,7 +708,7 @@ public sealed class MethodRevisionSelectionApiTests
             try
             {
                 var assembly = typeof(MethodEndpoints).Assembly;
-                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql", "0024_method_draft_versions.sql", "0025_method_publication_receipts.sql", "0026_reference_scan_drafts.sql", "0027_method_processing_revisions.sql", "0028_method_favorites.sql", "0029_method_draft_origin.sql", "0030_method_archive.sql" })
+                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql", "0024_method_draft_versions.sql", "0025_method_publication_receipts.sql", "0026_reference_scan_drafts.sql", "0027_method_processing_revisions.sql", "0028_method_favorites.sql", "0029_method_draft_origin.sql", "0030_method_archive.sql", "0031_method_concurrency_receipts.sql" })
                 {
                     var migration = Assert.Single(assembly.GetManifestResourceNames(),
                         name => name.EndsWith($".Persistence.Migrations.{file}", StringComparison.Ordinal));

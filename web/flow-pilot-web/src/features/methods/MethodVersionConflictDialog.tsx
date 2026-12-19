@@ -20,7 +20,7 @@ import MergeTypeOutlinedIcon from '@mui/icons-material/MergeTypeOutlined';
 import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined';
 import { typography } from '../../shared/tokens/designTokens';
 import type { Lambda35PeakCapabilities } from './methodApi';
-import { fieldsFromDetail, type MethodFormFields, type MethodVersionConflict, type ScanMethodDetail } from './methodEditorStore';
+import { fieldsFromDetail, type MethodFormFields, type MethodVersionConflict, type EditableMethodDetail } from './methodEditorStore';
 
 interface ConflictComparisonRow {
   key: string;
@@ -71,14 +71,100 @@ function formatLampSwitchValue(fields: MethodFormFields): string {
   return trimmed ? `${trimmed} nm` : '未填写';
 }
 
+type ConflictItem = { id: string; label: string; fields: Record<string, unknown> };
+
+function displayValue(value: unknown): string {
+  if (value == null) return '—';
+  if (value === '') return '（空文本）';
+  if (typeof value === 'boolean') return value ? '启用' : '停用';
+  if (Array.isArray(value)) return JSON.stringify(value);
+  return String(value);
+}
+
+function flattenFields(record: Record<string, unknown>, parent = ''): Map<string, unknown> {
+  const fields = new Map<string, unknown>();
+  for (const [key, value] of Object.entries(record)) {
+    const path = parent ? `${parent}.${key}` : key;
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      for (const entry of flattenFields(value as Record<string, unknown>, path)) fields.set(...entry);
+    } else {
+      fields.set(path, value);
+    }
+  }
+  return fields;
+}
+
+function collectionComparison(
+  key: string, label: string, versions: [ConflictItem[], ConflictItem[], ConflictItem[]],
+): ConflictComparisonRow[] {
+  const [base, server, local] = versions.map((items) => new Map(items.map((item, index) => [item.id, { ...item, index }])));
+  const ids = new Set([...base.keys(), ...server.keys(), ...local.keys()]);
+  const rows: ConflictComparisonRow[] = [];
+  let omittedServer = 0;
+  let omittedLocal = 0;
+  function add(path: string, title: string, [base, remote, local]: [unknown, unknown, unknown]) {
+    const equivalent = (left: unknown, right: unknown): boolean =>
+      Array.isArray(left) && Array.isArray(right)
+        ? left.length === right.length && left.every((entry, index) => Object.is(entry, right[index]))
+        : Object.is(left, right);
+    const serverChanged = !equivalent(remote, base);
+    const workingChanged = !equivalent(local, base);
+    const [baseValue, serverValue, workingValue] = [base, remote, local].map(displayValue) as [string, string, string];
+    if (!serverChanged && !workingChanged) return;
+    if (rows.length < 12) {
+      rows.push({ key: `${key}.${path}`, label: `${label} · ${title}`,
+        baseValue, serverValue, workingValue, serverChanged, workingChanged, hasDiff: true });
+    } else {
+      omittedServer += Number(serverChanged);
+      omittedLocal += Number(workingChanged);
+    }
+  }
+
+  // Inserting a row must not show every later row as reordered. Compare relative order of shared IDs.
+  function orderChange(items: ConflictItem[], baseline: ConflictItem[]) {
+    const present = new Set(items.map(({ id }) => id));
+    const ordered = baseline.filter(({ id }) => present.has(id));
+    const prevIds = new Set(baseline.map(({ id }) => id));
+    const next = items.filter(({ id }) => prevIds.has(id));
+    return ordered.some(({ id }, index) => id !== next[index]?.id);
+  }
+  add('order', '顺序', ['原顺序',
+    orderChange(versions[1], versions[0]) ? '已重新排序' : '原顺序',
+    orderChange(versions[2], versions[0]) ? '已重新排序' : '原顺序']);
+
+  for (const id of ids) {
+    const entities = [base.get(id), server.get(id), local.get(id)] as const;
+    const item = entities.find((value) => value !== undefined)!;
+    // The position disambiguates replicates with the same sample ID.
+    const title = `${item.label} (#${item.index + 1})`;
+    if (entities.some((entity) => entity === undefined)) {
+      add(id, title, entities.map((entity) => entity?.label ?? '—') as [string, string, string]);
+      continue;
+    }
+    const fields = entities.map((entity) => flattenFields(entity!.fields));
+    const paths = new Set(fields.flatMap((values) => [...values.keys()]));
+    for (const path of paths) {
+      add(`${id}.${path}`, `${title} · ${path}`,
+        fields.map((values) => values.get(path)) as [unknown, unknown, unknown]);
+    }
+  }
+  if (omittedServer || omittedLocal) {
+    rows.push({ key: `${key}.more`, label: `${label} · 其余字段`, baseValue: '—',
+      serverValue: `${omittedServer} 项变更`, workingValue: `${omittedLocal} 项变更`,
+      serverChanged: omittedServer > 0, workingChanged: omittedLocal > 0, hasDiff: true });
+  }
+  return rows;
+}
+
 export function buildConflictComparisonRows(
-  localBase: ScanMethodDetail,
-  serverDraft: ScanMethodDetail,
+  localBase: EditableMethodDetail,
+  serverDraft: EditableMethodDetail,
   workingFields: MethodFormFields,
   capabilities: Lambda35PeakCapabilities,
 ): ConflictComparisonRow[] {
   const baseFields = fieldsFromDetail(localBase);
   const serverFields = fieldsFromDetail(serverDraft);
+  const isReference = localBase.configuration.methodType === 'Scan' && Boolean(localBase.configuration.referenceAcquisition);
 
   const specs: Array<{
     key: string;
@@ -86,20 +172,29 @@ export function buildConflictComparisonRows(
     numeric?: boolean;
     format: (fields: MethodFormFields) => string;
   }> = [
-    { key: 'name', label: '方法名称', format: (f) => formatOptionalText(f.name) },
-    { key: 'description', label: '方法说明', format: (f) => formatOptionalText(f.description) },
-    { key: 'startWavelengthNm', label: '起始波长', numeric: true, format: (f) => formatWavelengthValue(f.startWavelengthInput) },
-    { key: 'endWavelengthNm', label: '结束波长', numeric: true, format: (f) => formatWavelengthValue(f.endWavelengthInput) },
-    { key: 'intervalNm', label: '采点间隔', numeric: true, format: (f) => formatWavelengthValue(f.intervalInput) },
-    { key: 'scanSpeedCode', label: '扫描速度', numeric: true, format: (f) => formatSpeedValue(f.scanSpeedCode, capabilities) },
-    { key: 'measurementMode', label: '测量模式', format: (f) => formatMeasurementMode(f.measurementMode, capabilities) },
-    { key: 'slitBandwidthNm', label: '狭缝带宽', numeric: true, format: (f) => formatSlitValue(f.slitBandwidthNm) },
-    { key: 'uvLampEnabled', label: 'UV 灯', format: (f) => formatLampState(f.uvLampEnabled) },
-    { key: 'visibleLampEnabled', label: '可见光灯', format: (f) => formatLampState(f.visibleLampEnabled) },
+    { key: 'name', label: '方法名称', format: (f: MethodFormFields) => formatOptionalText(f.name) },
+    { key: 'description', label: '方法说明', format: (f: MethodFormFields) => formatOptionalText(f.description) },
+    ...(localBase.configuration.methodType === 'WavelengthProgram' ? [{
+      key: 'wavelengths', label: '离散波长',
+      format: (f: MethodFormFields) => f.wavelengthRows?.map(row => row.input.trim() ? `${row.input.trim()} nm` : '—').join(' → ') ?? '—',
+    }] : [
+    { key: 'startWavelengthNm', label: '起始波长', numeric: true, format: (f: MethodFormFields) => formatWavelengthValue(f.startWavelengthInput) },
+    { key: 'endWavelengthNm', label: '结束波长', numeric: true, format: (f: MethodFormFields) => formatWavelengthValue(f.endWavelengthInput) },
+    { key: 'intervalNm', label: '采点间隔', numeric: true, format: (f: MethodFormFields) => formatWavelengthValue(f.intervalInput) },
+    { key: 'scanSpeedCode', label: '扫描速度', numeric: true, format: (f: MethodFormFields) => isReference ? `${f.scanSpeedCode} nm/min` : formatSpeedValue(f.scanSpeedCode, capabilities) },
+    { key: 'measurementMode', label: '测量模式', format: (f: MethodFormFields) => formatMeasurementMode(f.measurementMode, capabilities) },
+    { key: 'slitBandwidthNm', label: '狭缝带宽', numeric: true, format: (f: MethodFormFields) => formatSlitValue(f.slitBandwidthNm) },
+    { key: 'uvLampEnabled', label: 'UV 灯', format: (f: MethodFormFields) => formatLampState(f.uvLampEnabled) },
+    { key: 'visibleLampEnabled', label: '可见光灯', format: (f: MethodFormFields) => formatLampState(f.visibleLampEnabled) },
     { key: 'lampSwitchWavelengthNm', label: '灯切换波长', numeric: true, format: formatLampSwitchValue },
+    ]),
   ];
 
-  return specs.map((spec) => {
+  specs.push(
+    { key: 'use100Baseline', label: '100%T / 0A 基线', format: (f) => formatLampState(f.use100Baseline) },
+    { key: 'use0Baseline', label: '0%T 基线', format: (f) => formatLampState(f.use0Baseline) },
+  );
+  const rows = specs.map((spec) => {
     const baseValue = spec.format(baseFields);
     const serverValue = spec.format(serverFields);
     const workingValue = spec.format(workingFields);
@@ -117,6 +212,19 @@ export function buildConflictComparisonRows(
       numeric: spec.numeric,
     };
   });
+  const compareAcross = <T,>(select: (fields: MethodFormFields) => T): [T, T, T] =>
+    [select(baseFields), select(serverFields), select(workingFields)];
+  return [
+    ...rows,
+    ...collectionComparison('sampleColumns', '样品列', compareAcross((f) => (f.sampleTemplate?.columns ?? [])
+      .map(({ id, name, ...fields }) => ({ id, label: name, fields: { name, ...fields } })))),
+    ...collectionComparison('sampleRows', '样品行', compareAcross((f) => (f.sampleTemplate?.rows ?? [])
+      .map(({ id, sampleId, ...fields }) => ({ id, label: sampleId, fields: { sampleId, ...fields } })))),
+    ...(['preProcessChain', 'postProcessChain'] as const).flatMap((key) => collectionComparison(
+      key, key === 'preProcessChain' ? '预处理' : '后处理',
+      compareAcross((f) => (f.processing?.[key] ?? []).map(({ id, type, ...fields }) =>
+        ({ id, label: type, fields: { type, ...fields } }))))),
+  ];
 }
 
 export interface MethodVersionConflictDialogProps {
@@ -266,8 +374,8 @@ export function MethodVersionConflictDialog({
                       bgcolor: row.hasDiff ? alpha(theme.palette.action.selected, 0.25) : undefined,
                     })}
                   >
-                    <TableCell sx={{ fontWeight: row.hasDiff ? 600 : 400, whiteSpace: 'nowrap' }}>
-                      <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+                    <TableCell sx={{ fontWeight: row.hasDiff ? 600 : 400, overflowWrap: 'anywhere' }}>
+                      <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
                         <span>{row.label}</span>
                         {row.hasDiff && (
                           <Chip

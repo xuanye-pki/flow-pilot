@@ -36,29 +36,37 @@ import { getMethodDraftIssues, isEnergyMode, isMethodDirty, isUnsavedMethod, typ
 import { MethodIssuesInspector, methodIssueAnchor, resolveMethodIssueTarget, type MethodEditorIssue } from './MethodIssuesInspector';
 import { methodsListKey } from './MethodLibraryWorkspace';
 import { methodTypeLabel } from './methodTypes';
+import { assignSampleCells } from './methodAccessories';
+import { MethodAccessoriesSection } from './MethodAccessoriesSection';
 import { MethodSampleInfoSection } from './MethodSampleInfoSection';
 import { SAMPLE_PATH } from './methodSampleTemplate';
+import { WavelengthProgramPreview, WavelengthProgramSection, type WavelengthBatchDraft } from './WavelengthProgramSection';
+import { wavelengthPath } from './wavelengthProgram';
 import { MethodVersionConflictDialog } from './MethodVersionConflictDialog';
 import { hasActiveProcessing, processingSections, type ChainKey } from './processing/processingChains';
 import { ProcessingChainSection } from './processing/ProcessingChainSection';
 import type { RecordedSpectrumPreviewPorts } from './processing/RecordedSpectrumPreview';
 
-type EditorSection = 'general' | 'acquisition' | 'samples' | 'history' | ChainKey;
+import { MethodScanPreviewCard, ScanCycleSection } from './ScanCycleAndPreview';
+import { cyclePaths, parseCycleDraft } from './scanCycleDraft';
+
+type EditorSection = 'general' | 'acquisition' | 'samples' | 'accessories' | 'history' | ChainKey;
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
 
 const acquisitionFields = new Set([
   'startWavelengthNm', 'endWavelengthNm', 'intervalNm', 'scanSpeedCode', 'speedNmPerMin',
   'measurementMode', 'slitBandwidthNm', 'uvLampEnabled', 'visibleLampEnabled',
-  'lampSwitchWavelengthNm', 'use100Baseline', 'use0Baseline',
+  'lampSwitchWavelengthNm', 'use100Baseline', 'use0Baseline', ...Object.values(cyclePaths),
 ]);
 
 function fieldSection(field: string): EditorSection | 'global' {
   if (field === SAMPLE_PATH || field.startsWith(`${SAMPLE_PATH}.`)) return 'samples';
+  if (field.startsWith('configuration.accessories.')) return 'accessories';
   const chain = /^configuration\.processing\.(preProcessChain|postProcessChain)(?:$|[.\[])/u.exec(field)?.[1];
   if (chain === 'preProcessChain' || chain === 'postProcessChain') return chain;
   if (field === 'name' || field === 'description') return 'general';
-  return acquisitionFields.has(field) ? 'acquisition' : 'global';
+  return acquisitionFields.has(field) || field === wavelengthPath || field.startsWith(`${wavelengthPath}[`) ? 'acquisition' : 'global';
 }
 
 export interface MethodInstrumentReadiness {
@@ -95,6 +103,7 @@ export function MethodEditorWorkspace({
   const state = useStore(controller.store);
   const { registerPendingEdit } = controller;
   const [section, setSection] = useState<EditorSection>('general');
+  const [wavelengthBatch, setWavelengthBatch] = useState<WavelengthBatchDraft>({ input: '', error: '', notice: '' });
   const [entityLocate, setEntityLocate] = useState<{ issue: MethodEditorIssue; editSeq: number }>();
   const [copyOpen, setCopyOpen] = useState(false);
   const { firstSaveRecovery, firstSaveDestination } = state;
@@ -103,7 +112,8 @@ export function MethodEditorWorkspace({
   const saveButtonRef = useRef<HTMLButtonElement | null>(null);
   const publishButtonRef = useRef<HTMLButtonElement | null>(null);
   const conflictTriggerKindRef = useRef<'save' | 'publish'>('save');
-  const pendingFocusKindRef = useRef<'restoreTrigger' | 'afterReload' | null>(null);
+  const restoreConflictTrigger = useRef(false);
+  const [reloadFocusPending, setReloadFocusPending] = useState(false);
   const fieldRefs = useRef<Record<string, HTMLElement | null>>({});
   const pendingFieldFocus = useRef<{ anchor: string; editSeq: number } | null>(null);
   const lastFocusedField = useRef<string | null>(null);
@@ -114,6 +124,13 @@ export function MethodEditorWorkspace({
   useEffect(() => {
     void controller.load();
   }, [controller]);
+
+  useEffect(() => {
+    if (!visible || section !== 'acquisition' || state.loadState !== 'ready') return;
+    const request = new AbortController();
+    const timer = window.setTimeout(() => void controller.requestScanPreview(request.signal), 160);
+    return () => { window.clearTimeout(timer); request.abort(); };
+  }, [controller, section, state.editSeq, state.loadState, visible]);
 
   useEffect(() => {
     const pending = pendingFieldFocus.current;
@@ -129,6 +146,15 @@ export function MethodEditorWorkspace({
       fieldRefs.current[field]?.focus();
     }
   }, [editorFocusRequest, visible]);
+
+  useLayoutEffect(() => {
+    if (!visible || !reloadFocusPending || state.busy !== null || state.conflictDialogOpen) return;
+    setReloadFocusPending(false);
+    const remembered = lastFocusedField.current ? fieldRefs.current[lastFocusedField.current] : null;
+    const publish = publishButtonRef.current;
+    (remembered ?? (publish && !publish.disabled ? publish : null)
+      ?? document.getElementById(`tab-method:${state.methodId}`))?.focus();
+  }, [visible, reloadFocusPending, state.busy, state.conflictDialogOpen, state.methodId]);
 
   if (state.loadState === 'idle' || state.loadState === 'loading') {
     return (
@@ -155,6 +181,7 @@ export function MethodEditorWorkspace({
     detail,
     capabilities,
     referenceProfile,
+    scanPreview,
     fields,
     busy,
     actionError,
@@ -169,6 +196,7 @@ export function MethodEditorWorkspace({
   } = state;
   const dirty = isMethodDirty(detail, fields);
   const unsaved = isUnsavedMethod(detail);
+  const multipleCycles = parseCycleDraft(fields).multiple;
   const methodType = methodTypeLabel(detail.methodType);
   const chains = processingSections(detail.configuration.methodType);
   const currentChain = chains.find(({ key }) => section === key);
@@ -185,7 +213,7 @@ export function MethodEditorWorkspace({
       return [{
         path: field, sectionId: chainMissing ? 'global' : candidate, message,
         severity: severity === 'warning' || severity === 'info' ? severity : 'error',
-        target: resolveMethodIssueTarget(field, fields.sampleTemplate, fields.processing),
+        target: resolveMethodIssueTarget(field, fields.sampleTemplate, fields.processing, fields.wavelengthRows),
       } satisfies MethodEditorIssue];
     },
   );
@@ -209,7 +237,8 @@ export function MethodEditorWorkspace({
   const useEnergy = isEnergyMode(fields.measurementMode);
   const model = detail.configuration.instrumentModel;
   const offline = Boolean(referenceProfile);
-  const native = detail.configuration.acquisition;
+  const wavelengthProgram = detail.configuration.methodType === 'WavelengthProgram';
+  const native = detail.configuration.methodType === 'Scan' ? detail.configuration.acquisition : undefined;
   const speedField = offline ? 'speedNmPerMin' : 'scanSpeedCode';
   const speeds = referenceProfile
     ? referenceProfile.speeds.map((speed) => ({
@@ -233,15 +262,22 @@ export function MethodEditorWorkspace({
   const LampSwitchInput = offline ? NumberInput : IntegerInput;
   const lampIsActive = fields.uvLampEnabled || fields.visibleLampEnabled;
   const nextRevisionNumber = (latestPublishedRevNumber ?? 0) + 1;
-  const publishDisabledReason = dirty
+  const cellChanger = fields.accessories?.linearCellChanger;
+  const accessoryExecutionUnavailable = cellChanger?.enabled === true || fields.accessories?.legacyAutoSampler?.enabled === true;
+  const publishDisabledReason = accessoryExecutionUnavailable
+    ? '启用采样附件时仅支持配置，暂不可发布执行'
+    : dirty
     ? '请先保存草稿'
+    : multipleCycles ? '多周期扫描不可发布执行'
     : !detail.acquisitionType
       ? '当前配置仅用于离线编辑，不可发布执行'
       : alreadyPublishedUnchanged ? `当前草稿已发布为 V${latestPublishedRevNumber}`
         : processingExecutionUnavailable ? '已启用的处理步骤仅支持编辑，暂不能发布。' : '';
 
   function focusIssue(issue: MethodEditorIssue) {
-    const field = methodIssueAnchor(issue);
+    const field = issue.target?.kind === 'wavelength'
+      ? methodIssueAnchor({ ...issue, target: { ...issue.target, field: 'wavelengthNm' } })
+      : methodIssueAnchor(issue);
     const nextSection = fieldSection(issue.path);
     if (nextSection === 'global' || issue.sectionId !== nextSection) return;
     if (nextSection === 'samples' || nextSection === 'preProcessChain' || nextSection === 'postProcessChain') {
@@ -274,22 +310,18 @@ export function MethodEditorWorkspace({
   }
 
   function handleCancelConflict() {
-    pendingFocusKindRef.current = 'restoreTrigger';
+    restoreConflictTrigger.current = true;
     controller.dismissConflictDialog();
   }
 
   async function handleConfirmReload() {
-    pendingFocusKindRef.current = 'afterReload';
-    const ok = await controller.reloadFromServer();
-    if (!ok) {
-      pendingFocusKindRef.current = null;
-      return;
-    }
+    if (!await controller.reloadFromServer()) return;
+    setReloadFocusPending(true);
     void queryClient.invalidateQueries({ queryKey: methodsListKey });
   }
 
   async function handleSaveAsNewDraft() {
-    pendingFocusKindRef.current = null;
+    restoreConflictTrigger.current = false;
     const created = await controller.saveAsNewDraft();
     if (!created) return;
     await queryClient.invalidateQueries({ queryKey: methodsListKey });
@@ -297,9 +329,8 @@ export function MethodEditorWorkspace({
   }
 
   function handleConflictDialogExited() {
-    const kind = pendingFocusKindRef.current;
-    pendingFocusKindRef.current = null;
-    if (kind === 'restoreTrigger') {
+    if (restoreConflictTrigger.current) {
+      restoreConflictTrigger.current = false;
       const preferred = conflictTriggerKindRef.current === 'publish'
         ? publishButtonRef.current
         : saveButtonRef.current;
@@ -316,10 +347,6 @@ export function MethodEditorWorkspace({
         return;
       }
       document.getElementById(`tab-method:${state.methodId}`)?.focus();
-    } else if (kind === 'afterReload') {
-      if (publishButtonRef.current && !publishButtonRef.current.disabled) {
-        publishButtonRef.current.focus();
-      }
     }
   }
 
@@ -453,6 +480,16 @@ export function MethodEditorWorkspace({
           >
             样品信息{issueBadge('samples')}
           </Button>
+          <Button
+            variant={section === 'accessories' ? 'outlined' : 'text'}
+            aria-current={section === 'accessories' ? 'true' : undefined}
+            aria-description={issueDescription('accessories')}
+            color={section === 'accessories' ? 'primary' : 'inherit'}
+            sx={{ justifyContent: 'flex-start' }}
+            onClick={() => setSection('accessories')}
+          >
+            附件{issueBadge('accessories')}
+          </Button>
           {chains.map(({ key, label }) => <Button
             key={key}
             variant={section === key ? 'outlined' : 'text'}
@@ -559,7 +596,18 @@ export function MethodEditorWorkspace({
               </FormSection>
             )}
 
-            {section === 'acquisition' && (
+            {section === 'acquisition' && wavelengthProgram && (
+              <WavelengthProgramSection rows={fields.wavelengthRows ?? []}
+                onChange={rows => controller.setField('wavelengthRows', rows)}
+                batch={wavelengthBatch} onBatchChange={setWavelengthBatch}
+                fieldErrors={fieldErrors}
+                batchInputRef={setFieldRef(wavelengthPath)}
+                rowInputRef={id => setFieldRef(methodIssueAnchor({ path: wavelengthPath,
+                  target: { kind: 'wavelength', id, field: 'wavelengthNm' } }))}
+              />
+            )}
+
+            {section === 'acquisition' && !wavelengthProgram && (
               <FormSection title={`${methodType} · 采集参数`}>
                 <Stack spacing={2}>
                   <Stack spacing={1.5}>
@@ -648,6 +696,10 @@ export function MethodEditorWorkspace({
                         onChange={(value) => controller.setField('lampSwitchWavelengthInput', value)} />
                     </FormGrid>
                   </Stack>
+
+                  <Divider />
+                  <ScanCycleSection fields={fields} preview={scanPreview} setField={controller.setField}
+                    inputRef={setFieldRef} feedback={fieldFeedback} />
                 </Stack>
               </FormSection>
             )}
@@ -655,8 +707,28 @@ export function MethodEditorWorkspace({
             {section === 'samples' && (
               <MethodSampleInfoSection active={visible} value={fields.sampleTemplate} methodType={detail.methodType ?? detail.configuration.methodType}
                 registerPendingEdit={registerPendingEdit}
+                cellSlots={cellChanger?.enabled ? cellChanger.enabledSlots : undefined}
                 onChange={(template) => controller.setField('sampleTemplate', template)}
                 fieldErrors={fieldErrors} locate={locateIssue?.sectionId === 'samples' ? locateIssue : undefined} />
+            )}
+
+            {section === 'accessories' && (
+              <Box tabIndex={-1} ref={setFieldRef('accessories')}>
+                <MethodAccessoriesSection accessories={fields.accessories}
+                  counts={(model === capabilities.targetModel ? capabilities : referenceProfile)?.linearCellChangerSlotCounts ?? []}
+                  fieldErrors={fieldErrors} focusRef={setFieldRef}
+                  onChange={(linearCellChanger) => {
+                    controller.session.commitPendingEdit?.();
+                    const current = controller.store.getState().fields;
+                    const previous = current.accessories?.linearCellChanger;
+                    const placementChanged = linearCellChanger.enabled
+                      && (!previous?.enabled || previous.enabledSlots !== linearCellChanger.enabledSlots);
+                    controller.applyFields({
+                      accessories: { ...current.accessories, linearCellChanger },
+                      ...(placementChanged ? { sampleTemplate: assignSampleCells(current.sampleTemplate, linearCellChanger, 'remap') } : {}),
+                    });
+                  }} />
+              </Box>
             )}
 
             {currentChain && <ProcessingChainSection
@@ -668,7 +740,7 @@ export function MethodEditorWorkspace({
               onChange={(value) => controller.setField('processing', value)}
               revision={detail.processingRevision}
               previewPorts={previewPorts}
-              range={fields.startWavelengthInput.trim() && fields.endWavelengthInput.trim() &&
+              range={!wavelengthProgram && fields.startWavelengthInput.trim() && fields.endWavelengthInput.trim() &&
                 Number.isFinite(Number(fields.startWavelengthInput)) && Number.isFinite(Number(fields.endWavelengthInput))
                 ? [Math.min(Number(fields.startWavelengthInput), Number(fields.endWavelengthInput)),
                     Math.max(Number(fields.startWavelengthInput), Number(fields.endWavelengthInput))] : undefined}
@@ -731,6 +803,8 @@ export function MethodEditorWorkspace({
           </Stack>
         </Box>
         <MethodIssuesInspector issues={issues} onLocate={focusIssue}
+          preview={section === 'acquisition' ? (wavelengthProgram ? <WavelengthProgramPreview rows={fields.wavelengthRows ?? []} />
+            : <MethodScanPreviewCard preview={scanPreview} multiple={multipleCycles} />) : undefined}
           canLocate={({ sectionId }) => sectionId !== 'global'} />
       </Box>
 

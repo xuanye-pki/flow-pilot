@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { MethodSampleInfoSection } from './MethodSampleInfoSection';
@@ -155,6 +155,24 @@ describe('Method Sample Info', () => {
     expect(screen.getByRole('textbox', { name: /样品名称/ })).toHaveValue('Sample_2');
     await user.click(screen.getByRole('button', { name: '移除样品行' }));
     expect(screen.getByRole('textbox', { name: /样品名称/ })).toHaveValue('Sample_1');
+  });
+
+  it('ignores an in-flight clipboard read when the physical slot mask changes without a template change', async () => {
+    const user = userEvent.setup();
+    let deliver: (raw: string) => void = () => { throw new Error('Clipboard was not requested'); };
+    const pending = new Promise<string>((resolve) => { deliver = resolve; });
+    const clipboard = vi.spyOn(navigator.clipboard, 'readText').mockReturnValueOnce(pending);
+    const onChange = vi.fn();
+    const entry = (slots: number[]) => <MethodSampleInfoSection value={EMPTY_SAMPLE_TEMPLATE}
+      methodType="Scan" cellSlots={slots} onChange={onChange} />;
+    const { rerender } = render(entry([1, 8]));
+    await user.click(screen.getByRole('button', { name: '粘贴 Excel / CSV' }));
+    expect(clipboard).toHaveBeenCalledOnce();
+    rerender(entry([1]));
+    await act(async () => { deliver('Sample ID,Cell\nWould use stale slot,8'); await pending; });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    clipboard.mockRestore();
   });
 
   it('makes source-only diagnostics read-only instead of replaying already applied rows', async () => {

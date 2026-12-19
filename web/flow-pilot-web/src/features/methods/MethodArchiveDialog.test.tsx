@@ -12,7 +12,7 @@ const method: WavelengthScanMethodSummary = {
   folderId: 'folder', updatedAtUtc: '2026-12-19T00:00:00Z', methodType: 'Scan', acquisitionType: 'MpWavelengthScan', description: null,
 };
 const first: MethodArchivePreview = {
-  methodId: method.methodId, name: method.name, version: { draftVersion: 3, folderId: 'folder', latestPublishedRevisionId: 'r2' },
+  methodId: method.methodId, name: method.name, version: { draftVersion: 3, libraryVersion: 1, folderId: 'folder', latestPublishedRevisionId: 'r2' },
   references: { publishedWorkflowRevisionIds: ['workflow-v1'], drafts: [{ definitionId: 'demo', version: 2 }] },
 };
 

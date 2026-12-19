@@ -1,4 +1,4 @@
-import { ApiError, requireData } from '../../infrastructure/http/apiError';
+import { ApiError, ProtocolError, requireData, TransportError } from '../../infrastructure/http/apiError';
 import { createApiClient, type ApiHttpClient } from '../../infrastructure/http/client';
 import type { components, operations } from '../../infrastructure/http/generated/schema';
 
@@ -7,6 +7,8 @@ type Schemas = components['schemas'];
 export type MpWavelengthScanParameters = Schemas['MpWavelengthScanParameters'];
 export type MethodValidationIssue = Schemas['MethodValidationIssue'];
 export type MethodValidationResult = Schemas['MethodValidationResult'];
+export type ScanCycleSettings = Schemas['ScanCycleSettings'];
+export type MethodScanPreview = Schemas['MethodScanPreview'];
 export type WavelengthScanMethodSummary = Schemas['WavelengthScanMethodSummary'];
 export type WavelengthScanMethodRevisionSummary = Schemas['WavelengthScanMethodRevisionSummary'];
 export type WavelengthScanMethodDetail = Schemas['WavelengthScanMethodDetail'];
@@ -106,8 +108,30 @@ async function runMethodCommand<T>(request: Promise<{ data?: T }>): Promise<T> {
   }
 }
 
+async function withReceipt<T>(write: () => Promise<T>, readOriginal: () => Promise<T>): Promise<T> {
+  try {
+    return await write();
+  } catch (error) {
+    // A network loss or unreadable success body leaves the server outcome unknown.
+    // Never re-POST here. The document can still retry the same request ID if lookup is unavailable.
+    const uncertain = error instanceof ProtocolError || error instanceof TransportError &&
+      (error.kind === 'network' || error.kind === 'timeout');
+    if (uncertain) {
+      try { return await readOriginal(); } catch { /* no confirmed outcome */ }
+    }
+    throw error;
+  }
+}
+
 export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
+  const getCreateReceipt = (requestId: string) =>
+    runMethodCommand(http.GET('/api/methods/commands/create/{requestId}', { params: { path: { requestId } } }));
+  const getPublishReceipt = (requestId: string) =>
+    runMethodCommand(http.GET('/api/methods/commands/publish/{requestId}', { params: { path: { requestId } } }));
+
   return {
+    getCreateReceipt,
+    getPublishReceipt,
     getCapabilities: async (): Promise<Lambda35PeakCapabilities> => {
       const { data } = await http.GET('/api/methods/capabilities/lambda35-peak');
       return requireData(data);
@@ -127,10 +151,10 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
     listFolders: async (): Promise<MethodFolder[]> => runMethodCommand(http.GET('/api/methods/folders')),
     createFolder: async (name: string, parentFolderId: string | null): Promise<MethodFolder> =>
       runMethodCommand(http.POST('/api/methods/folders', { body: { name, parentFolderId } })),
-    renameFolder: async (folderId: string, name: string): Promise<MethodFolder> =>
-      runMethodCommand(http.PUT('/api/methods/folders/{folderId}', { params: { path: { folderId } }, body: { name } })),
-    moveFolder: async (folderId: string, parentFolderId: string | null): Promise<MethodFolder> =>
-      runMethodCommand(http.PUT('/api/methods/folders/{folderId}/parent', { params: { path: { folderId } }, body: { parentFolderId } })),
+    renameFolder: async (folderId: string, name: string, expectedLibraryVersion: number): Promise<MethodFolder> =>
+      runMethodCommand(http.PUT('/api/methods/folders/{folderId}', { params: { path: { folderId } }, body: { name, expectedLibraryVersion } })),
+    moveFolder: async (folderId: string, parentFolderId: string | null, expectedLibraryVersion: number): Promise<MethodFolder> =>
+      runMethodCommand(http.PUT('/api/methods/folders/{folderId}/parent', { params: { path: { folderId } }, body: { parentFolderId, expectedLibraryVersion } })),
     getFolderPermissions: async (): Promise<MethodFolderPermissions> =>
       runMethodCommand(http.GET('/api/methods/folders/permissions')),
     getFolderDeleteImpact: async (folderId: string): Promise<MethodFolderDeleteImpact> =>
@@ -141,10 +165,13 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
       runMethodCommand(http.GET('/api/methods/{methodId}/archive-preview', { params: { path: { methodId } } })),
     archiveMethod: async (methodId: string, body: ArchiveMethodRequest): Promise<Schemas['MethodArchiveReceipt']> =>
       runMethodCommand(http.DELETE('/api/methods/{methodId}', { params: { path: { methodId } }, body })),
-    moveMethod: async (methodId: string, folderId: string | null): Promise<WavelengthScanMethodSummary> =>
-      runMethodCommand(http.PUT('/api/methods/{methodId}/folder', { params: { path: { methodId } }, body: { folderId } })),
+    moveMethod: async (methodId: string, folderId: string | null, expectedLibraryVersion: number): Promise<WavelengthScanMethodSummary> =>
+      runMethodCommand(http.PUT('/api/methods/{methodId}/folder', { params: { path: { methodId } }, body: { folderId, expectedLibraryVersion } })),
     create: async (payload: CreateMethodPayload): Promise<WavelengthScanMethodDetail> =>
-      runMethodCommand(http.POST('/api/methods', { body: payload })),
+      withReceipt(
+        () => runMethodCommand(http.POST('/api/methods', { body: payload })),
+        () => getCreateReceipt(payload.requestId),
+      ),
     getMethod: async (methodId: string): Promise<WavelengthScanMethodDetail> => {
       const { data } = await http.GET('/api/methods/{methodId}', { params: { path: { methodId } } });
       return requireData(data);
@@ -160,11 +187,15 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
             params: { path: { methodId } }, body: payload,
           }))
         : runMethodCommand(http.POST('/api/methods/validate', { body: payload })),
+    previewScan: async (payload: ValidateMethodPayload, signal: AbortSignal): Promise<MethodValidationResult> =>
+      runMethodCommand(http.POST('/api/methods/validate', { body: payload, signal })),
     publish: async (methodId: string, expectedDraftVersion: number, requestId: string): Promise<WavelengthScanMethodRevision> =>
-      runMethodCommand(http.POST('/api/methods/{methodId}/revisions', {
-        params: { path: { methodId } },
-        body: { expectedDraftVersion, requestId },
-      })),
+      withReceipt(
+        () => runMethodCommand(http.POST('/api/methods/{methodId}/revisions', {
+          params: { path: { methodId } }, body: { expectedDraftVersion, requestId },
+        })),
+        () => getPublishReceipt(requestId),
+      ),
     listRevisions: async (): Promise<WavelengthScanMethodRevisionSummary[]> => {
       const { data } = await http.GET('/api/methods/revisions');
       return requireData(data);
@@ -179,5 +210,5 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
 }
 
 type FullMethodApiClient = ReturnType<typeof createMethodApiClient>;
-type LibraryCommands = 'browseLibrary' | 'setFavorite' | 'listFolders' | 'createFolder' | 'renameFolder' | 'moveFolder' | 'getFolderPermissions' | 'getFolderDeleteImpact' | 'deleteFolder' | 'getMethodArchivePreview' | 'archiveMethod' | 'moveMethod' | 'getReferenceScanProfile';
-export type MethodApiClient = Omit<FullMethodApiClient, LibraryCommands> & Partial<Pick<FullMethodApiClient, LibraryCommands>>;
+type OptionalMethodCommands = 'getCreateReceipt' | 'getPublishReceipt' | 'browseLibrary' | 'setFavorite' | 'listFolders' | 'createFolder' | 'renameFolder' | 'moveFolder' | 'getFolderPermissions' | 'getFolderDeleteImpact' | 'deleteFolder' | 'moveMethod' | 'getReferenceScanProfile' | 'getMethodArchivePreview' | 'archiveMethod' | 'previewScan';
+export type MethodApiClient = Omit<FullMethodApiClient, OptionalMethodCommands> & Partial<Pick<FullMethodApiClient, OptionalMethodCommands>>;

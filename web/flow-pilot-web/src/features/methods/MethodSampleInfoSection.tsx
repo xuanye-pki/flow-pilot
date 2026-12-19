@@ -32,6 +32,7 @@ import { resolveMethodIssueTarget, type MethodIssueLocation } from './MethodIssu
 
 interface SampleInfoProps {
   value?: SampleTemplate | null;
+  cellSlots?: readonly number[];
   methodType: string;
   active?: boolean;
   onChange?: (value: SampleTemplate) => void;
@@ -40,7 +41,7 @@ interface SampleInfoProps {
   registerPendingEdit?: (commit: () => void) => () => void;
 }
 
-export function MethodSampleInfoSection({ value, methodType, active = true, onChange, fieldErrors = {}, locate, registerPendingEdit }: SampleInfoProps) {
+export function MethodSampleInfoSection({ value, methodType, cellSlots, active = true, onChange, fieldErrors = {}, locate, registerPendingEdit }: SampleInfoProps) {
   const { rows, columns } = value ?? EMPTY_SAMPLE_TEMPLATE;
   const template = value ?? EMPTY_SAMPLE_TEMPLATE;
   const readOnly = !onChange;
@@ -49,7 +50,7 @@ export function MethodSampleInfoSection({ value, methodType, active = true, onCh
   const ref = useRef<HTMLDivElement>(null);
   const [rowId, setRowId] = useState<string>();
   const [columnId, setColumnId] = useState<string>();
-  const [pasteDialog, setPasteDialog] = useState<SamplePasteAnchor>();
+  const [pasteDialog, setPasteDialog] = useState<{ anchor: SamplePasteAnchor; slotMask?: string }>();
   const [pasteDraft, setPasteDraft] = useState('');
   const [pasteReview, setPasteReview] = useState(false);
   const [manualError, setManualError] = useState<string>();
@@ -59,7 +60,8 @@ export function MethodSampleInfoSection({ value, methodType, active = true, onCh
   const clipboardAnchor = useRef<SamplePasteAnchor>({});
   const clipboardSource = useRef<{ text: string; anchor: SamplePasteAnchor } | null>(null);
   const clipboardRequest = useRef<{ template: SampleTemplate } | null>(null);
-  useLayoutEffect(() => () => { clipboardRequest.current = null; }, [active, template]);
+  const slotMask = cellSlots?.join(',');
+  useLayoutEffect(() => () => { clipboardRequest.current = null; }, [active, template, slotMask]);
   const selectionIndex = useRef(0);
   const selectedIndex = rows.findIndex((row) => row.id === rowId);
   // Undo can temporarily remove the selected UUID. Show its nearest neighbor without
@@ -190,6 +192,9 @@ export function MethodSampleInfoSection({ value, methodType, active = true, onCh
     let patch: Partial<SampleRow>;
     switch (field) {
       case 'sampleId': case 'type': case 'description': case 'comments': patch = { [field]: value }; break;
+      case 'cell':
+        if (!cellSlots?.includes(Number(value))) return;
+        patch = { cell: Number(value) }; break;
       case 'factor': case 'concentration': patch = { [field]: value || null }; break;
       default:
         if (!columns.some((column) => column.id === field)) return;
@@ -200,7 +205,7 @@ export function MethodSampleInfoSection({ value, methodType, active = true, onCh
 
   function applyPaste(text: string, anchor: SamplePasteAnchor) {
     if (!active || !onChange) return { changed: false };
-    const available = samplePasteColumns(template, quantified, factorVisible);
+    const available = samplePasteColumns(template, quantified, factorVisible, cellSlots);
     const plan = planSamplePaste(template, text, available, anchor);
     if (plan.fatal) {
       setPasteOutcome({ message: plan.fatal, issues: [], fatal: true });
@@ -235,20 +240,20 @@ export function MethodSampleInfoSection({ value, methodType, active = true, onCh
       setPasteDraft('');
       setPasteReview(false);
       setManualError(undefined);
-      setPasteDialog(anchor);
+      setPasteDialog({ anchor, slotMask });
     }
   }
 
   function locatePasteIssue(issue: SamplePasteIssue) {
     if (issue.rowId && issue.columnId && rows.some((entry) => entry.id === issue.rowId)
-        && samplePasteColumns(template, quantified, factorVisible).some((column) => column.id === issue.columnId)) {
+        && samplePasteColumns(template, quantified, factorVisible, cellSlots).some((column) => column.id === issue.columnId)) {
       selectRow(issue.rowId);
       setPasteFocus({ rowId: issue.rowId, columnId: issue.columnId });
     } else if (clipboardSource.current) {
       setPasteDraft(clipboardSource.current.text);
       setPasteReview(true);
       setManualError(undefined);
-      setPasteDialog(clipboardSource.current.anchor);
+      setPasteDialog({ anchor: clipboardSource.current.anchor, slotMask });
     }
   }
 
@@ -306,7 +311,7 @@ export function MethodSampleInfoSection({ value, methodType, active = true, onCh
             </Alert>
           )}
           {!readOnly ? <MethodSampleGrid template={template} selectedId={row?.id} quantified={quantified}
-            factorVisible={factorVisible} fieldErrors={fieldErrors} registerPendingEdit={registerPendingEdit}
+            factorVisible={factorVisible} cellSlots={cellSlots} fieldErrors={fieldErrors} registerPendingEdit={registerPendingEdit}
             onSelect={selectRow}
             onInspectColumn={(id) => {
               if (columns.some((item) => item.id === id)) { setRowId(undefined); setColumnId(id); }
@@ -318,7 +323,9 @@ export function MethodSampleInfoSection({ value, methodType, active = true, onCh
             <Table size="small" aria-label="方法样品模板" sx={{ '& td, & th': { whiteSpace: 'nowrap' } }}>
               <TableHead sx={{ bgcolor: 'var(--wb-subtle)' }}>
                 <TableRow>
-                  <TableCell>序号</TableCell><TableCell>样品名称</TableCell><TableCell>类型</TableCell>
+                  <TableCell>序号</TableCell><TableCell>样品名称</TableCell>
+                  {cellSlots && <TableCell>池架槽位</TableCell>}
+                  <TableCell>类型</TableCell>
                   <TableCell>说明</TableCell>
                   {quantified && <TableCell>浓度</TableCell>}
                   {factorVisible && <TableCell>因子</TableCell>}
@@ -352,6 +359,7 @@ export function MethodSampleInfoSection({ value, methodType, active = true, onCh
                           </Typography>
                         )}
                       </TableCell>
+                      {cellSlots && <TableCell>{item.cell ?? '—'}</TableCell>}
                       <TableCell>{item.type}</TableCell><TableCell>{item.description || '—'}</TableCell>
                       {quantified && <TableCell>{item.concentration || '—'}</TableCell>}
                       {factorVisible && <TableCell>{item.factor || '—'}</TableCell>}
@@ -364,7 +372,7 @@ export function MethodSampleInfoSection({ value, methodType, active = true, onCh
                     </TableRow>
                   );
                 })}
-                {!rows.length && <TableRow><TableCell colSpan={5 + Number(quantified) + Number(factorVisible) + columns.length} sx={{ py: 3, color: 'text.secondary' }}>
+                {!rows.length && <TableRow><TableCell colSpan={5 + Number(quantified) + Number(factorVisible) + Number(!!cellSlots) + columns.length} sx={{ py: 3, color: 'text.secondary' }}>
                   暂无默认样品行。可仅定义输入列，在运行时录入样品。
                 </TableCell></TableRow>}
               </TableBody>
@@ -398,6 +406,15 @@ export function MethodSampleInfoSection({ value, methodType, active = true, onCh
             })}
             {factorVisible && input('因子', `${activeRowPath}.factor`, { value: row.factor ?? '',
               onChange: (e) => onChange?.(editSampleRow(template, row, { factor: e.target.value || null })) })}
+            {cellSlots && input('池架槽位', `${activeRowPath}.cell`, {
+              select: true, required: true, value: String(row.cell ?? ''),
+              onChange: (event) => editGridCell(row, 'cell', event.target.value),
+              children: [
+                ...(row.cell != null && cellSlots.includes(row.cell) ? []
+                  : [<MenuItem key="invalid" value={String(row.cell ?? '')} disabled>{row.cell ?? '—'}</MenuItem>]),
+                ...cellSlots.map((slot) => <MenuItem key={slot} value={String(slot)}>{slot}</MenuItem>),
+              ],
+            })}
             {input('备注', `${activeRowPath}.comments`, { value: row.comments ?? '',
               onChange: (e) => onChange?.(editSampleRow(template, row, { comments: e.target.value })) })}
             {columns.map((field, i) => input(field.name || `未命名列 ${i + 1}`, `${activeRowPath}.values.${field.id}`, {
@@ -450,7 +467,11 @@ export function MethodSampleInfoSection({ value, methodType, active = true, onCh
         <Box component="form" onSubmit={(event) => {
           event.preventDefault();
           if (!pasteDialog || pasteReview || !pasteDraft.trim()) return;
-          const outcome = applyPaste(pasteDraft, pasteDialog);
+          if (pasteDialog.slotMask !== slotMask) {
+            setManualError('可用槽位已变化。请复制此处内容，关闭后重新打开粘贴。');
+            return;
+          }
+          const outcome = applyPaste(pasteDraft, pasteDialog.anchor);
           if (outcome.fatal) setManualError(outcome.fatal);
           else closePasteDialog();
         }}>

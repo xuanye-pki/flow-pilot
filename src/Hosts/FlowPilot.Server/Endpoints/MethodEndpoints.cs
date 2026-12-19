@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text;
 using System.Text.Json.Serialization;
 using FlowPilot.Modules.Methods.Contracts;
 using FlowPilot.Modules.Workflow.Contracts;
@@ -18,6 +19,7 @@ public static class MethodEndpoints
         var group = app.MapGroup("/api/methods");
         MapLibrary(group);
         MapLibraryBrowse(group);
+        MapCommandReceipts(group);
         group.MapProcessingPreview();
         MapArchive(group);
 
@@ -43,7 +45,10 @@ public static class MethodEndpoints
             [FromServices] IWavelengthScanMethods methods,
             CancellationToken ct) =>
         {
-            var result = await methods.CreateAsync(request, ct, AuthenticatedActor(context));
+            var principal = VerifiedPrincipal(context);
+            if (principal is null && HasAuthenticatedIdentity(context)) return CommandIdentityRequired();
+            var attribution = principal is null ? null : AuthenticatedActor(context) ?? principal.Subject;
+            var result = await methods.CreateAsync(request, ct, attribution, principal);
             if (result.RequestConflict)
                 return Results.Conflict(new ApiErrorResponse("MethodCreateRequestConflict", "此保存请求已用于不同的内容。"));
             if (result.Conflict is { } conflict)
@@ -56,6 +61,7 @@ public static class MethodEndpoints
             .WithName("CreateMethod")
             .Produces<WavelengthScanMethodDetail>(StatusCodes.Status201Created)
             .Produces<MethodValidationError>(StatusCodes.Status400BadRequest)
+            .Produces<ApiErrorResponse>(StatusCodes.Status401Unauthorized)
             .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
 
         group.MapPost("/validate", (ValidateMethodDraftRequest request, [FromServices] IWavelengthScanMethods methods) =>
@@ -121,13 +127,9 @@ public static class MethodEndpoints
             [FromServices] IWavelengthScanMethods methods,
             CancellationToken ct) =>
         {
-            var identity = context.User.Identities.FirstOrDefault(candidate => candidate.IsAuthenticated);
-            var publisher = identity?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-            if (string.IsNullOrWhiteSpace(publisher))
-                publisher = identity?.Name;
-            if (string.IsNullOrWhiteSpace(publisher))
-                publisher = null;
-            var result = await methods.PublishAsync(methodId, request, ct, publisher);
+            var principal = VerifiedPrincipal(context);
+            if (principal is null && HasAuthenticatedIdentity(context)) return CommandIdentityRequired();
+            var result = await methods.PublishAsync(methodId, request, ct, principal?.Subject, principal);
             if (result.RequestConflict)
                 return Results.Conflict(new MethodPublishConflict("MethodPublishRequestConflict", Message: "此发布请求已用于不同的草稿版本或方法。"));
             if (result.NotFound)
@@ -149,6 +151,7 @@ public static class MethodEndpoints
             .WithName("PublishMethodRevision")
             .Produces<WavelengthScanMethodRevision>(StatusCodes.Status201Created)
             .Produces<MethodValidationError>(StatusCodes.Status400BadRequest)
+            .Produces<ApiErrorResponse>(StatusCodes.Status401Unauthorized)
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
             .Produces<MethodPublishConflict>(StatusCodes.Status409Conflict);
 
@@ -177,6 +180,49 @@ public static class MethodEndpoints
         return app;
     }
 
+    private static void MapCommandReceipts(RouteGroupBuilder group)
+    {
+        group.MapGet("/commands/create/{requestId:guid}", async (
+            Guid requestId, HttpContext context, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "private, no-store";
+            if (VerifiedPrincipal(context) is not { } principal) return ReceiptIdentityRequired();
+            return await methods.ReadCreateReceiptAsync(requestId, principal, ct) is { } method
+                ? Results.Ok(method) : ReceiptNotFound();
+        })
+            .WithName("GetCreateMethodReceipt")
+            .Produces<WavelengthScanMethodDetail>()
+            .Produces<ApiErrorResponse>(StatusCodes.Status401Unauthorized)
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
+
+        group.MapGet("/commands/publish/{requestId:guid}", async (
+            Guid requestId, HttpContext context, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "private, no-store";
+            if (VerifiedPrincipal(context) is not { } principal) return ReceiptIdentityRequired();
+            return await methods.ReadPublishReceiptAsync(requestId, principal, ct) is { } revision
+                ? Results.Ok(revision) : ReceiptNotFound();
+        })
+            .WithName("GetPublishMethodReceipt")
+            .Produces<WavelengthScanMethodRevision>()
+            .Produces<ApiErrorResponse>(StatusCodes.Status401Unauthorized)
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
+    }
+
+    private static bool HasAuthenticatedIdentity(HttpContext context) =>
+        context.User.Identities.Any(identity => identity.IsAuthenticated);
+
+    private static IResult CommandIdentityRequired() =>
+        Results.Json(new ApiErrorResponse("MethodCommandRequiresVerifiedIdentity", "当前登录没有可验证的账号标识，请重新登录后再操作。"),
+            statusCode: StatusCodes.Status401Unauthorized);
+
+    private static IResult ReceiptIdentityRequired() =>
+        Results.Json(new ApiErrorResponse("MethodReceiptRequiresVerifiedIdentity", "请使用提交此操作的账号查询结果。"),
+            statusCode: StatusCodes.Status401Unauthorized);
+
+    private static IResult ReceiptNotFound() =>
+        Results.NotFound(new ApiErrorResponse("MethodCommandReceiptNotFound", "未找到此操作的回执。"));
+
     private static void MapLibraryBrowse(RouteGroupBuilder group)
     {
         group.MapGet("/library", async (
@@ -189,7 +235,7 @@ public static class MethodEndpoints
                 parameters.Descending ?? false, parameters.Page ?? 0, parameters.PageSize ?? 25);
             if (!query.IsValid())
                 return Results.BadRequest(new ApiErrorResponse("InvalidMethodLibraryQuery", "方法筛选、排序或分页参数无效。"));
-            var page = await methods.BrowseLibraryAsync(query, FavoriteOwner(context), ct);
+            var page = await methods.BrowseLibraryAsync(query, VerifiedPrincipal(context), ct);
             return Results.Ok(page with { CanArchive = MethodArchiveActor(context.User) is not null });
         })
             .WithName("BrowseMethodLibrary")
@@ -200,7 +246,7 @@ public static class MethodEndpoints
             Guid methodId, SetMethodFavoriteRequest request, HttpContext context,
             [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
         {
-            if (FavoriteOwner(context) is not { } owner)
+            if (VerifiedPrincipal(context) is not { } owner)
                 return Results.Json(new ApiErrorResponse("MethodFavoritesRequireVerifiedIdentity", "登录后才能使用个人收藏。"),
                     statusCode: StatusCodes.Status401Unauthorized);
             return await methods.SetFavoriteAsync(methodId, owner, request.IsFavorite, ct) ? Results.NoContent() : MethodNotFound();
@@ -211,12 +257,12 @@ public static class MethodEndpoints
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
     }
 
-    private static MethodFavoriteOwner? FavoriteOwner(HttpContext context)
+    private static MethodVerifiedPrincipal? VerifiedPrincipal(HttpContext context)
     {
         var identity = context.User.Identities.FirstOrDefault(candidate => candidate.IsAuthenticated);
         var subject = identity?.FindFirst(ClaimTypes.NameIdentifier);
-        if (subject is null || string.IsNullOrWhiteSpace(subject.Value) || subject.Value.Length > 512 ||
-            string.IsNullOrWhiteSpace(subject.Issuer) || subject.Issuer.Length > 512)
+        if (subject is null || string.IsNullOrWhiteSpace(subject.Value) || Encoding.UTF8.GetByteCount(subject.Value) > 512 ||
+            string.IsNullOrWhiteSpace(subject.Issuer) || Encoding.UTF8.GetByteCount(subject.Issuer) > 512)
             return null;
         return new(subject.Issuer, subject.Value);
     }
@@ -325,19 +371,20 @@ public static class MethodEndpoints
             .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
 
         group.MapPut("/folders/{folderId:guid}", async (Guid folderId, RenameMethodFolderRequest request, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
-            LibraryResult(await methods.RenameFolderAsync(folderId, request, ct)))
+            VersionedLibraryResult(await methods.RenameFolderAsync(folderId, request, ct)))
             .WithName("RenameMethodFolder")
             .Produces<MethodFolderSummary>()
             .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
-            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
+            .Produces<MethodLibraryVersionConflict>(StatusCodes.Status409Conflict);
 
         group.MapPut("/folders/{folderId:guid}/parent", async (Guid folderId, MoveMethodFolderRequest request, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
-            LibraryResult(await methods.MoveFolderAsync(folderId, request, ct)))
+            VersionedLibraryResult(await methods.MoveFolderAsync(folderId, request, ct)))
             .WithName("MoveMethodFolder")
             .Produces<MethodFolderSummary>()
+            .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
-            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
+            .Produces<MethodLibraryVersionConflict>(StatusCodes.Status409Conflict);
 
         group.MapGet("/folders/permissions", (HttpContext context) =>
         {
@@ -376,11 +423,12 @@ public static class MethodEndpoints
             .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
 
         group.MapPut("/{methodId:guid}/folder", async (Guid methodId, MoveMethodRequest request, HttpContext context, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
-            LibraryResult(await methods.MoveMethodAsync(methodId, request, ct, AuthenticatedActor(context))))
+            VersionedLibraryResult(await methods.MoveMethodAsync(methodId, request, ct, AuthenticatedActor(context))))
             .WithName("MoveMethodToFolder")
             .Produces<WavelengthScanMethodSummary>()
+            .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
-            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
+            .Produces<MethodLibraryVersionConflict>(StatusCodes.Status409Conflict);
     }
 
     private static ClaimsIdentity? MethodFolderAdministrator(ClaimsPrincipal principal) =>
@@ -395,10 +443,23 @@ public static class MethodEndpoints
     private static IResult LibraryResult<T>(MethodLibraryResult<T> result) where T : class =>
         result.Value is { } value ? Results.Ok(value) : LibraryError(result.Error!.Value);
 
-    private static IResult LibraryError(MethodLibraryError error)
+    private static IResult VersionedLibraryResult<T>(MethodLibraryResult<T> result) where T : class =>
+        result.Current switch
+        {
+            MethodFolderSummary folder => Results.Conflict(new MethodLibraryVersionConflict(
+                "MethodLibraryVersionConflict", LibraryChangedMessage, folder.LibraryVersion, CurrentFolder: folder)),
+            WavelengthScanMethodSummary method => Results.Conflict(new MethodLibraryVersionConflict(
+                "MethodLibraryVersionConflict", LibraryChangedMessage, method.LibraryVersion, CurrentMethod: method)),
+            _ => result.Error is { } error ? LibraryError(error, versioned: true) : LibraryResult(result),
+        };
+
+    private const string LibraryChangedMessage = "库属性已更新，请核对当前版本后再确认。";
+
+    private static IResult LibraryError(MethodLibraryError error, bool versioned = false)
     {
         var (status, message) = error switch
         {
+            MethodLibraryError.InvalidLibraryVersion => (StatusCodes.Status400BadRequest, "方法库版本无效。"),
             MethodLibraryError.InvalidFolderName => (StatusCodes.Status400BadRequest, "文件夹名称无效。"),
             MethodLibraryError.FolderNotFound => (StatusCodes.Status404NotFound, "未找到指定文件夹。"),
             MethodLibraryError.DestinationFolderNotFound => (StatusCodes.Status404NotFound, "目标文件夹不存在。"),
@@ -412,7 +473,9 @@ public static class MethodEndpoints
             MethodLibraryError.FolderUnchanged => (StatusCodes.Status409Conflict, "已在此文件夹。"),
             _ => throw new ArgumentOutOfRangeException(nameof(error)),
         };
-        return Results.Json(new ApiErrorResponse(error.ToString(), message), statusCode: status);
+        return versioned && status == StatusCodes.Status409Conflict
+            ? Results.Conflict(new MethodLibraryVersionConflict(error.ToString(), message))
+            : Results.Json(new ApiErrorResponse(error.ToString(), message), statusCode: status);
     }
 
     private static string? AuthenticatedActor(HttpContext context) =>
@@ -433,6 +496,16 @@ public static class MethodEndpoints
         long? CurrentDraftVersion = null,
         WavelengthScanMethodDetail? CurrentDraft = null,
         string? Message = null);
+
+    public sealed record MethodLibraryVersionConflict(
+        string Code,
+        string Message,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        long? CurrentLibraryVersion = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        MethodFolderSummary? CurrentFolder = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        WavelengthScanMethodSummary? CurrentMethod = null);
 
     public sealed record MethodDraftConflict(
         string Code,

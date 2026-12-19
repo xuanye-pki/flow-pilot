@@ -296,6 +296,30 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     else { setCloneSource(undefined); setNewOpen(true); }
   }
 
+  function readLibraryConflict(error: unknown, original: Operation): Operation | undefined {
+    if (!(error instanceof ApiError) || error.code !== 'MethodLibraryVersionConflict') return undefined;
+    const current = error.problem?.extensions;
+    if (typeof current?.currentLibraryVersion !== 'number') return undefined;
+    if (original.kind === 'moveMethod') {
+      const method = current?.currentMethod as WavelengthScanMethodSummary | undefined;
+      if (method?.methodId === original.method.methodId && method.libraryVersion === current?.currentLibraryVersion)
+        return { kind: 'moveMethod', method };
+    } else if (original.kind === 'renameFolder' || original.kind === 'moveFolder') {
+      const folder = current?.currentFolder as MethodFolder | undefined;
+      if (folder?.folderId === original.folder.folderId && folder.libraryVersion === current?.currentLibraryVersion)
+        return { kind: original.kind, folder };
+    }
+    return undefined;
+  }
+
+  function currentLibraryLabel(current: Operation) {
+    if (current.kind === 'moveMethod')
+      return `v${current.method.libraryVersion} · ${folderPath(folders, current.method.folderId ?? null)}`;
+    if (current.kind === 'renameFolder' || current.kind === 'moveFolder')
+      return `v${current.folder.libraryVersion} · ${current.folder.name} · ${folderPath(folders, current.folder.parentFolderId ?? null)}`;
+    return '';
+  }
+
   async function submitOperation() {
     if (!operation || working || (wantsName && !folderName.trim()) ||
       (wantsDestination && (destination === undefined || disabledReason(destination)))) return;
@@ -304,9 +328,10 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     try {
       const parent = destination ?? null;
       if (operation.kind === 'createFolder' && api.createFolder) await api.createFolder(folderName.trim(), parent);
-      else if (operation.kind === 'renameFolder' && api.renameFolder) await api.renameFolder(operation.folder.folderId, folderName.trim());
-      else if (operation.kind === 'moveFolder' && api.moveFolder) await api.moveFolder(operation.folder.folderId, parent);
-      else if (operation.kind === 'moveMethod' && api.moveMethod) await api.moveMethod(operation.method.methodId, parent);
+      else if (operation.kind === 'renameFolder' && api.renameFolder) await api.renameFolder(operation.folder.folderId, folderName.trim(), operation.folder.libraryVersion);
+      else if (operation.kind === 'moveFolder' && api.moveFolder) await api.moveFolder(operation.folder.folderId, parent, operation.folder.libraryVersion);
+      else if (operation.kind === 'moveMethod' && api.moveMethod && typeof operation.method.libraryVersion === 'number')
+        await api.moveMethod(operation.method.methodId, parent, operation.method.libraryVersion);
       else { setActionError('当前服务不支持此操作。'); return; }
       if (wantsDestination) rememberFolder(parent);
       setOperation(undefined);
@@ -315,7 +340,17 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
         client.invalidateQueries({ queryKey: methodsListKey }),
       ]);
     } catch (error) {
-      setActionError(error instanceof ApiError ? error.message : '操作失败，请检查服务器连接后重试。');
+      const current = readLibraryConflict(error, operation);
+      if (current) {
+        setOperation(current);
+        setActionError(`当前库属性：${currentLibraryLabel(current)}。您的输入已保留，请核对后再确认。`);
+        await Promise.all([
+          client.invalidateQueries({ queryKey: methodFoldersKey }),
+          client.invalidateQueries({ queryKey: methodsListKey }),
+        ]);
+      } else {
+        setActionError(error instanceof ApiError ? error.message : '操作失败，请检查服务器连接后重试。');
+      }
     } finally {
       setWorking(false);
     }
@@ -354,12 +389,19 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     setWorking(true);
     setDragError('');
     try {
-      await api.moveFolder(source.folderId, id);
+      await api.moveFolder(source.folderId, id, source.libraryVersion);
       rememberFolder(id);
       setExpanded((old) => [...new Set([...(old ?? initiallyExpanded), rootTreeId, ...folderChain(folders, id).map((part) => part.folderId)])]);
       await client.invalidateQueries({ queryKey: methodFoldersKey });
     } catch (error) {
-      setDragError(error instanceof ApiError ? error.message : '移动文件夹失败。');
+      const current = readLibraryConflict(error, { kind: 'moveFolder', folder: source });
+      if (current) {
+        begin(current);
+        setDestination(id);
+        setActionError(`当前库属性：${currentLibraryLabel(current)}。请核对后再确认移动。`);
+      } else {
+        setDragError(error instanceof ApiError ? error.message : '移动文件夹失败。');
+      }
       await client.invalidateQueries({ queryKey: methodFoldersKey });
     } finally {
       setWorking(false);

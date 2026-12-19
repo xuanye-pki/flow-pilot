@@ -18,7 +18,8 @@ public sealed record MethodSampleTemplateRow(
     string? Comments,
     string? Concentration,
     string? Factor,
-    [property: JsonRequired] IReadOnlyDictionary<Guid, string?> Values);
+    [property: JsonRequired] IReadOnlyDictionary<Guid, string?> Values,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Cell = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MethodSampleTemplateColumn(

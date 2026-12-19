@@ -4,6 +4,7 @@ namespace FlowPilot.Modules.Methods.Contracts;
 
 public sealed record MethodArchiveVersion(
     [property: JsonRequired] long DraftVersion,
+    [property: JsonRequired] long LibraryVersion,
     [property: JsonRequired] Guid? FolderId,
     [property: JsonRequired] Guid? LatestPublishedRevisionId);
 

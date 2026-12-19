@@ -25,6 +25,7 @@ function requireScan(configuration: ScanMethodDetail['configuration'] | Record<s
 
 const capabilitiesFixture: Lambda35PeakCapabilities = {
   targetModel: 'Lambda 35 Peak',
+  linearCellChangerSlotCounts: [8],
   acquisitionType: 'MpWavelengthScan',
   minWavelengthNm: 190,
   maxWavelengthNm: 1100,
@@ -318,12 +319,51 @@ function createStubAcquisitionClients(): { apiClient: FlowPilotApiClient; realti
 }
 
 describe('Method Library and Editor Workspaces', () => {
+  it('undoes the holder and remapped physical sample slots together and retains dormant assignments on save', async () => {
+    const user = userEvent.setup();
+    const { api } = createFakeMethodServer();
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+    await user.click(within(screen.getByRole('navigation', { name: '工作台活动栏' })).getByRole('button', { name: '打开 方法库' }));
+    await user.click(await screen.findByRole('button', { name: '新建方法' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    await user.type(dialog.getByRole('textbox', { name: '方法名称' }), '池架方法');
+    await user.click(dialog.getByRole('button', { name: '创建并打开编辑器' }));
+    const editor = () => within(screen.getByRole('tabpanel'));
+    const command = async (name: string) => user.click(await editor().findByRole('button', { name }));
+
+    await command('样品信息');
+    await command('新增样品行');
+    await command('新增样品行');
+    await command('附件');
+    await user.click(editor().getByRole('switch', { name: '启用 Linear Cell Changer' }));
+    expect(editor().getByRole('combobox', { name: '池架型号' })).toBeDisabled();
+    expect(editor().getByRole('combobox', { name: '池架型号' })).toHaveValue('8+1');
+    await user.click(editor().getByRole('button', { name: '槽位 1' }));
+    expect(editor().getByRole('button', { name: '槽位 1' })).toHaveAttribute('aria-pressed', 'false');
+    await command('撤销');
+    expect(editor().getByRole('button', { name: '槽位 1' })).toHaveAttribute('aria-pressed', 'true');
+    await command('撤销');
+    expect(editor().getByRole('switch', { name: '启用 Linear Cell Changer' })).not.toBeChecked();
+    await command('重做');
+    await command('重做');
+    expect(editor().getByRole('button', { name: '槽位 1' })).toHaveAttribute('aria-pressed', 'false');
+    await user.click(editor().getByRole('switch', { name: '启用 Linear Cell Changer' }));
+    await command('样品信息');
+    await command('保存草稿');
+    await waitFor(() => expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
+      configuration: expect.objectContaining({
+        accessories: { linearCellChanger: expect.objectContaining({ enabled: false, enabledSlots: [2, 3, 4, 5, 6, 7, 8] }) },
+        sampleTemplate: { columns: [], rows: [expect.objectContaining({ cell: 2 }), expect.objectContaining({ cell: 2 })] },
+      }),
+    })));
+  }, 20000);
+
   it('retains a nested destination across filters and creates it only on first save', async () => {
     const user = userEvent.setup();
     const { api } = createFakeMethodServer();
     api.listFolders = vi.fn(async () => [
-      { folderId: 'region', parentFolderId: null, name: '区域' },
-      { folderId: 'qc', parentFolderId: 'region', name: '质控' },
+      { folderId: 'region', parentFolderId: null, name: '区域', libraryVersion: 1 },
+      { folderId: 'qc', parentFolderId: 'region', name: '质控', libraryVersion: 1 },
     ]);
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
     await user.click(within(screen.getByRole('navigation', { name: '工作台活动栏' })).getByRole('button', { name: '打开 方法库' }));
@@ -1014,6 +1054,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(within(dialogForReload).getByRole('button', { name: '重载服务端版本' }));
     expect(within(dialogForReload).getByText(/确认放弃当前工作副本/)).toBeInTheDocument();
     await user.click(within(dialogForReload).getByRole('button', { name: '确认重载服务端版本' }));
+    await waitFor(() => expect(document.activeElement?.closest('[role=tabpanel]')?.id).toBe(activePanel().id));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' })).toHaveValue('680');
@@ -1181,7 +1222,8 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(activity.getByRole('button', { name: '打开 方法库' }));
     await user.click(await screen.findByRole('button', { name: '新建方法' }));
     const createDialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
-    expect(createDialog.getByRole('radio', { name: 'Wavelength program' })).toBeDisabled();
+    expect(createDialog.getByRole('radio', { name: 'Wavelength program' })).toBeEnabled();
+    expect(createDialog.getByRole('radio', { name: 'Time Drive' })).toBeDisabled();
     await user.type(createDialog.getByRole('textbox', { name: '方法名称' }), '透射率方法');
     await user.click(createDialog.getByRole('button', { name: '创建并打开编辑器' }));
 

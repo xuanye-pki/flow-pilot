@@ -31,6 +31,7 @@ export function NewMethodDialog({
   api, initialSource, onClose, onCreate, folders, destination, folderPicker, destinationSummary, destinationReady = true,
 }: NewMethodDialogProps) {
   const [mode, setMode] = useState<'blank' | 'clone'>(initialSource ? 'clone' : 'blank');
+  const [methodType, setMethodType] = useState<NewMethodDraft['methodType']>('Scan');
   const [model, setModel] = useState<typeof scanModels[number]>(nativeScanModel);
   const [source, setSource] = useState<WavelengthScanMethodSummary | undefined>(initialSource);
   const [sourceSearch, setSourceSearch] = useState('');
@@ -70,7 +71,7 @@ export function NewMethodDialog({
           onCreate({ ...metadata, ...target, methodType: 'Scan', configuration: cloneConfiguration,
             origin: { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: source.draftVersion } });
         } else if (mode === 'blank') {
-          onCreate({ ...metadata, ...target, methodType: 'Scan', ...(model === nativeScanModel ? {} : { instrumentModel: model }) });
+          onCreate({ ...metadata, ...target, methodType, ...(model === nativeScanModel ? {} : { instrumentModel: model }) });
         }
       }}
       slotProps={{ paper: { component: 'form', sx: { height: 'min(590px, calc(100dvh - 48px))' } } }}>
@@ -99,18 +100,19 @@ export function NewMethodDialog({
             </Stack>
             <FormControl>
               <FormLabel id="new-method-type-label">方法类型</FormLabel>
-              <RadioGroup aria-labelledby="new-method-type-label" value="Scan"
+              <RadioGroup aria-labelledby="new-method-type-label" value={methodType}
+                onChange={(_, value) => { if (value === 'Scan' || value === 'WavelengthProgram') setMethodType(value); }}
                 sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 0.5, mt: 0.5 }}>
                 {Object.entries(methodTypeLabels).map(([type, label]) => (
-                  <FormControlLabel key={type} value={type} control={<Radio size="small" />} disabled={type !== 'Scan'} label={label}
+                  <FormControlLabel key={type} value={type} control={<Radio size="small" />} disabled={type !== 'Scan' && type !== 'WavelengthProgram'} label={label}
                     sx={{ m: 0, pr: 1, border: 1, borderColor: 'divider', borderRadius: 1,
-                      ...(type === 'Scan' && { bgcolor: 'action.selected', borderColor: 'primary.main', color: 'primary.main' }) }} />
+                      ...(type === methodType && { bgcolor: 'action.selected', borderColor: 'primary.main', color: 'primary.main' }) }} />
                 ))}
               </RadioGroup>
             </FormControl>
             <Typography variant="caption" color="text.secondary">
               {model === nativeScanModel ? 'Lambda 35 Peak 不支持热变性。' : '此型号的 Scan 方法仅供离线编辑。'}
-              其他方法类型等待专用编辑器接通。
+              其他方法类型等待各自的专用编辑器接通。
             </Typography>
           </> : <>
             <TextField label="搜索来源方法" size="small" value={sourceSearch}

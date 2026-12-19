@@ -1,5 +1,8 @@
+import { cycleFieldsFromSettings, defaultCycleFields, parseCycleDraft, type ScanCycleDraftFields } from './scanCycleDraft';
 import type { ProcessingConfiguration } from './processing/processingChains';
 import { rememberFolder } from './methodFolderPreferences';
+import { defaultWavelengthProgramRows, normalizeWavelengthDecimal, readWavelengthDraft, type WavelengthDecimalText, type WavelengthDraftRow, type WavelengthProgramConfiguration } from './wavelengthProgram';
+import { assignSampleCells, type MethodAccessories } from './methodAccessories';
 import type { SampleTemplate } from './methodSampleTemplate';
 import { createStore } from 'zustand/vanilla';
 import { ApiError } from '../../infrastructure/http/apiError';
@@ -12,6 +15,7 @@ import {
   type MethodApiClient,
   type MethodValidationIssue,
   type MethodValidationResult,
+  type MethodScanPreview,
   type MpWavelengthScanParameters,
   type ReferenceScanProfile,
   type ScanConfiguration,
@@ -24,13 +28,26 @@ export const scanModels = [nativeScanModel, 'Lambda 365+', 'Lambda 365', 'Lambda
 export const isEnergyMode = (mode: string) => mode === 'E1' || mode === 'E2';
 
 export type ScanMethodDetail = WavelengthScanMethodDetail & { configuration: ScanConfiguration };
+export type EditableMethodConfiguration = ScanConfiguration | WavelengthProgramConfiguration;
+export type EditableMethodDetail = WavelengthScanMethodDetail & { configuration: EditableMethodConfiguration };
 
 export function scanConfiguration(acquisition: MpWavelengthScanParameters): ScanConfiguration {
   return { methodType: 'Scan', schemaVersion: 1, instrumentModel: nativeScanModel, acquisition };
 }
 
-function readScanDetail(detail: WavelengthScanMethodDetail): ScanMethodDetail {
+function readEditableDetail(detail: WavelengthScanMethodDetail): EditableMethodDetail {
   const config = detail.configuration;
+  if (config.methodType === 'WavelengthProgram' && scanModels.some(model => model === config.instrumentModel) && Array.isArray(config.wavelengths)) {
+    const projection = detail.wavelengthDecimalText ?? [];
+    const exact = new Map(projection.map(row => [row.id, row.text]));
+    if (detail.methodId && (projection.length !== config.wavelengths.length || exact.size !== projection.length ||
+        config.wavelengths.some(row => {
+          const text = exact.get(row.id);
+          return typeof text !== 'string' || normalizeWavelengthDecimal(text) !== text || Number(text) !== row.wavelengthNm;
+        })))
+      throw new UnsupportedMethodEditorError('服务器未提供完整且一致的离散波长精度信息。为避免改写已有数据，本方法暂不能编辑。');
+    return { ...detail, configuration: config };
+  }
   if (config.methodType === 'Scan' && scanModels.some((model) => model === config.instrumentModel)
       && (config.instrumentModel === nativeScanModel
         ? config.acquisition && !config.referenceAcquisition
@@ -40,13 +57,15 @@ function readScanDetail(detail: WavelengthScanMethodDetail): ScanMethodDetail {
 }
 
 class UnsupportedMethodEditorError extends Error {
-  constructor() { super('此型号或方法类型的编辑器尚不可用。'); }
+  constructor(message = '此型号或方法类型的编辑器尚不可用。') { super(message); }
 }
 
-export interface MethodFormFields {
+export interface MethodFormFields extends ScanCycleDraftFields {
   name: string;
   description: string;
   sampleTemplate?: SampleTemplate | null;
+  wavelengthRows?: readonly WavelengthDraftRow[];
+  accessories?: MethodAccessories | null;
   startWavelengthInput: string;
   endWavelengthInput: string;
   intervalInput: string;
@@ -65,15 +84,15 @@ export interface MethodVersionConflict {
   operation: 'save' | 'publish';
   methodId: string;
   submittedDraftVersion: number;
-  localBase: ScanMethodDetail;
-  serverDraft: ScanMethodDetail;
+  localBase: EditableMethodDetail;
+  serverDraft: EditableMethodDetail;
 }
 
 export interface MethodEditorState {
   methodId: string;
   loadState: 'idle' | 'loading' | 'ready' | 'error';
   loadError: string;
-  detail: ScanMethodDetail | null;
+  detail: EditableMethodDetail | null;
   capabilities: Lambda35PeakCapabilities | null;
   referenceProfile: ReferenceScanProfile | null;
   fields: MethodFormFields;
@@ -84,6 +103,7 @@ export interface MethodEditorState {
   actionError: string;
   actionNotice: string;
   currentValidation: MethodValidationResult | null;
+  scanPreview: MethodScanPreview | null;
   fieldErrors: Record<string, string>;
   conflict: MethodVersionConflict | null;
   conflictDialogOpen: boolean;
@@ -95,7 +115,7 @@ export interface MethodEditorState {
 export type DraftDestination = Pick<CreateMethodPayload, 'folderId' | 'newFolder'>;
 
 export interface NewMethodDraft extends DraftDestination {
-  methodType: 'Scan';
+  methodType: EditableMethodConfiguration['methodType'];
   instrumentModel?: typeof scanModels[number];
   name: string;
   description?: string;
@@ -121,16 +141,20 @@ const defaultParameters: MpWavelengthScanParameters = {
   lampSwitchWavelengthNm: 340,
 };
 
-function unsavedDetail(draft: NewMethodDraft, capabilities: Lambda35PeakCapabilities, profile: ReferenceScanProfile | null): ScanMethodDetail {
+function unsavedDetail(draft: NewMethodDraft, capabilities: Lambda35PeakCapabilities, profile: ReferenceScanProfile | null): EditableMethodDetail {
+  const program = draft.methodType === 'WavelengthProgram';
   return {
     methodId: '',
     methodCode: '',
     name: draft.name,
     description: draft.description ?? null,
-    acquisitionType: profile ? null : capabilities.acquisitionType,
-    methodType: 'Scan',
+    acquisitionType: program || profile ? null : capabilities.acquisitionType,
+    methodType: draft.methodType,
     draftVersion: 0,
-    configuration: draft.configuration ? structuredClone(draft.configuration) : profile ? {
+    configuration: draft.configuration ? structuredClone(draft.configuration) : program ? {
+      methodType: 'WavelengthProgram', schemaVersion: 1, instrumentModel: draft.instrumentModel ?? nativeScanModel,
+      wavelengths: defaultWavelengthProgramRows(),
+    } : profile ? {
       methodType: 'Scan',
       schemaVersion: 1,
       instrumentModel: profile.targetModel,
@@ -151,6 +175,7 @@ function unsavedDetail(draft: NewMethodDraft, capabilities: Lambda35PeakCapabili
 export const isUnsavedMethod = (detail: WavelengthScanMethodDetail) => detail.methodId === '';
 
 const emptyFields: MethodFormFields = {
+  ...defaultCycleFields,
   name: '',
   description: '',
   startWavelengthInput: '600',
@@ -166,15 +191,25 @@ const emptyFields: MethodFormFields = {
   lampSwitchWavelengthInput: '340',
 };
 
-export function fieldsFromDetail(detail: ScanMethodDetail): MethodFormFields {
+export function fieldsFromDetail(detail: EditableMethodDetail): MethodFormFields {
+  if (detail.configuration.methodType === 'WavelengthProgram') {
+    const exact = new Map(detail.wavelengthDecimalText?.map(row => [row.id, row.text]));
+    return {
+      ...emptyFields, name: detail.name, description: detail.description ?? '',
+      sampleTemplate: detail.configuration.sampleTemplate, processing: detail.configuration.processing, accessories: detail.configuration.accessories,
+      wavelengthRows: detail.configuration.wavelengths.map(({ id, wavelengthNm }) => ({ id, input: exact.get(id) ?? String(wavelengthNm) })),
+    };
+  }
   const { acquisition, referenceAcquisition, use100Baseline, use0Baseline } = detail.configuration;
   const p = referenceAcquisition ?? acquisition;
   if (!p) throw new UnsupportedMethodEditorError();
   return {
+    ...cycleFieldsFromSettings(detail.configuration.cycles),
     processing: detail.configuration.processing,
     name: detail.name,
     description: detail.description ?? '',
     sampleTemplate: detail.configuration.sampleTemplate,
+    accessories: detail.configuration.accessories,
     startWavelengthInput: String(p.startWavelengthNm),
     endWavelengthInput: String(p.endWavelengthNm),
     intervalInput: String(p.intervalNm),
@@ -201,16 +236,33 @@ function parseStrictInteger(raw: string): number | null {
   return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
-function parseDraftInputs(fields: MethodFormFields, base: ScanConfiguration): {
+function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfiguration, previewOnly = false): {
   name: string;
   description: string | null;
-  configuration: ScanConfiguration | null;
+  configuration: EditableMethodConfiguration | null;
+  wavelengthDecimalText?: WavelengthDecimalText[];
   issues: MethodValidationIssue[];
 } {
   const issues: MethodValidationIssue[] = [];
   const trimmedName = fields.name.trim();
-  if (!trimmedName) {
+  const cycleDraft = parseCycleDraft(fields);
+  if (!previewOnly) issues.push(...cycleDraft.issues);
+  if (!previewOnly && !trimmedName) {
     issues.push({ severity: 'error', field: 'name', code: 'InvalidMethodName', message: '方法名称不能为空。' });
+  }
+
+  if (base.methodType === 'WavelengthProgram') {
+    const { values, issues: wavelengthIssues, decimalText } = readWavelengthDraft(fields.wavelengthRows ?? []);
+    issues.push(...wavelengthIssues);
+    return { name: trimmedName, description: fields.description.trim() || null, issues,
+      ...(decimalText.length ? { wavelengthDecimalText: decimalText } : {}),
+      configuration: issues.length ? null : {
+        ...base, wavelengths: values,
+        ...(fields.accessories === undefined ? {} : { accessories: fields.accessories }),
+        ...(fields.sampleTemplate === undefined ? {} : { sampleTemplate: fields.sampleTemplate }),
+        ...(fields.processing === undefined ? {} : { processing: fields.processing }),
+      },
+    };
   }
 
   const start = parseStrictFiniteNumber(fields.startWavelengthInput);
@@ -235,7 +287,7 @@ function parseDraftInputs(fields: MethodFormFields, base: ScanConfiguration): {
       ? parseStrictFiniteNumber(fields.lampSwitchWavelengthInput)
       : parseStrictInteger(fields.lampSwitchWavelengthInput);
     if (parsedSwitch === null) {
-      if (dualLamp) {
+      if (dualLamp && !previewOnly) {
         issues.push({ severity: 'error', field: 'lampSwitchWavelengthNm', code: 'InvalidLampSwitchWavelength', message: base.referenceAcquisition ? '灯切换波长必须为有效数值。' : '灯切换波长必须为整数。' });
       }
     } else {
@@ -267,11 +319,13 @@ function parseDraftInputs(fields: MethodFormFields, base: ScanConfiguration): {
     description: fields.description.trim() || null,
     configuration: {
       ...base,
+      ...(fields.accessories === undefined ? {} : { accessories: fields.accessories }),
       ...(fields.sampleTemplate === undefined ? {} : { sampleTemplate: fields.sampleTemplate }),
       ...(fields.processing === undefined ? {} : { processing: fields.processing }),
       ...(base.referenceAcquisition
         ? { referenceAcquisition: { ...base.referenceAcquisition, ...parameters, speedNmPerMin: fields.scanSpeedCode } }
         : { acquisition: { ...base.acquisition, ...parameters, scanSpeedCode: fields.scanSpeedCode } }),
+      cycles: cycleDraft.settings,
       use100Baseline: fields.use100Baseline || undefined,
       use0Baseline: fields.use0Baseline || undefined,
     },
@@ -279,16 +333,21 @@ function parseDraftInputs(fields: MethodFormFields, base: ScanConfiguration): {
   };
 }
 
-export function isMethodDirty(detail: ScanMethodDetail | null, fields: MethodFormFields): boolean {
+export function isMethodDirty(detail: EditableMethodDetail | null, fields: MethodFormFields): boolean {
   if (!detail) return false;
   // A new method exists only locally until its first save.
   if (isUnsavedMethod(detail)) return true;
   const savedFields = fieldsFromDetail(detail);
+  const candidateCycles = parseCycleDraft(fields);
 
   return (
-    JSON.stringify(fields.processing ?? null) !== JSON.stringify(savedFields.processing ?? null)
+    candidateCycles.issues.length > 0
+    || JSON.stringify(candidateCycles.settings) !== JSON.stringify(parseCycleDraft(savedFields).settings)
+    || JSON.stringify(fields.wavelengthRows ?? null) !== JSON.stringify(savedFields.wavelengthRows ?? null)
+    || JSON.stringify(fields.processing ?? null) !== JSON.stringify(savedFields.processing ?? null)
     || fields.name.trim() !== savedFields.name.trim()
     || fields.description.trim() !== savedFields.description.trim()
+    || fields.accessories !== savedFields.accessories
     || fields.sampleTemplate !== savedFields.sampleTemplate
     || (parseStrictFiniteNumber(fields.startWavelengthInput) ?? fields.startWavelengthInput) !== Number(savedFields.startWavelengthInput)
     || (parseStrictFiniteNumber(fields.endWavelengthInput) ?? fields.endWavelengthInput) !== Number(savedFields.endWavelengthInput)
@@ -300,7 +359,7 @@ export function isMethodDirty(detail: ScanMethodDetail | null, fields: MethodFor
     || fields.visibleLampEnabled !== savedFields.visibleLampEnabled
     || fields.use100Baseline !== savedFields.use100Baseline
     || fields.use0Baseline !== savedFields.use0Baseline
-    || ((detail.configuration.referenceAcquisition ? parseStrictFiniteNumber : parseStrictInteger)(fields.lampSwitchWavelengthInput)
+    || ((detail.configuration.methodType === 'Scan' && detail.configuration.referenceAcquisition ? parseStrictFiniteNumber : parseStrictInteger)(fields.lampSwitchWavelengthInput)
       ?? fields.lampSwitchWavelengthInput)
       !== (savedFields.lampSwitchWavelengthInput === '' ? '' : Number(savedFields.lampSwitchWavelengthInput))
   );
@@ -328,7 +387,7 @@ function diagnostics(issues: MethodValidationIssue[]): MethodValidationResult {
 export function getMethodDraftIssues(
   fields: MethodFormFields,
   validation: MethodValidationResult | null,
-  base: ScanConfiguration,
+  base: EditableMethodConfiguration,
 ): readonly MethodValidationIssue[] {
   // Parsing detects half-typed values immediately; domain rules remain on Server.
   return validation?.issues ?? parseDraftInputs(fields, base).issues;
@@ -358,7 +417,7 @@ export function createMethodEditorController(
   let pendingPublication: { methodId: string; draftVersion: number; requestId: string } | undefined;
   let pendingFirstSave: { payload: CreateMethodPayload; editSeq: number } | undefined;
   let pendingOrdinaryCopy: CreateMethodPayload | undefined;
-  let pendingSaveAs: { payload: CreateMethodPayload; editSeq: number; base: ScanMethodDetail } | undefined;
+  let pendingSaveAs: { payload: CreateMethodPayload; editSeq: number; base: EditableMethodDetail } | undefined;
   let inlineEdit: { commit: () => void } | undefined;
   const store = createStore<MethodEditorState>()(() => ({
     methodId,
@@ -375,6 +434,7 @@ export function createMethodEditorController(
     actionError: '',
     actionNotice: '',
     currentValidation: null,
+    scanPreview: null,
     fieldErrors: {},
     conflict: null,
     conflictDialogOpen: false,
@@ -402,10 +462,11 @@ export function createMethodEditorController(
       ]);
       const model = loaded?.configuration.instrumentModel ??
         (typeof target === 'string' ? undefined : target.configuration?.instrumentModel ?? target.instrumentModel) ?? nativeScanModel;
+      const methodType = loaded?.configuration.methodType ?? (typeof target === 'string' ? undefined : target.methodType);
       const referenceProfile = model !== nativeScanModel
         ? await api.getReferenceScanProfile?.(model) ?? null : null;
-      if (model !== nativeScanModel && !referenceProfile) throw new UnsupportedMethodEditorError();
-      const detail = loaded ? readScanDetail(loaded) : unsavedDetail(target as NewMethodDraft, capabilities, referenceProfile);
+      if (methodType === 'Scan' && model !== nativeScanModel && !referenceProfile) throw new UnsupportedMethodEditorError();
+      const detail = loaded ? readEditableDetail(loaded) : unsavedDetail(target as NewMethodDraft, capabilities, referenceProfile);
       const fields = fieldsFromDetail(detail);
       store.setState((prev) => ({
         loadState: 'ready',
@@ -418,6 +479,7 @@ export function createMethodEditorController(
         undoStack: [],
         redoStack: [],
         currentValidation: null,
+        scanPreview: null,
         fieldErrors: {},
         conflict: null,
         conflictDialogOpen: false,
@@ -457,6 +519,7 @@ export function createMethodEditorController(
       redoStack,
       editSeq: prev.editSeq + 1,
       currentValidation: null,
+      scanPreview: null,
       fieldErrors: {},
       actionError: '',
       actionNotice: notice,
@@ -477,6 +540,10 @@ export function createMethodEditorController(
     const state = store.getState();
     if (state.loadState !== 'ready') return;
     const nextFields: MethodFormFields = { ...state.fields, [key]: value };
+    if (key === 'sampleTemplate') {
+      nextFields.sampleTemplate = assignSampleCells(nextFields.sampleTemplate,
+        nextFields.accessories?.linearCellChanger, 'added', state.fields.sampleTemplate);
+    }
     if (key === 'measurementMode' && isEnergyMode(nextFields.measurementMode)) {
       nextFields.use100Baseline = false;
       nextFields.use0Baseline = false;
@@ -556,16 +623,18 @@ export function createMethodEditorController(
             name: parsed.name,
             description: parsed.description,
             configuration: parsed.configuration,
+            ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
           },
         };
       }
-      const saved = readScanDetail(pendingFirstSave
+      const saved = readEditableDetail(pendingFirstSave
         ? await api.create(pendingFirstSave.payload)
         : await api.saveDraft(methodId, {
             expectedDraftVersion: submittedDraftVersion,
             name: parsed.name,
             description: parsed.description,
             configuration: parsed.configuration!,
+            ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
           }));
       pendingFirstSave = undefined;
       if (!methodId) {
@@ -579,7 +648,12 @@ export function createMethodEditorController(
       store.setState((prev) => ({
         detail: saved,
         firstSaveRecovery: null,
-        fields: hasNewerEdits ? prev.fields : fieldsFromDetail(saved),
+        fields: hasNewerEdits ? prev.fields : {
+          ...fieldsFromDetail(saved),
+          // A hidden, unfinished interval is a local edit, never a persisted timing value.
+          ...(!parseCycleDraft(prev.fields).timed && parseNumberDraft(prev.fields.cycleIntervalInput, { min: 1 }).status !== 'valid'
+            ? { cycleIntervalInput: prev.fields.cycleIntervalInput } : {}),
+        },
         conflict: null,
         conflictDialogOpen: false,
         conflictActionError: '',
@@ -621,7 +695,7 @@ export function createMethodEditorController(
             methodId,
             submittedDraftVersion,
             localBase: submittedDetail,
-            serverDraft: readScanDetail(error.currentDraft),
+            serverDraft: readEditableDetail(error.currentDraft),
           },
           conflictDialogOpen: true,
           conflictActionError: '',
@@ -643,6 +717,26 @@ export function createMethodEditorController(
       return false;
     } finally {
       store.setState({ busy: null });
+    }
+  }
+
+  async function requestScanPreview(signal: AbortSignal) {
+    const state = store.getState();
+    if (signal.aborted || state.loadState !== 'ready' || !state.detail || !api.previewScan) return;
+    const parsed = parseDraftInputs(state.fields, state.detail.configuration, true);
+    if (!parsed.configuration) return; // Incomplete optical text must not reach the chart.
+    try {
+      const result = await api.previewScan({
+        name: '扫描预估', description: null,
+        configuration: { ...parsed.configuration, sampleTemplate: undefined, processing: undefined },
+      }, signal);
+      if (signal.aborted || store.getState().editSeq !== state.editSeq) return;
+      const preview = result.scanPreview;
+      store.setState({ scanPreview: preview
+        ? { ...preview, ...(parseCycleDraft(state.fields).issues.length ? { totalSeconds: null, totalIsLowerBound: false } : {}) }
+        : null });
+    } catch {
+      if (!signal.aborted && store.getState().editSeq === state.editSeq) store.setState({ scanPreview: null });
     }
   }
 
@@ -669,6 +763,7 @@ export function createMethodEditorController(
         name: parsed.name,
         description: parsed.description,
         configuration: parsed.configuration,
+        ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
       });
       if (store.getState().editSeq === submittedEditSeq) {
         store.setState({
@@ -716,11 +811,12 @@ export function createMethodEditorController(
       if (pendingPublication?.methodId !== methodId || pendingPublication.draftVersion !== submittedDraftVersion)
         pendingPublication = { methodId, draftVersion: submittedDraftVersion, requestId: crypto.randomUUID() };
       const revision = await api.publish(methodId, submittedDraftVersion, pendingPublication.requestId);
-      const refreshed = readScanDetail(await api.getMethod(methodId));
+      const refreshed = readEditableDetail(await api.getMethod(methodId));
       pendingPublication = undefined;
       if (store.getState().methodId !== methodId) return revision;
       const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
       const draftAdvanced = refreshed.draftVersion !== submittedDraftVersion;
+      const adoptedRemoteDraft = draftAdvanced && !hasNewerEdits;
       store.setState((prev) => ({
         // Edits based on the earlier draft must keep its expected version for the next save.
         detail: hasNewerEdits && draftAdvanced ? {
@@ -730,6 +826,7 @@ export function createMethodEditorController(
           hasUnpublishedChanges: true,
         } : refreshed,
         fields: hasNewerEdits ? prev.fields : fieldsFromDetail(refreshed),
+        ...(adoptedRemoteDraft ? { editSeq: prev.editSeq + 1, scanPreview: null } : {}),
         currentValidation: hasNewerEdits
           ? prev.currentValidation
           : draftAdvanced ? null : {
@@ -761,7 +858,7 @@ export function createMethodEditorController(
             methodId,
             submittedDraftVersion,
             localBase: submittedDetail,
-            serverDraft: readScanDetail(error.currentDraft),
+            serverDraft: readEditableDetail(error.currentDraft),
           },
           conflictDialogOpen: true,
           conflictActionError: '',
@@ -806,7 +903,7 @@ export function createMethodEditorController(
     if (state.loadState !== 'ready' || state.busy !== null) return false;
     store.setState({ busy: 'reload', conflictActionError: '', actionError: '' });
     try {
-      const latest = readScanDetail(await api.getMethod(methodId));
+      const latest = readEditableDetail(await api.getMethod(methodId));
       store.setState((prev) => ({
         detail: latest,
         fields: fieldsFromDetail(latest),
@@ -814,6 +911,7 @@ export function createMethodEditorController(
         undoStack: [],
         redoStack: [],
         currentValidation: null,
+        scanPreview: null,
         fieldErrors: {},
         conflict: null,
         conflictDialogOpen: false,
@@ -850,6 +948,7 @@ export function createMethodEditorController(
       pendingOrdinaryCopy ??= {
         requestId: crypto.randomUUID(), name: parsed.name, description: parsed.description,
         configuration: parsed.configuration!, folderId: input.folderId, newFolder: input.newFolder,
+        ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
         origin: { operation: 'SaveAs', sourceMethodId: state.detail.methodId, sourceDraftVersion: state.detail.draftVersion },
       };
       const created = await api.create(pendingOrdinaryCopy);
@@ -897,6 +996,7 @@ export function createMethodEditorController(
             name: newName,
             description: parsed.description,
             configuration: parsed.configuration!,
+            ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
             requestId: crypto.randomUUID(),
             origin: { operation: 'SaveAs', sourceMethodId: localBase.methodId, sourceDraftVersion: localBase.draftVersion },
           },
@@ -915,6 +1015,7 @@ export function createMethodEditorController(
         undoStack: hasNewerEdits ? prev.undoStack : [],
         redoStack: hasNewerEdits ? prev.redoStack : [],
         currentValidation: null,
+        scanPreview: null,
         fieldErrors: {},
         conflict: null,
         conflictDialogOpen: false,
@@ -974,6 +1075,7 @@ export function createMethodEditorController(
       return saveDraft();
     },
     validate,
+    requestScanPreview,
     publish,
     dismissConflictDialog,
     reopenConflictDialog,

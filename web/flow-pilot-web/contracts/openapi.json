@@ -1591,7 +1591,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
+                  "$ref": "#/components/schemas/MethodLibraryVersionConflict"
                 }
               }
             }
@@ -1726,6 +1726,16 @@
               }
             }
           },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Not Found",
             "content": {
@@ -1741,7 +1751,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
+                  "$ref": "#/components/schemas/MethodLibraryVersionConflict"
                 }
               }
             }
@@ -1868,6 +1878,16 @@
               }
             }
           },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Not Found",
             "content": {
@@ -1883,7 +1903,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
+                  "$ref": "#/components/schemas/MethodLibraryVersionConflict"
                 }
               }
             }
@@ -2026,6 +2046,108 @@
         "responses": {
           "204": {
             "description": "No Content"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/methods/commands/create/{requestId}": {
+      "get": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "GetCreateMethodReceipt",
+        "parameters": [
+          {
+            "name": "requestId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WavelengthScanMethodDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/methods/commands/publish/{requestId}": {
+      "get": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "GetPublishMethodReceipt",
+        "parameters": [
+          {
+            "name": "requestId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WavelengthScanMethodRevision"
+                }
+              }
+            }
           },
           "401": {
             "description": "Unauthorized",
@@ -2431,6 +2553,16 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
           "409": {
             "description": "Conflict",
             "content": {
@@ -2646,6 +2778,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MethodValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
                 }
               }
             }
@@ -4755,6 +4897,15 @@
                 "$ref": "#/components/schemas/CreateMethodFolderRequest"
               }
             ]
+          },
+          "wavelengthDecimalText": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/MethodWavelengthDecimalText"
+            }
           }
         },
         "additionalProperties": false
@@ -5548,6 +5699,16 @@
             "items": {
               "$ref": "#/components/schemas/Lambda35PeakMeasurementModeCapability"
             }
+          },
+          "linearCellChangerSlotCounts": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            }
           }
         }
       },
@@ -5656,6 +5817,86 @@
           }
         }
       },
+      "LegacyAutoSamplerSettings": {
+        "required": [
+          "enabled"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LinearCellChangerSettings": {
+        "required": [
+          "enabled",
+          "slotCount",
+          "enabledSlots",
+          "autozeroEveryCell"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "slotCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "enabledSlots": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          "autozeroEveryCell": {
+            "type": "boolean"
+          },
+          "autozeroCell": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "description": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodAccessories": {
+        "type": "object",
+        "properties": {
+          "linearCellChanger": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LinearCellChangerSettings"
+              }
+            ]
+          },
+          "legacyAutoSampler": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LegacyAutoSamplerSettings"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "MethodArchivePreview": {
         "required": [
           "methodId",
@@ -5704,12 +5945,17 @@
       "MethodArchiveVersion": {
         "required": [
           "draftVersion",
+          "libraryVersion",
           "folderId",
           "latestPublishedRevisionId"
         ],
         "type": "object",
         "properties": {
           "draftVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "libraryVersion": {
             "type": "integer",
             "format": "int64"
           },
@@ -5890,6 +6136,16 @@
             "type": "boolean",
             "default": false
           },
+          "cycles": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScanCycleSettings"
+              }
+            ]
+          },
           "schemaVersion": {
             "type": "integer",
             "format": "int32"
@@ -5914,6 +6170,16 @@
               },
               {
                 "$ref": "#/components/schemas/MethodProcessingConfiguration"
+              }
+            ]
+          },
+          "accessories": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodAccessories"
               }
             ]
           }
@@ -5966,6 +6232,16 @@
               },
               {
                 "$ref": "#/components/schemas/MethodProcessingConfiguration"
+              }
+            ]
+          },
+          "accessories": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodAccessories"
               }
             ]
           }
@@ -6021,6 +6297,16 @@
               },
               {
                 "$ref": "#/components/schemas/MethodProcessingConfiguration"
+              }
+            ]
+          },
+          "accessories": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodAccessories"
               }
             ]
           }
@@ -6086,6 +6372,16 @@
                 "$ref": "#/components/schemas/MethodProcessingConfiguration"
               }
             ]
+          },
+          "accessories": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodAccessories"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -6134,6 +6430,16 @@
               },
               {
                 "$ref": "#/components/schemas/MethodProcessingConfiguration"
+              }
+            ]
+          },
+          "accessories": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodAccessories"
               }
             ]
           }
@@ -6189,6 +6495,16 @@
               },
               {
                 "$ref": "#/components/schemas/MethodProcessingConfiguration"
+              }
+            ]
+          },
+          "accessories": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodAccessories"
               }
             ]
           }
@@ -6275,7 +6591,8 @@
         "required": [
           "folderId",
           "parentFolderId",
-          "name"
+          "name",
+          "libraryVersion"
         ],
         "type": "object",
         "properties": {
@@ -6292,6 +6609,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "libraryVersion": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -6373,6 +6694,48 @@
           "canArchive": {
             "type": "boolean",
             "default": false
+          }
+        }
+      },
+      "MethodLibraryVersionConflict": {
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "currentLibraryVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "currentFolder": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodFolderSummary"
+              }
+            ]
+          },
+          "currentMethod": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WavelengthScanMethodSummary"
+              }
+            ]
           }
         }
       },
@@ -6811,9 +7174,63 @@
                 "string"
               ]
             }
+          },
+          "cell": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         },
         "additionalProperties": false
+      },
+      "MethodScanPreview": {
+        "required": [
+          "startWavelengthNm",
+          "endWavelengthNm",
+          "scanSeconds",
+          "totalSeconds",
+          "totalIsLowerBound",
+          "pointsPerScan",
+          "lampSwitchWavelengthNm"
+        ],
+        "type": "object",
+        "properties": {
+          "startWavelengthNm": {
+            "type": "number",
+            "format": "double"
+          },
+          "endWavelengthNm": {
+            "type": "number",
+            "format": "double"
+          },
+          "scanSeconds": {
+            "type": "number",
+            "format": "double"
+          },
+          "totalSeconds": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "totalIsLowerBound": {
+            "type": "boolean"
+          },
+          "pointsPerScan": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "lampSwitchWavelengthNm": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          }
+        }
       },
       "MethodThermalRampStage": {
         "required": [
@@ -6918,6 +7335,16 @@
             "items": {
               "$ref": "#/components/schemas/MethodValidationIssue"
             }
+          },
+          "scanPreview": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodScanPreview"
+              }
+            ]
           }
         }
       },
@@ -6939,9 +7366,27 @@
         },
         "additionalProperties": false
       },
+      "MethodWavelengthDecimalText": {
+        "required": [
+          "id",
+          "text"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "MoveMethodFolderRequest": {
         "required": [
-          "parentFolderId"
+          "parentFolderId",
+          "expectedLibraryVersion"
         ],
         "type": "object",
         "properties": {
@@ -6951,12 +7396,17 @@
               "string"
             ],
             "format": "uuid"
+          },
+          "expectedLibraryVersion": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
       "MoveMethodRequest": {
         "required": [
-          "folderId"
+          "folderId",
+          "expectedLibraryVersion"
         ],
         "type": "object",
         "properties": {
@@ -6966,6 +7416,10 @@
               "string"
             ],
             "format": "uuid"
+          },
+          "expectedLibraryVersion": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -7681,6 +8135,16 @@
           "maxLampSwitchWavelengthNm": {
             "type": "number",
             "format": "double"
+          },
+          "linearCellChangerSlotCounts": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            }
           }
         }
       },
@@ -7886,7 +8350,8 @@
       },
       "RenameMethodFolderRequest": {
         "required": [
-          "name"
+          "name",
+          "expectedLibraryVersion"
         ],
         "type": "object",
         "properties": {
@@ -7895,6 +8360,10 @@
               "null",
               "string"
             ]
+          },
+          "expectedLibraryVersion": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -7937,6 +8406,15 @@
               "null",
               "string"
             ]
+          },
+          "wavelengthDecimalText": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/MethodWavelengthDecimalText"
+            }
           }
         },
         "additionalProperties": false
@@ -7989,6 +8467,36 @@
             "format": "int32"
           }
         }
+      },
+      "ScanCycleSettings": {
+        "required": [
+          "count",
+          "mode"
+        ],
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "interval": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "unit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "ScanRevisionPublication": {
         "required": [
@@ -8474,6 +8982,15 @@
               "null",
               "string"
             ]
+          },
+          "wavelengthDecimalText": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/MethodWavelengthDecimalText"
+            }
           }
         },
         "additionalProperties": false
@@ -8598,6 +9115,22 @@
               "string"
             ],
             "format": "date-time"
+          },
+          "wavelengthDecimalText": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/MethodWavelengthDecimalText"
+            }
+          },
+          "libraryVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
           }
         }
       },
@@ -8860,6 +9393,11 @@
               "null",
               "string"
             ]
+          },
+          "libraryVersion": {
+            "type": "integer",
+            "format": "int64",
+            "default": 1
           }
         }
       },

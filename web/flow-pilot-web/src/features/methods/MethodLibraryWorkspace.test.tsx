@@ -41,9 +41,9 @@ function setup(readDetails = details, canFavorite = true) {
     getCapabilities: vi.fn(),
     list: vi.fn(async (query?: string) => [dna, scan].filter((item) => !query || (item.name + ' ' + item.methodCode).includes(query))),
     listFolders: vi.fn(async () => [
-      { folderId: 'science', parentFolderId: null, name: 'Biochemistry' },
-      { folderId: 'nested', parentFolderId: 'science', name: 'DNA / Purity' },
-      { folderId: 'empty', parentFolderId: null, name: 'Empty folder' },
+      { folderId: 'science', parentFolderId: null, name: 'Biochemistry', libraryVersion: 1 },
+      { folderId: 'nested', parentFolderId: 'science', name: 'DNA / Purity', libraryVersion: 1 },
+      { folderId: 'empty', parentFolderId: null, name: 'Empty folder', libraryVersion: 1 },
     ]),
     getMethod: vi.fn(async (id) => readDetails(id === dna.methodId ? dna : scan)),
     create: vi.fn(),

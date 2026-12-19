@@ -84,7 +84,7 @@ export function duplicateSampleGroup(template: SampleTemplate, selected: SampleR
   const anchor = template.rows.find((row) => sampleGroupId(row) === groupId);
   if (!anchor) return { template };
   const row: SampleRow = {
-    ...anchor, id: crypto.randomUUID(), groupId: null, sampleId: nextSampleName(template.rows), values: { ...anchor.values },
+    ...anchor, id: crypto.randomUUID(), groupId: null, cell: undefined, sampleId: nextSampleName(template.rows), values: { ...anchor.values },
   };
   const after = sampleGroupIndex(template, groupId, true) + 1;
   return { row, template: { ...template, rows: [...template.rows.slice(0, after), row, ...template.rows.slice(after)] } };
