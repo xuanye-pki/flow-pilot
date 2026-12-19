@@ -8,9 +8,9 @@
 
 | 基线 | 固定版本与入口 |
 |---|---|
-| 参考仓库 | `C:\Users\xuanye\workspaces\pe\spectrum-uv`，`95cca4f6bfed288b2c152949bcd5c37f76421658`。从 `src/features/methods/MethodsWorkspace.tsx`、`src/components/explorer/`、`src/components/workbench/MethodWorkbench.tsx`、`src/components/dialogs/` 进入 |
+| 参考仓库 | [https://github.com/xuanye/spectrum-uv](https://github.com/xuanye/spectrum-uv)，`95cca4f6bfed288b2c152949bcd5c37f76421658`。从 `src/features/methods/MethodsWorkspace.tsx`、`src/components/explorer/`、`src/components/workbench/MethodWorkbench.tsx`、`src/components/dialogs/` 进入 |
 | 行为依据 | 参考仓库 `src/schemas/{methodSchema,processingSchema}.ts`、`src/store/slices/`、`src/utils/`、`src/adapters/`、`tests/`。先实际运行，再对照源码和测试。HANDOFF.md 仅作索引，不能以其中的通过数字代替本次验收 |
-| 目标仓库 | `7e3517daf0970c16e185dcddfd28a64b8ded88f6`。前端 `web/flow-pilot-web/src/features/methods/`、`src/app/workbenchComposition.tsx`（相对前端根目录），后端 `src/Modules/FlowPilot.Modules.Methods/`、`src/Hosts/FlowPilot.Server/Endpoints/MethodEndpoints.cs` 和同一 Host 的 `Persistence/Migrations/` |
+| 目标仓库 | 本仓库，基线提交 `7e3517daf0970c16e185dcddfd28a64b8ded88f6`。前端 `web/flow-pilot-web/src/features/methods/`、`src/app/workbenchComposition.tsx`（相对前端根目录），后端 `src/Modules/FlowPilot.Modules.Methods/`、`src/Hosts/FlowPilot.Server/Endpoints/MethodEndpoints.cs` 和同一 Host 的 `Persistence/Migrations/` |
 | 约束 | [术语](../CONTEXT.md)、[首发基线](architecture/00-first-release-baseline.md)、[模块边界](architecture/01-system-and-modules.md)、[科学数据](architecture/02-domain-and-scientific-data.md)、[不变量](architecture/12-invariants.md)、[前端规则](../web/flow-pilot-web/AGENTS.md)、[开发指南](development.md)、[验收规范](architecture/04-verification-and-release.md) |
 
 现状中 0013 建立扫描草稿与修订，0015 扩展五个类型值，参数仍共用 `MpWavelengthScanParameters`，采集类型固定为 `MpWavelengthScan`。新模型统一使用 `TimeDrive`，移除旧拼写 `Timedrive`。方法类型、仪器型号、已验证的采集能力分开建模。
