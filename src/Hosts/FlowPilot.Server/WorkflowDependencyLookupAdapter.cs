@@ -19,7 +19,7 @@ internal sealed class WorkflowDependencyLookupAdapter(
         try
         {
             var revision = await methods.GetRevisionAsync(methodRevisionId, ct).ConfigureAwait(false);
-            if (revision is not null)
+            if (revision is { MethodType: WavelengthScanMethodConstants.DefaultMethodType, AcquisitionType: WavelengthScanMethodConstants.MpAcquisitionType })
             {
                 var p = revision.Parameters;
                 return new(

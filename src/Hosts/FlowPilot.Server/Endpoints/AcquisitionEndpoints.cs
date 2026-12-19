@@ -1127,6 +1127,12 @@ public static class AcquisitionEndpoints
         IWavelengthScanMethods methods,
         List<MethodCompatibilityIssueHttpDto> issues)
     {
+        if (revision.MethodType != WavelengthScanMethodConstants.DefaultMethodType)
+        {
+            issues.Add(new("UnsupportedMethodType", "此方法类型不支持扫描执行。"));
+            return;
+        }
+
         if (!string.Equals(revision.AcquisitionType, capabilities.AcquisitionType, StringComparison.Ordinal))
         {
             issues.Add(new MethodCompatibilityIssueHttpDto(
@@ -1134,10 +1140,10 @@ public static class AcquisitionEndpoints
                 $"方法采集类型（{revision.AcquisitionType}）与当前工作区支持的 {capabilities.AcquisitionType} 不匹配。"));
         }
 
-        var validation = methods.ValidateDraft(new ValidateWavelengthScanMethodRequest(
+        var validation = methods.ValidateDraft(new ValidateMethodDraftRequest(
             revision.MethodName,
-            revision.MethodDescription,
-            revision.Parameters));
+            new ScanMethodConfiguration(1, capabilities.TargetModel, revision.Parameters),
+            revision.MethodDescription));
         foreach (var issue in validation.Issues)
         {
             issues.Add(new MethodCompatibilityIssueHttpDto(issue.Code, issue.Message, issue.Field));

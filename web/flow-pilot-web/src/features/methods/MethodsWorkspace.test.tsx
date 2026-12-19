@@ -1,3 +1,4 @@
+import { scanConfiguration, type ScanMethodDetail } from './methodEditorStore';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -11,10 +12,15 @@ import {
   type MethodApiClient,
   type MethodValidationResult,
   type MpWavelengthScanParameters,
-  type WavelengthScanMethodDetail,
+  type ScanConfiguration,
   type WavelengthScanMethodRevision,
   type WavelengthScanMethodSummary,
 } from './methodApi';
+
+function requireScan(configuration: ScanMethodDetail['configuration'] | Record<string, unknown>): ScanConfiguration {
+  if (configuration.methodType !== 'Scan') throw new Error('Expected the Scan test fixture.');
+  return configuration as ScanConfiguration;
+}
 
 const capabilitiesFixture: Lambda35PeakCapabilities = {
   targetModel: 'Lambda 35 Peak',
@@ -46,19 +52,19 @@ const capabilitiesFixture: Lambda35PeakCapabilities = {
   ],
 };
 
-function createFakeMethodServer(initialMethods: WavelengthScanMethodDetail[] = []): {
+function createFakeMethodServer(initialMethods: ScanMethodDetail[] = []): {
   api: MethodApiClient;
-  methods: Map<string, WavelengthScanMethodDetail>;
+  methods: Map<string, ScanMethodDetail>;
   revisions: Map<string, WavelengthScanMethodRevision>;
 } {
-  const methods = new Map<string, WavelengthScanMethodDetail>();
+  const methods = new Map<string, ScanMethodDetail>();
   const revisions = new Map<string, WavelengthScanMethodRevision>();
   let seq = initialMethods.length;
   for (const item of initialMethods) {
     methods.set(item.methodId, item);
   }
 
-  const toSummary = (m: WavelengthScanMethodDetail): WavelengthScanMethodSummary => ({
+  const toSummary = (m: ScanMethodDetail): WavelengthScanMethodSummary => ({
     methodId: m.methodId,
     methodCode: m.methodCode,
     name: m.name,
@@ -80,11 +86,12 @@ function createFakeMethodServer(initialMethods: WavelengthScanMethodDetail[] = [
   ): MethodValidationResult => {
     const issues = [];
     if (!name.trim()) {
-      issues.push({ field: 'name', code: 'InvalidMethodName', message: '方法名称不能为空。' });
+      issues.push({ severity: 'error', field: 'name', code: 'InvalidMethodName', message: '方法名称不能为空。' });
     }
     const speed = capabilitiesFixture.speeds.find((s) => s.code === params.scanSpeedCode);
     if (speed && params.intervalNm < speed.minIntervalNm) {
       issues.push({
+        severity: 'error',
         field: 'intervalNm',
         code: 'IntervalSpeedMismatch',
         message: `在 ${speed.speedNmPerMin} nm/min 速度下，采点间隔必须为 ${speed.minIntervalNm} 至 ${speed.maxIntervalNm} nm。`,
@@ -112,26 +119,16 @@ function createFakeMethodServer(initialMethods: WavelengthScanMethodDetail[] = [
     create: vi.fn(async (payload) => {
       seq += 1;
       const id = `method-${seq}`;
-      const detail: WavelengthScanMethodDetail = {
+      const detail: ScanMethodDetail = {
         methodId: id,
         methodCode: `M-${String(seq).padStart(3, '0')}`,
         name: payload?.name ?? '新建波长扫描方法',
         description: payload?.description ?? null,
         acquisitionType: 'MpWavelengthScan',
-        methodType: payload?.methodType ?? 'Scan',
+        methodType: payload.configuration.methodType,
         folderId: payload?.folderId,
         draftVersion: 1,
-        draftParameters: payload?.parameters ?? {
-          startWavelengthNm: 600,
-          endWavelengthNm: 400,
-          intervalNm: 1,
-          scanSpeedCode: 7,
-          measurementMode: 'Absorbance',
-          slitBandwidthNm: 2,
-          uvLampEnabled: true,
-          visibleLampEnabled: true,
-          lampSwitchWavelengthNm: 340,
-        },
+        configuration: requireScan(payload.configuration),
         effectiveLampSwitchWavelengthNm: 340,
         hasUnpublishedChanges: true,
         latestPublishedRevision: null,
@@ -159,14 +156,14 @@ function createFakeMethodServer(initialMethods: WavelengthScanMethodDetail[] = [
           structuredClone(existing),
         );
       }
-      const updated: WavelengthScanMethodDetail = {
+      const updated: ScanMethodDetail = {
         ...existing,
         name: payload.name,
         description: payload.description ?? null,
         draftVersion: existing.draftVersion + 1,
-        draftParameters: payload.parameters,
-        effectiveLampSwitchWavelengthNm: payload.parameters.uvLampEnabled && payload.parameters.visibleLampEnabled
-          ? payload.parameters.lampSwitchWavelengthNm
+        configuration: requireScan(payload.configuration),
+        effectiveLampSwitchWavelengthNm: requireScan(payload.configuration).acquisition.uvLampEnabled && requireScan(payload.configuration).acquisition.visibleLampEnabled
+          ? requireScan(payload.configuration).acquisition.lampSwitchWavelengthNm
           : null,
         hasUnpublishedChanges: true,
         updatedAtUtc: '2026-12-07T08:05:00Z',
@@ -174,7 +171,7 @@ function createFakeMethodServer(initialMethods: WavelengthScanMethodDetail[] = [
       methods.set(methodId, updated);
       return structuredClone(updated);
     }),
-    validate: vi.fn(async (_methodId, payload) => validateParams(payload.name, payload.parameters)),
+    validate: vi.fn(async (_methodId, payload) => validateParams(payload.name, requireScan(payload.configuration).acquisition)),
     publish: vi.fn(async (methodId, expectedDraftVersion) => {
       const existing = methods.get(methodId)!;
       if (existing.draftVersion !== expectedDraftVersion) {
@@ -187,7 +184,7 @@ function createFakeMethodServer(initialMethods: WavelengthScanMethodDetail[] = [
           structuredClone(existing),
         );
       }
-      const validation = validateParams(existing.name, existing.draftParameters);
+      const validation = validateParams(existing.name, existing.configuration.acquisition);
       const revNum = existing.revisions.length + 1;
       const rev: WavelengthScanMethodRevision = {
         revisionId: `rev-${methodId}-${revNum}`,
@@ -195,16 +192,26 @@ function createFakeMethodServer(initialMethods: WavelengthScanMethodDetail[] = [
         methodCode: existing.methodCode,
         methodName: existing.name,
         methodDescription: existing.description,
-        acquisitionType: existing.acquisitionType,
+        acquisitionType: 'MpWavelengthScan',
         methodType: existing.methodType,
         revisionNumber: revNum,
         draftVersion: expectedDraftVersion,
-        parameters: structuredClone(existing.draftParameters),
+        parameters: structuredClone(existing.configuration.acquisition),
         effectiveLampSwitchWavelengthNm: validation.effectiveLampSwitchWavelengthNm,
         expectedPointCount: validation.expectedPointCount ?? 201,
-        scanSpeedNmPerMin: capabilitiesFixture.speeds.find((s) => s.code === existing.draftParameters.scanSpeedCode)?.speedNmPerMin ?? 480,
-        resultUnit: existing.draftParameters.measurementMode === 'Absorbance' ? 'A' : '%T',
+        scanSpeedNmPerMin: 987.5,
+        resultUnit: existing.configuration.acquisition.measurementMode === 'Absorbance' ? 'A' : '%T',
         semanticDigest: `digest-${revNum}`,
+        publication: {
+          configuration: structuredClone(existing.configuration),
+          scanSpeedNmPerMin: 987.5,
+          resultUnit: 'A',
+          capabilityVersion: 'fixture-frozen-capabilities',
+          validationVersion: 'fixture-frozen-validation',
+          processingAlgorithmVersion: null,
+          resourceReferences: [],
+          publishedBy: 'fixture-operator',
+        },
         publishedAtUtc: `2026-12-07T08:1${revNum}:00Z`,
       };
       revisions.set(rev.revisionId, rev);
@@ -388,7 +395,7 @@ describe('Method Library and Editor Workspaces', () => {
     // Closing the dialog must not create a draft.
     await user.click(screen.getByRole('button', { name: '新建方法' }));
     let dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
-    expect(dialog.getAllByRole('radio')).toHaveLength(5);
+    expect(dialog.getAllByRole('radio')).toHaveLength(6);
     expect(dialog.queryByLabelText('仪器型号')).not.toBeInTheDocument();
     expect(dialog.getByRole('button', { name: '创建并打开编辑器' })).toBeDisabled();
     await user.click(dialog.getByRole('button', { name: '取消' }));
@@ -396,33 +403,35 @@ describe('Method Library and Editor Workspaces', () => {
 
     await user.click(screen.getByRole('button', { name: '新建方法' }));
     dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
-    await user.click(dialog.getByRole('radio', { name: 'Scanning quant' }));
-    await user.type(dialog.getByRole('textbox', { name: '方法名称' }), '定量方法');
+    expect(dialog.getByRole('radio', { name: 'Scanning quant' })).toBeDisabled();
+    await user.type(dialog.getByRole('textbox', { name: '方法名称' }), '首个扫描');
     await user.click(dialog.getByRole('button', { name: '创建并打开编辑器' }));
 
-    await screen.findByRole('heading', { name: /定量方法/ });
+    await screen.findByRole('heading', { name: /首个扫描/ });
     const editor = within(screen.getByRole('tabpanel'));
     const methodType = await editor.findByRole('textbox', { name: '方法类型' });
     // The method is persisted only on the first draft save.
     expect(api.create).not.toHaveBeenCalled();
     expect(editor.queryByText('M-001')).not.toBeInTheDocument();
-    expect(editor.getByRole('button', { name: '校验' })).toBeDisabled();
-    expect(methodType).toHaveValue('Scanning quant');
+    await user.click(editor.getByRole('button', { name: '校验' }));
+    expect(api.validate).toHaveBeenCalledWith('', expect.objectContaining({ configuration: expect.objectContaining({ methodType: 'Scan' }) }));
+    expect(api.create).not.toHaveBeenCalled();
+    expect(methodType).toHaveValue('Scan');
     expect(methodType).toHaveAttribute('readonly');
     expect(editor.getByRole('textbox', { name: '仪器型号' })).toHaveValue('Lambda 35 Peak');
     expect(editor.getByRole('textbox', { name: '仪器型号' })).toHaveAttribute('readonly');
     await user.click(editor.getByRole('button', { name: '保存草稿' }));
-    await screen.findByRole('heading', { name: /定量方法.*M-001/ });
+    await screen.findByRole('heading', { name: /首个扫描.*M-001/ });
     expect(api.create).toHaveBeenCalledTimes(1);
-    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ name: '定量方法', methodType: 'ScanningQuant' }));
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ name: '首个扫描', configuration: expect.objectContaining({ methodType: 'Scan' }) }));
     expect(editor.getByRole('button', { name: '校验' })).toBeEnabled();
     await user.click(editor.getByRole('button', { name: '采集' }));
-    expect(editor.getByRole('heading', { name: 'Scanning quant · 采集参数' })).toBeInTheDocument();
+    expect(editor.getByRole('heading', { name: 'Scan · 采集参数' })).toBeInTheDocument();
     expect(editor.getByRole('textbox', { name: '起始波长 (nm)' })).toBeInTheDocument();
 
     // Switch back to Method Library tab and create second method
     await user.click(screen.getByRole('tab', { name: '方法库' }));
-    expect(within(await screen.findByRole('table', { name: '方法库列表' })).getByText('Scanning quant')).toBeInTheDocument();
+    expect(within(await screen.findByRole('table', { name: '方法库列表' })).getByText('Scan')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '新建方法' }));
     dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
     expect(dialog.getByRole('radio', { name: 'Scan' })).toBeChecked();
@@ -433,8 +442,8 @@ describe('Method Library and Editor Workspaces', () => {
 
     // Reopening a method saved from a new tab focuses that tab instead of duplicating it.
     await user.click(screen.getByRole('tab', { name: '方法库' }));
-    await user.click(await screen.findByRole('button', { name: /打开.*定量方法/ }));
-    expect(screen.getAllByRole('tab', { name: /定量方法/ })).toHaveLength(1);
+    await user.click(await screen.findByRole('button', { name: /打开.*首个扫描/ }));
+    expect(screen.getAllByRole('tab', { name: /首个扫描/ })).toHaveLength(1);
 
     // Search by code and no-match
     await user.click(screen.getByRole('tab', { name: '方法库' }));
@@ -456,14 +465,14 @@ describe('Method Library and Editor Workspaces', () => {
 
   it('keeps two independent method sessions, deduplicates tab open, validates with invalidation and single-lamp notice', async () => {
     const user = userEvent.setup();
-    const m1: WavelengthScanMethodDetail = {
+    const m1: ScanMethodDetail = {
       methodId: 'm1',
       methodCode: 'M-001',
       name: '方法甲',
       description: '说明甲',
       acquisitionType: 'MpWavelengthScan',
       draftVersion: 1,
-      draftParameters: {
+      configuration: scanConfiguration({
         startWavelengthNm: 600,
         endWavelengthNm: 400,
         intervalNm: 1,
@@ -473,7 +482,7 @@ describe('Method Library and Editor Workspaces', () => {
         uvLampEnabled: true,
         visibleLampEnabled: true,
         lampSwitchWavelengthNm: 340,
-      },
+      }),
       effectiveLampSwitchWavelengthNm: 340,
       hasUnpublishedChanges: true,
       latestPublishedRevision: null,
@@ -481,7 +490,7 @@ describe('Method Library and Editor Workspaces', () => {
       createdAtUtc: '2026-12-07T08:00:00Z',
       updatedAtUtc: '2026-12-07T08:00:00Z',
     };
-    const m2: WavelengthScanMethodDetail = {
+    const m2: ScanMethodDetail = {
       ...m1,
       methodId: 'm2',
       methodCode: 'M-002',
@@ -549,14 +558,14 @@ describe('Method Library and Editor Workspaces', () => {
 
   it('publishes V1 and V2 explicitly and opens immutable V1 from version history', async () => {
     const user = userEvent.setup();
-    const m1: WavelengthScanMethodDetail = {
+    const m1: ScanMethodDetail = {
       methodId: 'm1',
       methodCode: 'M-001',
       name: '方法甲',
       description: '说明甲',
       acquisitionType: 'MpWavelengthScan',
       draftVersion: 1,
-      draftParameters: {
+      configuration: scanConfiguration({
         startWavelengthNm: 750,
         endWavelengthNm: 400,
         intervalNm: 0.5,
@@ -566,7 +575,7 @@ describe('Method Library and Editor Workspaces', () => {
         uvLampEnabled: true,
         visibleLampEnabled: true,
         lampSwitchWavelengthNm: 340,
-      },
+      }),
       effectiveLampSwitchWavelengthNm: 340,
       hasUnpublishedChanges: true,
       latestPublishedRevision: null,
@@ -613,23 +622,31 @@ describe('Method Library and Editor Workspaces', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await within(activePanel()).findByText(/已发布版本 V2/);
 
-    // Open V1 from Version History -> read-only tab shows frozen V1 parameters (750 nm)
     await user.click(within(activePanel()).getByRole('button', { name: '版本历史' }));
+    await user.click(within(activePanel()).getByRole('button', { name: '查看 V2 只读修订' }));
+    expect(await within(activePanel()).findByRole('row', { name: '配置灯切换波长 340 nm' })).toBeInTheDocument();
+    expect(within(activePanel()).getByRole('row', { name: '有效灯切换波长 未生效（单灯模式）' })).toBeInTheDocument();
+
+    // Return to the editor's history and select immutable V1.
+    await user.click(screen.getByRole('tab', { name: '方法甲' }));
     await user.click(within(activePanel()).getByRole('button', { name: '查看 V1 只读修订' }));
     expect(await within(activePanel()).findByText(/只读修订/)).toBeInTheDocument();
     expect(within(activePanel()).getByText('750 nm')).toBeInTheDocument();
+    expect(within(activePanel()).getByText(/987.5 nm\/min/)).toBeInTheDocument();
+    expect(within(activePanel()).getByText('fixture-frozen-capabilities')).toBeInTheDocument();
+    expect(within(activePanel()).getByText('fixture-operator')).toBeInTheDocument();
   }, 20_000);
 
   it('guards dirty method close with consequence notice, keeps tab open on save failure or conflict, and supports discard/cancel', async () => {
     const user = userEvent.setup();
-    const m1: WavelengthScanMethodDetail = {
+    const m1: ScanMethodDetail = {
       methodId: 'm1',
       methodCode: 'M-001',
       name: '方法甲',
       description: '初始说明',
       acquisitionType: 'MpWavelengthScan',
       draftVersion: 1,
-      draftParameters: {
+      configuration: scanConfiguration({
         startWavelengthNm: 600,
         endWavelengthNm: 400,
         intervalNm: 1,
@@ -639,7 +656,7 @@ describe('Method Library and Editor Workspaces', () => {
         uvLampEnabled: true,
         visibleLampEnabled: true,
         lampSwitchWavelengthNm: 340,
-      },
+      }),
       effectiveLampSwitchWavelengthNm: 340,
       hasUnpublishedChanges: true,
       latestPublishedRevision: null,
@@ -687,7 +704,7 @@ describe('Method Library and Editor Workspaces', () => {
       ...m1,
       draftVersion: 2,
       name: '方法甲-服务端更新',
-      draftParameters: { ...m1.draftParameters, endWavelengthNm: 320 },
+      configuration: scanConfiguration({ ...m1.configuration.acquisition, endWavelengthNm: 320 }),
     });
 
     await user.click(screen.getByRole('button', { name: '关闭 方法甲' }));
@@ -735,14 +752,14 @@ describe('Method Library and Editor Workspaces', () => {
       resultUnit: 'A',
       publishedAtUtc: '2026-12-07T08:05:00Z',
     };
-    const m1: WavelengthScanMethodDetail = {
+    const m1: ScanMethodDetail = {
       methodId: 'm1',
       methodCode: 'M-001',
       name: '基准方法',
       description: '初始说明',
       acquisitionType: 'MpWavelengthScan',
       draftVersion: 1,
-      draftParameters: v1Parameters,
+      configuration: scanConfiguration(v1Parameters),
       effectiveLampSwitchWavelengthNm: 340,
       hasUnpublishedChanges: false,
       latestPublishedRevision: v1Summary,
@@ -779,11 +796,11 @@ describe('Method Library and Editor Workspaces', () => {
       name: '基准方法-服务端V2草稿',
       description: '服务端修改说明',
       hasUnpublishedChanges: true,
-      draftParameters: {
-        ...m1.draftParameters,
+      configuration: scanConfiguration({
+        ...m1.configuration.acquisition,
         endWavelengthNm: 350,
         slitBandwidthNm: 4,
-      },
+      }),
     });
 
     // Save triggers 409 Conflict Dialog
@@ -845,7 +862,7 @@ describe('Method Library and Editor Workspaces', () => {
     methods.set('m1', {
       ...methods.get('m1')!,
       draftVersion: 3,
-      draftParameters: { ...m1.draftParameters, startWavelengthNm: 680, endWavelengthNm: 350 },
+      configuration: scanConfiguration({ ...m1.configuration.acquisition, startWavelengthNm: 680, endWavelengthNm: 350 }),
     });
 
     await user.click(within(activePanel()).getByRole('button', { name: '保存草稿' }));
@@ -861,14 +878,14 @@ describe('Method Library and Editor Workspaces', () => {
 
   it('isolates in-flight save settlement when switching tabs and preserves subsequent edits', async () => {
     const user = userEvent.setup();
-    const m1: WavelengthScanMethodDetail = {
+    const m1: ScanMethodDetail = {
       methodId: 'm1',
       methodCode: 'M-001',
       name: '方法甲',
       description: null,
       acquisitionType: 'MpWavelengthScan',
       draftVersion: 1,
-      draftParameters: {
+      configuration: scanConfiguration({
         startWavelengthNm: 600,
         endWavelengthNm: 400,
         intervalNm: 1,
@@ -878,7 +895,7 @@ describe('Method Library and Editor Workspaces', () => {
         uvLampEnabled: true,
         visibleLampEnabled: true,
         lampSwitchWavelengthNm: 340,
-      },
+      }),
       effectiveLampSwitchWavelengthNm: 340,
       hasUnpublishedChanges: true,
       latestPublishedRevision: null,
@@ -886,7 +903,7 @@ describe('Method Library and Editor Workspaces', () => {
       createdAtUtc: '2026-12-07T08:00:00Z',
       updatedAtUtc: '2026-12-07T08:00:00Z',
     };
-    const m2: WavelengthScanMethodDetail = {
+    const m2: ScanMethodDetail = {
       ...m1,
       methodId: 'm2',
       methodCode: 'M-002',
@@ -898,7 +915,7 @@ describe('Method Library and Editor Workspaces', () => {
     const baseSave = api.saveDraft;
     api.saveDraft = vi.fn((id, payload) => {
       if (id === 'm1') {
-        return new Promise<WavelengthScanMethodDetail>((_resolve, reject) => {
+        return new Promise<ScanMethodDetail>((_resolve, reject) => {
           rejectDeferredSave = reject;
         });
       }
@@ -931,7 +948,7 @@ describe('Method Library and Editor Workspaces', () => {
     const serverV2 = {
       ...m1,
       draftVersion: 2,
-      draftParameters: { ...m1.draftParameters, endWavelengthNm: 360 },
+      configuration: scanConfiguration({ ...m1.configuration.acquisition, endWavelengthNm: 360 }),
     };
     methods.set('m1', serverV2);
     rejectDeferredSave(new MethodCommandError(409, 'MethodDraftVersionConflict', '版本冲突', [], 2, serverV2));
@@ -951,14 +968,14 @@ describe('Method Library and Editor Workspaces', () => {
 
   it('handles publish 409 conflict, renders cleanly in dark mode, and restores focus to Publish button on Escape', async () => {
     const user = userEvent.setup();
-    const m1: WavelengthScanMethodDetail = {
+    const m1: ScanMethodDetail = {
       methodId: 'm1',
       methodCode: 'M-001',
       name: '发布冲突方法',
       description: '基准说明',
       acquisitionType: 'MpWavelengthScan',
       draftVersion: 1,
-      draftParameters: {
+      configuration: scanConfiguration({
         startWavelengthNm: 600,
         endWavelengthNm: 400,
         intervalNm: 1,
@@ -968,7 +985,7 @@ describe('Method Library and Editor Workspaces', () => {
         uvLampEnabled: true,
         visibleLampEnabled: true,
         lampSwitchWavelengthNm: 340,
-      },
+      }),
       effectiveLampSwitchWavelengthNm: 340,
       hasUnpublishedChanges: true,
       latestPublishedRevision: null,
@@ -994,7 +1011,7 @@ describe('Method Library and Editor Workspaces', () => {
     methods.set('m1', {
       ...m1,
       draftVersion: 2,
-      draftParameters: { ...m1.draftParameters, startWavelengthNm: 640 },
+      configuration: scanConfiguration({ ...m1.configuration.acquisition, startWavelengthNm: 640 }),
     });
 
     await user.click(within(activePanel()).getByRole('button', { name: '发布' }));
@@ -1020,7 +1037,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(activity.getByRole('button', { name: '打开 方法库' }));
     await user.click(await screen.findByRole('button', { name: '新建方法' }));
     const createDialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
-    await user.click(createDialog.getByRole('radio', { name: 'Wavelength program' }));
+    expect(createDialog.getByRole('radio', { name: 'Wavelength program' })).toBeDisabled();
     await user.type(createDialog.getByRole('textbox', { name: '方法名称' }), '透射率方法');
     await user.click(createDialog.getByRole('button', { name: '创建并打开编辑器' }));
 
@@ -1036,7 +1053,7 @@ describe('Method Library and Editor Workspaces', () => {
 
     await user.click(within(activePanel()).getByRole('button', { name: '保存草稿' }));
     await waitFor(() => {
-      expect(methods.get('method-1')?.draftParameters.measurementMode).toBe('PercentTransmittance');
+      expect(methods.get('method-1')?.configuration.acquisition.measurementMode).toBe('PercentTransmittance');
     });
 
     await user.click(within(activePanel()).getByRole('button', { name: '发布' }));
@@ -1053,6 +1070,6 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(await within(activePanel()).findByRole('button', { name: '查看 V1 只读修订' }));
     const revPanel = screen.getByRole('tabpanel');
     expect(await within(revPanel).findByText('透射率 (%T)')).toBeInTheDocument();
-    expect(within(revPanel).getByText(/Wavelength program · Lambda 35 Peak/)).toBeInTheDocument();
+    expect(within(revPanel).getByText(/Scan · Lambda 35 Peak/)).toBeInTheDocument();
   }, 20_000);
 });

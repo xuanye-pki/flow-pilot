@@ -403,9 +403,10 @@ public sealed class MethodAcquisitionEndToEndTests : IAsyncLifetime
     {
         using var createResp = await client.PostAsJsonAsync("/api/methods", new
         {
+            requestId = Guid.NewGuid(),
             name,
             description = $"{name} description",
-            parameters,
+            configuration = MethodTestBody.Scan(parameters),
         });
         Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
         var method = (await createResp.Content.ReadFromJsonAsync<JsonObject>())!;
@@ -414,7 +415,7 @@ public sealed class MethodAcquisitionEndToEndTests : IAsyncLifetime
 
         using var pubResp = await client.PostAsJsonAsync($"/api/methods/{methodId}/revisions", new
         {
-            expectedDraftVersion = draftVersion,
+            expectedDraftVersion = draftVersion, requestId = Guid.NewGuid(),
         });
         Assert.Equal(HttpStatusCode.Created, pubResp.StatusCode);
         var rev = (await pubResp.Content.ReadFromJsonAsync<JsonObject>())!;
@@ -430,9 +431,10 @@ public sealed class MethodAcquisitionEndToEndTests : IAsyncLifetime
         // Create method and publish V1 (single-lamp, slit 1.0 nm, 520->500 nm @ 2 nm)
         using var createResp = await harness.HttpClient.PostAsJsonAsync("/api/methods", new
         {
+            requestId = Guid.NewGuid(),
             name = "V1固定吸光度方法",
             description = "测试 V1/V2 隔离",
-            parameters = new
+            configuration = MethodTestBody.Scan(new
             {
                 startWavelengthNm = 520.0,
                 endWavelengthNm = 500.0,
@@ -443,14 +445,14 @@ public sealed class MethodAcquisitionEndToEndTests : IAsyncLifetime
                 uvLampEnabled = false,
                 visibleLampEnabled = true,
                 lampSwitchWavelengthNm = 340,
-            },
+            }),
         });
         Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
         var methodObj = (await createResp.Content.ReadFromJsonAsync<JsonObject>())!;
         var methodId = methodObj["methodId"]!.GetValue<Guid>();
         var methodCode = methodObj["methodCode"]!.GetValue<string>();
 
-        using var pub1Resp = await harness.HttpClient.PostAsJsonAsync($"/api/methods/{methodId}/revisions", new { expectedDraftVersion = 1L });
+        using var pub1Resp = await harness.HttpClient.PostAsJsonAsync($"/api/methods/{methodId}/revisions", new { expectedDraftVersion = 1L, requestId = Guid.NewGuid() });
         Assert.Equal(HttpStatusCode.Created, pub1Resp.StatusCode);
         var v1RevId = (await pub1Resp.Content.ReadFromJsonAsync<JsonObject>())!["revisionId"]!.GetValue<Guid>();
 
@@ -460,7 +462,7 @@ public sealed class MethodAcquisitionEndToEndTests : IAsyncLifetime
             expectedDraftVersion = 1L,
             name = "V1固定吸光度方法",
             description = "V2",
-            parameters = new
+            configuration = MethodTestBody.Scan(new
             {
                 startWavelengthNm = 700.0,
                 endWavelengthNm = 400.0,
@@ -471,10 +473,10 @@ public sealed class MethodAcquisitionEndToEndTests : IAsyncLifetime
                 uvLampEnabled = true,
                 visibleLampEnabled = true,
                 lampSwitchWavelengthNm = 360,
-            },
+            }),
         });
         Assert.Equal(HttpStatusCode.OK, saveV2Resp.StatusCode);
-        using var pub2Resp = await harness.HttpClient.PostAsJsonAsync($"/api/methods/{methodId}/revisions", new { expectedDraftVersion = 2L });
+        using var pub2Resp = await harness.HttpClient.PostAsJsonAsync($"/api/methods/{methodId}/revisions", new { expectedDraftVersion = 2L, requestId = Guid.NewGuid() });
         Assert.Equal(HttpStatusCode.Created, pub2Resp.StatusCode);
 
         // Start acquisition referencing V1 (passing misleading client parameters to prove Server uses authoritative V1!)
@@ -662,7 +664,7 @@ public sealed class MethodAcquisitionEndToEndTests : IAsyncLifetime
         var connectionString = GetPostgresConnectionString()!;
         var harness = await StartFullStackAsync(connectionString);
 
-        using var draftResp = await harness.HttpClient.PostAsJsonAsync("/api/methods", new { name = "草稿方法" });
+        using var draftResp = await harness.HttpClient.PostAsJsonAsync("/api/methods", new { requestId = Guid.NewGuid(), name = "草稿方法", configuration = MethodTestBody.Scan() });
         var draftId = (await draftResp.Content.ReadFromJsonAsync<JsonObject>())!["methodId"]!.GetValue<Guid>();
 
         using var unknownStart = await harness.HttpClient.PostAsJsonAsync("/api/acquisitions", new
@@ -833,12 +835,13 @@ public sealed class MethodAcquisitionEndToEndTests : IAsyncLifetime
 
         using var createResp = await harness.HttpClient.PostAsJsonAsync("/api/methods", new
         {
+            requestId = Guid.NewGuid(),
             name = "同参多版本幂等测试",
-            parameters = identicalParams,
+            configuration = MethodTestBody.Scan(identicalParams),
         });
         var methodId = (await createResp.Content.ReadFromJsonAsync<JsonObject>())!["methodId"]!.GetValue<Guid>();
 
-        using var pub1 = await harness.HttpClient.PostAsJsonAsync($"/api/methods/{methodId}/revisions", new { expectedDraftVersion = 1L });
+        using var pub1 = await harness.HttpClient.PostAsJsonAsync($"/api/methods/{methodId}/revisions", new { expectedDraftVersion = 1L, requestId = Guid.NewGuid() });
         var rev1 = (await pub1.Content.ReadFromJsonAsync<JsonObject>())!["revisionId"]!.GetValue<Guid>();
 
         // Save identical parameters to bump draftVersion -> publish V2 with identical 9 parameters
@@ -847,10 +850,10 @@ public sealed class MethodAcquisitionEndToEndTests : IAsyncLifetime
             expectedDraftVersion = 1L,
             name = "同参多版本幂等测试",
             description = "V2 identical params",
-            parameters = identicalParams,
+            configuration = MethodTestBody.Scan(identicalParams),
         });
         Assert.Equal(HttpStatusCode.OK, save2.StatusCode);
-        using var pub2 = await harness.HttpClient.PostAsJsonAsync($"/api/methods/{methodId}/revisions", new { expectedDraftVersion = 2L });
+        using var pub2 = await harness.HttpClient.PostAsJsonAsync($"/api/methods/{methodId}/revisions", new { expectedDraftVersion = 2L, requestId = Guid.NewGuid() });
         var rev2 = (await pub2.Content.ReadFromJsonAsync<JsonObject>())!["revisionId"]!.GetValue<Guid>();
         Assert.NotEqual(rev1, rev2);
 
@@ -986,9 +989,10 @@ public sealed class MethodAcquisitionEndToEndTests : IAsyncLifetime
         // 2. Create & publish a %T method revision (dual-lamp, 420 -> 400 nm @ 2 nm, slit 2.0 nm).
         using var createResp = await harness.HttpClient.PostAsJsonAsync("/api/methods", new
         {
+            requestId = Guid.NewGuid(),
             name = "透射率端到端方法",
             description = "%T E2E 验证",
-            parameters = new
+            configuration = MethodTestBody.Scan(new
             {
                 startWavelengthNm = 420.0,
                 endWavelengthNm = 400.0,
@@ -999,7 +1003,7 @@ public sealed class MethodAcquisitionEndToEndTests : IAsyncLifetime
                 uvLampEnabled = true,
                 visibleLampEnabled = true,
                 lampSwitchWavelengthNm = 340,
-            },
+            }),
         });
         Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
         var methodObj = (await createResp.Content.ReadFromJsonAsync<JsonObject>())!;
@@ -1008,7 +1012,7 @@ public sealed class MethodAcquisitionEndToEndTests : IAsyncLifetime
 
         using var pubResp = await harness.HttpClient.PostAsJsonAsync(
             $"/api/methods/{methodId}/revisions",
-            new { expectedDraftVersion = 1L });
+            new { expectedDraftVersion = 1L, requestId = Guid.NewGuid() });
         Assert.Equal(HttpStatusCode.Created, pubResp.StatusCode);
         var revision = (await pubResp.Content.ReadFromJsonAsync<JsonObject>())!;
         var revId = revision["revisionId"]!.GetValue<Guid>();

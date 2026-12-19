@@ -19,7 +19,7 @@ public sealed class MpWavelengthScanMethodRulesTests
     [Fact]
     public void ValidAbsorbanceMethodPassesValidationWithExpectedPointCountAndActiveSwitchPoint()
     {
-        var result = MpWavelengthScanMethodRules.ValidateForPublish(
+        var result = MpWavelengthScanMethodRules.Validate(
             "UV-Vis 标准扫描",
             "双灯 200-800 nm 验证方法",
             ValidAbsorbanceParameters());
@@ -51,7 +51,7 @@ public sealed class MpWavelengthScanMethodRulesTests
             IntervalNm = intervalNm,
         };
 
-        var result = MpWavelengthScanMethodRules.ValidateForPublish("速度间隔检查", null, parameters);
+        var result = MpWavelengthScanMethodRules.Validate("速度间隔检查", null, parameters);
 
         Assert.Equal(expectedValid, result.IsValid);
         if (!expectedValid)
@@ -71,7 +71,7 @@ public sealed class MpWavelengthScanMethodRulesTests
     public void SlitBandwidthMapsStrictlyToLambda35PositionIndex(double slitNm, int expectedIndex, bool expectedValid)
     {
         var parameters = ValidAbsorbanceParameters() with { SlitBandwidthNm = slitNm };
-        var result = MpWavelengthScanMethodRules.ValidateForPublish("狭缝检查", null, parameters);
+        var result = MpWavelengthScanMethodRules.Validate("狭缝检查", null, parameters);
 
         Assert.Equal(expectedValid, result.IsValid);
         if (expectedValid)
@@ -95,7 +95,7 @@ public sealed class MpWavelengthScanMethodRulesTests
             LampSwitchWavelengthNm = 200,
         };
 
-        var result = MpWavelengthScanMethodRules.ValidateForPublish("单可见光灯", null, parameters);
+        var result = MpWavelengthScanMethodRules.Validate("单可见光灯", null, parameters);
 
         Assert.True(result.IsValid);
         Assert.Empty(result.Issues);
@@ -115,7 +115,7 @@ public sealed class MpWavelengthScanMethodRulesTests
             LampSwitchWavelengthNm = switchNm,
         };
 
-        var result = MpWavelengthScanMethodRules.ValidateForPublish("双灯切换检查", null, parameters);
+        var result = MpWavelengthScanMethodRules.Validate("双灯切换检查", null, parameters);
 
         Assert.False(result.IsValid);
         Assert.Contains(result.Issues, issue => issue.Field == "lampSwitchWavelengthNm");
@@ -135,7 +135,7 @@ public sealed class MpWavelengthScanMethodRulesTests
         {
             MeasurementMode = WavelengthScanMethodConstants.PercentTransmittanceMode,
         };
-        var result = MpWavelengthScanMethodRules.ValidateForPublish("透射率扫描", null, parameters);
+        var result = MpWavelengthScanMethodRules.Validate("透射率扫描", null, parameters);
 
         Assert.True(result.IsValid);
         Assert.Empty(result.Issues);
@@ -146,12 +146,12 @@ public sealed class MpWavelengthScanMethodRulesTests
     public void RejectsBothLampsDisabledAndUnknownMeasurementModes()
     {
         var noLamp = ValidAbsorbanceParameters() with { UvLampEnabled = false, VisibleLampEnabled = false };
-        var noLampResult = MpWavelengthScanMethodRules.ValidateForPublish("无灯", null, noLamp);
+        var noLampResult = MpWavelengthScanMethodRules.Validate("无灯", null, noLamp);
         Assert.False(noLampResult.IsValid);
         Assert.Contains(noLampResult.Issues, issue => issue.Field == "uvLampEnabled" && issue.Code == "NoLampEnabled");
 
         var unknownMode = ValidAbsorbanceParameters() with { MeasurementMode = "PercentReflectance" };
-        var unknownResult = MpWavelengthScanMethodRules.ValidateForPublish("反射率", null, unknownMode);
+        var unknownResult = MpWavelengthScanMethodRules.Validate("反射率", null, unknownMode);
         Assert.False(unknownResult.IsValid);
         Assert.Contains(unknownResult.Issues, issue => issue.Field == "measurementMode" && issue.Code == "UnsupportedMeasurementMode");
     }
@@ -161,7 +161,7 @@ public sealed class MpWavelengthScanMethodRulesTests
     {
         Assert.DoesNotContain(MpWavelengthScanMethodRules.Capabilities.MeasurementModes, mode => mode.Value == "Energy");
         var energy = ValidAbsorbanceParameters() with { MeasurementMode = "Energy" };
-        var result = MpWavelengthScanMethodRules.ValidateForPublish("Energy scan", null, energy);
+        var result = MpWavelengthScanMethodRules.Validate("Energy scan", null, energy);
         Assert.False(result.IsValid);
         Assert.Contains(result.Issues, issue => issue.Field == "measurementMode" && issue.Code == "UnsupportedMeasurementMode");
     }
@@ -170,11 +170,11 @@ public sealed class MpWavelengthScanMethodRulesTests
     public void WavelengthAndPrecisionAndPointCountRulesProduceFieldSpecificIssues()
     {
         var sameWavelengths = ValidAbsorbanceParameters() with { StartWavelengthNm = 400, EndWavelengthNm = 400 };
-        var sameRes = MpWavelengthScanMethodRules.ValidateForPublish("同波长", null, sameWavelengths);
+        var sameRes = MpWavelengthScanMethodRules.Validate("同波长", null, sameWavelengths);
         Assert.Contains(sameRes.Issues, issue => issue.Field == "endWavelengthNm");
 
         var tooManyDecimals = ValidAbsorbanceParameters() with { StartWavelengthNm = 400.123, IntervalNm = 0.055 };
-        var decRes = MpWavelengthScanMethodRules.ValidateForPublish("小数位", null, tooManyDecimals);
+        var decRes = MpWavelengthScanMethodRules.Validate("小数位", null, tooManyDecimals);
         Assert.Contains(decRes.Issues, issue => issue.Field == "startWavelengthNm");
         Assert.Contains(decRes.Issues, issue => issue.Field == "intervalNm");
 
@@ -186,19 +186,30 @@ public sealed class MpWavelengthScanMethodRulesTests
             ScanSpeedCode = 5,
         };
         // (1100 - 190) / 0.05 + 1 = 18201 <= 100000 -> actually valid! Let's check boundary.
-        Assert.True(MpWavelengthScanMethodRules.ValidateForPublish("18201点", null, tooManyPoints).IsValid);
+        Assert.True(MpWavelengthScanMethodRules.Validate("18201点", null, tooManyPoints).IsValid);
     }
 
     [Fact]
-    public void DraftCheckAllowsScientificViolationsButRejectsMissingNameAndNullCharacters()
+    public void DraftCheckAllowsMissingLampSetupButRejectsInvalidScientificInputs()
     {
-        var incomplete = ValidAbsorbanceParameters() with { StartWavelengthNm = 500, EndWavelengthNm = 500, UvLampEnabled = false, VisibleLampEnabled = false };
-        Assert.Empty(MpWavelengthScanMethodRules.CheckDraft("草稿", "说明", incomplete));
+        var incomplete = ValidAbsorbanceParameters() with { UvLampEnabled = false, VisibleLampEnabled = false };
+        Assert.True(MpWavelengthScanMethodRules.Validate("草稿", "说明", incomplete, allowIncompleteLampSetup: true).IsValid);
+        Assert.False(MpWavelengthScanMethodRules.Validate("草稿", "说明", incomplete).IsValid);
+        var missingSwitch = ValidAbsorbanceParameters() with { LampSwitchWavelengthNm = null };
+        Assert.True(MpWavelengthScanMethodRules.Validate("草稿", null, missingSwitch, allowIncompleteLampSetup: true).IsValid);
+        Assert.False(MpWavelengthScanMethodRules.Validate("草稿", null, missingSwitch).IsValid);
 
-        var nullName = MpWavelengthScanMethodRules.CheckDraft("bad\0name", null, incomplete);
-        Assert.Contains(nullName, issue => issue.Field == "name");
+        var typed = ValidAbsorbanceParameters() with { StartWavelengthNm = 780.125, IntervalNm = -0.5, LampSwitchWavelengthNm = 451 };
+        var result = MpWavelengthScanMethodRules.Validate("草稿", null, typed, allowIncompleteLampSetup: true);
+        Assert.False(result.IsValid);
+        Assert.Collection(result.Issues,
+            issue => Assert.Equal(("startWavelengthNm", "WavelengthPrecisionExceeded", "error"), (issue.Field, issue.Code, issue.Severity)),
+            issue => Assert.Equal("IntervalOutOfRange", issue.Code),
+            issue => Assert.Equal("InvalidLampSwitchWavelength", issue.Code));
 
-        var emptyName = MpWavelengthScanMethodRules.CheckDraft("   ", null, incomplete);
-        Assert.Contains(emptyName, issue => issue.Field == "name");
+        var nullName = MpWavelengthScanMethodRules.Validate("bad\0name", null, incomplete, allowIncompleteLampSetup: true);
+        Assert.Contains(nullName.Issues, issue => issue.Field == "name");
+        var emptyName = MpWavelengthScanMethodRules.Validate("   ", null, incomplete, allowIncompleteLampSetup: true);
+        Assert.Contains(emptyName.Issues, issue => issue.Field == "name");
     }
 }

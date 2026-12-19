@@ -81,7 +81,22 @@ public sealed record PassiveScanMethodSnapshot(
     bool? UvLampEnabled = null,
     bool? VisibleLampEnabled = null,
     int? LampSwitchWavelengthNm = null,
-    int? EffectiveLampSwitchWavelengthNm = null);
+    int? EffectiveLampSwitchWavelengthNm = null,
+    MethodPublicationSnapshot? MethodPublication = null);
+
+// Publication evidence from Methods, independent of the acquisition action and any processing configuration.
+public sealed record MethodPublicationSnapshot(
+    long DraftVersion,
+    DateTimeOffset PublishedAtUtc,
+    string SourceSemanticDigest,
+    string? MethodDescription,
+    string AcquisitionType,
+    int? ConfigurationSchemaVersion,
+    string? InstrumentModel,
+    string? CapabilityVersion,
+    string? ValidationVersion,
+    string? PublishedBy,
+    int? PublishedSlitPositionIndex = null);
 
 public sealed record StartAcquisitionRequest(
     string IdempotencyKey,
@@ -583,7 +598,8 @@ public sealed record MethodRevisionLookupOutcome(
     bool VisibleLampEnabled = true,
     int? LampSwitchWavelengthNm = null,
     int? EffectiveLampSwitchWavelengthNm = null,
-    int ExpectedPointCount = 0);
+    int ExpectedPointCount = 0,
+    MethodPublicationSnapshot? MethodPublication = null);
 
 public interface IMethodRevisionLookupPort
 {

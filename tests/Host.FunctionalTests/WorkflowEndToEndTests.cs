@@ -157,7 +157,7 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
             expectedDraftVersion = 1L,
             name = "Chianti 可见光方法 V2",
             description = "Changed after workflow V1 published",
-            parameters = new
+            configuration = MethodTestBody.Scan(new
             {
                 startWavelengthNm = 700.0,
                 endWavelengthNm = 400.0,
@@ -168,10 +168,10 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
                 uvLampEnabled = false,
                 visibleLampEnabled = true,
                 lampSwitchWavelengthNm = 340,
-            },
+            }),
         });
         Assert.Equal(HttpStatusCode.OK, saveMethodV2.StatusCode);
-        using var pubMethodV2 = await harness.HttpClient.PostAsJsonAsync($"/api/methods/{methodId}/revisions", new { expectedDraftVersion = 2L });
+        using var pubMethodV2 = await harness.HttpClient.PostAsJsonAsync($"/api/methods/{methodId}/revisions", new { expectedDraftVersion = 2L, requestId = Guid.NewGuid() });
         Assert.Equal(HttpStatusCode.Created, pubMethodV2.StatusCode);
         var methodV2Id = (await pubMethodV2.Content.ReadFromJsonAsync<JsonObject>())!["revisionId"]!.GetValue<Guid>();
 
@@ -882,8 +882,9 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
     {
         using var createResp = await client.PostAsJsonAsync("/api/methods", new
         {
+            requestId = Guid.NewGuid(),
             name = $"Chianti 可见光 ({measurementMode})",
-            parameters = new
+            configuration = MethodTestBody.Scan(new
             {
                 startWavelengthNm = startNm,
                 endWavelengthNm = endNm,
@@ -894,12 +895,12 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
                 uvLampEnabled = false,
                 visibleLampEnabled = true,
                 lampSwitchWavelengthNm = 340,
-            },
+            }),
         });
         Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
         var methodId = (await createResp.Content.ReadFromJsonAsync<JsonObject>())!["methodId"]!.GetValue<Guid>();
 
-        using var pubResp = await client.PostAsJsonAsync($"/api/methods/{methodId}/revisions", new { expectedDraftVersion = 1L });
+        using var pubResp = await client.PostAsJsonAsync($"/api/methods/{methodId}/revisions", new { expectedDraftVersion = 1L, requestId = Guid.NewGuid() });
         Assert.Equal(HttpStatusCode.Created, pubResp.StatusCode);
         var revisionId = (await pubResp.Content.ReadFromJsonAsync<JsonObject>())!["revisionId"]!.GetValue<Guid>();
         return (methodId, revisionId);

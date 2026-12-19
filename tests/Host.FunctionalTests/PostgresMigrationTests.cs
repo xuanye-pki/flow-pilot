@@ -120,6 +120,9 @@ public sealed class PostgresMigrationTests : IDisposable
             "0020_workflow_formula_publication.sql",
             "0021_workflow_confirmed_sample_inputs.sql",
             "0022_method_library.sql",
+            "0023_versioned_method_configuration.sql",
+            "0024_method_draft_versions.sql",
+            "0025_method_publication_receipts.sql",
         ];
 
         // First run applies all migrations.

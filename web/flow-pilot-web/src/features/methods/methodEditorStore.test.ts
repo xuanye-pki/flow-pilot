@@ -4,10 +4,9 @@ import {
   type Lambda35PeakCapabilities,
   type MethodApiClient,
   type MethodValidationResult,
-  type WavelengthScanMethodDetail,
   type WavelengthScanMethodRevision,
 } from './methodApi';
-import { createMethodEditorController } from './methodEditorStore';
+import { createMethodEditorController, scanConfiguration, type ScanMethodDetail } from './methodEditorStore';
 
 const capabilitiesFixture: Lambda35PeakCapabilities = {
   targetModel: 'Lambda 35 Peak',
@@ -38,7 +37,7 @@ const capabilitiesFixture: Lambda35PeakCapabilities = {
   ],
 };
 
-function makeMethodDetail(overrides: Partial<WavelengthScanMethodDetail> = {}): WavelengthScanMethodDetail {
+function makeMethodDetail(overrides: Partial<ScanMethodDetail> = {}): ScanMethodDetail {
   return {
     methodId: 'method-1',
     methodCode: 'M-001',
@@ -46,7 +45,7 @@ function makeMethodDetail(overrides: Partial<WavelengthScanMethodDetail> = {}): 
     description: '初始说明',
     acquisitionType: 'MpWavelengthScan',
     draftVersion: 1,
-    draftParameters: {
+    configuration: scanConfiguration({
       startWavelengthNm: 600,
       endWavelengthNm: 400,
       intervalNm: 1,
@@ -56,7 +55,7 @@ function makeMethodDetail(overrides: Partial<WavelengthScanMethodDetail> = {}): 
       uvLampEnabled: true,
       visibleLampEnabled: true,
       lampSwitchWavelengthNm: 340,
-    },
+    }),
     effectiveLampSwitchWavelengthNm: 340,
     hasUnpublishedChanges: true,
     latestPublishedRevision: null,
@@ -68,10 +67,87 @@ function makeMethodDetail(overrides: Partial<WavelengthScanMethodDetail> = {}): 
 }
 
 describe('methodEditorStore', () => {
+  it('replays an uncertain first save without overwriting newer edits or creating a second identity', async () => {
+    const persisted = makeMethodDetail({ name: '首存草稿' });
+    const create = vi.fn()
+      .mockRejectedValueOnce(new TypeError('lost response'))
+      .mockResolvedValueOnce(persisted);
+    const controller = createMethodEditorController({ methodType: 'Scan', name: '首存草稿' }, {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), create,
+      list: vi.fn(), getMethod: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(),
+      publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    });
+    await controller.load();
+    expect(await controller.saveDraft()).toBe(false);
+    controller.setField('startWavelengthInput', '710');
+    expect(await controller.saveDraft()).toBe(true);
+    expect(create.mock.calls.map(([payload]) => payload)).toEqual([
+      expect.objectContaining({ requestId: expect.any(String) }),
+      create.mock.calls[0][0],
+    ]);
+    expect(controller.store.getState().methodId).toBe(persisted.methodId);
+    expect(controller.store.getState().fields.startWavelengthInput).toBe('710');
+    expect(controller.session.closeState()).toBe('dirty');
+  });
+
+  it('reuses an uncertain Save As request and retains later edits in the original draft', async () => {
+    const persisted = makeMethodDetail({ methodId: 'method-copy', name: '副本' });
+    const create = vi.fn().mockRejectedValueOnce(new TypeError('lost response')).mockResolvedValueOnce(persisted);
+    const controller = createMethodEditorController('method-1', {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), create,
+      list: vi.fn(), getMethod: vi.fn(async () => makeMethodDetail()), saveDraft: vi.fn(), validate: vi.fn(),
+      publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    });
+    await controller.load();
+    expect(await controller.saveAsNewDraft('副本')).toBeNull();
+    controller.setField('startWavelengthInput', '710');
+    expect(await controller.saveAsNewDraft('另一份')).toEqual(persisted);
+    expect(create.mock.calls[1][0]).toEqual(create.mock.calls[0][0]);
+    expect(create.mock.calls[0][0]).toMatchObject({ name: '副本', requestId: expect.any(String) });
+    expect(controller.store.getState().methodId).toBe('method-1');
+    expect(controller.store.getState().fields.startWavelengthInput).toBe('710');
+    expect(controller.session.closeState()).toBe('dirty');
+  });
+
+  it('reconciles an uncertain publish with the same request and keeps newer edits on their original draft version', async () => {
+    const draft = makeMethodDetail();
+    const newerDraft = makeMethodDetail({ draftVersion: 2, name: '由另一个编辑器更改' });
+    const revision: WavelengthScanMethodRevision = {
+      revisionId: 'rev-1', methodId: draft.methodId, methodCode: draft.methodCode, methodName: draft.name, methodDescription: draft.description,
+      acquisitionType: 'MpWavelengthScan', revisionNumber: 1, draftVersion: 1,
+      parameters: draft.configuration.acquisition, effectiveLampSwitchWavelengthNm: 340, expectedPointCount: 201,
+      scanSpeedNmPerMin: 480, resultUnit: 'A', semanticDigest: 'original', publishedAtUtc: '2026-12-07T08:10:00Z',
+    };
+    let resolveReplay!: (value: WavelengthScanMethodRevision) => void;
+    const publish = vi.fn()
+      .mockRejectedValueOnce(new TypeError('lost response'))
+      .mockImplementationOnce(() => new Promise<WavelengthScanMethodRevision>((resolve) => { resolveReplay = resolve; }));
+    const saveDraft = vi.fn(async () => {
+      throw new MethodCommandError(409, 'MethodDraftVersionConflict', '版本冲突', [], 2, newerDraft);
+    });
+    const controller = createMethodEditorController(draft.methodId, {
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+      getMethod: vi.fn().mockResolvedValueOnce(draft).mockResolvedValueOnce(newerDraft),
+      publish, saveDraft, create: vi.fn(), list: vi.fn(), validate: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    });
+    await controller.load();
+    expect(await controller.publish()).toBeNull();
+    const replay = controller.publish();
+    controller.setField('startWavelengthInput', '710');
+    resolveReplay(revision);
+    expect(await replay).toEqual(revision);
+    expect(publish.mock.calls[0]).toEqual([draft.methodId, 1, expect.any(String)]);
+    expect(publish.mock.calls[1]).toEqual(publish.mock.calls[0]);
+    expect(controller.store.getState().detail?.draftVersion).toBe(1);
+    expect(controller.store.getState().fields.startWavelengthInput).toBe('710');
+    expect(await controller.saveDraft()).toBe(false);
+    expect(saveDraft).toHaveBeenCalledWith(draft.methodId, expect.objectContaining({ expectedDraftVersion: 1 }));
+  });
+
   it('tracks dirty state, invalidates validation on edit, and prevents duplicate concurrent submissions', async () => {
     const detail = makeMethodDetail();
-    let resolveSave!: (value: WavelengthScanMethodDetail) => void;
-    const saveDraft = vi.fn(() => new Promise<WavelengthScanMethodDetail>((resolve) => {
+    let resolveSave!: (value: ScanMethodDetail) => void;
+    const saveDraft = vi.fn(() => new Promise<ScanMethodDetail>((resolve) => {
       resolveSave = resolve;
     }));
     const validate = vi.fn(async (): Promise<MethodValidationResult> => ({
@@ -89,7 +165,7 @@ describe('methodEditorStore', () => {
       acquisitionType: 'MpWavelengthScan',
       revisionNumber: 1,
       draftVersion: 2,
-      parameters: detail.draftParameters,
+      parameters: detail.configuration.acquisition,
       effectiveLampSwitchWavelengthNm: 340,
       expectedPointCount: 201,
       scanSpeedNmPerMin: 480,
@@ -134,7 +210,7 @@ describe('methodEditorStore', () => {
 
     resolveSave(makeMethodDetail({
       draftVersion: 2,
-      draftParameters: { ...detail.draftParameters, startWavelengthNm: 700 },
+      configuration: scanConfiguration({ ...detail.configuration.acquisition, startWavelengthNm: 700 }),
     }));
     expect(await p1).toBe(true);
     expect(await p2).toBe(false);
@@ -144,8 +220,8 @@ describe('methodEditorStore', () => {
 
   it('preserves newer edits made after submit when a late save succeeds', async () => {
     const detail = makeMethodDetail();
-    let resolveSave!: (value: WavelengthScanMethodDetail) => void;
-    const saveDraft = vi.fn(() => new Promise<WavelengthScanMethodDetail>((resolve) => {
+    let resolveSave!: (value: ScanMethodDetail) => void;
+    const saveDraft = vi.fn(() => new Promise<ScanMethodDetail>((resolve) => {
       resolveSave = resolve;
     }));
     const api: MethodApiClient = {
@@ -166,7 +242,7 @@ describe('methodEditorStore', () => {
     const savePromise = controller.saveDraft();
     expect(saveDraft).toHaveBeenCalledWith('method-1', expect.objectContaining({
       expectedDraftVersion: 1,
-      parameters: expect.objectContaining({ startWavelengthNm: 700 }),
+      configuration: expect.objectContaining({ acquisition: expect.objectContaining({ startWavelengthNm: 700 }) }),
     }));
 
     // User continues editing while save is in flight.
@@ -174,7 +250,7 @@ describe('methodEditorStore', () => {
 
     resolveSave(makeMethodDetail({
       draftVersion: 2,
-      draftParameters: { ...detail.draftParameters, startWavelengthNm: 700 },
+      configuration: scanConfiguration({ ...detail.configuration.acquisition, startWavelengthNm: 700 }),
     }));
 
     expect(await savePromise).toBe(true);
@@ -184,12 +260,12 @@ describe('methodEditorStore', () => {
   });
 
   it('captures 409 conflict snapshot on save or publish and supports dismiss, reload, and save-as-new-draft', async () => {
-    const localBase = makeMethodDetail({ draftVersion: 1, methodType: 'Timedrive' });
+    const localBase = makeMethodDetail({ draftVersion: 1, methodType: 'Scan' });
     const serverLatest = makeMethodDetail({
       draftVersion: 2,
       name: '服务端已更新名称',
       methodType: localBase.methodType,
-      draftParameters: { ...localBase.draftParameters, endWavelengthNm: 350 },
+      configuration: scanConfiguration({ ...localBase.configuration.acquisition, endWavelengthNm: 350 }),
     });
     const createdNew = makeMethodDetail({
       methodId: 'method-2',
@@ -197,7 +273,7 @@ describe('methodEditorStore', () => {
       name: '本地修改名称（副本）',
       methodType: localBase.methodType,
       draftVersion: 1,
-      draftParameters: { ...localBase.draftParameters, startWavelengthNm: 720 },
+      configuration: scanConfiguration({ ...localBase.configuration.acquisition, startWavelengthNm: 720 }),
     });
 
     const api: MethodApiClient = {
@@ -252,8 +328,8 @@ describe('methodEditorStore', () => {
     expect(api.create).toHaveBeenCalledWith({
       name: '本地修改名称（副本）',
       description: '初始说明',
-      parameters: expect.objectContaining({ startWavelengthNm: 720 }),
-      methodType: 'Timedrive',
+      configuration: expect.objectContaining({ acquisition: expect.objectContaining({ startWavelengthNm: 720 }) }),
+      requestId: expect.any(String),
     });
     expect(controller.store.getState().conflict).toBeNull();
     expect(controller.store.getState().detail?.draftVersion).toBe(2);

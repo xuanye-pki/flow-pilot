@@ -175,7 +175,7 @@ internal static class PassiveScanMethodRules
             return $"IntervalNm ({revision.IntervalNm}) is outside [{speedSpec.MinIntervalNm}, {speedSpec.MaxIntervalNm}] for ScanSpeedCode {revision.ScanSpeedCode}.";
         }
 
-        return ValidateParameters(new StartAcquisitionRequest(
+        var parameterError = ValidateParameters(new StartAcquisitionRequest(
             IdempotencyKey: "validate",
             InstrumentId: null,
             StartWavelengthNm: revision.StartWavelengthNm,
@@ -183,6 +183,14 @@ internal static class PassiveScanMethodRules
             IntervalNm: revision.IntervalNm,
             ScanSpeedCode: revision.ScanSpeedCode,
             MethodRevisionId: revision.RevisionId));
+        if (parameterError is not null)
+        {
+            return parameterError;
+        }
+
+        return revision.ExpectedPointCount != ComputeExpectedPointCount(revision.StartWavelengthNm, revision.EndWavelengthNm, revision.IntervalNm)
+            ? "已发布的方法修订中，预期点数与扫描范围不一致。"
+            : null;
     }
 
     public static string ComputeMethodRevisionSemanticDigest(
@@ -235,7 +243,6 @@ internal static class PassiveScanMethodRules
     public static PassiveScanMethodSnapshot CreateSnapshotFromMethodRevision(MethodRevisionLookupOutcome revision)
     {
         var revisionId = revision.RevisionId ?? throw new InvalidOperationException("MethodRevisionId is required.");
-        var expectedPoints = ComputeExpectedPointCount(revision.StartWavelengthNm, revision.EndWavelengthNm, revision.IntervalNm);
         var semanticDigest = ComputeMethodRevisionSemanticDigest(
             PassiveScanActionType,
             PassiveScanActionVersion.ToString(CultureInfo.InvariantCulture),
@@ -255,7 +262,7 @@ internal static class PassiveScanMethodRules
             EndWavelengthNm: revision.EndWavelengthNm,
             IntervalNm: revision.IntervalNm,
             ScanSpeedCode: revision.ScanSpeedCode,
-            ExpectedPointCount: expectedPoints,
+            ExpectedPointCount: revision.ExpectedPointCount,
             ActionType: PassiveScanActionType,
             ActionVersion: PassiveScanActionVersion,
             SemanticDigest: semanticDigest,
@@ -275,6 +282,7 @@ internal static class PassiveScanMethodRules
             UvLampEnabled: revision.UvLampEnabled,
             VisibleLampEnabled: revision.VisibleLampEnabled,
             LampSwitchWavelengthNm: revision.LampSwitchWavelengthNm,
-            EffectiveLampSwitchWavelengthNm: revision.EffectiveLampSwitchWavelengthNm);
+            EffectiveLampSwitchWavelengthNm: revision.EffectiveLampSwitchWavelengthNm,
+            MethodPublication: revision.MethodPublication);
     }
 }

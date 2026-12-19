@@ -14,6 +14,7 @@ REQUIRED_TESTS = {
     ("WorkflowEndToEndTests", "V1FullStackRunProducesChiantiColourIntensityAndFreezesRevisionAcrossMethodAndDraftChanges"),
     ("S1FaultGatesAndMultiProcessTests", "ManagedSelectionRecoversOnlyTheOriginalInstrumentAndPreselectsAfterIdleRestart"),
     ("ManagedSpectrumStoragePhaseATests", "DuplicateChunkSameKeySameContentReturnsOriginalDurableAckIdempotently"),
+    ("MethodRevisionSelectionApiTests", "WorkflowKeepsPublishedV1AcquisitionAndIndependentProcessingAcrossV2AndServerRestarts"),
     STARTUP_TEST,
 }
 

@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using FlowPilot.Modules.Methods.Contracts;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
@@ -23,19 +24,28 @@ public static class MethodEndpoints
             .Produces<IReadOnlyList<WavelengthScanMethodSummary>>();
 
         group.MapPost("", async (
-            [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] CreateWavelengthScanMethodRequest? request,
+            CreateMethodDraftRequest request,
             HttpContext context,
             [FromServices] IWavelengthScanMethods methods,
             CancellationToken ct) =>
         {
-            var result = await methods.CreateAsync(request ?? new CreateWavelengthScanMethodRequest(), ct, AuthenticatedActor(context));
+            var result = await methods.CreateAsync(request, ct, AuthenticatedActor(context));
+            if (result.RequestConflict)
+                return Results.Conflict(new ApiErrorResponse("MethodCreateRequestConflict", "此保存请求已用于不同的内容。"));
+
             return result.Method is { } method
                 ? Results.Created($"/api/methods/{method.MethodId}", method)
                 : Results.BadRequest(new MethodValidationError("InvalidMethodDraft", result.Issues ?? []));
         })
             .WithName("CreateMethod")
             .Produces<WavelengthScanMethodDetail>(StatusCodes.Status201Created)
-            .Produces<MethodValidationError>(StatusCodes.Status400BadRequest);
+            .Produces<MethodValidationError>(StatusCodes.Status400BadRequest)
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
+
+        group.MapPost("/validate", (ValidateMethodDraftRequest request, [FromServices] IWavelengthScanMethods methods) =>
+            Results.Ok(methods.ValidateDraft(request)))
+            .WithName("ValidateCandidateMethodDraft")
+            .Produces<MethodValidationResult>();
 
         group.MapGet("/{methodId:guid}", async (Guid methodId, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
             await methods.GetMethodAsync(methodId, ct) is { } method
@@ -47,7 +57,7 @@ public static class MethodEndpoints
 
         group.MapPut("/{methodId:guid}/draft", async (
             Guid methodId,
-            SaveWavelengthScanMethodDraftRequest request,
+            SaveMethodDraftRequest request,
             HttpContext context,
             [FromServices] IWavelengthScanMethods methods,
             CancellationToken ct) =>
@@ -75,7 +85,7 @@ public static class MethodEndpoints
 
         group.MapPost("/{methodId:guid}/validate", async (
             Guid methodId,
-            [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ValidateWavelengthScanMethodRequest? request,
+            [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ValidateMethodDraftRequest? request,
             [FromServices] IWavelengthScanMethods methods,
             CancellationToken ct) =>
         {
@@ -93,7 +103,15 @@ public static class MethodEndpoints
             [FromServices] IWavelengthScanMethods methods,
             CancellationToken ct) =>
         {
-            var result = await methods.PublishAsync(methodId, request, ct, AuthenticatedActor(context));
+            var identity = context.User.Identities.FirstOrDefault(candidate => candidate.IsAuthenticated);
+            var publisher = identity?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (string.IsNullOrWhiteSpace(publisher))
+                publisher = identity?.Name;
+            if (string.IsNullOrWhiteSpace(publisher))
+                publisher = null;
+            var result = await methods.PublishAsync(methodId, request, ct, publisher);
+            if (result.RequestConflict)
+                return Results.Conflict(new MethodPublishConflict("MethodPublishRequestConflict", Message: "此发布请求已用于不同的草稿版本或方法。"));
             if (result.NotFound)
             {
                 return MethodNotFound();
@@ -105,14 +123,14 @@ public static class MethodEndpoints
             }
 
             return result.CurrentMethod is { } current
-                ? Results.Conflict(new MethodDraftConflict("MethodDraftVersionConflict", current.DraftVersion, current))
+                ? Results.Conflict(new MethodPublishConflict("MethodDraftVersionConflict", current.DraftVersion, current))
                 : Results.BadRequest(new MethodValidationError("InvalidMethodDefinition", result.Issues ?? []));
         })
             .WithName("PublishMethodRevision")
             .Produces<WavelengthScanMethodRevision>(StatusCodes.Status201Created)
             .Produces<MethodValidationError>(StatusCodes.Status400BadRequest)
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
-            .Produces<MethodDraftConflict>(StatusCodes.Status409Conflict);
+            .Produces<MethodPublishConflict>(StatusCodes.Status409Conflict);
 
         group.MapGet("/revisions", async ([FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
             Results.Ok(await methods.ListPublishedRevisionsAsync(ct)))
@@ -204,6 +222,12 @@ public static class MethodEndpoints
         Results.NotFound(new ApiErrorResponse("MethodRevisionNotFound", "未找到已发布的方法修订。"));
 
     public sealed record MethodValidationError(string Code, IReadOnlyList<MethodValidationIssue> Issues);
+
+    public sealed record MethodPublishConflict(
+        string Code,
+        long? CurrentDraftVersion = null,
+        WavelengthScanMethodDetail? CurrentDraft = null,
+        string? Message = null);
 
     public sealed record MethodDraftConflict(
         string Code,

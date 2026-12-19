@@ -11,7 +11,7 @@ fail() { printf 'PostgreSQL acceptance: %s\n' "$*" >&2; exit 1; }
 shopt -s nocasematch
 while IFS= read -r variable; do
     case "$variable" in
-        FLOWPILOT_TEST_POSTGRES | FLOWPILOT_TEST_DEVICEHOST_DLL | FLOWPILOT_LOCK_DIR | \
+        FLOWPILOT_TEST_POSTGRES* | FLOWPILOT_TEST_DEVICEHOST_DLL | FLOWPILOT_LOCK_DIR | \
         FLOWPILOT_DEVICEHOST_* | *FlowPilot__* | *ConnectionStrings__FlowPilot | *CONNSTR_FlowPilot)
             [[ -z "${!variable}" ]] || fail 'unset external test/development database and DeviceHost overrides before running this lane'
             ;;
@@ -75,9 +75,17 @@ actual="$("${compose[@]}" exec -T postgres sh -ec '
 ')" || fail 'could not authenticate against the disposable PostgreSQL instance'
 [[ "$actual" == "$POSTGRES_DB|$POSTGRES_USER|t" ]] || fail 'PostgreSQL identity or empty database check failed'
 
+# B4 owns a separate, empty database so schema-reset fixtures cannot touch its evidence.
+second_db="${POSTGRES_DB}_second"
+"${compose[@]}" exec -T postgres sh -ec '
+    export PGPASSWORD="$POSTGRES_PASSWORD"
+    createdb -h 127.0.0.1 -U "$POSTGRES_USER" -T template0 "$1"
+' sh "$second_db" || fail 'could not create the dedicated B4 database'
+
 printf '%s\n' 'Verifying the disposable PostgreSQL connection and real Server startup before running schema-reset fixtures.'
 dotnet build FlowPilot.sln --no-restore
 export FLOWPILOT_TEST_POSTGRES="Host=127.0.0.1;Port=$port;Database=$POSTGRES_DB;Username=$POSTGRES_USER;Password=$POSTGRES_PASSWORD;Timeout=5"
+export FLOWPILOT_TEST_POSTGRES_SECOND="Host=127.0.0.1;Port=$port;Database=$second_db;Username=$POSTGRES_USER;Password=$POSTGRES_PASSWORD;Timeout=5"
 export FLOWPILOT_POSTGRES_ACCEPTANCE=1
 startup_test="FlowPilot.Tests.Host.ProductionProgramSmokeTests.PersistsWorkflowDraftAcrossProductionProgramRestart"
 dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-build --no-restore -m:1 \

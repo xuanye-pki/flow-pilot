@@ -1781,17 +1781,11 @@
           "content": {
             "application/json": {
               "schema": {
-                "oneOf": [
-                  {
-                    "type": "null"
-                  },
-                  {
-                    "$ref": "#/components/schemas/CreateWavelengthScanMethodRequest"
-                  }
-                ]
+                "$ref": "#/components/schemas/CreateMethodDraftRequest"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "201": {
@@ -1810,6 +1804,46 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MethodValidationError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/methods/validate": {
+      "post": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "ValidateCandidateMethodDraft",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValidateMethodDraftRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MethodValidationResult"
                 }
               }
             }
@@ -1879,7 +1913,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SaveWavelengthScanMethodDraftRequest"
+                "$ref": "#/components/schemas/SaveMethodDraftRequest"
               }
             }
           },
@@ -1955,7 +1989,7 @@
                     "type": "null"
                   },
                   {
-                    "$ref": "#/components/schemas/ValidateWavelengthScanMethodRequest"
+                    "$ref": "#/components/schemas/ValidateMethodDraftRequest"
                   }
                 ]
               }
@@ -2049,7 +2083,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MethodDraftConflict"
+                  "$ref": "#/components/schemas/MethodPublishConflict"
                 }
               }
             }
@@ -3992,6 +4026,68 @@
           }
         }
       },
+      "ContinuousWavelengthSettings": {
+        "required": [
+          "startWavelengthNm",
+          "endWavelengthNm",
+          "intervalNm",
+          "speedNmPerMin"
+        ],
+        "type": "object",
+        "properties": {
+          "startWavelengthNm": {
+            "type": "number",
+            "format": "double"
+          },
+          "endWavelengthNm": {
+            "type": "number",
+            "format": "double"
+          },
+          "intervalNm": {
+            "type": "number",
+            "format": "double"
+          },
+          "speedNmPerMin": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreateMethodDraftRequest": {
+        "required": [
+          "requestId",
+          "name",
+          "configuration"
+        ],
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "configuration": {
+            "$ref": "#/components/schemas/MethodConfiguration"
+          },
+          "description": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "folderId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateMethodFolderRequest": {
         "required": [
           "name"
@@ -4024,46 +4120,6 @@
               "null",
               "string"
             ]
-          }
-        }
-      },
-      "CreateWavelengthScanMethodRequest": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "description": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "parameters": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/MpWavelengthScanParameters"
-              }
-            ]
-          },
-          "methodType": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "folderId": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "format": "uuid"
           }
         }
       },
@@ -4993,6 +5049,245 @@
           }
         }
       },
+      "MethodConfiguration": {
+        "required": [
+          "methodType"
+        ],
+        "type": "object",
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/MethodConfigurationScanMethodConfiguration"
+          },
+          {
+            "$ref": "#/components/schemas/MethodConfigurationScanningQuantMethodConfiguration"
+          },
+          {
+            "$ref": "#/components/schemas/MethodConfigurationWavelengthProgramMethodConfiguration"
+          },
+          {
+            "$ref": "#/components/schemas/MethodConfigurationWavelengthQuantMethodConfiguration"
+          },
+          {
+            "$ref": "#/components/schemas/MethodConfigurationTimeDriveMethodConfiguration"
+          },
+          {
+            "$ref": "#/components/schemas/MethodConfigurationThermalDenaturationMethodConfiguration"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "methodType",
+          "mapping": {
+            "Scan": "#/components/schemas/MethodConfigurationScanMethodConfiguration",
+            "ScanningQuant": "#/components/schemas/MethodConfigurationScanningQuantMethodConfiguration",
+            "WavelengthProgram": "#/components/schemas/MethodConfigurationWavelengthProgramMethodConfiguration",
+            "WavelengthQuant": "#/components/schemas/MethodConfigurationWavelengthQuantMethodConfiguration",
+            "TimeDrive": "#/components/schemas/MethodConfigurationTimeDriveMethodConfiguration",
+            "ThermalDenaturation": "#/components/schemas/MethodConfigurationThermalDenaturationMethodConfiguration"
+          }
+        }
+      },
+      "MethodConfigurationScanMethodConfiguration": {
+        "required": [
+          "acquisition",
+          "schemaVersion",
+          "instrumentModel",
+          "methodType"
+        ],
+        "properties": {
+          "methodType": {
+            "enum": [
+              "Scan"
+            ],
+            "type": "string"
+          },
+          "acquisition": {
+            "$ref": "#/components/schemas/MpWavelengthScanParameters"
+          },
+          "schemaVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "instrumentModel": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodConfigurationScanningQuantMethodConfiguration": {
+        "required": [
+          "acquisition",
+          "analyticalWavelengthNm",
+          "schemaVersion",
+          "instrumentModel",
+          "methodType"
+        ],
+        "properties": {
+          "methodType": {
+            "enum": [
+              "ScanningQuant"
+            ],
+            "type": "string"
+          },
+          "acquisition": {
+            "$ref": "#/components/schemas/ContinuousWavelengthSettings"
+          },
+          "analyticalWavelengthNm": {
+            "type": "number",
+            "format": "double"
+          },
+          "schemaVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "instrumentModel": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodConfigurationThermalDenaturationMethodConfiguration": {
+        "required": [
+          "wavelengthNm",
+          "ramp",
+          "schemaVersion",
+          "instrumentModel",
+          "methodType"
+        ],
+        "properties": {
+          "methodType": {
+            "enum": [
+              "ThermalDenaturation"
+            ],
+            "type": "string"
+          },
+          "wavelengthNm": {
+            "type": "number",
+            "format": "double"
+          },
+          "ramp": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MethodThermalRampStage"
+            }
+          },
+          "schemaVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "instrumentModel": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodConfigurationTimeDriveMethodConfiguration": {
+        "required": [
+          "wavelengthNm",
+          "durationSeconds",
+          "intervalSeconds",
+          "responseSeconds",
+          "schemaVersion",
+          "instrumentModel",
+          "methodType"
+        ],
+        "properties": {
+          "methodType": {
+            "enum": [
+              "TimeDrive"
+            ],
+            "type": "string"
+          },
+          "wavelengthNm": {
+            "type": "number",
+            "format": "double"
+          },
+          "durationSeconds": {
+            "type": "number",
+            "format": "double"
+          },
+          "intervalSeconds": {
+            "type": "number",
+            "format": "double"
+          },
+          "responseSeconds": {
+            "type": "number",
+            "format": "double"
+          },
+          "schemaVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "instrumentModel": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodConfigurationWavelengthProgramMethodConfiguration": {
+        "required": [
+          "wavelengths",
+          "schemaVersion",
+          "instrumentModel",
+          "methodType"
+        ],
+        "properties": {
+          "methodType": {
+            "enum": [
+              "WavelengthProgram"
+            ],
+            "type": "string"
+          },
+          "wavelengths": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MethodWavelength"
+            }
+          },
+          "schemaVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "instrumentModel": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodConfigurationWavelengthQuantMethodConfiguration": {
+        "required": [
+          "wavelengths",
+          "analyticalWavelengthId",
+          "schemaVersion",
+          "instrumentModel",
+          "methodType"
+        ],
+        "properties": {
+          "methodType": {
+            "enum": [
+              "WavelengthQuant"
+            ],
+            "type": "string"
+          },
+          "wavelengths": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MethodWavelength"
+            }
+          },
+          "analyticalWavelengthId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "schemaVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "instrumentModel": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "MethodDraftConflict": {
         "required": [
           "code",
@@ -5037,6 +5332,169 @@
           }
         }
       },
+      "MethodPublicationSnapshot": {
+        "required": [
+          "draftVersion",
+          "publishedAtUtc",
+          "sourceSemanticDigest",
+          "methodDescription",
+          "acquisitionType",
+          "configurationSchemaVersion",
+          "instrumentModel",
+          "capabilityVersion",
+          "validationVersion",
+          "publishedBy"
+        ],
+        "type": "object",
+        "properties": {
+          "draftVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "publishedAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sourceSemanticDigest": {
+            "type": "string"
+          },
+          "methodDescription": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "acquisitionType": {
+            "type": "string"
+          },
+          "configurationSchemaVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "instrumentModel": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "capabilityVersion": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "validationVersion": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "publishedBy": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "publishedSlitPositionIndex": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "MethodPublishConflict": {
+        "required": [
+          "code"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "currentDraftVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "currentDraft": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WavelengthScanMethodDetail"
+              }
+            ]
+          },
+          "message": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "MethodRevisionResourceReference": {
+        "required": [
+          "purpose",
+          "resourceId",
+          "version",
+          "contentDigest"
+        ],
+        "type": "object",
+        "properties": {
+          "purpose": {
+            "type": "string"
+          },
+          "resourceId": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "contentDigest": {
+            "type": "string"
+          }
+        }
+      },
+      "MethodThermalRampStage": {
+        "required": [
+          "id",
+          "targetTemperatureC",
+          "rampRateCPerMin",
+          "holdSeconds"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "targetTemperatureC": {
+            "type": "number",
+            "format": "double"
+          },
+          "rampRateCPerMin": {
+            "type": "number",
+            "format": "double"
+          },
+          "holdSeconds": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          }
+        },
+        "additionalProperties": false
+      },
       "MethodValidationError": {
         "required": [
           "code",
@@ -5059,7 +5517,8 @@
         "required": [
           "field",
           "code",
-          "message"
+          "message",
+          "severity"
         ],
         "type": "object",
         "properties": {
@@ -5070,6 +5529,9 @@
             "type": "string"
           },
           "message": {
+            "type": "string"
+          },
+          "severity": {
             "type": "string"
           }
         }
@@ -5107,6 +5569,24 @@
             }
           }
         }
+      },
+      "MethodWavelength": {
+        "required": [
+          "id",
+          "wavelengthNm"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "wavelengthNm": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false
       },
       "MoveMethodFolderRequest": {
         "required": [
@@ -5188,7 +5668,8 @@
             ],
             "format": "int32"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "OpticalVerificationEvidence": {
         "required": [
@@ -5427,6 +5908,16 @@
               "integer"
             ],
             "format": "int32"
+          },
+          "methodPublication": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodPublicationSnapshot"
+              }
+            ]
           }
         }
       },
@@ -5641,15 +6132,21 @@
       },
       "PublishWavelengthScanMethodRequest": {
         "required": [
-          "expectedDraftVersion"
+          "expectedDraftVersion",
+          "requestId"
         ],
         "type": "object",
         "properties": {
           "expectedDraftVersion": {
             "type": "integer",
             "format": "int64"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "PublishWorkflowRequest": {
         "required": [
@@ -5941,12 +6438,11 @@
           }
         }
       },
-      "SaveWavelengthScanMethodDraftRequest": {
+      "SaveMethodDraftRequest": {
         "required": [
           "expectedDraftVersion",
           "name",
-          "description",
-          "parameters"
+          "configuration"
         ],
         "type": "object",
         "properties": {
@@ -5957,16 +6453,17 @@
           "name": {
             "type": "string"
           },
+          "configuration": {
+            "$ref": "#/components/schemas/MethodConfiguration"
+          },
           "description": {
             "type": [
               "null",
               "string"
             ]
-          },
-          "parameters": {
-            "$ref": "#/components/schemas/MpWavelengthScanParameters"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "SaveWorkflowDraft": {
         "required": [
@@ -6009,6 +6506,62 @@
             "type": "string"
           },
           "wavelengthNm": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "ScanRevisionPublication": {
+        "required": [
+          "configuration",
+          "scanSpeedNmPerMin",
+          "resultUnit",
+          "capabilityVersion",
+          "validationVersion",
+          "processingAlgorithmVersion",
+          "resourceReferences",
+          "publishedBy"
+        ],
+        "type": "object",
+        "properties": {
+          "configuration": {
+            "$ref": "#/components/schemas/MethodConfiguration"
+          },
+          "scanSpeedNmPerMin": {
+            "type": "number",
+            "format": "double"
+          },
+          "resultUnit": {
+            "type": "string"
+          },
+          "capabilityVersion": {
+            "type": "string"
+          },
+          "validationVersion": {
+            "type": "string"
+          },
+          "processingAlgorithmVersion": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "resourceReferences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MethodRevisionResourceReference"
+            }
+          },
+          "publishedBy": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "slitPositionIndex": {
             "type": [
               "null",
               "integer"
@@ -6368,27 +6921,27 @@
           }
         }
       },
-      "ValidateWavelengthScanMethodRequest": {
+      "ValidateMethodDraftRequest": {
         "required": [
           "name",
-          "description",
-          "parameters"
+          "configuration"
         ],
         "type": "object",
         "properties": {
           "name": {
             "type": "string"
           },
+          "configuration": {
+            "$ref": "#/components/schemas/MethodConfiguration"
+          },
           "description": {
             "type": [
               "null",
               "string"
             ]
-          },
-          "parameters": {
-            "$ref": "#/components/schemas/MpWavelengthScanParameters"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "WavelengthScanMethodDetail": {
         "required": [
@@ -6398,7 +6951,7 @@
           "description",
           "acquisitionType",
           "draftVersion",
-          "draftParameters",
+          "configuration",
           "effectiveLampSwitchWavelengthNm",
           "hasUnpublishedChanges",
           "latestPublishedRevision",
@@ -6425,14 +6978,17 @@
             ]
           },
           "acquisitionType": {
-            "type": "string"
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "draftVersion": {
             "type": "integer",
             "format": "int64"
           },
-          "draftParameters": {
-            "$ref": "#/components/schemas/MpWavelengthScanParameters"
+          "configuration": {
+            "$ref": "#/components/schemas/MethodConfiguration"
           },
           "effectiveLampSwitchWavelengthNm": {
             "type": [
@@ -6569,6 +7125,16 @@
           "methodType": {
             "type": "string",
             "default": "Scan"
+          },
+          "publication": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScanRevisionPublication"
+              }
+            ]
           }
         }
       },
@@ -6679,7 +7245,10 @@
             ]
           },
           "acquisitionType": {
-            "type": "string"
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "draftVersion": {
             "type": "integer",

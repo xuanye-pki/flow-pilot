@@ -26,10 +26,6 @@ export function MethodRevisionDocument({ revisionId, api }: MethodRevisionDocume
     queryKey: ['methods', 'revision', revisionId],
     queryFn: () => api.getRevision(revisionId),
   });
-  const capQuery = useQuery({
-    queryKey: ['methods', 'capabilities', 'lambda35-peak'],
-    queryFn: () => api.getCapabilities(),
-  });
 
   if (revQuery.isPending) {
     return (
@@ -56,8 +52,8 @@ export function MethodRevisionDocument({ revisionId, api }: MethodRevisionDocume
 
   const revision = revQuery.data;
   const p = revision.parameters;
-  const speed = capQuery.data?.speeds.find((s) => s.code === p.scanSpeedCode);
-  const speedDisplay = speed ? speed.label : `速度码 ${p.scanSpeedCode}`;
+  const publication = revision.publication;
+  const speedDisplay = `${p.scanSpeedCode} · ${revision.scanSpeedNmPerMin} nm/min`;
   const modeDisplay = p.measurementMode === 'Absorbance'
     ? '吸光度 (A)'
     : p.measurementMode === 'PercentTransmittance'
@@ -70,16 +66,24 @@ export function MethodRevisionDocument({ revisionId, api }: MethodRevisionDocume
     { label: '采点间隔', value: `${p.intervalNm} nm`, mono: true },
     { label: '扫描速度', value: speedDisplay, mono: true },
     { label: '测量模式', value: modeDisplay },
+    { label: '结果单位', value: revision.resultUnit },
     { label: '狭缝带宽', value: `${p.slitBandwidthNm} nm`, mono: true },
     { label: 'UV 灯（氘灯）', value: p.uvLampEnabled ? '启用' : '关闭' },
     { label: '可见光灯（钨灯）', value: p.visibleLampEnabled ? '启用' : '关闭' },
+    { label: '配置灯切换波长', value: p.lampSwitchWavelengthNm == null ? '未配置' : `${p.lampSwitchWavelengthNm} nm`, mono: p.lampSwitchWavelengthNm != null },
     {
-      label: '灯切换波长',
+      label: '有效灯切换波长',
       value: revision.effectiveLampSwitchWavelengthNm !== null && revision.effectiveLampSwitchWavelengthNm !== undefined
         ? `${revision.effectiveLampSwitchWavelengthNm} nm`
         : '未生效（单灯模式）',
       mono: revision.effectiveLampSwitchWavelengthNm !== null && revision.effectiveLampSwitchWavelengthNm !== undefined,
     },
+    ...(publication ? [
+      { label: '配置版本', value: String(publication.configuration.schemaVersion) },
+      { label: '能力依据', value: publication.capabilityVersion, mono: true },
+      { label: '校验规则', value: publication.validationVersion, mono: true },
+      { label: '发布者', value: publication.publishedBy ?? '未记录' },
+    ] : [{ label: '发布依据', value: '旧修订未保存来源' }]),
   ];
 
   return (
@@ -93,7 +97,7 @@ export function MethodRevisionDocument({ revisionId, api }: MethodRevisionDocume
             <Chip size="small" variant="outlined" label="只读修订" />
           </h1>
           <p>
-            {methodTypeLabel(revision.methodType)} · {capQuery.data?.targetModel ?? 'Lambda 35 Peak'}
+            {methodTypeLabel(revision.methodType)} · {publication?.configuration.instrumentModel ?? 'Lambda 35 Peak'}
             <span>·</span>
             发布时间：{dateFormat.format(new Date(revision.publishedAtUtc))}
             <span>·</span>
