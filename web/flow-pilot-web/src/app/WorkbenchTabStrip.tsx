@@ -31,7 +31,7 @@ export interface WorkbenchTabStripProps<TDocument extends TabStripDocument> {
   documents: readonly TDocument[];
   activeKey: string;
   pinnedKeys: readonly string[];
-  onActivate: (document: TDocument) => void;
+  onActivate: (document: TDocument, restoreEditorFocus?: boolean) => void;
   onClose: (document: TDocument) => void;
   onTogglePin: (key: string) => void;
   onCloseOthers: (keepKey: string) => void;
@@ -96,6 +96,7 @@ export function WorkbenchTabStrip<TDocument extends TabStripDocument>({
     canScrollRight: false,
   });
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
+  const popoverSelection = useRef<TDocument | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState<TDocument> | null>(null);
 
   const pinnedSet = useMemo(() => new Set(pinnedKeys), [pinnedKeys]);
@@ -247,7 +248,9 @@ export function WorkbenchTabStrip<TDocument extends TabStripDocument>({
           aria-controls={`panel-${key}`}
           tabIndex={selected ? 0 : -1}
           title={readOnly ? `${title}（只读）` : dirty ? `${title}（未保存修改）` : title}
-          onClick={() => onActivate(document)}
+          // Pointer activation can return to the last editor field. Keep keyboard focus
+          // in the tab strip so users can continue navigating with arrows.
+          onClick={(event) => onActivate(document, event.detail > 0)}
           onKeyDown={(event) => handleTabKeys(event, index)}
           onContextMenu={(event) => openContextMenu(event, document)}
         >
@@ -344,6 +347,14 @@ export function WorkbenchTabStrip<TDocument extends TabStripDocument>({
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'right' }}
         slotProps={{
+          transition: {
+            onExited: () => {
+              const target = popoverSelection.current;
+              popoverSelection.current = null;
+              // Let the popover release its focus trap before returning to the editor.
+              if (target) onActivate(target, true);
+            },
+          },
           paper: {
             ref: popoverPaperRef,
             role: 'dialog',
@@ -367,8 +378,8 @@ export function WorkbenchTabStrip<TDocument extends TabStripDocument>({
                 <ListItemButton
                   selected={document.key === activeKey}
                   onClick={() => {
+                    popoverSelection.current = document;
                     setMenuAnchor(null);
-                    onActivate(document);
                     scrollTabIntoView(document.key);
                   }}
                 >

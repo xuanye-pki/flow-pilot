@@ -1,0 +1,160 @@
+import { useState } from 'react';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { MethodSampleInfoSection } from './MethodSampleInfoSection';
+import {
+  addSampleRow, changeSampleGroup, duplicateSampleGroup, editSampleRow, EMPTY_SAMPLE_TEMPLATE, SAMPLE_PATH,
+  moveSampleGroup, removeSampleColumn, removeSampleGroup, sampleGroupId, type SampleTemplate,
+} from './methodSampleTemplate';
+
+function Fixture({ methodType = 'Scan', locate, fieldErrors = {} }: {
+  methodType?: string; locate?: { path: string }; fieldErrors?: Record<string, string>;
+}) {
+  const [template, setTemplate] = useState<SampleTemplate | undefined>();
+  return <MethodSampleInfoSection value={template} methodType={methodType} onChange={setTemplate}
+    locate={locate} fieldErrors={fieldErrors} />;
+}
+
+describe('Method Sample Info', () => {
+  it('defaults to empty method rows, adds a standard row, and adapts concentration to the role', async () => {
+    const user = userEvent.setup();
+    render(<Fixture methodType="WavelengthQuant" />);
+    expect(await screen.findByText(/暂无默认样品行/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '新增样品行' }));
+    const inspector = within(screen.getByRole('complementary', { name: '样品检查器' }));
+    expect(inspector.getByRole('textbox', { name: /样品名称/ })).toHaveValue('Sample_1');
+    expect(inspector.getByRole('combobox', { name: '样品类型' })).toHaveTextContent('Sample');
+    expect(inspector.getByRole('textbox', { name: '浓度' })).not.toBeRequired();
+    expect(inspector.queryByRole('textbox', { name: '因子' })).not.toBeInTheDocument();
+    await user.click(inspector.getByRole('combobox', { name: '样品类型' }));
+    await user.click(screen.getByRole('option', { name: 'Standard' }));
+    expect(inspector.getByRole('textbox', { name: /浓度/ })).toBeRequired();
+    await user.click(inspector.getByRole('combobox', { name: '样品类型' }));
+    await user.click(screen.getByRole('option', { name: 'Control' }));
+    expect(inspector.getByRole('textbox', { name: /浓度/ })).toBeRequired();
+    expect(inspector.queryByRole('combobox', { name: '重复样品组' })).not.toBeInTheDocument();
+    await user.click(inspector.getByRole('combobox', { name: '样品类型' }));
+    await user.click(screen.getByRole('option', { name: 'Blank' }));
+    expect(inspector.getByRole('textbox', { name: '浓度' })).not.toBeRequired();
+  });
+
+  it('locates an issue in a previously unselected row and retains invalid working values', async () => {
+    const user = userEvent.setup();
+    const fixture = render(<Fixture />);
+    await user.click(screen.getByRole('button', { name: '新增样品行' }));
+    await user.type(screen.getByRole('textbox', { name: '因子' }), 'bad');
+    await user.click(screen.getByRole('button', { name: '新增样品行' }));
+    expect(screen.getByRole('textbox', { name: '因子' })).toHaveValue('1');
+    const path = `${SAMPLE_PATH}.rows[0].factor`;
+    fixture.rerender(<Fixture locate={{ path }} fieldErrors={{ [path]: '因子必须为有效数字。' }} />);
+    expect(screen.getByRole('textbox', { name: '因子' })).toHaveFocus();
+    expect(screen.getByRole('textbox', { name: '因子' })).toHaveValue('1bad');
+    expect(screen.getByText('因子必须为有效数字。')).toBeInTheDocument();
+  });
+
+  it('locates the same row by UUID even if its old server index now belongs to another row', () => {
+    const first = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const second = addSampleRow(first.template);
+    const bad = { ...second.row, factor: 'not-a-number' };
+    render(<MethodSampleInfoSection value={{ ...second.template, rows: [bad, first.row] }}
+      methodType="Scan" onChange={() => undefined}
+      locate={{ path: `${SAMPLE_PATH}.rows[1].factor`, target: { kind: 'row', id: bad.id, field: 'factor' } }} />);
+    const input = screen.getByRole('textbox', { name: '因子' });
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue('not-a-number');
+  });
+
+  it('never sends focus to the previous row index when the target UUID disappeared', () => {
+    const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const path = `${SAMPLE_PATH}.rows[0].factor`;
+    const editor = render(<MethodSampleInfoSection value={template} methodType="Scan" onChange={() => undefined}
+      locate={{ path, target: { kind: 'row', id: row.id, field: 'factor' } }} />);
+    expect(screen.getByRole('textbox', { name: '因子' })).toHaveFocus();
+    editor.rerender(<MethodSampleInfoSection value={template} methodType="Scan" onChange={() => undefined}
+      locate={{ path, target: { kind: 'row', id: 'removed-uuid', field: 'factor' } }} />);
+    expect(screen.getByLabelText('样品信息编辑器')).toHaveFocus();
+    expect(document.activeElement).not.toBe(screen.queryByRole('textbox', { name: '因子' }));
+  });
+
+  it('preserves stable group and sibling identities when making a Blank out of its original anchor', () => {
+    const first = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const second = addSampleRow(first.template);
+    const grouped = changeSampleGroup(second.template, second.row, first.row);
+    expect(grouped.rows[1]?.sampleId).toBe(first.row.sampleId);
+    const renamed = editSampleRow(grouped, first.row, { sampleId: 'Sample QC' });
+    expect(renamed.rows.map((row) => row.sampleId)).toEqual(['Sample QC', 'Sample QC']);
+    const detached = editSampleRow(renamed, renamed.rows[0]!, { type: 'Blank' });
+    expect(detached.rows.map((row) => row.id)).toEqual([first.row.id, second.row.id]);
+    expect(sampleGroupId(detached.rows[0]!)).not.toBe(sampleGroupId(detached.rows[1]!));
+    expect(detached.rows[1]).toEqual(renamed.rows[1]);
+  });
+  it('retains other template metadata and legacy value keys when removing one column', () => {
+    const { template } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const columns = ['drop', 'retain'].map((id) => (
+      { id, name: id, kind: 'DataEntry', fieldType: 'Text', unit: null, required: false, choices: [] }
+    ));
+    const preparation = { mode: 'Factor' };
+    const withMetadata = { ...template, preparation, columns, rows: template.rows.map((row) => ({
+      ...row, values: { drop: 'old', retain: null },
+    })) };
+    const next = removeSampleColumn(withMetadata, 'drop');
+    expect(next).toEqual({ ...withMetadata, columns: [columns[1]], rows: [expect.objectContaining({ values: { retain: null } })] });
+    expect(withMetadata.rows[0]?.values).toEqual({ drop: 'old', retain: null });
+  });
+
+  it('shows frozen rows and editable-context values without mutation controls in a publication', async () => {
+    const user = userEvent.setup();
+    const { template } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    render(<MethodSampleInfoSection value={template} methodType="Scan" />);
+    expect(screen.getByRole('heading', { name: '冻结的样品信息' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /检查第 1 行/ }));
+    expect(screen.getByRole('textbox', { name: /样品名称/ })).toHaveValue('Sample_1');
+    expect(screen.getByRole('textbox', { name: /样品名称/ })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '新增样品行' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '移除样品行' })).not.toBeInTheDocument();
+  });
+
+  it('copies a group anchor as an independent row and moves a whole group without renumbering other rows', () => {
+    const first = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const second = addSampleRow(first.template);
+    const third = addSampleRow(second.template);
+    const fourth = addSampleRow(third.template);
+    // Existing groups may have non-adjacent members. Moving one block must not reorder unrelated rows.
+    const grouped = changeSampleGroup(fourth.template, third.row, first.row);
+    const renamed = editSampleRow(grouped, grouped.rows[0]!, { description: 'anchor', values: { custom: null } });
+    const duplicate = duplicateSampleGroup(renamed, renamed.rows[2]!);
+    expect(duplicate.row).toMatchObject({ groupId: null, description: 'anchor', values: { custom: null } });
+    expect(duplicate.row?.id).not.toBe(first.row.id);
+    expect(duplicate.row?.sampleId).not.toBe(first.row.sampleId);
+    expect(duplicate.template.rows.map((row) => row.id)).toEqual([
+      first.row.id, second.row.id, third.row.id, duplicate.row?.id, fourth.row.id,
+    ]);
+
+    expect(moveSampleGroup(renamed, first.row.id, first.row.id)).toBe(renamed);
+    const moved = moveSampleGroup(renamed, first.row.id, fourth.row.id);
+    expect(moved.rows.map((row) => row.id)).toEqual([second.row.id, fourth.row.id, first.row.id, third.row.id]);
+    expect(sampleGroupId(moved.rows.at(-1)!)).toBe(first.row.id);
+    const removed = removeSampleGroup(moved, first.row.id);
+    expect(removed.template.rows.map((row) => row.id)).toEqual([second.row.id, fourth.row.id]);
+    expect(removed.row?.id).toBe(fourth.row.id);
+  });
+
+  it('selects the copied or neighboring row in the inspector after a toolbar mutation', async () => {
+    const user = userEvent.setup();
+    render(<Fixture />);
+    const add = screen.getByRole('button', { name: '新增样品行' });
+    const duplicate = screen.getByRole('button', { name: /^复制$/ });
+    expect(duplicate).toBeDisabled();
+    await user.click(add);
+    await user.type(screen.getByRole('textbox', { name: '备注' }), 'retain me');
+    await user.click(duplicate);
+    expect(screen.getByRole('textbox', { name: /样品名称/ })).toHaveValue('Sample_2');
+    expect(screen.getByRole('textbox', { name: '备注' })).toHaveValue('retain me');
+    await user.click(screen.getByRole('button', { name: '上移样品组' }));
+    expect(screen.getByRole('textbox', { name: /样品名称/ })).toHaveValue('Sample_2');
+    await user.click(screen.getByRole('button', { name: '移除样品行' }));
+    expect(screen.getByRole('textbox', { name: /样品名称/ })).toHaveValue('Sample_1');
+  });
+
+});

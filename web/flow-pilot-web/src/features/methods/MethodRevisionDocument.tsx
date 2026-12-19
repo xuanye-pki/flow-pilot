@@ -12,6 +12,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ApiError } from '../../infrastructure/http/apiError';
 import { typography } from '../../shared/tokens/designTokens';
 import type { MethodApiClient } from './methodApi';
+import { MethodSampleInfoSection } from './MethodSampleInfoSection';
 import { methodTypeLabel } from './methodTypes';
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
@@ -144,6 +145,12 @@ export function MethodRevisionDocument({ revisionId, api }: MethodRevisionDocume
             </TableBody>
           </Table>
         </Stack>
+        {publication?.configuration.sampleTemplate && (
+          <Box sx={{ mt: 2.5 }}>
+            <MethodSampleInfoSection value={publication.configuration.sampleTemplate}
+              methodType={publication.configuration.methodType} />
+          </Box>
+        )}
       </Box>
     </Box>
   );

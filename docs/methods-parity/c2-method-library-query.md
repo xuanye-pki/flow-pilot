@@ -1,0 +1,13 @@
+# C2: Search, filtering, pagination and favorites (#14)
+
+The C1 shell and folder gestures are retained. The table uses the existing AG Grid Community package and theme. Table and card views share the same Server page, selection, and filters. Header sorting sends a request rather than sorting a page fragment in the browser. Name/code search treats `%` and `_` as literal characters. Filters may combine physical folder, method type, draft status and the current owner's favorites. Clearing filters restores the current location starting on page one. Global results show the method code and folder path in both views before opening a method, including when names are identical.
+
+The existing `GET /api/methods` contract stays intact for callers outside the library. `GET /api/methods/library` returns one bounded page and authoritative unfiltered folder counts, all from one PostgreSQL snapshot. The order always ends with method ID as a tie-breaker, including equal names/statuses/timestamps. Writes made from the app invalidate the library queries. Like ordinary offset paging, separate requests are not a frozen snapshot across concurrent edits made by another client; after such edits, new requests reflect current data.
+
+Favorites are an idempotent set scoped to the issuer and stable subject from the verified authenticated principal. Display names, anonymous claims, arbitrary client headers and the legacy browser favorite key cannot select an owner. Responses are private/no-store. Anonymous browsing remains available, while Favorites explains the login requirement and mutations return 401. The production host does not currently register an identity provider; no provider, fake sign-in, or identity transfer from old local storage is added by this issue.
+
+## Verification
+
+- `pnpm check` and targeted Method Library/Workbench Vitest tests.
+- `dotnet test tests/Host.FunctionalTests --filter 'FullyQualifiedName~MethodApiTests|FullyQualifiedName~PostgresMigrationTests'` on a fresh loopback PostgreSQL 17.12. Tests cover name/code, literal wildcard characters, combined filters, changed draft/list agreement, duplicate-name paging, stable owner and issuer separation, unrelated/anonymous identity denial and host restart.
+- Chromium at 1280×800 and 1440×900 against the actual Server and PostgreSQL: 30 persisted method IDs across two non-overlapping pages, two identical names distinguished in both table and card views by code and folder, switching views, sort/filter/reset, disabled anonymous favorite actions, and C1 open and context-menu behavior. Production login and real instruments are not part of this check. Visible seeded publish status is actual server draft status, not the reference's simulated review-state data.

@@ -1,0 +1,183 @@
+import { mockPagedMethodLibrary } from './methodLibraryTestFixture';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { MethodLibraryWorkspace } from './MethodLibraryWorkspace';
+import type { MethodApiClient, WavelengthScanMethodDetail, WavelengthScanMethodSummary } from './methodApi';
+
+const version = {
+  draftVersion: 1,
+  latestPublishedRevisionNumber: null,
+  latestPublishedRevisionId: null,
+  latestPublishedAtUtc: null,
+  hasUnpublishedChanges: true,
+  updatedAtUtc: '2026-12-19T00:00:00Z',
+} as const;
+const dna: WavelengthScanMethodSummary = {
+  ...version, methodId: 'dna', methodCode: 'M-001', name: 'DNA Purity',
+  description: 'DNA scan quantitation', acquisitionType: null, methodType: 'ScanningQuant', folderId: 'nested',
+};
+const scan: WavelengthScanMethodSummary = {
+  ...version, methodId: 'scan', methodCode: 'M-002', name: 'Visible scan',
+  description: null, acquisitionType: 'MpWavelengthScan', methodType: 'Scan', folderId: null,
+};
+
+function details(row: WavelengthScanMethodSummary): WavelengthScanMethodDetail {
+  return {
+    ...row, createdAtUtc: row.updatedAtUtc, effectiveLampSwitchWavelengthNm: null, latestPublishedRevision: null, revisions: [],
+    configuration: row === dna
+      ? { methodType: 'ScanningQuant', schemaVersion: 1, instrumentModel: 'Lambda 365+',
+          acquisition: { startWavelengthNm: 400, endWavelengthNm: 200, intervalNm: 1, speedNmPerMin: 480 }, analyticalWavelengthNm: 260 }
+      : { methodType: 'Scan', schemaVersion: 1, instrumentModel: 'Lambda 35 Peak', acquisition: {
+          startWavelengthNm: 700, endWavelengthNm: 400, intervalNm: 1, slitBandwidthNm: 1, scanSpeedCode: 7,
+          measurementMode: 'Absorbance', lampSwitchWavelengthNm: 340, uvLampEnabled: true, visibleLampEnabled: true,
+        } },
+  };
+}
+
+function setup(readDetails = details, canFavorite = true) {
+  const api: MethodApiClient = {
+    getCapabilities: vi.fn(),
+    list: vi.fn(async (query?: string) => [dna, scan].filter((item) => !query || (item.name + ' ' + item.methodCode).includes(query))),
+    listFolders: vi.fn(async () => [
+      { folderId: 'science', parentFolderId: null, name: 'Biochemistry' },
+      { folderId: 'nested', parentFolderId: 'science', name: 'DNA / Purity' },
+      { folderId: 'empty', parentFolderId: null, name: 'Empty folder' },
+    ]),
+    getMethod: vi.fn(async (id) => readDetails(id === dna.methodId ? dna : scan)),
+    create: vi.fn(),
+    saveDraft: vi.fn(),
+    validate: vi.fn(),
+    publish: vi.fn(),
+    listRevisions: vi.fn(),
+    getRevision: vi.fn(),
+  };
+  const open = vi.fn();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  mockPagedMethodLibrary(api, row => readDetails(row).configuration.instrumentModel, canFavorite);
+  render(<QueryClientProvider client={client}><MethodLibraryWorkspace api={api} onOpenMethod={open} onNewMethod={vi.fn()} /></QueryClientProvider>);
+  return { api, open };
+}
+
+const inspector = () => within(screen.getByLabelText('方法详情'));
+const tree = () => within(screen.getByRole('tree', { name: '方法库目录树' }));
+const path = () => within(screen.getByRole('navigation', { name: '当前目录路径' }));
+const findRow = async (button: string) =>
+  (await screen.findByRole('button', { name: button })).closest<HTMLElement>('[role="row"]')!;
+const cell = (row: HTMLElement) => within(row).getByText(row.textContent?.includes('Visible scan') ? 'Scan' : 'Scanning quant').closest<HTMLElement>('[role="gridcell"]')!;
+
+
+describe('C1 method-library navigation and inspection', () => {
+
+  it('shows the actual offline Scan profile and energy mode without a native acquisition', async () => {
+    setup((row): WavelengthScanMethodDetail => row === dna ? details(row) : {
+      ...details(row),
+      acquisitionType: null,
+      configuration: {
+        methodType: 'Scan', schemaVersion: 1, instrumentModel: 'Lambda 45',
+        referenceAcquisition: {
+          startWavelengthNm: 210.25, endWavelengthNm: 600, intervalNm: 0.5, speedNmPerMin: 120,
+          slitBandwidthNm: 2, measurementMode: 'E1', lampSwitchWavelengthNm: null,
+          uvLampEnabled: true, visibleLampEnabled: false,
+        },
+      },
+    });
+    await userEvent.click(cell(await findRow('打开 Visible scan')));
+    expect(await inspector().findByText('Lambda 45')).toBeInTheDocument();
+    expect(inspector().getByText('210.25–600 nm')).toBeInTheDocument();
+    expect(inspector().getByText('E1')).toBeInTheDocument();
+  });
+  it('synchronizes quick views, true library totals, folder scope, breadcrumb, and empty views', async () => {
+    const user = userEvent.setup();
+    const { api } = setup();
+    expect(await tree().findByRole('treeitem', { name: /全部方法/ })).toHaveAttribute('aria-selected', 'true');
+    expect(await inspector().findByText('Lambda 365+')).toBeInTheDocument();
+    expect(inspector().getByText('260 nm')).toBeInTheDocument();
+    expect(tree().getByRole('treeitem', { name: /Biochemistry/ })).toHaveAttribute('aria-description', '1 个方法');
+    expect(path().getByText('/ 全部方法')).toHaveAttribute('aria-current', 'location');
+
+    await user.click(tree().getByText('收藏', { exact: true }));
+    expect(await screen.findByText(/还没有收藏/)).toBeInTheDocument();
+    expect(inspector().queryByText('260 nm')).not.toBeInTheDocument();
+    await user.click(tree().getByText('全部方法', { exact: true }));
+    await user.click(await screen.findByRole('button', { name: '收藏 DNA Purity' }));
+    await screen.findByRole('button', { name: '取消收藏 DNA Purity' });
+    await user.click(tree().getByText('收藏', { exact: true }));
+    expect(tree().getByRole('treeitem', { name: /^收藏/ })).toHaveAttribute('aria-description', '1 个方法');
+    await waitFor(async () => expect(await findRow('打开 DNA Purity')).toHaveAttribute('aria-selected', 'true'));
+    expect(screen.queryByRole('button', { name: '打开 Visible scan' })).not.toBeInTheDocument();
+
+    await user.click(tree().getByText('Biochemistry', { exact: true }));
+    expect(path().getByRole('button', { name: /Biochemistry/ })).toHaveAttribute('aria-current', 'location');
+    const nestedRow = await findRow('打开文件夹 DNA / Purity');
+    await user.dblClick(within(nestedRow).getByText('文件夹'));
+    expect(await path().findByRole('button', { name: /DNA \/ Purity/ })).toHaveAttribute('aria-current', 'location');
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索方法' }), { target: { value: 'bad query' } });
+    await waitFor(() => expect(api.list).toHaveBeenCalledWith('bad query'), { timeout: 4000 });
+    expect(await screen.findByText('未找到匹配的方法。', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(tree().getByRole('treeitem', { name: /DNA \/ Purity/ })).toHaveAttribute('aria-description', '1 个方法');
+    expect(tree().getByRole('treeitem', { name: /全部方法/ })).toHaveTextContent('2');
+    await user.click(screen.getByRole('button', { name: '清除搜索' }));
+    await user.click(await screen.findByRole('button', { name: '仅显示收藏' }));
+    await waitFor(() => expect(api.browseLibrary).toHaveBeenLastCalledWith(expect.objectContaining({
+      FolderOnly: true, FolderId: 'nested', FavoritesOnly: true, Page: 0,
+    })));
+
+    await user.click(tree().getByText('Empty folder', { exact: true }));
+    await user.click(await screen.findByRole('button', { name: '仅显示收藏' }));
+    expect(await screen.findByText('此文件夹暂无方法。')).toBeInTheDocument();
+    expect(inspector().getByText('选择一个方法或文件夹查看详情。')).toBeInTheDocument();
+  }, 15000);
+
+  it('focuses and selects without opening, activates via Enter and double-click, and keeps the context menu in sync', async () => {
+    const user = userEvent.setup();
+    const { open } = setup();
+    const visible = await findRow('打开 Visible scan');
+    await user.click(cell(visible));
+    await waitFor(() => expect(visible).toHaveAttribute('aria-selected', 'true'));
+    expect(await inspector().findByText('Lambda 35 Peak')).toBeInTheDocument();
+
+    cell(visible).focus();
+    await user.keyboard(' ');
+    expect(open).not.toHaveBeenCalled();
+
+    await user.keyboard('{Enter}');
+    expect(open).toHaveBeenCalledExactlyOnceWith({ methodId: scan.methodId, name: scan.name });
+    const dnaRow = await findRow('打开 DNA Purity');
+    fireEvent.contextMenu(cell(dnaRow), { clientX: 100, clientY: 120 });
+    expect(await screen.findByRole('menuitem', { name: '打开方法' })).toBeInTheDocument();
+    await waitFor(() => expect(dnaRow).toHaveAttribute('aria-selected', 'true'));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+
+    await user.click(inspector().getByRole('button', { name: '关闭详情' }));
+    expect(screen.queryByLabelText('方法详情')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '详情' }));
+    expect(inspector().getByRole('heading', { name: dna.name })).toBeInTheDocument();
+
+    await user.dblClick(cell(dnaRow));
+    await waitFor(() => expect(open).toHaveBeenLastCalledWith({ methodId: dna.methodId, name: dna.name }));
+    cell(dnaRow).focus();
+    await user.keyboard('{Shift>}{F10}{/Shift}');
+    expect(await screen.findByRole('menuitem', { name: '打开方法' })).toBeInTheDocument();
+    await user.click(screen.getByRole('menuitem', { name: '打开方法' }));
+    expect(open).toHaveBeenCalledTimes(3);
+  }, 15000);
+  it('does not promote anonymous local favorites or send a favorite write without a server owner', async () => {
+    const user = userEvent.setup();
+    localStorage.setItem('flow-pilot-method-favorites', JSON.stringify([dna.methodId]));
+    try {
+      const { api } = setup(details, false);
+      const favorite = await screen.findAllByRole('button', { name: '登录后收藏' });
+      expect(favorite.every(button => button.hasAttribute('disabled'))).toBe(true);
+      await user.click(tree().getByText('收藏', { exact: true }));
+      expect(await screen.findByText('登录后可以查看个人收藏。')).toBeInTheDocument();
+      expect(api.setFavorite).not.toHaveBeenCalled();
+      expect(localStorage.getItem('flow-pilot-method-favorites')).toBe(JSON.stringify([dna.methodId]));
+    } finally {
+      localStorage.removeItem('flow-pilot-method-favorites');
+    }
+  });
+
+});

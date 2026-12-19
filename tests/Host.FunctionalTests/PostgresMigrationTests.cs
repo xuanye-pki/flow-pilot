@@ -123,6 +123,9 @@ public sealed class PostgresMigrationTests : IDisposable
             "0023_versioned_method_configuration.sql",
             "0024_method_draft_versions.sql",
             "0025_method_publication_receipts.sql",
+            "0026_reference_scan_drafts.sql",
+            "0027_method_processing_revisions.sql",
+            "0028_method_favorites.sql",
         ];
 
         // First run applies all migrations.

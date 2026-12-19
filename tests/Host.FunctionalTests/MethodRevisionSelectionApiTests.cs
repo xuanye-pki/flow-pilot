@@ -576,7 +576,7 @@ public sealed class MethodRevisionSelectionApiTests
             try
             {
                 var assembly = typeof(MethodEndpoints).Assembly;
-                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql", "0024_method_draft_versions.sql", "0025_method_publication_receipts.sql" })
+                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql", "0024_method_draft_versions.sql", "0025_method_publication_receipts.sql", "0026_reference_scan_drafts.sql", "0027_method_processing_revisions.sql" })
                 {
                     var migration = Assert.Single(assembly.GetManifestResourceNames(),
                         name => name.EndsWith($".Persistence.Migrations.{file}", StringComparison.Ordinal));

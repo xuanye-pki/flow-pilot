@@ -1,0 +1,130 @@
+using System.Globalization;
+using FlowPilot.Modules.Methods.Contracts;
+
+namespace FlowPilot.Modules.Methods.Domain;
+
+internal static class MethodSampleTemplateRules
+{
+    public static void Validate(MethodConfiguration configuration, List<MethodValidationIssue> issues)
+    {
+        if (configuration.SampleTemplate is not { } template) return;
+
+        void Issue(string field, string code, string message) =>
+            issues.Add(new($"configuration.sampleTemplate.{field}", code, message));
+
+        static bool SafeText(string? text, int max) => text is null || (text.Length <= max && !text.Contains('\0'));
+        static bool DecimalInput(string? text) => string.IsNullOrWhiteSpace(text) ||
+            decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _);
+
+        var columns = new Dictionary<Guid, MethodSampleTemplateColumn>();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var hasTag = false;
+        if (template.Columns is null)
+            Issue("columns", "MissingSampleColumns", "必须提供样品自定义列列表。");
+        for (var i = 0; i < (template.Columns?.Count ?? 0); i++)
+        {
+            var path = $"columns[{i}]";
+            if (template.Columns![i] is not { } column)
+            {
+                Issue(path, "MissingSampleColumn", "必须提供自定义列定义。");
+                continue;
+            }
+
+            if (column.Id == Guid.Empty || !columns.TryAdd(column.Id, column))
+                Issue($"{path}.id", "InvalidSampleColumnId", "自定义列必须具有不同的稳定标识。");
+            if (string.IsNullOrWhiteSpace(column.Name) || !SafeText(column.Name, 120) || !names.Add(column.Name.Trim()))
+                Issue($"{path}.name", "InvalidSampleColumnName", "自定义列名称必须非空且不重复（最多 120 字符）。");
+            if (!SafeText(column.Unit, 40))
+                Issue($"{path}.unit", "InvalidSampleColumnUnit", "单位不能包含空字符，且最多 40 字符。");
+            switch (column.Kind)
+            {
+                case "DataEntry" when column.FieldType is "Number" or "Text":
+                    if (column.Choices is not { Count: 0 })
+                        Issue($"{path}.choices", "UnexpectedSampleChoices", "数据录入列不能包含选项。");
+                    break;
+                case "SampleTag" or "TextSelection" when column.FieldType == "Enum":
+                    if (column.Kind == "SampleTag")
+                    {
+                        if (hasTag) Issue($"{path}.kind", "DuplicateSampleTag", "只能定义一个样品标签列。");
+                        hasTag = true;
+                    }
+                    if (column.Choices is not { Count: > 0 } choices ||
+                        choices.Any(c => string.IsNullOrWhiteSpace(c) || !SafeText(c, 120)) ||
+                        choices.Distinct(StringComparer.Ordinal).Count() != choices.Count)
+                        Issue($"{path}.choices", "InvalidSampleChoices", "下拉选项必须非空、唯一且每项最多 120 字符。");
+                    break;
+                default:
+                    Issue($"{path}.kind", "InvalidSampleColumnKind", "仅支持数据录入（数字或文本）、文本选择及样品标签。");
+                    break;
+            }
+        }
+
+        var rowIds = new HashSet<Guid>();
+        var groupRows = new Dictionary<Guid, MethodSampleTemplateRow>();
+        var displayIds = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        var quantitative = configuration is ScanningQuantMethodConfiguration or WavelengthQuantMethodConfiguration;
+        if (template.Rows is null)
+            Issue("rows", "MissingSampleRows", "必须提供样品模板行列表。");
+        for (var i = 0; i < (template.Rows?.Count ?? 0); i++)
+        {
+            var path = $"rows[{i}]";
+            if (template.Rows![i] is not { } row)
+            {
+                Issue(path, "MissingSampleRow", "必须提供样品模板行。");
+                continue;
+            }
+
+            if (row.Id == Guid.Empty || !rowIds.Add(row.Id))
+                Issue($"{path}.id", "InvalidSampleRowId", "样品模板行必须具有不同的稳定标识。");
+            var validDisplayId = !string.IsNullOrWhiteSpace(row.SampleId) && SafeText(row.SampleId, 160);
+            if (!validDisplayId)
+                Issue($"{path}.sampleId", "InvalidSampleName", "样品名称必须非空且最多 160 字符。");
+            if (row.Type is not ("Blank" or "Standard" or "Sample" or "Control"))
+                Issue($"{path}.type", "InvalidSampleType", "请选择 Blank、Standard、Sample 或 Control。");
+            if (!SafeText(row.Description, 1000))
+                Issue($"{path}.description", "InvalidSampleText", "样品说明不可包含空字符，且最多 1000 字符。");
+            if (!SafeText(row.Comments, 1000))
+                Issue($"{path}.comments", "InvalidSampleText", "样品备注不可包含空字符，且最多 1000 字符。");
+
+            var groupId = row.GroupId ?? row.Id;
+            if (row.GroupId == Guid.Empty)
+                Issue($"{path}.groupId", "InvalidSampleGroup", "组标识不能为空。");
+            if (!groupRows.TryAdd(groupId, row))
+            {
+                var anchor = groupRows[groupId];
+                if (row.Type is not ("Sample" or "Standard") || anchor.Type != row.Type)
+                    Issue($"{path}.type", "IncompatibleSampleGroup", "只有同类型的 Sample 或 Standard 可以组成重复样品组。");
+                if (anchor.SampleId?.Trim() != row.SampleId?.Trim())
+                    Issue($"{path}.sampleId", "InconsistentSampleGroupName", "组内样品名称必须保持一致。");
+            }
+            if (validDisplayId && !displayIds.TryAdd(row.SampleId!.Trim(), groupId) && displayIds[row.SampleId.Trim()] != groupId)
+                Issue($"{path}.sampleId", "DuplicateSampleName", "不同样品组不能使用相同的名称。");
+
+            if (!SafeText(row.Concentration, 64) || !DecimalInput(row.Concentration) ||
+                (quantitative && (row.Type is "Standard" or "Control") && string.IsNullOrWhiteSpace(row.Concentration)))
+                Issue($"{path}.concentration", "InvalidSampleConcentration", "浓度必须为有效数字；定量方法中的标准样品和质控样品需要浓度。");
+            if (!SafeText(row.Factor, 64) || !DecimalInput(row.Factor))
+                Issue($"{path}.factor", "InvalidSampleFactor", "因子必须为有效数字。");
+
+            if (row.Values is not { } values)
+            {
+                Issue($"{path}.values", "MissingSampleValues", "必须提供自定义值映射。");
+                continue;
+            }
+            foreach (var (columnId, value) in values)
+            {
+                if (!columns.TryGetValue(columnId, out var column))
+                    Issue($"{path}.values.{columnId}", "UnknownSampleColumn", "此值引用了不存在的自定义列。");
+                else if (!SafeText(value, 1000) ||
+                    (column.FieldType == "Number" && !DecimalInput(value)) ||
+                    (column.FieldType == "Enum" && !string.IsNullOrWhiteSpace(value) && column.Choices?.Contains(value) != true))
+                    Issue($"{path}.values.{columnId}", "InvalidSampleColumnValue", $"“{column.Name}”中的值不符合此列的类型或选项。");
+            }
+            foreach (var column in columns.Values)
+            {
+                if (column.Required && string.IsNullOrWhiteSpace(values.GetValueOrDefault(column.Id)))
+                    Issue($"{path}.values.{column.Id}", "RequiredSampleColumnValue", $"“{column.Name}”为必填项。");
+            }
+        }
+    }
+}

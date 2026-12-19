@@ -6,7 +6,8 @@ import {
   type MethodValidationResult,
   type WavelengthScanMethodRevision,
 } from './methodApi';
-import { createMethodEditorController, scanConfiguration, type ScanMethodDetail } from './methodEditorStore';
+import { createMethodEditorController, getMethodDraftIssues, scanConfiguration, type ScanMethodDetail } from './methodEditorStore';
+import { saveDocumentSession } from '../../workbench/sessions/useDocumentSessions';
 
 const capabilitiesFixture: Lambda35PeakCapabilities = {
   targetModel: 'Lambda 35 Peak',
@@ -67,6 +68,119 @@ function makeMethodDetail(overrides: Partial<ScanMethodDetail> = {}): ScanMethod
 }
 
 describe('methodEditorStore', () => {
+  it('undoes and redoes one composite working-copy edit without touching the other document', async () => {
+    const api: MethodApiClient = {
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+      getMethod: vi.fn(async (methodId) => makeMethodDetail({ methodId })),
+      create: vi.fn(), list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(),
+      publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    };
+    const a = createMethodEditorController('a', api);
+    const b = createMethodEditorController('b', api);
+    await Promise.all([a.load(), b.load()]);
+    a.applyFields({ startWavelengthInput: '712.', intervalInput: '0.5' });
+    a.applyFields({ intervalInput: '0.5' }); // No-op cannot create history.
+    b.setField('startWavelengthInput', '711');
+    expect(a.store.getState().undoStack).toHaveLength(1);
+
+    a.session.undo?.();
+    expect(a.store.getState().fields).toMatchObject({ startWavelengthInput: '600', intervalInput: '1' });
+    expect(a.session.closeState()).toBe('clean');
+    expect(b.store.getState().fields.startWavelengthInput).toBe('711');
+
+    a.session.redo?.();
+    const restored = a.store.getState();
+    expect(restored.fields).toMatchObject({ startWavelengthInput: '712.', intervalInput: '0.5' });
+    expect(getMethodDraftIssues(restored.fields, restored.currentValidation, makeMethodDetail().configuration)).toEqual([
+      expect.objectContaining({ field: 'startWavelengthNm', code: 'InvalidNumber' }),
+    ]);
+    expect(await a.session.save()).toBe(false);
+    expect(api.saveDraft).not.toHaveBeenCalled();
+    expect(a.store.getState().fields.startWavelengthInput).toBe('712.');
+    a.session.undo?.();
+    a.setField('startWavelengthInput', '713.25');
+    expect(a.store.getState().redoStack).toHaveLength(0);
+    a.session.redo?.();
+    expect(a.store.getState().fields.startWavelengthInput).toBe('713.25');
+  });
+
+  it('ignores results from a validation generation superseded by undo', async () => {
+    let respond!: (result: MethodValidationResult) => void;
+    const pending = new Promise<MethodValidationResult>((resolve) => { respond = resolve; });
+    const controller = createMethodEditorController('generation', {
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+      getMethod: vi.fn(async () => makeMethodDetail({ methodId: 'generation' })),
+      create: vi.fn(), list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(() => pending),
+      publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    });
+    await controller.load();
+    controller.setField('startWavelengthInput', '150');
+    const submitted = controller.validate();
+    controller.session.undo?.();
+    respond({ isValid: false, expectedPointCount: null, effectiveLampSwitchWavelengthNm: null, issues: [{ field: 'startWavelengthNm', code: 'WavelengthOutOfRange', message: '越界', severity: 'error' }] });
+    expect(await submitted).toBeNull();
+    const state = controller.store.getState();
+    expect(state.fields.startWavelengthInput).toBe('600');
+    expect(getMethodDraftIssues(state.fields, state.currentValidation, makeMethodDetail().configuration)).toEqual([]);
+    expect(state.fieldErrors).toEqual({});
+  });
+
+  it('flushes only its mounted inline edit before save, validate and undo, including stale registration cleanup', async () => {
+    const saved = makeMethodDetail({ methodId: 'a', draftVersion: 2 });
+    const saveDraft = vi.fn(async () => saved);
+    const validate = vi.fn(async () => ({
+      isValid: true, expectedPointCount: 213, effectiveLampSwitchWavelengthNm: 340, issues: [],
+    }));
+    const api: MethodApiClient = {
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+      getMethod: vi.fn(async (methodId) => makeMethodDetail({ methodId })),
+      create: vi.fn(), list: vi.fn(), saveDraft, validate,
+      publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    };
+    const a = createMethodEditorController('a', api);
+    const b = createMethodEditorController('b', api);
+    await Promise.all([a.load(), b.load()]);
+    let buffered: string | undefined = '712.25';
+    const flush = vi.fn(() => {
+      if (buffered !== undefined) a.setField('startWavelengthInput', buffered);
+      buffered = undefined;
+    });
+    const staleRegistration = a.registerPendingEdit(flush);
+    const currentRegistration = a.registerPendingEdit(flush);
+    staleRegistration(); // Same callback but distinct mounted registration.
+    const otherFlush = vi.fn();
+    b.registerPendingEdit(otherFlush);
+
+    expect(await saveDocumentSession(a.session)).toBe(true);
+    expect(saveDraft).toHaveBeenCalledWith('a', expect.objectContaining({
+      configuration: expect.objectContaining({ acquisition: expect.objectContaining({ startWavelengthNm: 712.25 }) }),
+    }));
+    expect(flush).toHaveBeenCalledTimes(1);
+    expect(otherFlush).not.toHaveBeenCalled();
+
+    buffered = '713.25';
+    expect((await a.validate())?.isValid).toBe(true);
+    expect(validate).toHaveBeenCalledWith('a', expect.objectContaining({
+      configuration: expect.objectContaining({ acquisition: expect.objectContaining({ startWavelengthNm: 713.25 }) }),
+    }));
+
+    buffered = '713.';
+    a.session.undo?.();
+    expect(a.store.getState().fields.startWavelengthInput).toBe('713.25');
+    a.session.redo?.();
+    expect(a.store.getState().fields.startWavelengthInput).toBe('713.');
+    expect(otherFlush).not.toHaveBeenCalled();
+
+    currentRegistration();
+    flush.mockClear();
+    a.session.commitPendingEdit();
+    expect(flush).not.toHaveBeenCalled();
+    a.registerPendingEdit(flush);
+    a.session.release();
+    a.session.commitPendingEdit();
+    expect(flush).not.toHaveBeenCalled();
+  });
+
   it('replays an uncertain first save without overwriting newer edits or creating a second identity', async () => {
     const persisted = makeMethodDetail({ name: '首存草稿' });
     const create = vi.fn()
@@ -115,7 +229,7 @@ describe('methodEditorStore', () => {
     const revision: WavelengthScanMethodRevision = {
       revisionId: 'rev-1', methodId: draft.methodId, methodCode: draft.methodCode, methodName: draft.name, methodDescription: draft.description,
       acquisitionType: 'MpWavelengthScan', revisionNumber: 1, draftVersion: 1,
-      parameters: draft.configuration.acquisition, effectiveLampSwitchWavelengthNm: 340, expectedPointCount: 201,
+      parameters: draft.configuration.acquisition!, effectiveLampSwitchWavelengthNm: 340, expectedPointCount: 201,
       scanSpeedNmPerMin: 480, resultUnit: 'A', semanticDigest: 'original', publishedAtUtc: '2026-12-07T08:10:00Z',
     };
     let resolveReplay!: (value: WavelengthScanMethodRevision) => void;
@@ -165,7 +279,7 @@ describe('methodEditorStore', () => {
       acquisitionType: 'MpWavelengthScan',
       revisionNumber: 1,
       draftVersion: 2,
-      parameters: detail.configuration.acquisition,
+      parameters: detail.configuration.acquisition!,
       effectiveLampSwitchWavelengthNm: 340,
       expectedPointCount: 201,
       scanSpeedNmPerMin: 480,
@@ -210,7 +324,7 @@ describe('methodEditorStore', () => {
 
     resolveSave(makeMethodDetail({
       draftVersion: 2,
-      configuration: scanConfiguration({ ...detail.configuration.acquisition, startWavelengthNm: 700 }),
+      configuration: scanConfiguration({ ...detail.configuration.acquisition!, startWavelengthNm: 700 }),
     }));
     expect(await p1).toBe(true);
     expect(await p2).toBe(false);
@@ -250,7 +364,7 @@ describe('methodEditorStore', () => {
 
     resolveSave(makeMethodDetail({
       draftVersion: 2,
-      configuration: scanConfiguration({ ...detail.configuration.acquisition, startWavelengthNm: 700 }),
+      configuration: scanConfiguration({ ...detail.configuration.acquisition!, startWavelengthNm: 700 }),
     }));
 
     expect(await savePromise).toBe(true);
@@ -265,7 +379,7 @@ describe('methodEditorStore', () => {
       draftVersion: 2,
       name: '服务端已更新名称',
       methodType: localBase.methodType,
-      configuration: scanConfiguration({ ...localBase.configuration.acquisition, endWavelengthNm: 350 }),
+      configuration: scanConfiguration({ ...localBase.configuration.acquisition!, endWavelengthNm: 350 }),
     });
     const createdNew = makeMethodDetail({
       methodId: 'method-2',
@@ -273,7 +387,7 @@ describe('methodEditorStore', () => {
       name: '本地修改名称（副本）',
       methodType: localBase.methodType,
       draftVersion: 1,
-      configuration: scanConfiguration({ ...localBase.configuration.acquisition, startWavelengthNm: 720 }),
+      configuration: scanConfiguration({ ...localBase.configuration.acquisition!, startWavelengthNm: 720 }),
     });
 
     const api: MethodApiClient = {

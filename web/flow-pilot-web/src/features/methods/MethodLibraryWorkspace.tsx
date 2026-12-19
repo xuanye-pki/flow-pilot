@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import {
   Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Menu, MenuItem, Stack,
-  Table, TableBody, TableCell, TableHead, TableRow, TableSortLabel, TextField,
+  TextField,
   ToggleButton, ToggleButtonGroup, Typography, useMediaQuery,
 } from '@mui/material';
 import AddOutlinedIcon from '@mui/icons-material/AddOutlined';
@@ -15,22 +15,31 @@ import ViewListOutlinedIcon from '@mui/icons-material/ViewListOutlined';
 import GridViewOutlinedIcon from '@mui/icons-material/GridViewOutlined';
 import VerticalSplitOutlinedIcon from '@mui/icons-material/VerticalSplitOutlined';
 import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
+import FolderOpenOutlinedIcon from '@mui/icons-material/FolderOpenOutlined';
+import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined';
 import { SimpleTreeView } from '@mui/x-tree-view/SimpleTreeView';
 import { TreeItem } from '@mui/x-tree-view/TreeItem';
 import { Group, Panel, Separator } from 'react-resizable-panels';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../infrastructure/http/apiError';
-import type { MethodApiClient, MethodFolder, WavelengthScanMethodSummary } from './methodApi';
+import type { MethodApiClient, MethodFolder, MethodLibraryQuery, WavelengthScanMethodDetail, WavelengthScanMethodSummary } from './methodApi';
 import { methodTypeLabel, methodTypeLabels } from './methodTypes';
 import type { NewMethodDraft } from './methodEditorStore';
 import { NewMethodDialog } from './NewMethodDialog';
+import { MethodFolderDeleteDialog } from './MethodFolderDeleteDialog';
 import { folderChain, folderPath, renderFolderDestination, renderFolderPicker } from './methodFolderUi';
-import { readFavoriteMethods, rememberFolder, writeFavoriteMethods, type FolderId } from './methodFolderPreferences';
+import { rememberFolder, type FolderId } from './methodFolderPreferences';
+import { MethodLibraryGrid, sortLabels, type LibraryEntry, type LibrarySort, type MethodGridRow, type SortKey } from './MethodLibraryGrid';
 
 export const methodsListKey = ['methods', 'list'] as const;
 const foldersListKey = ['methods', 'folders'] as const;
+const pageSize = 25;
+const statusLabels: Record<string, string> = { draft: '未发布', published: '已发布', modified: '草稿已修改' };
 const emptyFolders: MethodFolder[] = [];
 const rootTreeId = 'method-folder-root';
+const allTreeId = 'method-view-all';
+const favoritesTreeId = 'method-view-favorites';
+type LibraryScope = 'folder' | 'all' | 'favorites';
 const methodDate = new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' });
 const entryNameStyle = {
   textAlign: 'left', justifyContent: 'flex-start', maxWidth: '100%', minWidth: 0, px: 0.25,
@@ -42,7 +51,7 @@ const entryFocusStyle = {
   '&:focus-visible': { outline: '2px solid var(--wb-focus)', outlineOffset: '-2px' },
 } as const;
 const cardStyle = { ...entryFocusStyle, p: '10px 11px 8px', display: 'grid',
-  gridTemplateRows: '36px 20px 28px 34px', gridTemplateColumns: 'minmax(0, 1fr)',
+  gridTemplateRows: '36px 20px 28px 43px', gridTemplateColumns: 'minmax(0, 1fr)',
   minWidth: 0, gap: '6px', borderRadius: '4px',
   '&:hover': { borderColor: 'var(--wb-rule-strong)' },
   '&[data-selected="true"]': { bgcolor: 'var(--wb-selection)', boxShadow: 'inset 3px 0 var(--wb-accent)' },
@@ -52,7 +61,7 @@ const cardNameStyle = {
   '& .MuiButton-startIcon': { ...entryNameStyle['& .MuiButton-startIcon'], mt: '2px', flexShrink: 0 },
   '& .method-library-card-label': {
     minWidth: 0, display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2,
-    overflow: 'hidden', overflowWrap: 'anywhere',
+    overflow: 'hidden', overflowWrap: 'anywhere', whiteSpace: 'normal',
   },
 } as const;
 const cardSingleLine = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } as const;
@@ -65,38 +74,14 @@ const viewToggle = {
   '&.Mui-selected': { color: 'primary.main', bgcolor: 'var(--wb-selection)', borderColor: 'var(--wb-selection-border)', fontWeight: 650 },
 } as const;
 const toolbarButton = { minHeight: 31, px: 1.125, fontSize: 12 } as const;
-const fullColumnWidths = { type: 136, model: 140, status: 94, version: 86, modified: 164, actions: 67 };
-const reducedColumnWidths = { type: 108, model: 113, status: 81, version: 73, modified: 147, actions: 58 };
-const columnWidths = (widths: typeof fullColumnWidths) => Object.fromEntries(
-  Object.entries(widths).map(([key, width]) => ['& .method-library-' + key, { width }]),
-);
-const treeLabel = (text: string) => (
-  <Stack direction="row" sx={{ alignItems: 'center', gap: '6px', minHeight: 26, overflowWrap: 'anywhere' }}>
-    <FolderOutlinedIcon sx={{ fontSize: 14, color: 'primary.main', flex: 'none' }} />
-    <Typography component="span" sx={{ fontSize: 12, lineHeight: 1.25 }}>{text}</Typography>
+const treeLabel = (label: string, count?: number, Icon = FolderOutlinedIcon) => (
+  <Stack direction="row" sx={{ alignItems: 'center', gap: '6px', minHeight: 27 }}>
+    <Icon sx={{ fontSize: 14, color: 'text.secondary', flex: 'none' }} />
+    <Typography component="span" noWrap title={label} sx={{ flex: 1, minWidth: 0, fontSize: 12, lineHeight: 1.25 }}>{label}</Typography>
+    {count !== undefined && <Typography component="span" aria-label={`${count} 个方法`} variant="caption"
+      sx={{ color: 'text.secondary', fontSize: 11, fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>{count}</Typography>}
   </Stack>
 );
-const tableStyle = {
-  tableLayout: 'fixed', fontVariantNumeric: 'tabular-nums',
-  '& .MuiTableCell-root': { px: '7px', py: '6.5px', fontSize: 12, lineHeight: 1.35, overflowWrap: 'anywhere' },
-  '& .MuiTableCell-head': { bgcolor: 'var(--wb-bg)', color: 'var(--wb-muted)', height: 35, py: 0, fontWeight: 650 },
-  '& .MuiTableCell-root:first-of-type': { pl: '11px' },
-  '& .MuiTableRow-hover': entryFocusStyle,
-  '& .MuiTableRow-hover.Mui-selected': { bgcolor: 'var(--wb-selection)', boxShadow: 'inset 3px 0 var(--wb-accent)' },
-  '& .method-library-compact': { display: 'none' },
-  ...columnWidths(fullColumnWidths),
-  '@media (max-width: 1499px)': columnWidths(reducedColumnWidths),
-  '@container method-results (max-width: 755px)': {
-    '& .method-library-wide': { display: 'none' },
-    '& .method-library-compact': { display: 'flex', mt: '5px' },
-    '& .method-library-modified': { width: 'clamp(82px, 24cqw, 138px)' },
-  },
-} as const;
-
-type SortKey = 'name' | 'type' | 'status' | 'version' | 'modified';
-const sortLabels: Record<SortKey, string> = {
-  name: '名称', type: '类型', status: '状态', version: '版本', modified: '最后修改',
-};
 const version = (row: WavelengthScanMethodSummary) =>
   row.latestPublishedRevisionNumber == null ? `r${row.draftVersion}` : `V${row.latestPublishedRevisionNumber} / r${row.draftVersion}`;
 
@@ -105,10 +90,46 @@ function draftStatus(row: WavelengthScanMethodSummary) {
   return row.hasUnpublishedChanges ? '草稿已修改' : '已发布';
 }
 
+
+function acquisitionOverview(detail: WavelengthScanMethodDetail): [string, string][] {
+  const configuration = detail.configuration;
+  switch (configuration.methodType) {
+    case 'Scan': {
+      const a = configuration.acquisition ?? configuration.referenceAcquisition;
+      if (!a) return [];
+      const mode = a.measurementMode === 'Absorbance' ? '吸光度 (A)'
+        : a.measurementMode === 'PercentTransmittance' ? '透射率 (%T)' : a.measurementMode;
+      return [
+        ['波长范围', `${a.startWavelengthNm}–${a.endWavelengthNm} nm`],
+        ['狭缝 / 间隔', `${a.slitBandwidthNm} / ${a.intervalNm} nm`],
+        ['测量模式', mode],
+      ];
+    }
+    case 'ScanningQuant': {
+      const a = configuration.acquisition;
+      return [
+        ['波长范围', `${a.startWavelengthNm}–${a.endWavelengthNm} nm`],
+        ['采点间隔', `${a.intervalNm} nm`],
+        ['扫描速度', `${a.speedNmPerMin} nm/min`],
+        ['定量波长', `${configuration.analyticalWavelengthNm} nm`],
+      ];
+    }
+    case 'WavelengthProgram':
+    case 'WavelengthQuant':
+      return [['离散波长', configuration.wavelengths.map(({ wavelengthNm }) => wavelengthNm).join(' / ') + ' nm']];
+    case 'TimeDrive':
+      return [['波长', `${configuration.wavelengthNm} nm`], ['时长', `${configuration.durationSeconds} s`]];
+    case 'ThermalDenaturation':
+      return [['波长', `${configuration.wavelengthNm} nm`], ['升温阶段', String(configuration.ramp.length)]];
+  }
+}
+
 type Operation =
   | { kind: 'createFolder' }
   | { kind: 'renameFolder' | 'moveFolder'; folder: MethodFolder }
   | { kind: 'moveMethod'; method: WavelengthScanMethodSummary };
+
+type EntryMenu = LibraryEntry & { anchor: HTMLElement; position?: { top: number; left: number } };
 
 const titles: Record<Operation['kind'], string> = {
   createFolder: '新建文件夹', renameFolder: '重命名文件夹', moveFolder: '移动文件夹', moveMethod: '移动方法',
@@ -127,18 +148,25 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const [search, setSearch] = useState('');
   const [type, setType] = useState('');
   const [status, setStatus] = useState('');
-  const [global, setGlobal] = useState(false);
+  const [scope, setScope] = useState<LibraryScope>('all');
   const [view, setView] = useState<'table' | 'cards'>('table');
-  const [sort, setSort] = useState<{ field: SortKey; direction: 'asc' | 'desc' }>({ field: 'name', direction: 'asc' });
-  const [favorites, setFavorites] = useState(readFavoriteMethods);
-  const [onlyFavorites, setOnlyFavorites] = useState(false);
+  const [sort, setSort] = useState<LibrarySort>({ field: 'name', direction: 'asc' });
+  const [page, setPage] = useState(0);
+  const [favoriteFilter, setFavoriteFilter] = useState(false);
+  const changeSort = useCallback((field: SortKey) => {
+    setSort(old => ({ field, direction: old.field === field && old.direction === 'asc' ? 'desc' : 'asc' }));
+    setPage(0);
+  }, []);
+
   const [activeFolder, setActiveFolder] = useState<FolderId>(null);
-  const [expanded, setExpanded] = useState([rootTreeId]);
+  const [expanded, setExpanded] = useState<string[]>();
   const [foldersOpen, setFoldersOpen] = useState(true);
   const [detailsOpen, setDetailsOpen] = useState(true);
+  const folderWidth = useRef<number>(undefined);
+  const detailWidth = useRef<number>(undefined);
   const [detailId, setDetailId] = useState<string>();
   const [detailFolderId, setDetailFolderId] = useState<string>();
-  const [menu, setMenu] = useState<{ anchor: HTMLElement; method?: WavelengthScanMethodSummary; folder?: MethodFolder }>();
+  const [menu, setMenu] = useState<EntryMenu>();
   const [newOpen, setNewOpen] = useState(false);
   const [operation, setOperation] = useState<Operation>();
   const [destination, setDestination] = useState<FolderId>();
@@ -147,53 +175,100 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const [folderName, setFolderName] = useState('');
   const [actionError, setActionError] = useState('');
   const [working, setWorking] = useState(false);
+  const [deletingFolder, setDeletingFolder] = useState<MethodFolder>();
+  const draggedFolder = useRef<MethodFolder | undefined>(undefined);
+  const [dropTarget, setDropTarget] = useState<FolderId>();
+  const [rootDropOpen, setRootDropOpen] = useState(false);
+  const [dragError, setDragError] = useState('');
+  const folderPermissions = useQuery({
+    queryKey: ['method-folder-permissions'],
+    queryFn: () => api.getFolderPermissions?.() ?? Promise.resolve({ canDelete: false }),
+    enabled: Boolean(api.getFolderPermissions),
+    retry: false,
+  });
+  const canDeleteFolder = Boolean(api.deleteFolder && api.getFolderDeleteImpact && folderPermissions.isSuccess && folderPermissions.data?.canDelete);
   const query = search.trim();
-  const listQuery = useQuery({ queryKey: [...methodsListKey, query], queryFn: () => api.list(query || undefined) });
+  const global = scope !== 'folder';
+  const onlyFavorites = scope === 'favorites' || favoriteFilter;
   const hasFolders = Boolean(api.listFolders);
   const folderQuery = useQuery({
     queryKey: foldersListKey,
     queryFn: () => api.listFolders?.() ?? Promise.resolve(emptyFolders),
     enabled: hasFolders,
   });
-  const capability = useQuery({
-    queryKey: ['methods', 'capabilities', 'lambda35-peak'],
-    queryFn: () => api.getCapabilities(),
-    staleTime: Infinity,
-  });
-  const model = capability.data?.targetModel || '—';
   const folders = folderQuery.data ?? emptyFolders;
   const ready = !hasFolders || folderQuery.isSuccess;
+  const parentIds = new Set(folders.map((folder) => folder.parentFolderId));
+  const initiallyExpanded = [rootTreeId, ...folders.filter((folder) => parentIds.has(folder.folderId)).map((folder) => folder.folderId)];
   const folderId = folders.some((folder) => folder.folderId === activeFolder) ? activeFolder : null;
   const breadcrumb = folderChain(folders, folderId);
-  const rows = (listQuery.data ?? [])
-    .filter((row) => (global || (row.folderId ?? null) === folderId) &&
-      (!type || row.methodType === type) && (!status || draftStatus(row) === status) &&
-      (!onlyFavorites || favorites.includes(row.methodId)))
-    .sort((a, b) => {
-      const compare = {
-        name: () => a.name.localeCompare(b.name, 'zh-CN'),
-        type: () => methodTypeLabel(a.methodType).localeCompare(methodTypeLabel(b.methodType), 'zh-CN'),
-        status: () => draftStatus(a).localeCompare(draftStatus(b), 'zh-CN'),
-        version: () => (a.latestPublishedRevisionNumber ?? 0) - (b.latestPublishedRevisionNumber ?? 0) || a.draftVersion - b.draftVersion,
-        modified: () => Date.parse(a.updatedAtUtc) - Date.parse(b.updatedAtUtc),
-      }[sort.field]();
-      return (sort.direction === 'asc' ? 1 : -1) * compare || a.name.localeCompare(b.name, 'zh-CN');
-    });
+  const browseQuery: MethodLibraryQuery = {
+    Query: query || undefined, FolderOnly: !global, FolderId: !global ? folderId ?? undefined : undefined,
+    MethodType: type || undefined, Status: status || undefined, FavoritesOnly: onlyFavorites,
+    Sort: sort.field, Descending: sort.direction === 'desc', Page: page, PageSize: pageSize,
+  };
+  const listQuery = useQuery({
+    queryKey: [...methodsListKey, 'library', browseQuery],
+    queryFn: () => {
+      if (!api.browseLibrary) throw new Error('方法库查询服务不可用。');
+      return api.browseLibrary(browseQuery);
+    },
+  });
+  const result = listQuery.data;
+  const rows = result?.items.map(item => item.method) ?? [];
+  const byId = new Map(result?.items.map(item => [item.method.methodId, item]));
+  const canFavorite = !!(result?.canFavorite && api.setFavorite);
+  const pageCount = Math.max(1, Math.ceil((result?.totalCount ?? 0) / pageSize));
+  useEffect(() => {
+    if (result && page >= pageCount) setPage(pageCount - 1);
+  }, [page, pageCount, result]);
+  const favoriteMutation = useMutation({
+    mutationFn: ({ id, value }: { id: string; value: boolean }) => {
+      if (!api.setFavorite) throw new Error('个人收藏服务不可用。');
+      return api.setFavorite(id, value);
+    },
+    onSuccess: async () => {
+      if (onlyFavorites) setPage(0);
+      await client.invalidateQueries({ queryKey: methodsListKey });
+    },
+  });
   const childFolders = (id: FolderId) => folders.filter((folder) => (folder.parentFolderId ?? null) === id)
     .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
-  const children = global ? [] : childFolders(folderId);
-  const detail = rows.find((row) => row.methodId === detailId);
+  const children = global || page > 0 ? [] : childFolders(folderId);
   const detailFolder = children.find((folder) => folder.folderId === detailFolderId);
+  const detail = detailFolder ? undefined : rows.find((row) => row.methodId === detailId) ?? rows[0];
+  const detailQuery = useQuery({
+    queryKey: ['methods', 'library-inspector', detail?.methodId, detail?.draftVersion],
+    queryFn: () => api.getMethod(detail!.methodId),
+    enabled: detailsOpen && Boolean(detail),
+  });
+  const folderCounts = result?.folderCounts ?? [];
+  const counts = new Map(folderCounts.map(row => [row.folderId, row.methodCount]));
+  const favoriteCount = folderCounts.reduce((sum, row) => sum + row.favoriteCount, 0);
+  const totalMethods = folderCounts.reduce((sum, row) => sum + row.methodCount, 0);
+  const branchCounts = new Map(counts);
+  for (const [id, count] of counts) {
+    for (const ancestor of folderChain(folders, id).slice(0, -1)) {
+      branchCounts.set(ancestor.folderId, (branchCounts.get(ancestor.folderId) ?? 0) + count);
+    }
+  }
+  const methodCount = (id: FolderId, includeDescendants = false) => result
+    ? (includeDescendants ? branchCounts : counts).get(id) ?? 0 : undefined;
   const wantsName = operation?.kind === 'createFolder' || operation?.kind === 'renameFolder';
   const wantsDestination = operation?.kind !== 'renameFolder';
-  const filtered = Boolean(query || type || status || onlyFavorites);
-  function clearFilters() { setSearch(''); setType(''); setStatus(''); setOnlyFavorites(false); }
+  const filtered = Boolean(query || type || status || favoriteFilter);
+  function clearFilters() { setSearch(''); setType(''); setStatus(''); setFavoriteFilter(false); setPage(0); }
+  function clearDetail() { setDetailId(undefined); setDetailFolderId(undefined); }
+  function openQuickView(next: Exclude<LibraryScope, 'folder'>) {
+    if (scope !== next) { clearDetail(); setPage(0); }
+    setFavoriteFilter(false);
+    setScope(next);
+  }
   function selectMethod(id: string) { setDetailId(id); setDetailFolderId(undefined); }
   function selectFolder(id: string) { setDetailFolderId(id); setDetailId(undefined); }
   function toggleFavorite(id: string) {
-    const next = favorites.includes(id) ? favorites.filter((favorite) => favorite !== id) : [...favorites, id];
-    setFavorites(next);
-    writeFavoriteMethods(next);
+    if (!canFavorite || favoriteMutation.isPending) return;
+    favoriteMutation.mutate({ id, value: !byId.get(id)?.isFavorite });
   }
 
   function disabledReason(id: FolderId) {
@@ -206,12 +281,12 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     return undefined;
   }
 
-  function begin(op?: Operation) {
+  function begin(op?: Operation, defaultParent = folderId) {
     setDestinationFilter('');
     setShowPath(false);
     setActionError('');
     setFolderName(op?.kind === 'renameFolder' ? op.folder.name : '');
-    setDestination(!op || op.kind === 'createFolder' ? folderId : undefined);
+    setDestination(!op || op.kind === 'createFolder' ? defaultParent : undefined);
     if (op) setOperation(op);
     else setNewOpen(true);
   }
@@ -242,17 +317,99 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   }
 
   function openFolder(id: FolderId, keepDetails = false) {
-    if (!keepDetails && (global || id !== folderId)) { setDetailId(undefined); setDetailFolderId(undefined); }
-    setGlobal(false);
+    if (global || id !== folderId) {
+      if (!keepDetails) clearDetail();
+      setPage(0);
+    }
+    if (global) setFavoriteFilter(false);
+    setScope('folder');
     setActiveFolder(id);
     const ancestors = folderChain(folders, id).slice(0, -1).map((folder) => folder.folderId);
-    setExpanded((old) => [...new Set([...old, rootTreeId, ...ancestors])]);
+    setExpanded((old) => [...new Set([...(old ?? initiallyExpanded), rootTreeId, ...ancestors])]);
   }
+
+  const canDropFolder = (id: FolderId) => {
+    const source = draggedFolder.current;
+    return source && !working && (source.parentFolderId ?? null) !== id &&
+      !folderChain(folders, id).some((ancestor) => ancestor.folderId === source.folderId);
+  };
+  const resetDrag = () => {
+    draggedFolder.current = undefined;
+    setDropTarget(undefined);
+    setRootDropOpen(false);
+  };
+  async function dropFolder(event: DragEvent, id: FolderId) {
+    const source = draggedFolder.current;
+    if (!source) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const allowed = canDropFolder(id);
+    resetDrag();
+    if (!api.moveFolder || !allowed) return;
+    setWorking(true);
+    setDragError('');
+    try {
+      await api.moveFolder(source.folderId, id);
+      rememberFolder(id);
+      setExpanded((old) => [...new Set([...(old ?? initiallyExpanded), rootTreeId, ...folderChain(folders, id).map((part) => part.folderId)])]);
+      await client.invalidateQueries({ queryKey: foldersListKey });
+    } catch (error) {
+      setDragError(error instanceof ApiError ? error.message : '移动文件夹失败。');
+      await client.invalidateQueries({ queryKey: foldersListKey });
+    } finally {
+      setWorking(false);
+    }
+  }
+  const treeDropProps = (id: FolderId, folder?: MethodFolder) => ({
+    draggable: Boolean(folder && api.moveFolder && !working),
+    onDragStart: (event: DragEvent<HTMLDivElement>) => {
+      if (!folder || !api.moveFolder || working) return;
+      event.stopPropagation();
+      draggedFolder.current = folder;
+      setRootDropOpen(folder.parentFolderId != null);
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('application/x-flow-pilot-method-folder', folder.folderId);
+      setDragError('');
+    },
+    onDragOver: (event: DragEvent<HTMLDivElement>) => {
+      if (!draggedFolder.current) return;
+      event.stopPropagation();
+      if (!canDropFolder(id)) {
+        setDropTarget(undefined);
+        event.dataTransfer.dropEffect = 'none';
+        return;
+      }
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      setDropTarget(id);
+    },
+    onDragLeave: (event: DragEvent<HTMLDivElement>) => {
+      if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
+        setDropTarget((old) => old === id ? undefined : old);
+      }
+    },
+    onDrop: (event: DragEvent<HTMLDivElement>) => { void dropFolder(event, id); },
+    onDragEnd: resetDrag,
+    className: dropTarget === id ? 'method-folder-drop-target' : undefined,
+  });
 
   const treeItems = (id: FolderId, seen = new Set<string>()): React.ReactNode => (
     childFolders(id).filter((item) => !seen.has(item.folderId)).map((item) => (
-      <TreeItem key={item.folderId} itemId={item.folderId} label={treeLabel(item.name)}
-        sx={{ '& .MuiTreeItem-label': { overflowWrap: 'anywhere', whiteSpace: 'normal' } }}>
+      <TreeItem key={item.folderId} itemId={item.folderId} aria-label={item.name}
+        aria-description={methodCount(item.folderId, true) === undefined ? undefined : `${methodCount(item.folderId, true)} 个方法`}
+        label={treeLabel(item.name, methodCount(item.folderId, true))}
+        slotProps={{ content: {
+          ...treeDropProps(item.folderId, item),
+          onContextMenu: (event) => {
+            event.preventDefault();
+            openEntryMenu({ folder: item }, event.currentTarget, { left: event.clientX, top: event.clientY });
+          },
+        } }}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget || (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))) return;
+          event.preventDefault();
+          openEntryMenu({ folder: item }, event.currentTarget);
+        }}>
         {treeItems(item.folderId, new Set([...seen, item.folderId]))}
       </TreeItem>
     ))
@@ -262,27 +419,40 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     setFilter: (value) => { setDestinationFilter(value); setShowPath(false); }, select: setDestination, disabledReason, showPath,
   });
   const open = (row: WavelengthScanMethodSummary) => onOpenMethod({ methodId: row.methodId, name: row.name });
-  const entryLabel = (label: string, card: boolean) => card
-    ? <Box component="span" className="method-library-card-label">{label}</Box> : label;
+  const modelForRow = (row: WavelengthScanMethodSummary) =>
+    byId.get(row.methodId)?.instrumentModel || '—';
+  const entryLabel = (label: string) => <Box component="span" className="method-library-card-label">{label}</Box>;
+  const gridNameStyle = query ? {
+    ...cardNameStyle, '& .method-library-card-label': {
+      minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+    },
+  } : cardNameStyle;
   const folderButton = (folder: MethodFolder, card = false) => (
     <Button startIcon={<FolderOutlinedIcon fontSize="small" />} onClick={(event) => { event.stopPropagation(); openFolder(folder.folderId); }}
-      aria-label={`打开文件夹 ${folder.name}`} title={card ? folder.name : undefined} sx={card ? cardNameStyle : entryNameStyle}>
-      {entryLabel(folder.name, card)}
+      aria-label={`打开文件夹 ${folder.name}`} title={folder.name} sx={card ? cardNameStyle : gridNameStyle}>
+      {entryLabel(folder.name)}
     </Button>
   );
   const methodName = (row: WavelengthScanMethodSummary, card = false) => (
     <Button startIcon={<DescriptionOutlinedIcon fontSize="small" />} aria-label={`打开 ${row.name}`}
-      title={card ? row.name : undefined} onClick={(event) => { event.stopPropagation(); selectMethod(row.methodId); open(row); }}
-      sx={card ? cardNameStyle : entryNameStyle}>
-      {entryLabel(row.name, card)}
+      title={row.name} onClick={(event) => { event.stopPropagation(); selectMethod(row.methodId); open(row); }}
+      sx={card ? cardNameStyle : gridNameStyle}>
+      {entryLabel(row.name)}
     </Button>
   );
-  const methodMeta = (row: WavelengthScanMethodSummary) => (
-    <Stack direction="row" sx={{ flexWrap: 'wrap', columnGap: 0.75, pl: '23px', overflowWrap: 'anywhere', color: 'text.secondary' }}>
-      {query && <Typography variant="caption" sx={{ fontSize: 11, lineHeight: 1.25 }}>{row.methodCode}</Typography>}
-      {global && <Typography variant="caption" sx={{ fontSize: 11, lineHeight: 1.25 }}>{folderPath(folders, row.folderId ?? null)}</Typography>}
-    </Stack>
-  );
+  const methodMeta = (row: WavelengthScanMethodSummary, card = false) => {
+    if (!global && !query) return null;
+    const path = global ? folderPath(folders, row.folderId ?? null) : undefined;
+    return <Typography variant="caption" title={path ? `${row.methodCode} · ${path}` : row.methodCode}
+      sx={{
+        pl: card ? 0 : '23px', fontSize: 11, lineHeight: 1.2, color: 'text.secondary', minWidth: 0,
+        display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden',
+        whiteSpace: 'normal', overflowWrap: 'anywhere',
+      }}>
+      <Box component="span" sx={{ whiteSpace: 'nowrap' }}>{row.methodCode}</Box>
+      {path && <> · <Box component="span">{path}</Box></>}
+    </Typography>;
+  };
   const badge = (row: WavelengthScanMethodSummary) => (
     <Chip size="small" label={draftStatus(row)} sx={{
       height: 20, borderRadius: '3px', fontSize: 11,
@@ -304,306 +474,374 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
       </Stack>
     );
   };
-  const rowSelect = (label: string, select: () => void) => ({
-    tabIndex: 0, 'aria-label': label,
-    onClick: select,
-    onKeyDown: (event: React.KeyboardEvent) => {
-      if (event.currentTarget === event.target && ['Enter', ' '].includes(event.key)) {
+  const entryLabelFor = (entry: LibraryEntry) => (entry.method ?? entry.folder).name;
+  const selectEntry = (entry: LibraryEntry) => entry.method ? selectMethod(entry.method.methodId) : selectFolder(entry.folder.folderId);
+  const openEntry = (entry: LibraryEntry) => entry.method ? open(entry.method) : openFolder(entry.folder.folderId);
+  function openEntryMenu(entry: LibraryEntry, anchor: HTMLElement, position?: EntryMenu['position']) {
+    selectEntry(entry);
+    setMenu({ ...entry, anchor, position });
+  }
+  const rowSelect = (entry: LibraryEntry) => ({
+    tabIndex: 0, 'aria-label': entryLabelFor(entry),
+    onClick: () => selectEntry(entry),
+    onFocus: (event: FocusEvent<HTMLElement>) => {
+      if (event.currentTarget === event.target) selectEntry(entry);
+    },
+    onDoubleClick: (event: MouseEvent<HTMLElement>) => {
+      if (!(event.target instanceof Element) || event.target.closest('button')) return;
+      const selection = window.getSelection();
+      if (selection?.rangeCount && event.currentTarget.contains(selection.anchorNode)) selection.removeAllRanges();
+      selectEntry(entry);
+      openEntry(entry);
+    },
+    onContextMenu: (event: MouseEvent<HTMLElement>) => {
+      event.preventDefault();
+      event.currentTarget.focus();
+      openEntryMenu(entry, event.currentTarget, { left: event.clientX, top: event.clientY });
+    },
+    onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+      if (event.currentTarget !== event.target) return;
+      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
         event.preventDefault();
-        select();
+        const anchor = event.currentTarget.querySelector<HTMLElement>('[aria-haspopup="menu"]') ?? event.currentTarget;
+        openEntryMenu(entry, anchor);
+      } else if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        selectEntry(entry);
+        if (event.key === 'Enter') openEntry(entry);
       }
     },
   });
-  const rowActions = (method?: WavelengthScanMethodSummary, folder?: MethodFolder) => {
-    const label = method?.name ?? folder?.name;
-    const starred = method != null && favorites.includes(method.methodId);
+  const rowActions = (entry: LibraryEntry) => {
+    const label = entryLabelFor(entry);
+    const { method } = entry;
+    const starred = method != null && byId.get(method.methodId)?.isFavorite;
     return (
       <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'flex-end' }}>
-        {method && <IconButton size="small" aria-label={`${starred ? '取消收藏' : '收藏'} ${label}`} aria-pressed={starred}
-          color={starred ? 'warning' : 'default'} onClick={(event) => { event.stopPropagation(); toggleFavorite(method.methodId); }}>
+        {method && <IconButton size="small" aria-label={canFavorite ? `${starred ? '取消收藏' : '收藏'} ${label}` : '登录后收藏'}
+          aria-pressed={!!starred} disabled={!canFavorite || favoriteMutation.isPending}
+          title={canFavorite ? undefined : '登录后收藏'} color={starred ? 'warning' : 'default'} onClick={(event) => { event.stopPropagation(); toggleFavorite(method.methodId); }}>
           {starred ? <StarOutlinedIcon fontSize="small" /> : <StarBorderOutlinedIcon fontSize="small" />}
         </IconButton>}
         <IconButton size="small" aria-haspopup="menu" aria-label={`${label}的更多操作`}
-          onClick={(event) => { event.stopPropagation(); setMenu({ anchor: event.currentTarget, method, folder }); }}>
+          onClick={(event) => { event.stopPropagation(); openEntryMenu(entry, event.currentTarget); }}>
           <MoreHorizOutlinedIcon fontSize="small" />
         </IconButton>
       </Stack>
     );
   };
-  const sortHeader = (field: SortKey, wideOnly = false) => (
-    <TableCell className={wideOnly ? `method-library-wide method-library-${field}` : field === 'modified' ? 'method-library-modified' : undefined} sortDirection={sort.field === field ? sort.direction : false}>
-      <TableSortLabel active={sort.field === field} direction={sort.field === field ? sort.direction : 'asc'}
-        onClick={() => setSort({ field, direction: sort.field === field && sort.direction === 'asc' ? 'desc' : 'asc' })}>
-        {sortLabels[field]}
-      </TableSortLabel>
-    </TableCell>
-  );
+  const gridRows: MethodGridRow[] = view === 'table' ? [
+    ...children.map((folder): MethodGridRow => ({
+      id: 'folder:' + folder.folderId, folder, selected: detailFolder?.folderId === folder.folderId,
+      name: folderButton(folder), type: '文件夹', model: '—', status: '—', version: '—', modified: '—', actions: rowActions({ folder }),
+    })),
+    ...rows.map((method): MethodGridRow => ({
+      id: 'method:' + method.methodId, method, selected: detail?.methodId === method.methodId,
+      name: <Stack sx={{ justifyContent: 'center', height: '100%', minWidth: 0 }}>{methodName(method)}{methodMeta(method)}</Stack>,
+      type: methodTypeLabel(method.methodType), model: modelForRow(method), status: badge(method), version: version(method),
+      modified: <Box sx={{ pt: '4px' }}>{modified(method)}</Box>, actions: rowActions({ method }),
+    })),
+  ] : [];
   const menuMethod = menu?.method;
   const menuFolder = menu?.folder;
   const toolbarRow = { gap: 'var(--wb-space-sm)', flexWrap: 'wrap', alignItems: 'center' } as const;
   const panelHeader = { minHeight: 'var(--wb-panel-header)', px: 'var(--wb-inset)', gap: 0.5, alignItems: 'center',
-    bgcolor: 'var(--wb-subtle)', borderBottom: '1px solid var(--wb-rule)' } as const;
+    bgcolor: 'var(--wb-surface)', borderBottom: '1px solid var(--wb-rule)', flexShrink: 0 } as const;
+  const scopeLabel = scope === 'all' ? '全部方法' : scope === 'favorites' ? '收藏的方法' : '当前目录';
+  const inspectorSection = {
+    bgcolor: 'var(--wb-subtle)', border: '1px solid var(--wb-rule)', borderRadius: 'var(--wb-radius)', p: 1,
+  } as const;
+  const noMethods = totalMethods === 0;
+  const emptyMessage = onlyFavorites && !result?.canFavorite ? '登录后可以查看个人收藏。'
+    : filtered ? '未找到匹配的方法。' : onlyFavorites ? '还没有收藏的方法。使用行操作中的星标添加。'
+    : global || (folderId == null && noMethods) ? '暂无方法。点击“新建方法”创建草稿。' : '此文件夹暂无方法。';
 
   return (
     <Box className="wb-workspace" sx={{ height: '100%', overflow: 'hidden', bgcolor: 'background.paper' }}>
       <Group orientation="horizontal" style={{ height: '100%' }}>
         {hasFolders && foldersOpen && <>
-          <Panel id="method-folders" defaultSize={compactWorkspace ? '185px' : '213px'} minSize="150px" maxSize="35%">
-            <Stack sx={{ height: '100%', minWidth: 0, bgcolor: 'var(--wb-subtle)' }}>
-              <Stack direction="row" sx={{ ...panelHeader, minHeight: 49, borderRight: '1px solid var(--wb-rule)' }}>
-                <Typography variant="subtitle2" sx={{ flex: 1 }}>目录</Typography>
+          <Panel id="method-folders" defaultSize={folderWidth.current ?? (compactWorkspace ? 210 : 224)} minSize="150px" maxSize="35%"
+            onResize={({ inPixels }) => { if (inPixels >= 150) folderWidth.current = inPixels; }}>
+            <Stack sx={{ height: '100%', minWidth: 0, bgcolor: 'var(--wb-surface)' }}>
+              <Stack direction="row" sx={{ ...panelHeader, '& .MuiIconButton-root': { width: 24, height: 24 } }}>
+                <Typography variant="subtitle2" noWrap sx={{ flex: 1, minWidth: 0 }}>方法库目录</Typography>
                 {api.createFolder && <IconButton size="small" aria-label="在目录中新建文件夹" title="新建文件夹" disabled={!ready}
                   onClick={() => begin({ kind: 'createFolder' })}><AddOutlinedIcon fontSize="small" /></IconButton>}
                 <IconButton size="small" aria-label="隐藏目录" title="隐藏目录" onClick={() => setFoldersOpen(false)}>
                   <ChevronLeftOutlinedIcon fontSize="small" />
                 </IconButton>
               </Stack>
-              <Box sx={{ overflow: 'auto', flex: 1, p: '7px 5px', borderRight: '1px solid var(--wb-rule)' }}>
-                {folderQuery.isPending && <Typography role="status">正在加载目录…</Typography>}
-                {folderQuery.isSuccess && <SimpleTreeView selectedItems={folderId ?? rootTreeId} expandedItems={expanded}
-                  onExpandedItemsChange={(_, ids) => setExpanded(ids)}
-                  onSelectedItemsChange={(_, id) => { if (id) openFolder(id === rootTreeId ? null : id); }}
+              <Box sx={{ overflow: 'auto', flex: 1, p: '9px 7px' }}>
+                <Typography component="h3" variant="caption" color="text.secondary" sx={{ px: 1, mb: '4px', fontWeight: 650 }}>快速视图</Typography>
+                <SimpleTreeView selectedItems={scope === 'all' ? allTreeId : scope === 'favorites' ? favoritesTreeId : folderId ?? rootTreeId}
+                  expandedItems={expanded ?? initiallyExpanded} onExpandedItemsChange={(_, ids) => setExpanded(ids)}
+                  onSelectedItemsChange={(_, id) => {
+                    if (id === allTreeId) openQuickView('all');
+                    else if (id === favoritesTreeId) openQuickView('favorites');
+                    else if (id) openFolder(id === rootTreeId ? null : id);
+                  }}
                   expansionTrigger="iconContainer" aria-label="方法库目录树" itemChildrenIndentation={14}
-                  sx={{ '& .MuiTreeItem-content': { minHeight: 30, py: 0, pr: '3px', gap: '3px' },
-                    '& .MuiTreeItem-label': { minWidth: 0 }, '& .MuiTreeItem-iconContainer': { width: 18 },
-                    '& .MuiTreeItem-iconContainer > svg': { color: 'primary.main', fontSize: 14 } }}>
-                  <TreeItem itemId={rootTreeId} label={treeLabel('方法库')}>{treeItems(null)}</TreeItem>
-                </SimpleTreeView>}
+                  sx={{ '& .MuiTreeItem-content': { minHeight: 28, py: 0, pr: '7px', gap: '3px', position: 'relative' },
+                    '& .MuiTreeItem-content[data-selected]': { bgcolor: 'var(--wb-selection)', color: 'var(--wb-accent)',
+                      '&::before': { content: '""', position: 'absolute', inset: '4px auto 4px 0', width: 2, borderRadius: 1, bgcolor: 'var(--wb-accent)' } },
+                    '& .MuiTreeItem-content.method-folder-drop-target': { bgcolor: 'var(--wb-selection)', outline: '1px solid var(--wb-accent)', outlineOffset: '-1px' },
+                    '& .MuiTreeItem-label': { minWidth: 0 }, '& .MuiTreeItem-iconContainer': { width: 13 },
+                    '& .MuiTreeItem-iconContainer > svg': { color: 'text.secondary', fontSize: 14 } }}>
+                  <TreeItem itemId={allTreeId} aria-label="全部方法" aria-description={result ? `${totalMethods} 个方法` : undefined} label={treeLabel('全部方法', result ? totalMethods : undefined, FolderOpenOutlinedIcon)} />
+                  <TreeItem itemId={favoritesTreeId} aria-label="收藏" aria-description={result ? `${favoriteCount} 个方法` : undefined} label={treeLabel('收藏', result ? favoriteCount : undefined, StarBorderOutlinedIcon)} />
+                  <TreeItem itemId={rootTreeId} aria-label="方法文件夹" label={treeLabel('方法文件夹', methodCount(null))}
+                    slotProps={{ content: treeDropProps(null) }}
+                    sx={{ mt: 1, pt: 1, borderTop: '1px solid var(--wb-rule)' }}>{treeItems(null)}</TreeItem>
+                </SimpleTreeView>
+                {rootDropOpen && <Box {...treeDropProps(null)} role="presentation" sx={{
+                  mt: 1, p: 0.75, border: '1px dashed var(--wb-rule-strong)', borderRadius: 'var(--wb-radius)',
+                  color: 'text.secondary', '&.method-folder-drop-target': { borderColor: 'var(--wb-accent)', bgcolor: 'var(--wb-selection)' },
+                }}><Typography variant="caption">移至方法库根目录</Typography></Box>}
+                {dragError && <Alert severity="error" onClose={() => setDragError('')}>{dragError}</Alert>}
+                {folderQuery.isPending && <Typography role="status" variant="caption">正在加载目录…</Typography>}
               </Box>
-              <Typography variant="caption" color="text.secondary" sx={{ px: '10px', py: '9px', fontSize: 11,
-                borderTop: '1px solid var(--wb-rule)', borderRight: '1px solid var(--wb-rule)' }}>
-                表格和卡片共用此目录。
-              </Typography>
             </Stack>
           </Panel>
           <Separator className="wb-splitter" aria-label="调整目录和方法列表宽度" />
         </>}
-        <Panel id="method-main" minSize="500px">
+        <Panel id="method-list" minSize="480px">
           <Stack sx={{ height: '100%', minWidth: 0, overflow: 'hidden' }}>
-            <Stack component="header" sx={{ px: compactWorkspace ? '13px' : 'var(--wb-workspace-inset)', pt: '13px', pb: '11px', borderBottom: '1px solid var(--wb-rule)' }}>
-              <Stack direction="row" sx={toolbarRow}>
+            <Stack component="header" sx={{ px: '12px', py: '7px', gap: '5px', borderBottom: '1px solid var(--wb-rule)' }}>
+              <Typography component="h1" sx={{ position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clipPath: 'inset(50%)' }}>方法库</Typography>
+              <Stack direction="row" sx={{ ...toolbarRow, gap: '6px' }}>
                 {hasFolders && !foldersOpen && <Button variant="outlined" size="small" onClick={() => setFoldersOpen(true)}>显示目录</Button>}
-                <Box sx={{ flex: 1 }}>
-                  <Typography component="h1" sx={{ fontSize: 21, fontWeight: 650, lineHeight: 1.15 }}>方法库</Typography>
-                  <Typography component="p" variant="caption" color="text.secondary" sx={{ mt: '3px', lineHeight: 1.35, color: 'text.secondary' }}>浏览、整理和打开分析方法</Typography>
-                </Box>
-                {api.createFolder && <Button variant="outlined" size="small" sx={toolbarButton} disabled={!ready} onClick={() => begin({ kind: 'createFolder' })}>新建文件夹</Button>}
-                <Button variant="contained" size="small" sx={toolbarButton} disabled={!ready} onClick={() => begin()}>新建方法</Button>
-              </Stack>
-              <Stack direction="row" sx={{ ...toolbarRow, mt: '11px', gap: '7px' }}>
-                <TextField slotProps={{ htmlInput: { 'aria-label': '搜索方法' } }}
-                  placeholder="搜索方法" size="small" value={search} onChange={(event) => setSearch(event.target.value)} sx={{ ...compactControl, width: 'min(100%, 295px)' }} />
-                {hasFolders && <TextField select size="small" value={global ? 'all' : 'folder'} sx={{ ...compactControl, minWidth: 115 }}
+                <TextField slotProps={{ htmlInput: { 'aria-label': '搜索方法' } }} placeholder="搜索方法" size="small"
+                  value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }}
+                  sx={{ ...compactControl, flex: '1 1 155px', minWidth: 120, maxWidth: 295 }} />
+                {hasFolders && <TextField select size="small" value={scope} sx={{ ...compactControl, minWidth: 100 }}
                   slotProps={{ select: { 'aria-label': '搜索范围' } }}
-                  onChange={(event) => { setGlobal(event.target.value === 'all'); setDetailId(undefined); setDetailFolderId(undefined); }}>
-                  <MenuItem value="folder">当前目录</MenuItem><MenuItem value="all">全部方法</MenuItem>
+                  onChange={(event) => {
+                    const next = event.target.value as LibraryScope;
+                    if (next === 'folder') openFolder(folderId);
+                    else openQuickView(next);
+                  }}>
+                  <MenuItem value="folder">当前目录</MenuItem><MenuItem value="all">全部方法</MenuItem><MenuItem value="favorites">收藏的方法</MenuItem>
                 </TextField>}
-                <Box sx={{ flex: 1 }} />
+                <TextField select size="small" value={type} sx={{ ...compactControl, minWidth: 96 }}
+                  slotProps={{ select: { displayEmpty: true, 'aria-label': '方法类型' } }} onChange={(event) => { setType(event.target.value); setPage(0); }}>
+                  <MenuItem value="">所有类型</MenuItem>
+                  {Object.entries(methodTypeLabels).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
+                </TextField>
+                <TextField select size="small" value={status} sx={{ ...compactControl, minWidth: 96 }}
+                  slotProps={{ select: { displayEmpty: true, 'aria-label': '草稿状态' } }} onChange={(event) => { setStatus(event.target.value); setPage(0); }}>
+                  <MenuItem value="">所有状态</MenuItem>
+                  {Object.entries(statusLabels).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
+                </TextField>
+                {filtered && <Button size="small" onClick={clearFilters}>清除筛选</Button>}
+              </Stack>
+              <Stack direction="row" sx={{ ...toolbarRow, minHeight: 31, justifyContent: 'flex-end' }}>
+                {hasFolders && <Stack direction="row" component="nav" sx={{ ...toolbarRow, gap: '4px',
+                  flex: '1 1 112px', minWidth: 0, '& .MuiButton-root': { px: '3px', minHeight: 24, fontSize: 12 } }} aria-label="当前目录路径">
+                  <Button size="small" onClick={() => openFolder(null)} sx={{ minWidth: 0 }}
+                    aria-current={!global && folderId === null ? 'location' : undefined}>方法库</Button>
+                  {global
+                    ? <Typography variant="caption" aria-current="location" sx={{ fontWeight: 650 }}>/ {scopeLabel}</Typography>
+                    : breadcrumb.map((part) => <Button key={part.folderId} size="small" onClick={() => openFolder(part.folderId)}
+                      aria-current={part.folderId === folderId ? 'location' : undefined}
+                      sx={{ overflowWrap: 'anywhere', minWidth: 0, color: part.folderId === folderId ? 'text.primary' : undefined,
+                        fontWeight: part.folderId === folderId ? 650 : undefined }}>/ {part.name}</Button>)}
+                </Stack>}
+                {view === 'cards' && <TextField select size="small" value={sort.field + ':' + sort.direction} sx={{ ...compactControl, minWidth: 100 }}
+                  slotProps={{ select: { 'aria-label': '排序方式' } }}
+                  onChange={(event) => { const [field, direction] = event.target.value.split(':') as [SortKey, 'asc' | 'desc']; setSort({ field, direction }); setPage(0); }}>
+                  {Object.entries(sortLabels).flatMap(([field, label]) => (['asc', 'desc'] as const).map((direction) =>
+                    <MenuItem key={field + direction} value={field + ':' + direction}>{label} {direction === 'asc' ? '↑' : '↓'}</MenuItem>
+                  ))}
+                </TextField>}
                 <ToggleButtonGroup exclusive size="small" value={view} aria-label="列表视图"
                   sx={{ p: '2px', bgcolor: 'var(--wb-bg)', border: '1px solid var(--wb-rule)', borderRadius: 'var(--wb-radius)' }}
                   onChange={(_, next: 'table' | 'cards' | null) => { if (next) setView(next); }}>
                   <ToggleButton value="table" sx={viewToggle}><ViewListOutlinedIcon sx={{ fontSize: 15 }} />表格</ToggleButton>
                   <ToggleButton value="cards" sx={viewToggle}><GridViewOutlinedIcon sx={{ fontSize: 15 }} />卡片</ToggleButton>
                 </ToggleButtonGroup>
+                <ToggleButton value="favorites" aria-label="仅显示收藏" size="small" selected={onlyFavorites}
+                  disabled={!canFavorite} onChange={() => {
+                    if (scope === 'favorites') openQuickView('all');
+                    else { setFavoriteFilter(!favoriteFilter); setPage(0); }
+                  }} sx={viewToggle}><StarBorderOutlinedIcon sx={{ fontSize: 15 }} /></ToggleButton>
+                {api.createFolder && <Button variant="outlined" size="small" sx={toolbarButton} disabled={!ready} onClick={() => begin({ kind: 'createFolder' })}>新建文件夹</Button>}
+                <Button variant="contained" size="small" sx={toolbarButton} disabled={!ready} onClick={() => begin()}>新建方法</Button>
                 <ToggleButton value="details" size="small" selected={detailsOpen} onChange={() => setDetailsOpen(!detailsOpen)} sx={viewToggle}>
                   <VerticalSplitOutlinedIcon sx={{ fontSize: 15 }} />详情
                 </ToggleButton>
               </Stack>
-              {hasFolders && <Stack direction="row" component="nav" sx={{ ...toolbarRow, gap: '4px', mt: '7px', minHeight: 25, '& .MuiButton-root': { px: '3px', minHeight: 24, fontSize: 12 } }} aria-label="当前目录路径">
-                <Button size="small" onClick={() => openFolder(null)} sx={{ minWidth: 0 }}>方法库</Button>
-                {breadcrumb.map((part) => <Button key={part.folderId} size="small" onClick={() => openFolder(part.folderId)}
-                  aria-current={part.folderId === folderId ? 'location' : undefined}
-                  sx={{ overflowWrap: 'anywhere', minWidth: 0, color: part.folderId === folderId ? 'text.primary' : undefined,
-                    fontWeight: part.folderId === folderId ? 650 : undefined }}>/ {part.name}</Button>)}
-                {global && <Typography variant="caption" color="text.secondary">搜索全部方法，当前目录不变</Typography>}
-              </Stack>}
-              <Stack direction="row" sx={{ ...toolbarRow, gap: '6px', minHeight: 31 }}>
-                <TextField select size="small" value={type} sx={{ ...compactControl, minWidth: 110 }}
-                  slotProps={{ select: { displayEmpty: true, 'aria-label': '方法类型' } }} onChange={(event) => setType(event.target.value)}>
-                  <MenuItem value="">所有类型</MenuItem>
-                  {Object.entries(methodTypeLabels).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
-                </TextField>
-                <TextField select size="small" value={status} sx={{ ...compactControl, minWidth: 110 }}
-                  slotProps={{ select: { displayEmpty: true, 'aria-label': '草稿状态' } }} onChange={(event) => setStatus(event.target.value)}>
-                  <MenuItem value="">所有状态</MenuItem>
-                  {['未发布', '已发布', '草稿已修改'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}
-                </TextField>
-                <ToggleButton value="favorites" aria-label="仅显示收藏" size="small" selected={onlyFavorites}
-                  onChange={() => setOnlyFavorites(!onlyFavorites)} sx={{ ...viewToggle, minHeight: 31 }}><StarBorderOutlinedIcon sx={{ fontSize: 15 }} />收藏</ToggleButton>
-                <Button size="small" disabled={!filtered} onClick={clearFilters}>清除筛选</Button>
-                <Box sx={{ flex: 1 }} />
-                {view === 'cards' && <TextField select size="small" value={sort.field + ':' + sort.direction} sx={{ ...compactControl, minWidth: 108 }}
-                  slotProps={{ select: { 'aria-label': '排序方式' } }}
-                  onChange={(event) => { const [field, direction] = event.target.value.split(':') as [SortKey, 'asc' | 'desc']; setSort({ field, direction }); }}>
-                  {Object.entries(sortLabels).flatMap(([field, label]) => (['asc', 'desc'] as const).map((direction) =>
-                    <MenuItem key={field + direction} value={field + ':' + direction}>{label} {direction === 'asc' ? '↑' : '↓'}</MenuItem>
-                  ))}
-                </TextField>}
-              </Stack>
             </Stack>
-            <Box sx={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-              <Group orientation="horizontal" style={{ height: '100%' }}>
-                <Panel id="method-list" minSize="320px">
-                  <Box role="region" aria-label="方法列表" sx={{ height: '100%', minWidth: 0, overflow: 'auto',
-                    containerType: 'inline-size', containerName: 'method-results' }}>
-                    {folderQuery.isError && <Alert severity="error" action={<Button size="small" onClick={() => void folderQuery.refetch()}>重试目录</Button>}>加载目录失败。</Alert>}
-                    {listQuery.isPending && <Box sx={{ p: 'var(--wb-inset)' }} role="status">正在加载方法库…</Box>}
-                    {listQuery.isError && <Alert severity="error" action={<Button size="small" onClick={() => void listQuery.refetch()}>重试</Button>}>
-                      加载方法库失败：{listQuery.error instanceof ApiError ? listQuery.error.message : '无法连接 Server。'}
-                    </Alert>}
-                    {listQuery.isSuccess && rows.length === 0 && (filtered || children.length === 0) && <Alert severity="info"
-                      action={filtered && <Button size="small" onClick={clearFilters}>清除搜索</Button>}>
-                      {filtered ? '未找到匹配的方法。' : '暂无方法。点击“新建方法”创建草稿。'}
-                    </Alert>}
-                    {view === 'table' ? (rows.length > 0 || children.length > 0) && (
-                      <Table stickyHeader size="small" aria-label="方法库列表" sx={[tableStyle, dense && { '& .MuiTableCell-root': { py: 0.25 } }]}>
-                        <TableHead><TableRow>
-                          {sortHeader('name')}{sortHeader('type', true)}
-                          <TableCell className="method-library-wide method-library-model">仪器</TableCell>
-                          {sortHeader('status', true)}{sortHeader('version', true)}{sortHeader('modified')}
-                          <TableCell className="method-library-actions" aria-label="操作" />
-                        </TableRow></TableHead>
-                        <TableBody>
-                          {children.map((folder) => <TableRow key={folder.folderId} hover selected={detailFolderId === folder.folderId}
-                            {...rowSelect(folder.name, () => selectFolder(folder.folderId))}>
-                            <TableCell>{folderButton(folder)}</TableCell><TableCell className="method-library-wide">文件夹</TableCell>
-                            <TableCell className="method-library-wide">—</TableCell><TableCell className="method-library-wide">—</TableCell>
-                            <TableCell className="method-library-wide">—</TableCell><TableCell className="method-library-modified">—</TableCell><TableCell>{rowActions(undefined, folder)}</TableCell>
-                          </TableRow>)}
-                          {rows.map((row) => <TableRow key={row.methodId} hover selected={detailId === row.methodId}
-                            {...rowSelect(row.name, () => selectMethod(row.methodId))}>
-                            <TableCell>
-                              <Stack direction="row" sx={{ minWidth: 0, flexWrap: 'wrap', alignItems: 'baseline' }}>
-                                {methodName(row)}
-                                {methodMeta(row)}
-                              </Stack>
-                              <Stack className="method-library-compact" direction="row" sx={{ gap: 0.5, flexWrap: 'wrap', alignItems: 'center' }}>
-                                <Typography variant="caption" color="text.secondary">{methodTypeLabel(row.methodType)} · {model}</Typography>
-                                {badge(row)}<Typography variant="caption">{version(row)}</Typography>
-                              </Stack>
-                            </TableCell>
-                            <TableCell className="method-library-wide">{methodTypeLabel(row.methodType)}</TableCell>
-                            <TableCell className="method-library-wide">{model}</TableCell><TableCell className="method-library-wide">{badge(row)}</TableCell>
-                            <TableCell className="method-library-wide">{version(row)}</TableCell><TableCell className="method-library-modified">{modified(row)}</TableCell><TableCell>{rowActions(row)}</TableCell>
-                          </TableRow>)}
-                        </TableBody>
-                      </Table>
-                    ) : (
-                      <Box aria-label="方法库卡片" sx={{
-                        display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 238px), 1fr))',
-                        gap: '9px', alignItems: 'start', alignContent: 'start', bgcolor: 'var(--wb-bg)', minHeight: '100%', p: '13px',
-                        '@media (max-width: 1380px)': {
-                          gridTemplateColumns: detailsOpen
-                            ? 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))'
-                            : 'repeat(auto-fill, minmax(min(100%, 215px), 1fr))',
-                        },
-                      }}>
-                        {children.map((folder) => {
-                          const methodCount = query || !listQuery.isSuccess ? undefined : listQuery.data.filter((row) => row.folderId === folder.folderId).length;
-                          return (
-                            <Card component="article" key={folder.folderId} variant="outlined" sx={cardStyle} data-selected={detailFolderId === folder.folderId}
-                              {...rowSelect(folder.name, () => selectFolder(folder.folderId))}>
-                              {folderButton(folder, true)}
-                              <Typography variant="caption" color="text.secondary">文件夹</Typography>
-                              <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 0.5 }}>
-                                <Typography variant="caption" color="text.secondary" sx={cardSingleLine}>
-                                  {childFolders(folder.folderId).length} 个子文件夹{methodCount !== undefined && ` · ${methodCount} 个方法`}
-                                </Typography>
-                                {rowActions(undefined, folder)}
-                              </Stack>
-                            </Card>
-                          );
-                        })}
-                        {rows.map((row) => <Card component="article" key={row.methodId} variant="outlined" sx={cardStyle} data-selected={detailId === row.methodId}
-                          {...rowSelect(row.name, () => selectMethod(row.methodId))}>
-                          {methodName(row, true)}
-                          <Stack direction="row" sx={{ alignItems: 'center', minWidth: 0, gap: '5px' }}>
-                            <Chip size="small" label={methodTypeLabel(row.methodType)} sx={{ height: 20, borderRadius: '3px', fontSize: 11,
-                              bgcolor: 'var(--wb-chrome)', color: 'text.secondary', minWidth: 0, '& .MuiChip-label': { px: '6px' } }} />
-                            {badge(row)}<Typography variant="caption" color="text.secondary" sx={{ ...cardSingleLine, flexShrink: 0 }}>{version(row)}</Typography>
-                          </Stack>
-                          <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', minWidth: 0, gap: 0.25 }}>
-                            <Typography variant="caption" color="text.secondary" title={model} sx={cardSingleLine}>{model}</Typography>{rowActions(row)}
-                          </Stack>
-                          <Box sx={{ borderTop: '1px solid var(--wb-rule)', pt: '4px', minWidth: 0 }}>
-                            {modified(row, true)}
-                            {(global || query) && <Typography variant="caption" color="text.secondary"
-                              title={global ? folderPath(folders, row.folderId ?? null) : undefined}
-                              sx={{ ...cardSingleLine, display: 'block', fontSize: 11, lineHeight: 1.25 }}>
-                              {query && row.methodCode}{query && global && ' · '}{global && folderPath(folders, row.folderId ?? null)}
-                            </Typography>}
-                          </Box>
-                        </Card>)}
-                      </Box>
-                    )}
-                  </Box>
-                </Panel>
-                {detailsOpen && <>
-                  <Separator className="wb-splitter" aria-label="调整方法列表和详情宽度" />
-                  <Panel id="method-details" defaultSize={compactWorkspace ? '280px' : '303px'} minSize="200px" maxSize="55%">
-                    <Stack component="aside" aria-label="方法详情" sx={{ height: '100%', minWidth: 0, borderLeft: '1px solid var(--wb-rule)' }}>
-                      <Stack direction="row" sx={{ ...panelHeader, minHeight: 39, px: '10px' }}>
-                        <Typography variant="subtitle2" sx={{ flex: 1, fontWeight: 650 }}>详情</Typography>
-                        <IconButton size="small" aria-label="关闭详情" title="关闭详情" onClick={() => setDetailsOpen(false)}>
-                          <CloseOutlinedIcon fontSize="small" />
-                        </IconButton>
-                      </Stack>
-                      <Stack spacing={1.25} sx={{ p: 'var(--wb-inset)', overflow: 'auto', overflowWrap: 'anywhere' }}>
-                        {!detail && !detailFolder && <Typography variant="caption" color="text.secondary">选择一个方法或文件夹查看详情。</Typography>}
-                        {detail && <>
-                          <Typography variant="caption" color="text.secondary">{methodTypeLabel(detail.methodType)}</Typography>
-                          <Typography component="h2" sx={{ fontSize: 16, lineHeight: 1.3, fontWeight: 650, mt: '5px' }}>{detail.name}</Typography>
-                          {detail.description && <Typography variant="caption" color="text.secondary">{detail.description}</Typography>}
-                          <Box component="dl" sx={{ m: 0, display: 'grid', gridTemplateColumns: 'minmax(75px, 40%) minmax(0, 1fr)', gap: '6px 4px', fontSize: 12,
-                            '& dt': { color: 'text.secondary' }, '& dd': { m: 0 } }}>
-                            <dt>方法编号</dt><dd>{detail.methodCode}</dd>
-                            <dt>目录</dt><dd>{folderPath(folders, detail.folderId ?? null)}</dd>
-                            <dt>状态</dt><dd>{badge(detail)}</dd>
-                            <dt>仪器</dt><dd>{model}</dd>
-                            <dt>版本</dt><dd>{version(detail)}</dd>
-                            <dt>最后修改</dt><dd>{modified(detail)}</dd>
-                          </Box>
-                          <Stack direction="row" sx={toolbarRow}>
-                            <Button size="small" variant="contained" onClick={() => open(detail)}>打开方法</Button>
-                            {hasFolders && (detail.folderId == null || folders.some((folder) => folder.folderId === detail.folderId)) &&
-                              (global || folderId !== (detail.folderId ?? null)) &&
-                              <Button size="small" onClick={() => openFolder(detail.folderId ?? null, true)}>转到目录</Button>}
-                            {api.moveMethod && ready && <Button size="small" onClick={() => begin({ kind: 'moveMethod', method: detail })}>移动</Button>}
-                          </Stack>
-                        </>}
-                        {detailFolder && <>
-                          <Typography variant="subtitle1" component="h2">{detailFolder.name}</Typography>
-                          <Typography variant="body2">目录：{folderPath(folders, detailFolder.folderId)}</Typography>
-                          <Typography variant="body2">{childFolders(detailFolder.folderId).length} 个子文件夹</Typography>
-                          <Stack direction="row" sx={toolbarRow}>
-                            <Button size="small" variant="contained" onClick={() => openFolder(detailFolder.folderId)}>打开文件夹</Button>
-                            {api.renameFolder && <Button size="small" onClick={() => begin({ kind: 'renameFolder', folder: detailFolder })}>重命名</Button>}
-                            {api.moveFolder && <Button size="small" onClick={() => begin({ kind: 'moveFolder', folder: detailFolder })}>移动</Button>}
-                          </Stack>
-                        </>}
-                      </Stack>
+            <Box role="region" aria-label="方法列表" sx={{ flex: 1, minHeight: 0, minWidth: 0, overflow: 'auto',
+              containerType: 'inline-size', containerName: 'method-results' }}>
+              <Stack component="div" direction="row" sx={{ ...panelHeader, justifyContent: 'space-between', minHeight: 27, px: '10px' }}>
+                <Typography component="h2" variant="caption" sx={{ fontWeight: 650 }}>{global ? scopeLabel : breadcrumb.at(-1)?.name ?? '方法库'}</Typography>
+                {result && <Typography variant="caption" color="text.secondary">{result.totalCount} 个方法</Typography>}
+              </Stack>
+              {folderQuery.isError && <Alert severity="error" action={<Button size="small" onClick={() => void folderQuery.refetch()}>重试目录</Button>}>加载目录失败。</Alert>}
+              {favoriteMutation.isError && <Alert severity="error">更新个人收藏失败。{favoriteMutation.error.message}</Alert>}
+              {listQuery.isPending && <Box sx={{ p: 'var(--wb-inset)' }} role="status">正在加载方法库…</Box>}
+              {listQuery.isError && <Alert severity="error" action={<Button size="small" onClick={() => void listQuery.refetch()}>重试</Button>}>
+                加载方法库失败：{listQuery.error instanceof ApiError ? listQuery.error.message : '无法连接 Server。'}
+              </Alert>}
+              {listQuery.isSuccess && rows.length === 0 && (filtered || children.length === 0) && <Alert severity="info"
+                action={filtered && <Button size="small" onClick={clearFilters}>清除搜索</Button>}>
+                {emptyMessage}
+              </Alert>}
+              {view === 'table' ? gridRows.length > 0 && (
+                <MethodLibraryGrid rows={gridRows} sort={sort} dense={dense} rowMetadata={global || Boolean(query)} onSort={changeSort}
+                  select={selectEntry} open={openEntry} menu={openEntryMenu} />
+              ) : (
+                <Box aria-label="方法库卡片" sx={{
+                  display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 238px), 1fr))',
+                  gap: '9px', alignItems: 'start', alignContent: 'start', bgcolor: 'var(--wb-bg)', minHeight: '100%', p: '13px',
+                  '@media (max-width: 1380px)': {
+                    gridTemplateColumns: detailsOpen
+                      ? 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))'
+                      : 'repeat(auto-fill, minmax(min(100%, 215px), 1fr))',
+                  },
+                }}>
+                  {children.map((folder) => {
+                    const count = methodCount(folder.folderId);
+                    return (
+                      <Card component="article" key={folder.folderId} variant="outlined" sx={cardStyle} data-selected={detailFolder?.folderId === folder.folderId}
+                        {...rowSelect({ folder })}>
+                        {folderButton(folder, true)}
+                        <Typography variant="caption" color="text.secondary">文件夹</Typography>
+                        <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 0.5 }}>
+                          <Typography variant="caption" color="text.secondary" sx={cardSingleLine}>
+                            {childFolders(folder.folderId).length} 个子文件夹{count !== undefined && ` · ${count} 个方法`}
+                          </Typography>
+                          {rowActions({ folder })}
+                        </Stack>
+                      </Card>
+                    );
+                  })}
+                  {rows.map((row) => <Card component="article" key={row.methodId} variant="outlined" sx={cardStyle} data-selected={detail?.methodId === row.methodId}
+                    {...rowSelect({ method: row })}>
+                    {methodName(row, true)}
+                    <Stack direction="row" sx={{ alignItems: 'center', minWidth: 0, gap: '5px' }}>
+                      <Chip size="small" label={methodTypeLabel(row.methodType)} sx={{ height: 20, borderRadius: '3px', fontSize: 11,
+                        bgcolor: 'var(--wb-chrome)', color: 'text.secondary', minWidth: 0, '& .MuiChip-label': { px: '6px' } }} />
+                      {badge(row)}<Typography variant="caption" color="text.secondary" sx={{ ...cardSingleLine, flexShrink: 0 }}>{version(row)}</Typography>
                     </Stack>
-                  </Panel>
-                </>}
-              </Group>
+                    <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', minWidth: 0, gap: 0.25 }}>
+                      <Typography variant="caption" color="text.secondary" title={modelForRow(row)} sx={cardSingleLine}>{modelForRow(row)}</Typography>{rowActions({ method: row })}
+                    </Stack>
+                    <Box sx={{ borderTop: '1px solid var(--wb-rule)', pt: '4px', minWidth: 0 }}>
+                      {modified(row, true)}
+                      {methodMeta(row, true)}
+                    </Box>
+                  </Card>)}
+                </Box>
+              )}
             </Box>
-            <Typography component="footer" variant="caption" sx={{ px: 'var(--wb-inset)', py: 0.25,
-              textAlign: 'right', color: 'text.secondary', bgcolor: 'var(--wb-subtle)', borderTop: '1px solid var(--wb-rule)' }}>
-              {children.length} 个文件夹 · {rows.length} 个方法 · {global ? '全部方法' : '当前目录'}
-            </Typography>
+            <Stack component="footer" direction="row" sx={{ px: 'var(--wb-inset)', py: 0.25, flexShrink: 0,
+              alignItems: 'center', justifyContent: 'space-between', color: 'text.secondary', bgcolor: 'var(--wb-subtle)',
+              borderTop: '1px solid var(--wb-rule)' }}>
+              <Typography variant="caption">{children.length} 个文件夹 · {result?.totalCount ?? 0} 个方法 · {scopeLabel}</Typography>
+              {pageCount > 1 && <Stack direction="row" sx={{ alignItems: 'center', gap: 0.5 }}>
+                <Button size="small" disabled={page <= 0} onClick={() => { clearDetail(); setPage(page - 1); }}>上一页</Button>
+                <Typography variant="caption" aria-live="polite">{page + 1} / {pageCount}</Typography>
+                <Button size="small" disabled={page + 1 >= pageCount} onClick={() => { clearDetail(); setPage(page + 1); }}>下一页</Button>
+              </Stack>}
+            </Stack>
           </Stack>
         </Panel>
+        {detailsOpen && <>
+          <Separator className="wb-splitter" aria-label="调整方法列表和详情宽度" />
+          <Panel id="method-details" defaultSize={detailWidth.current ?? (compactWorkspace ? 258 : 280)} minSize="200px" maxSize="55%"
+            onResize={({ inPixels }) => { if (inPixels >= 200) detailWidth.current = inPixels; }}>
+            <Stack component="aside" aria-label="方法详情" sx={{ height: '100%', minWidth: 0, bgcolor: 'var(--wb-surface)' }}>
+              <Stack direction="row" sx={{ ...panelHeader, px: '10px' }}>
+                <Typography variant="subtitle2" sx={{ flex: 1, fontWeight: 650 }}>方法检查器</Typography>
+                <IconButton size="small" aria-label="关闭详情" title="关闭详情" onClick={() => setDetailsOpen(false)}>
+                  <CloseOutlinedIcon fontSize="small" />
+                </IconButton>
+              </Stack>
+              <Stack spacing={1.25} sx={{ flex: 1, minHeight: 0, p: 'var(--wb-inset)', overflow: 'auto', overflowWrap: 'anywhere' }}>
+                {!detail && !detailFolder && <Typography variant="caption" color="text.secondary">选择一个方法或文件夹查看详情。</Typography>}
+                {detail && <>
+                  <Typography component="h2" sx={{ fontSize: 15, lineHeight: 1.35, fontWeight: 650 }}>{detail.name}</Typography>
+                  <Stack direction="row" sx={{ gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+                    {badge(detail)}
+                    <Typography variant="caption">{version(detail)} · {detail.methodCode}</Typography>
+                  </Stack>
+                  {detail.description && <Typography variant="body2" color="text.secondary">{detail.description}</Typography>}
+                  <Stack spacing={0.75} sx={inspectorSection}>
+                    <Stack direction="row" sx={{ gap: 0.75, alignItems: 'start' }}>
+                      <FolderOutlinedIcon fontSize="inherit" sx={{ mt: '3px', flexShrink: 0, color: 'text.secondary' }} />
+                      <Typography variant="caption" sx={{ flex: 1 }}>{folderPath(folders, detail.folderId ?? null)}</Typography>
+                      {hasFolders && (detail.folderId == null || folders.some((folder) => folder.folderId === detail.folderId)) &&
+                        (global || folderId !== (detail.folderId ?? null)) &&
+                        <Button size="small" onClick={() => openFolder(detail.folderId ?? null, true)} sx={{ minWidth: 'auto', flexShrink: 0, p: 0 }}>转到目录</Button>}
+                    </Stack>
+                    <Stack direction="row" sx={{ gap: 0.75, alignItems: 'start' }}>
+                      <ScheduleOutlinedIcon fontSize="inherit" sx={{ mt: '3px', flexShrink: 0, color: 'text.secondary' }} />
+                      {modified(detail)}
+                    </Stack>
+                  </Stack>
+                  <Box component="section" aria-label="采集概览">
+                    <Typography component="h3" variant="caption" sx={{ fontWeight: 650, mb: 0.5 }}>采集概览</Typography>
+                    <Box component="dl" sx={{ ...inspectorSection, m: 0, display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                      gap: 1, fontSize: 12, '& dt': { color: 'text.secondary' }, '& dd': { m: 0, fontWeight: 550 } }}>
+                      <Box><dt>方法类型</dt><dd>{methodTypeLabel(detail.methodType)}</dd></Box>
+                      <Box><dt>仪器</dt><dd>{detailQuery.isPending ? '加载中…' : detailQuery.isError
+                        ? <Button size="small" onClick={() => void detailQuery.refetch()}>重试加载仪器</Button>
+                        : modelForRow(detail)}</dd></Box>
+                      {detailQuery.data && acquisitionOverview(detailQuery.data).map(([label, value]) =>
+                        <Box key={label}><dt>{label}</dt><dd>{value}</dd></Box>)}
+                    </Box>
+                  </Box>
+                </>}
+                {detailFolder && <>
+                  <Typography variant="subtitle1" component="h2">{detailFolder.name}</Typography>
+                  <Typography variant="body2">目录：{folderPath(folders, detailFolder.folderId)}</Typography>
+                  <Typography variant="body2">{childFolders(detailFolder.folderId).length} 个子文件夹{methodCount(detailFolder.folderId) !== undefined && ` · ${methodCount(detailFolder.folderId)} 个方法`}</Typography>
+                </>}
+              </Stack>
+              {(detail || detailFolder) && <Stack direction="row" sx={{ ...toolbarRow, p: '8px 10px', flexShrink: 0,
+                borderTop: '1px solid var(--wb-rule)', bgcolor: 'var(--wb-subtle)' }}>
+                {detail && <>
+                  <Button size="small" variant="outlined" sx={{ flex: 1 }} onClick={() => open(detail)}>打开方法</Button>
+                  {api.moveMethod && ready && <Button size="small" onClick={() => begin({ kind: 'moveMethod', method: detail })}>移动</Button>}
+                </>}
+                {detailFolder && <>
+                  <Button size="small" variant="outlined" onClick={() => openFolder(detailFolder.folderId)}>打开文件夹</Button>
+                  {api.renameFolder && <Button size="small" onClick={() => begin({ kind: 'renameFolder', folder: detailFolder })}>重命名</Button>}
+                  {api.moveFolder && <Button size="small" onClick={() => begin({ kind: 'moveFolder', folder: detailFolder })}>移动</Button>}
+                  {canDeleteFolder && <Button size="small" color="error" onClick={() => setDeletingFolder(detailFolder)}>删除</Button>}
+                </>}
+              </Stack>}
+            </Stack>
+          </Panel>
+        </>}
       </Group>
-      <Menu anchorEl={menu?.anchor} open={Boolean(menu)} onClose={() => setMenu(undefined)}>
+      <Menu anchorEl={menu?.anchor} anchorReference={menu?.position ? 'anchorPosition' : 'anchorEl'}
+        anchorPosition={menu?.position} open={Boolean(menu)} onClose={() => setMenu(undefined)}>
         {menuMethod && <MenuItem onClick={() => { setMenu(undefined); selectMethod(menuMethod.methodId); open(menuMethod); }}>打开方法</MenuItem>}
         {menuMethod && global && (menuMethod.folderId == null || folders.some((item) => item.folderId === menuMethod.folderId)) &&
           <MenuItem onClick={() => { selectMethod(menuMethod.methodId); openFolder(menuMethod.folderId ?? null, true); setMenu(undefined); }}>转到目录</MenuItem>}
         {menuMethod && api.moveMethod && ready &&
           <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'moveMethod', method: menuMethod }); }}>移动</MenuItem>}
         {menuFolder && <MenuItem onClick={() => { setMenu(undefined); openFolder(menuFolder.folderId); }}>打开文件夹</MenuItem>}
+        {menuFolder && api.createFolder && <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'createFolder' }, menuFolder.folderId); }}>新建子文件夹</MenuItem>}
         {menuFolder && api.renameFolder && <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'renameFolder', folder: menuFolder }); }}>重命名</MenuItem>}
         {menuFolder && api.moveFolder && <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'moveFolder', folder: menuFolder }); }}>移动</MenuItem>}
+        {menuFolder && canDeleteFolder && <MenuItem sx={{ color: 'error.main' }} onClick={() => { setMenu(undefined); setDeletingFolder(menuFolder); }}>删除文件夹</MenuItem>}
       </Menu>
+      {deletingFolder && api.getFolderDeleteImpact && api.deleteFolder && <MethodFolderDeleteDialog
+        folder={deletingFolder} folders={folders} getImpact={api.getFolderDeleteImpact} remove={api.deleteFolder}
+        onClose={() => setDeletingFolder(undefined)}
+        onRemoved={(impact) => {
+          if (folderId !== null && impact.folderIds.includes(folderId)) openFolder(deletingFolder.parentFolderId ?? null);
+          else if (detailFolderId && impact.folderIds.includes(detailFolderId)) clearDetail();
+          setDeletingFolder(undefined);
+          void Promise.all([
+            client.invalidateQueries({ queryKey: foldersListKey }),
+            client.invalidateQueries({ queryKey: methodsListKey }),
+            client.invalidateQueries({ queryKey: ['methods', 'library-inspector'] }),
+          ]);
+        }} />}
       {newOpen && <NewMethodDialog onClose={() => setNewOpen(false)}
         folderPicker={hasFolders ? picker() : undefined}
         destinationSummary={hasFolders ? renderFolderDestination(folders, destination, '保存到', showPath, () => setShowPath(!showPath)) : undefined}

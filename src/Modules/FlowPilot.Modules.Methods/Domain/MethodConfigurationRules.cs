@@ -7,7 +7,15 @@ internal static class MethodConfigurationRules
     public const string ScanModel = "Lambda 35 Peak";
 
     public static bool IsExecutableScan(MethodConfiguration? configuration) =>
-        configuration is ScanMethodConfiguration { InstrumentModel: ScanModel, SchemaVersion: 1 };
+        configuration is ScanMethodConfiguration
+        {
+            InstrumentModel: ScanModel,
+            SchemaVersion: 1,
+            ReferenceAcquisition: null,
+            Acquisition.MeasurementMode: WavelengthScanMethodConstants.AbsorbanceMode or WavelengthScanMethodConstants.PercentTransmittanceMode,
+            Use100Baseline: false,
+            Use0Baseline: false
+        };
 
     public static MethodValidationResult Validate(string? name, string? description, MethodConfiguration? configuration, bool draftOnly = false)
     {
@@ -23,16 +31,45 @@ internal static class MethodConfigurationRules
             issues.Add(new("configuration.schemaVersion", "UnsupportedSchemaVersion", "不支持此方法配置版本。"));
         if (configuration.InstrumentModel is not ("Lambda 365+" or "Lambda 365" or ScanModel or "Lambda 45"))
             issues.Add(new("configuration.instrumentModel", "UnknownInstrumentModel", "不支持此仪器型号。"));
-        if (configuration is ScanMethodConfiguration && configuration.InstrumentModel != ScanModel)
-            issues.Add(new("configuration.instrumentModel", "ScanProfileNotModeled", "此机型的独立扫描配置尚未开放。"));
         if (configuration is ThermalDenaturationMethodConfiguration { InstrumentModel: ScanModel })
             issues.Add(new("configuration.methodType", "ThermalDenaturationUnavailable", "Lambda 35 Peak 不支持热变性。"));
 
         if (issues.Count > 0)
             return new(false, null, null, issues);
 
-        if (configuration is ScanMethodConfiguration { InstrumentModel: ScanModel } scan)
-            return MpWavelengthScanMethodRules.Validate(name, description, scan.Acquisition, allowIncompleteLampSetup: draftOnly);
+        MethodSampleTemplateRules.Validate(configuration, issues);
+        MethodProcessingRules.Validate(configuration, issues);
+        if (configuration is ScanMethodConfiguration scan)
+        {
+            MethodValidationResult result;
+            string? mode;
+            if (scan is { InstrumentModel: ScanModel, Acquisition: { } native, ReferenceAcquisition: null })
+            {
+                mode = native.MeasurementMode;
+                result = MpWavelengthScanMethodRules.Validate(name, description, native,
+                    allowIncompleteLampSetup: draftOnly, allowReferenceModes: true);
+            }
+            else if (scan is { Acquisition: null, ReferenceAcquisition: { } reference } &&
+                     ReferenceScanRules.GetProfile(scan.InstrumentModel) is { } profile)
+            {
+                mode = reference.MeasurementMode;
+                result = ReferenceScanRules.Validate(reference, profile);
+            }
+            else
+            {
+                issues.Add(new("configuration", "InvalidScanProfile", "扫描参数必须使用与目标型号匹配的配置，且不能混用两种配置。"));
+                return new(false, null, null, issues);
+            }
+
+            if (mode is "E1" or "E2")
+            {
+                if (scan.Use100Baseline)
+                    issues.Add(new("use100Baseline", "BaselineUnavailableInEnergyMode", "E1/E2 模式不支持 100%T / 0A 基线。"));
+                if (scan.Use0Baseline)
+                    issues.Add(new("use0Baseline", "BaselineUnavailableInEnergyMode", "E1/E2 模式不支持 0%T 基线。"));
+            }
+            return issues.Count == 0 ? result : result with { IsValid = false, Issues = [.. result.Issues, .. issues] };
+        }
 
         void Check(bool condition, string field, string message)
         {
