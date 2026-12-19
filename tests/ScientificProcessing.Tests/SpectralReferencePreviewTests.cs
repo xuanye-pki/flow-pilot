@@ -81,6 +81,29 @@ public sealed class SpectralReferencePreviewTests
         Assert.Equal(Cases.Sample, zero.Output);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReferenceArithmeticRetainsFiveDigitRoundingAndRangeDiagnosticsInBothDirections(bool reverse)
+    {
+        var step = Step("Arithmetic", new() { ["operand"] = "Reference", ["operator"] = "+" });
+        SpectralPreviewPoint[] points = [new(250, .123456789), new(270, .987654321)];
+        if (reverse) Array.Reverse(points);
+        var reference = new SpectralPreviewReference("nm", "A", points);
+        var near = Calculate(step, [new(249.9999995, 0), new(260, 0), new(270.0000005, 0)], reference);
+        Assert.Null(near.Issue);
+        Assert.Equal(new[] { .12346, .55556, .98765 }, near.Output!.Select(point => point.Y!.Value));
+        AssertFailure(Calculate(step, [new(249.999998, 0), new(270, 0)], reference), "PreviewReferenceRange", step);
+        AssertFailure(Calculate(step, [new(250, 0), new(270.000002, 0)], reference), "PreviewReferenceRange", step);
+
+        // Frozen #40 arithmetic admitted the represented +/- tolerance bounds; do not change it with Yval.
+        points = [new(1100, 0), new(1200, 10000)];
+        if (reverse) Array.Reverse(points);
+        var roundedBoundary = Calculate(step, [new(1099.999999, 0), new(1200.000001, 0)], reference with { Points = points });
+        Assert.Null(roundedBoundary.Issue);
+        Assert.Equal(new[] { -.0001, 10000.0001 }, roundedBoundary.Output!.Select(point => point.Y!.Value));
+    }
+
     private static SpectralPreviewStep Step(string type, Dictionary<string, string> parameters) =>
         new(Guid.NewGuid(), type, true, [], parameters);
 
