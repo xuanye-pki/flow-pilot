@@ -10,7 +10,7 @@ import { NumberInput } from '../../shared/ui/inputs/NumberInput';
 import { FormField, FormGrid, FormSection } from '../../shared/ui/forms/FormLayout';
 import { SearchSelect } from '../../shared/ui/inputs/SearchSelect';
 import { formControlSx } from '../../shared/ui/forms/formStyles';
-import { activeRateFields, changeTimeUnit, durationInUnit, editDuration, readTimeSchedule, scheduledBoundary, scheduledTime,
+import { activeRateFields, changeTimeUnit, durationInUnit, editDuration, rateTime, readRateWindow, readTimeSchedule, scheduledBoundary, scheduledTime,
   supportedEndpoint, textProblem, timePath, type RateTextField, type TimeDriveFields, type TimeField } from './timeDriveDraft';
 
 const units = [{ value: 's', label: '秒 (s)' }, { value: 'min', label: '分 (min)' }, { value: 'h', label: '小时 (h)' }] as const;
@@ -100,60 +100,108 @@ export function TimeDriveSchedulePreview({ fields, native, onChange }: Pick<Prop
   const [notice, setNotice] = useState<{ field: TimeField; value: string; text: string }>();
   const schedule = readTimeSchedule(fields, native);
   if (!schedule) return <Typography variant="body2" color="text.secondary">时序参数无效，无法预览计划采样。</Typography>;
+  const plan = schedule;
   const unit = fields.durationDisplayUnit ?? 's';
   const max = schedule.count - 1;
   const active = activeRateFields(fields);
+  const position = (time: bigint) => Number(time) / Number(plan.end) * 100;
+  const samplePosition = (index: number) => `${position(BigInt(index) * plan.step)}%`;
   const sampleText = (index: number) => `${durationInUnit(scheduledTime(schedule.step, index), unit)} ${unit}`;
+  function visibleSamples(first: number, last: number) {
+    const count = Math.min(last - first + 1, 25);
+    return Array.from({ length: count }, (_, index) => first + (count === 1 ? 0 : Math.round(index * (last - first) / (count - 1))));
+  }
 
-  function range(start: TimeField, end: TimeField, label: string) {
-    const index = (field: TimeField, fallback: number) => {
-      const raw = fields.values[field];
-      return !raw.trim() || !Number.isFinite(Number(raw)) ? fallback
-        : Math.max(0, Math.min(max, Math.round(Number(raw) / schedule!.interval)));
-    };
-    const a = index(start, 0), b = index(end, max);
-    return <><Slider size="small" min={0} max={max} step={1} disableSwap
-      value={start === end ? a : [Math.min(a, b), Math.max(a, b)]}
+  function range(start: TimeField, end: TimeField, label: string, from: bigint, to: bigint, minimum = 1) {
+    const index = (time: bigint) => Math.min(max, Number((2n * time + plan.step) / (2n * plan.step)));
+    return <><Slider size="small" min={0} max={max} step={1} disableSwap sx={{ width: samplePosition(max) }}
+      value={start === end ? index(from) : [index(from), index(to)]}
       getAriaLabel={thumb => `${label}${start === end ? '' : thumb === 0 ? '起点' : '终点'}`}
       getAriaValueText={sampleText} valueLabelFormat={sampleText} valueLabelDisplay="auto"
       onChange={(_, value, thumb) => {
         const field = thumb === 0 ? start : end;
         const sample = typeof value === 'number' ? value : value[thumb];
-        const text = scheduledBoundary(schedule!.step, sample, start === end ? 'exact' : thumb === 0 ? 'floor' : 'ceil');
+        const text = scheduledBoundary(plan.step, sample, start === end ? 'exact' : thumb === 0 ? 'floor' : 'ceil');
         if (text === null) {
           setNotice({ field, value: fields.values[field], text: '该采样时刻超出可保存精度，已保留原终点。' });
           return;
         }
-        setNotice(text === scheduledTime(schedule!.step, sample) ? undefined
+        const next = { ...fields, values: { ...fields.values, [field]: text } };
+        if (start !== end && readRateWindow(next.values[start], next.values[end], plan, minimum).status !== 'valid') {
+          setNotice({ field, value: fields.values[field], text: `区间必须包含至少 ${minimum} 个计划点，已保留原边界。` });
+          return;
+        }
+        setNotice(text === scheduledTime(plan.step, sample) ? undefined
           : { field, value: text, text: '采样时刻超出可保存精度，区间已向外对齐，仍包含该点。' });
-        onChange?.({ ...fields, values: { ...fields.values, [field]: text } });
+        onChange?.(next);
       }} />
       {notice && (notice.field === start || notice.field === end) && fields.values[notice.field] === notice.value &&
         <Typography role="status" variant="caption" color="text.secondary">{notice.text}</Typography>}
     </>;
   }
 
+  function window(start: TimeField, end: TimeField, minimum: number, label: string, axisLabel: string, color: 'primary.main' | 'info.main') {
+    const selected = readRateWindow(fields.values[start], fields.values[end], plan, minimum);
+    const valid = selected.status === 'valid';
+    return <Stack spacing={0.5}>
+      <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+        <Typography variant="caption">{label}</Typography>
+        <Typography variant="caption" color={valid ? 'text.secondary' : 'error.main'}>
+          {valid ? `${selected.count.toLocaleString('zh-CN')} 个计划点`
+            : selected.status === 'too-few' ? `仅 ${selected.count} 个计划点，至少需要 ${minimum} 个` : '区间无效'}
+        </Typography>
+      </Stack>
+      {valid && <>
+        <Box aria-hidden sx={{ height: 8, borderBottom: 1, borderColor: 'divider', position: 'relative' }}>
+          <Box sx={{ position: 'absolute', insetBlockEnd: 0, left: `${position(selected.start)}%`,
+            width: `${position(selected.end - selected.start)}%`, height: 4, bgcolor: color, opacity: 0.4 }} />
+          {visibleSamples(selected.first, selected.last).map(index =>
+            <Box key={index} sx={{ position: 'absolute', insetBlockEnd: 0, left: samplePosition(index),
+              height: 6, borderLeft: 1, borderColor: color }} />)}
+        </Box>
+        <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+          {selected.first === selected.last ? sampleText(selected.first)
+            : `${sampleText(selected.first)} – ${sampleText(selected.last)}`}
+        </Typography>
+      </>}
+      {(selected.status === 'valid' || selected.status === 'too-few') &&
+        range(start, end, axisLabel, selected.start, selected.end, minimum)}
+    </Stack>;
+  }
+
+  const manual = active.manual ? rateTime(fields.values['rate.endpointSeconds']) : null;
+  const validManual = manual !== null && manual >= 0n && manual <= plan.end;
+
   return <Stack component="section" spacing={1.25} aria-label="计划采样预览" sx={{ mb: 2 }}>
     <Typography variant="subtitle2">{schedule.count.toLocaleString('zh-CN')} 个计划采样点</Typography>
     <Box aria-hidden sx={{ height: 8, borderBottom: 1, borderColor: 'divider', position: 'relative' }}>
-      <Box sx={{ position: 'absolute', insetBlock: 0, insetInlineStart: 0,
-        width: Math.min(100, max * schedule.interval / schedule.duration * 100) + '%',
-        display: 'flex', justifyContent: 'space-between' }}>
-        {Array.from({ length: Math.min(schedule.count, 32) }, (_, index) =>
-          <Box key={index} sx={{ borderLeft: 1, borderColor: 'text.secondary' }} />)}
-      </Box>
+      {visibleSamples(0, max).map(index =>
+        <Box key={index} sx={{ position: 'absolute', insetBlock: 0, left: samplePosition(index),
+          borderLeft: 1, borderColor: 'text.secondary' }} />)}
     </Box>
     <Stack direction="row" sx={{ justifyContent: 'space-between' }} spacing={1}>
       <Typography variant="caption">0 {unit}</Typography>
-      <Typography variant="caption">{durationInUnit(fields.values.durationSeconds, unit)} {unit}</Typography>
+      <Typography variant="caption" sx={{ textAlign: 'end', overflowWrap: 'anywhere' }}>
+        {durationInUnit(fields.values.durationSeconds, unit)} {unit}
+      </Typography>
     </Stack>
     <Typography variant="caption" color="text.secondary">采样间隔 {fields.values.intervalSeconds} s · 末点 {sampleText(max)}</Typography>
-    {onChange && active.slope && <Box><Typography variant="caption">斜率区间</Typography>
-      {range('rate.startSeconds', 'rate.endSeconds', '斜率轴')}</Box>}
-    {onChange && active.manual && <Box><Typography variant="caption">手动终点</Typography>
-      {range('rate.endpointSeconds', 'rate.endpointSeconds', '终点轴')}</Box>}
-    {onChange && active.baseline && <Box><Typography variant="caption">基线区间</Typography>
-      {range('rate.baselineStartSeconds', 'rate.baselineEndSeconds', '基线轴')}</Box>}
+    {onChange && active.slope && window('rate.startSeconds', 'rate.endSeconds', 2, '斜率区间', '斜率轴', 'primary.main')}
+    {onChange && active.manual && <Stack spacing={0.5}>
+      <Typography variant="caption">手动终点</Typography>
+      {validManual ? <>
+        <Box aria-hidden sx={{ height: 8, borderBottom: 1, borderColor: 'divider', position: 'relative' }}>
+          <Box sx={{ position: 'absolute', insetBlock: 0, borderLeft: 2, borderColor: 'primary.main',
+            left: `${position(manual)}%` }} />
+        </Box>
+        <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+          {durationInUnit(fields.values['rate.endpointSeconds'], unit)} {unit}
+          {manual % plan.step !== 0n && ' · 不在计划采样点上'}
+        </Typography>
+        {range('rate.endpointSeconds', 'rate.endpointSeconds', '终点轴', manual, manual)}
+      </> : <Typography variant="caption" color="error.main">终点无效</Typography>}
+    </Stack>}
+    {onChange && active.baseline && window('rate.baselineStartSeconds', 'rate.baselineEndSeconds', 1, '基线区间', '基线轴', 'info.main')}
     <Typography variant="caption" color="text.secondary">仅显示时间安排，未采集数据，不计算分析结果。</Typography>
   </Stack>;
 }
