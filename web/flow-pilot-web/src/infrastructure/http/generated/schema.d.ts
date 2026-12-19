@@ -891,6 +891,7 @@ export interface components {
       spectrumUvMinArguments: number;
       spectrumUvMaxArguments: number;
       previewMaxArguments: null | number;
+      previewSignature?: null | string;
       supportsOfflinePreview?: boolean;
     };
     EquationFunctionCatalogResponse: {

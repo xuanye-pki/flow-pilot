@@ -8,7 +8,8 @@ public sealed record EquationPreviewResult(
     string State, string Target, string? Shape = null, string? Scope = null, string? Unit = null,
     double? Scalar = null, IReadOnlyList<EquationPreviewRow>? Rows = null, EquationPreviewDiagnostic? Diagnostic = null);
 public sealed record EquationFunctionCapability(
-    string Name, string Category, int SpectrumUvMinArguments, int SpectrumUvMaxArguments, int? PreviewMaxArguments)
+    string Name, string Category, int SpectrumUvMinArguments, int SpectrumUvMaxArguments, int? PreviewMaxArguments,
+    string? PreviewSignature = null)
 {
     public bool SupportsOfflinePreview => PreviewMaxArguments.HasValue;
 }
@@ -16,7 +17,7 @@ public sealed record EquationFunctionCapability(
 /// <summary>Versioned offline numeric method preview; never a Workflow V1 or runtime result.</summary>
 public static class MethodEquationPreview
 {
-    public const string Version = "equation-numeric-preview/2";
+    public const string Version = "equation-numeric-preview/3";
     public const int MaxRowsPerOperand = 128;
 
     public static IReadOnlyList<EquationFunctionCapability> Functions => Domain.NumericEquationCatalog.Functions;

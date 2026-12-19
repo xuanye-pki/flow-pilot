@@ -15,9 +15,9 @@ public sealed partial class MethodApiTests
         using var client = fixture.CreateClient();
 
         var catalog = (await client.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/equation-functions"))!;
-        Assert.Equal("equation-numeric-preview/2", catalog["version"]!.GetValue<string>());
+        Assert.Equal("equation-numeric-preview/3", catalog["version"]!.GetValue<string>());
         Assert.Equal(47, catalog["functions"]!.AsArray().Count);
-        Assert.Equal(24, catalog["functions"]!.AsArray().Count(item => item!["supportsOfflinePreview"]!.GetValue<bool>()));
+        Assert.Equal(27, catalog["functions"]!.AsArray().Count(item => item!["supportsOfflinePreview"]!.GetValue<bool>()));
 
         var step = ProcessingStep("Equation", Guid.Parse("697780b6-b581-477a-b1f5-74bebd843258"));
         step["parameters"]!["variableName"] = "Estimate";
@@ -78,6 +78,76 @@ public sealed partial class MethodApiTests
             new { expectedDraftVersion = 3, requestId = Guid.NewGuid() });
         Assert.Equal(HttpStatusCode.BadRequest, publish.StatusCode);
         Assert.Equal((0, 0), await fixture.CountPublicationRowsAsync(id));
+    }
+
+    [Fact]
+    public async Task NumericSeriesOnlySignaturesReopenAndDistinguishMissingInvalidAndValidZero()
+    {
+        var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connection)) return;
+        await using var fixture = await MethodApiFixture.StartAsync(connection);
+        using var client = fixture.CreateClient();
+        var methodsCatalog = (await client.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/equation-functions"))!;
+        var functions = methodsCatalog["functions"]!.AsArray();
+        Assert.Equal("Numeric series, unitless scalar position", functions.Single(item => item!["name"]!.GetValue<string>() == "Index")!["previewSignature"]!.GetValue<string>());
+        Assert.False(functions.Single(item => item!["name"]!.GetValue<string>() == "Yval")!["supportsOfflinePreview"]!.GetValue<bool>());
+
+        var step = ProcessingStep("Equation", Guid.NewGuid());
+        step["equation"] = JsonNode.Parse("""
+            {"kind":"Formula","text":"  Gradient([X],[Y])  ","operands":[
+               {"name":"X","shape":"NumericSeries","scope":"Standard"},
+               {"name":"Y","shape":"NumericSeries","scope":"Standard"}]}
+            """);
+        var configuration = WithProcessing(ProcessingScan(), new(step));
+        using var save = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Numeric regression", configuration });
+        Assert.Equal(HttpStatusCode.Created, save.StatusCode);
+        var saved = (await save.Content.ReadFromJsonAsync<JsonObject>())!;
+        var methodId = saved["methodId"]!.GetValue<Guid>();
+        await using var secondHost = await fixture.ReopenAsync();
+        using var second = secondHost.CreateClient();
+        var reopened = (await second.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{methodId}"))!;
+        var equation = reopened["configuration"]!["processing"]!["preProcessChain"]![0]!["equation"]!.AsObject();
+        Assert.Equal("  Gradient([X],[Y])  ", equation["text"]!.GetValue<string>());
+        var values = JsonNode.Parse("""
+            [{"name":"X","rows":[{"sampleId":"s4","value":4},{"sampleId":"s2","value":2},{"sampleId":"s1","value":1},{"sampleId":"s3","value":null}]},
+             {"name":"Y","rows":[{"sampleId":"s1","value":10},{"sampleId":"s3","value":30},{"sampleId":"s2","value":null},{"sampleId":"s4","value":40}]}]
+            """)!.AsArray();
+        async Task<JsonObject> Preview(JsonObject definition, JsonArray operands)
+        {
+            using var post = await second.PostAsJsonAsync($"{MethodsUrl}/equation-preview", new { equation = definition, values = operands });
+            Assert.Equal(HttpStatusCode.OK, post.StatusCode);
+            return (await post.Content.ReadFromJsonAsync<JsonObject>())!;
+        }
+        var gradient = await Preview(equation, values);
+        Assert.Equal("StandardCustom", gradient["target"]!.GetValue<string>());
+        Assert.Equal(10d, gradient["scalar"]!.GetValue<double>(), 12);
+
+        var constant = values.DeepClone().AsArray();
+        foreach (var row in constant[1]!["rows"]!.AsArray()) row!["value"] = 100000000000000.1d;
+        var zero = await Preview(equation, constant);
+        Assert.Equal("Ready", zero["state"]!.GetValue<string>());
+        Assert.Equal(0d, zero["scalar"]!.GetValue<double>());
+        var candidate = equation.DeepClone().AsObject();
+        candidate["text"] = "  Gradient([Y],[X])";
+        var invalid = await Preview(candidate, constant);
+        Assert.Null(invalid["scalar"]);
+        Assert.Equal("UndefinedGradient", invalid["diagnostic"]!["code"]!.GetValue<string>());
+        Assert.Equal(2, invalid["diagnostic"]!["start"]!.GetValue<int>());
+
+        candidate["text"] = "Correl([X],[Y])";
+        Assert.Equal("UndefinedCorrelation", (await Preview(candidate, constant))["diagnostic"]!["code"]!.GetValue<string>());
+        candidate["text"] = "Correl([Y],[X])";
+        Assert.Equal("UndefinedCorrelation", (await Preview(candidate, constant))["diagnostic"]!["code"]!.GetValue<string>());
+
+        candidate["text"] = "Index([Y], 2.5)";
+        var missing = await Preview(candidate, values);
+        Assert.Null(missing["scalar"]);
+        Assert.Equal("MissingNumericValue", missing["diagnostic"]!["code"]!.GetValue<string>());
+        candidate["text"] = "Index([Y], 3.5)";
+        Assert.Equal(40d, (await Preview(candidate, values))["scalar"]!.GetValue<double>());
+        Assert.True(JsonNode.DeepEquals(reopened, await second.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{methodId}")));
+        Assert.DoesNotContain("\"s4\"", string.Join(' ', (await fixture.ReadDraftVersionsAsync(methodId)).Select(row => row.Configuration)));
+        Assert.Equal((0, 0), await fixture.CountPublicationRowsAsync(methodId));
     }
 
     [Fact]

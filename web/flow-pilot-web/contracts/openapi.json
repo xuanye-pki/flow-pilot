@@ -5242,6 +5242,12 @@
             ],
             "format": "int32"
           },
+          "previewSignature": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "supportsOfflinePreview": {
             "type": "boolean"
           }
