@@ -20,6 +20,7 @@ import { requireData } from '../../../infrastructure/http/apiError';
 import type { components } from '../../../infrastructure/http/generated/schema';
 import { FormGrid } from '../../../shared/ui/forms/FormLayout';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
+import { EquationOperandEditor } from './EquationOperandEditor';
 import { maxSpectrumPreviewBytes, readPreviewNumber, readSpectrumPreviewCsv, type SpectrumPreviewTrace } from './equationSpectrumCsv';
 
 type Formula = components['schemas']['MethodEquationDefinition'];
@@ -196,10 +197,8 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
   }
 
   return <Stack spacing={1.25}>
-    <TextField fullWidth multiline minRows={3} maxRows={8} size="small" label="Formula" inputRef={input}
-      value={definition.text} onChange={(event) => edit({ ...definition, text: event.target.value })}
-      error={Boolean(fieldError)} helperText={fieldError} sx={formControlSx}
-      slotProps={{ htmlInput: { maxLength: 512, spellCheck: false, 'data-processing-field': 'equation' } }} />
+    <EquationOperandEditor text={definition.text} operands={definition.operands} input={input}
+      fieldError={fieldError} onChange={(text) => edit({ ...definition, text })} />
     <Stack direction="row" sx={{ justifyContent: 'space-between', gap: 0.5, flexWrap: 'wrap' }}>
       <Button size="small" variant="outlined" startIcon={<AddIcon />} disabled={definition.operands.length >= 12}
         onClick={() => edit({ ...definition, operands: [

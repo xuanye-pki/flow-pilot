@@ -1,0 +1,105 @@
+import { useRef, useState } from 'react';
+import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { EquationOperandEditor } from './EquationOperandEditor';
+
+function renderEditor(initial = '') {
+  const changed = vi.fn();
+  const forwarded = vi.fn();
+  function Fixture() {
+    const [text, setText] = useState(initial);
+    const input = useRef<HTMLTextAreaElement>(null);
+    return <div onKeyDown={forwarded}>
+      <EquationOperandEditor text={text} operands={[{ name: 'Alpha' }, { name: 'Beta' }]} input={input}
+        onChange={(next) => { setText(next); changed(next); }} />
+      <button>Next field</button>
+    </div>;
+  }
+  render(<Fixture />);
+  return { field: screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Formula' }), changed, forwarded, user: userEvent.setup() };
+}
+
+describe('Equation Formula completion', () => {
+  it('pairs brackets and accepts the active option once with Tab, retaining focus and exact caret', async () => {
+    const { field, changed, user } = renderEditor();
+    await user.click(field);
+    await user.keyboard('[[');
+    expect(field.value).toBe('[]');
+    expect(field.selectionStart).toBe(1);
+    const choices = screen.getByRole('listbox', { name: 'Formula input completions' });
+    expect(field).toHaveAttribute('aria-controls', choices.id);
+    await user.keyboard('{ArrowUp}');
+    const option = screen.getByRole('option', { name: '[Beta]', selected: true });
+    expect(field).toHaveAttribute('aria-activedescendant', option.id);
+    changed.mockClear();
+    await user.tab();
+    expect(changed.mock.calls).toEqual([['[Beta]']]);
+    expect(field).toHaveFocus();
+    expect(field.selectionStart).toBe(6);
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Next field' })).toHaveFocus();
+  });
+
+  it('dismisses on Escape without modifying text or bubbling, and does not capture ordinary Tab', async () => {
+    const { field, user, changed, forwarded } = renderEditor();
+    await user.click(field);
+    await user.keyboard('[[Al');
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    changed.mockClear();
+    forwarded.mockClear();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(field.value).toBe('[Al]');
+    expect(changed).not.toHaveBeenCalled();
+    expect(forwarded).not.toHaveBeenCalled();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Next field' })).toHaveFocus();
+  });
+
+  it('preserves shifted navigation and dismissal while matching literal brackets on shifted layouts', async () => {
+    const { field, user, changed, forwarded } = renderEditor();
+    await user.click(field);
+    expect(fireEvent.keyDown(field, { key: '[', shiftKey: true })).toBe(false);
+    expect(field.value).toBe('[]');
+    expect(screen.getByRole('option', { name: '[Alpha]', selected: true })).toBeInTheDocument();
+    changed.mockClear();
+    forwarded.mockClear();
+    for (const key of ['ArrowUp', 'ArrowDown', 'Tab', 'Enter', 'Escape', 'Backspace']) {
+      expect(fireEvent.keyDown(field, { key, shiftKey: true })).toBe(true);
+    }
+    expect(forwarded).toHaveBeenCalledTimes(6);
+    expect(changed).not.toHaveBeenCalled();
+    expect(screen.getByRole('option', { name: '[Alpha]', selected: true })).toBeInTheDocument();
+  });
+
+  it('allows IME and modifiers to keep native behavior and accepts Enter only with a match', async () => {
+    const { field, user, changed } = renderEditor();
+    await user.click(field);
+    await user.keyboard('[[');
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    changed.mockClear();
+    expect(fireEvent.keyDown(field, { key: 'Enter', shiftKey: true })).toBe(true);
+    expect(fireEvent.keyDown(field, { key: 'Enter', ctrlKey: true })).toBe(true);
+    fireEvent.compositionStart(field);
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(fireEvent.keyDown(field, { key: 'Enter', isComposing: true })).toBe(true);
+    expect(changed).not.toHaveBeenCalled();
+    fireEvent.compositionEnd(field);
+    await user.keyboard('Be{Enter}');
+    expect(field.value).toBe('[Beta]');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(fireEvent.keyDown(field, { key: 'Enter' })).toBe(true);
+  });
+
+  it('retains unrecognized text and leaves Tab native if there is no match', async () => {
+    const { field, user } = renderEditor();
+    await user.click(field);
+    await user.keyboard('[[unknown');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    await user.tab();
+    expect(field.value).toBe('[unknown]');
+    expect(screen.getByRole('button', { name: 'Next field' })).toHaveFocus();
+  });
+});
