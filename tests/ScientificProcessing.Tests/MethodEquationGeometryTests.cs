@@ -448,6 +448,18 @@ public sealed class MethodEquationGeometryTests
         Refuses("MaxHt([curve], 250, 260, 250)", huge, "Invalid", "NonFiniteResult", 0, 5);
     }
 
+    [Fact]
+    public void CallerSuppliedSpectrumUsesTheSameNativeEvaluatorWithoutChangingNumericCatalogue()
+    {
+        SpectralPreviewPoint[] points = [new(252, 5), new(250, 1)];
+        var sample = MethodEquationPreview.EvaluateSpectrum("Yval([curve], 251)", "curve", "%T", points);
+        Assert.Equal("Ready", sample.State);
+        Assert.Equal(3d, sample.Scalar);
+        Assert.Equal("%T", sample.Unit);
+        Assert.Equal("FunctionUnavailable", MethodEquationPreview.Evaluate("Yval([curve], 251)", []).Diagnostic!.Code);
+        Assert.Equal(27, MethodEquationPreview.Functions.Count(spec => spec.SupportsOfflinePreview));
+    }
+
     private static void AssertScalar(string formula, SpectralPreviewReference input, double expected, string unit, int precision = 12)
     {
         var result = Evaluate(formula, input);

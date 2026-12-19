@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Activity, useState } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -174,5 +174,90 @@ describe('Method Equation offline authoring', () => {
     expect(screen.getByRole('row', { name: 'Index Spectroscopy Numeric series, unitless scalar position' })).toBeInTheDocument();
     expect(screen.getByText('Trigonometric angles are in radians. Atan2 takes y, then x.')).toBeInTheDocument();
     expect(get).toHaveBeenCalledWith('/api/methods/equation-functions');
+  });
+});
+
+function selectCsv(container: HTMLElement, text: string, name = 'temporary.csv') {
+  const bytes = new TextEncoder().encode(text);
+  const file = new File([bytes], name, { type: 'text/csv' });
+  Object.defineProperty(file, 'arrayBuffer', { value: () => Promise.resolve(bytes.buffer) });
+  fireEvent.change(container.querySelector('input[type=file]')!, { target: { files: [file] } });
+}
+
+describe('Method Equation temporary spectrum preview', () => {
+  it('opts in without changing the draft, sends only bounded typed points, and focuses the preview formula', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const { container } = editor(onChange);
+    expect(screen.queryByRole('textbox', { name: 'Preview formula' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Preview a CSV spectrum' }));
+    expect(screen.getByRole('button', { name: 'Calculate Spectrum Preview' })).toBeDisabled();
+    const formula = screen.getByRole('textbox', { name: 'Preview formula' }) as HTMLTextAreaElement;
+    fireEvent.change(formula, { target: { value: '  Yval([Spectrum], 520)' } });
+    selectCsv(container, 'wavelength_nm,percent_transmittance\n540,18.5\n520,-0', 'not-transmitted.csv');
+    expect(await screen.findByText('not-transmitted.csv · 2 points · nm / %T')).toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalled();
+    post.mockResolvedValueOnce({ data: { state: 'Ready', target: 'SampleCustom', unit: '%T', scalar: 18.5 } });
+    await user.click(screen.getByRole('button', { name: 'Calculate Spectrum Preview' }));
+    expect(await screen.findByText('SampleCustom · %T')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('18.5');
+    expect(post.mock.lastCall?.[0]).toBe('/api/methods/equation-spectrum-preview');
+    const request = post.mock.lastCall?.[1];
+    expect(Object.keys(request.body)).toEqual(['formula', 'operandName', 'yUnit', 'points']);
+    const wire = request.bodySerializer(request.body);
+    expect(wire).not.toContain('not-transmitted.csv');
+    expect(JSON.parse(wire)).toEqual({ formula: '  Yval([Spectrum], 520)', operandName: 'Spectrum', yUnit: '%T',
+      points: [{ x: 540, y: 18.5 }, { x: 520, y: -0 }] });
+
+    post.mockResolvedValueOnce({ data: { state: 'Invalid', diagnostic: {
+      code: 'SpectrumWavelengthOutsideRange', message: 'Out of range.', length: 3, start: 19,
+    } } });
+    await user.click(screen.getByRole('button', { name: 'Calculate Spectrum Preview' }));
+    await user.click(await screen.findByRole('button', { name: 'Go to formula' }));
+    expect(formula).toHaveFocus();
+    expect([formula.selectionStart, formula.selectionEnd]).toEqual([19, 22]);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('invalidates a replaced trace instead of calculating the previous file', async () => {
+    const user = userEvent.setup();
+    const { container } = editor();
+    await user.click(screen.getByRole('button', { name: 'Preview a CSV spectrum' }));
+    selectCsv(container, 'wavelength_nm,absorbance\n260,.4');
+    expect(await screen.findByText('temporary.csv · 1 point · nm / A')).toBeInTheDocument();
+    let resolve: (value: object) => void = () => {};
+    post.mockReturnValueOnce(new Promise((complete) => { resolve = complete; }));
+    await user.click(screen.getByRole('button', { name: 'Calculate Spectrum Preview' }));
+    const signal = post.mock.lastCall?.[1].signal;
+    selectCsv(container, 'wavelength_nm,absorbance\n260,.4\n260,.6', 'invalid.csv');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Line 3:');
+    expect(screen.getByRole('button', { name: 'Calculate Spectrum Preview' })).toBeDisabled();
+    expect(screen.queryByText('temporary.csv', { exact: false })).not.toBeInTheDocument();
+    expect(signal.aborted).toBe(true);
+    resolve({ data: { state: 'Ready', scalar: 7.75 } });
+    await waitFor(() => expect(screen.queryByText('7.75')).not.toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'Close CSV preview' }));
+    expect(screen.getByRole('button', { name: 'Calculate Equation Preview' })).toBeEnabled();
+  });
+
+  it('discards the temporary trace and formula when Workbench hides a live tab', async () => {
+    const user = userEvent.setup();
+    const section = (mode: 'visible' | 'hidden') => <Activity mode={mode}>
+      <ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
+        value={{ preProcessChain: [legacy], postProcessChain: [] }} onChange={vi.fn()} fieldErrors={{}} />
+    </Activity>;
+    const view = render(section('visible'));
+    await user.click(screen.getByRole('button', { name: 'Preview a CSV spectrum' }));
+    const formula = screen.getByRole('textbox', { name: 'Preview formula' });
+    fireEvent.change(formula, { target: { value: 'Height([Spectrum], 350)' } });
+    selectCsv(view.container, 'wavelength_nm,absorbance\n260,.4');
+    expect(await screen.findByText('temporary.csv · 1 point · nm / A')).toBeInTheDocument();
+    view.rerender(section('hidden'));
+    view.rerender(section('visible'));
+    expect(screen.queryByRole('textbox', { name: 'Preview formula' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Preview a CSV spectrum' }));
+    expect(screen.getByRole('textbox', { name: 'Preview formula' })).toHaveValue('Yval([Spectrum], 520)');
+    expect(screen.getByRole('button', { name: 'Calculate Spectrum Preview' })).toBeDisabled();
   });
 });

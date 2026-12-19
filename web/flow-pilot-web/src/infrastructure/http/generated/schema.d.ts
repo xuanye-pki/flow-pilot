@@ -353,6 +353,16 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/methods/equation-spectrum-preview": {
+    post: operations["PreviewMethodEquationSpectrum"];
+    get?: never;
+    put?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/methods/{methodId}/archive-preview": {
     get: operations["GetMethodArchivePreview"];
     put?: never;
@@ -931,6 +941,16 @@ export interface components {
       sampleId: string;
       value: null | number;
       diagnostic?: null | components["schemas"]["EquationPreviewDiagnostic"];
+    };
+    EquationSpectrumPreviewPoint: {
+      x: number;
+      y: number;
+    };
+    EquationSpectrumPreviewRequest: {
+      formula: string;
+      operandName: string;
+      yUnit: "A" | "%T";
+      points: components["schemas"]["EquationSpectrumPreviewPoint"][];
     };
     ExecutedStepVersion: {
       processorId: string;
@@ -4101,6 +4121,51 @@ export interface operations {
         content: {
           "application/json": components["schemas"]["ApiErrorResponse"];
         };
+      };
+    };
+  };
+  PreviewMethodEquationSpectrum: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["EquationSpectrumPreviewRequest"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["EquationPreviewResult"];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      415: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
     };
   };

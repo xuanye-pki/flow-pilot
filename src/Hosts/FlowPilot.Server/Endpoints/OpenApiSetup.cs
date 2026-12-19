@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
 using FlowPilot.HostRuntime;
 using FlowPilot.Modules.Methods.Contracts;
@@ -79,6 +80,13 @@ public static class OpenApiSetup
 
             options.AddSchemaTransformer(async (schema, context, ct) =>
             {
+                if (context.JsonTypeInfo.Type == typeof(MethodEquationPreviewEndpoints.EquationSpectrumPreviewRequest) &&
+                    schema.Properties?.TryGetValue("yUnit", out var spectrumUnit) == true && spectrumUnit is OpenApiSchema ordinateUnit)
+                {
+                    ordinateUnit.Enum = MethodEquationPreviewEndpoints.SpectrumPreviewUnits
+                        .Select(value => (JsonNode)JsonValue.Create(value)!).ToList();
+                }
+
                 if (context.JsonTypeInfo.Type == typeof(MethodValidationIssue) &&
                     schema.Properties?.TryGetValue("severity", out var issueSeverity) == true &&
                     issueSeverity is OpenApiSchema severity)
