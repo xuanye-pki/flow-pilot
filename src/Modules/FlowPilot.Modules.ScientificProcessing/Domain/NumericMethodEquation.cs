@@ -5,6 +5,8 @@ namespace FlowPilot.Modules.ScientificProcessing.Domain;
 
 internal static class NumericMethodEquation
 {
+    private const double WavelengthWindowTolerance = 1e-6;
+
     public static EquationPreviewResult Evaluate(string formula, IReadOnlyList<EquationPreviewInput> inputs) =>
         Evaluate(formula, tree => Calculate(tree, inputs.ToDictionary(input => input.Name, StringComparer.OrdinalIgnoreCase)));
 
@@ -68,15 +70,25 @@ internal static class NumericMethodEquation
     private static Value CalculateGeometry(Node tree, string operandName, string datasetName, SpectralPreviewReference input)
     {
         if (tree is not Call call || !NumericEquationCatalog.ByName.TryGetValue(call.Name, out var function) ||
-            function.Name is not ("Npts" or "Start" or "End" or "Interval" or "Yval" or "Ymax" or "Ymin" or "XYmax" or "XYmin"))
+            function.Name is not ("Npts" or "Start" or "End" or "Interval" or "Yval" or "Ymax" or "Ymin" or "XYmax" or "XYmin" or "Area" or "Xval"))
             throw Error(tree.Span, "SpectrumGeometrySignatureUnavailable",
-                "Use one supported spectrum geometry or extrema call with an explicit spectrum operand.", "Unsupported");
-        var isYval = function.Name == "Yval";
-        var isExtremum = function.Name is "Ymax" or "Ymin" or "XYmax" or "XYmin";
-        if (isExtremum ? call.Arguments.Length is not (1 or 3) : call.Arguments.Length != (isYval ? 2 : 1))
-            throw Error(call.Span, "WrongArgumentCount", isExtremum
-                ? $"{function.Name} requires a spectrum operand and either both wavelength limits or neither."
-                : isYval ? "Yval requires a spectrum operand and a wavelength in nm." : $"{function.Name} requires one spectrum operand.");
+                "Use one supported call with an explicit spectrum operand.", "Unsupported");
+        var length = call.Arguments.Length;
+        if (function.Name == "Area" && length is 4 or 5)
+            throw Error(call.Span, "SpectrumAreaBaselineUnavailable", "This preview supports only zero-baseline Area.", "Unsupported");
+        if (function.Name == "Xval" && length is 5 or 6)
+            throw Error(call.Span, "SpectrumCrossingDirectionUnavailable",
+                "This preview supports only the default Xval direction and interpolation.", "Unsupported");
+        var (validArity, hint) = function.Name switch
+        {
+            "Ymax" or "Ymin" or "XYmax" or "XYmin" => (length is 1 or 3, "a spectrum and either both wavelength limits or neither"),
+            "Yval" => (length == 2, "a spectrum and a wavelength in nm"),
+            "Area" => (length == 3, "a spectrum and both wavelength limits"),
+            "Xval" => (length is 2 or 4, "a spectrum, an ordinate and either both wavelength limits or neither"),
+            _ => (length == 1, "one spectrum operand"),
+        };
+        if (!validArity)
+            throw Error(call.Span, "WrongArgumentCount", $"{function.Name} requires {hint}.");
         if (call.Arguments[0] is not Variable variable)
             throw Error(call.Arguments[0].Span, "SpectrumGeometryOperandRequired", "Choose a spectrum operand in brackets.");
         if (!string.Equals(variable.Name, operandName, StringComparison.OrdinalIgnoreCase))
@@ -95,12 +107,16 @@ internal static class NumericMethodEquation
             };
 
         var points = spectrum.Points;
-        if (isExtremum)
+        if (function.Name is "Ymax" or "Ymin" or "XYmax" or "XYmin")
             return ReadExtremum(call, function.Name, input.XUnit, input.YUnit, points);
-        if (isYval)
+        if (function.Name == "Area")
+            return ReadArea(call, input.XUnit, input.YUnit, points);
+        if (function.Name == "Xval")
+            return ReadCrossing(call, input.XUnit, points);
+        if (function.Name == "Yval")
         {
             var coordinate = call.Arguments[1];
-            var x = WavelengthLiteral(coordinate) ??
+            var x = FiniteLiteral(coordinate) ??
                 throw Error(coordinate.Span, "SpectrumWavelengthLiteralRequired", "Enter a numeric wavelength in nm.");
             var y = SpectralFilters.ReadContinuousOrdinate(points, x, allowLegacyBoundaryInterpolation: false);
             return new(null, input.YUnit, false, y is { } sampled ? Finite(sampled, coordinate.Span) :
@@ -121,54 +137,116 @@ internal static class NumericMethodEquation
         return new(null, function.Name == "Npts" ? null : input.XUnit, false, Finite(result, call.Span));
     }
 
-    private static double? WavelengthLiteral(Node node) => node switch
+    private static double? FiniteLiteral(Node node) => node switch
     {
         Constant value => value.Value,
         Unary { Operand: Constant value, Operator: var sign } => sign == '-' ? -value.Value : value.Value,
         _ => null,
     };
 
-    private static Value ReadExtremum(Call call, string function, string xUnit, string yUnit,
-        IReadOnlyList<SpectralPreviewPoint> points)
+    private static (double Lo, double Hi) ReadWindow(Node loArg, Node hiArg, IReadOnlyList<SpectralPreviewPoint> points)
     {
-        const double tolerance = 1e-6;
-        var hasWindow = call.Arguments.Length == 3;
-        var reverse = hasWindow && points[0].X > points[^1].X;
-        double lo = double.NegativeInfinity, hi = double.PositiveInfinity;
-        if (hasWindow)
-        {
-            var loArg = call.Arguments[1];
-            var hiArg = call.Arguments[2];
-            lo = Limit(loArg);
-            hi = Limit(hiArg);
-            if (lo > hi) (lo, hi, loArg, hiArg) = (hi, lo, hiArg, loArg);
-            var left = reverse ? points[^1].X : points[0].X;
-            var right = reverse ? points[0].X : points[^1].X;
-            // Use represented distance, not lo/hi +/- tolerance (which can round outward).
-            if (left - lo > tolerance) throw Outside(loArg);
-            if (hi - right > tolerance) throw Outside(hiArg);
-        }
+        var lo = Limit(loArg);
+        var hi = Limit(hiArg);
+        if (lo > hi) (lo, hi, loArg, hiArg) = (hi, lo, hiArg, loArg);
+        var left = Math.Min(points[0].X, points[^1].X);
+        var right = Math.Max(points[0].X, points[^1].X);
+        // Use represented distance, not lo/hi +/- tolerance (which can round outward).
+        if (left - lo > WavelengthWindowTolerance) throw Outside(loArg);
+        if (hi - right > WavelengthWindowTolerance) throw Outside(hiArg);
+        return (lo, hi);
 
-        SpectralPreviewPoint? best = null;
-        var maximum = function is "Ymax" or "XYmax";
-        // Unbounded ties retain stored order; a window is visited in increasing X as in the fixed reference.
+        static double Limit(Node arg) => FiniteLiteral(arg) ??
+            throw Error(arg.Span, "SpectrumWindowLimitLiteralRequired", "Enter a numeric wavelength limit in nm.");
+        static FormulaError Outside(Node arg) =>
+            Error(arg.Span, "SpectrumWindowOutsideRange", "The wavelength window extends outside the supplied spectrum.");
+    }
+
+    private static IEnumerable<SpectralPreviewPoint> StoredPoints(
+        IReadOnlyList<SpectralPreviewPoint> points, (double Lo, double Hi)? window)
+    {
+        // The pin preserves stored order when unbounded; a window is visited in increasing X.
+        var reverse = window.HasValue && points[0].X > points[^1].X;
         for (var i = 0; i < points.Count; i++)
         {
             var point = points[reverse ? points.Count - i - 1 : i];
-            if (lo - point.X > tolerance || point.X - hi > tolerance) continue;
+            if (window is { } bounds && (bounds.Lo - point.X > WavelengthWindowTolerance ||
+                point.X - bounds.Hi > WavelengthWindowTolerance)) continue;
+            yield return point;
+        }
+    }
+
+    private static Value ReadExtremum(Call call, string function, string xUnit, string yUnit,
+        IReadOnlyList<SpectralPreviewPoint> points)
+    {
+        var window = call.Arguments.Length == 3 ? ReadWindow(call.Arguments[1], call.Arguments[2], points) : ((double, double)?)null;
+        SpectralPreviewPoint? best = null;
+        var maximum = function is "Ymax" or "XYmax";
+        foreach (var point in StoredPoints(points, window))
             if (best is null || (maximum ? point.Y!.Value > best.Y!.Value : point.Y!.Value < best.Y!.Value))
                 best = point;
-        }
         if (best is null)
             throw Error(call.Span, "SpectrumWindowHasNoPoints", "The wavelength window contains no stored spectrum points.");
 
         var returnX = function is "XYmax" or "XYmin";
         return new(null, returnX ? xUnit : yUnit, false, Finite(returnX ? best.X : best.Y!.Value, call.Span));
+    }
 
-        static double Limit(Node arg) => WavelengthLiteral(arg) ??
-            throw Error(arg.Span, "SpectrumWindowLimitLiteralRequired", "Enter a numeric wavelength limit in nm.");
-        static FormulaError Outside(Node arg) =>
-            Error(arg.Span, "SpectrumWindowOutsideRange", "The wavelength window extends outside the supplied spectrum.");
+    private static Value ReadArea(Call call, string xUnit, string yUnit, IReadOnlyList<SpectralPreviewPoint> points)
+    {
+        var (lo, hi) = ReadWindow(call.Arguments[1], call.Arguments[2], points);
+        var reverse = points[0].X > points[^1].X;
+        SpectralPreviewPoint At(int index) => points[reverse ? points.Count - index - 1 : index];
+        // An endpoint admitted by tolerance can snap to the true support, never extend it.
+        lo = Math.Max(lo, At(0).X);
+        hi = Math.Min(hi, At(points.Count - 1).X);
+        if (hi <= lo)
+            throw Error(call.Span, "SpectrumAreaRequiresWidth", "Area requires a positive-width window within the spectrum.");
+
+        double area = 0;
+        for (var i = 1; i < points.Count; i++)
+        {
+            var a = At(i - 1);
+            var b = At(i);
+            if (a.X >= hi) break;
+            var left = Math.Max(lo, a.X);
+            var right = Math.Min(hi, b.X);
+            if (left >= right) continue;
+            // Only clipped bounds inside a real segment need interpolation; keep exact stored endpoint values.
+            var ya = left == a.X ? a.Y!.Value : SpectralFilters.LinearOrdinate(a, b, left);
+            var yb = right == b.X ? b.Y!.Value : SpectralFilters.LinearOrdinate(a, b, right);
+            area += (right - left) * .5 * (ya + yb);
+        }
+        return new(null, $"{yUnit}·{xUnit}", false, Finite(area, call.Span));
+    }
+
+    private static Value ReadCrossing(Call call, string xUnit, IReadOnlyList<SpectralPreviewPoint> points)
+    {
+        var ordinate = call.Arguments[1];
+        var level = FiniteLiteral(ordinate) ??
+            throw Error(ordinate.Span, "SpectrumCrossingOrdinateLiteralRequired", "Enter a numeric ordinate in the spectrum's native unit.");
+        var window = call.Arguments.Length == 4 ? ReadWindow(call.Arguments[2], call.Arguments[3], points) : ((double, double)?)null;
+
+        SpectralPreviewPoint? previous = null;
+        foreach (var point in StoredPoints(points, window))
+        {
+            if (previous is { } a)
+            {
+                var previousY = a.Y!.Value;
+                var y = point.Y!.Value;
+                if ((previousY <= level && level <= y) || (y <= level && level <= previousY))
+                {
+                    var delta = y - previousY;
+                    var x = Math.Abs(delta) < 1e-12 || previousY == level ? a.X :
+                        y == level ? point.X :
+                        double.IsFinite(delta) ? a.X + (level - previousY) / delta * (point.X - a.X) : double.NaN;
+                    return new(null, xUnit, false, Finite(x, ordinate.Span));
+                }
+            }
+            previous = point;
+        }
+        return new(null, xUnit, false, new(null, ordinate.Span.Issue("SpectrumCrossingNotFound",
+            "No adjacent stored points cross the requested ordinate.")));
     }
 
     private static Value Calculate(Node node, IReadOnlyDictionary<string, EquationPreviewInput> inputs)
