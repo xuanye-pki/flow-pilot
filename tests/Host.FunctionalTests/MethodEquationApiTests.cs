@@ -15,9 +15,9 @@ public sealed partial class MethodApiTests
         using var client = fixture.CreateClient();
 
         var catalog = (await client.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/equation-functions"))!;
-        Assert.Equal("equation-numeric-preview/1", catalog["version"]!.GetValue<string>());
+        Assert.Equal("equation-numeric-preview/2", catalog["version"]!.GetValue<string>());
         Assert.Equal(47, catalog["functions"]!.AsArray().Count);
-        Assert.Equal(11, catalog["functions"]!.AsArray().Count(item => item!["supportsOfflinePreview"]!.GetValue<bool>()));
+        Assert.Equal(24, catalog["functions"]!.AsArray().Count(item => item!["supportsOfflinePreview"]!.GetValue<bool>()));
 
         var step = ProcessingStep("Equation", Guid.Parse("697780b6-b581-477a-b1f5-74bebd843258"));
         step["parameters"]!["variableName"] = "Estimate";
@@ -78,6 +78,31 @@ public sealed partial class MethodApiTests
             new { expectedDraftVersion = 3, requestId = Guid.NewGuid() });
         Assert.Equal(HttpStatusCode.BadRequest, publish.StatusCode);
         Assert.Equal((0, 0), await fixture.CountPublicationRowsAsync(id));
+    }
+
+    [Fact]
+    public async Task TrigPreviewKeepsSignedZeroAndDoesNotTreatLabelsAsNumericContent()
+    {
+        var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connection)) return;
+        await using var fixture = await MethodApiFixture.StartAsync(connection);
+        using var client = fixture.CreateClient();
+        const string body = """
+            {"equation":{"kind":"Formula","text":"Atan2([Y \"SIGNED_ZERO\"], -1)","operands":[
+              {"name":"Y \"SIGNED_ZERO\"","shape":"NumericSeries","scope":"Sample"}]},
+             "values":[{"name":"Y \"SIGNED_ZERO\"","scalar":null,"rows":[
+              {"sampleId":"row \"SIGNED_ZERO\"","value":-0.0},{"sampleId":"pos","value":0.0},{"sampleId":"missing","value":null}]}]}
+            """;
+        using var content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
+        using var preview = await client.PostAsync($"{MethodsUrl}/equation-preview", content);
+        Assert.Equal(HttpStatusCode.OK, preview.StatusCode);
+        var result = (await preview.Content.ReadFromJsonAsync<JsonObject>())!;
+        var rows = result["rows"]!.AsArray();
+        Assert.Equal("row \"SIGNED_ZERO\"", rows[0]!["sampleId"]!.GetValue<string>());
+        Assert.Equal(-Math.PI, rows[0]!["value"]!.GetValue<double>(), 12);
+        Assert.Equal(Math.PI, rows[1]!["value"]!.GetValue<double>(), 12);
+        Assert.Equal("MissingNumericValue", rows[2]!["diagnostic"]!["code"]!.GetValue<string>());
+        Assert.Empty((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
     }
 
     [Theory]

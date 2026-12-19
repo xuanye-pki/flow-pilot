@@ -16,7 +16,7 @@ public sealed record EquationFunctionCapability(
 /// <summary>Versioned offline numeric method preview; never a Workflow V1 or runtime result.</summary>
 public static class MethodEquationPreview
 {
-    public const string Version = "equation-numeric-preview/1";
+    public const string Version = "equation-numeric-preview/2";
     public const int MaxRowsPerOperand = 128;
 
     public static IReadOnlyList<EquationFunctionCapability> Functions => Domain.NumericEquationCatalog.Functions;
