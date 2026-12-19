@@ -97,7 +97,7 @@ public sealed class MethodEquationGeometryTests
         Refuses("  End([other])", spectrum, "Pending", "UnboundOperand", 6, 7);
         Refuses("  Start(1)", spectrum, "Invalid", "SpectrumGeometryOperandRequired", 8, 1);
         Refuses("Npts([curve], [curve])", spectrum, "Invalid", "WrongArgumentCount", 0, 4);
-        Refuses("Area([curve], 250, 252)", spectrum, "Unsupported", "SpectrumGeometrySignatureUnavailable", 0, 4);
+        Refuses("Mean([curve])", spectrum, "Unsupported", "SpectrumGeometrySignatureUnavailable", 0, 4);
         Refuses("Npts([curve])+1", spectrum, "Unsupported", "SpectrumGeometrySignatureUnavailable", 13, 1);
         Assert.Equal(MethodEquationPreview.Evaluate("Npts([curve])!", []).Diagnostic, Evaluate("Npts([curve])!", spectrum).Diagnostic);
     }
@@ -112,10 +112,17 @@ public sealed class MethodEquationGeometryTests
     [InlineData("Ymin")]
     [InlineData("XYmax")]
     [InlineData("XYmin")]
+    [InlineData("Area")]
+    [InlineData("Xval")]
     public void PublicNumericEvaluatorAndCatalogueDoNotAdmitTheInternalGeometry(string name)
     {
         Assert.False(Assert.Single(MethodEquationPreview.Functions, function => function.Name == name).SupportsOfflinePreview);
-        var formula = name == "Yval" ? "Yval([curve], 1)" : $"{name}([curve])";
+        var formula = name switch
+        {
+            "Yval" or "Xval" => $"{name}([curve], 1)",
+            "Area" => "Area([curve], 250, 252)",
+            _ => $"{name}([curve])",
+        };
         var result = MethodEquationPreview.Evaluate(formula, [new("curve", "Sample", null, false, true, null, [new("S1", 3)])]);
         Assert.Equal("Unsupported", result.State);
         Assert.Equal("FunctionUnavailable", result.Diagnostic!.Code);
@@ -264,6 +271,107 @@ public sealed class MethodEquationGeometryTests
         Assert.Equal("nm", minPosition.Unit);
         Assert.Equal(xMax, maxPosition.Scalar);
         Assert.Equal(xMin, minPosition.Scalar);
+    }
+
+    [Theory]
+    [InlineData("chianti-1", .7292356505, .36461782525)]
+    [InlineData("chianti-2", .785483626, .392741813)]
+    [InlineData("pinot-grigio", .028883393, .0144416965)]
+    [InlineData("pinot-nero", .566789826, .283394913)]
+    [InlineData("vermentino", .014837548, .007418774)]
+    public void AreaAndCrossingUseLiteralWineValuesButDifferentWindowRules(string sample, double target, double area)
+    {
+        var spectrum = ReadWineFixture(sample);
+        var ordinate = target.ToString("R", CultureInfo.InvariantCulture);
+        AssertScalar("Area([curve], 520.75, 520.25)", spectrum, area, "A·nm");
+        AssertScalar($"Xval([curve], {ordinate}, 521, 520)", spectrum, 520.5, "nm", precision: 9);
+        // Area has exactly two clipped interpolation boundaries here. Xval has no adjacent observed pair.
+        var formula = $"Xval([curve], {ordinate}, 520.25, 520.75)";
+        Refuses(formula, spectrum, "Invalid", "SpectrumCrossingNotFound", 14, ordinate.Length);
+    }
+
+    [Fact]
+    public void AreaAndCrossingMatchIndependentPinnedNumericExamples()
+    {
+        // 95cca4f tests/processing.test.ts:1144–1158, 283–304 respectively.
+        AssertScalar("Area([curve], 250, 270)", new("nm", "A", [new(250, 2), new(260, 2), new(270, 2)]), 40, "A·nm");
+        AssertScalar("Xval([curve], .5, 200, 350)",
+            new("nm", "A", [new(200, .2), new(250, .4), new(300, .6), new(350, .8)]), 275, "nm");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AreaIsSignedOnIrregularGridsAndXvalChoosesTheFirstActualCrossing(bool descending)
+    {
+        SpectralPreviewPoint[] points = [new(200, -1), new(201, 3), new(204, -3), new(207, -3)];
+        if (descending) Array.Reverse(points);
+        var input = new SpectralPreviewReference("nm", "A", points);
+        // By segment 200.5→201 gives 1, 201→204 gives 0, 204→205 gives -3.
+        AssertScalar("Area([curve], 205, 200.5)", input, -2, "A·nm");
+        AssertScalar("Xval([curve], 0)", input, descending ? 202.5 : 200.25, "nm");
+        AssertScalar("Xval([curve], 0, 207, 200)", input, 200.25, "nm");
+        AssertScalar("Xval([curve], -3, 204, 207)", input, 204, "nm");
+    }
+
+    [Fact]
+    public void AreaRequiresPositiveSupportedWidthInsteadOfIntegratingOutsideTheNativeAxis()
+    {
+        var spectrum = new SpectralPreviewReference("nm", "%T", [new(1100, 5), new(1200, 5)]);
+        AssertScalar("Area([curve], 1099.9999995, 1200.0000005)", spectrum, 500, "%T·nm");
+        Refuses("Area([curve], 1099.999999, 1200)", spectrum, "Invalid", "SpectrumWindowOutsideRange", 14, 11);
+        Refuses("Area([curve], 1150, 1150)", spectrum, "Invalid", "SpectrumAreaRequiresWidth", 0, 4);
+        Refuses("Area([curve], 1099.9999995, 1100)", spectrum, "Invalid", "SpectrumAreaRequiresWidth", 0, 4);
+        Refuses("Area([curve], 1100, 1100)", spectrum with { Points = [new(1100, 5)] },
+            "Invalid", "SpectrumAreaRequiresWidth", 0, 4);
+        var fine = new SpectralPreviewReference("nm", "A", [new(250, 0), new(250.0000005, 8)]);
+        // Preserve measured endpoint 8 even if both ends fall in the Yval snapping tolerance.
+        AssertScalar("Area([curve], 250, 250.0000005)", fine, .000002, "A·nm");
+    }
+
+    [Fact]
+    public void XvalUsesPinnedPlateauRuleAndDoesNotInventMissingOrAdjustedResults()
+    {
+        var plateau = new SpectralPreviewReference("nm", "%T", [new(270, 50), new(250, 50)]);
+        AssertScalar("Xval([curve], 50)", plateau, 270, "nm");
+        AssertScalar("Xval([curve], 50, 270, 250)", plateau, 250, "nm");
+        Refuses("Xval([curve], 51)", plateau, "Invalid", "SpectrumCrossingNotFound", 14, 2);
+        Refuses("Xval([curve], 50, 250, 250)", plateau, "Invalid", "SpectrumCrossingNotFound", 14, 2);
+        Refuses("Xval([curve], 50)", plateau with { Points = [new(250, 50)] },
+            "Invalid", "SpectrumCrossingNotFound", 14, 2);
+        var nearFlat = new SpectralPreviewReference("nm", "A", [new(250, 0), new(270, 5e-13)]);
+        AssertScalar("Xval([curve], 5e-13)", nearFlat, 250, "nm");
+    }
+
+    [Fact]
+    public void AreaAndXvalDoNotExposeUnsupportedSignaturesOrNonfiniteArithmetic()
+    {
+        var normal = new SpectralPreviewReference("nm", "A", [new(250, -1), new(270, 1)]);
+        AssertScalar("Area([curve], 250, 270)", normal, 0, "A·nm");
+        Refuses("Area([curve], 250)", normal, "Invalid", "WrongArgumentCount", 0, 4);
+        Refuses("Area([curve], 250, 270, 260)", normal, "Unsupported", "SpectrumAreaBaselineUnavailable", 0, 4);
+        Refuses("Area([curve], 250, 270, 251, 269)", normal, "Unsupported", "SpectrumAreaBaselineUnavailable", 0, 4);
+        Refuses("Area([curve], [lo], 270)", normal, "Invalid", "SpectrumWindowLimitLiteralRequired", 14, 4);
+        Refuses("Xval([curve], 0, 250)", normal, "Invalid", "WrongArgumentCount", 0, 4);
+        Refuses("Xval([curve], [y])", normal, "Invalid", "SpectrumCrossingOrdinateLiteralRequired", 14, 3);
+        Refuses("Xval([curve], 0, 250, 270, 1)", normal, "Unsupported", "SpectrumCrossingDirectionUnavailable", 0, 4);
+        Refuses("Xval([curve], 0, 250, 270, 1, 0)", normal, "Unsupported", "SpectrumCrossingDirectionUnavailable", 0, 4);
+        Refuses("Xval([curve], 0, 250, 271)", normal, "Invalid", "SpectrumWindowOutsideRange", 22, 3);
+        Refuses("Area([curve], 250, 270)", normal with { Points = [new(250, double.MaxValue), new(270, double.MaxValue)] },
+            "Invalid", "NonFiniteResult", 0, 4);
+        Refuses("Xval([curve], 0)", normal with { Points = [new(250, -double.MaxValue), new(270, double.MaxValue)] },
+            "Invalid", "NonFiniteResult", 14, 1);
+    }
+
+    private static void AssertScalar(string formula, SpectralPreviewReference input, double expected, string unit, int precision = 12)
+    {
+        var result = Evaluate(formula, input);
+        Assert.Equal("Ready", result.State);
+        Assert.Equal("Scalar", result.Shape);
+        Assert.Equal(expected, result.Scalar!.Value, precision);
+        Assert.Equal(unit, result.Unit);
+        Assert.Null(result.Diagnostic);
+        Assert.Null(result.Rows);
     }
 
     private static void AssertOrdinate(string formula, SpectralPreviewReference input, double expected)

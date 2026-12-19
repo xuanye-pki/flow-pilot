@@ -133,8 +133,9 @@ internal static partial class SpectralFilters
             if (At(mid).X <= x) lo = mid;
             else hi = mid;
         }
-        var a = At(lo);
-        var b = At(hi);
-        return a.Y!.Value + (b.Y!.Value - a.Y.Value) * (x - a.X) / (b.X - a.X);
+        return LinearOrdinate(At(lo), At(hi), x);
     }
+
+    internal static double LinearOrdinate(SpectralPreviewPoint a, SpectralPreviewPoint b, double x) =>
+        a.Y!.Value + (b.Y!.Value - a.Y.Value) * (x - a.X) / (b.X - a.X);
 }
