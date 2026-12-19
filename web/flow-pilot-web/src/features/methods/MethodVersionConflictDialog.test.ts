@@ -75,4 +75,54 @@ describe('method conflict field comparison', () => {
         serverChanged: true, workingChanged, hasDiff: true });
     }
   });
+  it('compares the Sipper pump setting without replacing raw or missing input', () => {
+    const base: ScanMethodDetail = {
+      methodId: 'method', methodCode: 'M-001', name: 'Sipper scan', updatedAtUtc: '', createdAtUtc: '',
+      description: null, acquisitionType: null, draftVersion: 1, hasUnpublishedChanges: true,
+      effectiveLampSwitchWavelengthNm: null, latestPublishedRevision: null, revisions: [],
+      configuration: {
+        methodType: 'Scan', schemaVersion: 1, instrumentModel: 'Lambda 365+',
+        referenceAcquisition: {
+          startWavelengthNm: 200, endWavelengthNm: 400, speedNmPerMin: 480,
+          measurementMode: 'Absorbance', intervalNm: 1, slitBandwidthNm: 1, lampSwitchWavelengthNm: 319.2,
+          uvLampEnabled: true, visibleLampEnabled: true,
+        },
+        accessories: { sipper: { enabled: true, pumpSpeedRpm: 25 } },
+      },
+    };
+    const withSpeed = (pumpSpeedRpm?: number): ScanMethodDetail => ({
+      ...base, draftVersion: 2,
+      configuration: { ...base.configuration, accessories: { sipper: { enabled: true, pumpSpeedRpm } } },
+    });
+    const capabilities = { speeds: [], measurementModes: [] } as unknown as Lambda35PeakCapabilities;
+    const key = 'accessories.sipper.pumpSpeedRpm';
+    const compare = (from: ScanMethodDetail, remote: ScanMethodDetail, raw?: string) => {
+      const working = fieldsFromDetail(from);
+      if (raw !== undefined) working.sipperDrafts = { pumpSpeedRpm: raw };
+      return buildConflictComparisonRows(from, remote, working, capabilities);
+    };
+    const find = (from: ScanMethodDetail, remote: ScanMethodDetail, raw?: string) =>
+      compare(from, remote, raw).find(row => row.key === key);
+
+    const both = compare(base, withSpeed(30.25), '35.750').filter(row => row.hasDiff);
+    expect(both).toEqual([{
+      key, label: 'Sipper 泵速 (rpm)', numeric: true,
+      baseValue: '25', serverValue: '30.25', workingValue: '35.750',
+      serverChanged: true, workingChanged: true, hasDiff: true,
+    }]);
+    const missing = withSpeed();
+    expect(find(missing, missing)).toBeUndefined();
+    expect(find(missing, withSpeed(30.25), '')).toMatchObject({
+      baseValue: '—', serverValue: '30.25', workingValue: '未填写', hasDiff: true, workingChanged: true,
+    });
+    expect(find(base, withSpeed(25), '2.500e1')).toMatchObject({
+      baseValue: '25', serverValue: '25', workingValue: '2.500e1', hasDiff: false,
+    });
+    expect(find(base, withSpeed(25), '25.')).toMatchObject({
+      workingValue: '25.', hasDiff: true, workingChanged: true,
+    });
+    expect(find(base, withSpeed(25), '25.0000000000000000000000001')).toMatchObject({
+      workingValue: '25.0000000000000000000000001', hasDiff: true, workingChanged: true,
+    });
+  });
 });

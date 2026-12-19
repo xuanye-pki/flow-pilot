@@ -19,7 +19,7 @@ import { alpha } from '@mui/material/styles';
 import MergeTypeOutlinedIcon from '@mui/icons-material/MergeTypeOutlined';
 import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined';
 import { typography } from '../../shared/tokens/designTokens';
-import { shiftDecimal } from '../../shared/ui/inputs/numberDraft';
+import { compareNumberDrafts, shiftDecimal } from '../../shared/ui/inputs/numberDraft';
 import type { Lambda35PeakCapabilities } from './methodApi';
 import { fieldsFromDetail, type MethodFormFields, type MethodVersionConflict, type EditableMethodDetail } from './methodEditorStore';
 
@@ -69,6 +69,20 @@ function formatLampSwitchValue(fields: MethodFormFields): string {
     return trimmed ? `${trimmed} nm（单灯不生效）` : '单灯模式下不生效';
   }
   return trimmed ? `${trimmed} nm` : '未填写';
+}
+
+function readSipperPumpSpeed(fields: MethodFormFields): string | undefined {
+  const stored = fields.accessories?.sipper?.pumpSpeedRpm;
+  return fields.sipperDrafts?.pumpSpeedRpm ?? (stored == null ? undefined : String(stored));
+}
+
+function samePumpSpeed(left: string | undefined, right: string | undefined): boolean {
+  return left === right || (left !== undefined && right !== undefined
+    && compareNumberDrafts(left, right, { allowScientificNotation: true }) === 0);
+}
+
+function formatPumpSpeed(value: string | undefined): string {
+  return value === undefined ? '—' : value === '' ? '未填写' : value;
 }
 
 type ConflictItem = { id: string; label: string; fields: Record<string, unknown> };
@@ -259,6 +273,16 @@ export function buildConflictComparisonRows(
   });
   const compareAcross = <T,>(select: (fields: MethodFormFields) => T): [T, T, T] =>
     [select(baseFields), select(serverFields), select(workingFields)];
+  const [basePump, serverPump, workingPump] = compareAcross(readSipperPumpSpeed);
+  if (basePump !== undefined || serverPump !== undefined || workingPump !== undefined) {
+    const serverChanged = !samePumpSpeed(serverPump, basePump);
+    const workingChanged = !samePumpSpeed(workingPump, basePump);
+    rows.push({
+      key: 'accessories.sipper.pumpSpeedRpm', label: 'Sipper 泵速 (rpm)', numeric: true,
+      baseValue: formatPumpSpeed(basePump), serverValue: formatPumpSpeed(serverPump), workingValue: formatPumpSpeed(workingPump),
+      serverChanged, workingChanged, hasDiff: serverChanged || workingChanged,
+    });
+  }
   return [
     ...rows,
     ...collectionComparison('thermalRamp', '温度阶段', compareAcross((f) => (f.thermalRows ?? [])
