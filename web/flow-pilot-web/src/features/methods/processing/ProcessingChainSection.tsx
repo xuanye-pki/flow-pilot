@@ -17,7 +17,7 @@ import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { shiftDecimal } from '../../../shared/ui/inputs/numberDraft';
+import { parseNumberDraft, shiftDecimal } from '../../../shared/ui/inputs/numberDraft';
 import { FormGrid } from '../../../shared/ui/forms/FormLayout';
 import Switch from '@mui/material/Switch';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -81,6 +81,40 @@ function timeConvertXDefaults(base: TimeUnit | undefined, preceding: readonly Pr
   if (!current) return { unit: '', delta: '' };
   const unit = current === 's' ? 'min' : 'h';
   return { unit, delta: convertXIntervals[unit] };
+}
+
+function scanConvertXTarget(preceding: readonly ProcessingStep[]) {
+  let current: typeof scanWavelengthUnits[number] = 'nm';
+  const seen = new Set<string>();
+  const enabled = new Set<string>();
+  for (const step of preceding) {
+    if (seen.has(step.id)) return;
+    seen.add(step.id);
+    if (!step.enabled) continue;
+    if (new Set(step.dependsOn).size !== step.dependsOn.length
+      || step.dependsOn.some(id => !enabled.has(id))) return;
+    enabled.add(step.id);
+    // Only infer units through explicit conversions we can validate here.
+    // Bounds and data-dependent outcomes still belong to the recorded preview.
+    switch (step.type) {
+      case 'ConvertX': {
+        const { unit, delta } = step.parameters;
+        const target = scanWavelengthUnits.find(option => option === unit);
+        if (!target || Object.keys(step.parameters).length !== 2 || !delta || delta.length > 100
+          || delta !== delta.trim()
+          || parseNumberDraft(delta, { allowScientificNotation: true, min: 0.0001, max: 10000 }).status !== 'valid') return;
+        current = target;
+        break;
+      }
+      case 'ConvertY':
+        if (Object.keys(step.parameters).length !== 1
+          || (step.parameters.unit !== 'A' && step.parameters.unit !== '%T')) return;
+        break;
+      default:
+        return;
+    }
+  }
+  return current !== 'nm' ? 'nm' : undefined;
 }
 
 function scanConvertYTarget(initial: Props['scanOrdinate'], preceding: readonly ProcessingStep[]) {
@@ -298,6 +332,10 @@ export function ProcessingChainSection({
     const added = newProcessingStep(type, allSteps, source, source ? undefined : processingInputRange(range, preceding));
     if (methodType === 'TimeDrive' && type === 'ConvertX' && !source)
       added.parameters = timeConvertXDefaults(timeAxisUnit, preceding);
+    if (methodType === 'Scan' && chain === 'preProcessChain' && type === 'ConvertX' && !source) {
+      const target = scanConvertXTarget(preceding);
+      if (target) added.parameters = { unit: target, delta: convertXIntervals[target] };
+    }
     if (methodType === 'Scan' && chain === 'preProcessChain' && type === 'ConvertY' && !source) {
       const target = scanConvertYTarget(scanOrdinate, preceding);
       if (target) added.parameters.unit = target;
