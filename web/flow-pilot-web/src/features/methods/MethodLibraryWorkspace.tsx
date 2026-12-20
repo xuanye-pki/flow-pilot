@@ -1043,7 +1043,10 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
         slotProps={{ paper: { component: 'form', sx: { height: wantsDestination ? 'min(540px, calc(100dvh - 48px))' : undefined } } }}>
         <DialogTitle id="method-library-operation-title">{titles[operation.kind]}</DialogTitle>
         <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 1, overflow: wantsDestination ? 'hidden' : 'auto' }}>
-          {operation.kind === 'moveMethod' && <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{operation.method.name}</Typography>}
+          {operation.kind === 'moveMethod' && <>
+            <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{operation.method.name}</Typography>
+            <Typography variant="caption" color="text.secondary">移动只改变所属文件夹。编辑器中的未保存修改会保留，不会自动保存。</Typography>
+          </>}
           {operation.kind === 'moveFolder' && <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{operation.folder.name}</Typography>}
           {wantsName && <TextField required label="文件夹名称" value={folderName} autoFocus onChange={(event) => setFolderName(event.target.value)}
             slotProps={{ htmlInput: { maxLength: 200 } }} />}

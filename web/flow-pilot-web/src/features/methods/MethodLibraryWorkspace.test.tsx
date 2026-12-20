@@ -102,6 +102,7 @@ describe('C1 method-library navigation and inspection', () => {
       return screen.findByRole('dialog', { name: '移动方法' });
     };
     let dialog = await drag();
+    expect(within(dialog).getByText(/编辑器中的未保存修改会保留，不会自动保存/u)).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: /方法库 \/ Empty folder/u })).toHaveAttribute('aria-pressed', 'true');
     expect(moveMethod).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole('button', { name: '取消' }));
