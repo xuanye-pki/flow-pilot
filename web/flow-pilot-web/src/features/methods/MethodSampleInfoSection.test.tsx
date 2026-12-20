@@ -534,6 +534,58 @@ describe('Method Sample Info', () => {
     expect(screen.getByRole('textbox', { name: /样品名称/ })).toHaveValue('Sample_1');
   });
 
+  it.each([
+    { order: ['A1', 'B1', 'C1', 'A2', 'B2', 'C2'], selected: 'C2', neighbor: 'B1' },
+    { order: ['A1', 'B1', 'C1', 'A2', 'B2', 'C2'], selected: 'B2', neighbor: 'C1' },
+    { order: ['A1', 'A2', 'B1', 'B2'], selected: 'B1', neighbor: 'A1' },
+    { order: ['A1', 'X1', 'A2', 'B1', 'B2'], selected: 'B2', neighbor: 'X1' },
+    { order: ['X1', 'Y1', 'Z1'], selected: 'Y1', neighbor: 'Z1' },
+    { order: ['X1', 'Y1', 'Z1'], selected: 'Z1', neighbor: 'Y1' },
+    { order: ['A1', 'A2'], selected: 'A2', neighbor: undefined },
+    { order: ['X1'], selected: 'X1', neighbor: undefined },
+  ])('deletes $selected from $order without touching physical order and selects $neighbor', ({ order, selected, neighbor }) => {
+    const { row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const rows = order.map(label => ({ ...row, id: label, sampleId: label[0]!,
+      groupId: /^[ABC]/u.test(label) ? label[0]! : null, description: label,
+      factor: '-0.0250050000010000000001', values: { optional: null },
+    }));
+    const source = { ...EMPTY_SAMPLE_TEMPLATE, rows };
+    const selectedRow = rows.find(item => item.id === selected)!;
+    const group = sampleGroupId(selectedRow);
+    const remaining = rows.filter(entry => sampleGroupId(entry) !== group);
+    const removed = removeSampleGroup(source, group);
+    expect(removed.template.rows.map(entry => entry.id)).toEqual(remaining.map(entry => entry.id));
+    removed.template.rows.forEach((entry, index) => expect(entry).toBe(remaining[index]));
+    expect(removed.row?.id).toBe(neighbor);
+    expect(source.rows).toBe(rows);
+    expect(removeSampleGroup(source, 'not-a-group').template).toBe(source);
+  });
+
+  it('selects the previous logical first member in the inspector after removing the last interleaved repeat group', async () => {
+    const user = userEvent.setup();
+    const { row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const groups = Object.fromEntries(['A', 'B', 'C'].map(label => [label, crypto.randomUUID()]));
+    const rows = ['A1', 'B1', 'C1', 'A2', 'B2', 'C2'].map(label => ({ ...row, id: crypto.randomUUID(),
+      sampleId: label[0]!, groupId: groups[label[0]!]!, description: label, factor: '-0.0000' }));
+    const template: SampleTemplate = { ...EMPTY_SAMPLE_TEMPLATE, rows };
+    const onChange = vi.fn();
+    function Controlled() {
+      const [current, setCurrent] = useState(template);
+      return <MethodSampleInfoSection methodType="Scan" value={current} onChange={next => { setCurrent(next); onChange(next); }} />;
+    }
+    const { container } = render(<Controlled />);
+    const gridRow = (id: string) => container.querySelector<HTMLElement>(`[role="row"][row-id="${id}"]`)!;
+    const sourceCell = () => gridRow(rows[5]!.id)?.querySelector<HTMLElement>('[col-id="sequence"]');
+    await waitFor(() => expect(sourceCell()).toBeInTheDocument());
+    await user.click(sourceCell()!);
+    expect(screen.getByRole('textbox', { name: '样品说明' })).toHaveValue('C2');
+    await user.click(screen.getByRole('button', { name: '移除重复组（2 行）' }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ ...template, rows: [rows[0], rows[1], rows[3], rows[4]] });
+    await waitFor(() => expect(gridRow(rows[1]!.id)).toHaveAttribute('aria-selected', 'true'));
+    expect(screen.getByRole('textbox', { name: '样品说明' })).toHaveValue('B1');
+    expect(screen.getByRole('textbox', { name: '因子' })).toHaveValue('-0.0000');
+  });
+
   it('ignores an in-flight clipboard read when the physical slot mask changes without a template change', async () => {
     const user = userEvent.setup();
     let deliver: (raw: string) => void = () => { throw new Error('Clipboard was not requested'); };

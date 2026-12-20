@@ -225,8 +225,11 @@ export function moveSampleGroup(template: SampleTemplate, fromId: string, toId: 
 }
 
 export function removeSampleGroup(template: SampleTemplate, groupId: string) {
-  const index = sampleGroupIndex(template, groupId);
+  const groups = [...new Set(template.rows.map(sampleGroupId))];
+  const index = groups.indexOf(groupId);
   if (index < 0) return { template };
   const rows = template.rows.filter((row) => sampleGroupId(row) !== groupId);
-  return { template: { ...template, rows }, row: rows[Math.min(index, rows.length - 1)] };
+  // Repeats can be interleaved. Choose the adjacent logical group's first member without rearranging survivors.
+  const neighbor = groups[index + 1] ?? groups[index - 1];
+  return { template: { ...template, rows }, row: rows.find((row) => sampleGroupId(row) === neighbor) };
 }
