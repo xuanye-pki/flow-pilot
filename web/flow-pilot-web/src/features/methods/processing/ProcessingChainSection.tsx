@@ -11,6 +11,7 @@ import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import IconButton from '@mui/material/IconButton';
+import ListSubheader from '@mui/material/ListSubheader';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
@@ -86,9 +87,10 @@ export function ProcessingChainSection({
   const [selectedId, setSelectedId] = useState<string>();
   const sectionRef = useRef<HTMLDivElement>(null);
   const handledLocate = useRef<MethodIssueLocation | undefined>(undefined);
-  const [addAnchor, setAddAnchor] = useState<HTMLElement | null>(null);
+  const [addMenu, setAddMenu] = useState<{ anchor: HTMLElement; beforeId?: string }>();
   const [stepMenu, setStepMenu] = useState<{ anchor: HTMLElement; id: string }>();
   const [pendingDeleteId, setPendingDeleteId] = useState<string>();
+  const [pendingInsert, setPendingInsert] = useState<{ anchor: HTMLElement; beforeId: string }>();
   const [deleteId, setDeleteId] = useState<string>();
   const [draggedId, setDraggedId] = useState<string>();
   const configuration = value ?? emptyProcessing;
@@ -120,6 +122,13 @@ export function ProcessingChainSection({
   const pathErrors = Object.entries(fieldErrors).filter(([key]) => key.startsWith(path));
   const stepActionIndex = steps.findIndex((step) => step.id === stepMenu?.id);
   const stepAction = steps[stepActionIndex];
+  const beforeIndex = addMenu?.beforeId === undefined ? undefined : steps.findIndex(({ id }) => id === addMenu.beforeId);
+  const canInsert = (type: StepType) => steps.length < maxStepsPerChain
+    && (type !== 'PeakTable' || !steps.some((step) => step.type === type));
+
+  useLayoutEffect(() => {
+    if (beforeIndex === -1) setAddMenu(undefined);
+  }, [beforeIndex]);
 
   useLayoutEffect(() => {
     if (!locate || handledLocate.current === locate) return;
@@ -200,9 +209,15 @@ export function ProcessingChainSection({
   }
 
   function insert(type: StepType, after: number, source?: ProcessingStep) {
+    if (!canInsert(type)) return;
     const added = newProcessingStep(type, allSteps, source, range);
     update([...steps.slice(0, after + 1), added, ...steps.slice(after + 1)]);
     setSelectedId(added.id);
+  }
+
+  function insertBefore(type: StepType, id: string) {
+    const index = steps.findIndex((step) => step.id === id);
+    if (index >= 0) insert(type, index - 1);
   }
 
   function move(from: number, to: number) {
@@ -248,11 +263,12 @@ export function ProcessingChainSection({
       }}>
         <Box sx={panelSx}>
           <PanelHeading action={<Button variant="contained" size="small" startIcon={<AddIcon />}
-            aria-haspopup="menu" aria-expanded={addAnchor ? true : undefined}
-            disabled={steps.length >= maxStepsPerChain}
+            aria-haspopup={types.length > 1 ? 'menu' : undefined}
+            aria-expanded={addMenu && beforeIndex === undefined ? true : undefined}
+            disabled={types.length === 0 || steps.length >= maxStepsPerChain}
             onClick={(event) => {
               if (types.length === 1) insert(types[0], selected ? selectedIndex : -1);
-              else setAddAnchor(event.currentTarget);
+              else setAddMenu({ anchor: event.currentTarget });
             }}>{types.length === 1 ? `Add ${stepTypes[types[0]].label}` : 'Add Step'}</Button>}>Pipeline</PanelHeading>
           <Box sx={{ p: 1 }}>
             {steps.length === 0 && <Typography color="text.secondary" variant="body2" sx={{ px: 0.5, py: 1 }}>No processing steps.</Typography>}
@@ -392,22 +408,41 @@ export function ProcessingChainSection({
         </Stack>
       </Box>
     </Box>
-    <Menu anchorEl={addAnchor} open={Boolean(addAnchor)} onClose={() => setAddAnchor(null)}>
-      {types.map((type) => <MenuItem key={type} disabled={type === 'PeakTable' && steps.some((step) => step.type === type)}
-        onClick={() => { insert(type, selected ? selectedIndex : -1); setAddAnchor(null); }}>{stepTypes[type].label}</MenuItem>)}
+    <Menu anchorEl={addMenu?.anchor ?? null} open={Boolean(addMenu?.anchor.isConnected) && beforeIndex !== -1}
+      onClose={() => setAddMenu(undefined)}>
+      {beforeIndex !== undefined && beforeIndex >= 0 && <ListSubheader>Insert before step {beforeIndex + 1}</ListSubheader>}
+      {types.map((type) => <MenuItem key={type} disabled={!canInsert(type)}
+        onClick={() => {
+          if (!addMenu?.anchor.isConnected) return;
+          if (addMenu.beforeId !== undefined) insertBefore(type, addMenu.beforeId);
+          else insert(type, selected ? selectedIndex : -1);
+          setAddMenu(undefined);
+        }}>{stepTypes[type].label}</MenuItem>)}
     </Menu>
     <Menu anchorEl={stepMenu?.anchor ?? null} open={Boolean(stepMenu)} onClose={() => setStepMenu(undefined)}
       slotProps={{ transition: { onExited: () => {
-        // Let the menu release its focus trap before opening the confirmation dialog.
-        if (!pendingDeleteId) return;
-        setDeleteId(pendingDeleteId);
-        setPendingDeleteId(undefined);
+        // Release the row menu's focus trap before opening the next popover or dialog.
+        if (pendingDeleteId) {
+          setDeleteId(pendingDeleteId);
+          setPendingDeleteId(undefined);
+        } else if (pendingInsert) {
+          if (pendingInsert.anchor.isConnected) setAddMenu((current) => current ?? pendingInsert);
+          setPendingInsert(undefined);
+        }
       } } }}>
       <MenuItem disabled={!stepAction || stepAction.type === 'PeakTable' || steps.length >= maxStepsPerChain}
         onClick={() => {
           if (stepAction) insert(stepAction.type as StepType, stepActionIndex, stepAction);
           setStepMenu(undefined);
         }}>Duplicate</MenuItem>
+      <MenuItem disabled={!stepAction || types.length === 0 || steps.length >= maxStepsPerChain}
+        onClick={() => {
+          if (stepAction && stepMenu) {
+            if (types.length === 1) insertBefore(types[0], stepAction.id);
+            else setPendingInsert({ anchor: stepMenu.anchor, beforeId: stepAction.id });
+          }
+          setStepMenu(undefined);
+        }}>{types.length === 1 ? `Insert ${stepTypes[types[0]].label} before` : 'Insert step before…'}</MenuItem>
       <MenuItem disabled={stepActionIndex < 1} onClick={() => { move(stepActionIndex, stepActionIndex - 1); setStepMenu(undefined); }}>Move up</MenuItem>
       <MenuItem disabled={stepActionIndex < 0 || stepActionIndex >= steps.length - 1} onClick={() => {
         move(stepActionIndex, stepActionIndex + 1); setStepMenu(undefined);

@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { ProcessingChainSection } from './ProcessingChainSection';
 import {
-  allowedStepTypes, downstreamSteps, newProcessingStep, processingSections,
+  allowedStepTypes, downstreamSteps, maxStepsPerChain, newProcessingStep, processingSections,
   type ProcessingConfiguration,
 } from './processingChains';
 
@@ -133,6 +133,80 @@ describe('processing configuration', () => {
     const input = screen.getByRole('combobox', { name: 'X decimal places' });
     expect(input).toHaveTextContent('0e1000 (unsupported)');
     expect(input).toHaveFocus();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('inserts before the row menu target, not the selected step; Escape makes no edit', async () => {
+    const user = userEvent.setup();
+    const first = newProcessingStep('Smooth', []);
+    const second = { ...newProcessingStep('Equation', [first]), dependsOn: [first.id] };
+    const onChange = vi.fn();
+    function Editor() {
+      const [value, setValue] = useState<ProcessingConfiguration>({ preProcessChain: [first, second], postProcessChain: [] });
+      return <ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
+        value={value} onChange={next => { setValue(next); onChange(next); }} fieldErrors={{}} />;
+    }
+    render(<Editor />);
+    await user.click(screen.getByRole('button', { name: /^2\. Equation/u }));
+    const pickBefore = async () => {
+      await user.click(await screen.findByRole('button', { name: 'Actions for Smooth' }));
+      await user.click(await screen.findByRole('menuitem', { name: 'Insert step before…' }));
+      return screen.findByRole('menuitem', { name: 'Derivative' });
+    };
+    await pickBefore();
+    expect(screen.getByText('Insert before step 1')).toBeVisible();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+    expect(onChange).not.toHaveBeenCalled();
+
+    await user.click(await pickBefore());
+    expect(onChange).toHaveBeenCalledTimes(1);
+    const steps: ProcessingConfiguration['preProcessChain'] = onChange.mock.lastCall![0].preProcessChain;
+    expect(steps.map(({ type }) => type)).toEqual(['Derivative', 'Smooth', 'Equation']);
+    expect(steps.slice(1)).toEqual([first, second]);
+    expect(steps[0].id).not.toBe(first.id);
+    expect(screen.getByRole('button', { name: /^1\. Derivative/u })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('inserts the only allowed Equation before in one edit without a second chooser', async () => {
+    const user = userEvent.setup();
+    const first = newProcessingStep('Equation', []);
+    const onChange = vi.fn();
+    render(<ProcessingChainSection methodType="WavelengthQuant" chain="postProcessChain" label="Processing"
+      value={{ preProcessChain: [], postProcessChain: [first] }} onChange={onChange} fieldErrors={{}} />);
+    await user.click(screen.getByRole('button', { name: 'Actions for Equation' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Insert Equation before' }));
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+    expect(onChange).toHaveBeenCalledTimes(1);
+    const steps: ProcessingConfiguration['postProcessChain'] = onChange.mock.lastCall![0].postProcessChain;
+    expect(steps[0]).toMatchObject({ type: 'Equation', parameters: { variableName: 'Equation2' } });
+    expect(steps[0].id).not.toBe(first.id);
+    expect(steps[1]).toEqual(first);
+  });
+
+  it('does not retarget a Before chooser when its row disappears, and keeps Peak Table unique', async () => {
+    const user = userEvent.setup();
+    const first = newProcessingStep('Smooth', []);
+    const peak = newProcessingStep('PeakTable', [first]);
+    const props = { methodType: 'Scan', chain: 'preProcessChain' as const, label: 'Processing', onChange: vi.fn(), fieldErrors: {} };
+    const view = render(<ProcessingChainSection {...props} value={{ preProcessChain: [first, peak], postProcessChain: [] }} />);
+    await user.click(screen.getByRole('button', { name: 'Actions for Smooth' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Insert step before…' }));
+    expect(await screen.findByRole('menuitem', { name: 'Peak Table' })).toHaveAttribute('aria-disabled', 'true');
+    view.rerender(<ProcessingChainSection {...props} value={{ preProcessChain: [peak], postProcessChain: [] }} />);
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+    expect(props.onChange).not.toHaveBeenCalled();
+  });
+
+  it('disables insertion when the chain is full', async () => {
+    const user = userEvent.setup();
+    const steps = Array.from({ length: maxStepsPerChain }, () => newProcessingStep('Equation', []));
+    const onChange = vi.fn();
+    render(<ProcessingChainSection methodType="WavelengthQuant" chain="postProcessChain" label="Processing"
+      value={{ preProcessChain: [], postProcessChain: steps }} onChange={onChange} fieldErrors={{}} />);
+    const list = screen.getByRole('list', { name: 'Processing pipeline steps' });
+    await user.click(within(list).getAllByRole('button', { name: 'Actions for Equation' })[0]);
+    expect(await screen.findByRole('menuitem', { name: 'Insert Equation before' })).toHaveAttribute('aria-disabled', 'true');
     expect(onChange).not.toHaveBeenCalled();
   });
 
