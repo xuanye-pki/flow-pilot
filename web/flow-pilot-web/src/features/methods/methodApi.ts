@@ -124,9 +124,11 @@ async function withReceipt<T>(write: () => Promise<T>, readOriginal: () => Promi
   }
 }
 
+const preparationHeaders = { 'X-FlowPilot-Quant-Preparation': '1' };
+
 export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
   const getCreateReceipt = (requestId: string) =>
-    runMethodCommand(http.GET('/api/methods/commands/create/{requestId}', { params: { path: { requestId } } }));
+    runMethodCommand(http.GET('/api/methods/commands/create/{requestId}', { headers: preparationHeaders, params: { path: { requestId } } }));
   const getPublishReceipt = (requestId: string) =>
     runMethodCommand(http.GET('/api/methods/commands/publish/{requestId}', { params: { path: { requestId } } }));
 
@@ -170,32 +172,32 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
       runMethodCommand(http.PUT('/api/methods/{methodId}/folder', { params: { path: { methodId } }, body: { folderId, expectedLibraryVersion } })),
     create: async (payload: CreateMethodPayload): Promise<WavelengthScanMethodDetail> =>
       withReceipt(
-        () => runMethodCommand(http.POST('/api/methods', { body: payload, bodySerializer: () => serializeScanningQuantDraft(payload) })),
+        () => runMethodCommand(http.POST('/api/methods', { headers: preparationHeaders, body: payload, bodySerializer: () => serializeScanningQuantDraft(payload) })),
         () => getCreateReceipt(payload.requestId),
       ),
     getMethod: async (methodId: string): Promise<WavelengthScanMethodDetail> => {
-      const { data } = await http.GET('/api/methods/{methodId}', { params: { path: { methodId } } });
+      const { data } = await http.GET('/api/methods/{methodId}', { headers: preparationHeaders, params: { path: { methodId } } });
       return requireData(data);
     },
     saveDraft: async (methodId: string, payload: SaveMethodDraftPayload): Promise<WavelengthScanMethodDetail> =>
       runMethodCommand(http.PUT('/api/methods/{methodId}/draft', {
-        params: { path: { methodId } },
+        headers: preparationHeaders, params: { path: { methodId } },
         body: payload, bodySerializer: () => serializeScanningQuantDraft(payload),
       })),
     validate: async (methodId: string, payload: ValidateMethodPayload): Promise<MethodValidationResult> =>
       methodId
         ? runMethodCommand(http.POST('/api/methods/{methodId}/validate', {
-            params: { path: { methodId } }, body: payload, bodySerializer: () => serializeScanningQuantDraft(payload),
+            headers: preparationHeaders, params: { path: { methodId } }, body: payload, bodySerializer: () => serializeScanningQuantDraft(payload),
           }))
-        : runMethodCommand(http.POST('/api/methods/validate', { body: payload, bodySerializer: () => serializeScanningQuantDraft(payload) })),
+        : runMethodCommand(http.POST('/api/methods/validate', { headers: preparationHeaders, body: payload, bodySerializer: () => serializeScanningQuantDraft(payload) })),
     previewScan: async (payload: ValidateMethodPayload, signal: AbortSignal): Promise<MethodValidationResult> =>
       runMethodCommand(http.POST('/api/methods/validate', { body: payload, signal, bodySerializer: () => serializeScanningQuantDraft(payload) })),
     previewCalibration: async (payload: ValidateMethodPayload, signal: AbortSignal): Promise<MethodValidationResult> =>
-      runMethodCommand(http.POST('/api/methods/validate', { body: payload, signal, bodySerializer: () => serializeScanningQuantDraft(payload) })),
+      runMethodCommand(http.POST('/api/methods/validate', { headers: preparationHeaders, body: payload, signal, bodySerializer: () => serializeScanningQuantDraft(payload) })),
     publish: async (methodId: string, expectedDraftVersion: number, requestId: string): Promise<WavelengthScanMethodRevision> =>
       withReceipt(
         () => runMethodCommand(http.POST('/api/methods/{methodId}/revisions', {
-          params: { path: { methodId } }, body: { expectedDraftVersion, requestId },
+          headers: preparationHeaders, params: { path: { methodId } }, body: { expectedDraftVersion, requestId },
         })),
         () => getPublishReceipt(requestId),
       ),

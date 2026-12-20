@@ -2085,6 +2085,13 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "X-FlowPilot-Quant-Preparation",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2110,6 +2117,16 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "application/json": {
                 "schema": {
@@ -2520,6 +2537,13 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "X-FlowPilot-Quant-Preparation",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2535,6 +2559,16 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "application/json": {
                 "schema": {
@@ -2635,6 +2669,15 @@
           "FlowPilot.Server"
         ],
         "operationId": "CreateMethod",
+        "parameters": [
+          {
+            "name": "X-FlowPilot-Quant-Preparation",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -2695,6 +2738,15 @@
           "FlowPilot.Server"
         ],
         "operationId": "ValidateCandidateMethodDraft",
+        "parameters": [
+          {
+            "name": "X-FlowPilot-Quant-Preparation",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -2733,6 +2785,13 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "X-FlowPilot-Quant-Preparation",
+            "in": "header",
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -2805,6 +2864,13 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "X-FlowPilot-Quant-Preparation",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -2861,6 +2927,13 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "X-FlowPilot-Quant-Preparation",
+            "in": "header",
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -6238,6 +6311,13 @@
                 "$ref": "#/components/schemas/ReferenceFluidicsCapability"
               }
             ]
+          },
+          "quantDissolvedSolidPreparationVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         }
       },
@@ -7391,6 +7471,28 @@
         },
         "additionalProperties": false
       },
+      "MethodDissolvedSolidInputs": {
+        "required": [
+          "weightMg",
+          "preparationVolumeMl"
+        ],
+        "type": "object",
+        "properties": {
+          "weightMg": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "preparationVolumeMl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "MethodDraftConflict": {
         "required": [
           "code",
@@ -8247,6 +8349,12 @@
                 "$ref": "#/components/schemas/MethodSampleTableDisplay"
               }
             ]
+          },
+          "preparationMode": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         },
         "additionalProperties": false
@@ -8388,6 +8496,16 @@
               },
               {
                 "$ref": "#/components/schemas/MethodSampleSipper"
+              }
+            ]
+          },
+          "dissolvedSolid": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodDissolvedSolidInputs"
               }
             ]
           }
@@ -8748,6 +8866,15 @@
                 "$ref": "#/components/schemas/MethodCalibrationPreview"
               }
             ]
+          },
+          "effectiveSampleConcentrations": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            }
           }
         }
       },

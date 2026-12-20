@@ -13,6 +13,7 @@ public static class MethodEndpoints
 {
     // This role must be mapped by trusted host authentication, never from request data.
     private const string MethodFolderAdministratorRole = "MethodLibraryAdministrator";
+    private const string QuantPreparationHeader = "X-FlowPilot-Quant-Preparation";
 
     public static IEndpointRouteBuilder MapMethodApi(this IEndpointRouteBuilder app)
     {
@@ -42,6 +43,7 @@ public static class MethodEndpoints
 
         group.MapPost("", async (
             CreateMethodDraftRequest request,
+            [FromHeader(Name = QuantPreparationHeader)] string? preparationVersion,
             HttpContext context,
             [FromServices] IWavelengthScanMethods methods,
             CancellationToken ct) =>
@@ -49,14 +51,16 @@ public static class MethodEndpoints
             var principal = VerifiedPrincipal(context);
             if (principal is null && HasAuthenticatedIdentity(context)) return CommandIdentityRequired();
             var attribution = principal is null ? null : AuthenticatedActor(context) ?? principal.Subject;
-            var result = await methods.CreateAsync(request, ct, attribution, principal);
+            var result = await methods.CreateAsync(request, ct, attribution, principal, preparationVersion == "1");
             if (result.RequestConflict)
                 return Results.Conflict(new ApiErrorResponse("MethodCreateRequestConflict", "此保存请求已用于不同的内容。"));
             if (result.Conflict is { } conflict)
                 return Results.Conflict(new ApiErrorResponse(conflict.Code, conflict.Message));
 
             return result.Method is { } method
-                ? Results.Created($"/api/methods/{method.MethodId}", method)
+                ? CanReadPreparation(method, preparationVersion, context)
+                    ? Results.Created($"/api/methods/{method.MethodId}", method)
+                    : PreparationClientRequired()
                 : Results.BadRequest(new MethodValidationError("InvalidMethodDraft", result.Issues ?? []));
         })
             .WithName("CreateMethod")
@@ -65,27 +69,31 @@ public static class MethodEndpoints
             .Produces<ApiErrorResponse>(StatusCodes.Status401Unauthorized)
             .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
 
-        group.MapPost("/validate", (ValidateMethodDraftRequest request, [FromServices] IWavelengthScanMethods methods) =>
-            Results.Ok(methods.ValidateDraft(request)))
+        group.MapPost("/validate", (ValidateMethodDraftRequest request,
+            [FromHeader(Name = QuantPreparationHeader)] string? preparationVersion, [FromServices] IWavelengthScanMethods methods) =>
+            Results.Ok(methods.ValidateDraft(request, preparationVersion == "1")))
             .WithName("ValidateCandidateMethodDraft")
             .Produces<MethodValidationResult>();
 
-        group.MapGet("/{methodId:guid}", async (Guid methodId, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+        group.MapGet("/{methodId:guid}", async (Guid methodId, HttpContext context,
+            [FromHeader(Name = QuantPreparationHeader)] string? preparationVersion, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
             await methods.GetMethodAsync(methodId, ct) is { } method
-                ? Results.Ok(method)
+                ? CanReadPreparation(method, preparationVersion, context) ? Results.Ok(method) : PreparationClientRequired()
                 : MethodNotFound())
             .WithName("GetMethod")
             .Produces<WavelengthScanMethodDetail>()
-            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
 
         group.MapPut("/{methodId:guid}/draft", async (
             Guid methodId,
             SaveMethodDraftRequest request,
+            [FromHeader(Name = QuantPreparationHeader)] string? preparationVersion,
             HttpContext context,
             [FromServices] IWavelengthScanMethods methods,
             CancellationToken ct) =>
         {
-            var result = await methods.SaveDraftAsync(methodId, request, ct, AuthenticatedActor(context));
+            var result = await methods.SaveDraftAsync(methodId, request, ct, AuthenticatedActor(context), preparationVersion == "1");
             if (result.NotFound)
             {
                 return MethodNotFound();
@@ -99,7 +107,9 @@ public static class MethodEndpoints
             }
 
             return result.CurrentMethod is { } current
-                ? Results.Conflict(new MethodDraftConflict("MethodDraftVersionConflict", current.DraftVersion, current))
+                ? CanReadPreparation(current, preparationVersion, context)
+                    ? Results.Conflict(new MethodDraftConflict("MethodDraftVersionConflict", current.DraftVersion, current))
+                    : PreparationClientRequired()
                 : Results.BadRequest(new MethodValidationError("InvalidMethodDraft", result.Issues ?? []));
         })
             .WithName("SaveMethodDraft")
@@ -111,10 +121,11 @@ public static class MethodEndpoints
         group.MapPost("/{methodId:guid}/validate", async (
             Guid methodId,
             [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ValidateMethodDraftRequest? request,
+            [FromHeader(Name = QuantPreparationHeader)] string? preparationVersion,
             [FromServices] IWavelengthScanMethods methods,
             CancellationToken ct) =>
         {
-            var result = await methods.ValidateMethodDraftAsync(methodId, request, ct);
+            var result = await methods.ValidateMethodDraftAsync(methodId, request, ct, preparationVersion == "1");
             return result is null ? MethodNotFound() : Results.Ok(result);
         })
             .WithName("ValidateMethodDraft")
@@ -124,6 +135,7 @@ public static class MethodEndpoints
         group.MapPost("/{methodId:guid}/revisions", async (
             Guid methodId,
             PublishWavelengthScanMethodRequest request,
+            [FromHeader(Name = QuantPreparationHeader)] string? preparationVersion,
             HttpContext context,
             [FromServices] IWavelengthScanMethods methods,
             CancellationToken ct) =>
@@ -146,7 +158,9 @@ public static class MethodEndpoints
             }
 
             return result.CurrentMethod is { } current
-                ? Results.Conflict(new MethodPublishConflict("MethodDraftVersionConflict", current.DraftVersion, current))
+                ? CanReadPreparation(current, preparationVersion, context)
+                    ? Results.Conflict(new MethodPublishConflict("MethodDraftVersionConflict", current.DraftVersion, current))
+                    : PreparationClientRequired()
                 : Results.BadRequest(new MethodValidationError("InvalidMethodDefinition", result.Issues ?? []));
         })
             .WithName("PublishMethodRevision")
@@ -184,17 +198,20 @@ public static class MethodEndpoints
     private static void MapCommandReceipts(RouteGroupBuilder group)
     {
         group.MapGet("/commands/create/{requestId:guid}", async (
-            Guid requestId, HttpContext context, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+            Guid requestId, HttpContext context, [FromHeader(Name = QuantPreparationHeader)] string? preparationVersion,
+            [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
         {
             context.Response.Headers.CacheControl = "private, no-store";
             if (VerifiedPrincipal(context) is not { } principal) return ReceiptIdentityRequired();
             return await methods.ReadCreateReceiptAsync(requestId, principal, ct) is { } method
-                ? Results.Ok(method) : ReceiptNotFound();
+                ? CanReadPreparation(method, preparationVersion, context) ? Results.Ok(method) : PreparationClientRequired()
+                : ReceiptNotFound();
         })
             .WithName("GetCreateMethodReceipt")
             .Produces<WavelengthScanMethodDetail>()
             .Produces<ApiErrorResponse>(StatusCodes.Status401Unauthorized)
-            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
 
         group.MapGet("/commands/publish/{requestId:guid}", async (
             Guid requestId, HttpContext context, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
@@ -209,6 +226,17 @@ public static class MethodEndpoints
             .Produces<ApiErrorResponse>(StatusCodes.Status401Unauthorized)
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
     }
+
+    private static bool CanReadPreparation(WavelengthScanMethodDetail detail, string? version, HttpContext context)
+    {
+        if (detail.Configuration.SampleTemplate?.RequiresPreparationClient != true) return true;
+        context.Response.Headers.CacheControl = "private, no-store";
+        return version == "1";
+    }
+
+    private static IResult PreparationClientRequired() =>
+        Results.Conflict(new ApiErrorResponse("MethodPreparationClientUnsupported",
+            "此方法使用样品制备数据。请使用支持溶解固体制备的 Flow Pilot 版本。"));
 
     private static bool HasAuthenticatedIdentity(HttpContext context) =>
         context.User.Identities.Any(identity => identity.IsAuthenticated);

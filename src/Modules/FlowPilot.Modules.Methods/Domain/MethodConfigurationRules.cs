@@ -43,6 +43,7 @@ internal static class MethodConfigurationRules
         MethodAccessoryRules.Validate(configuration, issues);
         MethodPeltierRules.Validate(configuration, issues);
         MethodFluidicRules.Validate(configuration, issues);
+        var preparedConcentrations = MethodSamplePreparationRules.EffectiveConcentrations(configuration, issues);
         MethodSampleTemplateRules.Validate(configuration, issues);
         MethodProcessingRules.Validate(configuration, issues);
         if (configuration is ScanMethodConfiguration scan)
@@ -135,9 +136,12 @@ internal static class MethodConfigurationRules
             var standards = configuration.SampleTemplate?.Rows?.Where(row => row is { Type: "Standard" }).ToArray() ?? [];
             MethodCalibrationRules.Validate(calibration, standards, issues);
             if (issues.Count == 0 && !draftOnly)
-                return new(true, null, null, issues, CalibrationPreview: MethodCalibrationRules.Preview(calibration, standards));
+                return new(true, null, null, issues,
+                    CalibrationPreview: MethodCalibrationRules.Preview(calibration, standards, preparedConcentrations),
+                    EffectiveSampleConcentrations: MethodSamplePreparationRules.Project(preparedConcentrations));
         }
 
-        return new(issues.Count == 0, null, null, issues);
+        return new(issues.Count == 0, null, null, issues,
+            EffectiveSampleConcentrations: !draftOnly ? MethodSamplePreparationRules.Project(preparedConcentrations) : null);
     }
 }

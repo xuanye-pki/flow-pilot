@@ -1,7 +1,7 @@
 import { compareNumberDrafts, parseNumberDraft, shiftDecimal } from '../../shared/ui/inputs/numberDraft';
 import type { components } from '../../infrastructure/http/generated/schema';
 import type { MethodValidationIssue } from './methodApi';
-import type { SampleTemplate } from './methodSampleTemplate';
+import { usesDissolvedSolid, type EffectiveSampleConcentrations, type SampleTemplate } from './methodSampleTemplate';
 
 export type CalibrationSettings = components['schemas']['MethodCalibrationSettings'];
 export type CalibrationStandard = components['schemas']['MethodCalibrationStandard'];
@@ -46,10 +46,11 @@ export function validCalibrationLimit(key: CalibrationLimitInput, raw: string): 
   return exact !== null && Number(exact) > 0 && (key !== 'r2Limit' || (compareNumberDrafts(exact, '1') ?? 1) <= 0);
 }
 
-export function standardRows(template: SampleTemplate | null | undefined, fields: CalibrationFields) {
+export function standardRows(template: SampleTemplate | null | undefined, fields: CalibrationFields, effective?: EffectiveSampleConcentrations) {
+  const dissolved = usesDissolvedSolid(template);
   const entries = new Map(fields.standards.map(entry => [entry.rowId, entry]));
   return (template?.rows ?? []).filter(row => row.type === 'Standard').map(row => ({
-    row, concentration: exactCalibrationNumber(row.concentration?.trim() ?? ''),
+    row, concentration: dissolved ? effective?.[row.id] ?? null : exactCalibrationNumber(row.concentration?.trim() ?? ''),
     response: entries.get(row.id)?.response ?? '',
     excluded: entries.get(row.id)?.excluded ?? false,
   }));
@@ -111,7 +112,9 @@ export function parseCalibration(fields: CalibrationFields, template: SampleTemp
     if (persisted !== null || excluded) standards.push({ rowId: row.id, response: persisted, excluded });
   }
   const selectedInput = exactCalibrationNumber(standardLevel);
-  const currentLevel = fields.type === 'SingleStandard'
+  // The Server selects the prepared level from actual weight/volume; never rewrite
+  // the authored selection to a fallback inferred from dormant manual concentrations.
+  const currentLevel = fields.type === 'SingleStandard' && !usesDissolvedSolid(template)
     ? (selectedInput === selected ? standardLevel : selected || null)
     : (selectedInput !== null && Number(selectedInput) > 0 ? standardLevel : null);
   return { settings: issues.length ? null : { ...parameters, recalDays, standardLevel: currentLevel, standards }, issues };

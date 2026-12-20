@@ -46,7 +46,7 @@ import { MethodPeltierSection } from './MethodPeltierSection';
 import { MethodAccessoriesSection } from './MethodAccessoriesSection';
 import { MethodSampleInfoSection } from './MethodSampleInfoSection';
 import { MethodSampleDisplayWorkspace } from './MethodSampleDisplayWorkspace';
-import { EMPTY_SAMPLE_TEMPLATE, SAMPLE_PATH } from './methodSampleTemplate';
+import { EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, SAMPLE_PATH, samplePreparationCopyUnavailable, usesDissolvedSolid } from './methodSampleTemplate';
 import { WavelengthProgramPreview, WavelengthProgramSection, type WavelengthBatchDraft } from './WavelengthProgramSection';
 import { wavelengthPath } from './wavelengthProgram';
 import { TimeDriveSchedulePreview, TimeDriveSection } from './TimeDriveSection';
@@ -137,6 +137,10 @@ export function MethodEditorWorkspace({
   const queryClient = useQueryClient();
   const state = useStore(controller.store);
   const { registerPendingEdit } = controller;
+  const [calibrationSnapshot, setCalibrationSnapshot] = useState<{
+    controller: MethodEditorController; methodId: string; editSeq: number;
+    result: Awaited<ReturnType<MethodEditorController['requestCalibrationPreview']>>;
+  }>();
   const [section, setSection] = useState<EditorSection>('general');
   const [sampleDockTab, setSampleDockTab] = useState<SampleDockTab>('issues');
   const [sampleInspectorTarget, setSampleInspectorTarget] = useState<HTMLDivElement | null>(null);
@@ -171,6 +175,25 @@ export function MethodEditorWorkspace({
     const timer = window.setTimeout(() => void controller.requestScanPreview(request.signal), 160);
     return () => { window.clearTimeout(timer); request.abort(); };
   }, [controller, section, state.editSeq, state.loadState, visible]);
+
+  const preparationActive = usesDissolvedSolid(state.fields.sampleTemplate);
+  const quantPreview = section === 'calibration' || section === 'samples' && preparationActive;
+  // Format may show the applied working draft's authoritative concentrations. It never
+  // sends its separate staged mode, which masks this map until the user applies it.
+  const canPreviewCalibration = visible && quantPreview && state.loadState === 'ready' &&
+    (!state.formatTable || preparationActive) && !state.equationText;
+  useEffect(() => {
+    if (!canPreviewCalibration) return;
+    const request = new AbortController();
+    const timer = window.setTimeout(() => void controller.requestCalibrationPreview(request.signal).then(result => {
+      if (!request.signal.aborted)
+        setCalibrationSnapshot({ controller, methodId: state.methodId, editSeq: state.editSeq, result });
+    }), 160);
+    return () => { window.clearTimeout(timer); request.abort(); };
+  }, [canPreviewCalibration, controller, state.methodId, state.editSeq]);
+  const currentCalibration = calibrationSnapshot?.controller === controller && calibrationSnapshot.methodId === state.methodId &&
+    calibrationSnapshot.editSeq === state.editSeq ? calibrationSnapshot : undefined;
+  const calibrationResult = currentCalibration?.result;
 
   useEffect(() => {
     const pending = pendingFieldFocus.current;
@@ -207,7 +230,8 @@ export function MethodEditorWorkspace({
     const current = controller.store.getState();
     if (!visible || !methodFolderApi || copyOpen || confirmPublishOpen || pendingSampler ||
       current.conflictDialogOpen || current.formatTable || current.equationText || current.busy !== null ||
-      current.loadState !== 'ready' || !current.detail || !current.capabilities || isUnsavedMethod(current.detail)) return;
+      current.loadState !== 'ready' || !current.detail || !current.capabilities || isUnsavedMethod(current.detail) ||
+      hasSamplePreparation(current.fields.sampleTemplate) || hasSamplePreparation(current.detail.configuration.sampleTemplate)) return;
     controller.session.commitPendingEdit();
     setCopyOpen(true);
   }, [controller, copyOpen, confirmPublishOpen, methodFolderApi, pendingSampler, visible]);
@@ -369,7 +393,9 @@ export function MethodEditorWorkspace({
     || cellChanger.enabledSlots.some((slot) => !Number.isInteger(slot) || slot < 1 || slot > cellChanger.slotCount)
     || legacyAutoSampler?.enabled);
   const invalidResizeSampler = legacyAutoSampler?.enabled && !activeSamplerLayout?.positions.length;
-  const sampleResizeBlock = busy !== null ? '请等待当前操作完成。'
+  const preparationPresent = hasSamplePreparation(fields.sampleTemplate);
+  const copyPreparation = preparationPresent || hasSamplePreparation(detail.configuration.sampleTemplate);
+  const sampleResizeBlock = preparationPresent ? '样品制备模板暂不支持批量调整样品组。' : busy !== null ? '请等待当前操作完成。'
     : invalidResizeHolder || invalidResizeSampler ? '请先修正当前样品附件或位置配置。' : undefined;
   const accessoryExecutionUnavailable = peltier?.enabled === true
     || cellChanger?.enabled === true || fields.accessories?.legacyAutoSampler?.enabled === true;
@@ -527,8 +553,8 @@ export function MethodEditorWorkspace({
 
   if (state.formatTable) {
     const formatTable = state.formatTable;
-    const finishFormat = (display?: Parameters<typeof controller.finishFormatTable>[0]) => {
-      if (controller.finishFormatTable(display)) {
+    const finishFormat = (...changes: Parameters<typeof controller.finishFormatTable>) => {
+      if (controller.finishFormatTable(...changes)) {
         restoreFormatFocus.current = true;
         setSection('samples');
       }
@@ -540,6 +566,8 @@ export function MethodEditorWorkspace({
       template={fields.sampleTemplate ?? EMPTY_SAMPLE_TEMPLATE}
       methodName={fields.name.trim() || detail.name}
       methodType={detail.configuration.methodType}
+      preparation={calibration && capabilities.quantDissolvedSolidPreparationVersion === 1 && !(unsaved && detail.origin)
+        ? { concentrationUnit, effective: calibrationResult?.effectiveSampleConcentrations ?? undefined } : undefined}
       cellSlots={cellChanger?.enabled ? cellChanger.enabledSlots : undefined}
       autoSampler={activeSamplerLayout}
       targetTemperature={routineTarget(peltier)}
@@ -599,7 +627,8 @@ export function MethodEditorWorkspace({
           >
             {busy === 'save' ? '保存中…' : '保存草稿'}
           </Button>
-          {methodFolderApi && !isUnsavedMethod(detail) && <Button variant="outlined" disabled={busy !== null}
+          {methodFolderApi && !isUnsavedMethod(detail) && <Button variant="outlined" disabled={busy !== null || copyPreparation}
+            title={copyPreparation ? samplePreparationCopyUnavailable : undefined}
             onClick={requestSaveAs}>
             另存为
           </Button>}
@@ -839,8 +868,8 @@ export function MethodEditorWorkspace({
             </Stack>}
             {section === 'calibration' && calibration && <MethodCalibrationSection value={calibration}
               inputRef={setFieldRef} feedback={fieldFeedback} onChange={next => controller.setField('calibration', next)}
-              template={fields.sampleTemplate} units={concentrationUnit} visible={visible}
-              editSeq={state.editSeq} requestPreview={controller.requestCalibrationPreview} />}
+              template={fields.sampleTemplate} units={concentrationUnit} preview={calibrationResult?.calibrationPreview} previewReady={!!currentCalibration}
+              effective={calibrationResult?.effectiveSampleConcentrations ?? undefined} />}
             {thermal && section === 'acquisition' && (
               <FormSection title="热变性 · 采集参数">
                 <FormGrid>
@@ -962,6 +991,7 @@ export function MethodEditorWorkspace({
             {section === 'samples' && (
               <MethodSampleInfoSection active={visible} value={fields.sampleTemplate} methodType={detail.methodType ?? detail.configuration.methodType}
                 registerPendingEdit={registerPendingEdit}
+                effectiveConcentrations={calibrationResult?.effectiveSampleConcentrations ?? undefined}
                 inspectorDock={{ target: sampleInspectorTarget, selected: sampleDockTab === 'inspector',
                   open: () => setSampleDockTab('inspector') }}
                 resize={{ editSeq: state.editSeq, blockedReason: sampleResizeBlock, apply: (next, base, editSeq) => {
@@ -1196,6 +1226,8 @@ export function MethodEditorWorkspace({
         actionError={conflictActionError}
         onCancelAndKeep={handleCancelConflict}
         onConfirmReload={() => void handleConfirmReload()}
+        copyUnavailable={copyPreparation || hasSamplePreparation(conflict?.serverDraft.configuration.sampleTemplate)
+          ? samplePreparationCopyUnavailable : undefined}
         onSaveAsNewDraft={() => void handleSaveAsNewDraft()}
         onExited={handleConflictDialogExited}
       />

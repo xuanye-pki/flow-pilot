@@ -14,7 +14,7 @@ import { samplerRowField, sampleSamplerValue, type SamplerLayout } from './metho
 import { SAMPLE_TEMPERATURE } from './methodTemperature';
 import { samplePasteColumns, type SamplePasteAnchor } from './methodSamplePaste';
 import { configurableSampleColumn, displaySampleNumber, projectSampleColumns } from './sampleTableDisplay';
-import { SAMPLE_PATH, sampleConcentrationMissing, sampleGroupId, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
+import { SAMPLE_PATH, sampleConcentrationMissing, sampleGroupId, usesDissolvedSolid, type EffectiveSampleConcentrations, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
 
 const modules = [
   CellApiModule, CellStyleModule, ClientSideRowModelModule, RowDragModule, RowSelectionModule, ScrollApiModule,
@@ -43,6 +43,7 @@ interface MethodSampleGridProps {
   targetTemperature?: number | null;
   cellSlots?: readonly number[];
   fieldErrors: Record<string, string>;
+  effectiveConcentrations?: EffectiveSampleConcentrations;
   onSelect?: (rowId: string) => void;
   onInspectColumn: (columnId: string) => void;
   onCellEdit?: (row: SampleRow, field: string, value: string) => void;
@@ -56,10 +57,11 @@ interface MethodSampleGridProps {
 
 export function MethodSampleGrid({
   template, selectedId, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, sipper, fieldErrors, onSelect,
-  onInspectColumn, onCellEdit, onMove, onAnchorChange, onPaste, pasteFocus, previewSelectedColumn, registerPendingEdit,
+  onInspectColumn, onCellEdit, onMove, onAnchorChange, onPaste, pasteFocus, previewSelectedColumn, registerPendingEdit, effectiveConcentrations,
 }: MethodSampleGridProps) {
   const gridTheme = useWorkbenchGrid(false);
   const preview = previewSelectedColumn !== undefined;
+  const dissolved = quantified && usesDissolvedSolid(template);
   const apiRef = useRef<GridApi<SampleRow> | null>(null);
   const flushing = useRef(false);
   const focusedPasteIssue = useRef<Required<SamplePasteAnchor> | undefined>(undefined);
@@ -142,13 +144,14 @@ export function MethodSampleGrid({
 
   function cell(definition: ReturnType<typeof samplePasteColumns>[number]): ColDef<SampleRow> {
     const { id: key, title, unit, custom, numeric, choices: values, required } = definition;
-    const headerName = title + (unit ? ` (${unit})` : '');
+    const effective = dissolved && key === 'concentration';
+    const headerName = effective ? '浓度 (mg/mL)' : title + (unit ? ` (${unit})` : '');
     const choices = values ? [...(required ? [] : ['']), ...values.filter(Boolean)] : undefined;
     const inspectable = preview ? configurableSampleColumn(definition) : custom;
     const needsConcentration = (row: SampleRow | undefined) =>
-      key === 'concentration' && !!row && sampleConcentrationMissing(row);
+      key === 'concentration' && !dissolved && !!row && sampleConcentrationMissing(row);
     return {
-      colId: key, headerName, editable: !preview,
+      colId: key, headerName, editable: !preview && !effective,
       headerClass: [inspectable && 'wb-sample-column-heading', previewSelectedColumn === key && 'wb-sample-selected-column'].filter(Boolean).join(' '),
       headerTooltip: inspectable ? preview ? '查看此列的显示格式' : '选择列标题可查看定义' : undefined,
       suppressHeaderKeyboardEvent: inspectable ? ({ event }) => {
@@ -156,7 +159,7 @@ export function MethodSampleGrid({
         onInspectColumn(key);
         return true;
       } : undefined,
-      valueGetter: ({ data }) => rowValue(data, key),
+      valueGetter: ({ data }) => effective ? (data ? effectiveConcentrations?.[data.id] : undefined) : rowValue(data, key),
       valueFormatter: ({ data, value }) => {
         if (needsConcentration(data)) return '必填';
         if (value) return numeric && typeof value === 'string' ? displaySampleNumber(value, displayById.get(key)) : value;

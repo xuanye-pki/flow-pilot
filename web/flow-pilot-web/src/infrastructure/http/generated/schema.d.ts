@@ -1090,6 +1090,7 @@ export interface components {
       referenceTemperature?: null | components["schemas"]["ReferenceTemperatureCapability"];
       referenceAutoSampler?: null | components["schemas"]["ReferenceAutoSamplerCapability"];
       referenceFluidics?: null | components["schemas"]["ReferenceFluidicsCapability"];
+      quantDissolvedSolidPreparationVersion?: null | number;
     };
     Lambda35PeakMeasurementModeCapability: {
       value: string;
@@ -1290,6 +1291,10 @@ export interface components {
       processing?: null | components["schemas"]["MethodProcessingConfiguration"];
       accessories?: null | components["schemas"]["MethodAccessories"];
     };
+    MethodDissolvedSolidInputs: {
+      weightMg: null | string;
+      preparationVolumeMl: null | string;
+    };
     MethodDraftConflict: {
       code: string;
       currentDraftVersion: number;
@@ -1454,6 +1459,7 @@ export interface components {
       rows: components["schemas"]["MethodSampleTemplateRow"][];
       columns: components["schemas"]["MethodSampleTemplateColumn"][];
       display?: null | components["schemas"]["MethodSampleTableDisplay"];
+      preparationMode?: null | string;
     };
     MethodSampleTemplateColumn: {
       id: string;
@@ -1478,6 +1484,7 @@ export interface components {
       targetTemperatureCOverride?: null | string;
       autoSampler?: null | components["schemas"]["MethodSampleAutoSampler"];
       sipper?: null | components["schemas"]["MethodSampleSipper"];
+      dissolvedSolid?: null | components["schemas"]["MethodDissolvedSolidInputs"];
     };
     MethodScanPreview: {
       startWavelengthNm: number;
@@ -1545,6 +1552,7 @@ export interface components {
       issues: components["schemas"]["MethodValidationIssue"][];
       scanPreview?: null | components["schemas"]["MethodScanPreview"];
       calibrationPreview?: null | components["schemas"]["MethodCalibrationPreview"];
+      effectiveSampleConcentrations?: null | Record<string, string>;
     };
     MethodWavelength: {
       id: string;
@@ -4017,7 +4025,9 @@ export interface operations {
   GetCreateMethodReceipt: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        "X-FlowPilot-Quant-Preparation"?: string;
+      };
       path: {
         requestId: string;
       };
@@ -4042,6 +4052,14 @@ export interface operations {
         };
       };
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      409: {
         headers: {
           [name: string]: unknown;
         };
@@ -4286,7 +4304,9 @@ export interface operations {
   GetMethod: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        "X-FlowPilot-Quant-Preparation"?: string;
+      };
       path: {
         methodId: string;
       };
@@ -4303,6 +4323,14 @@ export interface operations {
         };
       };
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      409: {
         headers: {
           [name: string]: unknown;
         };
@@ -4447,7 +4475,9 @@ export interface operations {
   CreateMethod: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        "X-FlowPilot-Quant-Preparation"?: string;
+      };
       path?: never;
       cookie?: never;
     };
@@ -4494,7 +4524,9 @@ export interface operations {
   ValidateCandidateMethodDraft: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        "X-FlowPilot-Quant-Preparation"?: string;
+      };
       path?: never;
       cookie?: never;
     };
@@ -4517,7 +4549,9 @@ export interface operations {
   SaveMethodDraft: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        "X-FlowPilot-Quant-Preparation"?: string;
+      };
       path: {
         methodId: string;
       };
@@ -4566,7 +4600,9 @@ export interface operations {
   ValidateMethodDraft: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        "X-FlowPilot-Quant-Preparation"?: string;
+      };
       path: {
         methodId: string;
       };
@@ -4599,7 +4635,9 @@ export interface operations {
   PublishMethodRevision: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        "X-FlowPilot-Quant-Preparation"?: string;
+      };
       path: {
         methodId: string;
       };

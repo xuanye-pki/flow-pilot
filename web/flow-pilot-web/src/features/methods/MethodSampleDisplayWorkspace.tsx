@@ -6,7 +6,7 @@ import {
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import { MethodSampleGrid } from './MethodSampleGrid';
 import { samplePasteColumns, type PasteColumn } from './methodSamplePaste';
-import { isQuant, type SampleTemplate } from './methodSampleTemplate';
+import { dissolvedSolidUnit, isQuant, type EffectiveSampleConcentrations, type SamplePreparationMode, type SampleTemplate } from './methodSampleTemplate';
 import type { SamplerLayout } from './methodAutoSampler';
 import { configurableSampleColumn, displaySampleNumber, projectSampleColumns, requiredDisplayColumn,
   type SampleColumnDisplay, type SampleTableDisplay } from './sampleTableDisplay';
@@ -50,15 +50,16 @@ type Props = {
   autoSampler?: SamplerLayout;
   targetTemperature?: number | null;
   cellSlots?: readonly number[];
+  preparation?: { concentrationUnit: string; effective?: EffectiveSampleConcentrations };
   onClose: () => void;
 } & (
   | { frozenRevision: number; stale?: never; notice?: never; onDirty?: never; onApply?: never }
   | { frozenRevision?: never; stale: boolean; notice?: string;
-      onDirty: (dirty: boolean) => void; onApply: (value: SampleTableDisplay) => void }
+      onDirty: (dirty: boolean) => void; onApply: (value?: SampleTableDisplay, preparationMode?: SamplePreparationMode) => void }
 );
 
 export function MethodSampleDisplayWorkspace({
-  active, stale, notice, frozenRevision, methodName, methodType, template, sipper, autoSampler, targetTemperature, cellSlots,
+  active, stale, notice, frozenRevision, methodName, methodType, template, sipper, autoSampler, targetTemperature, cellSlots, preparation,
   onDirty, onApply, onClose,
 }: Props) {
   const readOnly = frozenRevision !== undefined;
@@ -73,7 +74,12 @@ export function MethodSampleDisplayWorkspace({
   const definition = columns.find((item) => item.id === selected);
   const definitions = new Map(columns.map((item) => [item.id, item]));
   const display: SampleTableDisplay = { columns: draft.map(preference) };
-  const dirty = !readOnly && isPending(initial, draft);
+  const [initialMode] = useState<SamplePreparationMode>(() => template.preparationMode === 'DissolvedSolid' ? 'DissolvedSolid' : 'Concentration');
+  const [draftMode, setDraftMode] = useState(initialMode);
+  const modeChanged = !!preparation && draftMode !== initialMode;
+  const unsupportedUnit = preparation?.concentrationUnit !== dissolvedSolidUnit;
+  const formatDirty = isPending(initial, draft);
+  const dirty = !readOnly && (formatDirty || modeChanged);
   const invalid = readOnly ? undefined : draft.find(invalidDigits);
   const slot = current ? draft.indexOf(current) : -1;
   const titleId = useId();
@@ -94,8 +100,13 @@ export function MethodSampleDisplayWorkspace({
 
   function stage(next: DraftColumn[]) {
     if (!onDirty || stale) return;
-    onDirty(isPending(initial, next));
+    onDirty(isPending(initial, next) || modeChanged);
     setDraft(next);
+  }
+  function stagePreparation(next: SamplePreparationMode) {
+    if (!onDirty || !preparation || stale || (next === 'DissolvedSolid' && unsupportedUnit)) return;
+    onDirty(formatDirty || next !== initialMode);
+    setDraftMode(next);
   }
   function change(update: Partial<DraftColumn>) {
     stage(draft.map((item) => item.columnId === selected ? { ...item, ...update } : item));
@@ -122,14 +133,17 @@ export function MethodSampleDisplayWorkspace({
       </div>
       <div className="wb-command-bar">
         <Button variant="outlined" onClick={close}>{readOnly ? '关闭' : '取消'}</Button>
-        {onApply && <Button variant="contained" disabled={!dirty || !!invalid || stale} onClick={() => onApply(display)}>应用格式</Button>}
+        {onApply && <Button variant="contained" disabled={!dirty || !!invalid || stale || (modeChanged && draftMode === 'DissolvedSolid' && unsupportedUnit)}
+          onClick={() => modeChanged ? onApply(formatDirty ? display : undefined, draftMode) : onApply(display)}>应用格式</Button>}
       </div>
     </header>
     <Stack spacing={0.75} sx={{ px: 'var(--wb-inset)', py: 1, borderBottom: '1px solid var(--wb-rule)' }}>
       <Typography variant="body2" color="text.secondary">
         {template.rows.length} 行 · {readOnly
           ? '仅显示该已发布修订保存的格式与样品数据，不读取当前草稿。'
-          : '这里仅更改显示，原始、计算和导出值不变。应用后需保存草稿。'}
+          : preparation
+            ? '显示格式不会改变原始数值。样品制备设置会影响定量浓度；应用后需保存草稿。'
+            : '这里仅更改显示，原始、计算和导出值不变。应用后需保存草稿。'}
       </Typography>
       {stale && <Alert severity="warning">当前样品模板已变化。请取消并重新打开格式设置。</Alert>}
       {notice && <Alert severity="info">{notice}</Alert>}
@@ -144,7 +158,9 @@ export function MethodSampleDisplayWorkspace({
       <Group orientation="horizontal">
         <Panel minSize="35%">
           <Box sx={{ height: '100%', minHeight: 0, p: 'var(--wb-inset)' }}>
-            <MethodSampleGrid template={readOnly ? template : { ...template, display }} quantified={quantified} factorVisible={factorVisible}
+            <MethodSampleGrid template={readOnly ? template : { ...template, display, preparationMode: modeChanged ? draftMode : template.preparationMode }}
+              effectiveConcentrations={modeChanged ? undefined : preparation?.effective}
+              quantified={quantified} factorVisible={factorVisible}
               autoSampler={autoSampler} targetTemperature={targetTemperature} cellSlots={cellSlots} sipper={sipper}
               fieldErrors={{}} previewSelectedColumn={selected}
               onInspectColumn={(id) => { if (draft.some((item) => item.columnId === id)) setSelected(id); }} />
@@ -154,6 +170,17 @@ export function MethodSampleDisplayWorkspace({
         <Panel defaultSize="320px" minSize="240px" maxSize="480px">
           <Stack spacing={1.25} component="aside" aria-label="列显示设置"
             sx={{ p: 'var(--wb-inset)', height: '100%', overflow: 'auto', bgcolor: 'var(--wb-subtle)' }}>
+            {preparation && <>
+              <Typography variant="h2">样品制备</Typography>
+              <TextField select label="制备方式" size="small" value={draftMode} disabled={stale}
+                onChange={event => stagePreparation(event.target.value as SamplePreparationMode)}
+                helperText={unsupportedUnit
+                  ? '溶解固体仅适用于 mg/mL；请先在比尔定律定量中设置单位。'
+                  : '使用重量 (mg) ÷ 制备体积 (mL)；手工浓度不会被改写。'}>
+                <MenuItem value="Concentration">手工浓度</MenuItem>
+                <MenuItem value="DissolvedSolid" disabled={unsupportedUnit}>溶解固体</MenuItem>
+              </TextField>
+            </>}
             <Typography variant="h2">列显示设置</Typography>
             <TextField select label="列" size="small" value={selected} disabled={stale}
               onChange={(event) => setSelected(event.target.value)}>

@@ -24,6 +24,18 @@ describe('scanning quant calibration working copies', () => {
     expect(standardLevels(standardRows(template, { ...first, standardLevel: '9' }), { ...first, standardLevel: '9' }).selected).toBe('2');
   });
 
+  it('never uses manual concentrations or a guessed selection for dissolved solids', () => {
+    const prepared = { ...template, preparationMode: 'DissolvedSolid' };
+    const fields = { ...calibrationFields(), type: 'SingleStandard', standardLevel: '8.000' };
+    expect(standardLevels(standardRows(prepared, fields), fields)).toEqual({ levels: [], selected: '' });
+    expect(standardRows(prepared, fields, { a: '2.5', c: '3' }).map(row => row.concentration)).toEqual(['2.5', null, '3']);
+    expect(standardLevels(standardRows(prepared, fields, { a: '2.5', c: '3' }), fields)).toEqual({
+      levels: ['2.5', '3'], selected: '2.5',
+    });
+    expect(parseCalibration(fields, prepared).settings?.standardLevel).toBe('8.000');
+    expect(parseCalibration(fields, { ...prepared, preparationMode: 'Concentration' }).settings?.standardLevel).toBe('2');
+  });
+
   it('keeps rows tied to UUID through reorder, removes orphaned response writes, and leaves original input untouched', () => {
     const original = calibrationFields();
     const draft = setStandard(setStandard(original, x.id, { response: '4' }), y.id, { response: '-2' });

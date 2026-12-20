@@ -63,6 +63,14 @@ internal sealed partial class PostgresWavelengthScanMethods
                 """, origin, transaction, cancellationToken: ct));
             if (snapshot is null || snapshot.MethodType != configuration.Type || snapshot.InstrumentModel != configuration.InstrumentModel)
                 return InvalidDestination("origin", "InvalidMethodOriginSnapshot", "找不到对应来源草稿，或复制的方法类型和型号与来源不一致。");
+
+            if (configuration is ScanningQuantMethodConfiguration or WavelengthQuantMethodConfiguration)
+            {
+                var current = await ReadMethodRowAsync(connection, origin.SourceMethodId, ct, transaction);
+                if (configuration.SampleTemplate?.RequiresPreparationClient == true ||
+                    current is not null && Deserialize<MethodConfiguration>(current.DraftConfigurationJson).SampleTemplate?.RequiresPreparationClient == true)
+                    return InvalidDestination("origin", "MethodPreparedCopyUnavailable", "本版本不支持克隆或另存为包含样品制备的定量方法。");
+            }
         }
 
         if (newFolder is null) return new(folderId);

@@ -25,7 +25,8 @@ import Typography from '@mui/material/Typography';
 import {
   addSampleRow, changeSampleGroup, COLUMN_KINDS, duplicateSampleGroup, editSampleRow, EMPTY_SAMPLE_TEMPLATE, isQuant, isRepeatable,
   countSampleGroups, MAX_SAMPLE_GROUP_COUNT, moveSampleGroup, planSampleGroupResize, removeSampleColumn, removeSampleGroup,
-  SAMPLE_PATH, SAMPLE_TYPES, sampleConcentrationMissing, sampleGroupId, sampleRoleRequiresConcentration,
+  SAMPLE_PATH, SAMPLE_TYPES, sampleConcentrationMissing, sampleGroupId, sampleRoleRequiresConcentration, usesDissolvedSolid,
+  type EffectiveSampleConcentrations,
   type SampleColumn, type SampleRow, type SampleTemplate,
 } from './methodSampleTemplate';
 import { sipperColumnId, sipperRowColumns, sipperRowField, sampleSipperValue, withSipperRowValue, type SipperSettings } from './methodFluidics';
@@ -57,15 +58,17 @@ interface SampleInfoProps {
   formatButtonRef?: Ref<HTMLButtonElement>;
   onChange?: (value: SampleTemplate) => void;
   fieldErrors?: Record<string, string>;
+  effectiveConcentrations?: EffectiveSampleConcentrations;
   locate?: MethodIssueLocation;
   registerPendingEdit?: (commit: () => void) => () => void;
 }
 
-export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTemperature, autoSampler, sipper, active = true, onChange, onOpenFormat, formatButtonRef, fieldErrors = {}, locate, registerPendingEdit, resize, inspectorDock }: SampleInfoProps) {
+export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTemperature, autoSampler, sipper, active = true, onChange, onOpenFormat, formatButtonRef, fieldErrors = {}, locate, registerPendingEdit, resize, inspectorDock, effectiveConcentrations }: SampleInfoProps) {
   const { rows, columns } = value ?? EMPTY_SAMPLE_TEMPLATE;
   const template = value ?? EMPTY_SAMPLE_TEMPLATE;
   const readOnly = !onChange;
   const quantified = isQuant(methodType);
+  const dissolved = quantified && usesDissolvedSolid(template);
   const factorVisible = !quantified && methodType !== 'TimeDrive';
   const ref = useRef<HTMLDivElement>(null);
   const inspectorRef = useRef<HTMLDivElement>(null);
@@ -165,6 +168,10 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
     const prefix = targetRow ? activeRowPath : targetColumn ? activeColumnPath : '';
     const path = prefix && identity?.field ? `${prefix}.${identity.field}` : request.path;
     pendingFocus.current = null;
+    if (path === SAMPLE_PATH + '.preparationMode') {
+      ref.current?.querySelector<HTMLElement>('[data-sample-preparation-format]')?.focus();
+      return;
+    }
     const target = Array.from(inspectorRef.current?.querySelectorAll<HTMLElement>('[data-sample-field]') ?? [])
       .find((element) => element.dataset.sampleField === path) ?? ref.current;
     target?.focus();
@@ -280,7 +287,10 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
       case SAMPLE_TEMPERATURE:
         if (targetTemperature === undefined) return;
         patch = { targetTemperatureCOverride: inheritsTargetTemperature(value) ? null : value }; break;
-      case 'factor': case 'concentration': patch = { [field]: value || null }; break;
+      case 'concentration':
+        if (dissolved) return;
+        patch = { concentration: value || null }; break;
+      case 'factor': patch = { factor: value || null }; break;
       default:
         if (!columns.some((column) => column.id === field)) return;
         patch = { values: { ...current.values, [field]: value || null } };
@@ -289,7 +299,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   }
 
   function applyPaste(text: string, anchor: SamplePasteAnchor) {
-    if (!active || !onChange) return { changed: false };
+    if (!active || !onChange || dissolved) return { changed: false };
     const plan = planSamplePaste(template, text, sampleColumns, anchor);
     if (plan.fatal) {
       setPasteOutcome({ message: plan.fatal, issues: [], fatal: true });
@@ -311,7 +321,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   }
 
   async function pasteFromClipboard() {
-    if (!active || !onChange) return;
+    if (!active || !onChange || dissolved) return;
     const request = { template };
     clipboardRequest.current = request;
     const anchor = clipboardAnchor.current;
@@ -408,12 +418,15 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             <Button size="small" variant="outlined" color="error" disabled={!row} onClick={remove}>
               {groupMembers.length > 1 ? `移除重复组（${groupMembers.length} 行）` : '移除样品行'}
             </Button>
-            <Button size="small" variant="outlined" onClick={() => void pasteFromClipboard()}>粘贴 Excel / CSV</Button>
+            <Button size="small" variant="outlined" disabled={dissolved} onClick={() => void pasteFromClipboard()}>粘贴 Excel / CSV</Button>
             <Button size="small" variant="outlined" onClick={addColumn}>新增自定义列</Button>
             {inspectorDock && <Button size="small" variant="outlined" color="inherit"
               startIcon={<ViewSidebarOutlinedIcon />} onClick={inspectorDock.open}>检查器</Button>}
-            {onOpenFormat && <Button ref={formatButtonRef} size="small" variant="outlined" onClick={onOpenFormat}>Format Table</Button>}
+            {onOpenFormat && <Button data-sample-preparation-format ref={formatButtonRef} size="small" variant="outlined" onClick={onOpenFormat}>Format Table</Button>}
           </Stack>}
+          {dissolved && <Typography variant="caption" color="text.secondary">
+            溶解固体 · 在检查器输入重量与制备体积。浓度由服务器计算，本模式暂不支持批量粘贴。
+          </Typography>}
           {!readOnly && rows.length > 2_000 && (
             <Alert severity="warning">{rows.length.toLocaleString('en-US')} 行。超过 2,000 行时，表格操作可能变慢。</Alert>
           )}
@@ -437,7 +450,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             </Alert>
           )}
           {!readOnly ? <MethodSampleGrid template={template} selectedId={row?.id} quantified={quantified}
-            factorVisible={factorVisible} cellSlots={cellSlots} targetTemperature={targetTemperature} autoSampler={autoSampler} sipper={!!sipper} fieldErrors={fieldErrors} registerPendingEdit={registerPendingEdit}
+            effectiveConcentrations={effectiveConcentrations} factorVisible={factorVisible} cellSlots={cellSlots} targetTemperature={targetTemperature} autoSampler={autoSampler} sipper={!!sipper} fieldErrors={fieldErrors} registerPendingEdit={registerPendingEdit}
             onSelect={selectRow}
             onInspectColumn={(id) => {
               if (columns.some((item) => item.id === id)) {
@@ -448,7 +461,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             }}
             onCellEdit={editGridCell} onMove={(from, to) => move(from, sampleGroupId(to))}
             onAnchorChange={(anchor) => { clipboardAnchor.current = anchor; }}
-            onPaste={(text, anchor) => applyPaste(text, anchor).changed} pasteFocus={pasteFocus} />
+            onPaste={dissolved ? undefined : (text, anchor) => applyPaste(text, anchor).changed} pasteFocus={pasteFocus} />
             : <TableContainer sx={{ border: '1px solid var(--wb-rule)' }}>
             <Table size="small" aria-label="方法样品模板" sx={{ '& td, & th': { whiteSpace: 'nowrap' } }}>
               <TableHead sx={{ bgcolor: 'var(--wb-subtle)' }}>
@@ -485,7 +498,9 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                             {siblings.length > 1 && <Typography variant="caption" color="text.secondary">
                               {siblings.indexOf(item.id) + 1}/{siblings.length}
                             </Typography>}
-                          </> : field.id === 'concentration' && sampleConcentrationMissing(item)
+                          </> : field.id === 'concentration' && dissolved
+                            ? displaySampleNumber(effectiveConcentrations?.[item.id] ?? '—', displayById.get(field.id))
+                            : field.id === 'concentration' && sampleConcentrationMissing(item)
                             ? <Typography component="span" color="error.main">必填</Typography>
                             : columns.find((column) => column.id === field.id)?.kind === 'SampleTag' && raw
                             ? <Chip size="small" variant="outlined" label={raw} /> : shown || '—'}
@@ -521,10 +536,23 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             })}
             {input('样品说明', `${activeRowPath}.description`, { value: row.description ?? '',
               onChange: (e) => onChange?.(editSampleRow(template, row, { description: e.target.value })) })}
-            {quantified && input('浓度', `${activeRowPath}.concentration`, {
+            {quantified && (!dissolved || fieldErrors[`${activeRowPath}.concentration`]) && input(dissolved ? '手工浓度（保留值）' : '浓度', `${activeRowPath}.concentration`, {
               required: sampleRoleRequiresConcentration(row.type), value: row.concentration ?? '',
               onChange: (e) => onChange?.(editSampleRow(template, row, { concentration: e.target.value || null })),
             })}
+            {quantified && (['weightMg', 'preparationVolumeMl'] as const).map(field => {
+              const path = activeRowPath + '.dissolvedSolid.' + field;
+              if (!dissolved && !fieldErrors[path]) return null;
+              return input(field === 'weightMg' ? '重量 (mg)' : '制备体积 (mL)', path, {
+                required: dissolved && sampleRoleRequiresConcentration(row.type), value: row.dissolvedSolid?.[field] ?? '',
+                onChange: event => onChange?.(editSampleRow(template, row, {
+                  dissolvedSolid: { weightMg: null, preparationVolumeMl: null, ...row.dissolvedSolid, [field]: event.target.value },
+                })),
+              });
+            })}
+            {dissolved && <Typography variant="body2" color="text.secondary">
+              浓度 (mg/mL)：{effectiveConcentrations?.[row.id] ?? '—'}
+            </Typography>}
             {factorVisible && input('因子', `${activeRowPath}.factor`, { value: row.factor ?? '',
               onChange: (e) => onChange?.(editSampleRow(template, row, { factor: e.target.value || null })) })}
             {cellSlots && input('池架槽位', `${activeRowPath}.cell`, {

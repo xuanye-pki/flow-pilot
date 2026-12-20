@@ -7,7 +7,14 @@ namespace FlowPilot.Modules.Methods.Contracts;
 public sealed record MethodSampleTemplate(
     [property: JsonRequired] IReadOnlyList<MethodSampleTemplateRow> Rows,
     [property: JsonRequired] IReadOnlyList<MethodSampleTemplateColumn> Columns,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodSampleTableDisplay? Display = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodSampleTableDisplay? Display = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PreparationMode = null)
+{
+    // Once opted in, even manual mode can hold dormant data that old clients must not drop.
+    [JsonIgnore]
+    public bool RequiresPreparationClient => PreparationMode is not null ||
+        Rows?.Any(row => row?.DissolvedSolid is not null) == true;
+}
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MethodSampleTableDisplay(
@@ -34,7 +41,11 @@ public sealed record MethodSampleTemplateRow(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Cell = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TargetTemperatureCOverride = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodSampleAutoSampler? AutoSampler = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodSampleSipper? Sipper = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodSampleSipper? Sipper = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodDissolvedSolidInputs? DissolvedSolid = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record MethodDissolvedSolidInputs(string? WeightMg, string? PreparationVolumeMl);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MethodSampleSipper(

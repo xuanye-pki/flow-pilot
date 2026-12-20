@@ -3,6 +3,14 @@ import type { components } from '../../infrastructure/http/generated/schema';
 export type SampleTemplate = components['schemas']['MethodSampleTemplate'];
 export type SampleRow = components['schemas']['MethodSampleTemplateRow'];
 export type SampleColumn = components['schemas']['MethodSampleTemplateColumn'];
+export type SamplePreparationMode = 'Concentration' | 'DissolvedSolid';
+export type EffectiveSampleConcentrations = Readonly<NonNullable<components['schemas']['MethodValidationResult']['effectiveSampleConcentrations']>>;
+export const dissolvedSolidUnit = 'mg/mL';
+export const samplePreparationCopyUnavailable = '本版本不支持克隆或另存为包含样品制备的定量方法。';
+export function hasSamplePreparation(template: SampleTemplate | null | undefined) {
+  return template?.preparationMode != null || template?.rows.some(row => row.dissolvedSolid != null) === true;
+}
+export const usesDissolvedSolid = (template: SampleTemplate | null | undefined) => template?.preparationMode === 'DissolvedSolid';
 
 export const SAMPLE_TYPES = ['Blank', 'Standard', 'Sample', 'Control'] as const;
 export const COLUMN_KINDS = [

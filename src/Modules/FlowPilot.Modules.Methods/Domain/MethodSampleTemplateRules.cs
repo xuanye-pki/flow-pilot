@@ -63,6 +63,7 @@ internal static class MethodSampleTemplateRules
         var groupRows = new Dictionary<Guid, MethodSampleTemplateRow>();
         var displayIds = new Dictionary<string, Guid>(StringComparer.Ordinal);
         var quantitative = configuration is ScanningQuantMethodConfiguration or WavelengthQuantMethodConfiguration;
+        var usesPreparation = template.PreparationMode == MethodSamplePreparationRules.DissolvedSolid;
         if (template.Display is { } display)
             ValidateDisplay(display, columns, quantitative, !quantitative && configuration is not TimeDriveMethodConfiguration, Issue);
         if (template.Rows is null)
@@ -102,8 +103,8 @@ internal static class MethodSampleTemplateRules
             if (validDisplayId && !displayIds.TryAdd(row.SampleId!.Trim(), groupId) && displayIds[row.SampleId.Trim()] != groupId)
                 Issue($"{path}.sampleId", "DuplicateSampleName", "不同样品组不能使用相同的名称。");
 
-            if (!SafeText(row.Concentration, 64) || !DecimalInput(row.Concentration) ||
-                (quantitative && (row.Type is "Standard" or "Control") && string.IsNullOrWhiteSpace(row.Concentration)))
+            if (!SafeText(row.Concentration, 64) || !usesPreparation && (!DecimalInput(row.Concentration) ||
+                (quantitative && (row.Type is "Standard" or "Control") && string.IsNullOrWhiteSpace(row.Concentration))))
                 Issue($"{path}.concentration", "InvalidSampleConcentration", "浓度必须为有效数字；定量方法中的标准样品和质控样品需要浓度。");
             if (!SafeText(row.Factor, 64) || !DecimalInput(row.Factor))
                 Issue($"{path}.factor", "InvalidSampleFactor", "因子必须为有效数字。");

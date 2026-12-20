@@ -12,7 +12,7 @@ internal static partial class MethodCalibrationRules
 
     // Preserve text, but use only finite, non-rounded decimal input in the fit basis. This
     // also rejects a value whose binary conversion would silently turn it into zero.
-    private static bool ReadDecimal(string? raw, out decimal value)
+    internal static bool ReadDecimal(string? raw, out decimal value)
     {
         value = 0;
         if (raw is not { Length: > 0 and <= 64 } || !CompleteDecimal().IsMatch(raw) ||
@@ -73,11 +73,13 @@ internal static partial class MethodCalibrationRules
         }
     }
 
-    public static MethodCalibrationPreview Preview(MethodCalibrationSettings calibration, IReadOnlyList<MethodSampleTemplateRow> rows)
+    public static MethodCalibrationPreview Preview(MethodCalibrationSettings calibration, IReadOnlyList<MethodSampleTemplateRow> rows,
+        IReadOnlyDictionary<Guid, decimal>? preparedConcentrations)
     {
         var entries = calibration.Standards.ToDictionary(entry => entry.RowId);
         var standards = rows.Where(row => entries.GetValueOrDefault(row.Id)?.Excluded != true)
-            .Select(row => (row.Id, X: ReadDecimal(row.Concentration?.Trim(), out var x) ? (decimal?)x : null,
+            .Select(row => (row.Id, X: preparedConcentrations is not null ? preparedConcentrations.TryGetValue(row.Id, out var effective) ? (decimal?)effective : null
+                : ReadDecimal(row.Concentration?.Trim(), out var x) ? (decimal?)x : null,
                 Y: ReadDecimal(entries.GetValueOrDefault(row.Id)?.Response, out var y) ? (double?)double.Parse(entries[row.Id].Response!, Invariant) : null))
             .ToArray();
         var single = calibration.Type == "SingleStandard";

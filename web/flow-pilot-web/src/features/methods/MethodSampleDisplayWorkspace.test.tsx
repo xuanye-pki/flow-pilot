@@ -14,6 +14,29 @@ function fixture() {
 }
 
 describe('Format Table workspace', () => {
+  it('stages dissolved preparation separately without rewriting values or enabling it for the wrong unit', async () => {
+    const user = userEvent.setup();
+    const props = fixture();
+    const template = { ...props.template, rows: props.template.rows.map(row => ({ ...row, concentration: '77.000' })) };
+    const choose = async () => {
+      fireEvent.keyDown(screen.getByRole('combobox', { name: '制备方式' }), { key: 'ArrowDown' });
+      return screen.findByRole('option', { name: '溶解固体' });
+    };
+    const page = render(<MethodSampleDisplayWorkspace {...props} methodType="WavelengthQuant" template={template}
+      preparation={{ concentrationUnit: 'ng/µL' }} />);
+    expect(await choose()).toHaveAttribute('aria-disabled', 'true');
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('button', { name: '应用格式' })).toBeDisabled();
+    page.rerender(<MethodSampleDisplayWorkspace {...props} methodType="WavelengthQuant" template={template}
+      preparation={{ concentrationUnit: 'mg/mL' }} />);
+    await user.click(await choose());
+    expect(props.onDirty).toHaveBeenLastCalledWith(true);
+    expect(props.onApply).not.toHaveBeenCalled();
+    expect(template.rows[0]?.concentration).toBe('77.000');
+    await user.click(screen.getByRole('button', { name: '应用格式' }));
+    expect(props.onApply).toHaveBeenCalledExactlyOnceWith(undefined, 'DissolvedSolid');
+  });
+
   it('keeps a numeric setting local and locates its invalid field across column selection', async () => {
     const user = userEvent.setup();
     const props = fixture();

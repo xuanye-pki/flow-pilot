@@ -22,7 +22,7 @@ import {
   calibrationField, responseField, setStandard, standardLevels, standardRows, validCalibrationLimit,
   type CalibrationFields, type CalibrationLimitInput, type CalibrationPreview,
 } from './calibrationDraft';
-import type { SampleTemplate } from './methodSampleTemplate';
+import { usesDissolvedSolid, type EffectiveSampleConcentrations, type SampleTemplate } from './methodSampleTemplate';
 
 use([LineChart, ScatterChart, GridComponent, TooltipComponent, CanvasRenderer]);
 
@@ -131,28 +131,19 @@ function CalibrationPlot({ preview, units }: { preview: CalibrationPreview; unit
     sx={{ height: 248, minWidth: 0 }} />;
 }
 
-export function MethodCalibrationSection({ value, onChange, inputRef, feedback, template, units, visible, editSeq, requestPreview }: FieldsProps & {
+export function MethodCalibrationSection({ value, onChange, inputRef, feedback, template, units, preview, previewReady, effective }: FieldsProps & {
   template: SampleTemplate | null | undefined;
   units: string;
-  visible: boolean;
-  editSeq: number;
-  requestPreview: (signal: AbortSignal) => Promise<CalibrationPreview | null>;
+  preview?: CalibrationPreview | null;
+  previewReady: boolean;
+  effective?: EffectiveSampleConcentrations;
 }) {
-  const [snapshot, setSnapshot] = useState<{ editSeq: number; value: CalibrationPreview | null }>();
-  useEffect(() => {
-    if (!visible) return;
-    const request = new AbortController();
-    const timer = window.setTimeout(() => void requestPreview(request.signal).then(value => {
-      if (!request.signal.aborted) setSnapshot({ editSeq, value });
-    }), 160);
-    return () => { window.clearTimeout(timer); request.abort(); };
-  }, [editSeq, requestPreview, visible]);
-
-  const preview = snapshot?.editSeq === editSeq ? snapshot.value : null;
-  const rows = standardRows(template, value);
+  const dissolved = usesDissolvedSolid(template);
+  const rows = standardRows(template, value, effective);
   const { levels, selected } = standardLevels(rows, value);
   const single = value.type === 'SingleStandard';
-  const shown = single && selected ? rows.filter(row => row.excluded || row.concentration === selected) : rows;
+  const shown = single && selected ? rows.filter(row => row.excluded || row.concentration === selected ||
+    (dissolved && feedback(responseField(row.row.id)).error)) : rows;
   const factor = value.type === 'Factor';
   const manual = value.type === 'SlopeIntercept';
   const measurementById = new Map(preview?.points.map(point => [point.rowId, point]) ?? []);
@@ -187,13 +178,13 @@ export function MethodCalibrationSection({ value, onChange, inputRef, feedback, 
               <TableCell>样品名称</TableCell><TableCell align="right">浓度 ({units})</TableCell>
               <TableCell>响应</TableCell><TableCell align="right">残差</TableCell><TableCell align="center">排除</TableCell>
             </TableRow></TableHead>
-            <TableBody>{shown.map(({ row, response, excluded }) => {
+            <TableBody>{shown.map(({ row, response, excluded, concentration }) => {
               const field = responseField(row.id);
               const sample = labels.get(row.id)!;
               const residual = measurementById.get(row.id)?.residual;
               return <TableRow key={row.id}>
                 <TableCell component="th" scope="row">{sample}</TableCell>
-                <TableCell align="right" sx={typography.scientificNumber}>{row.concentration || '—'}</TableCell>
+                <TableCell align="right" sx={typography.scientificNumber}>{(dissolved ? concentration : row.concentration) || '—'}</TableCell>
                 <TableCell sx={{ minWidth: 136, '& .MuiFormLabel-root': {
                   position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap',
                 } }}>
@@ -219,7 +210,7 @@ export function MethodCalibrationSection({ value, onChange, inputRef, feedback, 
         </Typography>
       </Stack> : <Typography variant="body2" color="text.secondary" role="status">
         {preview ? messages[preview.status] ?? '当前无可用预览。'
-          : snapshot?.editSeq === editSeq ? '暂无预览，请检查配置。' : '正在核对校准配置…'}
+          : previewReady ? '暂无预览，请检查配置。' : '正在核对校准配置…'}
       </Typography>}
       {preview && (preview.curve.length > 0 || preview.points.length > 0) && <CalibrationPlot preview={preview} units={units} />}
     </FormSection>

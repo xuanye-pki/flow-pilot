@@ -12,7 +12,7 @@ import { consistentPeltierProjection, peltierProjectionInputs, peltierTextForSet
 import { changeSamplerRows, consistentAutoSamplerProjection, samplerDraftIssues, samplerLayout, samplerTextForSettings, type AutoSamplerDecimalText, type SamplerDraftInputs } from './methodAutoSampler';
 import { consistentSipperProjection, sipperDraftIssues, sipperTextForSettings, type SipperDecimalText, type SipperDrafts } from './methodFluidics';
 import { assignSampleCells, type MethodAccessories } from './methodAccessories';
-import { EMPTY_SAMPLE_TEMPLATE, type SampleTemplate } from './methodSampleTemplate';
+import { dissolvedSolidUnit, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isQuant, samplePreparationCopyUnavailable, type SamplePreparationMode, type SampleTemplate } from './methodSampleTemplate';
 import type { SampleTableDisplay } from './sampleTableDisplay';
 import { createStore } from 'zustand/vanilla';
 import { ApiError } from '../../infrastructure/http/apiError';
@@ -202,7 +202,8 @@ export interface NewMethodDraft extends DraftDestination {
   origin?: CreateMethodPayload['origin'];
 }
 
-export function methodLibraryCloneUnavailableReason(type?: string, accessories?: MethodAccessories | null) {
+export function methodLibraryCloneUnavailableReason(type?: string, accessories?: MethodAccessories | null, template?: SampleTemplate | null) {
+  if (hasSamplePreparation(template)) return samplePreparationCopyUnavailable;
   if (type === 'Scan') return undefined;
   if (type !== 'ScanningQuant' && type !== 'WavelengthProgram' && type !== 'WavelengthQuant' &&
       type !== 'TimeDrive' && type !== 'ThermalDenaturation')
@@ -221,7 +222,7 @@ export function methodLibraryCloneUnavailableReason(type?: string, accessories?:
 
 export function readMethodLibraryClone(detail: WavelengthScanMethodDetail) {
   if (!detail.methodId || detail.archivedAtUtc ||
-      methodLibraryCloneUnavailableReason(detail.configuration.methodType, detail.configuration.accessories)) return undefined;
+      methodLibraryCloneUnavailableReason(detail.configuration.methodType, detail.configuration.accessories, detail.configuration.sampleTemplate)) return undefined;
   try {
     const { configuration, scanningQuantDecimalText, wavelengthDecimalText, timeDriveDecimalText, thermalDecimalText, sipperDecimalText, autoSamplerDecimalText, peltierDecimalText } = readEditableDetail(detail);
     return { methodType: configuration.methodType, configuration, scanningQuantDecimalText, wavelengthDecimalText, timeDriveDecimalText, thermalDecimalText,
@@ -722,6 +723,8 @@ export function createMethodEditorController(
         ? await api.getReferenceScanProfile?.(model) ?? null : null;
       if (methodType === 'Scan' && model !== nativeScanModel && !referenceProfile) throw new UnsupportedMethodEditorError();
       const detail = loaded ? readEditableDetail(loaded) : unsavedDetail(target as NewMethodDraft, capabilities, referenceProfile);
+      if (hasSamplePreparation(detail.configuration.sampleTemplate) && capabilities.quantDissolvedSolidPreparationVersion !== 1)
+        throw new UnsupportedMethodEditorError('服务器暂不支持此方法的样品制备。请更新服务器后重新打开。');
       const fields = fieldsFromDetail(detail);
       store.setState((prev) => ({
         loadState: 'ready',
@@ -847,12 +850,24 @@ export function createMethodEditorController(
       store.setState({ formatTable: { ...formatTable, dirty, notice: undefined } });
   }
 
-  function finishFormatTable(display?: SampleTableDisplay): boolean {
+  function finishFormatTable(display?: SampleTableDisplay, preparationMode?: SamplePreparationMode): boolean {
     const state = store.getState();
-    if (!state.formatTable || (display && (state.busy !== null || !state.formatTable.dirty ||
+    const applying = display !== undefined || preparationMode !== undefined;
+    if (!state.formatTable || (applying && (state.busy !== null || !state.formatTable.dirty ||
         state.formatTable.base !== state.fields.sampleTemplate))) return false;
+    if (preparationMode) {
+      const detail = state.detail;
+      const unit = state.fields.scanningQuant?.concentrationUnit ?? state.fields.wavelengthQuant?.quant?.concentrationUnit;
+      if (!detail || !isQuant(detail.configuration.methodType) ||
+          (isUnsavedMethod(detail) && detail.origin) || state.capabilities?.quantDissolvedSolidPreparationVersion !== 1 ||
+          (preparationMode === 'DissolvedSolid' && unit !== dissolvedSolidUnit)) return false;
+    }
     store.setState({ formatTable: null });
-    if (display) applyFields({ sampleTemplate: { ...(state.fields.sampleTemplate ?? EMPTY_SAMPLE_TEMPLATE), display } });
+    if (applying) applyFields({ sampleTemplate: {
+      ...(state.fields.sampleTemplate ?? EMPTY_SAMPLE_TEMPLATE),
+      ...(display === undefined ? {} : { display }),
+      ...(preparationMode === undefined ? {} : { preparationMode }),
+    } });
     return true;
   }
 
@@ -968,6 +983,10 @@ export function createMethodEditorController(
     if (!guardStagedEditors()) return false;
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || state.busy !== null || state.firstSaveRecovery) return false;
+    if (hasSamplePreparation(state.fields.sampleTemplate) && state.capabilities?.quantDissolvedSolidPreparationVersion !== 1) {
+      store.setState({ actionError: '服务器暂不支持样品制备，工作副本已保留，未提交草稿。' });
+      return false;
+    }
     const parsed = parseDraftInputs(state.fields, state.detail.configuration);
     if (!parsed.configuration && !pendingFirstSave) {
       store.setState({
@@ -1163,7 +1182,9 @@ export function createMethodEditorController(
         configuration: { ...parsed.configuration, calibration: parsed.configuration.calibration ?? defaultCalibration,
           accessories: undefined, processing: undefined },
       }, signal);
-      return signal.aborted || store.getState().editSeq !== state.editSeq ? null : result.calibrationPreview ?? null;
+      return signal.aborted || store.getState().editSeq !== state.editSeq ? null : {
+        calibrationPreview: result.calibrationPreview, effectiveSampleConcentrations: result.effectiveSampleConcentrations,
+      };
     } catch {
       return null;
     }
@@ -1380,6 +1401,10 @@ export function createMethodEditorController(
     commitPendingEdit();
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || isUnsavedMethod(state.detail) || state.busy !== null) return null;
+    if (!pendingOrdinaryCopy && (hasSamplePreparation(state.fields.sampleTemplate) || hasSamplePreparation(state.detail.configuration.sampleTemplate))) {
+      store.setState({ actionError: samplePreparationCopyUnavailable });
+      return null;
+    }
     const parsed = parseDraftInputs({ ...state.fields, name: input.name, description: input.description }, state.detail.configuration);
     if (!parsed.configuration && !pendingOrdinaryCopy) {
       store.setState({ actionError: parsed.issues[0]?.message ?? '修正工作副本的无效输入后才能另存。',
@@ -1427,6 +1452,11 @@ export function createMethodEditorController(
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || isUnsavedMethod(state.detail) || state.busy !== null) return null;
     const localBase = state.conflict?.localBase ?? state.detail;
+    if (!pendingSaveAs && (hasSamplePreparation(state.fields.sampleTemplate) || hasSamplePreparation(localBase.configuration.sampleTemplate) ||
+        hasSamplePreparation(state.conflict?.serverDraft.configuration.sampleTemplate))) {
+      store.setState({ conflictActionError: samplePreparationCopyUnavailable });
+      return null;
+    }
     const parsed = parseDraftInputs(state.fields, localBase.configuration);
     if (!parsed.configuration && !pendingSaveAs) {
       store.setState({

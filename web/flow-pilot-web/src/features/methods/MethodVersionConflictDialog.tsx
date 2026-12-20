@@ -275,6 +275,11 @@ export function buildConflictComparisonRows(
   }> = [
     { key: 'name', label: '方法名称', format: (f: MethodFormFields) => formatOptionalText(f.name) },
     { key: 'description', label: '方法说明', format: (f: MethodFormFields) => formatOptionalText(f.description) },
+    ...([baseFields, serverFields, workingFields].some(f => f.sampleTemplate?.preparationMode) ? [{
+      key: 'preparationMode', label: '样品制备方式',
+      format: (f: MethodFormFields) => f.sampleTemplate?.preparationMode === 'DissolvedSolid' ? '溶解固体' :
+        f.sampleTemplate?.preparationMode === 'Concentration' ? '手工浓度（保留制备配置）' : '手工浓度',
+    }] : []),
     ...(localBase.configuration.methodType === 'ThermalDenaturation' ? [{
       key: 'thermalWavelength', label: '采集波长', numeric: true,
       format: (f: MethodFormFields) => formatWavelengthValue(f.thermalWavelengthInput ?? ''),
@@ -394,6 +399,7 @@ export interface MethodVersionConflictDialogProps {
   capabilities: Lambda35PeakCapabilities;
   busy: 'save' | 'validate' | 'publish' | 'reload' | 'saveAsNew' | null;
   actionError: string;
+  copyUnavailable?: string;
   onCancelAndKeep: () => void;
   onConfirmReload: () => void;
   onSaveAsNewDraft: () => void;
@@ -407,6 +413,7 @@ export function MethodVersionConflictDialog({
   capabilities,
   busy,
   actionError,
+  copyUnavailable,
   onCancelAndKeep,
   onConfirmReload,
   onSaveAsNewDraft,
@@ -659,7 +666,8 @@ export function MethodVersionConflictDialog({
           </Button>
           <Button
             variant="contained"
-            disabled={isResolving}
+            disabled={isResolving || !!copyUnavailable}
+            title={copyUnavailable}
             onClick={onSaveAsNewDraft}
           >
             {busy === 'saveAsNew' ? '另存中…' : '另存为新草稿'}
