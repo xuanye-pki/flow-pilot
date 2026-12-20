@@ -4,21 +4,55 @@ namespace FlowPilot.Tests.ScientificProcessing;
 
 public sealed class MethodEquationSeriesPreviewTests
 {
+    [Fact]
+    public void YvalReturnsTheTypedNumericPositionInFrozenEq703()
+    {
+        // Spectrum UV EQ-703: Factor.Sample [6, 12] -> scalar 6, SampleCustom.
+        var series = Series("Factor.Sample", "Sample", [new("s-z", 6), new("s-a", 12)]);
+        var result = MethodEquationPreview.Evaluate("Yval([Factor.Sample],1)", [series]);
+        Assert.Equal("Ready", result.State);
+        Assert.Equal("Scalar", result.Shape);
+        Assert.Equal("SampleCustom", result.Target);
+        Assert.Equal(6d, result.Scalar);
+        Assert.Null(result.Rows);
+        Assert.Null(result.Diagnostic);
+    }
+
+    [Fact]
+    public void YvalTakesPositionFromAUnitlessScalarAndScopeAndUnitFromTheSeries()
+    {
+        var rows = new EquationPreviewRow[] { new("r-z", 6), new("r-a", 0), new("r-b", null) };
+        var series = Series("Values", "Standard", rows, "Abs");
+        var position = new EquationPreviewInput("Position", "Sample", null, false, true, 1.5, null);
+        var result = MethodEquationPreview.Evaluate("yVaL([Values],[Position])", [series, position]);
+        Assert.Equal("Ready", result.State);
+        Assert.Equal("StandardCustom", result.Target);
+        Assert.Equal("Standard", result.Scope);
+        Assert.Equal("Scalar", result.Shape);
+        Assert.Equal("Abs", result.Unit);
+        Assert.Equal(0d, result.Scalar);
+        Assert.Null(result.Rows);
+        Assert.Null(result.Diagnostic);
+    }
+
     [Theory]
     [InlineData("0.5", 6d)]
     [InlineData("1", 6d)]
     [InlineData("1.4999999999999998", 6d)]
     [InlineData("2.5", 12d)]
     [InlineData("3.4999999999999996", 12d)]
-    public void IndexUsesOneBasedPinnedRoundingAndSuppliedOrder(string position, double expected)
+    public void PositionalLookupUsesOneBasedPinnedRoundingAndSuppliedOrder(string position, double expected)
     {
         var input = Series("Values", "Standard", [new("r-z", 6), new("r-b", null), new("r-a", 12)], "Abs");
-        var result = MethodEquationPreview.Evaluate($"Index([Values], {position})", [input]);
-        Assert.Equal("Ready", result.State);
-        Assert.Equal("StandardCustom", result.Target);
-        Assert.Equal("Scalar", result.Shape);
-        Assert.Equal("Abs", result.Unit);
-        Assert.Equal(expected, result.Scalar!.Value);
+        foreach (var function in new[] { "Index", "Yval" })
+        {
+            var result = MethodEquationPreview.Evaluate($"{function}([Values], {position})", [input]);
+            Assert.Equal("Ready", result.State);
+            Assert.Equal("StandardCustom", result.Target);
+            Assert.Equal("Scalar", result.Shape);
+            Assert.Equal("Abs", result.Unit);
+            Assert.Equal(expected, result.Scalar!.Value);
+        }
     }
 
     [Theory]
@@ -28,43 +62,47 @@ public sealed class MethodEquationSeriesPreviewTests
     [InlineData("1.7976931348623157e308", "IndexOutOfRange")]
     [InlineData("1.5", "MissingNumericValue")]
     [InlineData("2", "MissingNumericValue")]
-    public void IndexSeparatesMissingSlotsAndInvalidPositionsWithoutDroppingEither(string position, string issue)
+    public void PositionalLookupSeparatesMissingSlotsAndInvalidPositions(string position, string issue)
     {
-        const string prefix = "  Index([Values], ";
         var data = Series("Values", "Sample", [new("r-z", 6), new("r-b", null), new("r-a", 12)]);
-        var result = MethodEquationPreview.Evaluate(prefix + position + ")", [data]);
-        Assert.Equal("Invalid", result.State);
-        Assert.Equal("SampleCustom", result.Target);
-        Assert.Null(result.Scalar);
-        Assert.Equal(issue, result.Diagnostic!.Code);
-        if (issue == "IndexOutOfRange")
-            Assert.Equal((prefix.Length, position.StartsWith('-') ? 1 : position.Length),
-                (result.Diagnostic.Start, result.Diagnostic.Length));
-        else Assert.Equal((8, 8), (result.Diagnostic.Start, result.Diagnostic.Length));
+        foreach (var function in new[] { "Index", "Yval" })
+        {
+            var prefix = $"  {function}([Values], ";
+            var result = MethodEquationPreview.Evaluate(prefix + position + ")", [data]);
+            Assert.Equal("Invalid", result.State);
+            Assert.Equal("SampleCustom", result.Target);
+            Assert.Null(result.Scalar);
+            Assert.Equal(issue, result.Diagnostic!.Code);
+            if (issue == "IndexOutOfRange")
+                Assert.Equal((prefix.Length, position.StartsWith('-') ? 1 : position.Length),
+                    (result.Diagnostic.Start, result.Diagnostic.Length));
+            else Assert.Equal((prefix.IndexOf('['), 8), (result.Diagnostic.Start, result.Diagnostic.Length));
+        }
     }
 
-    [Fact]
-    public void IndexRequiresExplicitSupportedShapesAndDoesNotResolveByNameOrSortIds()
+    [Theory]
+    [InlineData("Index")]
+    [InlineData("Yval")]
+    public void PositionalLookupRequiresExplicitSupportedShapesAndDoesNotResolveByNameOrSortIds(string function)
     {
         var values = Series("A", "Sample", [new("r2", 2), new("r1", 1)]);
         var scalarPosition = new EquationPreviewInput("Position", "Sample", null, false, true, 1d, null);
-        var result = MethodEquationPreview.Evaluate("Index([A],[Position])", [values, scalarPosition]);
+        var result = MethodEquationPreview.Evaluate($"{function}([A],[Position])", [values, scalarPosition]);
         Assert.Equal(2d, result.Scalar);
-        Assert.Equal("NumericSeriesRequired", MethodEquationPreview.Evaluate("Index(3,1)", []).Diagnostic!.Code);
-        var seriesPosition = MethodEquationPreview.Evaluate("Index([A],[A])", [values]);
+        Assert.Equal("NumericSeriesRequired", MethodEquationPreview.Evaluate($"{function}(3,1)", []).Diagnostic!.Code);
+        var seriesPosition = MethodEquationPreview.Evaluate($"{function}([A],[A])", [values]);
         Assert.Equal("Unsupported", seriesPosition.State);
         Assert.Equal("ScalarPositionRequired", seriesPosition.Diagnostic!.Code);
-        Assert.Equal((10, 3), (seriesPosition.Diagnostic.Start, seriesPosition.Diagnostic.Length));
-        var wrongUnit = MethodEquationPreview.Evaluate("Index([A],[Position])", [values, scalarPosition with { Unit = "nm" }]);
+        Assert.Equal((function.Length + 5, 3), (seriesPosition.Diagnostic.Start, seriesPosition.Diagnostic.Length));
+        var wrongUnit = MethodEquationPreview.Evaluate($"{function}([A],[Position])", [values, scalarPosition with { Unit = "nm" }]);
         Assert.Equal("DimensionlessInputRequired", wrongUnit.Diagnostic!.Code);
-        var missing = MethodEquationPreview.Evaluate("Index([A],[Position])", [values, scalarPosition with { Scalar = null }]);
+        var missing = MethodEquationPreview.Evaluate($"{function}([A],[Position])", [values, scalarPosition with { Scalar = null }]);
         Assert.Equal("MissingNumericValue", missing.Diagnostic!.Code);
-        var pending = MethodEquationPreview.Evaluate("Index([A],[Position])", [values]);
+        var pending = MethodEquationPreview.Evaluate($"{function}([A],[Position])", [values]);
         Assert.Equal("Pending", pending.State);
         Assert.Equal("UnboundOperand", pending.Diagnostic!.Code);
-        Assert.Equal("Unsupported", MethodEquationPreview.Evaluate("Yval([A],1)", [values]).State);
         var empty = Series("A", "Sample", []);
-        Assert.Equal("IndexOutOfRange", MethodEquationPreview.Evaluate("Index([A],1)", [empty]).Diagnostic!.Code);
+        Assert.Equal("IndexOutOfRange", MethodEquationPreview.Evaluate($"{function}([A],1)", [empty]).Diagnostic!.Code);
     }
 
     [Fact]

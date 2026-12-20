@@ -8,7 +8,7 @@ internal static class NumericEquationCatalog
     public static readonly IReadOnlyList<EquationFunctionCapability> Functions = Array.AsReadOnly<EquationFunctionCapability>(
     [
         new("Area", "Spectroscopy", 3, 5, null),
-        new("Yval", "Spectroscopy", 2, 2, null),
+        new("Yval", "Spectroscopy", 2, 2, 2, "Numeric series, unitless scalar position"),
         new("PeakX", "Spectroscopy", 1, 7, null),
         new("Ymax", "Spectroscopy", 1, 3, null),
         new("Ymin", "Spectroscopy", 1, 3, null),

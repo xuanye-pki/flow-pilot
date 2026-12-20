@@ -337,7 +337,7 @@ public sealed class MethodEquationPreviewTests
     [InlineData("  [Concentration] + 1", "Pending", "UnboundOperand", 2, 15)]
     [InlineData("  [Concentration] + @", "Invalid", "UnexpectedToken", 20, 1)]
     [InlineData("  Mean(1,2)", "Unsupported", "SignatureUnavailable", 2, 4)]
-    [InlineData("Yval([All],260)", "Unsupported", "FunctionUnavailable", 0, 4)]
+    [InlineData("Yval([All],260)", "Pending", "UnboundOperand", 5, 5)]
     [InlineData("MetaD([Spectrum],1)", "Unsupported", "FunctionUnavailable", 0, 5)]
     [InlineData("2^", "Invalid", "UnexpectedToken", 2, 0)]
     [InlineData("^2", "Invalid", "UnexpectedToken", 0, 1)]
@@ -372,7 +372,7 @@ public sealed class MethodEquationPreviewTests
         Assert.Equal(47, functions.Count);
         Assert.Equal(new[] { 20, 6, 21 }, functions.GroupBy(x => x.Category).Select(c => c.Count()));
         Assert.Equal(47, functions.Select(f => f.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count());
-        Assert.Equal(new[] { "Index", "Mean", "SD", "RMS", "Correl", "Gradient", "Exp", "Log", "Ln", "Sqr", "Sqrt",
+        Assert.Equal(new[] { "Yval", "Index", "Mean", "SD", "RMS", "Correl", "Gradient", "Exp", "Log", "Ln", "Sqr", "Sqrt",
             "Sin", "Sinh", "Asin", "Asinh", "Cos", "Cosh", "Acos", "Acosh", "Tan", "Tanh", "Atan", "Atanh", "Atan2", "Pi", "Max", "Min" },
             functions.Where(f => f.SupportsOfflinePreview).Select(f => f.Name));
         Assert.Equal("FormulaTooDeep", MethodEquationPreview.Evaluate(new string('(', 33) + "1" + new string(')', 33), []).Diagnostic!.Code);

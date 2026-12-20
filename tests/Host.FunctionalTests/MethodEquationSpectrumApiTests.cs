@@ -196,11 +196,15 @@ public sealed partial class MethodApiTests
         Assert.Equal((0, 0), await fixture.CountPublicationRowsAsync(id));
         var catalogue = (await afterClient.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/equation-functions"))!;
         var functions = catalogue["functions"]!.AsArray();
-        Assert.Equal(27, functions.Count(f => f!["supportsOfflinePreview"]!.GetValue<bool>()));
+        Assert.Equal(28, functions.Count(f => f!["supportsOfflinePreview"]!.GetValue<bool>()));
         Assert.False(Assert.Single(functions, f => f!["name"]!.GetValue<string>() == "MetaD")!["supportsOfflinePreview"]!.GetValue<bool>());
         using var numeric = await afterClient.PostAsJsonAsync($"{MethodsUrl}/equation-preview",
             new { equation = new { kind = "Formula", text = "Yval([Spectrum], 251)", operands = Array.Empty<object>() }, values = Array.Empty<object>() });
-        Assert.Equal("FunctionUnavailable", (await numeric.Content.ReadFromJsonAsync<JsonObject>())!["diagnostic"]!["code"]!.GetValue<string>());
+        Assert.Equal(HttpStatusCode.OK, numeric.StatusCode);
+        var unbound = (await numeric.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("Pending", (string?)unbound["state"]);
+        Assert.Equal("UnboundOperand", (string?)unbound["diagnostic"]!["code"]);
+        Assert.Null(unbound["scalar"]);
         using var numericRangedMean = await afterClient.PostAsJsonAsync($"{MethodsUrl}/equation-preview",
             new { equation = new { kind = "Formula", text = "Mean([Value], 251, 253)", operands = Array.Empty<object>() }, values = Array.Empty<object>() });
         Assert.Equal("SignatureUnavailable", (await numericRangedMean.Content.ReadFromJsonAsync<JsonObject>())!["diagnostic"]!["code"]!.GetValue<string>());

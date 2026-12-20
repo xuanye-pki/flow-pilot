@@ -517,7 +517,7 @@ internal static class NumericMethodEquation
         var args = call.Arguments.Select(arg => Calculate(arg, inputs)).ToArray();
         if (function.Name == "Pi") return new(null, null, false, Numeric(Math.PI, at));
         var first = args[0];
-        if (function.Name == "Index") return SelectPosition(call, first, args[1]);
+        if (function.Name is "Index" or "Yval") return SelectPosition(call, function.Name, first, args[1]);
         if (function.Name is "Correl" or "Gradient") return ReducePairs(call, first, args[1], function.Name == "Correl");
         if (function.Name is "Mean" or "SD" or "RMS")
         {
@@ -576,14 +576,14 @@ internal static class NumericMethodEquation
         });
     }
 
-    private static Value SelectPosition(Call call, Value series, Value position)
+    private static Value SelectPosition(Call call, string function, Value series, Value position)
     {
         if (series.Rows is not { } rows) throw SeriesRequired(call, 0);
         var positionAt = call.Arguments[1].Span;
         if (position.Rows is not null)
-            throw Error(positionAt, "ScalarPositionRequired", "Index requires one scalar position.", "Unsupported");
+            throw Error(positionAt, "ScalarPositionRequired", $"{function} requires one scalar position.", "Unsupported");
         if (position.Unit is not null)
-            throw Error(positionAt, "DimensionlessInputRequired", "Index position must be unitless.");
+            throw Error(positionAt, "DimensionlessInputRequired", $"{function} position must be unitless.");
 
         Value Result(Number number) => new(series.Scope, series.Unit, true, number);
         if (position.Scalar.Value is not double value) return Result(position.Scalar);

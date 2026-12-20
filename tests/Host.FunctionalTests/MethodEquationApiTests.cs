@@ -15,9 +15,9 @@ public sealed partial class MethodApiTests
         using var client = fixture.CreateClient();
 
         var catalog = (await client.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/equation-functions"))!;
-        Assert.Equal("equation-numeric-preview/3", catalog["version"]!.GetValue<string>());
+        Assert.Equal("equation-numeric-preview/4", catalog["version"]!.GetValue<string>());
         Assert.Equal(47, catalog["functions"]!.AsArray().Count);
-        Assert.Equal(27, catalog["functions"]!.AsArray().Count(item => item!["supportsOfflinePreview"]!.GetValue<bool>()));
+        Assert.Equal(28, catalog["functions"]!.AsArray().Count(item => item!["supportsOfflinePreview"]!.GetValue<bool>()));
 
         var step = ProcessingStep("Equation", Guid.Parse("697780b6-b581-477a-b1f5-74bebd843258"));
         step["parameters"]!["variableName"] = "Estimate";
@@ -127,7 +127,10 @@ public sealed partial class MethodApiTests
         var methodsCatalog = (await client.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/equation-functions"))!;
         var functions = methodsCatalog["functions"]!.AsArray();
         Assert.Equal("Numeric series, unitless scalar position", functions.Single(item => item!["name"]!.GetValue<string>() == "Index")!["previewSignature"]!.GetValue<string>());
-        Assert.False(functions.Single(item => item!["name"]!.GetValue<string>() == "Yval")!["supportsOfflinePreview"]!.GetValue<bool>());
+        var yvalFunction = Assert.Single(functions, item => item!["name"]!.GetValue<string>() == "Yval")!;
+        Assert.True(yvalFunction["supportsOfflinePreview"]!.GetValue<bool>());
+        Assert.Equal(2, yvalFunction["previewMaxArguments"]!.GetValue<int>());
+        Assert.Equal("Numeric series, unitless scalar position", yvalFunction["previewSignature"]!.GetValue<string>());
 
         var step = ProcessingStep("Equation", Guid.NewGuid());
         step["equation"] = JsonNode.Parse("""
@@ -182,6 +185,33 @@ public sealed partial class MethodApiTests
         Assert.Equal("MissingNumericValue", missing["diagnostic"]!["code"]!.GetValue<string>());
         candidate["text"] = "Index([Y], 3.5)";
         Assert.Equal(40d, (await Preview(candidate, values))["scalar"]!.GetValue<double>());
+
+        // Yval in typed numeric preview is positional; the separate spectrum route still reads nm.
+        var yval = JsonNode.Parse("""
+            {"kind":"Formula","text":"  Yval([Values],[Position])  ","operands":[
+               {"name":"Values","shape":"NumericSeries","scope":"Standard","unit":"Abs"},
+               {"name":"Position","shape":"Scalar","scope":"Sample"}]}
+            """)!.AsObject();
+        var positional = JsonNode.Parse("""
+            [{"name":"Values","rows":[{"sampleId":"r-z","value":6},{"sampleId":"r-a","value":0},{"sampleId":"r-b","value":null}]},
+             {"name":"Position","scalar":1.5}]
+            """)!.AsArray();
+        var yvalZero = await Preview(yval, positional);
+        Assert.Equal("Ready", (string?)yvalZero["state"]);
+        Assert.Equal("StandardCustom", (string?)yvalZero["target"]);
+        Assert.Equal("Scalar", (string?)yvalZero["shape"]);
+        Assert.Equal("Abs", (string?)yvalZero["unit"]);
+        Assert.Equal(0d, yvalZero["scalar"]!.GetValue<double>());
+        Assert.Null(yvalZero["rows"]);
+        positional[1]!["scalar"] = 2.5;
+        var yvalMissing = await Preview(yval, positional);
+        Assert.Equal("Invalid", (string?)yvalMissing["state"]);
+        Assert.Null(yvalMissing["scalar"]);
+        Assert.Equal("MissingNumericValue", (string?)yvalMissing["diagnostic"]!["code"]);
+        Assert.Equal(7, (int?)yvalMissing["diagnostic"]!["start"]);
+
+        yval["operands"]![1]!["unit"] = "nm";
+        Assert.Equal("DimensionlessInputRequired", (string?)(await Preview(yval, positional))["diagnostic"]!["code"]);
         Assert.True(JsonNode.DeepEquals(reopened, await second.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{methodId}")));
         Assert.DoesNotContain("\"s4\"", string.Join(' ', (await fixture.ReadDraftVersionsAsync(methodId)).Select(row => row.Configuration)));
         Assert.Equal((0, 0), await fixture.CountPublicationRowsAsync(methodId));

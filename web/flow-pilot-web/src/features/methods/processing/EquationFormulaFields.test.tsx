@@ -161,17 +161,20 @@ describe('Method Equation offline authoring', () => {
 
   it('lists the pinned catalogue without enabling an unsupported function', async () => {
     const user = userEvent.setup();
-    get.mockResolvedValueOnce({ data: { version: 'equation-numeric-preview/3', functions: [
+    get.mockResolvedValueOnce({ data: { version: 'equation-numeric-preview/4', functions: [
       { name: 'Mean', category: 'Statistics', spectrumUvMinArguments: 1, previewMaxArguments: 1, supportsOfflinePreview: true },
       { name: 'Atan2', category: 'Math & Trig', spectrumUvMinArguments: 2, previewMaxArguments: 2, supportsOfflinePreview: true },
       { name: 'Index', category: 'Spectroscopy', spectrumUvMinArguments: 2, previewMaxArguments: 2,
         supportsOfflinePreview: true, previewSignature: 'Numeric series, unitless scalar position' },
-      { name: 'Yval', category: 'Spectroscopy', spectrumUvMinArguments: 2, previewMaxArguments: null, supportsOfflinePreview: false },
+      { name: 'Yval', category: 'Spectroscopy', spectrumUvMinArguments: 2, previewMaxArguments: 2,
+        supportsOfflinePreview: true, previewSignature: 'Numeric series, unitless scalar position' },
+      { name: 'PeakX', category: 'Spectroscopy', spectrumUvMinArguments: 1, previewMaxArguments: null, supportsOfflinePreview: false },
     ] } });
     editor();
     await user.click(screen.getByRole('button', { name: 'Functions' }));
     expect(await screen.findByRole('row', { name: 'Mean Statistics 1 arguments' })).toBeInTheDocument();
-    expect(screen.getByRole('row', { name: 'Yval Spectroscopy Not available' })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: 'Yval Spectroscopy Numeric series, unitless scalar position' })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: 'PeakX Spectroscopy Not available' })).toBeInTheDocument();
     expect(screen.getByRole('row', { name: 'Index Spectroscopy Numeric series, unitless scalar position' })).toBeInTheDocument();
     expect(screen.getByText('Trigonometric angles are in radians. Atan2 takes y, then x.')).toBeInTheDocument();
     expect(get).toHaveBeenCalledWith('/api/methods/equation-functions', { signal: expect.any(AbortSignal) });

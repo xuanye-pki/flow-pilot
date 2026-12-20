@@ -346,7 +346,6 @@ public sealed class MethodEquationGeometryTests
     [InlineData("Start")]
     [InlineData("End")]
     [InlineData("Interval")]
-    [InlineData("Yval")]
     [InlineData("Ymax")]
     [InlineData("Ymin")]
     [InlineData("XYmax")]
@@ -364,7 +363,7 @@ public sealed class MethodEquationGeometryTests
         Assert.False(Assert.Single(MethodEquationPreview.Functions, function => function.Name == name).SupportsOfflinePreview);
         var formula = name switch
         {
-            "Yval" or "YShift" or "Xval" or "Height" => $"{name}([curve], 1)",
+            "YShift" or "Xval" or "Height" => $"{name}([curve], 1)",
             "Area" or "MaxHt" => $"{name}([curve], 250, 252)",
             _ => $"{name}([curve])",
         };
@@ -738,8 +737,12 @@ public sealed class MethodEquationGeometryTests
         Assert.Equal("Ready", sample.State);
         Assert.Equal(3d, sample.Scalar);
         Assert.Equal("%T", sample.Unit);
-        Assert.Equal("FunctionUnavailable", MethodEquationPreview.Evaluate("Yval([curve], 251)", []).Diagnostic!.Code);
-        Assert.Equal(27, MethodEquationPreview.Functions.Count(spec => spec.SupportsOfflinePreview));
+        var unbound = MethodEquationPreview.Evaluate("Yval([curve], 251)", []);
+        Assert.Equal("Pending", unbound.State);
+        Assert.Equal("UnboundOperand", unbound.Diagnostic!.Code);
+        Assert.Equal("SpectrumGeometrySignatureUnavailable",
+            MethodEquationPreview.EvaluateSpectrum("Index([curve], 1)", "curve", "%T", points).Diagnostic!.Code);
+        Assert.Equal(28, MethodEquationPreview.Functions.Count(spec => spec.SupportsOfflinePreview));
     }
 
     private static void AssertScalar(string formula, SpectralPreviewReference input, double expected, string unit, int precision = 12)
