@@ -1,3 +1,5 @@
+export const formulaTextareaValue = (text: string) => text.replace(/\r\n?/gu, '\n');
+
 export const maxMethodFormulaLength = 512;
 
 export type FormulaRange = { start: number; end: number };

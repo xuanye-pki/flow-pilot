@@ -5,6 +5,8 @@ import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconB
 import type { EquationTextDraft } from '../methodEditorStore';
 import { EquationOperandEditor } from './EquationOperandEditor';
 import { EquationFunctionPicker } from './EquationFunctionPicker';
+import { EquationFormulaCheck } from './EquationFormulaCheck';
+import { formulaTextareaValue } from './equationOperandCompletion';
 
 export function EquationTextDialog({ draft, active, onEdit, onFinish }: {
   draft: EquationTextDraft;
@@ -18,6 +20,7 @@ export function EquationTextDialog({ draft, active, onEdit, onFinish }: {
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [maximized, setMaximized] = useState(false);
   const open = active && draft.visible;
+  const available = open && !draft.stale && !confirmDiscard;
   const dirty = draft.text !== draft.originalText;
   const operands = draft.step.equation?.operands ?? [];
   const sizeAction = maximized ? 'Restore Formula editor' : 'Maximize Formula editor';
@@ -53,9 +56,11 @@ export function EquationTextDialog({ draft, active, onEdit, onFinish }: {
           </Typography>
           {draft.stale && <Alert severity="warning">The source or selection changed. Cancel, then reopen the intended Formula.</Alert>}
           {!draft.stale && draft.notice && <Alert severity="warning">{draft.notice}</Alert>}
-          <EquationOperandEditor text={draft.text} input={input} operands={operands} onChange={onEdit} expanded={maximized} />
+          {/* Keep the controlled DOM value stable on focus without changing the stored shadow or its check request. */}
+          <EquationOperandEditor text={formulaTextareaValue(draft.text)} input={input} operands={operands} onChange={onEdit} expanded={maximized} />
           <EquationFunctionPicker input={input} text={draft.text} scope={draft}
-            available={open && !draft.stale && !confirmDiscard} onInsert={onEdit} />
+            available={available} onInsert={onEdit} />
+          <EquationFormulaCheck draft={draft} input={input} available={available} />
         </Stack>
       </DialogContent>
       <DialogActions>

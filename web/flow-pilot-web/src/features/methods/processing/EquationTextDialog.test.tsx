@@ -188,3 +188,137 @@ describe('Function Library inside the separate Formula editor', () => {
     expect(post).not.toHaveBeenCalled();
   });
 });
+
+describe('explicit offline Formula check in the shadow editor', () => {
+  it('sends the exact shadow and declarations without values only when asked and locates UTF-16 text without applying', async () => {
+    const text = '  [🔬] + @';
+    const at = text.indexOf('@');
+    post.mockResolvedValueOnce({ data: { state: 'Invalid', target: 'Pending', diagnostic: {
+      code: 'UnexpectedToken', message: 'Unexpected formula character.', start: at, length: 1,
+    } } });
+    const { user, modal, update, finish, confirm, applied } = fixture();
+    update((current) => ({ ...current, text }));
+    const input = modal().getByRole<HTMLTextAreaElement>('textbox', { name: 'Formula' });
+    expect(input).toHaveValue(text);
+    expect(post).not.toHaveBeenCalled();
+    await user.click(modal().getByRole('button', { name: 'Check Formula' }));
+    expect(await modal().findByText('Unexpected formula character.')).toBeVisible();
+    expect(post).toHaveBeenCalledExactlyOnceWith('/api/methods/equation-preview', {
+      body: { equation: { kind: 'Formula', text, operands: [{ name: 'Alpha', shape: 'Scalar', scope: 'Sample' }] }, values: [] },
+      signal: expect.any(AbortSignal),
+    });
+    await user.click(modal().getByRole('button', { name: 'Go to formula' }));
+    expect(input).toHaveFocus();
+    expect([input.selectionStart, input.selectionEnd]).toEqual([at, at + 1]);
+    await user.click(modal().getByRole('button', { name: 'Cancel' }));
+    await user.click(confirm().getByRole('button', { name: 'Discard' }));
+    expect(finish.mock.calls).toEqual([[false]]);
+    expect(applied).not.toHaveBeenCalled();
+  });
+
+  it('does not request for blank text or expose a numeric result or claim comprehensive validity', async () => {
+    const { user, modal, update, finish, applied } = fixture('  ');
+    const input = modal().getByRole<HTMLTextAreaElement>('textbox', { name: 'Formula' });
+    await user.click(modal().getByRole('button', { name: 'Check Formula' }));
+    expect(await modal().findByText('Enter a formula to check.')).toBeVisible();
+    expect(input).toHaveFocus();
+    expect(post).not.toHaveBeenCalled();
+
+    update((current) => ({ ...current, text: '[Alpha] + 1' }));
+    await waitFor(() => expect(modal().queryByText('Enter a formula to check.')).not.toBeInTheDocument());
+    post.mockResolvedValueOnce({ data: { state: 'Pending', target: 'Pending', diagnostic: {
+      code: 'UnboundOperand', message: 'Supply a local preview input for [Alpha].', start: 0, length: 7,
+    } } });
+    await user.click(modal().getByRole('button', { name: 'Check Formula' }));
+    expect(await modal().findByText('Supply a local preview input for [Alpha].')).toBeVisible();
+    expect(modal().getByText(/Check incomplete/u)).toBeVisible();
+
+    update((current) => ({ ...current, text: '900000 + 38' }));
+    post.mockResolvedValueOnce({ data: { state: 'Ready', target: 'SampleCustom', scalar: 900038 } });
+    await user.click(modal().getByRole('button', { name: 'Check Formula' }));
+    expect(await modal().findByText(/No diagnostic reported/u)).toBeVisible();
+    expect(modal().queryByText('900038')).not.toBeInTheDocument();
+    expect(modal().queryByText(/Syntax valid/u)).not.toBeInTheDocument();
+    await user.click(modal().getByRole('button', { name: 'Apply to draft' }));
+    expect(finish.mock.calls).toEqual([[true]]);
+    expect(applied.mock.calls).toEqual([['900000 + 38']]);
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['text A–B–A', 'document visibility A–B–A', 'document source A–B–A'])('aborts and never restores a delayed check across %s', async (change) => {
+    let resolve!: (result: { data: unknown }) => void;
+    post.mockReturnValueOnce(new Promise((ready) => { resolve = ready; }));
+    const { user, modal, update, setActive, finish } = fixture('2^');
+    await user.click(modal().getByRole('button', { name: 'Check Formula' }));
+    const signal = post.mock.calls[0]![1].signal as AbortSignal;
+    if (change === 'text A–B–A') {
+      update((current) => ({ ...current, text: '2^3' }));
+      update((current) => ({ ...current, text: '2^' }));
+    } else if (change === 'document visibility A–B–A') {
+      setActive(false);
+      setActive(true);
+    } else {
+      update((current) => ({ ...current, methodId: 'other' }));
+      update((current) => ({ ...current, methodId: 'method' }));
+    }
+    expect(signal.aborted).toBe(true);
+    await act(async () => resolve({ data: { state: 'Invalid', target: 'Pending', diagnostic: {
+      code: 'UnexpectedToken', message: 'A result from the old draft.', start: 2, length: 0,
+    } } }));
+    expect(modal().queryByText('A result from the old draft.')).not.toBeInTheDocument();
+    expect(modal().queryByRole('button', { name: 'Go to formula' })).not.toBeInTheDocument();
+    expect(modal().getByRole('button', { name: 'Check Formula' })).toBeEnabled();
+    expect(finish).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { raw: '1+\r\n@', start: 4, length: 1, selected: '@', dom: [3, 4] },
+    { raw: '1+\r@', start: 3, length: 1, selected: '@', dom: [3, 4] },
+    { raw: '[\r\n ]', start: 0, length: 5, selected: '[\n ]', dom: [0, 4] },
+  ])('locates a saved Windows-line-ending span at the DOM position, preserving the exact wire ($raw)', async (
+    { raw, start, length, selected, dom },
+  ) => {
+    post.mockResolvedValueOnce({ data: { state: 'Invalid', target: 'Pending', diagnostic: {
+      code: 'UnexpectedToken', message: 'Formula diagnostic.', start, length,
+    } } });
+    const { user, modal } = fixture(raw);
+    const input = modal().getByRole<HTMLTextAreaElement>('textbox', { name: 'Formula' });
+    expect(input).toHaveValue(raw.replace(/\r\n?/gu, '\n'));
+    await user.click(modal().getByRole('button', { name: 'Check Formula' }));
+    expect(post.mock.calls[0]![1].body.equation.text).toBe(raw);
+    const locate = await modal().findByRole('button', { name: 'Go to formula' });
+    locate.focus();
+    await user.keyboard('{Enter}');
+    expect(input).toHaveFocus();
+    expect([input.selectionStart, input.selectionEnd]).toEqual(dom);
+    expect(input.value.slice(input.selectionStart, input.selectionEnd)).toBe(selected);
+  });
+
+  it('shows a check request error and allows retry without mutating the shadow', async () => {
+    post.mockRejectedValueOnce(new Error('The check timed out.')).mockResolvedValueOnce({
+      data: { state: 'Ready', target: 'SampleCustom', scalar: 2 },
+    });
+    const { user, modal, finish } = fixture();
+    const check = modal().getByRole('button', { name: 'Check Formula' });
+    await user.click(check);
+    expect(await modal().findByText('The check timed out.')).toBeVisible();
+    expect(check).toBeEnabled();
+    await user.click(check);
+    expect(await modal().findByText(/No diagnostic reported/u)).toBeVisible();
+    expect(modal().getByRole('textbox', { name: 'Formula' })).toHaveValue('2');
+    expect(finish).not.toHaveBeenCalled();
+  });
+
+  it('restores the real end position for a zero-length EOF diagnostic', async () => {
+    post.mockResolvedValueOnce({ data: { state: 'Invalid', target: 'Pending', diagnostic: {
+      code: 'UnexpectedToken', message: 'Unexpected formula character.', start: 2, length: 0,
+    } } });
+    const { user, modal } = fixture('2^');
+    const input = modal().getByRole<HTMLTextAreaElement>('textbox', { name: 'Formula' });
+    await user.click(modal().getByRole('button', { name: 'Check Formula' }));
+    await user.click(await modal().findByRole('button', { name: 'Go to formula' }));
+    expect(input).toHaveFocus();
+    expect([input.selectionStart, input.selectionEnd]).toEqual([2, 2]);
+  });
+});
