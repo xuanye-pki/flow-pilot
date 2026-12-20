@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { ProcessingChainSection } from './ProcessingChainSection';
 import {
-  allowedStepTypes, downstreamSteps, maxStepsPerChain, newProcessingStep, processingSections,
+  allowedStepTypes, downstreamSteps, maxStepsPerChain, newProcessingStep, processingInputRange, processingSections,
   type ProcessingConfiguration,
 } from './processingChains';
 
@@ -45,6 +45,31 @@ describe('processing configuration', () => {
     expect(duplicate.parameters.variableName).toBe('Equation3');
     expect(downstreamSteps([another, dependant, source, duplicate], source.id).map(({ id }) => id))
       .toEqual([another.id, dependant.id, duplicate.id]);
+  });
+
+  it('does not invent a range after an unknown transform or an invalid upstream interval', () => {
+    const raw = [200, 800] as const;
+    const resample = { ...newProcessingStep('Interpolate', []), parameters: { start: '400.01', end: '400.02', delta: '0.01' } };
+    const converted = newProcessingStep('ConvertX', []);
+    expect(processingInputRange(raw, [{ ...converted, enabled: false }])).toBe(raw);
+    expect(processingInputRange(raw, [converted, resample])).toBeUndefined();
+    expect(processingInputRange(raw, [{ ...resample, parameters: { ...resample.parameters, delta: '0.0100000000000001' } }])).toBeUndefined();
+    expect(processingInputRange(raw, [{ ...resample, parameters: { ...resample.parameters, start: '199' } }])).toBeUndefined();
+    expect(processingInputRange(raw, [{ ...resample, parameters: { start: '400.01', delta: '0.01' } }])).toBeUndefined();
+    expect(processingInputRange(raw, [{ ...resample, parameters: { ...resample.parameters, delta: ' 0.01' } }])).toBeUndefined();
+    expect(processingInputRange(raw, [{ ...resample, parameters: { start: ' 400', end: '500', delta: '1' } }])).toBeUndefined();
+    expect(processingInputRange(raw, [{ ...resample, parameters: { start: '400.00000000000000000000000001', end: '500', delta: '1' } }]))
+      .toEqual(['400.00000000000000000000000001', '500']);
+    const exact = processingInputRange(raw, [resample]);
+    expect(exact).toEqual(['400.01', '400.02']);
+    expect(newProcessingStep('Interpolate', [], undefined, exact).parameters).toEqual({ delta: '1' });
+    expect(newProcessingStep('Normalize', [], undefined, exact).parameters).toMatchObject({
+      start: '400.01', end: '400.02', abscissaPoint: '400.01', manualVal: '400.01',
+    });
+    expect(newProcessingStep('Normalize', [], undefined, processingInputRange(raw, [converted])).parameters.start).toBeUndefined();
+    const copy = newProcessingStep('Interpolate', [converted], resample, raw);
+    expect(copy.id).not.toBe(resample.id);
+    expect(copy.parameters).toEqual(resample.parameters);
   });
 
   it('selects the offending step UUID rather than the old server index and focuses its editable field', () => {
@@ -166,6 +191,29 @@ describe('processing configuration', () => {
     expect(steps.slice(1)).toEqual([first, second]);
     expect(steps[0].id).not.toBe(first.id);
     expect(screen.getByRole('button', { name: /^1\. Derivative/u })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('defaults a new step to the range at its insertion point, preserving preceding exact bounds', async () => {
+    const user = userEvent.setup();
+    const resample = { ...newProcessingStep('Interpolate', []), parameters: {
+      start: '500.0000000000000001', end: '400.0000000000000001', delta: '1',
+    } };
+    const onChange = vi.fn();
+    render(<ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
+      range={[800, 200]} value={{ preProcessChain: [resample], postProcessChain: [] }}
+      fieldErrors={{}} onChange={onChange} />);
+    await user.click(screen.getByRole('button', { name: 'Add Step' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Normalize' }));
+    const appended = onChange.mock.lastCall![0].preProcessChain;
+    expect(appended[0]).toEqual(resample);
+    expect(appended[1].parameters).toMatchObject({ start: '400.0000000000000001', end: '500.0000000000000001' });
+
+    await user.click(screen.getByRole('button', { name: 'Actions for Interpolate' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Insert step before…' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Peak Table' }));
+    const inserted = onChange.mock.lastCall![0].preProcessChain;
+    expect(inserted[0].parameters).toMatchObject({ start: '800', end: '200' });
+    expect(inserted[1]).toEqual(resample);
   });
 
   it('inserts the only allowed Equation before in one edit without a second chooser', async () => {

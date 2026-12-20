@@ -28,7 +28,7 @@ import { formControlSx } from '../../../shared/ui/forms/formStyles';
 import type { MethodIssueLocation } from '../MethodIssuesInspector';
 import {
   allowedStepTypes, downstreamSteps, emptyProcessing, maxStepsPerChain, processingSections,
-  newProcessingStep, stepTypes, type StepParameter, type ProcessingAxisRange, type ChainKey, type ProcessingConfiguration, type ProcessingStep, type StepType,
+  newProcessingStep, processingInputRange, stepTypes, type StepParameter, type ProcessingAxisRange, type ChainKey, type ProcessingConfiguration, type ProcessingStep, type StepType,
 } from './processingChains';
 
 interface Props {
@@ -210,8 +210,9 @@ export function ProcessingChainSection({
 
   function insert(type: StepType, after: number, source?: ProcessingStep) {
     if (!canInsert(type)) return;
-    const added = newProcessingStep(type, allSteps, source, range);
-    update([...steps.slice(0, after + 1), added, ...steps.slice(after + 1)]);
+    const preceding = steps.slice(0, after + 1);
+    const added = newProcessingStep(type, allSteps, source, source ? undefined : processingInputRange(range, preceding));
+    update([...preceding, added, ...steps.slice(after + 1)]);
     setSelectedId(added.id);
   }
 

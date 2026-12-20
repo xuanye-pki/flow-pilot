@@ -1,3 +1,4 @@
+import { compareNumberDrafts, parseNumberDraft } from '../../../shared/ui/inputs/numberDraft';
 import type { components } from '../../../infrastructure/http/generated/schema';
 
 export type ProcessingConfiguration = components['schemas']['MethodProcessingConfiguration'];
@@ -35,7 +36,53 @@ export type StepParameter = {
   displayDefault?: string;
   visible?: (params: Record<string, string>) => boolean;
 };
-export type ProcessingAxisRange = readonly [number, number];
+export type ProcessingAxisRange = readonly [number | string, number | string];
+const axisNotation = { allowScientificNotation: true };
+const axisMagnitude = 1_000_000_000;
+const axisScale = 10n ** 28n;
+const maxDecimalCoefficient = 79_228_162_514_264_337_593_543_950_335n;
+
+// Configured ranges are bounded decimals. Keep the authored text, using fixed-scale
+// integers only to decide whether a new default can fit without rounding.
+function axisUnits(value: number | string | undefined) {
+  const text = String(value ?? '');
+  if (text.length > 100) return;
+  const parsed = parseNumberDraft(text, { ...axisNotation, min: -axisMagnitude, max: axisMagnitude });
+  if (parsed.status !== 'valid') return;
+  const { digits, order, sign } = parsed.decimal;
+  const places = order - digits.length + 1;
+  if (places < -28 || digits.length + Math.max(0, places) > 29) return;
+  const coefficient = BigInt(digits) * (places > 0 ? 10n ** BigInt(places) : 1n);
+  if (coefficient > maxDecimalCoefficient) return;
+  return BigInt(sign) * BigInt(digits) * 10n ** BigInt(28 + places);
+}
+
+export function processingInputRange(initial: ProcessingAxisRange | undefined, preceding: readonly ProcessingStep[]) {
+  let range = initial;
+  for (const step of preceding) {
+    if (!step.enabled) continue;
+    // Displayed converted bounds come from a real spectrum, not from draft acquisition settings.
+    if (step.type === 'ConvertX') return;
+    if (step.type !== 'Interpolate') continue;
+    if (!range) return;
+    const { start, end, delta } = step.parameters;
+    const stepStart = axisUnits(start);
+    const stepEnd = axisUnits(end);
+    const interval = axisUnits(delta);
+    const incomingStart = axisUnits(range[0]);
+    const incomingEnd = axisUnits(range[1]);
+    if (stepStart === undefined || stepEnd === undefined || interval === undefined ||
+        incomingStart === undefined || incomingEnd === undefined) return;
+    const forward = stepStart <= stepEnd;
+    const low = forward ? stepStart : stepEnd, high = forward ? stepEnd : stepStart;
+    const min = incomingStart <= incomingEnd ? incomingStart : incomingEnd;
+    const max = incomingStart <= incomingEnd ? incomingEnd : incomingStart;
+    if (low < min || high > max || interval < axisScale / 100n || interval > axisScale * 1000n || interval > high - low) return;
+    range = forward ? [start, end] : [end, start];
+  }
+  return range;
+}
+
 const width: StepParameter = { key: 'width', label: 'Window width (pts)', initial: '9',
   options: ['5', '9', '13', '19', '25', '37', '49'] };
 const smoothRange = (params: Record<string, string>) => params.overRange === 'true';
@@ -133,18 +180,21 @@ export function newProcessingStep(
   const values = source ? { ...source.parameters } :
     Object.fromEntries(parameters.filter(({ initial }) => initial !== '').map(({ key, initial }) => [key, initial]));
   if (!source && type === 'Difference') values.autoFactor = 'true';
-  if (!source && (type === 'Smooth' || type === 'Normalize') && range) {
-    values.start = String(range[0]);
-    values.end = String(range[1]);
+  if (!source && range && (type === 'Smooth' || type === 'Normalize' || type === 'PeakTable' || type === 'Interpolate')) {
+    const start = axisUnits(range[0]), end = axisUnits(range[1]);
+    const span = start === undefined || end === undefined ? 0n : start < end ? end - start : start - end;
+    if (type !== 'Interpolate' || span >= axisScale) {
+      values.start = String(range[0]);
+      values.end = String(range[1]);
+    }
     if (type === 'Normalize') {
-      values.abscissaPoint = String(Number(((range[0] + range[1]) / 2).toFixed(1)));
+      const midpoint = String(Number(((Number(range[0]) + Number(range[1])) / 2).toFixed(1)));
+      const afterStart = compareNumberDrafts(midpoint, values.start, axisNotation);
+      const afterEnd = compareNumberDrafts(midpoint, values.end, axisNotation);
+      values.abscissaPoint = afterStart !== undefined && afterEnd !== undefined && afterStart * afterEnd <= 0
+        ? midpoint : values.start;
       values.manualVal = values.start;
     }
-  }
-  if (!source && range && (type === 'Interpolate' || type === 'PeakTable')
-      && !steps.some(step => step.enabled && (step.type === 'ConvertX' || step.type === 'Interpolate'))) {
-    values.start = String(range[0]);
-    values.end = String(range[1]);
   }
   if (type === 'Equation') {
     const used = new Set(steps.filter((step) => step.type === 'Equation').map((step) =>
