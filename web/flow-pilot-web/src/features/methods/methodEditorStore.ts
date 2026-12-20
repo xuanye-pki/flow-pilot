@@ -212,27 +212,35 @@ export interface NewMethodDraft extends DraftDestination {
   origin?: CreateMethodPayload['origin'];
 }
 
-export function methodLibraryCloneUnavailableReason(type?: string, accessories?: MethodAccessories | null, template?: SampleTemplate | null) {
-  if (hasSamplePreparation(template)) return samplePreparationCopyUnavailable;
+export function methodLibraryCloneUnavailableReason(type?: string, detail?: WavelengthScanMethodDetail) {
+  if (hasSamplePreparation(detail?.configuration.sampleTemplate)) return samplePreparationCopyUnavailable;
   if (type === 'Scan') return undefined;
   if (type !== 'ScanningQuant' && type !== 'WavelengthProgram' && type !== 'WavelengthQuant' &&
       type !== 'TimeDrive' && type !== 'ThermalDenaturation')
     return '该方法类型暂不支持克隆';
 
-  const { legacyAutoSampler: sampler, peltier, sipper } = accessories ?? {};
+  const { legacyAutoSampler: sampler, peltier, sipper } = detail?.configuration.accessories ?? {};
   const correction = peltier?.ptck?.correction;
-  // Acquisition sidecars do not include these Decimal leaves, even when the accessory is disabled.
+  // This verified copy path excludes processing chains and the resources they may reference.
+  const processing = detail?.configuration.processing;
+  const noProcessing = processing == null ||
+    (Array.isArray(processing.preProcessChain) && processing.preProcessChain.length === 0 &&
+      Array.isArray(processing.postProcessChain) && processing.postProcessChain.length === 0);
+  const exactSipperClone = type === 'ScanningQuant' && detail?.configuration.instrumentModel === 'Lambda 365+'
+    && noProcessing && hasSipperPrecision(detail);
   if ([sampler?.probeDepthMm, sampler?.fillSeconds, sampler?.purgeSeconds, sampler?.delaySeconds,
     peltier?.targetTemperatureC, peltier?.ptck?.errorRangeC, correction?.startC, correction?.endC,
-    correction?.intervalC, correction?.errorRangeC, correction?.rateCPerMin, correction?.holdMinutes, correction?.waitMinutes,
-    sipper?.fillSeconds, sipper?.purgeSeconds, sipper?.delaySeconds, sipper?.pumpSpeedRpm].some(value => value != null))
-    return '来源草稿包含无法确认保存精度的附件数值，暂不能克隆。';
+    correction?.intervalC, correction?.errorRangeC, correction?.rateCPerMin, correction?.holdMinutes, correction?.waitMinutes]
+    .some(value => value != null)
+    || (!exactSipperClone && [sipper?.fillSeconds, sipper?.purgeSeconds, sipper?.delaySeconds, sipper?.pumpSpeedRpm]
+      .some(value => value != null)))
+    return '来源草稿包含尚未开放克隆或无法确认精度的附件数值，暂不能克隆。';
   return undefined;
 }
 
 export function readMethodLibraryClone(detail: WavelengthScanMethodDetail) {
   if (!detail.methodId || detail.archivedAtUtc ||
-      methodLibraryCloneUnavailableReason(detail.configuration.methodType, detail.configuration.accessories, detail.configuration.sampleTemplate)) return undefined;
+      methodLibraryCloneUnavailableReason(detail.configuration.methodType, detail)) return undefined;
   try {
     const { configuration, scanningQuantDecimalText, wavelengthDecimalText, timeDriveDecimalText, thermalDecimalText, sipperDecimalText, autoSamplerDecimalText, peltierDecimalText } = readEditableDetail(detail);
     return { methodType: configuration.methodType, configuration, scanningQuantDecimalText, wavelengthDecimalText, timeDriveDecimalText, thermalDecimalText,

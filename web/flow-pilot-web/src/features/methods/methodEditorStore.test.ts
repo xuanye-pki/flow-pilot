@@ -765,6 +765,48 @@ describe('methodEditorStore', () => {
     expect(source.thermalDecimalText).toBe(exact);
   });
 
+  it.each([true, false])('clones verified Lambda 365+ Scanning Quant Sipper defaults (active: %s)', async (enabled) => {
+    const quant = defaultScanningQuant('Lambda 365+');
+    const sipper = { enabled, flush: false, fillSeconds: 2, purgeSeconds: 3, delaySeconds: 4, pumpSpeedRpm: 25 };
+    const sipperDecimalText = {
+      fillSeconds: '2.000000000000000000000000001', purgeSeconds: '3.000000000000000000000000001',
+      delaySeconds: '4.000000000000000000000000001', pumpSpeedRpm: '25.0000000000000000000000001',
+    };
+    const scanningQuantDecimalText = { startWavelengthNm: '200', endWavelengthNm: '400', intervalNm: '1',
+      speedNmPerMin: '480', analyticalWavelengthNm: '255.25' };
+    const source: WavelengthScanMethodDetail = {
+      ...makeMethodDetail(), methodType: 'ScanningQuant', draftVersion: 3, acquisitionType: null,
+      configuration: { ...quant, analyticalWavelengthNm: 255.25, quant: { ...quant.quant!, signalStartNm: '255.25' },
+        accessories: { sipper } }, scanningQuantDecimalText, sipperDecimalText,
+    };
+    const origin = { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: 3 } as const;
+    const saved = { ...source, methodId: 'sipper-copy', draftVersion: 1, origin };
+    const create = vi.fn<MethodApiClient['create']>().mockResolvedValue(saved);
+    const clone = readMethodLibraryClone(source);
+    expect(clone?.sipperDecimalText).toEqual(sipperDecimalText);
+    expect(readMethodLibraryClone({ ...source, sipperDecimalText: undefined })).toBeUndefined();
+    expect(readMethodLibraryClone({ ...source, sipperDecimalText: { ...sipperDecimalText, pumpSpeedRpm: '26' } })).toBeUndefined();
+    expect(readMethodLibraryClone({ ...source, scanningQuantDecimalText: undefined })).toBeUndefined();
+    expect(readMethodLibraryClone({ ...source, configuration: { ...source.configuration, instrumentModel: 'Lambda 45' } })).toBeUndefined();
+    expect(readMethodLibraryClone({ ...source, configuration: { ...source.configuration,
+      processing: { preProcessChain: [newProcessingStep('Difference', [])], postProcessChain: [] } } })).toBeUndefined();
+
+    const controller = createMethodEditorController({ ...clone!, name: 'Precise Quant Sipper copy', origin }, {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create,
+      list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    });
+    await controller.load();
+    expect(controller.store.getState()).toMatchObject({ methodId: '', loadState: 'ready', fields: { sipperDecimalText } });
+    expect(controller.store.getState().fields.sipperDecimalText).not.toBe(sipperDecimalText);
+    expect(create).not.toHaveBeenCalled();
+    expect(await controller.saveDraft()).toBe(true);
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      name: 'Precise Quant Sipper copy', origin, scanningQuantDecimalText, sipperDecimalText,
+      configuration: expect.objectContaining({ accessories: { sipper } }),
+    }));
+    expect(source.sipperDecimalText).toBe(sipperDecimalText);
+  });
+
   it('refuses newly supported clones with unprojected accessory decimals, including dormant values', () => {
     const source: WavelengthScanMethodDetail = { ...makeMethodDetail(), methodType: 'ScanningQuant',
       configuration: { methodType: 'ScanningQuant', schemaVersion: 1, instrumentModel: 'Lambda 365+',

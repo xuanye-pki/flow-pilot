@@ -233,6 +233,74 @@ public sealed partial class MethodApiTests
     }
 
     [FolderDeleteAcceptanceFact]
+    public async Task ScanningQuantSipperCloneKeepsBothExactCompanionsAndOriginAfterRestart()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = ReceiptClient(fixture, "tenant-a");
+        var caps = await client.GetFromJsonAsync<JsonObject>(MethodsUrl + "/capabilities/reference-scan?instrumentModel=Lambda%20365%2B");
+        Assert.True(caps!["referenceFluidics"]!["sipperAvailable"]!.GetValue<bool>());
+        var configuration = new
+        {
+            methodType = "ScanningQuant", schemaVersion = 1, instrumentModel = "Lambda 365+",
+            acquisition = new { startWavelengthNm = 200m, endWavelengthNm = 400m, intervalNm = 1m, speedNmPerMin = 480m },
+            analyticalWavelengthNm = 255.25m,
+            quant = new { componentName = "dsDNA", concentrationUnit = "ng/µL", ordinateMode = "PeakHeight",
+                signalStartNm = "255.25", signalEndNm = "265", baselineMode = "TwoPoint", basePoint1Nm = "230", basePoint2Nm = "320" },
+            accessories = new { sipper = new { enabled = true, flush = false, fillSeconds = 2m, purgeSeconds = 3m, delaySeconds = 4m, pumpSpeedRpm = 25m } },
+        };
+        var scanningQuantDecimalText = new { startWavelengthNm = "200", endWavelengthNm = "400", intervalNm = "1",
+            speedNmPerMin = "480", analyticalWavelengthNm = "255.25" };
+        var sipperDecimalText = new { fillSeconds = "2.000000000000000000000000001", purgeSeconds = "3.000000000000000000000000001",
+            delaySeconds = "4.000000000000000000000000001", pumpSpeedRpm = "25.0000000000000000000000001" };
+        using var sourceResponse = await client.PostAsJsonAsync(MethodsUrl, new
+        {
+            requestId = Guid.NewGuid(), name = "Precise Quant Sipper source", configuration, scanningQuantDecimalText, sipperDecimalText,
+        });
+        Assert.True(sourceResponse.StatusCode == HttpStatusCode.Created, await sourceResponse.Content.ReadAsStringAsync());
+        var source = (await sourceResponse.Content.ReadFromJsonAsync<JsonObject>())!;
+        var sourceId = source["methodId"]!.GetValue<Guid>();
+        var command = new
+        {
+            requestId = Guid.NewGuid(), name = "Precise Quant Sipper clone", configuration, scanningQuantDecimalText, sipperDecimalText,
+            origin = new { operation = "Clone", sourceMethodId = sourceId, sourceDraftVersion = 1 },
+            newFolder = new { name = "Quant Sipper destination" },
+        };
+        using var invalid = await client.PostAsJsonAsync(MethodsUrl, command with
+        {
+            requestId = Guid.NewGuid(), sipperDecimalText = sipperDecimalText with { pumpSpeedRpm = "26" },
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Contains("InvalidSipperDecimalText", await invalid.Content.ReadAsStringAsync());
+        Assert.Empty((await client.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!);
+        Assert.Single((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
+
+        using var created = await client.PostAsJsonAsync(MethodsUrl, command);
+        Assert.True(created.StatusCode == HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
+        var clone = (await created.Content.ReadFromJsonAsync<JsonObject>())!;
+        var cloneId = clone["methodId"]!.GetValue<Guid>();
+        Assert.NotEqual(sourceId, cloneId);
+        Assert.Equal(1L, clone["draftVersion"]!.GetValue<long>());
+        Assert.Equal("Clone", (string?)clone["origin"]!["operation"]);
+        Assert.Equal(sourceId, clone["origin"]!["sourceMethodId"]!.GetValue<Guid>());
+        Assert.Equal(1L, clone["origin"]!["sourceDraftVersion"]!.GetValue<long>());
+        Assert.Empty(clone["revisions"]!.AsArray());
+        Assert.True(JsonNode.DeepEquals(source["configuration"], clone["configuration"]));
+        Assert.True(JsonNode.DeepEquals(source["scanningQuantDecimalText"], clone["scanningQuantDecimalText"]));
+        Assert.True(JsonNode.DeepEquals(source["sipperDecimalText"], clone["sipperDecimalText"]));
+        Assert.Equal(25.0000000000000000000000001m, clone["configuration"]!["accessories"]!["sipper"]!["pumpSpeedRpm"]!.GetValue<decimal>());
+
+        await using var restarted = await fixture.ReopenAsync();
+        using var fresh = ReceiptClient(restarted, "tenant-a-renamed");
+        Assert.True(JsonNode.DeepEquals(source, await fresh.GetFromJsonAsync<JsonObject>(MethodsUrl + "/" + sourceId)));
+        Assert.True(JsonNode.DeepEquals(clone, await fresh.GetFromJsonAsync<JsonObject>(MethodsUrl + "/" + cloneId)));
+        using var replay = await fresh.PostAsJsonAsync(MethodsUrl, command);
+        Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
+        Assert.True(JsonNode.DeepEquals(clone, await replay.Content.ReadFromJsonAsync<JsonObject>()));
+        Assert.Equal(2, (await fresh.GetFromJsonAsync<JsonArray>(MethodsUrl))!.Count);
+        Assert.Single((await fresh.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!);
+    }
+
+    [FolderDeleteAcceptanceFact]
     public async Task SipperDecimalTextChecksBoundsShapeAndExposesHiddenOldNumericValues()
     {
         await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());

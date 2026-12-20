@@ -161,7 +161,7 @@ export function NewMethodDialog({
             {unavailableSource && <Alert severity="warning"
               action={<Button size="small" onClick={() => { setSource(undefined); void cloneList.refetch(); }}>刷新来源</Button>}>
               {savedSource && !savedSource.archivedAtUtc && !persisted.isError
-                ? methodLibraryCloneUnavailableReason(savedSource.configuration.methodType, savedSource.configuration.accessories, savedSource.configuration.sampleTemplate) ??
+                ? methodLibraryCloneUnavailableReason(savedSource.configuration.methodType, savedSource) ??
                   '来源草稿缺少兼容配置或完整精度信息，暂不能克隆。'
                 : '来源草稿已变化或不可用，请重新选择。'}
             </Alert>}
