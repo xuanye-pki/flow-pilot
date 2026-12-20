@@ -238,6 +238,116 @@ describe('C1 method-library navigation and inspection', () => {
     expect(api.create).not.toHaveBeenCalled();
   }, 15_000);
 
+  it('moves focus within enabled clone sources without selecting or fetching until keyboard activation', async () => {
+    const user = userEvent.setup();
+    const first = { ...scan, methodId: 'first', name: 'A Scan', methodCode: 'M-010' };
+    const unavailable = { ...scan, methodId: 'unavailable', name: 'B Future', methodCode: 'M-011', methodType: 'Future' };
+    const second = { ...scan, methodId: 'second', name: 'C Scan', methodCode: 'M-012', description: 'Second source' };
+    const last = { ...scan, methodId: 'last', name: 'D Scan', methodCode: 'M-013' };
+    const { api, newMethod } = setup(details, true, [first, unavailable, second, last]);
+    await screen.findByRole('button', { name: '打开 A Scan' });
+    await user.click(screen.getByRole('button', { name: '新建方法' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    await user.click(dialog.getByRole('button', { name: '克隆现有方法' }));
+    const sources = within(dialog.getByRole('list', { name: '克隆来源' }));
+    const a = await sources.findByRole('button', { name: /A Scan/u });
+    const b = sources.getByRole('button', { name: /B Future/u });
+    const c = sources.getByRole('button', { name: /C Scan/u });
+    const d = sources.getByRole('button', { name: /D Scan/u });
+    expect(b).toHaveAttribute('aria-disabled', 'true');
+    const search = dialog.getByRole('textbox', { name: '搜索来源方法' });
+    const name = dialog.getByRole('textbox', { name: '方法名称' });
+    const description = dialog.getByRole('textbox', { name: '方法说明（可选）' });
+    const open = dialog.getByRole('button', { name: '克隆并打开编辑器' });
+
+    await user.click(search);
+    await user.keyboard('{ArrowDown}{Home}{End}{Enter}');
+    expect(search).toHaveFocus();
+    await user.tab();
+    expect(a).toHaveFocus();
+    const reads = vi.mocked(api.getMethod).mock.calls.length;
+    const lists = vi.mocked(api.browseLibrary!).mock.calls.length;
+
+    await user.keyboard('{ArrowUp}');
+    expect(a).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(c).toHaveFocus();
+    await user.keyboard('{End}{ArrowDown}');
+    expect(d).toHaveFocus();
+    await user.keyboard('{Home}');
+    expect(a).toHaveFocus();
+    expect(open).toBeDisabled();
+    expect(api.getMethod).toHaveBeenCalledTimes(reads);
+    expect(api.browseLibrary).toHaveBeenCalledTimes(lists);
+
+    await user.keyboard(' ');
+    await waitFor(() => expect(open).toBeEnabled());
+    expect(api.getMethod).toHaveBeenLastCalledWith(first.methodId);
+    await user.clear(name);
+    await user.type(name, 'Manual clone title');
+    await user.type(description, 'Manual notes');
+    a.focus();
+    await user.keyboard('{End}{ArrowUp}');
+    expect(c).toHaveFocus();
+    expect(c).toHaveAttribute('aria-pressed', 'false');
+    expect(a).toHaveAttribute('aria-pressed', 'true');
+    expect(name).toHaveValue('Manual clone title');
+    expect(description).toHaveValue('Manual notes');
+    expect(api.getMethod).toHaveBeenCalledTimes(reads + 1);
+
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(open).toBeEnabled());
+    expect(api.getMethod).toHaveBeenLastCalledWith(second.methodId);
+    expect(c).toHaveAttribute('aria-pressed', 'true');
+    expect(name).toHaveValue('C Scan_Copy');
+    expect(description).toHaveValue('Second source');
+    expect(newMethod).not.toHaveBeenCalled();
+    await user.click(open);
+    expect(newMethod).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      name: 'C Scan_Copy', description: 'Second source',
+      origin: { operation: 'Clone', sourceMethodId: second.methodId, sourceDraftVersion: 1 },
+    }));
+    expect(api.create).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it('keeps search focus and selection when filtering clone sources to one match or none', async () => {
+    const user = userEvent.setup();
+    const second = { ...scan, methodId: 'second', name: 'Another scan', methodCode: 'M-003' };
+    const { api, newMethod } = setup(details, true, [scan, second]);
+    await screen.findByRole('button', { name: '打开 Visible scan' });
+    await user.click(screen.getByRole('button', { name: '新建方法' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    await user.click(dialog.getByRole('button', { name: '克隆现有方法' }));
+    const sources = within(dialog.getByRole('list', { name: '克隆来源' }));
+    await user.click(await sources.findByRole('button', { name: /Visible scan/u }));
+    const open = dialog.getByRole('button', { name: '克隆并打开编辑器' });
+    await waitFor(() => expect(open).toBeEnabled());
+    const reads = vi.mocked(api.getMethod).mock.calls.length;
+
+    const search = dialog.getByRole('textbox', { name: '搜索来源方法' });
+    await user.type(search, 'Another');
+    await waitFor(() => expect(sources.getAllByRole('button')).toHaveLength(1));
+    expect(search).toHaveFocus();
+    await user.tab();
+    const remaining = sources.getByRole('button', { name: /Another scan/u });
+    expect(remaining).toHaveFocus();
+    await user.keyboard('{Home}{ArrowDown}{ArrowUp}{End}');
+    expect(remaining).toHaveFocus();
+    expect(remaining).toHaveAttribute('aria-pressed', 'false');
+
+    await user.clear(search);
+    await user.type(search, 'No match');
+    expect(await sources.findByText('没有匹配的方法。')).toBeInTheDocument();
+    await user.keyboard('{Home}{ArrowDown}{End}{Enter}');
+    expect(search).toHaveFocus();
+    expect(dialog.getByRole('textbox', { name: '方法名称' })).toHaveValue('Visible scan_Copy');
+    expect(open).toBeEnabled();
+    expect(api.getMethod).toHaveBeenCalledTimes(reads);
+    await user.click(dialog.getByRole('button', { name: '取消' }));
+    expect(newMethod).not.toHaveBeenCalled();
+    expect(api.create).not.toHaveBeenCalled();
+  }, 15_000);
+
   it('clones the selected saved Scanning Quant draft and exact decimals locally, not its published revision', async () => {
     const user = userEvent.setup();
     const exact = { startWavelengthNm: '400.00000000000000000000000001', endWavelengthNm: '200',

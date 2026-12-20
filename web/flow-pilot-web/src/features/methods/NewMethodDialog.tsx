@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, FormControlLabel,
   FormLabel, IconButton, List, ListItemButton, Radio, RadioGroup, Stack, TextField, ToggleButton,
@@ -145,11 +145,12 @@ export function NewMethodDialog({
               onChange={event => setSourceSearch(event.target.value)}
               onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }} />
             {cloneList.isError && <Alert severity="error" action={<Button onClick={() => void cloneList.refetch()}>重试</Button>}>加载克隆来源失败。</Alert>}
-            <List dense disablePadding aria-label="克隆来源" sx={{ flex: 1, minHeight: 0, overflow: 'auto', border: 1, borderColor: 'divider' }}>
+            <List dense disablePadding aria-label="克隆来源" onKeyDown={moveCloneSourceFocus}
+              sx={{ flex: 1, minHeight: 0, overflow: 'auto', border: 1, borderColor: 'divider' }}>
               {cloneList.data?.items.map(({ method, instrumentModel }) => {
                 const unavailableReason = methodLibraryCloneUnavailableReason(method.methodType);
                 const selected = method.methodId === source?.methodId;
-                return <ListItemButton key={method.methodId} selected={selected} disabled={Boolean(unavailableReason)}
+                return <ListItemButton key={method.methodId} data-clone-source selected={selected} disabled={Boolean(unavailableReason)}
                   aria-pressed={selected} onClick={() => chooseSource(method)}>
                   <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
                     <Typography variant="body2">{method.name}</Typography>
@@ -202,6 +203,23 @@ export function NewMethodDialog({
       </DialogActions>
     </Dialog>
   );
+}
+
+function moveCloneSourceFocus(event: KeyboardEvent<HTMLElement>) {
+  const { key, ctrlKey, altKey, metaKey, shiftKey, target, currentTarget } = event;
+  if (event.defaultPrevented || ctrlKey || altKey || metaKey || shiftKey ||
+      (key !== 'ArrowUp' && key !== 'ArrowDown' && key !== 'Home' && key !== 'End')) return;
+
+  const sources = Array.from(currentTarget.querySelectorAll<HTMLElement>(
+    '[data-clone-source]:not([aria-disabled="true"]):not(:disabled)',
+  ));
+  const index = sources.findIndex(button => button === target);
+  if (index < 0) return;
+
+  event.preventDefault();
+  const next = key === 'Home' ? 0 : key === 'End' ? sources.length - 1 : index + (key === 'ArrowUp' ? -1 : 1);
+  // Moving focus never activates the source button or changes the pending clone.
+  sources[next]?.focus();
 }
 
 function copyName(name: string) { return `${name.slice(0, 195)}_Copy`.slice(0, 200); }
