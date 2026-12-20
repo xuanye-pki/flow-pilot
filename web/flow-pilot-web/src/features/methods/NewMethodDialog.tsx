@@ -105,6 +105,9 @@ export function NewMethodDialog({
             <ToggleButton value="blank">空白方法</ToggleButton>
             <ToggleButton value="clone">克隆现有方法</ToggleButton>
           </ToggleButtonGroup>
+          <Typography component="p" variant="caption" color="text.secondary">
+            暂不支持导入 .wlmx：文件格式和版本尚未完成验证。
+          </Typography>
           {mode === 'blank' ? <>
             <Stack spacing={0.5}>
               <Typography id="new-method-model-label" variant="subtitle2">目标仪器型号</Typography>

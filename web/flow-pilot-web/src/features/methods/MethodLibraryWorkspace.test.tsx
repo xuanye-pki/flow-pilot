@@ -218,6 +218,26 @@ describe('C1 method-library navigation and inspection', () => {
     expect(results().queryByText('未找到匹配的方法。')).not.toBeInTheDocument();
   });
 
+  it('explains why .wlmx import is unavailable without creating or uploading anything', async () => {
+    const user = userEvent.setup();
+    const { api, newMethod } = setup();
+    await screen.findByRole('button', { name: '打开 Visible scan' });
+    await user.click(screen.getByRole('button', { name: '新建方法' }));
+    const element = await screen.findByRole('dialog', { name: '新建方法' });
+    const dialog = within(element);
+    const notice = () => dialog.getByText('暂不支持导入 .wlmx：文件格式和版本尚未完成验证。');
+    expect(notice()).toBeVisible();
+    expect(dialog.getByRole('button', { name: '空白方法' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(dialog.getByRole('button', { name: '克隆现有方法' }));
+    expect(notice()).toBeVisible();
+    expect(dialog.queryByRole('button', { name: /导入/u })).not.toBeInTheDocument();
+    expect(element.querySelector('input[type="file"]')).toBeNull();
+    await user.click(dialog.getByRole('button', { name: '取消' }));
+    expect(screen.queryByRole('dialog', { name: '新建方法' })).not.toBeInTheDocument();
+    expect(newMethod).not.toHaveBeenCalled();
+    expect(api.create).not.toHaveBeenCalled();
+  }, 15_000);
+
   it('clones the selected saved Scanning Quant draft and exact decimals locally, not its published revision', async () => {
     const user = userEvent.setup();
     const exact = { startWavelengthNm: '400.00000000000000000000000001', endWavelengthNm: '200',
