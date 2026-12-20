@@ -818,6 +818,68 @@ describe('methodEditorStore', () => {
     expect(controller.session.closeState()).toBe('clean');
   });
 
+  it.each(['ScanningQuant', 'WavelengthQuant'] as const)(
+    'copies untouched manual %s calibration verbatim, but still parses explicit changes', async methodType => {
+      const [a, b, waveId] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+      const template: SampleTemplate = { columns: [], rows: [a, b].map((id, index) => ({
+        id, sampleId: 'Standard ' + (index + 1), type: 'Standard', groupId: null, description: null, comments: null,
+        concentration: index ? '2.00' : '1.00', factor: null, values: {},
+      })) };
+      const calibration = { ...defaultCalibration, type: 'SingleStandard', standardLevel: '3.0000',
+        standards: [{ rowId: b, response: null, excluded: false }, { rowId: a, response: '4.0000', excluded: false }] };
+      const shared = { schemaVersion: 1, instrumentModel: 'Lambda 365+', sampleTemplate: template, calibration };
+      const source: WavelengthScanMethodDetail = methodType === 'ScanningQuant' ? {
+        ...makeMethodDetail(), methodType,
+        configuration: { ...defaultScanningQuant('Lambda 365+'), ...shared,
+          acquisition: { startWavelengthNm: 200, endWavelengthNm: 400, intervalNm: 1, speedNmPerMin: 480 },
+          analyticalWavelengthNm: 260 },
+        scanningQuantDecimalText: { startWavelengthNm: '200', endWavelengthNm: '400', intervalNm: '1',
+          speedNmPerMin: '480', analyticalWavelengthNm: '260' },
+      } : {
+        ...makeMethodDetail(), methodType,
+        configuration: { ...shared, methodType, wavelengths: [{ id: waveId, wavelengthNm: 562 }], analyticalWavelengthId: waveId },
+        wavelengthDecimalText: [{ id: waveId, text: '562' }],
+      };
+      const create = vi.fn<MethodApiClient['create']>().mockImplementation(async payload => ({
+        ...source, ...payload, methodId: 'copy', name: payload.name, description: payload.description ?? null, draftVersion: 1,
+      }));
+      const saveDraft = vi.fn<MethodApiClient['saveDraft']>();
+      const controller = createMethodEditorController(source.methodId, {
+        getMethod: vi.fn(async () => source), getCapabilities: vi.fn(async () => capabilitiesFixture), create, saveDraft,
+        list: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+      });
+      await controller.load();
+      expect(controller.store.getState().loadState).toBe('ready');
+      const original = controller.store.getState().fields.calibration!;
+      const copyInput = { name: 'Copy of manual Quant', description: 'Independent working copy' };
+
+      expect(await controller.saveMethodCopy(copyInput)).not.toBeNull();
+      expect(create).toHaveBeenNthCalledWith(1, expect.objectContaining({
+        origin: { operation: 'SaveAs', sourceMethodId: source.methodId, sourceDraftVersion: source.draftVersion },
+        configuration: expect.objectContaining({ calibration, sampleTemplate: template }),
+      }));
+      controller.setField('calibration', { ...original, standardLevel: '2.0000' });
+      expect(await controller.saveMethodCopy(copyInput)).not.toBeNull();
+      expect(create).toHaveBeenNthCalledWith(2, expect.objectContaining({
+        configuration: expect.objectContaining({ calibration: { ...calibration, standardLevel: '2.0000',
+          standards: [{ rowId: a, response: '4.0000', excluded: false }] } }),
+      }));
+
+      controller.setField('calibration', original);
+      const changedTemplate = { ...template, rows: [{ ...template.rows[0]!, concentration: '4.00' }, template.rows[1]!] };
+      controller.setField('sampleTemplate', changedTemplate);
+      expect(await controller.saveMethodCopy(copyInput)).not.toBeNull();
+      expect(create).toHaveBeenNthCalledWith(3, expect.objectContaining({
+        configuration: expect.objectContaining({ sampleTemplate: changedTemplate,
+          calibration: { ...calibration, standardLevel: '4', standards: [{ rowId: a, response: '4.0000', excluded: false }] } }),
+      }));
+      controller.setField('calibration', { ...original, controlTolerance: 'not valid' });
+      expect(await controller.saveMethodCopy(copyInput)).toBeNull();
+      expect(create).toHaveBeenCalledTimes(3);
+      expect(saveDraft).not.toHaveBeenCalled();
+      expect(source.configuration).toMatchObject({ calibration });
+    });
+
   it('saves an independent copy and reconciles an uncertain response without dropping source edits', async () => {
     const source = makeMethodDetail({ methodId: 'source', draftVersion: 3 });
     const copy = makeMethodDetail({ methodId: 'created-copy', folderId: 'staged-id', name: 'Copy from initial submission' });

@@ -1536,19 +1536,28 @@ export function createMethodEditorController(
       store.setState({ actionError: samplePreparationCopyUnavailable });
       return null;
     }
-    const parsed = parseDraftInputs({ ...state.fields, name: input.name, description: input.description }, state.detail.configuration);
+    const base = state.detail.configuration;
+    const parsed = parseDraftInputs({ ...state.fields, name: input.name, description: input.description }, base);
     if (!parsed.configuration && !pendingOrdinaryCopy) {
       store.setState({ actionError: parsed.issues[0]?.message ?? '修正工作副本的无效输入后才能另存。',
         currentValidation: diagnostics(parsed.issues), fieldErrors: toFieldErrorMap(parsed.issues) });
       return null;
     }
 
+    let configuration = parsed.configuration;
+    // Keep authored calibration when copying a method without edits to its inputs.
+    if (!pendingOrdinaryCopy && (base.methodType === 'ScanningQuant' || base.methodType === 'WavelengthQuant') && base.calibration &&
+        (configuration?.methodType === 'ScanningQuant' || configuration?.methodType === 'WavelengthQuant') &&
+        state.fields.sampleTemplate === base.sampleTemplate &&
+        JSON.stringify(state.fields.calibration) === JSON.stringify(calibrationFields(base.calibration))) {
+      configuration = { ...configuration, calibration: base.calibration };
+    }
     store.setState({ busy: 'saveAsNew', actionError: '', actionNotice: '' });
     try {
       // After uncertain transport, only repeat the original request; never create a second copy implicitly.
       pendingOrdinaryCopy ??= {
         requestId: crypto.randomUUID(), name: parsed.name, description: parsed.description,
-        configuration: parsed.configuration!, folderId: input.folderId, newFolder: input.newFolder,
+        configuration: configuration!, folderId: input.folderId, newFolder: input.newFolder,
         ...(parsed.scanningQuantDecimalText ? { scanningQuantDecimalText: parsed.scanningQuantDecimalText } : {}),
         ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
         ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
