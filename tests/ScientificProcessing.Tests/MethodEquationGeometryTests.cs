@@ -729,6 +729,69 @@ public sealed class MethodEquationGeometryTests
         Refuses("MaxHt([curve], 250, 260, 250)", huge, "Invalid", "NonFiniteResult", 0, 5);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SpectrumIndexSelectsOriginalOrdinalWithoutInterpolationOrChangingUnits(bool descending)
+    {
+        // The fixed single-spectrum Index branch reads pts[Math.round(position) - 1].
+        SpectralPreviewPoint[] points = [new(250, -0d), new(252, -2.123456789012345), new(260, 1e-300)];
+        if (descending) Array.Reverse(points);
+        var spectrum = new SpectralPreviewReference("nm", descending ? "%T" : "A", points);
+        foreach (var (position, ordinal) in new (string, int)[]
+        {
+            ("0.5", 0), ("+1", 0), ("1.4999999999999998", 0), ("1.5", 1), ("2.5", 2), ("3.4999999999999996", 2),
+        })
+        {
+            var result = Evaluate($"iNdEx([CURVE], {position})", spectrum);
+            Assert.Equal("Ready", result.State);
+            Assert.Equal("Scalar", result.Shape);
+            Assert.Equal("SampleCustom", result.Target);
+            Assert.Equal(spectrum.YUnit, result.Unit);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(points[ordinal].Y!.Value),
+                BitConverter.DoubleToInt64Bits(result.Scalar!.Value));
+            Assert.Null(result.Rows);
+            Assert.Null(result.Diagnostic);
+        }
+
+        // The same first fixture still interpolates by physical wavelength only in Yval.
+        AssertOrdinate("Yval([curve], 251)", spectrum, -2.123456789012345 / 2);
+    }
+
+    [Fact]
+    public void SpectrumIndexRequiresOneBoundValidatedSpectrumAndFiniteLiteralWithAnInRangeOrdinal()
+    {
+        var spectrum = new SpectralPreviewReference("nm", "A", [new(250, 7), new(252, 5), new(260, 1)]);
+        foreach (var position in new[] { "0", "0.49999999999999994", "3.5", "1e308" })
+            Refuses($"Index([curve], {position})", spectrum, "Invalid", "IndexOutOfRange", 15, position.Length);
+        Refuses("Index([curve], -1)", spectrum, "Invalid", "IndexOutOfRange", 15, 1);
+        Refuses("Index([curve], 1e999)", spectrum, "Invalid", "InvalidNumber", 15, 5);
+        Refuses("Index([curve], [ordinal])", spectrum, "Invalid", "SpectrumPositionLiteralRequired", 15, 9);
+        Refuses("Index([curve], 1 + 1)", spectrum, "Invalid", "SpectrumPositionLiteralRequired", 17, 1);
+        Refuses("Index([curve], Npts([curve]))", spectrum, "Invalid", "SpectrumPositionLiteralRequired", 15, 4);
+        Refuses("Index([curve])", spectrum, "Invalid", "WrongArgumentCount", 0, 5);
+        Refuses("Index([curve], 1, 2)", spectrum, "Invalid", "WrongArgumentCount", 0, 5);
+        Refuses("Index(5, 1)", spectrum, "Invalid", "SpectrumGeometryOperandRequired", 6, 1);
+        Refuses("Index([other], 1)", spectrum, "Pending", "UnboundOperand", 6, 7);
+        Refuses("Index([curve], 1)", spectrum with { Points = [new(250, 1), new(250, 2)] },
+            "Invalid", "SpectrumGeometryInvalidAxis", 6, 7);
+        Refuses("Index([curve], 1)", spectrum with { Points = [new(250, double.NegativeInfinity)] },
+            "Invalid", "SpectrumGeometryInvalidPoints", 6, 7);
+        Refuses("Index([curve], 1)", spectrum with { YUnit = "Counts" },
+            "Invalid", "SpectrumGeometryUnsupportedSource", 6, 7);
+        AssertOrdinate("Index([curve], 1)", spectrum with { Points = [new(250, 7)] }, 7);
+    }
+
+    [Fact]
+    public void SpectrumIndexUsesStoredDescendingRowsOfTheRepositoryRedWineReplay()
+    {
+        var spectrum = ReadWineFixture("chianti-1");
+        Assert.Equal(401, spectrum.Points.Count);
+        Assert.Equal(520, spectrum.Points[260].X);
+        AssertOrdinate("Index([curve], 261)", spectrum, .730004677);
+        AssertOrdinate("Index([curve], 401)", spectrum, 1.107686057);
+    }
+
     [Fact]
     public void CallerSuppliedSpectrumUsesTheSameNativeEvaluatorWithoutChangingNumericCatalogue()
     {
@@ -740,8 +803,10 @@ public sealed class MethodEquationGeometryTests
         var unbound = MethodEquationPreview.Evaluate("Yval([curve], 251)", []);
         Assert.Equal("Pending", unbound.State);
         Assert.Equal("UnboundOperand", unbound.Diagnostic!.Code);
-        Assert.Equal("SpectrumGeometrySignatureUnavailable",
-            MethodEquationPreview.EvaluateSpectrum("Index([curve], 1)", "curve", "%T", points).Diagnostic!.Code);
+        var indexed = MethodEquationPreview.EvaluateSpectrum("Index([curve], 1)", "curve", "%T", points);
+        Assert.Equal("Ready", indexed.State);
+        Assert.Equal(5d, indexed.Scalar);
+        Assert.Equal("%T", indexed.Unit);
         Assert.Equal(28, MethodEquationPreview.Functions.Count(spec => spec.SupportsOfflinePreview));
     }
 

@@ -83,7 +83,7 @@ internal static class NumericMethodEquation
     private static Value CalculateGeometry(Node tree, string operandName, string datasetName, SpectralPreviewReference input)
     {
         if (tree is not Call call || !NumericEquationCatalog.ByName.TryGetValue(call.Name, out var function) ||
-            function.Name is not ("Npts" or "Start" or "End" or "Interval" or "Yval" or "Ymax" or "Ymin" or "XYmax" or "XYmin" or
+            function.Name is not ("Npts" or "Start" or "End" or "Interval" or "Yval" or "Index" or "Ymax" or "Ymin" or "XYmax" or "XYmin" or
                 "Area" or "Xval" or "Height" or "MaxHt" or "MetaD" or "Trend" or "RCoeff" or "YShift" or "Mean" or "SD" or "RMS"))
             throw Error(tree.Span, "SpectrumGeometrySignatureUnavailable",
                 "Use one supported call with an explicit spectrum operand.", "Unsupported");
@@ -95,6 +95,7 @@ internal static class NumericMethodEquation
         {
             "Ymax" or "Ymin" or "XYmax" or "XYmin" or "Trend" or "RCoeff" or "Mean" => (length is 1 or 3, "a spectrum and either both wavelength limits or neither"),
             "Yval" => (length == 2, "a spectrum and a wavelength in nm"),
+            "Index" => (length == 2, "a spectrum and a unitless point position"),
             "YShift" => (length is 2 or 3, "a spectrum, a wavelength in nm and an optional window width in nm"),
             "MetaD" => (length == 2, "a spectrum and a quoted geometry key"),
             "Area" => (length is >= 3 and <= 5, "a spectrum, both wavelength limits and up to two baseline anchors"),
@@ -123,6 +124,15 @@ internal static class NumericMethodEquation
             };
 
         var points = spectrum.Points;
+        if (function.Name == "Index")
+        {
+            var position = call.Arguments[1];
+            var value = FiniteLiteral(position) ?? throw Error(position.Span, "SpectrumPositionLiteralRequired",
+                "Enter a unitless numeric point position.");
+            var index = RoundedPositionIndex(value, points.Count);
+            return new(null, input.YUnit, false, index is int i ? Numeric(points[i].Y, position.Span) :
+                new(null, position.Span.Issue("IndexOutOfRange", "The rounded position is outside the supplied spectrum.")));
+        }
         if (function.Name is "Ymax" or "Ymin" or "XYmax" or "XYmin")
             return ReadExtremum(call, function.Name, input.XUnit, input.YUnit, points);
         if (function.Name is "Trend" or "RCoeff")
@@ -587,13 +597,18 @@ internal static class NumericMethodEquation
 
         Value Result(Number number) => new(series.Scope, series.Unit, true, number);
         if (position.Scalar.Value is not double value) return Result(position.Scalar);
-        if (value < 0.5 || value >= rows.Length + 0.5)
-            return Result(new(null, positionAt.Issue("IndexOutOfRange", "The rounded position is outside the supplied series.")));
+        var index = RoundedPositionIndex(value, rows.Length);
+        return Result(index is int i ? rows[i].Number :
+            new(null, positionAt.Issue("IndexOutOfRange", "The rounded position is outside the supplied series.")));
+    }
+
+    private static int? RoundedPositionIndex(double value, int count)
+    {
+        if (value < 0.5 || value >= count + 0.5) return null;
 
         // Match Math.round's ties toward +infinity without rounding x + .5 in binary64.
         var floor = Math.Floor(value);
-        var index = (int)floor + (value - floor >= .5 ? 1 : 0) - 1;
-        return Result(rows[index].Number);
+        return (int)floor + (value - floor >= .5 ? 1 : 0) - 1;
     }
 
     private static Value ReducePairs(Call call, Value left, Value right, bool correlation)

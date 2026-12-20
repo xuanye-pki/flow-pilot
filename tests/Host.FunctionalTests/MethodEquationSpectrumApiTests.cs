@@ -40,6 +40,14 @@ public sealed partial class MethodApiTests
             .Replace("[Spectrum], 251", "[Spectrum], 250").Replace(":1}", ":-0}"));
         var signedValue = (await signed.Content.ReadFromJsonAsync<JsonObject>())!["scalar"]!.GetValue<double>();
         Assert.Equal(BitConverter.DoubleToInt64Bits(-0d), BitConverter.DoubleToInt64Bits(signedValue));
+        using var indexedZero = await PostScratchJsonAsync(client, BasicScratchRequest
+            .Replace("Yval([Spectrum], 251)", "Index([Spectrum], .5)").Replace(":1}", ":-0}"));
+        Assert.Equal(HttpStatusCode.OK, indexedZero.StatusCode);
+        Assert.True(indexedZero.Headers.CacheControl?.NoStore);
+        var indexedZeroBody = (await indexedZero.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("Ready", (string?)indexedZeroBody["state"]);
+        Assert.Equal("A", (string?)indexedZeroBody["unit"]);
+        Assert.Equal(BitConverter.DoubleToInt64Bits(-0d), BitConverter.DoubleToInt64Bits(indexedZeroBody["scalar"]!.GetValue<double>()));
 
         const int limit = 256 * 1024;
         var atLimit = BasicScratchRequest.PadRight(limit, ' ');
@@ -109,6 +117,8 @@ public sealed partial class MethodApiTests
         {
             ("Npts([Spectrum])", 4, null), ("Start([Spectrum])", 250, "nm"), ("End([Spectrum])", 260, "nm"),
             ("Interval([Spectrum])", 2, "nm"), ("Yval([Spectrum], 251)", 3, "%T"),
+            ("Index([Spectrum], .5)", 1, "%T"), ("Index([Spectrum], 1.5)", 5, "%T"),
+            ("Index([Spectrum], 4.499999999999999)", 10, "%T"),
             ("MetaD([Spectrum], \"npts\")", 4, null), ("MetaD([Spectrum], 'start')", 250, "nm"),
             ("MetaD([Spectrum], \"END\")", 260, "nm"), ("MetaD([Spectrum], ' interval ')", 2, "nm"),
             ("Trend([Spectrum], 255, 252)", 1d / 3d, "%T/nm"), ("RCoeff([Spectrum], 252, 255)", 1, null),
@@ -150,6 +160,10 @@ public sealed partial class MethodApiTests
         using var descending = await client.PostAsJsonAsync(ScratchSpectrumUrl,
             new { formula = "MetaD([Spectrum], 'start')", operandName = "Spectrum", yUnit = "A", points = spectrum.Reverse() });
         Assert.Equal(260d, (await descending.Content.ReadFromJsonAsync<JsonObject>())!["scalar"]!.GetValue<double>());
+        using var descendingIndex = await client.PostAsJsonAsync(ScratchSpectrumUrl,
+            new { formula = "Index([Spectrum], 1)", operandName = "Spectrum", yUnit = "A", points = spectrum.Reverse() });
+        Assert.Equal(HttpStatusCode.OK, descendingIndex.StatusCode);
+        Assert.Equal(10d, (await descendingIndex.Content.ReadFromJsonAsync<JsonObject>())!["scalar"]!.GetValue<double>());
 
         foreach (var (formula, code, offset) in new[]
         {
@@ -157,6 +171,10 @@ public sealed partial class MethodApiTests
             ("  MetaD([Spectrum], 10)", "SpectrumGeometryMetadataLiteralRequired", 20),
             ("  Yval([Spectrum], 500)", "SpectrumWavelengthOutsideRange", 19),
             ("  Yval([Other], 251)", "UnboundOperand", 7),
+            ("  Index([Spectrum], 4.5)", "IndexOutOfRange", 20),
+            ("  Index([Spectrum], 1e999)", "InvalidNumber", 20),
+            ("  Index([Spectrum], [position])", "SpectrumPositionLiteralRequired", 20),
+            ("  Index([Other], 1)", "UnboundOperand", 8),
             ("  YShift([Spectrum], 251, 1)", "SpectrumWindowHasNoPoints", 26),
             ("  Mean([Spectrum], 253, 254)", "SpectrumWindowHasNoPoints", 2),
             ("  Trend([Spectrum], 251, 253)", "InsufficientSpectrumRegressionPoints", 2),

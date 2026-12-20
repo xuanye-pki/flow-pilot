@@ -264,6 +264,7 @@ describe('Method Equation function selection', () => {
     await open(user);
     expect(within(row()).getByRole('row', { name: /Sqrt Math/ })).toBeInTheDocument();
     expect(within(row()).queryByRole('button', { name: 'Insert Sqrt' })).not.toBeInTheDocument();
+    expect(within(row()).getByText(/Index \(one-based stored point position\)/u)).toBeVisible();
     expect(onChange).not.toHaveBeenCalled();
     expect(post).not.toHaveBeenCalled();
   });
