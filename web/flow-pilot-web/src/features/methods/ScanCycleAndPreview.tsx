@@ -28,19 +28,27 @@ export function ScanCollectionCard({ title, meta, children }: { title: string; m
   );
 }
 
+export function ScanEstimateFrame({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <Paper variant="outlined" role="group" aria-label={label}
+      sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, py: 0.5, px: 1,
+        borderColor: 'var(--wb-rule)', fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' }}>
+      <ScheduleOutlinedIcon aria-hidden="true" sx={{ fontSize: 16, color: 'primary.main' }} />
+      {children}
+    </Paper>
+  );
+}
+
 export function ScanEstimateStrip({ preview, multiple }: { preview: MethodScanPreview | null; multiple: boolean }) {
   return (
-    <Paper variant="outlined" role="group" aria-label="扫描估算"
-      sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, py: 0.5, px: 1,
-        borderColor: 'var(--wb-rule)', fontVariantNumeric: 'tabular-nums' }}>
-      <ScheduleOutlinedIcon aria-hidden="true" sx={{ fontSize: 16, color: 'primary.main' }} />
+    <ScanEstimateFrame label="扫描估算">
       <Typography variant="body2">预计采点：<strong>{preview ? `${preview.pointsPerScan} 点` : '—'}</strong></Typography>
       <Typography variant="body2">{multiple ? '单次预计耗时：' : '预计扫描时间：'}
         <strong>{preview ? `${preview.scanSeconds.toFixed(1)} s` : '—'}</strong>
       </Typography>
       {multiple && <Typography variant="body2">预计总耗时：<strong>{preview?.totalSeconds == null
         ? '—' : `${preview.totalIsLowerBound ? '≥ ' : ''}${preview.totalSeconds.toFixed(1)} s`}</strong></Typography>}
-    </Paper>
+    </ScanEstimateFrame>
   );
 }
 

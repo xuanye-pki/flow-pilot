@@ -63,7 +63,7 @@ import { MethodScanPreviewCard, ScanCollectionCard, ScanCycleSection, ScanEstima
 import { cyclePaths, parseCycleDraft } from './scanCycleDraft';
 import { compareNumberDrafts } from '../../shared/ui/inputs/numberDraft';
 import { ScanningQuantAcquisition, ScanningQuantAcquisitionPreview, ScanningQuantSection } from './ScanningQuantSection';
-import { legacyAnalyticalPath, quantPaths } from './scanningQuantDraft';
+import { estimateScanningQuantAcquisition, legacyAnalyticalPath, quantPaths } from './scanningQuantDraft';
 import { analyticalIdPath, defaultWavelengthQuantSettings, referencedWavelengthIds } from './wavelengthQuantDraft';
 import { WavelengthQuantSection } from './WavelengthQuantSection';
 import { calibrationFields, calibrationSection } from './calibrationDraft';
@@ -269,6 +269,7 @@ export function MethodEditorWorkspace({
   const chains = processingSections(detail.configuration.methodType);
   const scan = detail.configuration.methodType === 'Scan';
   const quant = detail.configuration.methodType === 'ScanningQuant' ? fields.scanningQuant : undefined;
+  const quantPlan = section === 'acquisition' && quant ? estimateScanningQuantAcquisition(fields, quant.speedInput) : null;
   const discreteQuant = detail.configuration.methodType === 'WavelengthQuant' ? fields.wavelengthQuant : undefined;
   const calibration = quant || discreteQuant ? fields.calibration ?? calibrationFields() : undefined;
   const concentrationUnit = quant?.concentrationUnit ?? discreteQuant?.quant?.concentrationUnit ?? defaultWavelengthQuantSettings.concentrationUnit;
@@ -818,7 +819,7 @@ export function MethodEditorWorkspace({
                 setFieldRef={setFieldRef} errors={fieldErrors} onChange={value => controller.setField('timeDrive', value)} />}
 
             {section === 'acquisition' && quant && <ScanningQuantAcquisition
-              fields={fields} value={quant} inputRef={setFieldRef} feedback={fieldFeedback} onChange={controller.setField}
+              fields={fields} value={quant} plan={quantPlan} inputRef={setFieldRef} feedback={fieldFeedback} onChange={controller.setField}
               onSpeedChange={speedInput => controller.setField('scanningQuant', { ...quant, speedInput })} />}
             {section === 'quant' && calibration && <Stack spacing={1.5}>
               {quant && <ScanningQuantSection value={quant} range={quantRange}
@@ -1071,7 +1072,9 @@ export function MethodEditorWorkspace({
             : section === 'acquisition' ? (wavelengthProgram ? <WavelengthProgramPreview rows={fields.wavelengthRows ?? []}
                 showSinglePassEstimate={detail.configuration.methodType === 'WavelengthQuant'} />
               : scan ? <MethodScanPreviewCard preview={scanPreview} multiple={multipleCycles} />
-              : quant ? <ScanningQuantAcquisitionPreview fields={fields} speedInput={quant.speedInput} /> : undefined) : undefined}
+              : quant ? <ScanningQuantAcquisitionPreview plan={quantPlan}
+                analyte={fieldFeedback(quantPaths.componentName).error ? '' : quant.componentName.trim()}
+                concentrationUnit={fieldFeedback(quantPaths.concentrationUnit).error ? undefined : quant.concentrationUnit} /> : undefined) : undefined}
           canLocate={({ sectionId }) => sectionId !== 'global'} />
       </Box>
 
