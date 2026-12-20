@@ -39,6 +39,27 @@ describe('Method Sample Info', () => {
     expect(inspector.getByRole('textbox', { name: '浓度' })).not.toBeRequired();
   });
 
+  it('distinguishes required concentration from an ordinary missing or zero value in frozen views', () => {
+    const { row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const template = { ...EMPTY_SAMPLE_TEMPLATE, rows: [
+      { ...row, id: 'blank', sampleId: 'Blank sample', type: 'Blank' },
+      { ...row, id: 'ordinary', sampleId: 'Ordinary sample', type: 'Sample' },
+      { ...row, id: 'standard', sampleId: 'Calibration standard', type: 'Standard', concentration: '  ' },
+      { ...row, id: 'control', sampleId: 'Quality control', type: 'Control', concentration: '0.000' },
+    ] };
+    const view = render(<MethodSampleInfoSection value={template} methodType="WavelengthQuant" />);
+    const cell = (rowName: string) => screen.getByRole('row', { name: new RegExp(rowName, 'u') })
+      .querySelectorAll('td')[4];
+    expect(cell('Blank sample')).toHaveTextContent('—');
+    expect(cell('Ordinary sample')).toHaveTextContent('—');
+    expect(cell('Calibration standard')).toHaveTextContent('必填');
+    expect(cell('Quality control')).toHaveTextContent('0.000');
+
+    view.rerender(<MethodSampleInfoSection value={template} methodType="Scan" />);
+    expect(screen.queryByRole('columnheader', { name: '浓度' })).not.toBeInTheDocument();
+    expect(screen.queryByText('必填', { exact: true })).not.toBeInTheDocument();
+  });
+
   it('locates an issue in a previously unselected row and retains invalid working values', async () => {
     const user = userEvent.setup();
     const fixture = render(<Fixture />);

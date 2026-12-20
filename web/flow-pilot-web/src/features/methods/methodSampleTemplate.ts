@@ -15,6 +15,10 @@ export const EMPTY_SAMPLE_TEMPLATE: SampleTemplate = { rows: [], columns: [] };
 
 export const sampleGroupId = (row: SampleRow) => row.groupId ?? row.id;
 export const isRepeatable = (type: string) => type === 'Sample' || type === 'Standard';
+// The concentration column exists only for Quant methods; only these two roles require a value.
+export const sampleRoleRequiresConcentration = (type: string) => type === 'Standard' || type === 'Control';
+export const sampleConcentrationMissing = (row: SampleRow) =>
+  sampleRoleRequiresConcentration(row.type) && !row.concentration?.trim();
 export const isQuant = (methodType: string) => methodType === 'ScanningQuant' || methodType === 'WavelengthQuant';
 
 function nextSampleName(rows: SampleRow[]) {

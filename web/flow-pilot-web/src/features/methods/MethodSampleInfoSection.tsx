@@ -22,7 +22,7 @@ import TextField, { type TextFieldProps } from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import {
   addSampleRow, changeSampleGroup, COLUMN_KINDS, duplicateSampleGroup, editSampleRow, EMPTY_SAMPLE_TEMPLATE, isQuant, isRepeatable,
-  moveSampleGroup, removeSampleColumn, removeSampleGroup, SAMPLE_PATH, SAMPLE_TYPES, sampleGroupId,
+  moveSampleGroup, removeSampleColumn, removeSampleGroup, SAMPLE_PATH, SAMPLE_TYPES, sampleConcentrationMissing, sampleGroupId, sampleRoleRequiresConcentration,
   type SampleColumn, type SampleRow, type SampleTemplate,
 } from './methodSampleTemplate';
 import { sipperColumnId, sipperRowColumns, sipperRowField, sampleSipperValue, withSipperRowValue, type SipperSettings } from './methodFluidics';
@@ -400,7 +400,9 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                             {siblings.length > 1 && <Typography variant="caption" color="text.secondary">
                               {siblings.indexOf(item.id) + 1}/{siblings.length}
                             </Typography>}
-                          </> : columns.find((column) => column.id === field.id)?.kind === 'SampleTag' && raw
+                          </> : field.id === 'concentration' && sampleConcentrationMissing(item)
+                            ? <Typography component="span" color="error.main">必填</Typography>
+                            : columns.find((column) => column.id === field.id)?.kind === 'SampleTag' && raw
                             ? <Chip size="small" variant="outlined" label={raw} /> : shown || '—'}
                         </TableCell>;
                       })}
@@ -436,7 +438,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             {input('样品说明', `${activeRowPath}.description`, { value: row.description ?? '',
               onChange: (e) => onChange?.(editSampleRow(template, row, { description: e.target.value })) })}
             {quantified && input('浓度', `${activeRowPath}.concentration`, {
-              required: row.type === 'Standard' || row.type === 'Control', value: row.concentration ?? '',
+              required: sampleRoleRequiresConcentration(row.type), value: row.concentration ?? '',
               onChange: (e) => onChange?.(editSampleRow(template, row, { concentration: e.target.value || null })),
             })}
             {factorVisible && input('因子', `${activeRowPath}.factor`, { value: row.factor ?? '',

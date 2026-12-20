@@ -14,7 +14,7 @@ import { samplerRowField, sampleSamplerValue, type SamplerLayout } from './metho
 import { SAMPLE_TEMPERATURE } from './methodTemperature';
 import { samplePasteColumns, type SamplePasteAnchor } from './methodSamplePaste';
 import { configurableSampleColumn, displaySampleNumber, projectSampleColumns } from './sampleTableDisplay';
-import { SAMPLE_PATH, sampleGroupId, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
+import { SAMPLE_PATH, sampleConcentrationMissing, sampleGroupId, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
 
 const modules = [
   CellApiModule, CellStyleModule, ClientSideRowModelModule, RowDragModule, RowSelectionModule, ScrollApiModule,
@@ -145,6 +145,8 @@ export function MethodSampleGrid({
     const headerName = title + (unit ? ` (${unit})` : '');
     const choices = values ? [...(required ? [] : ['']), ...values.filter(Boolean)] : undefined;
     const inspectable = preview ? configurableSampleColumn(definition) : custom;
+    const needsConcentration = (row: SampleRow | undefined) =>
+      key === 'concentration' && !!row && sampleConcentrationMissing(row);
     return {
       colId: key, headerName, editable: !preview,
       headerClass: [inspectable && 'wb-sample-column-heading', previewSelectedColumn === key && 'wb-sample-selected-column'].filter(Boolean).join(' '),
@@ -155,7 +157,8 @@ export function MethodSampleGrid({
         return true;
       } : undefined,
       valueGetter: ({ data }) => rowValue(data, key),
-      valueFormatter: ({ value }) => {
+      valueFormatter: ({ data, value }) => {
+        if (needsConcentration(data)) return '必填';
         if (value) return numeric && typeof value === 'string' ? displaySampleNumber(value, displayById.get(key)) : value;
         if (key === 'autoSampler.returnPosition') return definition.sampler?.returns[0] ?? '默认';
         return key === SAMPLE_TEMPERATURE || definition.sipper || (definition.sampler && key !== 'autoSampler.position') ? '默认' : '—';
@@ -164,7 +167,7 @@ export function MethodSampleGrid({
       cellEditorParams: choices ? { values: choices } : undefined,
       cellClass: numeric ? 'ag-right-aligned-cell' : undefined,
       cellClassRules: {
-        'wb-sample-cell-invalid': ({ node }) => !!fieldErrors[`${SAMPLE_PATH}.rows[${node.rowIndex}].${custom ? `values.${key}` : key}`],
+        'wb-sample-cell-invalid': ({ data, node }) => needsConcentration(data) || !!fieldErrors[`${SAMPLE_PATH}.rows[${node.rowIndex}].${custom ? `values.${key}` : key}`],
       },
     };
   }
