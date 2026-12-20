@@ -109,12 +109,15 @@ const parameterLabels: Record<string, string> = {
   Autozero: 'Autozero', Manualzero: 'Manual zero', DecimalPlace: 'Decimal places', SignificantFigure: 'Significant figures', 'cm-1': 'cm⁻¹', um: 'µm', A: 'A',
 };
 const parameterOptionLabel = (value: string) => parameterLabels[value] ?? value;
+const isDormantSmoothBound = (step: ProcessingStep, key: string) =>
+  step.type === 'Smooth' && step.parameters.overRange !== 'true' && (key === 'start' || key === 'end');
 
 export function ProcessingChainSection({
   methodType, chain, label, value, onChange, revision, range, timeAxisUnit, previewPorts, scanPeakThresholdPairVersion, fieldErrors, focusRef, locate,
   onEditFormula, editingFormulaStep, onFormulaSelectionLost,
 }: Props) {
   const [selectedId, setSelectedId] = useState<string>();
+  const [focusedSmoothBound, setFocusedSmoothBound] = useState<{ stepId: string; key: string }>();
   const sectionRef = useRef<HTMLDivElement>(null);
   const handledLocate = useRef<MethodIssueLocation | undefined>(undefined);
   const [addMenu, setAddMenu] = useState<{ anchor: HTMLElement; beforeId?: string }>();
@@ -133,6 +136,10 @@ export function ProcessingChainSection({
     configuration[key].map((step, index) => [step.id, `${step.name.trim() || '(Unnamed step)'} · ${label} #${index + 1}`] as const)));
   const selectedIndex = Math.max(0, steps.findIndex(({ id }) => id === selectedId));
   const selected = steps[selectedIndex];
+  const selectedStepId = selected?.id;
+  useLayoutEffect(() => {
+    setFocusedSmoothBound(current => current?.stepId === selectedStepId ? current : undefined);
+  }, [selectedStepId]);
   const pairedPeak = selected?.type === 'PeakTable' && hasPeakThresholdPair(selected);
   const canEditPeakPair = methodType === 'Scan' && chain === 'preProcessChain' && scanPeakThresholdPairVersion === 1;
   useLayoutEffect(() => {
@@ -190,11 +197,15 @@ export function ProcessingChainSection({
 
   const visibleParameters = selected ? selectedSpec?.parameters.filter(parameter =>
     (parameter.visible?.(selected.parameters) ?? true) ||
-    (parameter.group === 'formatting' && Boolean(fieldErrors[`${activePath}.parameters.${parameter.key}`]))) ?? [] : [];
+    (parameter.group === 'formatting' && Boolean(fieldErrors[`${activePath}.parameters.${parameter.key}`])) ||
+    (isDormantSmoothBound(selected, parameter.key) && (
+      Boolean(fieldErrors[`${activePath}.parameters.${parameter.key}`]) ||
+      (focusedSmoothBound?.stepId === selected.id && focusedSmoothBound.key === parameter.key)))) ?? [] : [];
 
   function renderParameter(parameter: StepParameter, step: ProcessingStep,
     input?: { readOnly?: boolean; hint?: string }) {
     const fieldError = fieldErrors[`${activePath}.parameters.${parameter.key}`];
+    const repairingDormantSmoothBound = isDormantSmoothBound(step, parameter.key);
     const raw = step.parameters[parameter.key] ?? parameter.displayDefault ?? parameter.initial;
     // Project the legacy exact numeric aliases to select options without rewriting the draft.
     const numericPrecision = /^(x|y)Decimals$/u.test(parameter.key)
@@ -229,7 +240,10 @@ export function ProcessingChainSection({
       key={parameter.key} label={parameter.label} size="small" select={Boolean(options)}
       value={current} sx={formControlSx}
       error={Boolean(fieldErrors[`${activePath}.parameters`] || fieldError)}
-      helperText={input ? fieldError || input.hint : undefined}
+      helperText={input || repairingDormantSmoothBound ? fieldError || input?.hint : undefined}
+      onFocus={repairingDormantSmoothBound ? () => setFocusedSmoothBound({ stepId: step.id, key: parameter.key }) : undefined}
+      onBlur={repairingDormantSmoothBound ? () => setFocusedSmoothBound(current =>
+        current?.stepId === step.id && current.key === parameter.key ? undefined : current) : undefined}
       onChange={(event) => set(event.target.value)}
       slotProps={options
         ? { select: { SelectDisplayProps: { 'data-processing-field': `parameters.${parameter.key}` } as HTMLAttributes<HTMLDivElement> } }

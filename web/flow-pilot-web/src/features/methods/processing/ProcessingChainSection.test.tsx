@@ -10,6 +10,41 @@ import {
 } from './processingChains';
 
 describe('processing configuration', () => {
+  it('locates and repairs a dormant Smooth endpoint by step UUID without turning the range on', async () => {
+    const user = userEvent.setup();
+    const smooth = newProcessingStep('Smooth', []);
+    smooth.parameters = { ...smooth.parameters, overRange: 'false', start: 'bad-number', end: '510' };
+    const earlier = newProcessingStep('Derivative', []);
+    const path = 'configuration.processing.preProcessChain[1].parameters.start';
+    const staleIndex = 'configuration.processing.preProcessChain[0].parameters.start';
+    const onChange = vi.fn<(working: ProcessingConfiguration) => void>();
+    function Editor() {
+      const [value, setValue] = useState<ProcessingConfiguration>({ preProcessChain: [earlier, smooth], postProcessChain: [] });
+      const [diagnostic, setDiagnostic] = useState(true);
+      return <ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing" value={value}
+        onChange={next => { setValue(next); onChange(next); setDiagnostic(false); }}
+        fieldErrors={diagnostic ? { [path]: 'Invalid endpoint' } : {}}
+        locate={diagnostic ? { path: staleIndex, target: { kind: 'step', id: smooth.id, field: 'parameters.start' } } : undefined} />;
+    }
+    render(<Editor />);
+    const start = screen.getByRole('textbox', { name: /^Start$/u });
+    expect(start).toHaveValue('bad-number');
+    expect(start).toHaveFocus();
+    expect(screen.queryByRole('textbox', { name: /^End$/u })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Smooth over range')).not.toBeChecked();
+    expect(onChange).not.toHaveBeenCalled();
+    await user.clear(start);
+    expect(start).toHaveFocus();
+    await user.type(start, '450.25');
+    expect(start).toHaveValue('450.25');
+    expect(start).toHaveFocus();
+    expect(onChange.mock.lastCall?.[0].preProcessChain).toEqual([
+      earlier, { ...smooth, parameters: { ...smooth.parameters, start: '450.25' } },
+    ]);
+    await user.tab();
+    expect(screen.queryByRole('textbox', { name: /^Start$/u })).not.toBeInTheDocument();
+  });
+
   it.each([
     ['Scan', ['Processing'], ['preProcessChain']],
     ['ScanningQuant', ['Pre-Processing', 'Post-Processing'], ['preProcessChain', 'postProcessChain']],
