@@ -319,6 +319,75 @@ function createStubAcquisitionClients(): { apiClient: FlowPilotApiClient; realti
 }
 
 describe('Method Library and Editor Workspaces', () => {
+  it('keeps sample table and valid per-method selection beside one dock, and locates the same exact issue twice', async () => {
+    const user = userEvent.setup();
+    const { api } = createFakeMethodServer();
+    vi.mocked(api.validate).mockResolvedValue({
+      isValid: false, expectedPointCount: null, effectiveLampSwitchWavelengthNm: null,
+      issues: [{ field: 'configuration.sampleTemplate.rows[0].sampleId', severity: 'error',
+        code: 'InvalidSampleName', message: '请检查第一个样品的名称。' }],
+    });
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+    const open = async (name: string) => {
+      await user.click(screen.getByRole('button', { name: '打开 方法库' }));
+      await user.click(await screen.findByRole('button', { name: '新建方法' }));
+      const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
+      await user.type(dialog.getByRole('textbox', { name: '方法名称' }), name);
+      await user.click(dialog.getByRole('button', { name: '创建并打开编辑器' }));
+      const editor = within(await screen.findByRole('tabpanel', { name: new RegExp(name, 'u') }));
+      await user.click(editor.getByRole('button', { name: '样品信息' }));
+      return editor;
+    };
+    const editor = await open('Dock Alpha');
+    const dock = within(editor.getByRole('complementary', { name: '方法检查器' }));
+    expect(editor.queryByRole('complementary', { name: '样品检查器' })).not.toBeInTheDocument();
+    const issues = () => dock.getByRole('tab', { name: /^问题/u });
+    const inspect = () => dock.getByRole('tab', { name: '检查器' });
+    const sampleName = () => dock.getByRole('textbox', { name: '样品名称' });
+    expect(issues()).toHaveAttribute('aria-selected', 'true');
+
+    await user.click(editor.getByRole('button', { name: '新增样品行' }));
+    expect(dock.queryByRole('textbox', { name: '样品名称' })).not.toBeInTheDocument();
+    await user.click(editor.getByRole('button', { name: '检查器' }));
+    expect(inspect()).toHaveAttribute('aria-selected', 'true');
+    fireEvent.change(sampleName(), { target: { value: 'Alpha first' } });
+    await user.click(editor.getByRole('button', { name: '新增样品行' }));
+    fireEvent.change(sampleName(), { target: { value: 'Alpha second' } });
+
+    await user.click(editor.getByRole('button', { name: '校验' }));
+    inspect().focus();
+    await user.keyboard('{ArrowRight}{Enter}');
+    expect(issues()).toHaveAttribute('aria-selected', 'true');
+    expect(dock.queryByRole('textbox', { name: '样品名称' })).not.toBeInTheDocument();
+    const issue = () => dock.getByRole('button', { name: '请检查第一个样品的名称。' });
+    for (const key of ['{Enter}', ' ']) {
+      issue().focus();
+      await user.keyboard(key);
+      expect(sampleName()).toHaveFocus();
+      expect(sampleName()).toHaveValue('Alpha first');
+      await user.click(issues());
+    }
+    await user.click(inspect());
+    expect(sampleName()).toHaveValue('Alpha first');
+
+    const other = await open('Dock Beta');
+    const otherDock = within(other.getByRole('complementary', { name: '方法检查器' }));
+    await user.click(other.getByRole('button', { name: '检查器' }));
+    expect(otherDock.getByText('选中样品或列标题查看详情。')).toBeVisible();
+    expect(otherDock.queryByRole('textbox', { name: '样品名称' })).not.toBeInTheDocument();
+    const alphaTab = screen.getByRole('tab', { name: /Dock Alpha/u });
+    await user.click(alphaTab);
+    expect(sampleName()).toHaveValue('Alpha first');
+    expect(sampleName()).not.toHaveFocus();
+
+    await user.click(editor.getByRole('button', { name: '新增自定义列' }));
+    expect(dock.getByRole('textbox', { name: '列名称' })).toBeVisible();
+    expect(dock.queryByRole('textbox', { name: '样品名称' })).not.toBeInTheDocument();
+    expect(api.create).not.toHaveBeenCalled();
+    expect(api.saveDraft).not.toHaveBeenCalled();
+  }, 20000);
+
+
   it('undoes the holder and remapped physical sample slots together and retains dormant assignments on save', async () => {
     const user = userEvent.setup();
     const { api } = createFakeMethodServer();
@@ -328,7 +397,7 @@ describe('Method Library and Editor Workspaces', () => {
     const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
     await user.type(dialog.getByRole('textbox', { name: '方法名称' }), '池架方法');
     await user.click(dialog.getByRole('button', { name: '创建并打开编辑器' }));
-    const editor = () => within(screen.getByRole('tabpanel'));
+    const editor = () => within(screen.getByRole('tabpanel', { name: /池架方法/u }));
     const command = async (name: string) => user.click(await editor().findByRole('button', { name }));
 
     await command('样品信息');
@@ -764,7 +833,7 @@ describe('Method Library and Editor Workspaces', () => {
     };
     const { api } = createFakeMethodServer([method]);
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
-    const active = () => within(screen.getByRole('tabpanel'));
+    const active = () => within(screen.getAllByRole('tabpanel').find((panel) => panel.classList.contains('wb-document'))!);
     const shiftSave = () => user.keyboard('{Control>}{Shift>}s{/Shift}{/Control}');
     const saveAs = () => screen.queryByRole('dialog', { name: '另存为方法' });
 

@@ -1,4 +1,6 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type HTMLAttributes, type Ref } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode, type Ref } from 'react';
+import { createPortal } from 'react-dom';
+import ViewSidebarOutlinedIcon from '@mui/icons-material/ViewSidebarOutlined';
 import Alert from '@mui/material/Alert';
 import Dialog from '@mui/material/Dialog';
 import DialogTitle from '@mui/material/DialogTitle';
@@ -49,6 +51,7 @@ interface SampleInfoProps {
   cellSlots?: readonly number[];
   methodType: string;
   resize?: SampleResizeContext;
+  inspectorDock?: { target: HTMLDivElement | null; selected: boolean; open: () => void };
   active?: boolean;
   onOpenFormat?: () => void;
   formatButtonRef?: Ref<HTMLButtonElement>;
@@ -58,13 +61,15 @@ interface SampleInfoProps {
   registerPendingEdit?: (commit: () => void) => () => void;
 }
 
-export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTemperature, autoSampler, sipper, active = true, onChange, onOpenFormat, formatButtonRef, fieldErrors = {}, locate, registerPendingEdit, resize }: SampleInfoProps) {
+export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTemperature, autoSampler, sipper, active = true, onChange, onOpenFormat, formatButtonRef, fieldErrors = {}, locate, registerPendingEdit, resize, inspectorDock }: SampleInfoProps) {
   const { rows, columns } = value ?? EMPTY_SAMPLE_TEMPLATE;
   const template = value ?? EMPTY_SAMPLE_TEMPLATE;
   const readOnly = !onChange;
   const quantified = isQuant(methodType);
   const factorVisible = !quantified && methodType !== 'TimeDrive';
   const ref = useRef<HTMLDivElement>(null);
+  const inspectorRef = useRef<HTMLDivElement>(null);
+  const inspectorActive = active && (!inspectorDock || (inspectorDock.selected && inspectorDock.target?.isConnected));
   const [rowId, setRowId] = useState<string>();
   const [columnId, setColumnId] = useState<string>();
   const resizeTitleId = useId();
@@ -128,7 +133,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   }));
 
   useEffect(() => {
-    if (locate === receivedLocate.current) return;
+    if (!inspectorActive || locate === receivedLocate.current) return;
     receivedLocate.current = locate;
     const target = locate?.target ?? (locate && resolveMethodIssueTarget(locate.path, { rows, columns }, undefined));
     pendingFocus.current = locate ? { path: locate.path, target } : null;
@@ -139,9 +144,13 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
       setRowId(undefined);
       setColumnId(target.id);
     }
-  }, [locate, rows, columns]);
+  }, [inspectorActive, locate, rows, columns]);
 
   useEffect(() => {
+    if (!inspectorActive) {
+      pendingFocus.current = null;
+      return;
+    }
     const request = pendingFocus.current;
     if (!request) return;
     const identity = request.target;
@@ -156,10 +165,10 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
     const prefix = targetRow ? activeRowPath : targetColumn ? activeColumnPath : '';
     const path = prefix && identity?.field ? `${prefix}.${identity.field}` : request.path;
     pendingFocus.current = null;
-    const target = Array.from(ref.current?.querySelectorAll<HTMLElement>('[data-sample-field]') ?? [])
+    const target = Array.from(inspectorRef.current?.querySelectorAll<HTMLElement>('[data-sample-field]') ?? [])
       .find((element) => element.dataset.sampleField === path) ?? ref.current;
     target?.focus();
-  }, [locate, rows, columns, row?.id, column?.id, activeRowPath, activeColumnPath]);
+  }, [inspectorActive, locate, rows, columns, row?.id, column?.id, activeRowPath, activeColumnPath]);
 
   function feedback(path: string) {
     return fieldErrors[path] ? { error: true, helperText: fieldErrors[path] } : {};
@@ -190,6 +199,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
     onChange?.({ ...template, columns: [...columns, defaultColumn] });
     setRowId(undefined);
     setColumnId(id);
+    inspectorDock?.open();
   }
 
   function addRow() {
@@ -361,7 +371,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
       </Stack>
       <Box sx={{
         display: 'grid', alignItems: 'start', gap: 1.5, gridTemplateColumns: 'minmax(0, 1fr)',
-        '@media (min-width: 1120px)': { gridTemplateColumns: 'minmax(0, 1fr) minmax(250px, 310px)' },
+        ...(!inspectorDock && { '@media (min-width: 1120px)': { gridTemplateColumns: 'minmax(0, 1fr) minmax(250px, 310px)' } }),
       }}>
         <Stack spacing={1.25} sx={{ minWidth: 0 }}>
           {!readOnly && <Stack direction="row" sx={{ gap: 0.75, flexWrap: 'wrap' }}>
@@ -400,6 +410,8 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             </Button>
             <Button size="small" variant="outlined" onClick={() => void pasteFromClipboard()}>粘贴 Excel / CSV</Button>
             <Button size="small" variant="outlined" onClick={addColumn}>新增自定义列</Button>
+            {inspectorDock && <Button size="small" variant="outlined" color="inherit"
+              startIcon={<ViewSidebarOutlinedIcon />} onClick={inspectorDock.open}>检查器</Button>}
             {onOpenFormat && <Button ref={formatButtonRef} size="small" variant="outlined" onClick={onOpenFormat}>Format Table</Button>}
           </Stack>}
           {!readOnly && rows.length > 2_000 && (
@@ -428,7 +440,11 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             factorVisible={factorVisible} cellSlots={cellSlots} targetTemperature={targetTemperature} autoSampler={autoSampler} sipper={!!sipper} fieldErrors={fieldErrors} registerPendingEdit={registerPendingEdit}
             onSelect={selectRow}
             onInspectColumn={(id) => {
-              if (columns.some((item) => item.id === id)) { setRowId(undefined); setColumnId(id); }
+              if (columns.some((item) => item.id === id)) {
+                setRowId(undefined);
+                setColumnId(id);
+                inspectorDock?.open();
+              }
             }}
             onCellEdit={editGridCell} onMove={(from, to) => move(from, sampleGroupId(to))}
             onAnchorChange={(anchor) => { clipboardAnchor.current = anchor; }}
@@ -485,8 +501,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             </Table>
           </TableContainer>}
         </Stack>
-        <Stack component="aside" aria-label="样品检查器" spacing={1.5}
-          sx={{ p: 1.25, border: '1px solid var(--wb-rule)', bgcolor: 'var(--wb-subtle)' }}>
+        <SampleInspectorSurface ref={inspectorRef} dock={inspectorDock}>
           <Typography variant="subtitle2">{row ? '选中样品' : column ? '自定义列' : '样品检查器'}</Typography>
           {row && <>
             {input('样品名称', `${activeRowPath}.sampleId`, { required: true, value: row.sampleId,
@@ -589,7 +604,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             }}>移除此列</Button></Box>}
           </>}
           {!row && !column && <Typography variant="body2" color="text.secondary">选中样品或列标题查看详情。</Typography>}
-        </Stack>
+        </SampleInspectorSurface>
       </Box>
       <Dialog open={!!canConfirmResize} onClose={() => setResizePending(undefined)}
         aria-labelledby={resizeTitleId} maxWidth="xs" fullWidth
@@ -634,4 +649,13 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
       </Dialog>
     </Box>
   );
+}
+
+// Keep editing and selection in the section while mounting the fields in its own document's dock.
+function SampleInspectorSurface({ dock, ref, children }: {
+  dock?: SampleInfoProps['inspectorDock']; ref: Ref<HTMLDivElement>; children: ReactNode;
+}) {
+  if (dock) return dock.target ? createPortal(<Stack ref={ref} spacing={1.5}>{children}</Stack>, dock.target) : null;
+  return <Stack ref={ref} component="aside" aria-label="样品检查器" spacing={1.5}
+    sx={{ p: 1.25, border: '1px solid var(--wb-rule)', bgcolor: 'var(--wb-subtle)' }}>{children}</Stack>;
 }

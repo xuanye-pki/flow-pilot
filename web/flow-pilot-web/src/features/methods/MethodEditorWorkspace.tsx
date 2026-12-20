@@ -33,7 +33,7 @@ import type { MethodApiClient, WavelengthScanMethodRevisionSummary } from './met
 import { methodFoldersKey } from './methodFolderUi';
 import { SaveMethodCopyDialog } from './SaveMethodCopyDialog';
 import { getMethodDraftIssues, isEnergyMode, isMethodDirty, isUnsavedMethod, nativeScanModel, type MethodEditorController, type MethodFormFields } from './methodEditorStore';
-import { MethodIssuesInspector, methodIssueAnchor, resolveMethodIssueTarget, type MethodEditorIssue } from './MethodIssuesInspector';
+import { MethodIssuesInspector, methodIssueAnchor, resolveMethodIssueTarget, type MethodEditorIssue, type SampleDockTab } from './MethodIssuesInspector';
 import { methodsListKey } from './MethodLibraryWorkspace';
 import { methodTypeLabel } from './methodTypes';
 import { assignSampleCells, type MethodAccessories } from './methodAccessories';
@@ -138,6 +138,8 @@ export function MethodEditorWorkspace({
   const state = useStore(controller.store);
   const { registerPendingEdit } = controller;
   const [section, setSection] = useState<EditorSection>('general');
+  const [sampleDockTab, setSampleDockTab] = useState<SampleDockTab>('issues');
+  const [sampleInspectorTarget, setSampleInspectorTarget] = useState<HTMLDivElement | null>(null);
   const [wavelengthBatch, setWavelengthBatch] = useState<WavelengthBatchDraft>({ input: '', error: '', notice: '' });
   const [entityLocate, setEntityLocate] = useState<{ issue: MethodEditorIssue; editSeq: number }>();
   const [copyOpen, setCopyOpen] = useState(false);
@@ -445,7 +447,12 @@ export function MethodEditorWorkspace({
       : methodIssueAnchor(issue);
     const nextSection = fieldSection(issue.path);
     if (nextSection === 'global' || issue.sectionId !== nextSection) return;
-    if (nextSection === 'samples' || nextSection === 'preProcessChain' || nextSection === 'postProcessChain') {
+    if (nextSection === 'samples') {
+      setSampleDockTab('inspector');
+      // A repeated click on the same Issue is a new focus request.
+      setEntityLocate({ issue: { ...issue }, editSeq: state.editSeq });
+      setSection(nextSection);
+    } else if (nextSection === 'preProcessChain' || nextSection === 'postProcessChain') {
       setEntityLocate({ issue, editSeq: state.editSeq });
       setSection(nextSection);
     } else if (nextSection === section) {
@@ -955,6 +962,8 @@ export function MethodEditorWorkspace({
             {section === 'samples' && (
               <MethodSampleInfoSection active={visible} value={fields.sampleTemplate} methodType={detail.methodType ?? detail.configuration.methodType}
                 registerPendingEdit={registerPendingEdit}
+                inspectorDock={{ target: sampleInspectorTarget, selected: sampleDockTab === 'inspector',
+                  open: () => setSampleDockTab('inspector') }}
                 resize={{ editSeq: state.editSeq, blockedReason: sampleResizeBlock, apply: (next, base, editSeq) => {
                   const current = controller.store.getState();
                   if (!visible || sampleResizeBlock || current.loadState !== 'ready' || current.busy !== null
@@ -1066,6 +1075,8 @@ export function MethodEditorWorkspace({
           </Stack>
         </Box>
         <MethodIssuesInspector issues={issues} onLocate={focusIssue}
+          samples={section === 'samples'
+            ? { tab: sampleDockTab, onTabChange: setSampleDockTab, inspectorRef: setSampleInspectorTarget } : undefined}
           preview={timeDrive && (section === 'acquisition' || section === 'rate')
             ? <TimeDriveSchedulePreview fields={timeDrive} native={model === nativeScanModel}
               onChange={section === 'rate' ? (value => controller.setField('timeDrive', value)) : undefined} />

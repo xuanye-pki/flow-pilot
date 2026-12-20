@@ -1,5 +1,7 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode, type Ref } from 'react';
 import Box from '@mui/material/Box';
+import Tab from '@mui/material/Tab';
+import Tabs from '@mui/material/Tabs';
 import Typography from '@mui/material/Typography';
 import { ValidationSummary, type FormIssue } from '../../shared/ui/forms/ValidationSummary';
 import type { ChainKey } from './processing/processingChains';
@@ -48,30 +50,53 @@ export function methodIssueAnchor(issue: Pick<MethodEditorIssue, 'target' | 'pat
   return target ? JSON.stringify([target.kind, target.id, target.field]) : issue.path;
 }
 
+export type SampleDockTab = 'inspector' | 'issues';
+
 export function MethodIssuesInspector({
   issues,
   onLocate,
   canLocate,
   preview,
+  samples,
 }: {
   issues: readonly MethodEditorIssue[];
   onLocate: (issue: MethodEditorIssue) => void;
   canLocate: (issue: MethodEditorIssue) => boolean;
   preview?: ReactNode;
+  samples?: { tab: SampleDockTab; onTabChange: (tab: SampleDockTab) => void; inspectorRef: Ref<HTMLDivElement> };
 }) {
+  const id = useId();
+  const issuesLabel = `问题 (${issues.length})`;
+  const issueList = issues.length === 0
+    ? <Typography variant="body2" color="text.secondary">没有已发现的问题。</Typography>
+    : <ValidationSummary issues={issues} onLocate={onLocate} canLocate={canLocate} />;
+
   return (
     <Box component="aside" aria-label="方法检查器" sx={{
-      width: { xs: '100%', sm: 260, lg: 300 }, flexShrink: 0, minHeight: 0, overflow: 'auto',
+      width: { xs: '100%', sm: 260, lg: 300 }, flexShrink: 0, minHeight: 0, overflow: samples ? 'hidden' : 'auto',
       borderInlineStart: { sm: '1px solid var(--wb-rule)' }, borderTop: { xs: '1px solid var(--wb-rule)', sm: 0 },
-      p: 'var(--wb-inset)', bgcolor: 'var(--wb-subtle)',
+      bgcolor: 'var(--wb-subtle)',
+      ...(samples ? { display: 'flex', flexDirection: 'column' } : { p: 'var(--wb-inset)' }),
     }}>
-      {preview}
-      <Typography component="h2" variant="body2" sx={{ fontWeight: 600, mb: 1 }}>
-        问题 ({issues.length})
-      </Typography>
-      {issues.length === 0
-        ? <Typography variant="body2" color="text.secondary">没有已发现的问题。</Typography>
-        : <ValidationSummary issues={issues} onLocate={onLocate} canLocate={canLocate} />}
+      {samples ? <>
+        <Tabs aria-label="样品检查器选项" value={samples.tab} variant="fullWidth"
+          onChange={(_, tab: SampleDockTab) => samples.onTabChange(tab)}
+          sx={{ flexShrink: 0, minHeight: 36, borderBottom: '1px solid var(--wb-rule)',
+            '& .MuiTab-root': { minHeight: 36 } }}>
+          <Tab id={`${id}-inspect-tab`} aria-controls={`${id}-inspect`} value="inspector" label="检查器" />
+          <Tab id={`${id}-issues-tab`} aria-controls={`${id}-issues`} value="issues" label={issuesLabel} />
+        </Tabs>
+        <Box sx={{ minHeight: 0, flex: '1 1 auto', overflow: 'auto', p: 'var(--wb-inset)' }}>
+          <div id={`${id}-inspect`} role="tabpanel" aria-labelledby={`${id}-inspect-tab`}
+            hidden={samples.tab !== 'inspector'} ref={samples.inspectorRef} />
+          <div id={`${id}-issues`} role="tabpanel" aria-labelledby={`${id}-issues-tab`}
+            hidden={samples.tab !== 'issues'}>{issueList}</div>
+        </Box>
+      </> : <>
+        {preview}
+        <Typography component="h2" variant="body2" sx={{ fontWeight: 600, mb: 1 }}>{issuesLabel}</Typography>
+        {issueList}
+      </>}
     </Box>
   );
 }
