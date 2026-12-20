@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { MethodLibraryWorkspace } from './MethodLibraryWorkspace';
-import type { MethodApiClient, WavelengthScanMethodDetail, WavelengthScanMethodSummary } from './methodApi';
+import type { MethodApiClient, MethodFolder, WavelengthScanMethodDetail, WavelengthScanMethodSummary } from './methodApi';
 
 const version = {
   draftVersion: 1,
@@ -36,15 +36,17 @@ function details(row: WavelengthScanMethodSummary): WavelengthScanMethodDetail {
   };
 }
 
-function setup(readDetails = details, canFavorite = true, methods = [dna, scan]) {
+const folders: MethodFolder[] = [
+  { folderId: 'science', parentFolderId: null, name: 'Biochemistry', libraryVersion: 1 },
+  { folderId: 'nested', parentFolderId: 'science', name: 'DNA / Purity', libraryVersion: 1 },
+  { folderId: 'empty', parentFolderId: null, name: 'Empty folder', libraryVersion: 1 },
+];
+
+function setup(readDetails = details, canFavorite = true, methods = [dna, scan], availableFolders = folders) {
   const api: MethodApiClient = {
     getCapabilities: vi.fn(),
     list: vi.fn(async (query?: string) => methods.filter((item) => !query || (item.name + ' ' + item.methodCode).includes(query))),
-    listFolders: vi.fn(async () => [
-      { folderId: 'science', parentFolderId: null, name: 'Biochemistry', libraryVersion: 1 },
-      { folderId: 'nested', parentFolderId: 'science', name: 'DNA / Purity', libraryVersion: 1 },
-      { folderId: 'empty', parentFolderId: null, name: 'Empty folder', libraryVersion: 1 },
-    ]),
+    listFolders: vi.fn(async () => availableFolders),
     getMethod: vi.fn(async (id) => readDetails(methods.find(method => method.methodId === id)!)),
     create: vi.fn(),
     saveDraft: vi.fn(),
@@ -70,6 +72,41 @@ const cell = (row: HTMLElement) => within(row).getByText(row.textContent?.includ
 
 
 describe('C1 method-library navigation and inspection', () => {
+  it('toggles all known folder branches without changing the active filtered directory', async () => {
+    const user = userEvent.setup();
+    const { api } = setup();
+    const nested = () => tree().queryByRole('treeitem', { name: /DNA \/ Purity/u });
+    await user.click(await tree().findByText('DNA / Purity', { exact: true }));
+    await findRow('打开 DNA Purity');
+    const search = screen.getByRole('textbox', { name: '搜索方法' });
+    fireEvent.change(search, { target: { value: 'DNA' } });
+    await waitFor(() => expect(api.browseLibrary).toHaveBeenLastCalledWith(
+      expect.objectContaining({ Query: 'DNA', FolderOnly: true, FolderId: 'nested' }),
+    ));
+    await user.click(cell(await findRow('打开 DNA Purity')));
+    expect(await inspector().findByRole('heading', { name: dna.name })).toBeInTheDocument();
+    const reads = vi.mocked(api.browseLibrary!).mock.calls.length;
+    const collapse = screen.getByRole('button', { name: '折叠全部文件夹' });
+    collapse.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(nested()).not.toBeInTheDocument());
+    expect(tree().getByText('Biochemistry', { exact: true })).toBeVisible();
+    expect(path().getByRole('button', { name: /DNA \/ Purity/u })).toHaveAttribute('aria-current', 'location');
+    expect(search).toHaveValue('DNA');
+    expect(inspector().getByRole('heading', { name: dna.name })).toBeVisible();
+    const expand = screen.getByRole('button', { name: '展开全部文件夹' });
+    expect(expand).toHaveFocus();
+    await user.keyboard(' ');
+    await waitFor(() => expect(nested()).toHaveAttribute('aria-selected', 'true'));
+    expect(api.browseLibrary).toHaveBeenCalledTimes(reads);
+  });
+
+  it('omits the grouped control when the ready folder tree contains only leaves', async () => {
+    setup(details, true, [scan], folders.filter(folder => folder.parentFolderId === null));
+    expect(await tree().findByText('Biochemistry', { exact: true })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /(?:展开|折叠)全部文件夹/u })).not.toBeInTheDocument();
+  });
+
   it('keeps the actual sortable table headers with zero filtered rows and preserves folder context', async () => {
     const user = userEvent.setup();
     const { api } = setup();

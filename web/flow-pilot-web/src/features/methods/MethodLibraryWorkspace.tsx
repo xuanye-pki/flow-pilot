@@ -19,6 +19,8 @@ import FolderOpenOutlinedIcon from '@mui/icons-material/FolderOpenOutlined';
 import RestartAltOutlinedIcon from '@mui/icons-material/RestartAltOutlined';
 import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined';
 import SearchOffOutlinedIcon from '@mui/icons-material/SearchOffOutlined';
+import UnfoldLessOutlinedIcon from '@mui/icons-material/UnfoldLessOutlined';
+import UnfoldMoreOutlinedIcon from '@mui/icons-material/UnfoldMoreOutlined';
 import { SimpleTreeView } from '@mui/x-tree-view/SimpleTreeView';
 import { TreeItem } from '@mui/x-tree-view/TreeItem';
 import { Group, Panel, Separator } from 'react-resizable-panels';
@@ -210,6 +212,10 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const ready = !hasFolders || folderQuery.isSuccess;
   const parentIds = new Set(folders.map((folder) => folder.parentFolderId));
   const initiallyExpanded = [rootTreeId, ...folders.filter((folder) => parentIds.has(folder.folderId)).map((folder) => folder.folderId)];
+  const expandedFolders = expanded ?? initiallyExpanded;
+  const expandedFolderSet = new Set(expandedFolders);
+  const allFoldersExpanded = initiallyExpanded.every((id) => expandedFolderSet.has(id));
+  const toggleFolderExpansionLabel = allFoldersExpanded ? '折叠全部文件夹' : '展开全部文件夹';
   const folderId = folders.some((folder) => folder.folderId === activeFolder) ? activeFolder : null;
   const breadcrumb = folderChain(folders, folderId);
   const browseQuery = useMemo<MethodLibraryQuery>(() => ({
@@ -672,6 +678,11 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                 <Typography variant="subtitle2" noWrap sx={{ flex: 1, minWidth: 0 }}>方法库目录</Typography>
                 {api.createFolder && <IconButton size="small" aria-label="在目录中新建文件夹" title="新建文件夹" disabled={!ready}
                   onClick={() => begin({ kind: 'createFolder' })}><AddOutlinedIcon fontSize="small" /></IconButton>}
+                {initiallyExpanded.length > 1 && <IconButton size="small" aria-label={toggleFolderExpansionLabel}
+                  title={toggleFolderExpansionLabel} disabled={!ready}
+                  onClick={() => setExpanded(allFoldersExpanded ? [rootTreeId] : initiallyExpanded)}>
+                  {allFoldersExpanded ? <UnfoldLessOutlinedIcon fontSize="small" /> : <UnfoldMoreOutlinedIcon fontSize="small" />}
+                </IconButton>}
                 <IconButton size="small" aria-label="隐藏目录" title="隐藏目录" onClick={() => setFoldersOpen(false)}>
                   <ChevronLeftOutlinedIcon fontSize="small" />
                 </IconButton>
@@ -679,7 +690,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
               <Box sx={{ overflow: 'auto', flex: 1, p: '9px 7px' }}>
                 <Typography component="h3" variant="caption" color="text.secondary" sx={{ px: 1, mb: '4px', fontWeight: 650 }}>快速视图</Typography>
                 <SimpleTreeView selectedItems={scope === 'all' ? allTreeId : scope === 'favorites' ? favoritesTreeId : folderId ?? rootTreeId}
-                  expandedItems={expanded ?? initiallyExpanded} onExpandedItemsChange={(_, ids) => setExpanded(ids)}
+                  expandedItems={expandedFolders} onExpandedItemsChange={(_, ids) => setExpanded(ids)}
                   onSelectedItemsChange={(_, id) => {
                     if (id === allTreeId) openQuickView('all');
                     else if (id === favoritesTreeId) openQuickView('favorites');
