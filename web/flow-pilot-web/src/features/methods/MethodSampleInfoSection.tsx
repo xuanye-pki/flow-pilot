@@ -33,7 +33,7 @@ import { sipperColumnId, sipperRowColumns, sipperRowField, sampleSipperValue, wi
 import { samplerColumnId, samplerRowColumns, samplerRowField, sampleSamplerValue, withSamplerRowValue, type SamplerLayout } from './methodAutoSampler';
 import { inheritsTargetTemperature, SAMPLE_TEMPERATURE } from './methodTemperature';
 import { MethodSampleGrid } from './MethodSampleGrid';
-import { displaySampleNumber, projectSampleColumns, reconcileSampleTableDisplay } from './sampleTableDisplay';
+import { configurableSampleColumn, displaySampleNumber, projectSampleColumns, reconcileSampleTableDisplay } from './sampleTableDisplay';
 import { planSamplePaste, samplePasteColumns, SAMPLE_PASTE_MAX_CHARS, type PasteColumn, type SamplePasteAnchor, type SamplePasteIssue } from './methodSamplePaste';
 
 import { resolveMethodIssueTarget, type MethodIssueLocation } from './MethodIssuesInspector';
@@ -78,6 +78,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   const factorVisible = !quantified && methodType !== 'TimeDrive';
   const ref = useRef<HTMLDivElement>(null);
   const inspectorRef = useRef<HTMLDivElement>(null);
+  const focusEditableCellRef = useRef<(cell: Required<SamplePasteAnchor>) => void>(null);
   const inspectorActive = active && (!inspectorDock || (inspectorDock.selected && inspectorDock.target?.isConnected));
   const [rowId, setRowId] = useState<string>();
   const [columnId, setColumnId] = useState<string>();
@@ -129,6 +130,13 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   );
   const activeRowPath = row ? `${SAMPLE_PATH}.rows[${rowIndex}]` : '';
   const activeColumnPath = column ? `${SAMPLE_PATH}.columns[${columnIndex}]` : '';
+  const issueTarget = locate?.target;
+  const issueGridColumn = inspectorActive && !readOnly && issueTarget?.kind === 'row'
+    && issueTarget.id === rowId && issueTarget.id === row?.id
+    ? displayColumns.find((item) => configurableSampleColumn(item)
+      && issueTarget.field === (item.custom ? `values.${item.id}` : item.id)
+      && !(dissolved && item.id === 'concentration'))
+    : undefined;
   const pendingFocus = useRef<MethodIssueLocation | null>(null);
   const receivedLocate = useRef<MethodIssueLocation | undefined>(undefined);
   const groups = new Map<string, string[]>();
@@ -481,6 +489,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                 inspectorDock?.open();
               }
             }}
+            focusEditableCellRef={focusEditableCellRef}
             onCellEdit={editGridCell} onMove={(from, to) => move(from, sampleGroupId(to))}
             onAnchorChange={(anchor) => { clipboardAnchor.current = anchor; }}
             onPaste={dissolved ? undefined : (text, anchor) => applyPaste(text, anchor).changed} pasteFocus={pasteFocus} />
@@ -539,7 +548,13 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
           </TableContainer>}
         </Stack>
         <SampleInspectorSurface ref={inspectorRef} dock={inspectorDock}>
-          <Typography variant="subtitle2">{row ? '选中样品' : column ? '自定义列' : '样品检查器'}</Typography>
+          <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <Typography variant="subtitle2">{row ? '选中样品' : column ? '自定义列' : '样品检查器'}</Typography>
+            {row && issueGridColumn && <Button size="small"
+              onClick={() => focusEditableCellRef.current?.({ rowId: row.id, columnId: issueGridColumn.id })}>
+              在表格中定位
+            </Button>}
+          </Stack>
           {row && <>
             {input('样品名称', `${activeRowPath}.sampleId`, { required: true, value: row.sampleId,
               onChange: (e) => onChange?.(editSampleRow(template, row, { sampleId: e.target.value })) })}

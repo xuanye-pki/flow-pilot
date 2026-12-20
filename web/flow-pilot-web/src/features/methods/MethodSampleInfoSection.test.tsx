@@ -258,6 +258,65 @@ describe('Method Sample Info', () => {
     expect(input).toHaveValue('not-a-number');
   });
 
+  it('keeps raw Issue focus in the Inspector after row reorder and offers a grid action only for a current Issue', () => {
+    const first = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const second = addSampleRow(first.template);
+    const change = vi.fn();
+    const bad = { ...second.row, factor: 'not-a-number' };
+    const path = `${SAMPLE_PATH}.rows[1].factor`;
+    const value = { ...second.template, rows: [bad, first.row] };
+    const ui = render(<MethodSampleInfoSection value={value}
+      methodType="Scan" onChange={change} fieldErrors={{ [path]: 'Invalid factor' }}
+      locate={{ path, target: { kind: 'row', id: bad.id, field: 'factor' } }} />);
+    const input = screen.getByRole('textbox', { name: '因子' });
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue('not-a-number');
+    expect(screen.getByRole('button', { name: '在表格中定位' })).toBeEnabled();
+    ui.rerender(<MethodSampleInfoSection value={value} methodType="Scan" onChange={change} />);
+    expect(screen.queryByRole('button', { name: '在表格中定位' })).not.toBeInTheDocument();
+    expect(change).not.toHaveBeenCalled();
+  });
+
+  it('only offers grid navigation for the exact visible custom column identity', () => {
+    const added = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const id = 'd480fef6-3d9f-41f8-95c3-12b4fe9ce1de';
+    const column = { id, name: '浓度补充', kind: 'DataEntry', fieldType: 'Number', unit: null, required: false, choices: [] };
+    const value = { ...added.template, columns: [column] };
+    const renderFor = (field: string, hidden = false) => <MethodSampleInfoSection value={{
+      ...value, display: { columns: [{ columnId: id, hidden }] },
+    }} methodType="Scan" onChange={() => undefined}
+      locate={{ path: `${SAMPLE_PATH}.rows[0].${field}`, target: { kind: 'row', id: added.row.id, field } }} />;
+    const ui = render(renderFor('values.' + id));
+    expect(screen.getByRole('button', { name: '在表格中定位' })).toBeEnabled();
+    ui.rerender(renderFor('values.' + column.name));
+    expect(screen.queryByRole('button', { name: '在表格中定位' })).not.toBeInTheDocument();
+    ui.rerender(renderFor('values.' + id, true));
+    expect(screen.queryByRole('button', { name: '在表格中定位' })).not.toBeInTheDocument();
+  });
+
+  it('does not offer Issue grid focus for hidden, stale, inactive, prepared or read-only targets', () => {
+    const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const props = { methodType: 'Scan', onChange: vi.fn() };
+    const request = (field: string, id = row.id) => ({ path: `${SAMPLE_PATH}.rows[0].${field}`,
+      target: { kind: 'row' as const, id, field } });
+    const absent = () => expect(screen.queryByRole('button', { name: '在表格中定位' })).not.toBeInTheDocument();
+    const ui = render(<MethodSampleInfoSection {...props}
+      value={{ ...template, display: { columns: [{ columnId: 'description', hidden: true }] } }}
+      locate={request('description')} />);
+    expect(screen.getByRole('textbox', { name: '样品说明' })).toHaveFocus();
+    absent();
+    ui.rerender(<MethodSampleInfoSection {...props} value={template} locate={request('factor', 'missing-row')} />);
+    absent();
+    ui.rerender(<MethodSampleInfoSection {...props} value={template} active={false} locate={request('factor')} />);
+    absent();
+    ui.rerender(<MethodSampleInfoSection value={template} methodType="Scan" locate={request('factor')} />);
+    absent();
+    ui.rerender(<MethodSampleInfoSection {...props} value={{ ...template, preparationMode: 'DissolvedSolid' }}
+      methodType="WavelengthQuant" locate={request('concentration')} />);
+    absent();
+    expect(props.onChange).not.toHaveBeenCalled();
+  });
+
   it('hides dormant Routine values, then focuses the exact invalid row; zero is not inheritance', () => {
     const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
     const value = { ...template, rows: [{ ...row, targetTemperatureCOverride: '37 invalid' }] };

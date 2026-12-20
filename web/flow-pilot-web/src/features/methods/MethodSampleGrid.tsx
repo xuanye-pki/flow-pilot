@@ -1,6 +1,6 @@
-import { useEffect, useRef, type ClipboardEvent } from 'react';
+import { useEffect, useImperativeHandle, useRef, type ClipboardEvent, type Ref } from 'react';
 import {
-  CellApiModule, CellStyleModule, ClientSideRowModelModule, RowDragModule, RowSelectionModule, ScrollApiModule,
+  CellApiModule, CellStyleModule, ClientSideRowModelModule, ColumnApiModule, RowDragModule, RowSelectionModule, ScrollApiModule,
   SelectEditorModule, TextEditorModule, RowApiModule,
   type CellEditRequestEvent, type ColDef, type GridApi, type GridReadyEvent, type ICellRendererParams,
 } from 'ag-grid-community';
@@ -17,7 +17,7 @@ import { configurableSampleColumn, displaySampleNumber, projectSampleColumns } f
 import { SAMPLE_PATH, sampleConcentrationMissing, sampleGroupId, usesPreparedConcentration, type EffectiveSampleConcentrations, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
 
 const modules = [
-  CellApiModule, CellStyleModule, ClientSideRowModelModule, RowDragModule, RowSelectionModule, ScrollApiModule,
+  CellApiModule, CellStyleModule, ClientSideRowModelModule, ColumnApiModule, RowDragModule, RowSelectionModule, ScrollApiModule,
   SelectEditorModule, TextEditorModule, RowApiModule,
 ];
 const defaultColDef: ColDef<SampleRow> = { sortable: false, suppressMovable: true, cellDataType: false, useValueFormatterForExport: false, minWidth: 92, flex: 1 };
@@ -51,13 +51,14 @@ interface MethodSampleGridProps {
   onAnchorChange?: (anchor: SamplePasteAnchor) => void;
   onPaste?: (text: string, anchor: SamplePasteAnchor) => boolean;
   pasteFocus?: Required<SamplePasteAnchor>;
+  focusEditableCellRef?: Ref<(cell: Required<SamplePasteAnchor>) => void>;
   previewSelectedColumn?: string;
   registerPendingEdit?: (commit: () => void) => () => void;
 }
 
 export function MethodSampleGrid({
   template, selectedId, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, sipper, fieldErrors, onSelect,
-  onInspectColumn, onCellEdit, onMove, onAnchorChange, onPaste, pasteFocus, previewSelectedColumn, registerPendingEdit, effectiveConcentrations,
+  onInspectColumn, onCellEdit, onMove, onAnchorChange, onPaste, pasteFocus, focusEditableCellRef, previewSelectedColumn, registerPendingEdit, effectiveConcentrations,
 }: MethodSampleGridProps) {
   const gridTheme = useWorkbenchGrid(false);
   const preview = previewSelectedColumn !== undefined;
@@ -86,6 +87,17 @@ export function MethodSampleGrid({
   useEffect(() => { syncSelection(); }, [selectedId]); // Row-data events cover additions when the node isn't ready.
   useEffect(() => registerPendingEdit?.(flushEditor), [registerPendingEdit, onCellEdit]);
   useEffect(() => { focusPasteIssue(); }, [pasteFocus]);
+
+  useImperativeHandle(focusEditableCellRef, () => ({ rowId, columnId }) => {
+    const api = apiRef.current;
+    if (!api || api.isDestroyed() || preview || !onCellEdit) return;
+    const node = api.getRowNode(rowId);
+    const column = api.getColumn(columnId);
+    if (node?.rowIndex == null || !column?.isVisible() || !column.isCellEditable(node)) return;
+    api.ensureIndexVisible(node.rowIndex, 'middle');
+    api.ensureColumnVisible(column);
+    api.setFocusedCell(node.rowIndex, column);
+  });
 
   function focusPasteIssue(api = apiRef.current) {
     if (!api || api.isDestroyed() || !pasteFocus || focusedPasteIssue.current === pasteFocus) return;
