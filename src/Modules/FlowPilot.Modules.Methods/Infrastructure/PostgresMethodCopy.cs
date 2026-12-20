@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Dapper;
 using FlowPilot.Modules.Methods.Contracts;
 using Npgsql;
@@ -6,7 +7,7 @@ namespace FlowPilot.Modules.Methods.Infrastructure;
 
 internal sealed partial class PostgresWavelengthScanMethods
 {
-    private sealed record CreationDestination(Guid? FolderId, CreateWavelengthScanMethodResult? Error = null);
+    private sealed record CreationDestination(Guid? FolderId, CreateWavelengthScanMethodResult? Error = null, MethodConfiguration? ExactSource = null);
 
     private sealed record MethodSourceDraft(long DraftVersion, bool IsArchived);
 
@@ -19,9 +20,20 @@ internal sealed partial class PostgresWavelengthScanMethods
     private static CreationDestination InvalidDestination(string field, string code, string message) =>
         new(null, new(Issues: [new(field, code, message)]));
 
+    private static bool CanCloneDissolvedSolid(MethodConfiguration configuration) =>
+        configuration.InstrumentModel == "Lambda 365+" && configuration.Accessories is null &&
+        (configuration.Processing is null || configuration.Processing is {
+            PreProcessChain.Count: 0, PostProcessChain.Count: 0 }) &&
+        configuration.SampleTemplate is {
+            PreparationMode: "DissolvedSolid", RequiredPreparationSupport: MethodPreparationSupport.DissolvedSolid
+        } &&
+        (configuration is ScanningQuantMethodConfiguration { Quant.ConcentrationUnit: "mg/mL" } or
+            WavelengthQuantMethodConfiguration { Quant.ConcentrationUnit: "mg/mL" });
+
     private static async Task<CreationDestination> PrepareCreationAsync(
         NpgsqlConnection connection, NpgsqlTransaction transaction, Guid? folderId, CreateMethodFolderRequest? newFolder,
-        MethodDraftOrigin? origin, MethodConfiguration configuration, bool allowPeakThresholdPair, CancellationToken ct)
+        MethodDraftOrigin? origin, MethodConfiguration configuration, MethodPreparationSupport preparationSupport,
+        bool allowPeakThresholdPair, CancellationToken ct)
     {
         if (newFolder is not null && folderId is not null)
             return InvalidDestination("folderId", "AmbiguousMethodDestination", "请选择现有文件夹或新建文件夹，不能同时指定。");
@@ -41,6 +53,7 @@ internal sealed partial class PostgresWavelengthScanMethods
             """, new { FolderId = destination }, transaction, cancellationToken: ct)) is null)
             return InvalidDestination("folderId", "DestinationFolderNotFound", "目标文件夹不存在。");
 
+        MethodConfiguration? exactSource = null;
         if (origin is not null)
         {
             if (origin.Operation is not ("Clone" or "SaveAs") || origin.SourceMethodId == Guid.Empty || origin.SourceDraftVersion <= 0)
@@ -77,14 +90,36 @@ internal sealed partial class PostgresWavelengthScanMethods
 
             if (configuration is ScanningQuantMethodConfiguration or WavelengthQuantMethodConfiguration)
             {
-                var current = await ReadMethodRowAsync(connection, origin.SourceMethodId, ct, transaction);
-                if (configuration.SampleTemplate?.RequiresPreparationClient == true ||
-                    current is not null && Deserialize<MethodConfiguration>(current.DraftConfigurationJson).SampleTemplate?.RequiresPreparationClient == true)
-                    return InvalidDestination("origin", "MethodPreparedCopyUnavailable", "本版本不支持克隆或另存为包含样品制备的定量方法。");
+                if (origin.Operation == "Clone")
+                {
+                    var saved = Deserialize<MethodConfiguration>(snapshot.DraftConfigurationJson);
+                    if (configuration.SampleTemplate?.RequiresPreparationClient == true ||
+                        saved.SampleTemplate?.RequiresPreparationClient == true)
+                    {
+                        if (preparationSupport < MethodPreparationSupport.DissolvedSolid ||
+                            !CanCloneDissolvedSolid(saved) || !CanCloneDissolvedSolid(configuration))
+                            return InvalidDestination("origin", "MethodPreparedCopyUnavailable",
+                                "仅支持克隆已保存的 Lambda 365+ 溶解固体定量草稿，不支持稀释、附件或处理链。");
+                        if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(saved, JsonOptions),
+                            JsonSerializer.SerializeToElement(configuration, JsonOptions)))
+                            return InvalidDestination("origin", "MethodPreparedCloneSnapshotMismatch",
+                                "复制的配置与来源草稿不一致。请重新选择来源，完成首存后再修改参数。");
+                        // Equal scientific values can have different decimal scales on the wire.
+                        // Persist the verified, locked source rather than the request projection.
+                        exactSource = saved;
+                    }
+                }
+                else
+                {
+                    var current = await ReadMethodRowAsync(connection, origin.SourceMethodId, ct, transaction);
+                    if (configuration.SampleTemplate?.RequiresPreparationClient == true ||
+                        current is not null && Deserialize<MethodConfiguration>(current.DraftConfigurationJson).SampleTemplate?.RequiresPreparationClient == true)
+                        return InvalidDestination("origin", "MethodPreparedCopyUnavailable", "本版本不支持克隆或另存为包含样品制备的定量方法。");
+                }
             }
         }
 
-        if (newFolder is null) return new(folderId);
+        if (newFolder is null) return new(folderId, ExactSource: exactSource);
 
         var createdFolder = Guid.NewGuid();
         try
@@ -93,7 +128,7 @@ internal sealed partial class PostgresWavelengthScanMethods
                 INSERT INTO method_folders (folder_id, parent_folder_id, name)
                 VALUES (@FolderId, @ParentFolderId, @Name);
                 """, new { FolderId = createdFolder, newFolder.Name, newFolder.ParentFolderId }, transaction, cancellationToken: ct));
-            return new(createdFolder);
+            return new(createdFolder, ExactSource: exactSource);
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation &&
             (ex.ConstraintName is "ux_method_folders_root_name" or "ux_method_folders_sibling_name"))

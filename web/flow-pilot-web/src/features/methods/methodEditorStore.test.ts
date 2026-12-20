@@ -658,6 +658,76 @@ describe('methodEditorStore', () => {
     expect(source.peltierDecimalText?.ptck?.correction?.errorRangeC).toBe(exact.ptck.correction.errorRangeC);
   });
 
+  it.each(['ScanningQuant', 'WavelengthQuant'] as const)(
+    'first-saves an eligible %s Solid clone from its source snapshot, not its editable form', async methodType => {
+      const wave = crypto.randomUUID();
+      const [first, second] = [crypto.randomUUID(), crypto.randomUUID()];
+      const sampleTemplate: SampleTemplate = {
+        columns: [], preparationMode: 'DissolvedSolid', rows: [first, second].map((id, index) => ({
+          id, sampleId: id, type: 'Standard', concentration: '77.000', values: {},
+          groupId: null, description: null, comments: null, factor: null,
+          dissolvedSolid: { weightMg: index ? '20.0000' : '0010.0000', preparationVolumeMl: '5.00' },
+        })),
+      };
+      const calibration = { ...defaultCalibration, type: 'SingleStandard', standardLevel: '2.000',
+        standards: [{ rowId: second, response: null, excluded: false }, { rowId: first, response: '0.500', excluded: false }] };
+      const quant = { componentName: 'Synthetic', concentrationUnit: 'mg/mL', ordinateMode: 'Wavelength', baselineMode: 'None' };
+      const config: WavelengthScanMethodDetail['configuration'] = methodType === 'ScanningQuant'
+        ? { ...defaultScanningQuant('Lambda 365+'), quant: { ...quant, signalStartNm: '255', signalEndNm: null, basePoint1Nm: null, basePoint2Nm: null }, sampleTemplate, calibration }
+        : { methodType, schemaVersion: 1, instrumentModel: 'Lambda 365+', wavelengths: [{ id: wave, wavelengthNm: 562 }],
+          analyticalWavelengthId: wave, quant: { ...quant, signalEndWavelengthId: null, basePoint1WavelengthId: null,
+            basePoint2WavelengthId: null }, sampleTemplate, calibration };
+      const optical = methodType === 'ScanningQuant'
+        ? { scanningQuantDecimalText: { startWavelengthNm: '200', endWavelengthNm: '400.000000000000000000001',
+          intervalNm: '1', speedNmPerMin: '480', analyticalWavelengthNm: '255' } }
+        : { wavelengthDecimalText: [{ id: wave, text: '562.000000000000000000001' }] };
+      const source: WavelengthScanMethodDetail = { ...makeMethodDetail(), methodType, acquisitionType: null, draftVersion: 2,
+        configuration: config, ...optical };
+      expect(readMethodLibraryClone(source)).toBeUndefined(); // The old capability does not imply clone.
+      expect(readMethodLibraryClone({ ...source, scanningQuantDecimalText: null, wavelengthDecimalText: null }, true)).toBeUndefined();
+      expect(readMethodLibraryClone({ ...source, configuration: { ...config,
+        sampleTemplate: { ...sampleTemplate, rows: sampleTemplate.rows.map(row => ({ ...row,
+          dissolvedSolid: { weightMg: row.dissolvedSolid?.weightMg ?? null,
+            preparationVolumeMl: row.dissolvedSolid?.preparationVolumeMl ?? null,
+            dilution: { aliquotVolumeMl: null, finalVolumeMl: null } },
+        })) },
+      } }, true)).toBeUndefined();
+
+      const clone = readMethodLibraryClone(source, true)!;
+      const origin = { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: 2 } as const;
+      const create = vi.fn<MethodApiClient['create']>().mockResolvedValue({ ...source, methodId: 'solid-copy', draftVersion: 1, origin });
+      const api: MethodApiClient = {
+        getCapabilities: vi.fn(async () => ({ ...capabilitiesFixture, quantDissolvedSolidPreparationVersion: 1, quantDissolvedSolidCloneVersion: 1 })),
+        getMethod: vi.fn(), create, list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), previewCalibration: vi.fn(),
+        publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+      };
+      const target = { ...clone, name: 'Solid copy', origin, newFolder: { name: 'Prepared copies' } };
+      const downgraded = createMethodEditorController(target, { ...api, getCapabilities: vi.fn(async () => ({
+        ...capabilitiesFixture, quantDissolvedSolidPreparationVersion: 1,
+      })) });
+      await downgraded.load();
+      expect(downgraded.store.getState().loadState).toBe('error');
+      expect(await downgraded.saveDraft()).toBe(false);
+      const controller = createMethodEditorController(target, api);
+      await controller.load();
+      expect(controller.store.getState().loadState).toBe('ready');
+      expect(controller.openFormatTable()).toBe(false);
+      expect(await controller.validate()).toBeNull();
+      expect(await controller.requestCalibrationPreview(new AbortController().signal)).toBeNull();
+      expect(api.validate).not.toHaveBeenCalled();
+      expect(api.previewCalibration).not.toHaveBeenCalled();
+      controller.setField('sampleTemplate', { ...sampleTemplate, rows: [] });
+      expect(controller.store.getState().fields.sampleTemplate).toEqual(sampleTemplate);
+      controller.setField('description', 'Preserve this new description');
+      expect(create).not.toHaveBeenCalled();
+      expect(await controller.saveDraft()).toBe(true);
+      expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        configuration: config, description: 'Preserve this new description', origin, newFolder: { name: 'Prepared copies' }, ...optical,
+      }));
+      expect(controller.store.getState().detail?.methodId).toBe('solid-copy');
+    },
+  );
+
   it('clones the active Lambda 45 Routine wavelength fixture without changing its precise override', async () => {
     const waveId = crypto.randomUUID();
     const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);

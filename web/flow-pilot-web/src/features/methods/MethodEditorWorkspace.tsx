@@ -34,7 +34,7 @@ import { SearchSelect } from '../../shared/ui/inputs/SearchSelect';
 import type { MethodApiClient, WavelengthScanMethodRevisionSummary } from './methodApi';
 import { methodFoldersKey } from './methodFolderUi';
 import { SaveMethodCopyDialog } from './SaveMethodCopyDialog';
-import { currentCalibrationSnapshot, getMethodDraftIssues, isEnergyMode, isMethodDirty, isUnsavedMethod, nativeScanModel, type MethodEditorController, type MethodFormFields } from './methodEditorStore';
+import { currentCalibrationSnapshot, getMethodDraftIssues, isEnergyMode, isMethodDirty, isStagedPreparedClone, isUnsavedMethod, nativeScanModel, type MethodEditorController, type MethodFormFields } from './methodEditorStore';
 import { MethodIssuesInspector, methodIssueAnchor, resolveMethodIssueTarget, type MethodEditorIssue, type SampleDockTab } from './MethodIssuesInspector';
 import { methodsListKey } from './MethodLibraryWorkspace';
 import { methodTypeLabel } from './methodTypes';
@@ -150,7 +150,9 @@ export function MethodEditorWorkspace({
   const queryClient = useQueryClient();
   const state = useStore(controller.store);
   const { registerPendingEdit } = controller;
-  const [section, setSection] = useState<EditorSection>('general');
+  const [requestedSection, setSection] = useState<EditorSection>('general');
+  const stagedPreparedClone = isStagedPreparedClone(state.detail);
+  const section = stagedPreparedClone ? 'general' : requestedSection;
   const [accessoryPane, setAccessoryPane] = useState<AccessoryPane>();
   const [sampleDockTab, setSampleDockTab] = useState<SampleDockTab>('issues');
   const [sampleInspectorTarget, setSampleInspectorTarget] = useState<HTMLDivElement | null>(null);
@@ -191,7 +193,7 @@ export function MethodEditorWorkspace({
     needsPreparedResponseProjection(state.fields.calibration, state.fields.sampleTemplate);
   // Format may show the applied working draft's authoritative concentrations. It never
   // sends its separate staged mode, which masks this map until the user applies it.
-  const canPreviewCalibration = visible && quantPreview && state.loadState === 'ready' &&
+  const canPreviewCalibration = visible && !stagedPreparedClone && quantPreview && state.loadState === 'ready' &&
     (!state.formatTable || preparationActive) && !state.equationText;
   useEffect(() => {
     if (!canPreviewCalibration) return;
@@ -318,7 +320,8 @@ export function MethodEditorWorkspace({
   ] : chains;
   const currentChain = chains.find(({ key }) => section === key);
   const seenIssues = new Set<string>();
-  const issues: MethodEditorIssue[] = getMethodDraftIssues(fields, currentValidation, detail.configuration, preparedEffective).flatMap(
+  const issues: MethodEditorIssue[] = (stagedPreparedClone ? currentValidation?.issues ?? [] :
+    getMethodDraftIssues(fields, currentValidation, detail.configuration, preparedEffective)).flatMap(
     ({ field, message, severity }) => {
       // Older Server diagnostics can duplicate one path and message for several bad parameters.
       const key = JSON.stringify([field, message, severity]);
@@ -669,6 +672,7 @@ export function MethodEditorWorkspace({
             onClick={requestSaveAs}>
             另存为
           </Button>}
+          {!stagedPreparedClone && <>
           <Button variant="outlined" disabled={busy !== null} onClick={() => void controller.validate()}>
             {busy === 'validate' ? '校验中…' : '校验'}
           </Button>
@@ -690,11 +694,12 @@ export function MethodEditorWorkspace({
           >
             版本历史
           </Button>
+          </>}
         </div>
       </header>
 
       <Box sx={{ flex: 1, display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, minHeight: 0 }}>
-        <Box
+        {!stagedPreparedClone && <Box
           component="nav"
           aria-label="方法配置分区"
           sx={{
@@ -795,7 +800,7 @@ export function MethodEditorWorkspace({
           >
             版本历史 ({detail.revisions.length})
           </Button>
-        </Box>
+        </Box>}
 
         <Box sx={{ flex: 1, overflow: 'auto', p: 'var(--wb-workspace-inset)', bgcolor: 'background.paper' }}>
           <Stack spacing={2} sx={{ maxWidth: section === 'samples' ? 'none' : section === 'ramp' ? 1000 : currentChain ? 1280 : 720 }}>
@@ -819,9 +824,12 @@ export function MethodEditorWorkspace({
                   : undefined}>{firstSaveRecovery.message}</Alert>}
             {actionError && !issues.some(({ message }) => message === actionError) && <Alert severity="error">{actionError}</Alert>}
             {actionNotice && <Alert severity="success" role="status">{actionNotice}</Alert>}
+            {stagedPreparedClone && <Alert severity="info">
+              将按来源草稿 r{detail.origin?.sourceDraftVersion} 原样复制样品制备和校准输入。请先保存草稿，再编辑参数。
+            </Alert>}
 
             {/* Draft validation status (independent of instrument readiness) */}
-            {currentValidation === null && issues.length === 0 ? (!currentChain && (
+            {!stagedPreparedClone && (currentValidation === null && issues.length === 0 ? (!currentChain && (
               <Alert severity="info">参数校验：待校验</Alert>
             )) : currentValidation?.isValid ? (
               <Alert severity="success">
@@ -834,11 +842,11 @@ export function MethodEditorWorkspace({
               <Typography variant="body2" color="error">
                 参数校验未通过（{errorCount} 项需修正）
               </Typography>
-            )}
+            ))}
 
 
             {/* Instrument readiness status (explicitly separated) */}
-            {!currentChain && <Box
+            {!stagedPreparedClone && !currentChain && <Box
               sx={{
                 px: 1.5,
                 py: 1,
@@ -1182,7 +1190,7 @@ export function MethodEditorWorkspace({
               : quant ? <ScanningQuantAcquisitionPreview plan={quantPlan}
                 analyte={fieldFeedback(quantPaths.componentName).error ? '' : quant.componentName.trim()}
                 concentrationUnit={fieldFeedback(quantPaths.concentrationUnit).error ? undefined : quant.concentrationUnit} /> : undefined) : undefined}
-          canLocate={({ sectionId }) => sectionId !== 'global'} />
+          canLocate={({ sectionId }) => stagedPreparedClone ? sectionId === 'general' : sectionId !== 'global'} />
       </Box>
 
       <Dialog

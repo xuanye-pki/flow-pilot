@@ -1093,6 +1093,7 @@ export interface components {
       quantDissolvedSolidPreparationVersion?: null | number;
       quantDissolvedAndDilutionPreparationVersion?: null | number;
       scanPeakThresholdPairVersion?: null | number;
+      quantDissolvedSolidCloneVersion?: null | number;
     };
     Lambda35PeakMeasurementModeCapability: {
       value: string;

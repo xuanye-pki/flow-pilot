@@ -62,24 +62,24 @@ function accessoryPrecisionIssue(detail: WavelengthScanMethodDetail) {
     return peltierPrecisionUnavailable;
 }
 
-function readEditableDetail(detail: WavelengthScanMethodDetail): EditableMethodDetail {
+function readEditableDetail(detail: WavelengthScanMethodDetail, requirePrecision = Boolean(detail.methodId)): EditableMethodDetail {
   const config = detail.configuration;
-  const precisionIssue = detail.methodId ? accessoryPrecisionIssue(detail) : undefined;
+  const precisionIssue = requirePrecision ? accessoryPrecisionIssue(detail) : undefined;
   if (precisionIssue) throw new UnsupportedMethodEditorError(precisionIssue);
   if (config.methodType === 'ScanningQuant' && config.acquisition && scanModels.some(model => model === config.instrumentModel)) {
-    if (detail.methodId && !hasConsistentQuantProjection(config, detail.scanningQuantDecimalText))
+    if (requirePrecision && !hasConsistentQuantProjection(config, detail.scanningQuantDecimalText))
       throw new UnsupportedMethodEditorError('服务器未提供完整且一致的扫描定量精度信息。为避免改写已有数据，本方法暂不能编辑。');
     return { ...detail, configuration: config };
   }
   if (config.methodType === 'ThermalDenaturation' && supportsOfflineThermal(config.instrumentModel) && Array.isArray(config.ramp)) {
-    if (detail.methodId && !consistentThermalProjection(config, detail.thermalDecimalText))
+    if (requirePrecision && !consistentThermalProjection(config, detail.thermalDecimalText))
       throw new UnsupportedMethodEditorError('服务器未提供完整且一致的热变性精度信息。请更新服务器后重新打开，避免改写原有数值。');
     return { ...detail, configuration: config };
   }
   if ((config.methodType === 'WavelengthProgram' || config.methodType === 'WavelengthQuant') && scanModels.some(model => model === config.instrumentModel) && Array.isArray(config.wavelengths)) {
     const projection = detail.wavelengthDecimalText ?? [];
     const exact = new Map(projection.map(row => [row.id, row.text]));
-    if (detail.methodId && (projection.length !== config.wavelengths.length || exact.size !== projection.length ||
+    if (requirePrecision && (projection.length !== config.wavelengths.length || exact.size !== projection.length ||
         config.wavelengths.some(row => {
           const text = exact.get(row.id);
           return typeof text !== 'string' || normalizeWavelengthDecimal(text) !== text || Number(text) !== row.wavelengthNm;
@@ -88,7 +88,7 @@ function readEditableDetail(detail: WavelengthScanMethodDetail): EditableMethodD
     return { ...detail, configuration: config };
   }
   if (config.methodType === 'TimeDrive' && scanModels.some(model => model === config.instrumentModel)) {
-    if (detail.methodId && !consistentTimeDriveProjection(config, detail.timeDriveDecimalText))
+    if (requirePrecision && !consistentTimeDriveProjection(config, detail.timeDriveDecimalText))
       throw new UnsupportedMethodEditorError('服务器未提供完整且一致的时间序列精度信息。为避免改写已有数据，本方法暂不能编辑。');
     return { ...detail, configuration: config };
   }
@@ -213,8 +213,28 @@ export interface NewMethodDraft extends DraftDestination {
   origin?: CreateMethodPayload['origin'];
 }
 
-export function methodLibraryCloneUnavailableReason(type?: string, detail?: WavelengthScanMethodDetail) {
-  if (hasSamplePreparation(detail?.configuration.sampleTemplate)) return samplePreparationCopyUnavailable;
+export function supportsDissolvedSolidClone(capabilities: Lambda35PeakCapabilities | null | undefined) {
+  return capabilities?.quantDissolvedSolidPreparationVersion === 1 && capabilities.quantDissolvedSolidCloneVersion === 1;
+}
+
+function canCloneDissolvedSolid(configuration: EditableMethodConfiguration) {
+  const { sampleTemplate, processing, accessories } = configuration;
+  return (configuration.methodType === 'ScanningQuant' || configuration.methodType === 'WavelengthQuant') &&
+    configuration.instrumentModel === 'Lambda 365+' && configuration.quant?.concentrationUnit === dissolvedSolidUnit &&
+    sampleTemplate?.preparationMode === 'DissolvedSolid' && Array.isArray(sampleTemplate.rows) &&
+    !requiresDilutionPreparation(sampleTemplate) &&
+    accessories == null && (processing == null || (
+      Array.isArray(processing.preProcessChain) && processing.preProcessChain.length === 0 &&
+      Array.isArray(processing.postProcessChain) && processing.postProcessChain.length === 0));
+}
+
+export function isStagedPreparedClone(detail: WavelengthScanMethodDetail | null) {
+  return !!detail && !detail.methodId && detail.origin?.operation === 'Clone' && hasSamplePreparation(detail.configuration.sampleTemplate);
+}
+
+export function methodLibraryCloneUnavailableReason(type?: string, detail?: WavelengthScanMethodDetail, preparedClone = false) {
+  if (detail && hasSamplePreparation(detail.configuration.sampleTemplate) &&
+      (!preparedClone || !canCloneDissolvedSolid(detail.configuration))) return samplePreparationCopyUnavailable;
   if (type === 'Scan') return undefined;
   if (type !== 'ScanningQuant' && type !== 'WavelengthProgram' && type !== 'WavelengthQuant' &&
       type !== 'TimeDrive' && type !== 'ThermalDenaturation')
@@ -260,9 +280,9 @@ export function methodLibraryCloneUnavailableReason(type?: string, detail?: Wave
   return undefined;
 }
 
-export function readMethodLibraryClone(detail: WavelengthScanMethodDetail) {
+export function readMethodLibraryClone(detail: WavelengthScanMethodDetail, preparedClone = false) {
   if (!detail.methodId || detail.archivedAtUtc ||
-      methodLibraryCloneUnavailableReason(detail.configuration.methodType, detail)) return undefined;
+      methodLibraryCloneUnavailableReason(detail.configuration.methodType, detail, preparedClone)) return undefined;
   try {
     const { configuration, scanningQuantDecimalText, wavelengthDecimalText, timeDriveDecimalText, thermalDecimalText, sipperDecimalText, autoSamplerDecimalText, peltierDecimalText } = readEditableDetail(detail);
     return { methodType: configuration.methodType, configuration, scanningQuantDecimalText, wavelengthDecimalText, timeDriveDecimalText, thermalDecimalText,
@@ -767,6 +787,11 @@ export function createMethodEditorController(
         ? await api.getReferenceScanProfile?.(model) ?? null : null;
       if (methodType === 'Scan' && model !== nativeScanModel && !referenceProfile) throw new UnsupportedMethodEditorError();
       const detail = loaded ? readEditableDetail(loaded) : unsavedDetail(target as NewMethodDraft, capabilities, referenceProfile);
+      if (isStagedPreparedClone(detail)) {
+        if (!supportsDissolvedSolidClone(capabilities) || !canCloneDissolvedSolid(detail.configuration))
+          throw new UnsupportedMethodEditorError(samplePreparationCopyUnavailable);
+        readEditableDetail(detail, true);
+      }
       if (hasSamplePreparation(detail.configuration.sampleTemplate) && capabilities.quantDissolvedSolidPreparationVersion !== 1)
         throw new UnsupportedMethodEditorError('服务器暂不支持此方法的样品制备。请更新服务器后重新打开。');
       if (requiresDilutionPreparation(detail.configuration.sampleTemplate) && !supportsDilutionPreparation(capabilities))
@@ -844,8 +869,8 @@ export function createMethodEditorController(
   function applyWorkingFields(patch: Partial<MethodFormFields>, notice?: string, finishFormula = false) {
     const state = store.getState();
     if (state.loadState !== 'ready' || state.busy === 'reload') return;
-    const keys = Object.keys(patch) as (keyof MethodFormFields)[];
-    if (keys.every((key) => Object.is(state.fields[key], patch[key]))) return;
+    const keys = (Object.keys(patch) as (keyof MethodFormFields)[]).filter(key => !Object.is(state.fields[key], patch[key]));
+    if (keys.length === 0 || (isStagedPreparedClone(state.detail) && keys.some(key => key !== 'name' && key !== 'description'))) return;
     changeWorkingCopy({ ...state.fields, ...patch }, [...state.undoStack.slice(-(historyLimit - 1)), state.fields], [], notice, finishFormula);
   }
 
@@ -885,7 +910,7 @@ export function createMethodEditorController(
   function openFormatTable(): boolean {
     commitPendingEdit();
     const state = store.getState();
-    if (state.loadState !== 'ready' || state.busy !== null || state.formatTable || state.equationText) return false;
+    if (state.loadState !== 'ready' || state.busy !== null || state.formatTable || state.equationText || isStagedPreparedClone(state.detail)) return false;
     store.setState({ formatTable: { base: state.fields.sampleTemplate, dirty: false } });
     return true;
   }
@@ -1038,9 +1063,23 @@ export function createMethodEditorController(
       store.setState({ actionError: '服务器暂不支持溶解固体加稀释，工作副本已保留，未提交草稿。' });
       return false;
     }
+    const preparedClone = isStagedPreparedClone(state.detail);
+    if (preparedClone && !supportsDissolvedSolidClone(state.capabilities)) {
+      store.setState({ actionError: samplePreparationCopyUnavailable });
+      return false;
+    }
     const calibrationSnapshot = currentCalibrationSnapshot(state);
     const effective = calibrationSnapshot?.result?.effectiveSampleConcentrations ?? undefined;
-    const parsed = parseDraftInputs(state.fields, state.detail.configuration, false, effective);
+    const name = state.fields.name.trim();
+    // First save copies the checked snapshot, not form projections that could reorder
+    // calibration responses or discard an explicitly null response entry.
+    const parsed: ReturnType<typeof parseDraftInputs> = preparedClone ? {
+      name, description: state.fields.description.trim() || null,
+      configuration: name ? state.detail.configuration : null,
+      scanningQuantDecimalText: state.detail.scanningQuantDecimalText ?? undefined,
+      wavelengthDecimalText: state.detail.wavelengthDecimalText ?? undefined,
+      issues: name ? [] : [{ severity: 'error', field: 'name', code: 'InvalidMethodName', message: '方法名称不能为空。' }],
+    } : parseDraftInputs(state.fields, state.detail.configuration, false, effective);
     if (!parsed.configuration && !pendingFirstSave) {
       const localValidation = diagnostics(parsed.issues);
       blockedLocalSave = localValidation;
@@ -1148,7 +1187,7 @@ export function createMethodEditorController(
     } catch (error) {
       if (pendingFirstSave && (error instanceof MethodCommandError || error instanceof ApiError)) {
         const codes = [error.code, ...(error instanceof MethodCommandError ? error.issues.map(issue => issue.code) : [])];
-        const recovery = codes.some(code => ['MethodCloneSourceChanged', 'MethodOriginNotFound', 'MethodCloneSourceArchived'].includes(code))
+        const recovery = codes.some(code => ['MethodCloneSourceChanged', 'MethodOriginNotFound', 'MethodCloneSourceArchived', 'MethodPreparedCloneSnapshotMismatch'].includes(code))
           ? 'clone-source'
           : codes.some(code => ['MethodDestinationFolderConflict', 'DestinationFolderNotFound', 'InvalidFolderName', 'AmbiguousMethodDestination'].includes(code))
             ? 'destination' : null;
@@ -1237,7 +1276,7 @@ export function createMethodEditorController(
   async function requestCalibrationPreview(signal: AbortSignal) {
     const state = store.getState();
     const configuration = state.detail?.configuration;
-    if (signal.aborted || state.equationText || state.loadState !== 'ready' || !api.previewCalibration ||
+    if (signal.aborted || state.equationText || isStagedPreparedClone(state.detail) || state.loadState !== 'ready' || !api.previewCalibration ||
         (configuration?.methodType !== 'ScanningQuant' && configuration?.methodType !== 'WavelengthQuant')) return null;
     if (requiresDilutionPreparation(state.fields.sampleTemplate) && !supportsDilutionPreparation(state.capabilities)) return null;
     const setProjection = (result: CalibrationProjection | null) => {
@@ -1283,7 +1322,7 @@ export function createMethodEditorController(
   }
 
   async function validate(): Promise<MethodValidationResult | null> {
-    if (!guardStagedEditors()) return null;
+    if (isStagedPreparedClone(store.getState().detail) || !guardStagedEditors()) return null;
     commitPendingEdit();
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || state.busy !== null) return null;

@@ -295,6 +295,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             ReferenceFluidics = MethodFluidicRules.GetCapability(MethodConfigurationRules.ScanModel),
             QuantDissolvedSolidPreparationVersion = 1,
             QuantDissolvedAndDilutionPreparationVersion = 1,
+            QuantDissolvedSolidCloneVersion = 1,
         };
 
     public ReferenceScanProfile? GetReferenceScanProfile(string instrumentModel) =>
@@ -456,8 +457,9 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             return new(Issues: validation.Issues);
 
         var destination = await PrepareCreationAsync(connection, transaction, request.FolderId, newFolder, origin,
-            configuration, allowPeakThresholdPair, ct);
+            configuration, preparationSupport, allowPeakThresholdPair, ct);
         if (destination.Error is { } error) return error;
+        configuration = destination.ExactSource ?? configuration;
 
         var identity = await connection.QuerySingleAsync<NewMethodIdentity>(new CommandDefinition(
             "SELECT nextval('wavelength_scan_method_code_seq') AS SequenceNumber, now() AS TimestampUtc;",

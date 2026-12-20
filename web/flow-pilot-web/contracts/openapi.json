@@ -6465,6 +6465,13 @@
               "integer"
             ],
             "format": "int32"
+          },
+          "quantDissolvedSolidCloneVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         }
       },

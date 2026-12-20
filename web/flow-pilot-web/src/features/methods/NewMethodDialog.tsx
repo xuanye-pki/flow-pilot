@@ -8,12 +8,13 @@ import CloseOutlinedIcon from '@mui/icons-material/CloseOutlined';
 import NoteAddOutlinedIcon from '@mui/icons-material/NoteAddOutlined';
 import { useQuery } from '@tanstack/react-query';
 import type { MethodApiClient, MethodFolder, WavelengthScanMethodSummary } from './methodApi';
-import { methodLibraryCloneUnavailableReason, nativeScanModel, readMethodLibraryClone, scanModels, type NewMethodDraft } from './methodEditorStore';
+import { methodLibraryCloneUnavailableReason, nativeScanModel, readMethodLibraryClone, scanModels, supportsDissolvedSolidClone, type NewMethodDraft } from './methodEditorStore';
 import type { FolderId } from './methodFolderPreferences';
 import { folderPath } from './methodFolderUi';
 import { methodTypeLabel, methodTypeLabels } from './methodTypes';
 import { supportsOfflineThermal, thermalColumns } from './thermalRamp';
 import { StagedMethodFolder } from './StagedMethodFolder';
+import { hasSamplePreparation } from './methodSampleTemplate';
 
 interface NewMethodDialogProps {
   api: MethodApiClient;
@@ -53,14 +54,22 @@ export function NewMethodDialog({
   const savedSource = source && persisted.data?.methodId === source.methodId &&
     persisted.data.draftVersion === source.draftVersion && persisted.data.configuration.methodType === source.methodType
     ? persisted.data : undefined;
-  const cloneDraft = savedSource ? readMethodLibraryClone(savedSource) : undefined;
-  const unavailableSource = persisted.isError || (persisted.isSuccess && !cloneDraft);
+  const preparedSource = hasSamplePreparation(savedSource?.configuration.sampleTemplate);
+  const cloneCapabilities = useQuery({
+    queryKey: ['methods', 'prepared-clone-capability'],
+    queryFn: () => api.getCapabilities(),
+    enabled: mode === 'clone' && preparedSource,
+  });
+  const preparedClone = !cloneCapabilities.isError && supportsDissolvedSolidClone(cloneCapabilities.data);
+  const checkingPreparation = preparedSource && cloneCapabilities.isFetching;
+  const cloneDraft = savedSource ? readMethodLibraryClone(savedSource, preparedClone) : undefined;
+  const unavailableSource = persisted.isError || (persisted.isSuccess && !checkingPreparation && !cloneDraft);
   const cloneConfig = cloneDraft?.configuration;
   const needsThermalFields = cloneConfig?.methodType === 'ThermalDenaturation' &&
     cloneConfig.ramp.some(stage => thermalColumns.some(({ field }) => stage[field] == null));
   const canSubmit = !!name.trim() && destinationReady && (!stageFolder || !!newFolderName.trim()) &&
     (mode === 'blank' ? methodType !== 'ThermalDenaturation' || supportsOfflineThermal(model)
-      : Boolean(cloneDraft && !unavailableSource && !persisted.isFetching));
+      : Boolean(cloneDraft && !unavailableSource && !persisted.isFetching && !checkingPreparation));
 
   function chooseSource(row: WavelengthScanMethodSummary) {
     setSource(row);
@@ -158,10 +167,11 @@ export function NewMethodDialog({
             {source && !cloneList.data?.items.some(({ method }) => method.methodId === source.methodId) &&
               <Typography variant="caption" sx={{ overflowWrap: 'anywhere' }}>来源：{source.name} · 草稿 r{source.draftVersion}</Typography>}
             {needsThermalFields && <Alert severity="warning">旧版方法缺少部分阶段参数，请在新草稿补齐空白项后再保存。</Alert>}
+            {preparedSource && cloneDraft && <Alert severity="info">克隆会保留来源草稿的制备和校准输入。首存前可调整名称、说明和位置，首存后再编辑其他参数。</Alert>}
             {unavailableSource && <Alert severity="warning"
               action={<Button size="small" onClick={() => { setSource(undefined); void cloneList.refetch(); }}>刷新来源</Button>}>
               {savedSource && !savedSource.archivedAtUtc && !persisted.isError
-                ? methodLibraryCloneUnavailableReason(savedSource.configuration.methodType, savedSource) ??
+                ? methodLibraryCloneUnavailableReason(savedSource.configuration.methodType, savedSource, preparedClone) ??
                   '来源草稿缺少兼容配置或完整精度信息，暂不能克隆。'
                 : '来源草稿已变化或不可用，请重新选择。'}
             </Alert>}
