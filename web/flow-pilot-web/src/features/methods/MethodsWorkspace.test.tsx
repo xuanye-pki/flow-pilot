@@ -470,7 +470,14 @@ describe('Method Library and Editor Workspaces', () => {
     expect(editor.getByRole('button', { name: '校验' })).toBeEnabled();
     await user.click(editor.getByRole('button', { name: '采集' }));
     expect(editor.getByRole('heading', { name: 'Scan · 采集参数' })).toBeInTheDocument();
-    expect(editor.getByRole('textbox', { name: '起始波长 (nm)' })).toBeInTheDocument();
+    const collection = (name: string) => within(editor.getByRole('region', { name }));
+    expect(collection('1. 测量').getByRole('textbox', { name: '起始波长 (nm)' })).toHaveValue('600');
+    expect(collection('1. 测量').getByRole('combobox', { name: '测量模式' })).toBeInTheDocument();
+    expect(collection('2. 采集').getByRole('combobox', { name: '扫描速度 (nm/min)' })).toBeInTheDocument();
+    expect(collection('2. 采集').getByRole('combobox', { name: '狭缝带宽 (nm)' })).toBeInTheDocument();
+    expect(collection('3. 光源与灯切换').getByRole('textbox', { name: '灯切换波长 (nm)' })).toHaveValue('340');
+    expect(collection('4. 扫描周期').getByRole('textbox', { name: '扫描次数' })).toHaveValue('1');
+    expect(editor.getByRole('group', { name: '扫描估算' })).toHaveTextContent('预计采点：—');
 
     // Switch back to Method Library tab and create second method
     await user.click(screen.getByRole('tab', { name: '方法库' }));

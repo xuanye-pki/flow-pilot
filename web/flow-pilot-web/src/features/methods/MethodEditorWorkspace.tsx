@@ -59,7 +59,7 @@ import { ProcessingChainSection } from './processing/ProcessingChainSection';
 import { EquationTextDialog } from './processing/EquationTextDialog';
 import type { RecordedSpectrumPreviewPorts } from './processing/RecordedSpectrumPreview';
 
-import { MethodScanPreviewCard, ScanCycleSection } from './ScanCycleAndPreview';
+import { MethodScanPreviewCard, ScanCollectionCard, ScanCycleSection, ScanEstimateStrip } from './ScanCycleAndPreview';
 import { cyclePaths, parseCycleDraft } from './scanCycleDraft';
 import { compareNumberDrafts } from '../../shared/ui/inputs/numberDraft';
 import { ScanningQuantAcquisition, ScanningQuantAcquisitionPreview, ScanningQuantSection } from './ScanningQuantSection';
@@ -844,73 +844,74 @@ export function MethodEditorWorkspace({
             )}
 
             {section === 'acquisition' && scan && (
-              <FormSection title={`${methodType} · 采集参数`}>
-                <Stack spacing={2}>
-                  <Stack spacing={1.5}>
-                    <Typography variant="h3">波长与采样</Typography>
-                    <FormGrid>
-                      <NumberInput label="起始波长 (nm)" required allowScientificNotation value={fields.startWavelengthInput}
-                        inputRef={setFieldRef('startWavelengthNm')} {...fieldFeedback('startWavelengthNm')}
-                        helperText={fieldErrors.startWavelengthNm ?? waveRange}
-                        onChange={(value) => controller.setField('startWavelengthInput', value)} />
-                      <NumberInput label="结束波长 (nm)" required allowScientificNotation value={fields.endWavelengthInput}
-                        inputRef={setFieldRef('endWavelengthNm')} {...fieldFeedback('endWavelengthNm')}
-                        helperText={fieldErrors.endWavelengthNm ?? (offline ? `${waveRange}，大于起始波长` : waveRange)}
-                        onChange={(value) => controller.setField('endWavelengthInput', value)} />
-                      <SearchSelect label="扫描速度 (nm/min)" required clearable={false} value={String(fields.scanSpeedCode)}
-                        inputRef={setFieldRef(speedField)} {...fieldFeedback(speedField)}
-                        options={speeds.map(({ code, label }) => ({ value: String(code), label }))}
-                        onChange={(value) => { if (value !== null) controller.setField('scanSpeedCode', Number(value)); }} />
-                      {intervals ? (
-                        <SearchSelect label="采点间隔 (nm)" required clearable={false} value={fields.intervalInput}
-                          inputRef={setFieldRef('intervalNm')} {...fieldFeedback('intervalNm')}
-                          options={intervals.map((interval) => ({ value: String(interval), label: `${interval} nm` }))}
-                          onChange={(value) => { if (value !== null) controller.setField('intervalInput', value); }} />
-                      ) : (
-                        <NumberInput label="采点间隔 (nm)" required allowScientificNotation value={fields.intervalInput}
-                          inputRef={setFieldRef('intervalNm')} {...fieldFeedback('intervalNm')}
-                          helperText={fieldErrors.intervalNm ?? (selectedSpeed ? `${selectedSpeed.minIntervalNm}–${selectedSpeed.maxIntervalNm} nm` : undefined)}
-                          onChange={(value) => controller.setField('intervalInput', value)} />
-                      )}
-                    </FormGrid>
-                  </Stack>
+              <Stack spacing={1.5}>
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+                  <Typography component="h2" variant="h2">{methodType} · 采集参数</Typography>
+                  <ScanEstimateStrip preview={scanPreview} multiple={multipleCycles} />
+                </Box>
 
-                  <Divider />
+                <ScanCollectionCard title="1. 测量" meta={waveRange}>
+                  <FormGrid>
+                    <NumberInput label="起始波长 (nm)" required allowScientificNotation value={fields.startWavelengthInput}
+                      inputRef={setFieldRef('startWavelengthNm')} {...fieldFeedback('startWavelengthNm')}
+                      helperText={fieldErrors.startWavelengthNm ?? waveRange}
+                      onChange={(value) => controller.setField('startWavelengthInput', value)} />
+                    <NumberInput label="结束波长 (nm)" required allowScientificNotation value={fields.endWavelengthInput}
+                      inputRef={setFieldRef('endWavelengthNm')} {...fieldFeedback('endWavelengthNm')}
+                      helperText={fieldErrors.endWavelengthNm ?? (offline ? `${waveRange}，大于起始波长` : waveRange)}
+                      onChange={(value) => controller.setField('endWavelengthInput', value)} />
+                  </FormGrid>
+                  <SearchSelect label="测量模式" required clearable={false} value={fields.measurementMode}
+                    inputRef={setFieldRef('measurementMode')} {...fieldFeedback('measurementMode')}
+                    options={options.map(({ value, label, enabled }) => ({
+                      value, label, disabled: !enabled, disabledReason: enabled ? undefined : '暂不可用',
+                    }))} onChange={(value) => { if (value !== null) controller.setField('measurementMode', value); }} />
+                  <FormGrid>
+                    {([{ field: 'use100Baseline', label: '100%T / 0A 基线' }, { field: 'use0Baseline', label: '0%T 基线' }] as const)
+                      .map(({ field, label }) => (
+                        <FormField key={field} {...fieldFeedback(field)}>
+                          {(attributes) => <FormControlLabel label={label} disabled={useEnergy} control={
+                            <Checkbox checked={fields[field]} slotProps={{ input: { ...attributes, ref: setFieldRef(field) } }}
+                              onChange={(_, checked) => controller.setField(field, checked)} />
+                          } />}
+                        </FormField>
+                      ))}
+                    {useEnergy && <Typography variant="caption" color="text.secondary">E1 / E2 不使用基线。</Typography>}
+                    {!offline && (fields.use100Baseline || fields.use0Baseline || !capabilities.measurementModes.some(({ value }) => value === fields.measurementMode)) && (
+                      <Typography variant="caption" color="text.secondary">当前光学配置可保存为草稿，但不支持发布执行。</Typography>
+                    )}
+                  </FormGrid>
+                </ScanCollectionCard>
 
-                  <Stack spacing={1.5}>
-                    <Typography variant="h3">光学与量值</Typography>
-                    <FormGrid>
-                      <SearchSelect label="测量模式" required clearable={false} value={fields.measurementMode}
-                        inputRef={setFieldRef('measurementMode')} {...fieldFeedback('measurementMode')}
-                        options={options.map(({ value, label, enabled }) => ({
-                          value, label, disabled: !enabled, disabledReason: enabled ? undefined : '暂不可用',
-                        }))} onChange={(value) => { if (value !== null) controller.setField('measurementMode', value); }} />
-                      {slits.length === 1 ? <ReadOnlyField label="狭缝带宽 (nm)" value={slits[0].label} /> : (
-                        <SearchSelect label="狭缝带宽 (nm)" required clearable={false} value={String(fields.slitBandwidthNm)}
-                          inputRef={setFieldRef('slitBandwidthNm')} {...fieldFeedback('slitBandwidthNm')}
-                          options={slits.map(({ bandwidthNm, label }) => ({ value: String(bandwidthNm), label }))}
-                          onChange={(value) => { if (value !== null) controller.setField('slitBandwidthNm', Number(value)); }} />
-                      )}
-                      {([{ field: 'use100Baseline', label: '100%T / 0A 基线' }, { field: 'use0Baseline', label: '0%T 基线' }] as const)
-                        .map(({ field, label }) => (
-                          <FormField key={field} {...fieldFeedback(field)}>
-                            {(attributes) => <FormControlLabel label={label} disabled={useEnergy} control={
-                              <Checkbox checked={fields[field]} slotProps={{ input: { ...attributes, ref: setFieldRef(field) } }}
-                                onChange={(_, checked) => controller.setField(field, checked)} />
-                            } />}
-                          </FormField>
-                        ))}
-                      {useEnergy && <Typography variant="caption" color="text.secondary">E1 / E2 不使用基线。</Typography>}
-                      {!offline && (fields.use100Baseline || fields.use0Baseline || !capabilities.measurementModes.some(({ value }) => value === fields.measurementMode)) && (
-                        <Typography variant="caption" color="text.secondary">当前光学配置可保存为草稿，但不支持发布执行。</Typography>
-                      )}
-                    </FormGrid>
-                  </Stack>
+                <ScanCollectionCard title="2. 采集">
+                  <Box sx={{ display: 'grid', alignItems: 'start', gap: 1.5,
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 9rem), 1fr))' }}>
+                    <SearchSelect label="扫描速度 (nm/min)" required clearable={false} value={String(fields.scanSpeedCode)}
+                      inputRef={setFieldRef(speedField)} {...fieldFeedback(speedField)}
+                      options={speeds.map(({ code, label }) => ({ value: String(code), label }))}
+                      onChange={(value) => { if (value !== null) controller.setField('scanSpeedCode', Number(value)); }} />
+                    {intervals ? (
+                      <SearchSelect label="采点间隔 (nm)" required clearable={false} value={fields.intervalInput}
+                        inputRef={setFieldRef('intervalNm')} {...fieldFeedback('intervalNm')}
+                        options={intervals.map((interval) => ({ value: String(interval), label: `${interval} nm` }))}
+                        onChange={(value) => { if (value !== null) controller.setField('intervalInput', value); }} />
+                    ) : (
+                      <NumberInput label="采点间隔 (nm)" required allowScientificNotation value={fields.intervalInput}
+                        inputRef={setFieldRef('intervalNm')} {...fieldFeedback('intervalNm')}
+                        helperText={fieldErrors.intervalNm ?? (selectedSpeed ? `${selectedSpeed.minIntervalNm}–${selectedSpeed.maxIntervalNm} nm` : undefined)}
+                        onChange={(value) => controller.setField('intervalInput', value)} />
+                    )}
+                    {slits.length === 1 ? <ReadOnlyField label="狭缝带宽 (nm)" value={slits[0].label} /> : (
+                      <SearchSelect label="狭缝带宽 (nm)" required clearable={false} value={String(fields.slitBandwidthNm)}
+                        inputRef={setFieldRef('slitBandwidthNm')} {...fieldFeedback('slitBandwidthNm')}
+                        options={slits.map(({ bandwidthNm, label }) => ({ value: String(bandwidthNm), label }))}
+                        onChange={(value) => { if (value !== null) controller.setField('slitBandwidthNm', Number(value)); }} />
+                    )}
+                  </Box>
+                </ScanCollectionCard>
 
-                  <Divider />
-
-                  <Stack spacing={1.5}>
-                    <Typography variant="h3">光源与灯切换</Typography>
+                <ScanCollectionCard title="3. 光源与灯切换" meta={dualLamp ? 'UV + 可见光' : fields.uvLampEnabled ? '仅 UV 灯' : lampIsActive ? '仅可见光灯' : '光源关闭'}>
+                  <Box sx={{ px: 1, bgcolor: 'var(--wb-subtle)', border: '1px solid var(--wb-rule)', borderRadius: 'var(--wb-radius)' }}>
                     <FormGrid>
                       <FormField {...fieldFeedback('uvLampEnabled')}>
                         {(attributes) => <FormControlLabel label="UV 灯（氘灯）" control={
@@ -924,20 +925,23 @@ export function MethodEditorWorkspace({
                             onChange={(_, checked) => controller.setField('visibleLampEnabled', checked)} />
                         } />}
                       </FormField>
-                      <LampSwitchInput label="灯切换波长 (nm)" value={fields.lampSwitchWavelengthInput} disabled={!dualLamp}
-                        inputRef={setFieldRef('lampSwitchWavelengthNm')} error={dualLamp && Boolean(fieldErrors.lampSwitchWavelengthNm)}
-                        helperText={dualLamp
-                          ? fieldErrors.lampSwitchWavelengthNm ?? `${lampMin}–${lampMax} nm`
-                          : lampIsActive ? '单灯模式下当前不生效' : '未启用光源，切换波长不生效'}
-                        onChange={(value) => controller.setField('lampSwitchWavelengthInput', value)} />
                     </FormGrid>
-                  </Stack>
+                  </Box>
+                  <Box sx={{ maxWidth: 272 }}>
+                    <LampSwitchInput label="灯切换波长 (nm)" value={fields.lampSwitchWavelengthInput} disabled={!dualLamp}
+                      inputRef={setFieldRef('lampSwitchWavelengthNm')} error={dualLamp && Boolean(fieldErrors.lampSwitchWavelengthNm)}
+                      helperText={dualLamp
+                        ? fieldErrors.lampSwitchWavelengthNm ?? `${lampMin}–${lampMax} nm`
+                        : lampIsActive ? '单灯模式下当前不生效' : '未启用光源，切换波长不生效'}
+                      onChange={(value) => controller.setField('lampSwitchWavelengthInput', value)} />
+                  </Box>
+                </ScanCollectionCard>
 
-                  <Divider />
+                <ScanCollectionCard title="4. 扫描周期">
                   <ScanCycleSection fields={fields} preview={scanPreview} setField={controller.setField}
                     inputRef={setFieldRef} feedback={fieldFeedback} />
-                </Stack>
-              </FormSection>
+                </ScanCollectionCard>
+              </Stack>
             )}
 
             {section === 'samples' && (

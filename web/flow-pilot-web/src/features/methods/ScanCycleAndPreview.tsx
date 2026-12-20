@@ -1,5 +1,8 @@
+import { useId, type ReactNode } from 'react';
+import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
+import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
@@ -11,6 +14,36 @@ import type { MethodScanPreview } from './methodApi';
 import type { MethodEditorController } from './methodEditorStore';
 import { cyclePaths, parseCycleDraft, type ScanCycleDraftFields } from './scanCycleDraft';
 
+export function ScanCollectionCard({ title, meta, children }: { title: string; meta?: string; children: ReactNode }) {
+  const titleId = useId();
+  return (
+    <Paper component="section" aria-labelledby={titleId} variant="outlined" sx={{ minWidth: 0, borderColor: 'var(--wb-rule)' }}>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 0.5,
+        px: 'var(--wb-inset)', py: 0.75, borderBottom: '1px solid var(--wb-rule)', bgcolor: 'var(--wb-subtle)' }}>
+        <Typography id={titleId} component="h3" variant="h3">{title}</Typography>
+        {meta && <Typography variant="caption" color="text.secondary">{meta}</Typography>}
+      </Box>
+      <Stack spacing={1} sx={{ p: 'var(--wb-inset)' }}>{children}</Stack>
+    </Paper>
+  );
+}
+
+export function ScanEstimateStrip({ preview, multiple }: { preview: MethodScanPreview | null; multiple: boolean }) {
+  return (
+    <Paper variant="outlined" role="group" aria-label="扫描估算"
+      sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, py: 0.5, px: 1,
+        borderColor: 'var(--wb-rule)', fontVariantNumeric: 'tabular-nums' }}>
+      <ScheduleOutlinedIcon aria-hidden="true" sx={{ fontSize: 16, color: 'primary.main' }} />
+      <Typography variant="body2">预计采点：<strong>{preview ? `${preview.pointsPerScan} 点` : '—'}</strong></Typography>
+      <Typography variant="body2">{multiple ? '单次预计耗时：' : '预计扫描时间：'}
+        <strong>{preview ? `${preview.scanSeconds.toFixed(1)} s` : '—'}</strong>
+      </Typography>
+      {multiple && <Typography variant="body2">预计总耗时：<strong>{preview?.totalSeconds == null
+        ? '—' : `${preview.totalIsLowerBound ? '≥ ' : ''}${preview.totalSeconds.toFixed(1)} s`}</strong></Typography>}
+    </Paper>
+  );
+}
+
 export function ScanCycleSection({ fields, preview, setField, inputRef, feedback }: {
   fields: ScanCycleDraftFields;
   preview: MethodScanPreview | null;
@@ -21,11 +54,12 @@ export function ScanCycleSection({ fields, preview, setField, inputRef, feedback
   const { multiple, timed } = parseCycleDraft(fields);
   return (
     <Stack spacing={1.5}>
-      <Typography variant="h3">扫描周期</Typography>
       <FormGrid>
-        <IntegerInput label="扫描次数" required min={1} max={999} value={fields.cycleCountInput}
-          inputRef={inputRef(cyclePaths.count)} onChange={(value) => setField('cycleCountInput', value)}
-          {...feedback(cyclePaths.count)} />
+        <Box sx={{ maxWidth: 144 }}>
+          <IntegerInput label="扫描次数" required min={1} max={999} value={fields.cycleCountInput}
+            inputRef={inputRef(cyclePaths.count)} onChange={(value) => setField('cycleCountInput', value)}
+            {...feedback(cyclePaths.count)} />
+        </Box>
         {multiple && <Stack spacing={0.5} sx={{ alignItems: 'flex-start' }}>
           <Typography variant="body2">周期模式</Typography>
           <ToggleButtonGroup size="small" color="primary" exclusive aria-label="周期模式" value={fields.cycleMode}
