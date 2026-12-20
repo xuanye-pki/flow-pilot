@@ -18,6 +18,8 @@ import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
+import ToggleButton from '@mui/material/ToggleButton';
+import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { useQueryClient } from '@tanstack/react-query';
@@ -70,6 +72,16 @@ import { calibrationFields, calibrationSection, needsPreparedResponseProjection 
 import { CalibrationModel, MethodCalibrationSection } from './MethodCalibrationSection';
 
 type EditorSection = 'general' | 'acquisition' | 'ramp' | 'rate' | 'quant' | 'calibration' | 'samples' | 'accessories' | 'history' | ChainKey;
+type AccessoryPane = 'holder' | 'sampler' | 'temperature' | 'fluidics';
+
+function accessoryPaneForIssue(path: string): AccessoryPane | undefined {
+  const part = /^configuration\.accessories\.([^.[\]]+)/u.exec(path)?.[1];
+  if (part === 'linearCellChanger') return 'holder';
+  if (part === 'legacyAutoSampler') return 'sampler';
+  if (part === 'peltier') return 'temperature';
+  if (part === 'sipper' || part === 'stirrer') return 'fluidics';
+}
+
 
 interface PendingSamplerChange {
   editSeq: number;
@@ -138,6 +150,7 @@ export function MethodEditorWorkspace({
   const state = useStore(controller.store);
   const { registerPendingEdit } = controller;
   const [section, setSection] = useState<EditorSection>('general');
+  const [accessoryPane, setAccessoryPane] = useState<AccessoryPane>();
   const [sampleDockTab, setSampleDockTab] = useState<SampleDockTab>('issues');
   const [sampleInspectorTarget, setSampleInspectorTarget] = useState<HTMLDivElement | null>(null);
   const [wavelengthBatch, setWavelengthBatch] = useState<WavelengthBatchDraft>({ input: '', error: '', notice: '' });
@@ -195,7 +208,7 @@ export function MethodEditorWorkspace({
       pendingFieldFocus.current = null;
       if (pending.editSeq === controller.store.getState().editSeq) (fieldRefs.current[pending.anchor] ?? fieldRefs.current[section])?.focus();
     }
-  }, [controller, section, visible]);
+  }, [accessoryPane, controller, section, visible]);
 
   useLayoutEffect(() => {
     const field = lastFocusedField.current;
@@ -382,6 +395,18 @@ export function MethodEditorWorkspace({
   const baseCellCounts = accessoryProfile?.linearCellChangerSlotCounts ?? [];
   const cellCounts = peltier?.enabled && peltier.kind === 'PTCK' && temperature?.controllerKind === 'PTCK'
     ? temperature.linkedCellChangerSlotCounts : baseCellCounts;
+  const accessoryOptions: { key: AccessoryPane; label: string; enabled: boolean }[] = [];
+  if (baseCellCounts.length || cellChanger)
+    accessoryOptions.push({ key: 'holder', label: '线性池架', enabled: cellChanger?.enabled === true });
+  if (samplerCapability || legacyAutoSampler)
+    accessoryOptions.push({ key: 'sampler', label: 'AutoSampler', enabled: legacyAutoSampler?.enabled === true });
+  if (temperature)
+    accessoryOptions.push({ key: 'temperature', label: `${temperature.controllerKind} Peltier`, enabled: peltier?.enabled === true });
+  if (fluidicCapability?.sipperAvailable || fluidicCapability?.stirrerSpeeds?.length || sipper || stirrer)
+    accessoryOptions.push({ key: 'fluidics', label: '吸样与搅拌', enabled: sipper?.enabled === true || stirrer?.enabled === true });
+  const selectedAccessory = accessoryOptions.find((option) => option.key === accessoryPane)?.key ??
+    accessoryOptions.find((option) => option.key === 'temperature' && option.enabled)?.key ??
+    accessoryOptions.find((option) => option.enabled)?.key ?? accessoryOptions[0]?.key;
   const invalidResizeHolder = cellChanger?.enabled && (!cellCounts.includes(cellChanger.slotCount)
     || !cellChanger.enabledSlots.length || new Set(cellChanger.enabledSlots).size !== cellChanger.enabledSlots.length
     || cellChanger.enabledSlots.some((slot) => !Number.isInteger(slot) || slot < 1 || slot > cellChanger.slotCount)
@@ -479,6 +504,19 @@ export function MethodEditorWorkspace({
     } else if (nextSection === 'preProcessChain' || nextSection === 'postProcessChain') {
       setEntityLocate({ issue, editSeq: state.editSeq });
       setSection(nextSection);
+    } else if (nextSection === 'accessories') {
+      const targetAccessory = accessoryPaneForIssue(issue.path);
+      if (targetAccessory && accessoryOptions.some((option) => option.key === targetAccessory) &&
+          (section !== nextSection || targetAccessory !== selectedAccessory)) {
+        pendingFieldFocus.current = { anchor: field, editSeq: state.editSeq };
+        setAccessoryPane(targetAccessory);
+        setSection(nextSection);
+      } else if (section === nextSection) {
+        (fieldRefs.current[field] ?? fieldRefs.current[nextSection])?.focus();
+      } else {
+        pendingFieldFocus.current = { anchor: field, editSeq: state.editSeq };
+        setSection(nextSection);
+      }
     } else if (nextSection === section) {
       (fieldRefs.current[field] ?? fieldRefs.current[nextSection])?.focus();
     } else {
@@ -724,7 +762,10 @@ export function MethodEditorWorkspace({
             aria-description={issueDescription('accessories')}
             color={section === 'accessories' ? 'primary' : 'inherit'}
             sx={{ justifyContent: 'flex-start' }}
-            onClick={() => setSection('accessories')}
+            onClick={() => {
+              setAccessoryPane(selectedAccessory);
+              setSection('accessories');
+            }}
           >
             附件{issueBadge('accessories')}
           </Button>
@@ -1022,20 +1063,33 @@ export function MethodEditorWorkspace({
 
             {section === 'accessories' && (
               <Stack tabIndex={-1} ref={setFieldRef('accessories')} spacing={2}>
-                <MethodAccessoriesSection accessories={fields.accessories} counts={cellCounts}
+                {accessoryOptions.length > 1 && <ToggleButtonGroup size="small" exclusive aria-label="附件配置"
+                  value={selectedAccessory} onChange={(_, next: AccessoryPane | null) => { if (next) setAccessoryPane(next); }}
+                  sx={{ flexWrap: 'wrap', alignSelf: 'start' }}>
+                  {accessoryOptions.map(({ key, label, enabled }) =>
+                    <ToggleButton key={key} value={key} aria-label={label} aria-description={enabled ? '已启用' : '未启用'}
+                      sx={{ gap: 0.75 }}>
+                      {label}
+                      <Typography component="span" variant="caption" color={enabled ? 'primary.main' : 'text.secondary'}
+                        aria-hidden="true">{enabled ? '已启用' : '未启用'}</Typography>
+                    </ToggleButton>)}
+                </ToggleButtonGroup>}
+                {!selectedAccessory && <Typography variant="body2" color="text.secondary">当前型号没有可配置的附件。</Typography>}
+                {selectedAccessory === 'holder' && <MethodAccessoriesSection accessories={fields.accessories} counts={cellCounts}
                   fieldErrors={fieldErrors} focusRef={setFieldRef}
-                  onChange={(holder) => applyAccessories((current) => changeTemperatureHolder(current, holder, baseCellCounts))} />
-                <MethodAutoSamplerSection capability={samplerCapability} value={legacyAutoSampler} raw={fields.samplerDraftInputs} exact={fields.autoSamplerDecimalText}
+                  onChange={(holder) => applyAccessories((current) => changeTemperatureHolder(current, holder, baseCellCounts))} />}
+                {selectedAccessory === 'sampler' && <MethodAutoSamplerSection capability={samplerCapability} value={legacyAutoSampler} raw={fields.samplerDraftInputs} exact={fields.autoSamplerDecimalText}
                   conflict={cellChanger?.enabled === true || (peltier?.enabled === true && peltier.kind === 'PTCK')}
-                  fieldErrors={fieldErrors} focusRef={setFieldRef} onChange={updateAutoSampler} />
-                {temperature && <MethodPeltierSection capability={temperature} value={peltier} raw={fields.temperatureDraftInputs} exact={fields.temperatureDecimalInputs}
-                  conflictsWithHolder={fields.accessories?.legacyAutoSampler?.enabled === true}
-                  fieldErrors={fieldErrors} focusRef={setFieldRef}
-                  onChange={(next, raw, accepted) => applyAccessories((current) => changePeltier(current, next, temperature, baseCellCounts), raw, accepted)} />}
-                <MethodFluidicsSection capability={fluidicCapability} sipper={sipper} stirrer={stirrer} raw={fields.sipperDrafts} exact={fields.sipperDecimalText}
+                  fieldErrors={fieldErrors} focusRef={setFieldRef} onChange={updateAutoSampler} />}
+                {selectedAccessory === 'temperature' && temperature &&
+                  <MethodPeltierSection capability={temperature} value={peltier} raw={fields.temperatureDraftInputs} exact={fields.temperatureDecimalInputs}
+                    conflictsWithHolder={fields.accessories?.legacyAutoSampler?.enabled === true}
+                    fieldErrors={fieldErrors} focusRef={setFieldRef}
+                    onChange={(next, raw, accepted) => applyAccessories((current) => changePeltier(current, next, temperature, baseCellCounts), raw, accepted)} />}
+                {selectedAccessory === 'fluidics' && <MethodFluidicsSection capability={fluidicCapability} sipper={sipper} stirrer={stirrer} raw={fields.sipperDrafts} exact={fields.sipperDecimalText}
                   fieldErrors={fieldErrors} focusRef={setFieldRef}
                   onSipperChange={(value, raw, accepted) => applyFluidics({ sipper: value }, raw, accepted)}
-                  onStirrerChange={(value) => applyFluidics({ stirrer: value })} />
+                  onStirrerChange={(value) => applyFluidics({ stirrer: value })} />}
               </Stack>
             )}
 

@@ -215,7 +215,7 @@ describe('C1 method-library navigation and inspection', () => {
     ['unprojected accessory decimals', { ...details(dna), scanningQuantDecimalText: {
       startWavelengthNm: '400', endWavelengthNm: '200', intervalNm: '1', speedNmPerMin: '480', analyticalWavelengthNm: '260',
     }, configuration: { ...details(dna).configuration, accessories: { sipper: { enabled: true, pumpSpeedRpm: 25 } } } },
-    /无法确认保存精度的附件数值/],
+    /尚未开放克隆或无法确认精度的附件数值/],
   ])('does not open a Scanning Quant clone when %s', async (_, detail, warning) => {
     const user = userEvent.setup();
     const { newMethod } = setup(row => row === dna ? detail : details(row));
@@ -268,7 +268,7 @@ describe('C1 method-library navigation and inspection', () => {
           origin: { operation: 'Clone', sourceMethodId: 'thermal', sourceDraftVersion: 1 },
         }));
       } else {
-        const reason = variant === 'dormant accessory' ? /无法确认保存精度的附件数值/ : /完整精度信息/;
+        const reason = variant === 'dormant accessory' ? /尚未开放克隆或无法确认精度的附件数值/ : /完整精度信息/;
         expect(await dialog.findByText(reason)).toBeInTheDocument();
         expect(open).toBeDisabled();
         expect(newMethod).not.toHaveBeenCalled();

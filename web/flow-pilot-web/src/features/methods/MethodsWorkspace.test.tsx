@@ -427,6 +427,60 @@ describe('Method Library and Editor Workspaces', () => {
   }, 20000);
 
 
+  it('shows active temperature first and opens the exact accessory pane from Issues', async () => {
+    const user = userEvent.setup();
+    const model = 'Lambda 45';
+    const referenceAcquisition = { startWavelengthNm: 200, endWavelengthNm: 400, intervalNm: 1, speedNmPerMin: 480,
+      measurementMode: 'Absorbance', slitBandwidthNm: 2, uvLampEnabled: true, visibleLampEnabled: true,
+      lampSwitchWavelengthNm: 340 };
+    const routine: ScanMethodDetail = {
+      methodId: 'compact-routine', methodCode: 'M-001', name: 'Compact Routine', description: null,
+      methodType: 'Scan', acquisitionType: null, draftVersion: 1, hasUnpublishedChanges: true,
+      effectiveLampSwitchWavelengthNm: null, latestPublishedRevision: null, revisions: [],
+      createdAtUtc: '2026-12-20T01:00:00Z', updatedAtUtc: '2026-12-20T01:00:00Z',
+      peltierDecimalText: { targetTemperatureC: '-4' },
+      configuration: { methodType: 'Scan', schemaVersion: 1, instrumentModel: model, referenceAcquisition,
+        accessories: { peltier: { enabled: true, kind: 'Routine', targetTemperatureC: -4,
+          routine: { temperatureControl: true, externalProbe: false } } } },
+    };
+    const { api } = createFakeMethodServer([routine]);
+    api.getReferenceScanProfile = vi.fn(async () => ({
+      targetModel: model, defaults: referenceAcquisition, speeds: [], slits: [2],
+      minLampSwitchWavelengthNm: 280, maxLampSwitchWavelengthNm: 450, linearCellChangerSlotCounts: [8],
+      referenceTemperature: { controllerKind: 'Routine', linkedCellChangerSlotCounts: [] },
+    }));
+    vi.mocked(api.validate).mockResolvedValue({
+      isValid: false, expectedPointCount: null, effectiveLampSwitchWavelengthNm: null,
+      issues: [{ field: 'configuration.accessories.peltier.targetTemperatureC', severity: 'error',
+        code: 'InvalidPeltier', message: '检查 Routine 目标温度。' }],
+    });
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+    await user.click(screen.getByRole('button', { name: '打开 方法库' }));
+    await user.click(await screen.findByRole('button', { name: '打开 Compact Routine' }));
+    const editor = within(await screen.findByRole('tabpanel', { name: /Compact Routine/u }));
+    await user.click(await editor.findByRole('button', { name: '附件' }));
+    const menu = within(editor.getByRole('group', { name: '附件配置' }));
+    const temperature = () => editor.getByRole('textbox', { name: '目标温度' });
+    expect(menu.getByRole('button', { name: 'Routine Peltier' })).toHaveAttribute('aria-pressed', 'true');
+    expect(temperature()).toHaveValue('-4');
+    expect(editor.queryByRole('switch', { name: '启用 Linear Cell Changer' })).not.toBeInTheDocument();
+    fireEvent.change(temperature(), { target: { value: '-3' } });
+    await user.click(menu.getByRole('button', { name: '线性池架' }));
+    expect(editor.getByText('启用 Linear Cell Changer', { exact: true })).toBeVisible();
+    expect(editor.queryByRole('textbox', { name: '目标温度' })).not.toBeInTheDocument();
+    await user.click(editor.getByRole('button', { name: '校验' }));
+    const issue = await editor.findByRole('button', { name: '检查 Routine 目标温度。' });
+    await user.click(issue);
+    await waitFor(() => expect(temperature()).toHaveFocus());
+    expect(temperature()).toHaveValue('-3');
+    await user.click(issue);
+    expect(temperature()).toHaveFocus();
+    await user.click(editor.getByRole('button', { name: '撤销' }));
+    expect(temperature()).toHaveValue('-4');
+    expect(api.create).not.toHaveBeenCalled();
+    expect(api.saveDraft).not.toHaveBeenCalled();
+  }, 15000);
+
   it('undoes the holder and remapped physical sample slots together and retains dormant assignments on save', async () => {
     const user = userEvent.setup();
     const { api } = createFakeMethodServer();
@@ -443,6 +497,7 @@ describe('Method Library and Editor Workspaces', () => {
     await command('新增样品行');
     await command('新增样品行');
     await command('附件');
+    expect(editor().queryByRole('button', { name: /Peltier/u })).not.toBeInTheDocument();
     await user.click(editor().getByRole('switch', { name: '启用 Linear Cell Changer' }));
     expect(editor().getByRole('combobox', { name: '池架型号' })).toBeDisabled();
     expect(editor().getByRole('combobox', { name: '池架型号' })).toHaveValue('8+1');
