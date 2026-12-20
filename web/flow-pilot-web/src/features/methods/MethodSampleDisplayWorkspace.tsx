@@ -263,9 +263,13 @@ export function MethodSampleDisplayWorkspace({
                       <DragIndicatorIcon sx={{ fontSize: 18, color: 'text.secondary' }} />
                     </Box>}
                   </Box>
-                  <Typography variant="body2">
+                  <Button type="button" size="small" variant="text" color="inherit"
+                    aria-pressed={columnId === selected} disabled={!active || stale} onClick={() => setSelected(columnId)}
+                    sx={{ flex: 1, minWidth: 0, minHeight: 24, p: 0, justifyContent: 'flex-start', textAlign: 'left',
+                      typography: 'body2', textTransform: 'none',
+                      '&.Mui-focusVisible': { outline: '2px solid var(--wb-accent)', outlineOffset: -2 } }}>
                     {definitions.get(columnId)?.title ?? columnId}{hidden ? '（已隐藏）' : ''}
-                  </Typography>
+                  </Button>
                 </Stack>;
               })}
             </Box>

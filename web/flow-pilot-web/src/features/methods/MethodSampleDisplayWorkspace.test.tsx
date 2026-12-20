@@ -40,6 +40,51 @@ function dragColumn(from: string) {
 }
 
 describe('Format Table workspace', () => {
+  it('inspects a hidden column by name with pointer and keyboard without staging a change', async () => {
+    const user = userEvent.setup();
+    const props = fixture();
+    const template = { ...props.template, display: { columns: [
+      { columnId: 'sampleId' }, { columnId: 'type' }, { columnId: 'description' },
+      { columnId: 'factor' }, { columnId: 'comments', hidden: true },
+    ] } };
+    const saved = JSON.stringify(template);
+    const view = render(<MethodSampleDisplayWorkspace {...props} template={template} />);
+    const list = within(screen.getByRole('list', { name: '列顺序' }));
+    const factor = list.getByRole('button', { name: '因子' });
+    const comments = list.getByRole('button', { name: '备注（已隐藏）' });
+    const shown = screen.getByRole('checkbox', { name: '显示此列' });
+    const order = columnRows().map((row) => row.dataset.formatColumn);
+    await user.click(comments);
+    expect(comments).toHaveAttribute('aria-pressed', 'true');
+    expect(shown).not.toBeChecked();
+    await user.click(factor);
+    expect(shown).toBeChecked();
+    factor.focus();
+    await user.tab();
+    expect(comments).toHaveFocus();
+    expect(factor).toHaveAttribute('aria-pressed', 'true');
+    await user.keyboard('{Enter}');
+    expect(comments).toHaveAttribute('aria-pressed', 'true');
+    expect(comments).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(factor).toHaveFocus();
+    await user.keyboard(' ');
+    expect(factor).toHaveAttribute('aria-pressed', 'true');
+    expect(factor).toHaveFocus();
+    expect(columnRows().map((row) => row.dataset.formatColumn)).toEqual(order);
+    expect(screen.getByRole('button', { name: '应用格式' })).toBeDisabled();
+    view.rerender(<MethodSampleDisplayWorkspace {...props} template={template} stale />);
+    expect(comments).toBeDisabled();
+    fireEvent.click(comments);
+    expect(factor).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getByRole('button', { name: '取消' }));
+    expect(props.onClose).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(props.onDirty).not.toHaveBeenCalled();
+    expect(props.onApply).not.toHaveBeenCalled();
+    expect(JSON.stringify(template)).toBe(saved);
+  });
+
   it('reorders stable column ids in the staged preview and only applies once on confirmation', async () => {
     const user = userEvent.setup();
     const props = fixture();
@@ -251,23 +296,31 @@ describe('Format Table workspace', () => {
   it('allows column navigation on an immutable published revision but exposes no edit action', async () => {
     const user = userEvent.setup();
     const props = fixture();
-    const display = { columns: [{ columnId: 'factor', precisionMode: 'SignificantFigures', digits: 4 }] };
+    const display = { columns: [{ columnId: 'factor', hidden: true, precisionMode: 'SignificantFigures', digits: 4 }] };
+    const template = { ...props.template, display };
+    const saved = JSON.stringify(template);
     render(<MethodSampleDisplayWorkspace methodName={props.methodName} methodType="Scan"
-      active frozenRevision={2} template={{ ...props.template, display }} onClose={props.onClose} />);
+      active frozenRevision={2} template={template} onClose={props.onClose} />);
     expect(screen.getByText('V2 · 只读修订')).toBeVisible();
-    fireEvent.keyDown(screen.getByRole('combobox', { name: '列' }), { key: 'ArrowDown' });
-    await user.click(await screen.findByRole('option', { name: '因子' }));
+    const factor = within(screen.getByRole('list', { name: '列顺序' })).getByRole('button', { name: '因子（已隐藏）' });
+    expect(factor).toBeEnabled();
+    factor.focus();
+    await user.keyboard('{Enter}');
+    expect(factor).toHaveAttribute('aria-pressed', 'true');
+    expect(factor).toHaveFocus();
     const setting = screen.getByRole('combobox', { name: '数字格式' });
     expect(setting).toHaveTextContent('有效数字');
     expect(setting).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('textbox', { name: '有效数字' })).toBeDisabled();
     expect(screen.getByRole('checkbox', { name: '显示此列' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: '显示此列' })).not.toBeChecked();
     expect(screen.getByRole('button', { name: '下移列' })).toBeDisabled();
     expect(screen.getByRole('textbox', { name: '格式示例' })).toHaveValue('123.5');
     expect(screen.queryByRole('button', { name: '应用格式' })).toBeNull();
     await user.click(screen.getByRole('button', { name: '关闭' }));
     expect(props.onClose).toHaveBeenCalledOnce();
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(JSON.stringify(template)).toBe(saved);
   });
 
   it('locks both configured identity columns and keeps other moves after them', async () => {
