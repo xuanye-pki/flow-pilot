@@ -1,6 +1,6 @@
 import { consistentTimeDriveProjection, defaultTimeDrive, readTimeDriveDraft, timeDriveFieldsFromConfiguration, type TimeDriveConfiguration, type TimeDriveDecimalText, type TimeDriveFields } from './timeDriveDraft';
 import { defaultWavelengthQuant, fieldsFromWavelengthQuant, parseWavelengthQuant, type WavelengthQuantConfiguration, type WavelengthQuantFields } from './wavelengthQuantDraft';
-import { calibrationFields, defaultCalibration, parseCalibration, preserveInactiveCalibration, type CalibrationFields } from './calibrationDraft';
+import { calibrationFields, defaultCalibration, parseCalibration, preparedInactiveResponsePaths, preserveInactiveCalibration, type CalibrationFields } from './calibrationDraft';
 import { defaultScanningQuant, fieldsFromQuant, hasConsistentQuantProjection, parseScanningQuant, quantAfterSave, type ScanningQuantConfiguration, type ScanningQuantDecimalText, type ScanningQuantFields } from './scanningQuantDraft';
 import { consistentThermalProjection, defaultThermalStage, readThermalDraft, readThermalWavelength, supportsOfflineThermal, thermalDraftFrom, type ThermalConfiguration, type ThermalDecimalText, type ThermalDraftRow } from './thermalRamp';
 import { cycleFieldsFromSettings, defaultCycleFields, parseCycleDraft, type ScanCycleDraftFields } from './scanCycleDraft';
@@ -12,7 +12,7 @@ import { consistentPeltierProjection, peltierProjectionInputs, peltierTextForSet
 import { changeSamplerRows, consistentAutoSamplerProjection, samplerDraftIssues, samplerLayout, samplerTextForSettings, type AutoSamplerDecimalText, type SamplerDraftInputs } from './methodAutoSampler';
 import { consistentSipperProjection, sipperDraftIssues, sipperTextForSettings, type SipperDecimalText, type SipperDrafts } from './methodFluidics';
 import { assignSampleCells, type MethodAccessories } from './methodAccessories';
-import { dissolvedSolidUnit, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isQuant, samplePreparationCopyUnavailable, type SamplePreparationMode, type SampleTemplate } from './methodSampleTemplate';
+import { dissolvedSolidUnit, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isDerivedPreparation, isQuant, requiresDilutionPreparation, samplePreparationCopyUnavailable, supportsDilutionPreparation, type EffectiveSampleConcentrations, type SamplePreparationMode, type SampleTemplate } from './methodSampleTemplate';
 import type { SampleTableDisplay } from './sampleTableDisplay';
 import { createStore } from 'zustand/vanilla';
 import { ApiError } from '../../infrastructure/http/apiError';
@@ -158,6 +158,15 @@ export interface EquationTextDraft {
   readonly notice?: string;
 }
 
+type CalibrationProjection = Pick<MethodValidationResult, 'calibrationPreview' | 'effectiveSampleConcentrations'>;
+type CalibrationSnapshot = { methodId: string; editSeq: number; draftVersion: number; result: CalibrationProjection | null };
+
+export function currentCalibrationSnapshot(state: MethodEditorState) {
+  const snapshot = state.calibrationSnapshot;
+  return state.loadState === 'ready' && snapshot && snapshot.methodId === state.methodId &&
+    snapshot.editSeq === state.editSeq && snapshot.draftVersion === state.detail?.draftVersion ? snapshot : null;
+}
+
 export interface MethodEditorState {
   methodId: string;
   loadState: 'idle' | 'loading' | 'ready' | 'error';
@@ -176,6 +185,7 @@ export interface MethodEditorState {
   actionNotice: string;
   currentValidation: MethodValidationResult | null;
   scanPreview: MethodScanPreview | null;
+  calibrationSnapshot: CalibrationSnapshot | null;
   fieldErrors: Record<string, string>;
   conflict: MethodVersionConflict | null;
   conflictDialogOpen: boolean;
@@ -403,7 +413,8 @@ function parseStrictInteger(raw: string): number | null {
   return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
-function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfiguration, previewOnly = false): {
+function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfiguration, previewOnly = false,
+  effective?: EffectiveSampleConcentrations): {
   name: string;
   description: string | null;
   configuration: EditableMethodConfiguration | null;
@@ -428,7 +439,7 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
 
   if (base.methodType === 'ScanningQuant') {
     const parsed = parseScanningQuant(base, fields, fields.scanningQuant ?? fieldsFromQuant(base));
-    const calibration = fields.calibration ? parseCalibration(fields.calibration, fields.sampleTemplate, base.calibration ?? undefined) : null;
+    const calibration = fields.calibration ? parseCalibration(fields.calibration, fields.sampleTemplate, base.calibration ?? undefined, { preview: previewOnly, effective }) : null;
     issues.push(...parsed.issues, ...(calibration?.issues ?? []));
     return { name: trimmedName, description: fields.description.trim() || null, issues,
       scanningQuantDecimalText: parsed.decimalText,
@@ -468,7 +479,7 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
     let configuration: WavelengthProgramConfiguration | WavelengthQuantConfiguration | null = null;
     if (base.methodType === 'WavelengthQuant') {
       const bound = parseWavelengthQuant(fields.wavelengthQuant ?? fieldsFromWavelengthQuant(base), rows);
-      const calibration = fields.calibration ? parseCalibration(fields.calibration, fields.sampleTemplate, base.calibration ?? undefined) : null;
+      const calibration = fields.calibration ? parseCalibration(fields.calibration, fields.sampleTemplate, base.calibration ?? undefined, { preview: previewOnly, effective }) : null;
       issues.push(...bound.issues, ...(calibration?.issues ?? []));
       if (!issues.length && bound.analyticalWavelengthId) configuration = { ...base, ...shared,
         analyticalWavelengthId: bound.analyticalWavelengthId, quant: bound.quant ?? undefined,
@@ -561,7 +572,7 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
   };
 }
 
-export function isMethodDirty(detail: EditableMethodDetail | null, fields: MethodFormFields): boolean {
+export function isMethodDirty(detail: EditableMethodDetail | null, fields: MethodFormFields, effective?: EffectiveSampleConcentrations): boolean {
   if (!detail) return false;
   // A new method exists only locally until its first save.
   if (isUnsavedMethod(detail)) return true;
@@ -576,7 +587,7 @@ export function isMethodDirty(detail: EditableMethodDetail | null, fields: Metho
   const savedPeltier = peltierTextForSettings(savedFields.accessories?.peltier, savedFields.temperatureDecimalInputs);
   if (JSON.stringify(peltier) !== JSON.stringify(savedPeltier)) return true;
   if (detail.configuration.methodType === 'ScanningQuant' || detail.configuration.methodType === 'WavelengthQuant') {
-    const candidate = parseDraftInputs(fields, detail.configuration);
+    const candidate = parseDraftInputs(fields, detail.configuration, false, effective);
     const saved = parseDraftInputs(savedFields, detail.configuration);
     return !candidate.configuration || candidate.name !== saved.name || candidate.description !== saved.description ||
       JSON.stringify(candidate.configuration) !== JSON.stringify(saved.configuration) ||
@@ -639,9 +650,10 @@ export function getMethodDraftIssues(
   fields: MethodFormFields,
   validation: MethodValidationResult | null,
   base: EditableMethodConfiguration,
+  effective?: EffectiveSampleConcentrations,
 ): readonly MethodValidationIssue[] {
   // Parsing detects half-typed values immediately; domain rules remain on Server.
-  return validation?.issues ?? parseDraftInputs(fields, base).issues;
+  return validation?.issues ?? parseDraftInputs(fields, base, false, effective).issues;
 }
 
 const historyLimit = 30;
@@ -670,6 +682,7 @@ export function createMethodEditorController(
   let pendingOrdinaryCopy: CreateMethodPayload | undefined;
   let pendingSaveAs: { payload: CreateMethodPayload; editSeq: number; base: EditableMethodDetail } | undefined;
   let inlineEdit: { commit: () => void } | undefined;
+  let blockedLocalSave: MethodValidationResult | undefined;
   let saveAsAction: (() => void) | undefined;
   let equationEditorVisible = false;
   const store = createStore<MethodEditorState>()(() => ({
@@ -690,6 +703,7 @@ export function createMethodEditorController(
     actionNotice: '',
     currentValidation: null,
     scanPreview: null,
+    calibrationSnapshot: null,
     fieldErrors: {},
     conflict: null,
     conflictDialogOpen: false,
@@ -701,7 +715,7 @@ export function createMethodEditorController(
   function notifyMeta() {
     const state = store.getState();
     if (!state.detail) return;
-    const dirty = state.loadState === 'ready' && isMethodDirty(state.detail, state.fields);
+    const dirty = state.loadState === 'ready' && isMethodDirty(state.detail, state.fields, currentCalibrationSnapshot(state)?.result?.effectiveSampleConcentrations ?? undefined);
     const title = state.fields.name.trim() || state.detail.name;
     onMetaChange?.({ title, dirty });
   }
@@ -725,6 +739,8 @@ export function createMethodEditorController(
       const detail = loaded ? readEditableDetail(loaded) : unsavedDetail(target as NewMethodDraft, capabilities, referenceProfile);
       if (hasSamplePreparation(detail.configuration.sampleTemplate) && capabilities.quantDissolvedSolidPreparationVersion !== 1)
         throw new UnsupportedMethodEditorError('服务器暂不支持此方法的样品制备。请更新服务器后重新打开。');
+      if (requiresDilutionPreparation(detail.configuration.sampleTemplate) && !supportsDilutionPreparation(capabilities))
+        throw new UnsupportedMethodEditorError('服务器暂不支持此方法的溶解固体加稀释配置。请更新服务器后重新打开。');
       const fields = fieldsFromDetail(detail);
       store.setState((prev) => ({
         loadState: 'ready',
@@ -860,7 +876,8 @@ export function createMethodEditorController(
       const unit = state.fields.scanningQuant?.concentrationUnit ?? state.fields.wavelengthQuant?.quant?.concentrationUnit;
       if (!detail || !isQuant(detail.configuration.methodType) ||
           (isUnsavedMethod(detail) && detail.origin) || state.capabilities?.quantDissolvedSolidPreparationVersion !== 1 ||
-          (preparationMode === 'DissolvedSolid' && unit !== dissolvedSolidUnit)) return false;
+          (isDerivedPreparation(preparationMode) && unit !== dissolvedSolidUnit) ||
+          (preparationMode === 'DissolvedAndDilution' && !supportsDilutionPreparation(state.capabilities))) return false;
     }
     store.setState({ formatTable: null });
     if (applying) applyFields({ sampleTemplate: {
@@ -987,10 +1004,18 @@ export function createMethodEditorController(
       store.setState({ actionError: '服务器暂不支持样品制备，工作副本已保留，未提交草稿。' });
       return false;
     }
-    const parsed = parseDraftInputs(state.fields, state.detail.configuration);
+    if (requiresDilutionPreparation(state.fields.sampleTemplate) && !supportsDilutionPreparation(state.capabilities)) {
+      store.setState({ actionError: '服务器暂不支持溶解固体加稀释，工作副本已保留，未提交草稿。' });
+      return false;
+    }
+    const calibrationSnapshot = currentCalibrationSnapshot(state);
+    const effective = calibrationSnapshot?.result?.effectiveSampleConcentrations ?? undefined;
+    const parsed = parseDraftInputs(state.fields, state.detail.configuration, false, effective);
     if (!parsed.configuration && !pendingFirstSave) {
+      const localValidation = diagnostics(parsed.issues);
+      blockedLocalSave = localValidation;
       store.setState({
-        currentValidation: diagnostics(parsed.issues),
+        currentValidation: localValidation,
         fieldErrors: toFieldErrorMap(parsed.issues),
         actionError: parsed.issues[0]?.message ?? '请修正草稿输入后再保存。',
       });
@@ -1054,15 +1079,26 @@ export function createMethodEditorController(
       if (store.getState().methodId !== methodId) return false;
       const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
       const savedFields = fieldsFromDetail(saved);
+      // A successful echo may retain the projection only if the exact submitted sample
+      // basis and Quant units were saved and there is no later working edit.
+      const samePreparedBasis = effective && !hasNewerEdits && parsed.configuration &&
+        (parsed.configuration.methodType === 'ScanningQuant' || parsed.configuration.methodType === 'WavelengthQuant') &&
+        saved.configuration.methodType === parsed.configuration.methodType &&
+        saved.configuration.quant?.concentrationUnit === parsed.configuration.quant?.concentrationUnit &&
+        JSON.stringify(saved.configuration.sampleTemplate) === JSON.stringify(parsed.configuration.sampleTemplate) &&
+        JSON.stringify(saved.configuration.calibration) === JSON.stringify(parsed.configuration.calibration);
       store.setState((prev) => ({
         detail: saved,
         firstSaveRecovery: null,
+        calibrationSnapshot: samePreparedBasis && calibrationSnapshot
+          ? { ...calibrationSnapshot, methodId: saved.methodId, draftVersion: saved.draftVersion } : null,
         fields: hasNewerEdits ? prev.fields : {
           ...savedFields,
           ...(savedFields.scanningQuant && prev.fields.scanningQuant
             ? { scanningQuant: quantAfterSave(savedFields.scanningQuant, prev.fields.scanningQuant) } : {}),
           ...(savedFields.calibration && prev.fields.calibration
-            ? { calibration: preserveInactiveCalibration(savedFields.calibration, prev.fields.calibration, savedFields.sampleTemplate) } : {}),
+            ? { calibration: preserveInactiveCalibration(savedFields.calibration, prev.fields.calibration,
+              effective ? state.fields.sampleTemplate : savedFields.sampleTemplate, effective) } : {}),
           // A hidden, unfinished interval is a local edit, never a persisted timing value.
           ...(!parseCycleDraft(prev.fields).timed && parseNumberDraft(prev.fields.cycleIntervalInput, { min: 1 }).status !== 'valid'
             ? { cycleIntervalInput: prev.fields.cycleIntervalInput } : {}),
@@ -1173,8 +1209,34 @@ export function createMethodEditorController(
     const configuration = state.detail?.configuration;
     if (signal.aborted || state.equationText || state.loadState !== 'ready' || !api.previewCalibration ||
         (configuration?.methodType !== 'ScanningQuant' && configuration?.methodType !== 'WavelengthQuant')) return null;
+    if (requiresDilutionPreparation(state.fields.sampleTemplate) && !supportsDilutionPreparation(state.capabilities)) return null;
+    const setProjection = (result: CalibrationProjection | null) => {
+      const current = store.getState();
+      if (signal.aborted || current.loadState !== 'ready' || current.methodId !== state.methodId ||
+          current.editSeq !== state.editSeq || current.detail?.draftVersion !== state.detail?.draftVersion) return null;
+      const inactive = state.fields.calibration && result?.effectiveSampleConcentrations
+        ? new Set(preparedInactiveResponsePaths(state.fields.calibration, state.fields.sampleTemplate, result.effectiveSampleConcentrations)) : null;
+      const validation = current.currentValidation;
+      const remaining = inactive?.size && validation ? validation.issues.filter(issue => !inactive.has(issue.field)) : null;
+      const localSaveIssue = validation === blockedLocalSave ? blockedLocalSave?.issues[0] : undefined;
+      const retireSaveAlert = localSaveIssue && current.actionError === localSaveIssue.message && inactive?.has(localSaveIssue.field);
+      store.setState({
+        ...(retireSaveAlert ? { actionError: '' } : {}),
+        calibrationSnapshot: { methodId: state.methodId, editSeq: state.editSeq, draftVersion: state.detail!.draftVersion, result },
+        ...(inactive?.size ? {
+          fieldErrors: Object.fromEntries(Object.entries(current.fieldErrors).filter(([field]) => !inactive.has(field))),
+          // This candidate is not explicit Validate (nor even the whole configuration).
+          // Retire disproved local errors without claiming a validation pass.
+          currentValidation: validation && remaining && remaining.length !== validation.issues.length
+            ? remaining.some(issue => issue.severity !== 'warning' && issue.severity !== 'info') ? { ...validation, issues: remaining } : null
+            : validation,
+        } : {}),
+      });
+      if (inactive?.size) notifyMeta();
+      return result;
+    };
     const parsed = parseDraftInputs(state.fields, configuration, true);
-    if (parsed.configuration?.methodType !== 'ScanningQuant' && parsed.configuration?.methodType !== 'WavelengthQuant') return null;
+    if (parsed.configuration?.methodType !== 'ScanningQuant' && parsed.configuration?.methodType !== 'WavelengthQuant') return setProjection(null);
     try {
       const result = await api.previewCalibration({
         name: '校准预览', description: null, scanningQuantDecimalText: parsed.scanningQuantDecimalText,
@@ -1182,11 +1244,11 @@ export function createMethodEditorController(
         configuration: { ...parsed.configuration, calibration: parsed.configuration.calibration ?? defaultCalibration,
           accessories: undefined, processing: undefined },
       }, signal);
-      return signal.aborted || store.getState().editSeq !== state.editSeq ? null : {
+      return setProjection({
         calibrationPreview: result.calibrationPreview, effectiveSampleConcentrations: result.effectiveSampleConcentrations,
-      };
+      });
     } catch {
-      return null;
+      return setProjection(null);
     }
   }
 
@@ -1195,7 +1257,9 @@ export function createMethodEditorController(
     commitPendingEdit();
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || state.busy !== null) return null;
-    const parsed = parseDraftInputs(state.fields, state.detail.configuration);
+    const calibrationSnapshot = currentCalibrationSnapshot(state);
+    const effective = calibrationSnapshot?.result?.effectiveSampleConcentrations ?? undefined;
+    const parsed = parseDraftInputs(state.fields, state.detail.configuration, false, effective);
     if (!parsed.configuration) {
       const result = diagnostics(parsed.issues);
       store.setState({
@@ -1243,7 +1307,7 @@ export function createMethodEditorController(
     if (!guardStagedEditors()) return null;
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || state.busy !== null) return null;
-    if (isMethodDirty(state.detail, state.fields)) {
+    if (isMethodDirty(state.detail, state.fields, currentCalibrationSnapshot(state)?.result?.effectiveSampleConcentrations ?? undefined)) {
       store.setState({ actionError: '存在未保存的草稿更改，请先保存草稿后再执行显式发布。' });
       return null;
     }
@@ -1537,13 +1601,13 @@ export function createMethodEditorController(
       const state = store.getState();
       if (state.busy !== null || state.loadState === 'loading') return 'saving';
       if (state.equationText || state.formatTable?.dirty) return 'resolve-edit';
-      return state.loadState === 'ready' && isMethodDirty(state.detail, state.fields) ? 'dirty' : 'clean';
+      return state.loadState === 'ready' && isMethodDirty(state.detail, state.fields, currentCalibrationSnapshot(state)?.result?.effectiveSampleConcentrations ?? undefined) ? 'dirty' : 'clean';
     },
     save: () => {
       if (!guardStagedEditors()) return Promise.resolve(false);
       const state = store.getState();
       if (state.loadState !== 'ready' || !state.detail) return Promise.resolve(false);
-      if (!isMethodDirty(state.detail, state.fields)) return Promise.resolve(true);
+      if (!isMethodDirty(state.detail, state.fields, currentCalibrationSnapshot(state)?.result?.effectiveSampleConcentrations ?? undefined)) return Promise.resolve(true);
       return saveDraft();
     },
     release: () => {

@@ -3,14 +3,18 @@ import {
   MethodCommandError,
   type Lambda35PeakCapabilities,
   type MethodApiClient,
+  type SaveMethodDraftPayload,
+  type ValidateMethodPayload,
   type MethodValidationResult,
   type MethodScanPreview,
   type WavelengthScanMethodDetail,
   type WavelengthScanMethodRevision,
 } from './methodApi';
-import { createMethodEditorController, getMethodDraftIssues, readMethodLibraryClone, scanConfiguration, type ScanMethodDetail } from './methodEditorStore';
+import { createMethodEditorController, currentCalibrationSnapshot, getMethodDraftIssues, readMethodLibraryClone, scanConfiguration, type ScanMethodDetail } from './methodEditorStore';
 import { addSampleRow, EMPTY_SAMPLE_TEMPLATE } from './methodSampleTemplate';
 import { defaultScanningQuant } from './scanningQuantDraft';
+import { defaultCalibration, responseField, setStandard } from './calibrationDraft';
+import type { SampleTemplate } from './methodSampleTemplate';
 import { newProcessingStep } from './processing/processingChains';
 import { saveDocumentSession } from '../../workbench/sessions/useDocumentSessions';
 
@@ -71,6 +75,115 @@ function makeMethodDetail(overrides: Partial<ScanMethodDetail> = {}): ScanMethod
     ...overrides,
   };
 }
+
+describe('prepared Single Standard calibration ownership', () => {
+  it.each([
+    ['DissolvedSolid', 'ScanningQuant'], ['DissolvedSolid', 'WavelengthQuant'],
+    ['DissolvedAndDilution', 'ScanningQuant'], ['DissolvedAndDilution', 'WavelengthQuant'],
+  ] as const)('recovers off-level partial text for %s %s without accepting selected or unproven input', async (preparationMode, methodType) => {
+    const wavelengthId = crypto.randomUUID();
+    const [a, repeat, b] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()] as const;
+    const sampleTemplate: SampleTemplate = { columns: [], preparationMode, rows: [a, repeat, b].map((id, i) => ({
+      id, sampleId: id, type: 'Standard', concentration: String(77 + i), values: {},
+      groupId: null, description: null, comments: null, factor: null,
+      dissolvedSolid: { weightMg: i === 2 ? '20.0000' : '10.0000', preparationVolumeMl: '5.00',
+        ...(preparationMode === 'DissolvedAndDilution' ? { dilution: { aliquotVolumeMl: '2.50', finalVolumeMl: '5.000' } } : {}) },
+    })) };
+    const quant = { componentName: 'Synthetic assay', concentrationUnit: 'mg/mL', ordinateMode: 'Wavelength', baselineMode: 'None' };
+    const calibration = { ...defaultCalibration, standardLevel: '99.000', standards: [a, repeat, b].map((rowId, i) =>
+      ({ rowId, response: ['0.500', '0.600', '1.000'][i]!, excluded: false })) };
+    const shared = { schemaVersion: 1, instrumentModel: 'Lambda 365+', calibration, sampleTemplate };
+    const configuration: WavelengthScanMethodDetail['configuration'] = methodType === 'ScanningQuant'
+      ? { ...shared, methodType, quant: { ...quant, signalStartNm: '260', signalEndNm: null, basePoint1Nm: null, basePoint2Nm: null }, analyticalWavelengthNm: 260,
+        acquisition: { startWavelengthNm: 200, endWavelengthNm: 400, intervalNm: 1, speedNmPerMin: 480 } }
+      : { ...shared, methodType, quant: { ...quant, signalEndWavelengthId: null, basePoint1WavelengthId: null, basePoint2WavelengthId: null },
+        analyticalWavelengthId: wavelengthId, wavelengths: [{ id: wavelengthId, wavelengthNm: 562 }] };
+    const source: WavelengthScanMethodDetail = { ...makeMethodDetail(), configuration,
+      ...(methodType === 'ScanningQuant' ? { scanningQuantDecimalText: {
+        startWavelengthNm: '200', endWavelengthNm: '400', intervalNm: '1', speedNmPerMin: '480', analyticalWavelengthNm: '260' } }
+        : { wavelengthDecimalText: [{ id: wavelengthId, text: '562' }] }) };
+    const level = preparationMode === 'DissolvedAndDilution' ? '1' : '2';
+    const offLevel = preparationMode === 'DissolvedAndDilution' ? '2' : '4';
+    const effective = { [a]: level, [repeat]: level, [b]: offLevel };
+    const reply: MethodValidationResult = { isValid: true, expectedPointCount: null, effectiveLampSwitchWavelengthNm: null,
+      issues: [], effectiveSampleConcentrations: effective };
+    const preview = vi.fn(async (_: ValidateMethodPayload) => reply);
+    const save = vi.fn(async (_: string, payload: SaveMethodDraftPayload) => ({
+      ...source, draftVersion: 2, configuration: payload.configuration,
+    }));
+    const validate = vi.fn(async (_: string, _payload: ValidateMethodPayload) => reply);
+    const api: MethodApiClient = { getCapabilities: vi.fn(async () => ({ ...capabilitiesFixture,
+      quantDissolvedSolidPreparationVersion: 1, quantDissolvedAndDilutionPreparationVersion: 1 })),
+    getMethod: vi.fn(async () => source), create: vi.fn(), list: vi.fn(), saveDraft: save, validate,
+    publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(), previewCalibration: preview };
+    const c = createMethodEditorController(source.methodId, api);
+    const state = c.store.getState;
+    const fields = () => state().fields.calibration!;
+    const request = () => c.requestCalibrationPreview(new AbortController().signal);
+    const change = (id: string, response: string) => c.setField('calibration', setStandard(fields(), id, { response }));
+    await c.load();
+    expect(state().loadState).toBe('ready');
+    change(b, '1e-');
+    expect(await request()).toBeNull();
+    expect(preview).not.toHaveBeenCalled(); // Multi behavior is unchanged.
+    c.setField('calibration', { ...fields(), type: 'SingleStandard' });
+    expect(await c.saveDraft()).toBe(false);
+    expect(await c.validate()).toMatchObject({ isValid: false, issues: [{ field: responseField(b) }] });
+    expect(save).not.toHaveBeenCalled(); expect(validate).not.toHaveBeenCalled();
+    let resolve!: (result: MethodValidationResult) => void;
+    preview.mockImplementationOnce(() => new Promise(r => { resolve = r; }));
+    const stale = request();
+    c.setField('calibration', { ...fields(), standardLevel: offLevel });
+    resolve(reply);
+    expect(await stale).toBeNull();
+    expect(currentCalibrationSnapshot(state())).toBeNull();
+    expect(await c.saveDraft()).toBe(false);
+    await request();
+    expect(await c.saveDraft()).toBe(false); // Current proof selects the unfinished row.
+    expect(save).not.toHaveBeenCalled();
+    c.setField('calibration', { ...fields(), standardLevel: '99.000' }); // First valid level fallback.
+    preview.mockResolvedValueOnce({ ...reply, effectiveSampleConcentrations: { [a]: level, [repeat]: level } });
+    await request();
+    expect(await c.saveDraft()).toBe(false); // An absent effective row is unclassified, not off-level proof.
+    change(repeat, '2e-');
+    await request();
+    expect(await c.saveDraft()).toBe(false); // Every replicate at the selected level stays active.
+    expect(state().fieldErrors[responseField(repeat)]).toBeTruthy();
+    const projected = preview.mock.lastCall![0].configuration;
+    expect(projected).toMatchObject({ calibration: { standardLevel: '99.000', standards: [{ rowId: a, response: '0.500' }] } });
+    expect('calibration' in projected && projected.calibration?.standards).toHaveLength(1);
+    change(repeat, '0.600');
+    expect(await c.saveDraft()).toBe(false); // Edits invalidate the old proof even if the level is unchanged.
+    expect(state().actionError).toBeTruthy();
+    expect(await c.publish()).toBeNull();
+    const unrelated = state().actionError;
+    expect(unrelated).toContain('存在未保存');
+    await request();
+    expect(state().actionError).toBe(unrelated);
+    expect(state().fieldErrors[responseField(b)]).toBeUndefined();
+    c.setField('calibration', { ...fields(), standardLevel: '99.00' });
+    c.setField('calibration', { ...fields(), standardLevel: '99.000' });
+    expect(await c.saveDraft()).toBe(false);
+    expect(state().actionError).toBeTruthy();
+    await request();
+    expect(state().actionError).toBe('');
+    expect(state().fieldErrors[responseField(b)]).toBeUndefined();
+    expect(state().currentValidation).toBeNull(); // The candidate did not run explicit Validate.
+    expect(await c.validate()).toMatchObject({ isValid: true });
+    expect(await c.saveDraft()).toBe(true);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save.mock.lastCall![1].configuration).toMatchObject({ calibration: {
+      standardLevel: '99.000', standards: [{ rowId: a, response: '0.500' }, { rowId: repeat, response: '0.600' }, { rowId: b, response: '1.000' }],
+    } });
+    expect(fields().standards.find(row => row.rowId === b)?.response).toBe('1e-');
+    expect(c.session.closeState()).toBe('clean');
+    c.setField('calibration', { ...fields(), standardLevel: offLevel });
+    await request();
+    expect(await c.saveDraft()).toBe(false);
+    expect(state().fieldErrors[responseField(b)]).toBeTruthy();
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+});
 
 async function formulaFixture() {
   const first = newProcessingStep('Equation', []);

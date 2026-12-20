@@ -51,6 +51,10 @@ describe('Method sample group count', () => {
     const update = (change: Partial<typeof sibling>) => ({ ...base, rows: base.rows.map(row => row === sibling ? { ...row, ...change } : row) });
     for (const row of [{ ...selection }, base.rows[0]!, base.rows[2]!, base.rows[4]!])
       expect(appendOrdinarySampleMember(base, row)).toBeUndefined();
+    const dilutedDormant = { ...base, rows: base.rows.map((row, i) => i === 3 ? {
+      ...row, dissolvedSolid: { weightMg: null, preparationVolumeMl: null, dilution: { aliquotVolumeMl: null, finalVolumeMl: null } },
+    } : row) };
+    expect(appendOrdinarySampleMember(dilutedDormant, dilutedDormant.rows[3]!)).toBeUndefined();
     for (const template of [update({ type: 'Control' }), update({ sampleId: 'Different' }), update({ id: selection.id.toUpperCase() }),
       update({ id: '' }), { ...base, preparationMode: 'DissolvedSolid' }])
       expect(appendOrdinarySampleMember(template, selection)).toBeUndefined();

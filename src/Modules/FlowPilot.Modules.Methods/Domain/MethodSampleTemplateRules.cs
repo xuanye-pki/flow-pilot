@@ -63,7 +63,7 @@ internal static class MethodSampleTemplateRules
         var groupRows = new Dictionary<Guid, MethodSampleTemplateRow>();
         var displayIds = new Dictionary<string, Guid>(StringComparer.Ordinal);
         var quantitative = configuration is ScanningQuantMethodConfiguration or WavelengthQuantMethodConfiguration;
-        var usesPreparation = template.PreparationMode == MethodSamplePreparationRules.DissolvedSolid;
+        var usesPreparation = MethodSamplePreparationRules.IsDerived(template.PreparationMode);
         if (template.Display is { } display)
             ValidateDisplay(display, columns, quantitative, !quantitative && configuration is not TimeDriveMethodConfiguration, Issue);
         if (template.Rows is null)

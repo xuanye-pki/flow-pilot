@@ -22,7 +22,7 @@ import {
   calibrationField, responseField, setStandard, standardLevels, standardRows, validCalibrationLimit,
   type CalibrationFields, type CalibrationLimitInput, type CalibrationPreview,
 } from './calibrationDraft';
-import { usesDissolvedSolid, type EffectiveSampleConcentrations, type SampleTemplate } from './methodSampleTemplate';
+import { usesPreparedConcentration, type EffectiveSampleConcentrations, type SampleTemplate } from './methodSampleTemplate';
 
 use([LineChart, ScatterChart, GridComponent, TooltipComponent, CanvasRenderer]);
 
@@ -138,7 +138,7 @@ export function MethodCalibrationSection({ value, onChange, inputRef, feedback, 
   previewReady: boolean;
   effective?: EffectiveSampleConcentrations;
 }) {
-  const dissolved = usesDissolvedSolid(template);
+  const dissolved = usesPreparedConcentration(template);
   const rows = standardRows(template, value, effective);
   const { levels, selected } = standardLevels(rows, value);
   const single = value.type === 'SingleStandard';

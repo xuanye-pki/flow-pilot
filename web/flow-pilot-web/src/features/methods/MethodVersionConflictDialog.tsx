@@ -277,7 +277,8 @@ export function buildConflictComparisonRows(
     { key: 'description', label: '方法说明', format: (f: MethodFormFields) => formatOptionalText(f.description) },
     ...([baseFields, serverFields, workingFields].some(f => f.sampleTemplate?.preparationMode) ? [{
       key: 'preparationMode', label: '样品制备方式',
-      format: (f: MethodFormFields) => f.sampleTemplate?.preparationMode === 'DissolvedSolid' ? '溶解固体' :
+      format: (f: MethodFormFields) => f.sampleTemplate?.preparationMode === 'DissolvedAndDilution' ? '溶解固体加稀释' :
+        f.sampleTemplate?.preparationMode === 'DissolvedSolid' ? '溶解固体' :
         f.sampleTemplate?.preparationMode === 'Concentration' ? '手工浓度（保留制备配置）' : '手工浓度',
     }] : []),
     ...(localBase.configuration.methodType === 'ThermalDenaturation' ? [{

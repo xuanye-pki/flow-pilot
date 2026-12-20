@@ -6,7 +6,7 @@ import {
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import { MethodSampleGrid } from './MethodSampleGrid';
 import { samplePasteColumns, type PasteColumn } from './methodSamplePaste';
-import { dissolvedSolidUnit, isQuant, type EffectiveSampleConcentrations, type SamplePreparationMode, type SampleTemplate } from './methodSampleTemplate';
+import { dissolvedSolidUnit, isDerivedPreparation, isQuant, samplePreparationLabels, type EffectiveSampleConcentrations, type SamplePreparationMode, type SampleTemplate } from './methodSampleTemplate';
 import type { SamplerLayout } from './methodAutoSampler';
 import { configurableSampleColumn, displaySampleNumber, projectSampleColumns, requiredDisplayColumn,
   type SampleColumnDisplay, type SampleTableDisplay } from './sampleTableDisplay';
@@ -50,7 +50,7 @@ type Props = {
   autoSampler?: SamplerLayout;
   targetTemperature?: number | null;
   cellSlots?: readonly number[];
-  preparation?: { concentrationUnit: string; effective?: EffectiveSampleConcentrations };
+  preparation?: { concentrationUnit: string; supportsDilution?: boolean; effective?: EffectiveSampleConcentrations };
   onClose: () => void;
 } & (
   | { frozenRevision: number; stale?: never; notice?: never; onDirty?: never; onApply?: never }
@@ -74,10 +74,15 @@ export function MethodSampleDisplayWorkspace({
   const definition = columns.find((item) => item.id === selected);
   const definitions = new Map(columns.map((item) => [item.id, item]));
   const display: SampleTableDisplay = { columns: draft.map(preference) };
-  const [initialMode] = useState<SamplePreparationMode>(() => template.preparationMode === 'DissolvedSolid' ? 'DissolvedSolid' : 'Concentration');
+  const [initialMode] = useState<SamplePreparationMode>(() => {
+    if (template.preparationMode === 'DissolvedSolid' || template.preparationMode === 'DissolvedAndDilution') return template.preparationMode;
+    return 'Concentration';
+  });
   const [draftMode, setDraftMode] = useState(initialMode);
   const modeChanged = !!preparation && draftMode !== initialMode;
   const unsupportedUnit = preparation?.concentrationUnit !== dissolvedSolidUnit;
+  const cannotChoosePreparation = (mode: SamplePreparationMode) =>
+    (isDerivedPreparation(mode) && unsupportedUnit) || (mode === 'DissolvedAndDilution' && !preparation?.supportsDilution);
   const formatDirty = isPending(initial, draft);
   const dirty = !readOnly && (formatDirty || modeChanged);
   const invalid = readOnly ? undefined : draft.find(invalidDigits);
@@ -104,7 +109,7 @@ export function MethodSampleDisplayWorkspace({
     setDraft(next);
   }
   function stagePreparation(next: SamplePreparationMode) {
-    if (!onDirty || !preparation || stale || (next === 'DissolvedSolid' && unsupportedUnit)) return;
+    if (!onDirty || !preparation || stale || cannotChoosePreparation(next)) return;
     onDirty(formatDirty || next !== initialMode);
     setDraftMode(next);
   }
@@ -133,7 +138,7 @@ export function MethodSampleDisplayWorkspace({
       </div>
       <div className="wb-command-bar">
         <Button variant="outlined" onClick={close}>{readOnly ? '关闭' : '取消'}</Button>
-        {onApply && <Button variant="contained" disabled={!dirty || !!invalid || stale || (modeChanged && draftMode === 'DissolvedSolid' && unsupportedUnit)}
+        {onApply && <Button variant="contained" disabled={!dirty || !!invalid || stale || (modeChanged && cannotChoosePreparation(draftMode))}
           onClick={() => modeChanged ? onApply(formatDirty ? display : undefined, draftMode) : onApply(display)}>应用格式</Button>}
       </div>
     </header>
@@ -175,10 +180,17 @@ export function MethodSampleDisplayWorkspace({
               <TextField select label="制备方式" size="small" value={draftMode} disabled={stale}
                 onChange={event => stagePreparation(event.target.value as SamplePreparationMode)}
                 helperText={unsupportedUnit
-                  ? '溶解固体仅适用于 mg/mL；请先在比尔定律定量中设置单位。'
-                  : '使用重量 (mg) ÷ 制备体积 (mL)；手工浓度不会被改写。'}>
-                <MenuItem value="Concentration">手工浓度</MenuItem>
-                <MenuItem value="DissolvedSolid" disabled={unsupportedUnit}>溶解固体</MenuItem>
+                  ? '制备计算仅适用于 mg/mL；请先在比尔定律定量中设置单位。'
+                  : draftMode === 'DissolvedAndDilution'
+                    ? '使用重量 (mg) ÷ 制备体积 (mL) ×（取液体积 ÷ 终体积）；手工浓度不会被改写。'
+                    : draftMode === 'DissolvedSolid'
+                      ? '使用重量 (mg) ÷ 制备体积 (mL)；手工浓度不会被改写。'
+                      : '直接使用手工浓度。'}>
+                <MenuItem value="Concentration">{samplePreparationLabels.Concentration}</MenuItem>
+                <MenuItem value="DissolvedSolid" disabled={unsupportedUnit}>{samplePreparationLabels.DissolvedSolid}</MenuItem>
+                {preparation.supportsDilution && <MenuItem value="DissolvedAndDilution" disabled={unsupportedUnit}>
+                  {samplePreparationLabels.DissolvedAndDilution}
+                </MenuItem>}
               </TextField>
             </>}
             <Typography variant="h2">列显示设置</Typography>

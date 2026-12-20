@@ -14,7 +14,7 @@ import { samplerRowField, sampleSamplerValue, type SamplerLayout } from './metho
 import { SAMPLE_TEMPERATURE } from './methodTemperature';
 import { samplePasteColumns, type SamplePasteAnchor } from './methodSamplePaste';
 import { configurableSampleColumn, displaySampleNumber, projectSampleColumns } from './sampleTableDisplay';
-import { SAMPLE_PATH, sampleConcentrationMissing, sampleGroupId, usesDissolvedSolid, type EffectiveSampleConcentrations, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
+import { SAMPLE_PATH, sampleConcentrationMissing, sampleGroupId, usesPreparedConcentration, type EffectiveSampleConcentrations, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
 
 const modules = [
   CellApiModule, CellStyleModule, ClientSideRowModelModule, RowDragModule, RowSelectionModule, ScrollApiModule,
@@ -61,7 +61,7 @@ export function MethodSampleGrid({
 }: MethodSampleGridProps) {
   const gridTheme = useWorkbenchGrid(false);
   const preview = previewSelectedColumn !== undefined;
-  const dissolved = quantified && usesDissolvedSolid(template);
+  const dissolved = quantified && usesPreparedConcentration(template);
   const apiRef = useRef<GridApi<SampleRow> | null>(null);
   const flushing = useRef(false);
   const focusedPasteIssue = useRef<Required<SamplePasteAnchor> | undefined>(undefined);

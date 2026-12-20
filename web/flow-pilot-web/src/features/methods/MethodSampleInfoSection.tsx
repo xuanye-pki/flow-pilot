@@ -25,7 +25,7 @@ import Typography from '@mui/material/Typography';
 import {
   addSampleRow, changeSampleGroup, COLUMN_KINDS, duplicateSampleGroup, editSampleRow, EMPTY_SAMPLE_TEMPLATE, isQuant, isRepeatable,
   countSampleGroups, MAX_SAMPLE_GROUP_COUNT, moveSampleGroup, planSampleGroupResize, removeSampleColumn, removeSampleGroup,
-  SAMPLE_PATH, SAMPLE_TYPES, sampleConcentrationMissing, sampleGroupId, sampleRoleRequiresConcentration, usesDissolvedSolid,
+  SAMPLE_PATH, SAMPLE_TYPES, sampleConcentrationMissing, sampleGroupId, sampleRoleRequiresConcentration, usesPreparedConcentration,
   type EffectiveSampleConcentrations,
   type SampleColumn, type SampleRow, type SampleTemplate,
 } from './methodSampleTemplate';
@@ -69,7 +69,8 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   const template = value ?? EMPTY_SAMPLE_TEMPLATE;
   const readOnly = !onChange;
   const quantified = isQuant(methodType);
-  const dissolved = quantified && usesDissolvedSolid(template);
+  const dissolved = quantified && usesPreparedConcentration(template);
+  const dilution = quantified && template.preparationMode === 'DissolvedAndDilution';
   const factorVisible = !quantified && methodType !== 'TimeDrive';
   const ref = useRef<HTMLDivElement>(null);
   const inspectorRef = useRef<HTMLDivElement>(null);
@@ -561,6 +562,19 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                 required: dissolved && sampleRoleRequiresConcentration(row.type), value: row.dissolvedSolid?.[field] ?? '',
                 onChange: event => onChange?.(editSampleRow(template, row, {
                   dissolvedSolid: { weightMg: null, preparationVolumeMl: null, ...row.dissolvedSolid, [field]: event.target.value },
+                })),
+              });
+            })}
+            {quantified && (['aliquotVolumeMl', 'finalVolumeMl'] as const).map(field => {
+              const path = activeRowPath + '.dissolvedSolid.dilution.' + field;
+              if (!dilution && !fieldErrors[path]) return null;
+              return input(field === 'aliquotVolumeMl' ? '取液体积 (mL)' : '终体积 (mL)', path, {
+                required: dilution && sampleRoleRequiresConcentration(row.type), value: row.dissolvedSolid?.dilution?.[field] ?? '',
+                onChange: event => onChange?.(editSampleRow(template, row, {
+                  dissolvedSolid: {
+                    weightMg: null, preparationVolumeMl: null, ...row.dissolvedSolid,
+                    dilution: { aliquotVolumeMl: null, finalVolumeMl: null, ...row.dissolvedSolid?.dilution, [field]: event.target.value },
+                  },
                 })),
               });
             })}

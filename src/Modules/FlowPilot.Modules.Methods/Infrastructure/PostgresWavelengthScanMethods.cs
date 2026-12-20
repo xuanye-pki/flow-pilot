@@ -294,6 +294,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             ReferenceAutoSampler = MethodAutoSamplerRules.GetCapability(MethodConfigurationRules.ScanModel),
             ReferenceFluidics = MethodFluidicRules.GetCapability(MethodConfigurationRules.ScanModel),
             QuantDissolvedSolidPreparationVersion = 1,
+            QuantDissolvedAndDilutionPreparationVersion = 1,
         };
 
     public ReferenceScanProfile? GetReferenceScanProfile(string instrumentModel) =>
@@ -336,11 +337,12 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         return issue is null ? PeltierDecimalWire.Read(normalized, peltier) : (normalized, issue);
     }
 
-    public MethodValidationResult ValidateDraft(ValidateMethodDraftRequest request, bool supportsPreparationV1 = false)
+    public MethodValidationResult ValidateDraft(ValidateMethodDraftRequest request, MethodPreparationSupport preparationSupport = MethodPreparationSupport.None)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (!supportsPreparationV1 && request.Configuration is { SampleTemplate.RequiresPreparationClient: true })
-            return new(false, null, null, [MethodSamplePreparationRules.UpgradeRequired]);
+        if (request.Configuration is { SampleTemplate: { } template } &&
+            MethodSamplePreparationRules.ClientIssue(template, preparationSupport) is { } unsupported)
+            return new(false, null, null, [unsupported]);
         var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText, request.ScanningQuantDecimalText, request.ThermalDecimalText, request.SipperDecimalText, request.AutoSamplerDecimalText, request.PeltierDecimalText);
         return precisionIssue is null
             ? MethodConfigurationRules.Validate(request.Name?.Trim(), request.Description?.Trim(), configuration)
@@ -386,10 +388,11 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
     }
 
     public async Task<CreateWavelengthScanMethodResult> CreateAsync(CreateMethodDraftRequest request, CancellationToken ct = default, string? updatedBy = null,
-        MethodVerifiedPrincipal? principal = null, bool supportsPreparationV1 = false)
+        MethodVerifiedPrincipal? principal = null, MethodPreparationSupport preparationSupport = MethodPreparationSupport.None)
     {
-        if (!supportsPreparationV1 && request.Configuration is { SampleTemplate.RequiresPreparationClient: true })
-            return new(Issues: [MethodSamplePreparationRules.UpgradeRequired]);
+        if (request.Configuration is { SampleTemplate: { } template } &&
+            MethodSamplePreparationRules.ClientIssue(template, preparationSupport) is { } unsupported)
+            return new(Issues: [unsupported]);
         if (request.RequestId == Guid.Empty)
             return new(Issues: [new("requestId", "InvalidRequestId", "必须提供有效的保存请求标识。")]);
 
@@ -531,10 +534,11 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         SaveMethodDraftRequest request,
         CancellationToken ct = default,
         string? updatedBy = null,
-        bool supportsPreparationV1 = false)
+        MethodPreparationSupport preparationSupport = MethodPreparationSupport.None)
     {
-        if (!supportsPreparationV1 && request.Configuration is { SampleTemplate.RequiresPreparationClient: true })
-            return new(Issues: [MethodSamplePreparationRules.UpgradeRequired]);
+        if (request.Configuration is { SampleTemplate: { } template } &&
+            MethodSamplePreparationRules.ClientIssue(template, preparationSupport) is { } unsupported)
+            return new(Issues: [unsupported]);
 
         var normalizedName = request.Name?.Trim() ?? string.Empty;
         var normalizedDescription = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
@@ -548,16 +552,21 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
 
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
-        // A v1 client can submit an otherwise valid whole draft without the prepared fields.
-        // Read only when the marker was omitted; the existing expected-version predicate is
-        // still the commit guard if another writer opts in after this check.
-        if (configuration is ScanningQuantMethodConfiguration or WavelengthQuantMethodConfiguration
-            && configuration.SampleTemplate?.PreparationMode is null)
+        // Old clients can submit a valid whole draft missing newer fields even if their own
+        // preparation marker is intact. The expected-version predicate still guards the write
+        // against a concurrent opt-in after this check.
+        var omittedPreparation = configuration.SampleTemplate?.PreparationMode is null;
+        if ((configuration is ScanningQuantMethodConfiguration or WavelengthQuantMethodConfiguration)
+            && (omittedPreparation || preparationSupport < MethodPreparationSupport.DissolvedAndDilution))
         {
             var current = await ReadMethodRowAsync(connection, methodId, ct);
             if (current is { ArchivedAtUtc: null } && current.DraftVersion == request.ExpectedDraftVersion &&
-                Deserialize<MethodConfiguration>(current.DraftConfigurationJson).SampleTemplate?.RequiresPreparationClient == true)
-                return new(Issues: [supportsPreparationV1 ? MethodSamplePreparationRules.MissingMarker : MethodSamplePreparationRules.UpgradeRequired]);
+                Deserialize<MethodConfiguration>(current.DraftConfigurationJson).SampleTemplate is { RequiresPreparationClient: true } currentTemplate)
+            {
+                var issue = MethodSamplePreparationRules.ClientIssue(currentTemplate, preparationSupport);
+                if (issue is not null) return new(Issues: [issue]);
+                if (omittedPreparation) return new(Issues: [MethodSamplePreparationRules.MissingMarker]);
+            }
         }
 
         await using var transaction = await connection.BeginTransactionAsync(ct);
@@ -624,7 +633,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         Guid methodId,
         ValidateMethodDraftRequest? request = null,
         CancellationToken ct = default,
-        bool supportsPreparationV1 = false)
+        MethodPreparationSupport preparationSupport = MethodPreparationSupport.None)
     {
         await using var connection = new NpgsqlConnection(connectionString);
         var row = await ReadMethodRowAsync(connection, methodId, ct);
@@ -635,9 +644,10 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         }
 
         var saved = Deserialize<MethodConfiguration>(row.DraftConfigurationJson);
-        if (saved.SampleTemplate?.RequiresPreparationClient == true)
+        if (saved.SampleTemplate is { RequiresPreparationClient: true } savedTemplate)
         {
-            if (!supportsPreparationV1) return new(false, null, null, [MethodSamplePreparationRules.UpgradeRequired]);
+            if (MethodSamplePreparationRules.ClientIssue(savedTemplate, preparationSupport) is { } unsupported)
+                return new(false, null, null, [unsupported]);
             if (request is not null && request.Configuration?.SampleTemplate?.PreparationMode is null)
                 return new(false, null, null, [MethodSamplePreparationRules.MissingMarker]);
         }
@@ -645,7 +655,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             return MethodConfigurationRules.Validate(row.Name, row.Description, saved);
         if (request.Configuration?.Type != saved.Type || request.Configuration.InstrumentModel != saved.InstrumentModel)
             return new(false, null, null, [new("configuration", "MethodConfigurationIdentityMismatch", "已保存方法的仪器型号和方法类型不能更改。")]);
-        return ValidateDraft(request, supportsPreparationV1);
+        return ValidateDraft(request, preparationSupport);
     }
 
     public async Task<PublishWavelengthScanMethodResult> PublishAsync(

@@ -2,6 +2,13 @@ using System.Text.Json.Serialization;
 
 namespace FlowPilot.Modules.Methods.Contracts;
 
+public enum MethodPreparationSupport
+{
+    None,
+    DissolvedSolid,
+    DissolvedAndDilution,
+}
+
 // These identities belong to the method template. A runtime sample is owned by Samples.
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MethodSampleTemplate(
@@ -12,8 +19,14 @@ public sealed record MethodSampleTemplate(
 {
     // Once opted in, even manual mode can hold dormant data that old clients must not drop.
     [JsonIgnore]
-    public bool RequiresPreparationClient => PreparationMode is not null ||
-        Rows?.Any(row => row?.DissolvedSolid is not null) == true;
+    public bool RequiresPreparationClient => RequiredPreparationSupport != MethodPreparationSupport.None;
+
+    [JsonIgnore]
+    public MethodPreparationSupport RequiredPreparationSupport =>
+        PreparationMode == "DissolvedAndDilution" || Rows?.Any(row => row?.DissolvedSolid?.Dilution is not null) == true
+            ? MethodPreparationSupport.DissolvedAndDilution
+            : PreparationMode is not null || Rows?.Any(row => row?.DissolvedSolid is not null) == true
+                ? MethodPreparationSupport.DissolvedSolid : MethodPreparationSupport.None;
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -45,7 +58,12 @@ public sealed record MethodSampleTemplateRow(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodDissolvedSolidInputs? DissolvedSolid = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record MethodDissolvedSolidInputs(string? WeightMg, string? PreparationVolumeMl);
+public sealed record MethodDissolvedSolidInputs(
+    string? WeightMg, string? PreparationVolumeMl,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodDilutionInputs? Dilution = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record MethodDilutionInputs(string? AliquotVolumeMl, string? FinalVolumeMl);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MethodSampleSipper(

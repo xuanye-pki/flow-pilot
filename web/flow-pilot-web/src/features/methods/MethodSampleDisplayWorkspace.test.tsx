@@ -37,6 +37,27 @@ describe('Format Table workspace', () => {
     expect(props.onApply).toHaveBeenCalledExactlyOnceWith(undefined, 'DissolvedSolid');
   });
 
+  it('keeps Solid available on V1 and exposes dilution only with the new capability', async () => {
+    const user = userEvent.setup();
+    const props = { ...fixture(), methodType: 'WavelengthQuant' };
+    const preparation = { concentrationUnit: 'mg/mL' };
+    const page = render(<MethodSampleDisplayWorkspace {...props} preparation={preparation} />);
+    const open = () => fireEvent.keyDown(screen.getByRole('combobox', { name: '制备方式' }), { key: 'ArrowDown' });
+    open();
+    const solid = await screen.findByRole('option', { name: /^溶解固体$/u });
+    expect(solid).not.toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByRole('option', { name: /^溶解固体加稀释$/u })).toBeNull();
+    await user.click(solid);
+    expect(screen.getByText('使用重量 (mg) ÷ 制备体积 (mL)；手工浓度不会被改写。')).toBeVisible();
+    page.rerender(<MethodSampleDisplayWorkspace {...props} preparation={{ ...preparation, supportsDilution: true }} />);
+    open();
+    await user.click(await screen.findByRole('option', { name: /^溶解固体加稀释$/u }));
+    expect(screen.getByText('使用重量 (mg) ÷ 制备体积 (mL) ×（取液体积 ÷ 终体积）；手工浓度不会被改写。')).toBeVisible();
+    expect(props.onApply).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '应用格式' }));
+    expect(props.onApply).toHaveBeenCalledExactlyOnceWith(undefined, 'DissolvedAndDilution');
+  });
+
   it('keeps a numeric setting local and locates its invalid field across column selection', async () => {
     const user = userEvent.setup();
     const props = fixture();

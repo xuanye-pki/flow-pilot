@@ -1091,6 +1091,7 @@ export interface components {
       referenceAutoSampler?: null | components["schemas"]["ReferenceAutoSamplerCapability"];
       referenceFluidics?: null | components["schemas"]["ReferenceFluidicsCapability"];
       quantDissolvedSolidPreparationVersion?: null | number;
+      quantDissolvedAndDilutionPreparationVersion?: null | number;
     };
     Lambda35PeakMeasurementModeCapability: {
       value: string;
@@ -1291,9 +1292,14 @@ export interface components {
       processing?: null | components["schemas"]["MethodProcessingConfiguration"];
       accessories?: null | components["schemas"]["MethodAccessories"];
     };
+    MethodDilutionInputs: {
+      aliquotVolumeMl: null | string;
+      finalVolumeMl: null | string;
+    };
     MethodDissolvedSolidInputs: {
       weightMg: null | string;
       preparationVolumeMl: null | string;
+      dilution?: null | components["schemas"]["MethodDilutionInputs"];
     };
     MethodDraftConflict: {
       code: string;
@@ -4027,6 +4033,7 @@ export interface operations {
       query?: never;
       header?: {
         "X-FlowPilot-Quant-Preparation"?: string;
+        "X-FlowPilot-Quant-Dilution"?: string;
       };
       path: {
         requestId: string;
@@ -4306,6 +4313,7 @@ export interface operations {
       query?: never;
       header?: {
         "X-FlowPilot-Quant-Preparation"?: string;
+        "X-FlowPilot-Quant-Dilution"?: string;
       };
       path: {
         methodId: string;
@@ -4477,6 +4485,7 @@ export interface operations {
       query?: never;
       header?: {
         "X-FlowPilot-Quant-Preparation"?: string;
+        "X-FlowPilot-Quant-Dilution"?: string;
       };
       path?: never;
       cookie?: never;
@@ -4526,6 +4535,7 @@ export interface operations {
       query?: never;
       header?: {
         "X-FlowPilot-Quant-Preparation"?: string;
+        "X-FlowPilot-Quant-Dilution"?: string;
       };
       path?: never;
       cookie?: never;
@@ -4551,6 +4561,7 @@ export interface operations {
       query?: never;
       header?: {
         "X-FlowPilot-Quant-Preparation"?: string;
+        "X-FlowPilot-Quant-Dilution"?: string;
       };
       path: {
         methodId: string;
@@ -4602,6 +4613,7 @@ export interface operations {
       query?: never;
       header?: {
         "X-FlowPilot-Quant-Preparation"?: string;
+        "X-FlowPilot-Quant-Dilution"?: string;
       };
       path: {
         methodId: string;
@@ -4637,6 +4649,7 @@ export interface operations {
       query?: never;
       header?: {
         "X-FlowPilot-Quant-Preparation"?: string;
+        "X-FlowPilot-Quant-Dilution"?: string;
       };
       path: {
         methodId: string;

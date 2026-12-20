@@ -124,7 +124,7 @@ async function withReceipt<T>(write: () => Promise<T>, readOriginal: () => Promi
   }
 }
 
-const preparationHeaders = { 'X-FlowPilot-Quant-Preparation': '1' };
+const preparationHeaders = { 'X-FlowPilot-Quant-Preparation': '1', 'X-FlowPilot-Quant-Dilution': '1' };
 
 export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
   const getCreateReceipt = (requestId: string) =>

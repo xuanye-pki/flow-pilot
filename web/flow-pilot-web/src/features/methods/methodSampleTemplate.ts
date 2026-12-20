@@ -3,14 +3,22 @@ import type { components } from '../../infrastructure/http/generated/schema';
 export type SampleTemplate = components['schemas']['MethodSampleTemplate'];
 export type SampleRow = components['schemas']['MethodSampleTemplateRow'];
 export type SampleColumn = components['schemas']['MethodSampleTemplateColumn'];
-export type SamplePreparationMode = 'Concentration' | 'DissolvedSolid';
+export type SamplePreparationMode = 'Concentration' | 'DissolvedSolid' | 'DissolvedAndDilution';
+export const samplePreparationLabels: Record<SamplePreparationMode, string> = {
+  Concentration: '手工浓度', DissolvedSolid: '溶解固体', DissolvedAndDilution: '溶解固体加稀释',
+};
 export type EffectiveSampleConcentrations = Readonly<NonNullable<components['schemas']['MethodValidationResult']['effectiveSampleConcentrations']>>;
 export const dissolvedSolidUnit = 'mg/mL';
 export const samplePreparationCopyUnavailable = '本版本不支持克隆或另存为包含样品制备的定量方法。';
 export function hasSamplePreparation(template: SampleTemplate | null | undefined) {
   return template?.preparationMode != null || template?.rows.some(row => row.dissolvedSolid != null) === true;
 }
-export const usesDissolvedSolid = (template: SampleTemplate | null | undefined) => template?.preparationMode === 'DissolvedSolid';
+export const isDerivedPreparation = (mode: string | null | undefined) => mode === 'DissolvedSolid' || mode === 'DissolvedAndDilution';
+export const usesPreparedConcentration = (template: SampleTemplate | null | undefined) => isDerivedPreparation(template?.preparationMode);
+export const requiresDilutionPreparation = (template: SampleTemplate | null | undefined) =>
+  template?.preparationMode === 'DissolvedAndDilution' || template?.rows.some(row => row.dissolvedSolid?.dilution != null) === true;
+export const supportsDilutionPreparation = (capabilities: components['schemas']['Lambda35PeakCapabilities'] | null | undefined) =>
+  capabilities?.quantDissolvedSolidPreparationVersion === 1 && capabilities.quantDissolvedAndDilutionPreparationVersion === 1;
 
 export const SAMPLE_TYPES = ['Blank', 'Standard', 'Sample', 'Control'] as const;
 export const COLUMN_KINDS = [

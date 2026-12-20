@@ -2092,6 +2092,13 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-FlowPilot-Quant-Dilution",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2544,6 +2551,13 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-FlowPilot-Quant-Dilution",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2676,6 +2690,13 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-FlowPilot-Quant-Dilution",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -2745,6 +2766,13 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-FlowPilot-Quant-Dilution",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -2789,6 +2817,13 @@
           },
           {
             "name": "X-FlowPilot-Quant-Preparation",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-FlowPilot-Quant-Dilution",
             "in": "header",
             "schema": {
               "type": "string"
@@ -2871,6 +2906,13 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-FlowPilot-Quant-Dilution",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -2931,6 +2973,13 @@
           },
           {
             "name": "X-FlowPilot-Quant-Preparation",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-FlowPilot-Quant-Dilution",
             "in": "header",
             "schema": {
               "type": "string"
@@ -6318,6 +6367,13 @@
               "integer"
             ],
             "format": "int32"
+          },
+          "quantDissolvedAndDilutionPreparationVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         }
       },
@@ -7471,6 +7527,28 @@
         },
         "additionalProperties": false
       },
+      "MethodDilutionInputs": {
+        "required": [
+          "aliquotVolumeMl",
+          "finalVolumeMl"
+        ],
+        "type": "object",
+        "properties": {
+          "aliquotVolumeMl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "finalVolumeMl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "MethodDissolvedSolidInputs": {
         "required": [
           "weightMg",
@@ -7488,6 +7566,16 @@
             "type": [
               "null",
               "string"
+            ]
+          },
+          "dilution": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodDilutionInputs"
+              }
             ]
           }
         },

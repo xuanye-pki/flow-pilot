@@ -24,8 +24,8 @@ describe('scanning quant calibration working copies', () => {
     expect(standardLevels(standardRows(template, { ...first, standardLevel: '9' }), { ...first, standardLevel: '9' }).selected).toBe('2');
   });
 
-  it('never uses manual concentrations or a guessed selection for dissolved solids', () => {
-    const prepared = { ...template, preparationMode: 'DissolvedSolid' };
+  it.each(['DissolvedSolid', 'DissolvedAndDilution'])('never uses manual concentrations or a guessed selection for %s', preparationMode => {
+    const prepared = { ...template, preparationMode };
     const fields = { ...calibrationFields(), type: 'SingleStandard', standardLevel: '8.000' };
     expect(standardLevels(standardRows(prepared, fields), fields)).toEqual({ levels: [], selected: '' });
     expect(standardRows(prepared, fields, { a: '2.5', c: '3' }).map(row => row.concentration)).toEqual(['2.5', null, '3']);

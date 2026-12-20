@@ -1,7 +1,7 @@
 import { compareNumberDrafts, parseNumberDraft, shiftDecimal } from '../../shared/ui/inputs/numberDraft';
 import type { components } from '../../infrastructure/http/generated/schema';
 import type { MethodValidationIssue } from './methodApi';
-import { usesDissolvedSolid, type EffectiveSampleConcentrations, type SampleTemplate } from './methodSampleTemplate';
+import { usesPreparedConcentration, type EffectiveSampleConcentrations, type SampleTemplate } from './methodSampleTemplate';
 
 export type CalibrationSettings = components['schemas']['MethodCalibrationSettings'];
 export type CalibrationStandard = components['schemas']['MethodCalibrationStandard'];
@@ -47,10 +47,10 @@ export function validCalibrationLimit(key: CalibrationLimitInput, raw: string): 
 }
 
 export function standardRows(template: SampleTemplate | null | undefined, fields: CalibrationFields, effective?: EffectiveSampleConcentrations) {
-  const dissolved = usesDissolvedSolid(template);
+  const dissolved = usesPreparedConcentration(template);
   const entries = new Map(fields.standards.map(entry => [entry.rowId, entry]));
   return (template?.rows ?? []).filter(row => row.type === 'Standard').map(row => ({
-    row, concentration: dissolved ? effective?.[row.id] ?? null : exactCalibrationNumber(row.concentration?.trim() ?? ''),
+    row, concentration: exactCalibrationNumber((dissolved ? effective?.[row.id] : row.concentration)?.trim() ?? ''),
     response: entries.get(row.id)?.response ?? '',
     excluded: entries.get(row.id)?.excluded ?? false,
   }));
@@ -72,7 +72,8 @@ export function setStandard(fields: CalibrationFields, rowId: string, patch: Par
 }
 
 export function parseCalibration(fields: CalibrationFields, template: SampleTemplate | null | undefined,
-  saved = defaultCalibration): { settings: CalibrationSettings | null; issues: MethodValidationIssue[] } {
+  saved = defaultCalibration, options?: { effective?: EffectiveSampleConcentrations; preview?: boolean }):
+    { settings: CalibrationSettings | null; issues: MethodValidationIssue[] } {
   const issues: MethodValidationIssue[] = [];
   const check = (key: string, valid: boolean, message: string) => {
     if (!valid) issues.push({ severity: 'error', field: calibrationField(key), code: 'InvalidMethodCalibration', message });
@@ -98,7 +99,9 @@ export function parseCalibration(fields: CalibrationFields, template: SampleTemp
     else if (text === null) parameters[key] = saved[key];
   }
 
-  const rows = standardRows(template, fields);
+  const prepared = usesPreparedConcentration(template);
+  const preparedSinglePreview = prepared && fields.type === 'SingleStandard' && options?.preview;
+  const rows = standardRows(template, fields, options?.effective);
   const { selected } = standardLevels(rows, fields);
   const standards: CalibrationStandard[] = [];
   const lastResponses = new Map(saved.standards.map(entry => [entry.rowId, entry.response]));
@@ -106,33 +109,54 @@ export function parseCalibration(fields: CalibrationFields, template: SampleTemp
     const { row, response, excluded } = rowState;
     if (!response && !excluded) continue;
     const valid = !response || exactCalibrationNumber(response) !== null;
-    if (!inactiveStandard(rowState, fields, selected))
+    const inactive = inactiveStandard(rowState, fields, selected, prepared);
+    if (!inactive && !preparedSinglePreview)
       check(`standards.${row.id}.response`, valid, '请输入有效标准响应或留空。');
-    const persisted = valid ? response || null : lastResponses.get(row.id) ?? null;
+    // Read-only projection: the oracle must see missing, never an old response that can
+    // manufacture a fit for an incomplete selected level. The working text is untouched.
+    const persisted = valid ? response || null : preparedSinglePreview && !excluded ? null : lastResponses.get(row.id) ?? null;
     if (persisted !== null || excluded) standards.push({ rowId: row.id, response: persisted, excluded });
   }
   const selectedInput = exactCalibrationNumber(standardLevel);
   // The Server selects the prepared level from actual weight/volume; never rewrite
   // the authored selection to a fallback inferred from dormant manual concentrations.
-  const currentLevel = fields.type === 'SingleStandard' && !usesDissolvedSolid(template)
+  const currentLevel = fields.type === 'SingleStandard' && !prepared
     ? (selectedInput === selected ? standardLevel : selected || null)
     : (selectedInput !== null && Number(selectedInput) > 0 ? standardLevel : null);
   return { settings: issues.length ? null : { ...parameters, recalDays, standardLevel: currentLevel, standards }, issues };
 }
 
-function inactiveStandard(row: ReturnType<typeof standardRows>[number], fields: CalibrationFields, selected: string) {
-  return row.excluded || (fields.type === 'SingleStandard' && Boolean(selected) && row.concentration !== selected);
+function inactiveStandard(row: ReturnType<typeof standardRows>[number], fields: CalibrationFields, selected: string, prepared: boolean) {
+  return row.excluded || (fields.type === 'SingleStandard' && Boolean(selected) && row.concentration !== selected &&
+    (!prepared || (row.concentration !== null && Number(row.concentration) > 0)));
+}
+
+function inactiveIncompleteStandards(working: CalibrationFields, template: SampleTemplate | null | undefined, effective?: EffectiveSampleConcentrations) {
+  const prepared = usesPreparedConcentration(template);
+  const rows = standardRows(template, working, effective);
+  const { selected } = standardLevels(rows, working);
+  return rows.filter(row => row.response && exactCalibrationNumber(row.response) === null &&
+    inactiveStandard(row, working, selected, prepared));
+}
+
+// The same owned oracle is needed to classify partial responses outside the chart pane.
+export function needsPreparedResponseProjection(working: CalibrationFields | null | undefined,
+  template: SampleTemplate | null | undefined) {
+  return working?.type === 'SingleStandard' && usesPreparedConcentration(template) &&
+    standardRows(template, working).some(({ response, excluded }) => !!response && !excluded && exactCalibrationNumber(response) === null);
+}
+
+export function preparedInactiveResponsePaths(working: CalibrationFields, template: SampleTemplate | null | undefined,
+  effective: EffectiveSampleConcentrations): string[] {
+  return working.type === 'SingleStandard' && usesPreparedConcentration(template)
+    ? inactiveIncompleteStandards(working, template, effective).map(({ row }) => responseField(row.id)) : [];
 }
 
 export function preserveInactiveCalibration(saved: CalibrationFields, working: CalibrationFields,
-  template: SampleTemplate | null | undefined): CalibrationFields {
-  const rows = standardRows(template, working);
-  const { selected } = standardLevels(rows, working);
+  template: SampleTemplate | null | undefined, effective?: EffectiveSampleConcentrations): CalibrationFields {
   let preserved = saved;
-  for (const row of rows) {
-    if (row.response && exactCalibrationNumber(row.response) === null && inactiveStandard(row, working, selected))
-      preserved = setStandard(preserved, row.row.id, { response: row.response });
-  }
+  for (const row of inactiveIncompleteStandards(working, template, effective))
+    preserved = setStandard(preserved, row.row.id, { response: row.response });
   return {
     ...preserved,
     ...(saved.type !== 'Factor' && exactCalibrationNumber(working.factor) === null ? { factor: working.factor } : {}),

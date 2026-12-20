@@ -32,7 +32,7 @@ import { SearchSelect } from '../../shared/ui/inputs/SearchSelect';
 import type { MethodApiClient, WavelengthScanMethodRevisionSummary } from './methodApi';
 import { methodFoldersKey } from './methodFolderUi';
 import { SaveMethodCopyDialog } from './SaveMethodCopyDialog';
-import { getMethodDraftIssues, isEnergyMode, isMethodDirty, isUnsavedMethod, nativeScanModel, type MethodEditorController, type MethodFormFields } from './methodEditorStore';
+import { currentCalibrationSnapshot, getMethodDraftIssues, isEnergyMode, isMethodDirty, isUnsavedMethod, nativeScanModel, type MethodEditorController, type MethodFormFields } from './methodEditorStore';
 import { MethodIssuesInspector, methodIssueAnchor, resolveMethodIssueTarget, type MethodEditorIssue, type SampleDockTab } from './MethodIssuesInspector';
 import { methodsListKey } from './MethodLibraryWorkspace';
 import { methodTypeLabel } from './methodTypes';
@@ -46,7 +46,7 @@ import { MethodPeltierSection } from './MethodPeltierSection';
 import { MethodAccessoriesSection } from './MethodAccessoriesSection';
 import { MethodSampleInfoSection } from './MethodSampleInfoSection';
 import { MethodSampleDisplayWorkspace } from './MethodSampleDisplayWorkspace';
-import { appendOrdinarySampleMember, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, SAMPLE_PATH, samplePreparationCopyUnavailable, usesDissolvedSolid } from './methodSampleTemplate';
+import { appendOrdinarySampleMember, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, SAMPLE_PATH, samplePreparationCopyUnavailable, supportsDilutionPreparation, usesPreparedConcentration } from './methodSampleTemplate';
 import { WavelengthProgramPreview, WavelengthProgramSection, type WavelengthBatchDraft } from './WavelengthProgramSection';
 import { wavelengthPath } from './wavelengthProgram';
 import { TimeDriveSchedulePreview, TimeDriveSection } from './TimeDriveSection';
@@ -66,7 +66,7 @@ import { ScanningQuantAcquisition, ScanningQuantAcquisitionPreview, ScanningQuan
 import { estimateScanningQuantAcquisition, legacyAnalyticalPath, quantPaths } from './scanningQuantDraft';
 import { analyticalIdPath, defaultWavelengthQuantSettings, referencedWavelengthIds } from './wavelengthQuantDraft';
 import { WavelengthQuantSection } from './WavelengthQuantSection';
-import { calibrationFields, calibrationSection } from './calibrationDraft';
+import { calibrationFields, calibrationSection, needsPreparedResponseProjection } from './calibrationDraft';
 import { CalibrationModel, MethodCalibrationSection } from './MethodCalibrationSection';
 
 type EditorSection = 'general' | 'acquisition' | 'ramp' | 'rate' | 'quant' | 'calibration' | 'samples' | 'accessories' | 'history' | ChainKey;
@@ -137,10 +137,6 @@ export function MethodEditorWorkspace({
   const queryClient = useQueryClient();
   const state = useStore(controller.store);
   const { registerPendingEdit } = controller;
-  const [calibrationSnapshot, setCalibrationSnapshot] = useState<{
-    controller: MethodEditorController; methodId: string; editSeq: number;
-    result: Awaited<ReturnType<MethodEditorController['requestCalibrationPreview']>>;
-  }>();
   const [section, setSection] = useState<EditorSection>('general');
   const [sampleDockTab, setSampleDockTab] = useState<SampleDockTab>('issues');
   const [sampleInspectorTarget, setSampleInspectorTarget] = useState<HTMLDivElement | null>(null);
@@ -176,8 +172,9 @@ export function MethodEditorWorkspace({
     return () => { window.clearTimeout(timer); request.abort(); };
   }, [controller, section, state.editSeq, state.loadState, visible]);
 
-  const preparationActive = usesDissolvedSolid(state.fields.sampleTemplate);
-  const quantPreview = section === 'calibration' || section === 'samples' && preparationActive;
+  const preparationActive = usesPreparedConcentration(state.fields.sampleTemplate);
+  const quantPreview = section === 'calibration' || section === 'samples' && preparationActive ||
+    needsPreparedResponseProjection(state.fields.calibration, state.fields.sampleTemplate);
   // Format may show the applied working draft's authoritative concentrations. It never
   // sends its separate staged mode, which masks this map until the user applies it.
   const canPreviewCalibration = visible && quantPreview && state.loadState === 'ready' &&
@@ -185,15 +182,12 @@ export function MethodEditorWorkspace({
   useEffect(() => {
     if (!canPreviewCalibration) return;
     const request = new AbortController();
-    const timer = window.setTimeout(() => void controller.requestCalibrationPreview(request.signal).then(result => {
-      if (!request.signal.aborted)
-        setCalibrationSnapshot({ controller, methodId: state.methodId, editSeq: state.editSeq, result });
-    }), 160);
+    const timer = window.setTimeout(() => void controller.requestCalibrationPreview(request.signal), 160);
     return () => { window.clearTimeout(timer); request.abort(); };
-  }, [canPreviewCalibration, controller, state.methodId, state.editSeq]);
-  const currentCalibration = calibrationSnapshot?.controller === controller && calibrationSnapshot.methodId === state.methodId &&
-    calibrationSnapshot.editSeq === state.editSeq ? calibrationSnapshot : undefined;
+  }, [canPreviewCalibration, controller, state.methodId, state.editSeq, state.detail?.draftVersion]);
+  const currentCalibration = currentCalibrationSnapshot(state);
   const calibrationResult = currentCalibration?.result;
+  const preparedEffective = calibrationResult?.effectiveSampleConcentrations ?? undefined;
 
   useEffect(() => {
     const pending = pendingFieldFocus.current;
@@ -288,7 +282,7 @@ export function MethodEditorWorkspace({
     conflictDialogOpen,
     conflictActionError,
   } = state;
-  const dirty = isMethodDirty(detail, fields);
+  const dirty = isMethodDirty(detail, fields, preparedEffective);
   const unsaved = isUnsavedMethod(detail);
   const multipleCycles = parseCycleDraft(fields).multiple;
   const methodType = methodTypeLabel(detail.methodType);
@@ -310,7 +304,7 @@ export function MethodEditorWorkspace({
   ] : chains;
   const currentChain = chains.find(({ key }) => section === key);
   const seenIssues = new Set<string>();
-  const issues: MethodEditorIssue[] = getMethodDraftIssues(fields, currentValidation, detail.configuration).flatMap(
+  const issues: MethodEditorIssue[] = getMethodDraftIssues(fields, currentValidation, detail.configuration, preparedEffective).flatMap(
     ({ field, message, severity }) => {
       // Older Server diagnostics can duplicate one path and message for several bad parameters.
       const key = JSON.stringify([field, message, severity]);
@@ -570,7 +564,7 @@ export function MethodEditorWorkspace({
       methodName={fields.name.trim() || detail.name}
       methodType={detail.configuration.methodType}
       preparation={calibration && capabilities.quantDissolvedSolidPreparationVersion === 1 && !(unsaved && detail.origin)
-        ? { concentrationUnit, effective: calibrationResult?.effectiveSampleConcentrations ?? undefined } : undefined}
+        ? { concentrationUnit, supportsDilution: supportsDilutionPreparation(capabilities), effective: calibrationResult?.effectiveSampleConcentrations ?? undefined } : undefined}
       cellSlots={cellChanger?.enabled ? cellChanger.enabledSlots : undefined}
       autoSampler={activeSamplerLayout}
       targetTemperature={routineTarget(peltier)}

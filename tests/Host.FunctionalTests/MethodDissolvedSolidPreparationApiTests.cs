@@ -168,7 +168,7 @@ public sealed partial class MethodApiTests
         Assert.Null(unitResult["calibrationPreview"]);
 
         var unknown = good.DeepClone();
-        unknown["sampleTemplate"]!["preparationMode"] = "DissolvedAndDilution";
+        unknown["sampleTemplate"]!["preparationMode"] = "Dilution";
         AssertIssue(await ReadPreparationAsync(client, unknown, valid: false), "InvalidSamplePreparationMode", PreparationModePath);
         var withoutMarker = good.DeepClone();
         withoutMarker["sampleTemplate"]!.AsObject().Remove("preparationMode");
