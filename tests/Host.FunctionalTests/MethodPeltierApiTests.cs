@@ -359,6 +359,79 @@ public sealed partial class MethodApiTests
     }
 
     [FolderDeleteAcceptanceFact]
+    public async Task WavelengthProgramRoutineCloneKeepsExactTargetAndSampleOverrideAfterRestart()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = ReceiptClient(fixture, "tenant-a");
+        var config = TemperatureProgram("Lambda 45");
+        var waveId = config["wavelengths"]![0]!["id"]!.GetValue<Guid>();
+        const string exact = "-4.000000000000000000000000001";
+        const string rowOverride = "37.123456789012345678901230000";
+        var rowId = Guid.NewGuid();
+        config["accessories"] = new JsonObject { ["peltier"] = new JsonObject {
+            ["kind"] = "Routine", ["enabled"] = true, ["targetTemperatureC"] = -4m,
+            ["routine"] = new JsonObject { ["temperatureControl"] = true, ["externalProbe"] = false },
+        } };
+        config["sampleTemplate"] = new JsonObject { ["columns"] = new JsonArray(), ["rows"] = new JsonArray(new JsonObject
+        {
+            ["id"] = rowId, ["sampleId"] = "Routine row", ["type"] = "Sample", ["values"] = new JsonObject(),
+            ["targetTemperatureCOverride"] = rowOverride,
+        }) };
+        var wavelengthDecimalText = new[] { new { id = waveId, text = "270" } };
+        var peltierDecimalText = new { targetTemperatureC = exact };
+        using var created = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Routine source",
+            configuration = config, wavelengthDecimalText, peltierDecimalText });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var sourceId = (await created.Content.ReadFromJsonAsync<JsonObject>())!["methodId"]!.GetValue<Guid>();
+        using var rename = await client.PutAsJsonAsync($"{MethodsUrl}/{sourceId}/draft", new { expectedDraftVersion = 1, name = "Routine V2",
+            configuration = config, wavelengthDecimalText, peltierDecimalText });
+        Assert.Equal(HttpStatusCode.OK, rename.StatusCode);
+        var source = (await rename.Content.ReadFromJsonAsync<JsonObject>())!;
+
+        var payload = new { requestId = Guid.NewGuid(), name = "Routine copy", configuration = config, wavelengthDecimalText,
+            peltierDecimalText, origin = new { operation = "Clone", sourceMethodId = sourceId, sourceDraftVersion = 2 },
+            newFolder = new { name = "Routine copies" } };
+        await AssertCode(HttpStatusCode.Conflict, "MethodCloneSourceChanged", client.PostAsJsonAsync(MethodsUrl, payload with
+        {
+            requestId = Guid.NewGuid(), origin = payload.origin with { sourceDraftVersion = 1 },
+        }));
+        using var bad = await client.PostAsJsonAsync(MethodsUrl, payload with
+        {
+            requestId = Guid.NewGuid(), peltierDecimalText = new { targetTemperatureC = "-6" },
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+        Assert.Contains("InvalidPeltierDecimalText", await bad.Content.ReadAsStringAsync());
+        Assert.Empty((await client.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!);
+        Assert.Single((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
+
+        using var cloned = await client.PostAsJsonAsync(MethodsUrl, payload);
+        Assert.Equal(HttpStatusCode.Created, cloned.StatusCode);
+        var copy = (await cloned.Content.ReadFromJsonAsync<JsonObject>())!;
+        var copyId = copy["methodId"]!.GetValue<Guid>();
+        Assert.NotEqual(sourceId, copyId);
+        Assert.Equal(1L, copy["draftVersion"]!.GetValue<long>());
+        Assert.Equal(2L, copy["origin"]!["sourceDraftVersion"]!.GetValue<long>());
+        Assert.Empty(copy["revisions"]!.AsArray());
+        Assert.True(JsonNode.DeepEquals(source["configuration"], copy["configuration"]));
+        Assert.True(JsonNode.DeepEquals(source["wavelengthDecimalText"], copy["wavelengthDecimalText"]));
+        Assert.Equal(exact, (string?)copy["peltierDecimalText"]!["targetTemperatureC"]);
+        Assert.Equal(-4.000000000000000000000000001m,
+            copy["configuration"]!["accessories"]!["peltier"]!["targetTemperatureC"]!.GetValue<decimal>());
+        var row = copy["configuration"]!["sampleTemplate"]!["rows"]![0]!;
+        Assert.Equal(rowId, row["id"]!.GetValue<Guid>());
+        Assert.Equal(rowOverride, (string?)row["targetTemperatureCOverride"]);
+
+        await using var resumed = await fixture.ReopenAsync();
+        using var fresh = ReceiptClient(resumed, "tenant-a-renamed");
+        Assert.True(JsonNode.DeepEquals(source, await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{sourceId}")));
+        Assert.True(JsonNode.DeepEquals(copy, await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{copyId}")));
+        using var replay = await fresh.PostAsJsonAsync(MethodsUrl, payload);
+        Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
+        Assert.True(JsonNode.DeepEquals(copy, await replay.Content.ReadFromJsonAsync<JsonObject>()));
+        Assert.Single((await fresh.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!);
+    }
+
+    [FolderDeleteAcceptanceFact]
     public async Task PeltierDecimalTextRequiresNestedPresenceAndKeepsRoutineAndDormantLegacyCompatible()
     {
         await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());

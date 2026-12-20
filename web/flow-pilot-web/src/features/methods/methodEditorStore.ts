@@ -245,8 +245,14 @@ export function methodLibraryCloneUnavailableReason(type?: string, detail?: Wave
     && linearCellChanger?.enabled === true && linearCellChanger.slotCount === 6
     && peltierDefaults.every(value => value != null)
     && consistentPeltierProjection(peltier, detail.peltierDecimalText);
+  const routineCloneLane = type === 'WavelengthProgram' && detail?.configuration.instrumentModel === 'Lambda 45'
+    && peltier?.enabled === true && peltier.kind === 'Routine';
+  const exactRoutineClone = routineCloneLane && noProcessing
+    && sampler == null && sipper == null && stirrer == null && linearCellChanger == null && peltier.ptck == null
+    && peltier.routine?.temperatureControl === true && peltier.routine.externalProbe === false
+    && peltier.targetTemperatureC != null && consistentPeltierProjection(peltier, detail.peltierDecimalText);
   if ((!exactSamplerClone && (s23CloneLane || samplerDefaults.some(value => value != null)))
-    || (!exactPtckClone && (ptckCloneLane || peltierDefaults.some(value => value != null)))
+    || (!exactPtckClone && !exactRoutineClone && (ptckCloneLane || routineCloneLane || peltierDefaults.some(value => value != null)))
     || (!exactSipperClone && [sipper?.fillSeconds, sipper?.purgeSeconds, sipper?.delaySeconds, sipper?.pumpSpeedRpm]
       .some(value => value != null)))
     return '来源草稿包含尚未开放克隆或无法确认精度的附件数值，暂不能克隆。';

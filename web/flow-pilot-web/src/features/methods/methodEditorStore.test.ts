@@ -658,6 +658,51 @@ describe('methodEditorStore', () => {
     expect(source.peltierDecimalText?.ptck?.correction?.errorRangeC).toBe(exact.ptck.correction.errorRangeC);
   });
 
+  it('clones the active Lambda 45 Routine wavelength fixture without changing its precise override', async () => {
+    const waveId = crypto.randomUUID();
+    const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const sample = { ...row, targetTemperatureCOverride: '37.123456789012345678901230000' };
+    const peltier = { enabled: true, kind: 'Routine', targetTemperatureC: -4,
+      routine: { temperatureControl: true, externalProbe: false } };
+    const exact = { targetTemperatureC: '-4.000000000000000000000000001' };
+    const config = { methodType: 'WavelengthProgram' as const, schemaVersion: 1, instrumentModel: 'Lambda 45',
+      wavelengths: [{ id: waveId, wavelengthNm: 270 }], sampleTemplate: { ...template, rows: [sample] }, accessories: { peltier } };
+    const source: WavelengthScanMethodDetail = { ...makeMethodDetail(), methodType: 'WavelengthProgram', acquisitionType: null,
+      draftVersion: 2, configuration: config, wavelengthDecimalText: [{ id: waveId, text: '270' }], peltierDecimalText: exact };
+    type Accessories = NonNullable<WavelengthScanMethodDetail['configuration']['accessories']>;
+    const withAccessories = (accessories: Accessories) => ({ ...source, configuration: { ...config, accessories } });
+    for (const refused of [
+      { ...source, wavelengthDecimalText: undefined }, { ...source, peltierDecimalText: undefined },
+      { ...source, peltierDecimalText: { targetTemperatureC: '-5' } },
+      { ...source, configuration: { ...config, instrumentModel: 'Lambda 365+' } },
+      { ...source, configuration: { ...config, processing: { preProcessChain: [newProcessingStep('Equation', [])], postProcessChain: [] } } },
+      withAccessories({ peltier: { ...peltier, enabled: false } }),
+      withAccessories({ peltier: { ...peltier, routine: { ...peltier.routine, temperatureControl: false } } }),
+      withAccessories({ peltier: { ...peltier, routine: { ...peltier.routine, externalProbe: true } } }),
+      withAccessories({ peltier: { ...peltier, ptck: { predicted: false } } }),
+      withAccessories({ peltier, linearCellChanger: { enabled: false, slotCount: 6, enabledSlots: [], autozeroEveryCell: false } }),
+      { ...withAccessories({ peltier: { ...peltier, targetTemperatureC: undefined } }), peltierDecimalText: undefined },
+    ]) expect(readMethodLibraryClone(refused)).toBeUndefined();
+
+    const draft = readMethodLibraryClone(source);
+    expect(draft?.peltierDecimalText).toEqual(exact);
+    const origin = { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: 2 } as const;
+    const copy = { ...source, methodId: 'routine-copy', draftVersion: 1, origin };
+    const create = vi.fn<MethodApiClient['create']>().mockResolvedValue(copy);
+    const controller = createMethodEditorController({ ...draft!, name: 'Routine clone', origin }, {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create,
+      list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    });
+    await controller.load();
+    expect(controller.store.getState().fields.sampleTemplate?.rows[0]).toEqual(sample);
+    expect(controller.store.getState().fields.sampleTemplate?.rows[0]).not.toBe(sample);
+    expect(create).not.toHaveBeenCalled();
+    expect(await controller.saveDraft()).toBe(true);
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ origin, peltierDecimalText: exact,
+      configuration: expect.objectContaining({ sampleTemplate: config.sampleTemplate, accessories: config.accessories }),
+    }));
+  });
+
   it('keeps Format Table local, blocks method commands beforehand, and applies one exact undo record', async () => {
     const source = makeMethodDetail();
     const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
