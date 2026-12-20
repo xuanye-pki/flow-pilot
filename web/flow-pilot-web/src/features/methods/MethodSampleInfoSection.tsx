@@ -66,9 +66,10 @@ interface SampleInfoProps {
   effectiveConcentrations?: EffectiveSampleConcentrations;
   locate?: MethodIssueLocation;
   registerPendingEdit?: (commit: () => void) => () => void;
+  onEditingChange?: (editing: boolean) => void;
 }
 
-export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTemperature, autoSampler, sipper, active = true, onChange, onOpenFormat, formatButtonRef, fieldErrors = {}, locate, registerPendingEdit, resize, groupAppend, inspectorDock, effectiveConcentrations }: SampleInfoProps) {
+export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTemperature, autoSampler, sipper, active = true, onChange, onOpenFormat, formatButtonRef, fieldErrors = {}, locate, registerPendingEdit, onEditingChange, resize, groupAppend, inspectorDock, effectiveConcentrations }: SampleInfoProps) {
   const { rows, columns } = value ?? EMPTY_SAMPLE_TEMPLATE;
   const template = value ?? EMPTY_SAMPLE_TEMPLATE;
   const readOnly = !onChange;
@@ -492,6 +493,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
           )}
           {!readOnly ? <MethodSampleGrid template={template} selectedId={row?.id} quantified={quantified}
             effectiveConcentrations={effectiveConcentrations} factorVisible={factorVisible} cellSlots={cellSlots} targetTemperature={targetTemperature} autoSampler={autoSampler} sipper={!!sipper} fieldErrors={fieldErrors} registerPendingEdit={registerPendingEdit}
+            onEditingChange={active ? onEditingChange : undefined}
             onSelect={selectRow}
             onInspectColumn={(id) => {
               if (columns.some((item) => item.id === id)) {

@@ -156,6 +156,7 @@ export function MethodEditorWorkspace({
   const [accessoryPane, setAccessoryPane] = useState<AccessoryPane>();
   const [sampleDockTab, setSampleDockTab] = useState<SampleDockTab>('issues');
   const [sampleInspectorTarget, setSampleInspectorTarget] = useState<HTMLDivElement | null>(null);
+  const [sampleGridEditing, setSampleGridEditing] = useState(false);
   const [wavelengthBatch, setWavelengthBatch] = useState<WavelengthBatchDraft>({ input: '', error: '', notice: '' });
   const [entityLocate, setEntityLocate] = useState<{ issue: MethodEditorIssue; editSeq: number }>();
   const [copyOpen, setCopyOpen] = useState(false);
@@ -299,6 +300,7 @@ export function MethodEditorWorkspace({
     conflictActionError,
   } = state;
   const dirty = isMethodDirty(detail, fields, preparedEffective);
+  const sampleEditPending = visible && section === 'samples' && sampleGridEditing;
   const unsaved = isUnsavedMethod(detail);
   const multipleCycles = parseCycleDraft(fields).multiple;
   const methodType = methodTypeLabel(detail.methodType);
@@ -665,7 +667,7 @@ export function MethodEditorWorkspace({
           <Button
             ref={saveButtonRef}
             variant="outlined"
-            disabled={busy !== null || !dirty || Boolean(firstSaveRecovery)}
+            disabled={busy !== null || (!dirty && !sampleEditPending) || Boolean(firstSaveRecovery)}
             onClick={() => void handleSave()}
           >
             {busy === 'save' ? '保存中…' : '保存草稿'}
@@ -1042,6 +1044,7 @@ export function MethodEditorWorkspace({
             {section === 'samples' && (
               <MethodSampleInfoSection active={visible} value={fields.sampleTemplate} methodType={detail.methodType ?? detail.configuration.methodType}
                 registerPendingEdit={registerPendingEdit}
+                onEditingChange={setSampleGridEditing}
                 effectiveConcentrations={calibrationResult?.effectiveSampleConcentrations ?? undefined}
                 inspectorDock={{ target: sampleInspectorTarget, selected: sampleDockTab === 'inspector',
                   open: () => setSampleDockTab('inspector') }}

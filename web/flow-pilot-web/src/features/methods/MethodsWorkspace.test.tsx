@@ -426,6 +426,59 @@ describe('Method Library and Editor Workspaces', () => {
     expect(api.saveDraft).not.toHaveBeenCalled();
   }, 20000);
 
+  it('enables the native Sample cell Save affordance without dirtying a clean draft before one click', async () => {
+    const user = userEvent.setup();
+    const { api, methods } = createFakeMethodServer();
+    const row = { id: 'ce89155f-6e21-4e87-9cc9-bdf9af06a9b8', groupId: null,
+      sampleId: 'Old sample', type: 'Sample', description: null, concentration: null, factor: '1.0000', comments: null, values: {} };
+    const created = await api.create({
+      requestId: crypto.randomUUID(), name: 'Inline sample Save',
+      configuration: { ...scanConfiguration({ startWavelengthNm: 600, endWavelengthNm: 400, intervalNm: 1, scanSpeedCode: 7,
+        measurementMode: 'Absorbance', slitBandwidthNm: 2, uvLampEnabled: true, visibleLampEnabled: true, lampSwitchWavelengthNm: 340 }),
+        sampleTemplate: { columns: [], rows: [row] } },
+    });
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+    await user.click(screen.getByRole('button', { name: '打开 方法库' }));
+    await user.click(await screen.findByRole('button', { name: '打开 Inline sample Save' }));
+    const panel = await screen.findByRole('tabpanel', { name: 'Inline sample Save' });
+    const editor = within(panel);
+    await user.click(editor.getByRole('button', { name: '样品信息' }));
+    const save = () => editor.getByRole('button', { name: '保存草稿' });
+    const nativeCell = () => panel.querySelector<HTMLElement>(`[row-id="${row.id}"] [role="gridcell"][col-id="sampleId"]`)!;
+    await waitFor(() => expect(nativeCell()).toBeInTheDocument());
+    const start = async () => {
+      await user.click(nativeCell());
+      return await editor.findByRole('textbox', { name: 'Input Editor' });
+    };
+
+    expect(save()).toBeDisabled();
+    await start();
+    await waitFor(() => expect(save()).toBeEnabled());
+    expect(editor.queryByText('未保存更改')).not.toBeInTheDocument();
+    await user.click(save());
+    await waitFor(() => expect(save()).toBeDisabled());
+    expect(api.saveDraft).not.toHaveBeenCalled();
+
+    const abandoned = await start();
+    await user.clear(abandoned);
+    await user.type(abandoned, 'Canceled sample');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(save()).toBeDisabled());
+    expect(nativeCell()).toHaveTextContent('Old sample');
+    expect(api.saveDraft).not.toHaveBeenCalled();
+
+    const pending = await start();
+    await user.clear(pending);
+    await user.type(pending, 'Saved from native grid');
+    expect(pending).toHaveValue('Saved from native grid');
+    expect(editor.queryByText('未保存更改')).not.toBeInTheDocument();
+    expect(methods.get(created.methodId)?.configuration.sampleTemplate?.rows[0]?.sampleId).toBe('Old sample');
+    await user.click(save());
+    await waitFor(() => expect(api.saveDraft).toHaveBeenCalledTimes(1));
+    expect(methods.get(created.methodId)?.configuration.sampleTemplate?.rows[0]).toEqual({ ...row, sampleId: 'Saved from native grid' });
+    await waitFor(() => expect(save()).toBeDisabled());
+  }, 20_000);
+
 
   it('shows active temperature first and opens the exact accessory pane from Issues', async () => {
     const user = userEvent.setup();

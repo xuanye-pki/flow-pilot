@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, type ClipboardEvent, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type ClipboardEvent, type Ref } from 'react';
 import {
   CellApiModule, CellStyleModule, ClientSideRowModelModule, ColumnApiModule, RowDragModule, RowSelectionModule, ScrollApiModule,
   SelectEditorModule, TextEditorModule, RowApiModule,
@@ -54,16 +54,18 @@ interface MethodSampleGridProps {
   focusEditableCellRef?: Ref<(cell: Required<SamplePasteAnchor>) => void>;
   previewSelectedColumn?: string;
   registerPendingEdit?: (commit: () => void) => () => void;
+  onEditingChange?: (editing: boolean) => void;
 }
 
 export function MethodSampleGrid({
   template, selectedId, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, sipper, fieldErrors, onSelect,
-  onInspectColumn, onCellEdit, onMove, onAnchorChange, onPaste, pasteFocus, focusEditableCellRef, previewSelectedColumn, registerPendingEdit, effectiveConcentrations,
+  onInspectColumn, onCellEdit, onMove, onAnchorChange, onPaste, pasteFocus, focusEditableCellRef, previewSelectedColumn, registerPendingEdit, onEditingChange, effectiveConcentrations,
 }: MethodSampleGridProps) {
   const gridTheme = useWorkbenchGrid(false);
   const preview = previewSelectedColumn !== undefined;
   const dissolved = quantified && usesPreparedConcentration(template);
   const apiRef = useRef<GridApi<SampleRow> | null>(null);
+  const editingListener = useRef(onEditingChange);
   const flushing = useRef(false);
   const focusedPasteIssue = useRef<Required<SamplePasteAnchor> | undefined>(undefined);
   const groups = new Map<string, string[]>();
@@ -87,6 +89,21 @@ export function MethodSampleGrid({
   useEffect(() => { syncSelection(); }, [selectedId]); // Row-data events cover additions when the node isn't ready.
   useEffect(() => registerPendingEdit?.(flushEditor), [registerPendingEdit, onCellEdit]);
   useEffect(() => { focusPasteIssue(); }, [pasteFocus]);
+
+  useLayoutEffect(() => {
+    editingListener.current = onEditingChange;
+    return () => {
+      // AG Grid may deliver events after an Activity or section disconnects its layout.
+      editingListener.current = undefined;
+      onEditingChange?.(false);
+    };
+  }, [onEditingChange]);
+
+  function syncEditing({ api }: { api: GridApi<SampleRow> }) {
+    if (api === apiRef.current && !api.isDestroyed()) {
+      editingListener.current?.(api.getEditingCells().length > 0);
+    }
+  }
 
   useImperativeHandle(focusEditableCellRef, () => ({ rowId, columnId }) => {
     const api = apiRef.current;
@@ -232,6 +249,8 @@ export function MethodSampleGrid({
         overlayNoRowsTemplate="<span>暂无默认样品行。可仅定义输入列，在运行时录入样品。</span>"
         onGridReady={({ api }: GridReadyEvent<SampleRow>) => { apiRef.current = api; syncSelection(api); focusPasteIssue(api); }}
         onRowDataUpdated={({ api }) => { syncSelection(api); focusPasteIssue(api); }}
+        onCellEditingStarted={syncEditing}
+        onCellEditingStopped={syncEditing}
         onCellEditRequest={editCell}
         onCellFocused={({ api, rowIndex, column }) => {
           const row = rowIndex === null ? undefined : api.getDisplayedRowAtIndex(rowIndex)?.data;
