@@ -1,0 +1,89 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { SaveMethodCopyDialog } from './SaveMethodCopyDialog';
+import type { MethodApiClient, MethodFolder, WavelengthScanMethodDetail } from './methodApi';
+
+const stamp = { createdAtUtc: '2026-12-01T00:00:00Z', updatedAtUtc: '2026-12-01T00:00:00Z' };
+const folders: MethodFolder[] = [
+  { folderId: 'old', name: '旧目录', parentFolderId: null, libraryVersion: 1 },
+  { folderId: 'new', name: '新目录', parentFolderId: null, libraryVersion: 1 },
+];
+const detail: WavelengthScanMethodDetail = {
+  ...stamp, methodId: 'source', methodCode: 'M-001', name: '原方法', description: null,
+  methodType: 'WavelengthProgram', draftVersion: 1, folderId: 'old', acquisitionType: null,
+  configuration: { methodType: 'WavelengthProgram', schemaVersion: 1, instrumentModel: 'Lambda 365+', wavelengths: [] },
+  effectiveLampSwitchWavelengthNm: null, hasUnpublishedChanges: true, latestPublishedRevision: null, revisions: [],
+};
+const current = { ...detail, name: '服务端工作副本', draftVersion: 2, folderId: 'new' };
+function fixture(getMethod: MethodApiClient['getMethod'], extra: Partial<React.ComponentProps<typeof SaveMethodCopyDialog>> = {}) {
+  const user = userEvent.setup(), onSave = vi.fn();
+  const api = { listFolders: vi.fn(async () => folders), getMethod };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const props = { api, detail, open: true, workingName: '本地名称', workingDescription: '本地说明', error: '', busy: false,
+    onClose: vi.fn(), onSave, ...extra };
+  const view = render(<QueryClientProvider client={client}><SaveMethodCopyDialog {...props} /></QueryClientProvider>);
+  return { ...view, user, onSave, api, props, client };
+}
+
+describe('ordinary Save As source folder', () => {
+  it('waits for the authoritative folder, but still shows and submits the local working copy', async () => {
+    let resolve!: (value: WavelengthScanMethodDetail) => void;
+    const getMethod = vi.fn(() => new Promise<WavelengthScanMethodDetail>(done => { resolve = done; }));
+    const { user, onSave } = fixture(getMethod);
+    const save = screen.getByRole('button', { name: '保存独立副本' });
+    expect(save).toBeDisabled();
+    expect(screen.getByText('正在核对来源目录…')).toBeInTheDocument();
+    resolve(current);
+    const selected = await screen.findByRole('button', { name: /方法库 \/ 新目录/u });
+    expect(selected).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('textbox', { name: '新方法名称' })).toHaveValue('本地名称_Copy');
+    expect(screen.getByText(/来源：M-001（草稿 r1）/u)).toBeInTheDocument();
+    await user.click(save);
+    expect(getMethod).toHaveBeenCalledExactlyOnceWith('source');
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({ name: '本地名称_Copy', description: '本地说明', folderId: 'new' });
+  });
+
+  it('blocks failed reads, supports retry, and never replaces an explicit root choice', async () => {
+    const getMethod = vi.fn<MethodApiClient['getMethod']>()
+      .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(current);
+    const { user, onSave } = fixture(getMethod);
+    const save = screen.getByRole('button', { name: '保存独立副本' });
+    expect(await screen.findByText('未能核对来源目录。')).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    expect(onSave).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '重试核对' }));
+    const root = await screen.findByRole('button', { name: /^方法库$/u });
+    await user.click(root);
+    expect(root).toHaveAttribute('aria-pressed', 'true');
+    await user.click(save);
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({ name: '本地名称_Copy', description: '本地说明', folderId: null });
+  });
+
+  it('rejects another source and does not submit if the local revision changes while open', async () => {
+    const wrong = { ...current, methodId: 'other' };
+    const getMethod = vi.fn<MethodApiClient['getMethod']>().mockResolvedValueOnce(wrong).mockResolvedValueOnce(current);
+    const { user, onSave, rerender, props, client } = fixture(getMethod);
+    const save = screen.getByRole('button', { name: '保存独立副本' });
+    expect(await screen.findByText('未能核对来源目录。')).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: '重试核对' }));
+    expect(await screen.findByRole('button', { name: /方法库 \/ 新目录/u })).toHaveAttribute('aria-pressed', 'true');
+    rerender(<QueryClientProvider client={client}><SaveMethodCopyDialog {...props}
+      detail={{ ...detail, draftVersion: 3 }} /></QueryClientProvider>);
+    expect(screen.getByText('来源草稿已变化。请关闭后重新打开另存窗口。')).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('does not query a source when fixing the first-save destination', async () => {
+    const getMethod = vi.fn(async () => current);
+    const { user, onSave } = fixture(getMethod, { firstSaveDestination: { folderId: 'old' } });
+    const save = await screen.findByRole('button', { name: '更新保存位置' });
+    await screen.findByRole('button', { name: /方法库 \/ 旧目录/u });
+    await user.click(save);
+    expect(getMethod).not.toHaveBeenCalled();
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ folderId: 'old' }));
+  });
+});

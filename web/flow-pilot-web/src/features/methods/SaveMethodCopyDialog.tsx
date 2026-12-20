@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import SaveOutlinedIcon from '@mui/icons-material/SaveOutlined';
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
@@ -9,7 +9,7 @@ import type { DraftDestination, SaveMethodCopyInput } from './methodEditorStore'
 import { StagedMethodFolder } from './StagedMethodFolder';
 
 interface Props {
-  api: Pick<MethodApiClient, 'listFolders'>;
+  api: Pick<MethodApiClient, 'listFolders' | 'getMethod'>;
   detail: WavelengthScanMethodDetail;
   open: boolean;
   firstSaveDestination?: DraftDestination;
@@ -25,10 +25,26 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
   const retarget = firstSaveDestination !== undefined;
   const [name, setName] = useState(`${workingName.trim().slice(0, 195)}_Copy`);
   const [description, setDescription] = useState(workingDescription);
+  const [source] = useState(() => ({ methodId: detail.methodId, version: detail.draftVersion }));
+  const dialogId = useId();
+  const sourceCurrent = detail.methodId === source.methodId && detail.draftVersion === source.version;
+  const sourceFolder = useQuery({
+    queryKey: ['method-copy-source-folder', dialogId, source.methodId, source.version],
+    enabled: !retarget && sourceCurrent && open,
+    queryFn: async () => {
+      const latest = await api.getMethod(source.methodId);
+      if (latest.methodId !== source.methodId || latest.draftVersion < source.version)
+        throw new Error('Unexpected copy source');
+      return { folderId: latest.folderId ?? null };
+    },
+    retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false, gcTime: 0,
+  });
+  const sourceReady = retarget || (sourceCurrent && sourceFolder.isSuccess && !sourceFolder.isFetching);
   const initialFolder = retarget
-    ? firstSaveDestination.newFolder ? firstSaveDestination.newFolder.parentFolderId : firstSaveDestination.folderId
-    : detail.folderId;
-  const [destination, setDestination] = useState<FolderId>(initialFolder ?? null);
+    ? (firstSaveDestination.newFolder ? firstSaveDestination.newFolder.parentFolderId : firstSaveDestination.folderId) ?? null
+    : sourceReady ? sourceFolder.data?.folderId : undefined;
+  const [selection, setSelection] = useState<FolderId>();
+  const destination = selection === undefined ? initialFolder : selection;
   const [filter, setFilter] = useState('');
   const [showPath, setShowPath] = useState(false);
   const [stageFolder, setStageFolder] = useState(!!firstSaveDestination?.newFolder);
@@ -39,15 +55,15 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
     refetchOnMount: retarget ? 'always' : true,
   });
   const folders = folderQuery.data ?? [];
-  const destinationValid = !api.listFolders || (folderQuery.isSuccess &&
-    (!retarget || !folderQuery.isFetching) && (destination === null || folders.some(folder => folder.folderId === destination)));
-  const canSave = !busy && (retarget || !!name.trim()) && destinationValid && (!stageFolder || !!newFolderName.trim());
+  const destinationValid = destination !== undefined && (!api.listFolders || (folderQuery.isSuccess &&
+    (!retarget || !folderQuery.isFetching) && (destination === null || folders.some(folder => folder.folderId === destination))));
+  const canSave = !busy && sourceReady && (retarget || !!name.trim()) && destinationValid && (!stageFolder || !!newFolderName.trim());
 
   return <Dialog open={open} fullWidth maxWidth="md" aria-labelledby="save-method-copy-title"
     onClose={() => { if (!busy) onClose(); }}
     onSubmit={event => {
       event.preventDefault();
-      if (!canSave) return;
+      if (!canSave || destination === undefined) return;
       setAttempted(true);
       onSave({
         name: name.trim(), description: description.trim(),
@@ -64,15 +80,20 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
         <Typography variant="subtitle2">目标目录</Typography>
         {folderQuery.isPending && <Typography role="status" variant="caption">正在加载目录…</Typography>}
         {folderQuery.isError && <Alert severity="error" action={<Button onClick={() => void folderQuery.refetch()}>重试</Button>}>加载目标目录失败。</Alert>}
-        {folderQuery.isSuccess && !folderQuery.isFetching && !destinationValid && <Alert severity="warning">原目标目录已不存在，请重新选择。</Alert>}
+        {sourceReady && folderQuery.isSuccess && !folderQuery.isFetching && !destinationValid && <Alert severity="warning">原目标目录已不存在，请重新选择。</Alert>}
         {folderQuery.isSuccess && <StagedMethodFolder enabled={stageFolder} name={newFolderName}
           onEnable={setStageFolder} onName={setNewFolderName} />}
         {folderQuery.isSuccess && renderFolderPicker({
-          folders, destination, current: detail.folderId ?? null, filter, showPath,
-          setFilter: value => { setFilter(value); setShowPath(false); }, select: setDestination,
+          folders, destination, current: retarget ? detail.folderId ?? null : initialFolder, filter, showPath,
+          setFilter: value => { setFilter(value); setShowPath(false); }, select: setSelection,
         })}
       </Stack>}
       {!retarget && <Stack spacing={1.25} sx={{ flex: 1, minWidth: 0 }}>
+        {!sourceCurrent ? <Alert severity="warning">来源草稿已变化。请关闭后重新打开另存窗口。</Alert>
+          : sourceFolder.isFetching || sourceFolder.isPending
+            ? <Typography role="status" variant="caption">正在核对来源目录…</Typography>
+            : sourceFolder.isError && <Alert severity="error"
+              action={<Button onClick={() => void sourceFolder.refetch()}>重试核对</Button>}>未能核对来源目录。</Alert>}
         <TextField label="新方法名称" autoFocus fullWidth size="small" required value={name}
           disabled={busy} onChange={event => setName(event.target.value)} slotProps={{ htmlInput: { maxLength: 200 } }} />
         <TextField label="方法说明（可选）" fullWidth size="small" multiline rows={3} value={description}
@@ -84,7 +105,7 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
       </Stack>}
     </DialogContent>
     <DialogActions>
-      {stageFolder && newFolderName.trim() ? <Typography variant="body2" role="status"
+      {stageFolder && newFolderName.trim() && destination !== undefined ? <Typography variant="body2" role="status"
         sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
         保存到：{folderPath(folders, destination)} / {newFolderName.trim()}（首存创建）
       </Typography> : api.listFolders && renderFolderDestination(folders, destination, '保存到', showPath, () => setShowPath(!showPath))}

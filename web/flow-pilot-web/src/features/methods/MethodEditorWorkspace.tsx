@@ -131,7 +131,7 @@ export interface MethodEditorWorkspaceProps {
   editorFocusRequest?: number;
   onOpenRevision: (revision: WavelengthScanMethodRevisionSummary) => void;
   onOpenMethod?: (method: { methodId: string; name: string }) => void;
-  methodFolderApi?: Pick<MethodApiClient, 'listFolders'>;
+  methodFolderApi?: Pick<MethodApiClient, 'listFolders' | 'getMethod'>;
   onRestartClone?: () => void;
 }
 
