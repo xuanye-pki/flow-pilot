@@ -254,6 +254,73 @@ describe('Recorded spectrum preview', () => {
     });
   });
 
+  describe('converted preview X range', () => {
+    const convert = { ...steps[0], type: 'ConvertX', name: 'Convert X', parameters: { unit: 'cm-1', delta: '500' } };
+    const interp = { ...steps[0], id: '00000000-0000-4000-8000-000000000040',
+      type: 'Interpolate', name: 'Interpolate', parameters: { start: '19230.7692', end: '20000', delta: '100' } };
+    const raw = [{ x: 520, y: .6 }, { x: 510, y: .5 }, { x: 500, y: .4 }];
+    const points = [
+      { x: 19230.76923076923, y: .6 }, { x: 19730.76923076923, y: .4696296296296301 },
+      { x: 20000, y: .4 },
+    ];
+    const full = { acquisitionId: sourceId, raw, output: points, xUnit: 'nm', yUnit: 'A',
+      rawOverlayCompatible: false, issue: null,
+      transformOutput: { xUnit: 'cm-1', yUnit: 'A', derivedGrid: true, derivedSignal: true } };
+    const range = () => screen.queryByRole('group', { name: 'Preview output X range' });
+    async function choose(user: ReturnType<typeof userEvent.setup>) {
+      await user.click(screen.getByRole('button', { name: 'Choose recorded spectrum' }));
+      await user.click(await screen.findByRole('combobox', { name: 'Recorded spectrum' }));
+      await user.click(await screen.findByRole('option', { name: /Recorded F4 test/ }));
+    }
+    const calc = (user: ReturnType<typeof userEvent.setup>) =>
+      user.click(screen.getByRole('button', { name: 'Calculate preview' }));
+
+    it('shows round-trip bounds and point count from the accepted converted preview, never from nominal fields', async () => {
+      http.POST.mockResolvedValueOnce({ data: full });
+      const user = userEvent.setup();
+      const active = [convert, interp];
+      const view = render(<RecordedSpectrumPreview ports={ports} steps={active} selectedId={convert.id} />);
+      await choose(user);
+      await calc(user);
+      expect(range()).toHaveTextContent('19230.76923076923');
+      expect(range()).toHaveTextContent('20000');
+      expect(range()).toHaveTextContent('cm⁻¹');
+      expect(range()).toHaveTextContent('3 points');
+      expect(range()).not.toHaveTextContent('19230.7692 cm');
+      expect(http.POST).toHaveBeenCalledExactlyOnceWith('/api/methods/processing-preview', {
+        body: { acquisitionId: sourceId, steps: active, throughStepId: convert.id },
+      });
+      view.rerender(<RecordedSpectrumPreview ports={ports} steps={active} selectedId={interp.id} />);
+      expect(range()).not.toBeInTheDocument();
+      http.POST.mockResolvedValueOnce({ data: { ...full, output: null, transformOutput: null,
+        issue: { stepId: interp.id, code: 'PreviewTransformExtrapolation', message: 'No extrapolation.' } } });
+      await calc(user);
+      expect(await screen.findByText(/No extrapolation/)).toBeVisible();
+      expect(range()).not.toBeInTheDocument();
+    });
+
+    it('omits the range for a wrong source, a nonfinite/incomplete grid, missing metadata or ambiguous scope', async () => {
+      const user = userEvent.setup();
+      const view = render(<RecordedSpectrumPreview ports={ports} steps={[convert]} selectedId={convert.id} />);
+      await choose(user);
+      for (const data of [ { ...full, acquisitionId: interp.id }, { ...full, transformOutput: null },
+        { ...full, transformOutput: { ...full.transformOutput, xUnit: '' } },
+        { ...full, output: [] }, { ...full, output: [points[0]] }, { ...full, output: [...points].reverse() },
+        { ...full, output: [{ ...points[0], y: null }, ...points.slice(1)] },
+        { ...full, output: [points[0], { ...points[1], x: Infinity }, points[2]] },
+        { ...full, output: [points[0], points[2], points[1]] },
+      ]) {
+        http.POST.mockResolvedValueOnce({ data });
+        await calc(user);
+        expect(range()).not.toBeInTheDocument();
+      }
+      http.POST.mockResolvedValueOnce({ data: full });
+      view.rerender(<RecordedSpectrumPreview ports={ports} steps={[convert, { ...interp, id: convert.id }]} selectedId={convert.id} />);
+      await calc(user);
+      expect(range()).not.toBeInTheDocument();
+    });
+  });
+
   describe('verified reference provenance', () => {
     const refAcquisition = 'abcdef00-0000-4000-8000-000000000001';
     const refArtifact = 'abcdef00-0000-4000-8000-000000000002';

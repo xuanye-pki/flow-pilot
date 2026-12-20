@@ -108,6 +108,31 @@ describe('processing configuration', () => {
     expect(copy.parameters).toEqual(resample.parameters);
   });
 
+  it('points Interpolate after Convert X to a recorded upstream preview without populating any coordinates', async () => {
+    const convert = newProcessingStep('ConvertX', []);
+    const interpolate = newProcessingStep('Interpolate', [convert]);
+    const value = { preProcessChain: [convert, interpolate], postProcessChain: [] };
+    const previewPorts = { listSources: vi.fn(), renderCurve: vi.fn() };
+    const onChange = vi.fn();
+    const props = { methodType: 'Scan', chain: 'preProcessChain' as const, label: 'Processing',
+      value, onChange, fieldErrors: {}, range: [500, 520] as const, previewPorts };
+    const view = render(<ProcessingChainSection {...props} />);
+    const cue = /Select the preceding enabled step and calculate an Up to selected step preview/i;
+    expect(screen.queryByText(cue)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /^2\. Interpolate/i }));
+    expect(screen.getByText(cue)).toBeVisible();
+    expect(screen.getByRole('textbox', { name: /^Start/ })).toHaveValue('');
+    expect(screen.getByRole('textbox', { name: /^End/ })).toHaveValue('');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(previewPorts.listSources).not.toHaveBeenCalled();
+
+    view.rerender(<ProcessingChainSection {...props}
+      value={{ ...value, preProcessChain: [{ ...convert, enabled: false }, interpolate] }} />);
+    expect(screen.queryByText(cue)).not.toBeInTheDocument();
+    view.rerender(<ProcessingChainSection {...props} previewPorts={undefined} />);
+    expect(screen.queryByText(cue)).not.toBeInTheDocument();
+  });
+
   it('selects the offending step UUID rather than the old server index and focuses its editable field', () => {
     const first = newProcessingStep('Difference', []);
     const bad = { ...newProcessingStep('Smooth', [first]), name: '', parameters: { width: '8' } };

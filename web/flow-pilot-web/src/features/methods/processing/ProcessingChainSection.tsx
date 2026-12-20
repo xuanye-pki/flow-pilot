@@ -463,6 +463,10 @@ export function ProcessingChainSection({
                     ? [renderParameter({ ...parameter, label: 'Legacy threshold (unused)', initial: '' }, selected, { readOnly: true })] : []),
                 ] : [renderParameter(parameter, selected)])}
             </FormGrid>
+            {recordedPreview && selected.type === 'Interpolate' && earlier.some(step => step.enabled && step.type === 'ConvertX') &&
+              <Typography variant="caption" color="text.secondary">
+                Converted bounds depend on the recorded spectrum. Select the preceding enabled step and calculate an Up to selected step preview before entering Start and End.
+              </Typography>}
             {selected.type === 'PeakTable' && !pairedPeak && canEditPeakPair &&
               <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => edit(selected.id, {
                 parameters: { ...selected.parameters, thresholdA: '0.1', thresholdT: '1' },

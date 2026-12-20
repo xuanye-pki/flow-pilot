@@ -31,6 +31,15 @@ const displayUnit = (unit: string) => unit === 'cm-1' ? 'cm⁻¹' : unit === 'um
 const sameId = (left: string | undefined, right: string | undefined) =>
   !!left && !!right && left.toLowerCase() === right.toLowerCase();
 
+function convertedGridBounds(points: PreviewResponse['output'], metadata: PreviewResponse['transformOutput']) {
+  // This route sends the complete resampled grid, including its exact ascending endpoints.
+  if (!metadata?.derivedGrid || metadata.derivedSignal !== true ||
+    !['nm', 'cm-1', 'um', 'Å'].includes(metadata.xUnit) || !['A', '%T'].includes(metadata.yUnit) ||
+    !points || points.length < 2 || !points.every((point, index) => point && point.x > 0 &&
+      Number.isFinite(point.x) && Number.isFinite(point.y) && (index === 0 || point.x > points[index - 1].x))) return;
+  return { start: points[0].x, end: points[points.length - 1].x, unit: displayUnit(metadata.xUnit), count: points.length };
+}
+
 export interface RecordedSpectrumPreviewPorts {
   listSources: () => Promise<RecordedSource[]>;
   listReferencePage?: (offset: number, signal?: AbortSignal) => Promise<RecordedSourcePage>;
@@ -143,8 +152,10 @@ export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
           ? steps.slice(0, steps.findIndex(step => sameId(step.id, throughStepId)) + 1) : [];
       // The displayed response already matches the full current request key. Only report evidence
       // the Server returned for a unique matching step in that successful preview.
-      const references = !data.issue && data.output?.length && sameId(data.acquisitionId, acquisitionId)
-        ? (data.references ?? []) : [];
+      const fromCurrentSource = !data.issue && sameId(data.acquisitionId, acquisitionId);
+      const references = fromCurrentSource && data.output?.length ? (data.references ?? []) : [];
+      const convertedBounds = fromCurrentSource && evaluatedSteps.some(step => step.enabled && step.type === 'ConvertX')
+        ? convertedGridBounds(data.output, output) : undefined;
       return <>
         {data.issue && <Alert severity="warning">
           {failedStep ? `${failedStep.name}: ` : ''}
@@ -177,6 +188,12 @@ export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
           </Stack>;
         })}
         {data.output && <>
+          {convertedBounds && <Stack spacing={0.25} role="group" aria-label="Preview output X range"
+            sx={{ overflowWrap: 'anywhere' }}>
+            <Typography variant="caption" color="text.secondary">Preview output X range · {view === 'step' ? 'Up to selected step' : 'Final chain'}</Typography>
+            <Typography variant="caption">Start: {String(convertedBounds.start)} {convertedBounds.unit}</Typography>
+            <Typography variant="caption">End: {String(convertedBounds.end)} {convertedBounds.unit} · {convertedBounds.count} points</Typography>
+          </Stack>}
           {!output && !data.rawOverlayCompatible && <Typography variant="caption" color="text.secondary">
             Derivative changes the ordinate scale, so the curves use separate axes. Preview scales by the first sampling interval in recorded point order.
           </Typography>}
