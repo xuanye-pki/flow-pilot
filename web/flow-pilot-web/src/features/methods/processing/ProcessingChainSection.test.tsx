@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { ProcessingChainSection } from './ProcessingChainSection';
+import type { TimeUnit } from '../timeDriveDraft';
 import {
   allowedStepTypes, downstreamSteps, maxStepsPerChain, newProcessingStep, processingInputRange, processingSections,
   type ProcessingConfiguration,
@@ -244,17 +245,86 @@ describe('processing configuration', () => {
     expect(onChange.mock.lastCall![0].preProcessChain[0].parameters).toEqual({ unit: 'A', delta: '10' });
   });
 
-  it('does not change time-drive Convert X unit choices', async () => {
+  it('lists only time units for TimeDrive and preserves a legacy wavelength literal until explicit replacement', async () => {
     const user = userEvent.setup();
-    const step = { ...newProcessingStep('ConvertX', []), parameters: { unit: 'min', delta: '0.1' } };
-    const onChange = vi.fn();
-    render(<ProcessingChainSection methodType="TimeDrive" chain="preProcessChain" label="Processing"
-      value={{ preProcessChain: [step], postProcessChain: [] }} onChange={onChange} fieldErrors={{}} />);
+    const legacy = { ...newProcessingStep('ConvertX', []), parameters: { unit: 'cm-1', delta: '0.123400' } };
+    const onChange = vi.fn<(value: ProcessingConfiguration) => void>();
+    function Editor() {
+      const [value, setValue] = useState<ProcessingConfiguration>({ preProcessChain: [legacy], postProcessChain: [] });
+      return <ProcessingChainSection methodType="TimeDrive" chain="preProcessChain" label="Processing"
+        timeAxisUnit="s" value={value} onChange={next => { setValue(next); onChange(next); }} fieldErrors={{}} />;
+    }
+    render(<Editor />);
     const unit = screen.getByRole('combobox', { name: 'X unit' });
-    expect(unit).toHaveTextContent(/^min$/u);
+    expect(unit).toHaveTextContent('cm-1 (unsupported)');
+    expect(screen.getByRole('textbox', { name: 'Target unit interval' })).toHaveValue('0.123400');
     await user.click(unit);
-    for (const name of ['s', 'min', 'h']) expect(screen.getByRole('option', { name })).not.toHaveAttribute('aria-disabled', 'true');
+    const options = screen.getAllByRole('option');
+    expect(options.map(option => option.textContent)).toEqual(['s', 'min', 'h', 'cm-1 (unsupported)']);
+    expect(options.at(-1)).toHaveAttribute('aria-disabled', 'true');
+    await user.keyboard('{Escape}');
     expect(onChange).not.toHaveBeenCalled();
+    await user.type(screen.getByRole('textbox', { name: 'Step name' }), ' revised');
+    expect(onChange.mock.lastCall?.[0].preProcessChain[0].parameters).toEqual(legacy.parameters);
+    onChange.mockClear();
+    await user.click(unit);
+    await user.click(screen.getByRole('option', { name: /^s$/u }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.lastCall?.[0].preProcessChain[0]).toMatchObject({
+      id: legacy.id, parameters: { unit: 's', delta: '10' },
+    });
+  });
+
+  it.each([
+    { base: 's', unit: 'min', delta: '0.1' },
+    { base: 'min', unit: 'h', delta: '0.001' },
+    { base: 'h', unit: 'h', delta: '0.001' },
+    { base: undefined, unit: '', delta: '' },
+  ] satisfies { base: TimeUnit | undefined; unit: string; delta: string }[])(
+    'seeds a new TimeDrive conversion from the actual $base axis only', async ({ base, unit, delta }) => {
+      const user = userEvent.setup();
+      const onChange = vi.fn<(value: ProcessingConfiguration) => void>();
+      render(<ProcessingChainSection methodType="TimeDrive" chain="preProcessChain" label="Processing"
+        timeAxisUnit={base} onChange={onChange} fieldErrors={{}} />);
+      await user.click(screen.getByRole('button', { name: 'Add Step' }));
+      await user.click(screen.getByRole('menuitem', { name: /^Convert X$/u }));
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange.mock.lastCall?.[0].preProcessChain[0].parameters).toEqual({ unit, delta });
+    },
+  );
+
+  it.each([
+    { preceding: 'min', enabled: true, unit: 'h', delta: '0.001' },
+    { preceding: 'cm-1', enabled: true, unit: '', delta: '' },
+    { preceding: 'cm-1', enabled: false, unit: 'min', delta: '0.1' },
+  ])('uses preceding Convert X $preceding only when enabled and a valid time axis', async ({ preceding, enabled, unit, delta }) => {
+    const user = userEvent.setup();
+    const previous = { ...newProcessingStep('ConvertX', []), name: 'Earlier conversion',
+      enabled, parameters: { unit: preceding, delta: '0.123400' } };
+    const onChange = vi.fn<(value: ProcessingConfiguration) => void>();
+    render(<ProcessingChainSection methodType="TimeDrive" chain="preProcessChain" label="Processing"
+      timeAxisUnit="s" value={{ preProcessChain: [previous], postProcessChain: [] }} onChange={onChange} fieldErrors={{}} />);
+    await user.click(screen.getByRole('button', { name: 'Add Step' }));
+    await user.click(screen.getByRole('menuitem', { name: /^Convert X$/u }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    const steps = onChange.mock.lastCall?.[0].preProcessChain;
+    expect(steps?.[0]).toEqual(previous);
+    expect(steps?.[1].parameters).toEqual({ unit, delta });
+  });
+
+  it('inserts a time conversion before a legacy axis without applying later units', async () => {
+    const user = userEvent.setup();
+    const next = { ...newProcessingStep('ConvertX', []), name: 'Later conversion', parameters: { unit: 'um', delta: '0.123400' } };
+    const onChange = vi.fn<(value: ProcessingConfiguration) => void>();
+    render(<ProcessingChainSection methodType="TimeDrive" chain="preProcessChain" label="Processing"
+      timeAxisUnit="s" value={{ preProcessChain: [next], postProcessChain: [] }} onChange={onChange} fieldErrors={{}} />);
+    await user.click(screen.getByRole('button', { name: 'Actions for Later conversion' }));
+    await user.click(screen.getByRole('menuitem', { name: /^Insert step before…$/u }));
+    await user.click(screen.getByRole('menuitem', { name: /^Convert X$/u }));
+    const steps = onChange.mock.lastCall?.[0].preProcessChain;
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(steps?.[0].parameters).toEqual({ unit: 'min', delta: '0.1' });
+    expect(steps?.[1]).toEqual(next);
   });
 
   it('inserts the only allowed Equation before in one edit without a second chooser', async () => {

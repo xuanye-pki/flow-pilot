@@ -27,6 +27,7 @@ import { EquationFormulaFields } from './EquationFormulaFields';
 import { hasPeakThresholdPair } from './peakThresholdPair';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
 import type { MethodIssueLocation } from '../MethodIssuesInspector';
+import type { TimeUnit } from '../timeDriveDraft';
 import {
   allowedStepTypes, downstreamSteps, emptyProcessing, maxStepsPerChain, processingSections,
   newProcessingStep, processingInputRange, stepTypes, type StepParameter, type ProcessingAxisRange, type ChainKey, type ProcessingConfiguration, type ProcessingStep, type StepType,
@@ -40,6 +41,7 @@ interface Props {
   onChange: (value: ProcessingConfiguration) => void;
   revision?: string | null;
   range?: ProcessingAxisRange;
+  timeAxisUnit?: TimeUnit;
   previewPorts?: RecordedSpectrumPreviewPorts;
   scanPeakThresholdPairVersion?: number | null;
   fieldErrors: Record<string, string>;
@@ -63,6 +65,21 @@ const pairedThresholdFields = [
   { key: 'thresholdA', label: 'Peak threshold (A)', initial: '', hint: '0.00001–10 A' },
   { key: 'thresholdT', label: 'Peak threshold (%T)', initial: '', hint: '0.00001–100 %T' },
 ];
+
+const timeAxisUnits = ['s', 'min', 'h'] as const;
+const convertXIntervals: Record<string, string> = { 'cm-1': '100', um: '0.001', nm: '1', A: '10', h: '0.001', min: '0.1', s: '10' };
+
+function timeConvertXDefaults(base: TimeUnit | undefined, preceding: readonly ProcessingStep[]) {
+  let current = base;
+  for (const step of preceding) {
+    if (!current) break;
+    if (step.enabled && step.type === 'ConvertX')
+      current = timeAxisUnits.find(unit => unit === step.parameters.unit);
+  }
+  if (!current) return { unit: '', delta: '' };
+  const unit = current === 's' ? 'min' : 'h';
+  return { unit, delta: convertXIntervals[unit] };
+}
 
 function stepSummary(step: ProcessingStep): string {
   const { order, width, variableName, smoothType = 'SavitzkyGolay', value, flag, zeroPoint } = step.parameters;
@@ -94,7 +111,7 @@ const parameterLabels: Record<string, string> = {
 const parameterOptionLabel = (value: string) => parameterLabels[value] ?? value;
 
 export function ProcessingChainSection({
-  methodType, chain, label, value, onChange, revision, range, previewPorts, scanPeakThresholdPairVersion, fieldErrors, focusRef, locate,
+  methodType, chain, label, value, onChange, revision, range, timeAxisUnit, previewPorts, scanPeakThresholdPairVersion, fieldErrors, focusRef, locate,
   onEditFormula, editingFormulaStep, onFormulaSelectionLost,
 }: Props) {
   const [selectedId, setSelectedId] = useState<string>();
@@ -186,10 +203,13 @@ export function ProcessingChainSection({
     const canProject = numericPrecision && raw.length <= 100 && raw === raw.trim()
       && (exponent === undefined || Math.abs(Number(exponent)) <= 100);
     const current = (canProject ? shiftDecimal(raw.replace(/(\d)\.(?=[eE]|$)/u, '$1'), 0) : null) ?? raw;
-    const options = step.type === 'ConvertX' && parameter.key === 'unit' && methodType === 'Scan'
-      ? ['nm', 'cm-1', 'um', 'A']
-      : step.type === 'Arithmetic' && parameter.key === 'operator' && step.parameters.operand === 'Reference'
-        ? ['+', '-'] : parameter.options;
+    let options = parameter.options;
+    if (step.type === 'ConvertX' && parameter.key === 'unit') {
+      if (methodType === 'Scan') options = ['nm', 'cm-1', 'um', 'A'];
+      else if (methodType === 'TimeDrive') options = timeAxisUnits;
+    } else if (step.type === 'Arithmetic' && parameter.key === 'operator' && step.parameters.operand === 'Reference') {
+      options = ['+', '-'];
+    }
     const set = (value: string) => {
       if (input?.readOnly) return;
       const parameters = { ...step.parameters, [parameter.key]: value };
@@ -197,8 +217,7 @@ export function ProcessingChainSection({
       if (step.type === 'PeakTable' && (parameter.key === 'xPrecisionMode' || parameter.key === 'yPrecisionMode')
         && value === 'DecimalPlace') delete parameters[parameter.key];
       if (step.type === 'ConvertX' && parameter.key === 'unit') {
-        const intervals: Record<string, string> = { 'cm-1': '100', um: '0.001', nm: '1', A: '10', h: '0.001', min: '0.1', s: '10' };
-        parameters.delta = intervals[value] ?? parameters.delta;
+        parameters.delta = convertXIntervals[value] ?? parameters.delta;
       }
       edit(step.id, { parameters });
     };
@@ -233,6 +252,8 @@ export function ProcessingChainSection({
     if (!canInsert(type)) return;
     const preceding = steps.slice(0, after + 1);
     const added = newProcessingStep(type, allSteps, source, source ? undefined : processingInputRange(range, preceding));
+    if (methodType === 'TimeDrive' && type === 'ConvertX' && !source)
+      added.parameters = timeConvertXDefaults(timeAxisUnit, preceding);
     update([...preceding, added, ...steps.slice(after + 1)]);
     setSelectedId(added.id);
   }

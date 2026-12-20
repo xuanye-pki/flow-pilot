@@ -45,3 +45,11 @@ Scan 的峰表参数可显式选择 **Use separate A and %T thresholds**。初�
 独立阈值仅支持草稿和记录光谱预览，即使停用峰表也不允许正式发布。兼容协商使用 `X-FlowPilot-Peak-Thresholds: 1`，新客户端必须核对响应确认，不能把旧 Server 的 HTTP 200 当作支持证明。旧客户端不得覆盖已有成对阈值的草稿、读取其配置或从该版本复制时静默丢弃阈值。新版本可显式删除峰表；如需复制，应先保留成对阈值，再在副本中删除。同名旧方法和旧修订不自动迁移。
 
 部署边界：启用后，不允许以旧 Server 二进制写入已存在成对阈值的数据库；确需回退应回到启用前的数据库快照。这个限制与拒绝旧客户端覆盖新 Server 的写入保护是两回事。没有扩大真实设备、非波长、正式报告或正式计算能力。
+
+### Time Drive 草稿的 Convert X 选项
+
+固定参考：[Time Drive 时间单位](https://github.com/xuanye/spectrum-uv/blob/95cca4f6bfed288b2c152949bcd5c37f76421658/src/utils/processingChain.ts#L570-L578)、[前序步骤](https://github.com/xuanye/spectrum-uv/blob/95cca4f6bfed288b2c152949bcd5c37f76421658/src/utils/processingChain.ts#L609-L627)、[新增步骤默认值](https://github.com/xuanye/spectrum-uv/blob/95cca4f6bfed288b2c152949bcd5c37f76421658/src/utils/processingChain.ts#L747-L757)。
+
+Time Drive 的 Convert X 仅列出 s、min、h。新步骤沿用已有的采集时长显示单位，及插入位置之前已启用且单位明确的 Convert X 步骤；当前单位为 s 时初始化 min / 0.1，当前为 min 或 h 时初始化 h / 0.001。前序轴单位未知或留有不兼容的旧值时不推断。旧草稿中的非时间单位原样显示为不支持，不因改名、挪动或普通保存被替换；主动选择时间单位才重新填入该单位默认间隔。
+
+这仅是 Time Drive 草稿编辑范围，不启用时间轴记录谱预览或执行，不修改 Scan、Thermal Denaturation 或 Interpolate。

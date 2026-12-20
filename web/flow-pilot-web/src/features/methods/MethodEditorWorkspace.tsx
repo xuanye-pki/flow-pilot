@@ -1107,6 +1107,7 @@ export function MethodEditorWorkspace({
               onFormulaSelectionLost={controller.invalidateEquationText}
               revision={detail.processingRevision}
               previewPorts={timeDrive || thermal ? undefined : previewPorts}
+              timeAxisUnit={timeDrive ? timeDrive.durationDisplayUnit ?? 's' : undefined}
               scanPeakThresholdPairVersion={capabilities.scanPeakThresholdPairVersion}
               range={timeDrive ? (timeSchedule ? [0, timeSchedule.duration] : undefined) : !wavelengthProgram && !thermal && fields.startWavelengthInput.trim() && fields.endWavelengthInput.trim() &&
                 Number.isFinite(Number(fields.startWavelengthInput)) && Number.isFinite(Number(fields.endWavelengthInput))
