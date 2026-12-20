@@ -1,3 +1,4 @@
+import { Activity } from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -13,7 +14,132 @@ function fixture() {
   };
 }
 
+function columnRows() {
+  return within(screen.getByRole('list', { name: '列顺序' })).getAllByRole('listitem');
+}
+
+function dragColumn(from: string) {
+  const row = (id: string) => columnRows().find((item) => item.dataset.formatColumn === id)!;
+  const handle = within(row(from)).getByTitle('拖动列以调整顺序');
+  const values = new Map<string, string>();
+  const dataTransfer = {
+    get types() { return [...values.keys()]; },
+    setData: (type: string, value: string) => { values.set(type, value); },
+    getData: (type: string) => values.get(type) ?? '',
+    effectAllowed: '',
+    dropEffect: '',
+  };
+  fireEvent.dragStart(handle, { dataTransfer });
+  return {
+    drop: (to: string) => {
+      fireEvent.dragOver(row(to), { dataTransfer });
+      fireEvent.drop(row(to), { dataTransfer });
+    },
+    end: () => fireEvent.dragEnd(handle, { dataTransfer }),
+  };
+}
+
 describe('Format Table workspace', () => {
+  it('reorders stable column ids in the staged preview and only applies once on confirmation', async () => {
+    const user = userEvent.setup();
+    const props = fixture();
+    const custom = { id: '62282eb7-9c5b-4a95-913a-cdf92c9e49a3', name: '路径长度', kind: 'DataEntry',
+      fieldType: 'Number', required: false, unit: 'mm', choices: [] };
+    const display = { columns: [
+      { columnId: 'sampleId' }, { columnId: 'type' }, { columnId: 'description', hidden: true },
+      { columnId: 'factor', precisionMode: 'DecimalPlaces', digits: 2 }, { columnId: 'comments' },
+      { columnId: custom.id, precisionMode: 'SignificantFigures', digits: 4 },
+    ] };
+    const template = { ...props.template, columns: [custom], display };
+    const originalOrder = display.columns.map((item) => item.columnId);
+    const order = () => columnRows().map((item) => item.dataset.formatColumn);
+    render(<MethodSampleDisplayWorkspace {...props} template={template} />);
+    expect(order()).toEqual(originalOrder);
+    for (const id of ['sampleId', 'type']) {
+      expect(within(columnRows().find((row) => row.dataset.formatColumn === id)!).queryByTitle('拖动列以调整顺序')).toBeNull();
+    }
+    const rejected = dragColumn(custom.id);
+    rejected.drop('sampleId');
+    rejected.end();
+    expect(props.onDirty).not.toHaveBeenCalled();
+    expect(order()).toEqual(originalOrder);
+
+    dragColumn(custom.id).drop('description');
+    const reordered = [display.columns[0], display.columns[1], display.columns[5],
+      display.columns[2], display.columns[3], display.columns[4]];
+    expect(order()).toEqual(reordered.map((item) => item?.columnId));
+    expect(props.onDirty).toHaveBeenLastCalledWith(true);
+    expect(props.onApply).not.toHaveBeenCalled();
+    expect(template.display.columns.map((item) => item.columnId)).toEqual(originalOrder);
+    expect(template.rows[0]?.factor).toBe('0.0250050000010000');
+    await user.click(screen.getByRole('button', { name: '应用格式' }));
+    expect(props.onApply).toHaveBeenCalledExactlyOnceWith({ columns: reordered });
+  });
+
+  it('discards a column drag and cannot drop into a base that became stale', async () => {
+    const user = userEvent.setup();
+    const props = fixture();
+    const view = render(<MethodSampleDisplayWorkspace {...props} />);
+    const originalOrder = columnRows().map((item) => item.dataset.formatColumn);
+    const staleDrag = dragColumn('factor');
+    view.rerender(<MethodSampleDisplayWorkspace {...props} stale />);
+    staleDrag.drop('description');
+    expect(columnRows().map((item) => item.dataset.formatColumn)).toEqual(originalOrder);
+    expect(props.onDirty).not.toHaveBeenCalled();
+    expect(screen.queryByTitle('拖动列以调整顺序')).toBeNull();
+    view.rerender(<MethodSampleDisplayWorkspace {...props} />);
+    dragColumn('factor').drop('description');
+    expect(props.onDirty).toHaveBeenCalledExactlyOnceWith(true);
+    await user.click(screen.getByRole('button', { name: '取消' }));
+    await user.click(screen.getByRole('button', { name: '放弃格式更改' }));
+    expect(props.onClose).toHaveBeenCalledOnce();
+    expect(props.onApply).not.toHaveBeenCalled();
+    expect(props.template.display).toBeUndefined();
+  });
+
+  it.each([{ active: false }, { stale: true }])(
+    'cannot replay a drag after the editor leaves its editable scope (%j)', (interruption) => {
+      const props = fixture();
+      const view = render(<MethodSampleDisplayWorkspace {...props} />);
+      const before = columnRows().map((row) => row.dataset.formatColumn);
+      const first = dragColumn('factor');
+      view.rerender(<MethodSampleDisplayWorkspace {...props} {...interruption} />);
+      view.rerender(<MethodSampleDisplayWorkspace {...props} />);
+      first.drop('description');
+      expect(columnRows().map((row) => row.dataset.formatColumn)).toEqual(before);
+      expect(props.onDirty).not.toHaveBeenCalled();
+      expect(props.onApply).not.toHaveBeenCalled();
+      dragColumn('factor').drop('description');
+      expect(props.onDirty).toHaveBeenCalledExactlyOnceWith(true);
+    },
+  );
+
+  it('cannot replay a drag after Workbench Activity hides and shows the editor', () => {
+    const props = fixture();
+    const section = (mode: 'visible' | 'hidden') => <Activity mode={mode}>
+      <MethodSampleDisplayWorkspace {...props} />
+    </Activity>;
+    const view = render(section('visible'));
+    const expected = columnRows().map((row) => row.dataset.formatColumn);
+    const first = dragColumn('factor');
+    view.rerender(section('hidden'));
+    view.rerender(section('visible'));
+    first.drop('description');
+    expect(columnRows().map((row) => row.dataset.formatColumn)).toEqual(expected);
+    expect(props.onDirty).not.toHaveBeenCalled();
+    dragColumn('factor').drop('description');
+    expect(props.onDirty).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  it('shows frozen column order but has no drag handles or Apply', () => {
+    const { onDirty, onApply, stale, ...props } = fixture();
+    render(<MethodSampleDisplayWorkspace {...props} frozenRevision={2} />);
+    const order = columnRows().map((item) => item.dataset.formatColumn);
+    fireEvent.drop(columnRows()[2]!, { dataTransfer: { getData: () => 'factor' } });
+    expect(columnRows().map((item) => item.dataset.formatColumn)).toEqual(order);
+    expect(screen.queryByTitle('拖动列以调整顺序')).toBeNull();
+    expect(screen.queryByRole('button', { name: '应用格式' })).toBeNull();
+  });
   it('stages dissolved preparation separately without rewriting values or enabling it for the wrong unit', async () => {
     const user = userEvent.setup();
     const props = fixture();

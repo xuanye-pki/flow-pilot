@@ -3,6 +3,7 @@ import {
   Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogTitle, FormControlLabel,
   MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
+import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import { MethodSampleGrid } from './MethodSampleGrid';
 import { samplePasteColumns, type PasteColumn } from './methodSamplePaste';
@@ -12,6 +13,7 @@ import { configurableSampleColumn, displaySampleNumber, projectSampleColumns, re
   type SampleColumnDisplay, type SampleTableDisplay } from './sampleTableDisplay';
 
 const NUMBER_FORMAT_EXAMPLE = '123.45678';
+const COLUMN_DRAG_MIME = 'application/x-flow-pilot-format-column';
 
 type PrecisionMode = 'Automatic' | 'DecimalPlaces' | 'SignificantFigures';
 type DraftColumn = { columnId: string; hidden: boolean; mode: PrecisionMode; digits: string };
@@ -70,6 +72,8 @@ export function MethodSampleDisplayWorkspace({
   const [draft, setDraft] = useState(initial);
   const [selected, setSelected] = useState(initial[0]?.columnId ?? '');
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const draggedColumn = useRef<string>(undefined);
+  const [dropColumn, setDropColumn] = useState<string>();
   const current = draft.find((item) => item.columnId === selected);
   const definition = columns.find((item) => item.id === selected);
   const definitions = new Map(columns.map((item) => [item.id, item]));
@@ -100,6 +104,12 @@ export function MethodSampleDisplayWorkspace({
     if (active) titleRef.current?.focus();
   }, [active]);
   useLayoutEffect(() => {
+    setDropColumn(undefined);
+    // Workbench Activity disconnects effects when hidden, and an interrupted
+    // native drag is not guaranteed to dispatch dragend.
+    return () => { draggedColumn.current = undefined; };
+  }, [active, stale, readOnly]);
+  useLayoutEffect(() => {
     if (focusDigits.current) {
       focusDigits.current = false;
       digitsRef.current?.focus();
@@ -119,17 +129,23 @@ export function MethodSampleDisplayWorkspace({
   function change(update: Partial<DraftColumn>) {
     stage(draft.map((item) => item.columnId === selected ? { ...item, ...update } : item));
   }
-  function canMove(direction: -1 | 1) {
-    const destination = slot + direction;
-    return !readOnly && !stale && slot >= firstMovableSlot &&
-      destination >= firstMovableSlot && destination < draft.length;
+  function canMove(from: number, to: number) {
+    return !readOnly && !stale && from !== to && from >= firstMovableSlot && from < draft.length &&
+      to >= firstMovableSlot && to < draft.length;
   }
 
-  function move(direction: -1 | 1) {
-    if (!current || !canMove(direction)) return;
+  function move(from: number, to: number) {
+    if (!canMove(from, to)) return;
     const next = [...draft];
-    [next[slot], next[slot + direction]] = [next[slot + direction]!, current];
+    const moved = next.splice(from, 1)[0]!;
+    next.splice(to, 0, moved);
     stage(next);
+    setSelected(moved.columnId);
+  }
+
+  function endColumnDrag() {
+    draggedColumn.current = undefined;
+    setDropColumn(undefined);
   }
   function close() {
     if (dirty) setConfirmDiscard(true);
@@ -209,6 +225,50 @@ export function MethodSampleDisplayWorkspace({
                 {definitions.get(item.columnId)?.title ?? item.columnId}{item.hidden ? '（已隐藏）' : ''}
               </MenuItem>)}
             </TextField>
+            <Box component="ol" aria-label="列顺序" sx={{
+              display: 'grid', gap: 0.25, maxHeight: 168, overflow: 'auto', listStyle: 'none', m: 0, p: 0.25,
+            }}>
+              {draft.map(({ columnId, hidden }, index) => {
+                const movable = !readOnly && !stale && index >= firstMovableSlot;
+                const dragSource = () => draft.findIndex((item) => item.columnId === draggedColumn.current);
+                return <Stack component="li" key={columnId} data-format-column={columnId} direction="row" spacing={0.5}
+                  onDragOver={(event) => {
+                    if (!active || !canMove(dragSource(), index) || !event.dataTransfer.types.includes(COLUMN_DRAG_MIME)) return;
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = 'move';
+                    setDropColumn(columnId);
+                  }}
+                  onDragLeave={(event) => {
+                    if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))
+                      setDropColumn((current) => current === columnId ? undefined : current);
+                  }}
+                  onDrop={(event) => {
+                    if (!active || !canMove(dragSource(), index) ||
+                        event.dataTransfer.getData(COLUMN_DRAG_MIME) !== draggedColumn.current) return;
+                    event.preventDefault();
+                    move(dragSource(), index);
+                    endColumnDrag();
+                  }}
+                  sx={{ px: 0.5, minHeight: 24, alignItems: 'center', borderRadius: 1, overflowWrap: 'anywhere',
+                    bgcolor: columnId === selected ? 'action.selected' : undefined,
+                    boxShadow: columnId === dropColumn ? 'inset 0 0 0 1px var(--wb-accent)' : undefined }}>
+                  <Box component="span" aria-hidden="true" sx={{ minWidth: 18, display: 'flex' }}>
+                    {movable && <Box component="span" draggable title="拖动列以调整顺序" sx={{ display: 'flex', cursor: 'grab' }}
+                      onDragStart={(event) => {
+                        if (!active || !movable) { event.preventDefault(); return; }
+                        draggedColumn.current = columnId;
+                        event.dataTransfer.effectAllowed = 'move';
+                        event.dataTransfer.setData(COLUMN_DRAG_MIME, columnId);
+                      }} onDragEnd={endColumnDrag}>
+                      <DragIndicatorIcon sx={{ fontSize: 18, color: 'text.secondary' }} />
+                    </Box>}
+                  </Box>
+                  <Typography variant="body2">
+                    {definitions.get(columnId)?.title ?? columnId}{hidden ? '（已隐藏）' : ''}
+                  </Typography>
+                </Stack>;
+              })}
+            </Box>
             {current && definition && <>
               <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
                 <FormControlLabel control={<Checkbox checked={!current.hidden} disabled={readOnly || stale || requiredDisplayColumn(definition)}
@@ -216,8 +276,8 @@ export function MethodSampleDisplayWorkspace({
                 <Typography variant="caption" color="text.secondary">{slot + 1} / {draft.length}</Typography>
               </Stack>
               <Stack direction="row" spacing={1}>
-                <Button variant="outlined" size="small" disabled={!canMove(-1)} onClick={() => move(-1)}>上移列</Button>
-                <Button variant="outlined" size="small" disabled={!canMove(1)} onClick={() => move(1)}>下移列</Button>
+                <Button variant="outlined" size="small" disabled={!canMove(slot, slot - 1)} onClick={() => move(slot, slot - 1)}>上移列</Button>
+                <Button variant="outlined" size="small" disabled={!canMove(slot, slot + 1)} onClick={() => move(slot, slot + 1)}>下移列</Button>
               </Stack>
               {definition.numeric && <>
                 <TextField select label="数字格式" size="small" value={current.mode} disabled={readOnly || stale}
