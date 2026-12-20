@@ -1080,8 +1080,7 @@ export function MethodEditorWorkspace({
           preview={timeDrive && (section === 'acquisition' || section === 'rate')
             ? <TimeDriveSchedulePreview fields={timeDrive} native={model === nativeScanModel}
               onChange={section === 'rate' ? (value => controller.setField('timeDrive', value)) : undefined} />
-            : section === 'acquisition' ? (wavelengthProgram ? <WavelengthProgramPreview rows={fields.wavelengthRows ?? []}
-                showSinglePassEstimate={detail.configuration.methodType === 'WavelengthQuant'} />
+            : section === 'acquisition' ? (wavelengthProgram ? <WavelengthProgramPreview rows={fields.wavelengthRows ?? []} />
               : scan ? <MethodScanPreviewCard preview={scanPreview} multiple={multipleCycles} />
               : quant ? <ScanningQuantAcquisitionPreview plan={quantPlan}
                 analyte={fieldFeedback(quantPaths.componentName).error ? '' : quant.componentName.trim()}

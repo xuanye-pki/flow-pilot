@@ -6,6 +6,7 @@ import { Alert, Box, Button, Chip, IconButton, Stack, TextField, Typography } fr
 import { FormSection } from '../../shared/ui/forms/FormLayout';
 import { NumberInput } from '../../shared/ui/inputs/NumberInput';
 import { compareNumberDrafts } from '../../shared/ui/inputs/numberDraft';
+import { ScanCollectionCard, ScanEstimateFrame } from './ScanCycleAndPreview';
 import {
   discreteWavelengthLimits as limits, readWavelengthBatch, readWavelengthDraft, wavelengthPath, wavelengthRowPath,
   type WavelengthDecimalText, type WavelengthDraftRow, type WavelengthRow,
@@ -50,26 +51,19 @@ function DiscretePreview({ rows, decimalText }: { rows: WavelengthRow[]; decimal
   </Box>;
 }
 
-export function WavelengthProgramPreview({ rows, showSinglePassEstimate = false }: {
-  rows: readonly WavelengthDraftRow[];
-  showSinglePassEstimate?: boolean;
-}) {
+export function WavelengthProgramPreview({ rows }: { rows: readonly WavelengthDraftRow[] }) {
   const { values, issues, decimalText } = readWavelengthDraft(rows);
   return <Stack spacing={1} sx={{ mb: 2 }}>
     <Typography component="h2" variant="body2" sx={{ fontWeight: 600 }}>已选波长</Typography>
-    {issues.length === 0 ? <>
-      <DiscretePreview rows={values} decimalText={decimalText} />
-      {showSinglePassEstimate && <>
-        <Typography variant="body2">预计采点：{values.length} 点 / 次</Typography>
-        <Typography variant="body2">单次参考耗时：约 {(values.length * 1.5).toFixed(1)} s</Typography>
-        <Typography variant="caption" color="text.secondary">按参考版本的 1.5 s/点估算，不代表实测耗时或可执行性。</Typography>
-      </>}
-    </> : <Alert severity="info">输入完整、有效的离散波长后显示预览。</Alert>}
+    {issues.length === 0 ? <DiscretePreview rows={values} decimalText={decimalText} />
+      : <Alert severity="info">输入完整、有效的离散波长后显示预览。</Alert>}
   </Stack>;
 }
 
 export function WavelengthProgramSection({ rows, referencedIds, onChange, fieldErrors, batch, onBatchChange, batchInputRef, rowInputRef }: Props) {
-  const { issues } = readWavelengthDraft(rows);
+  const { issues, values } = readWavelengthDraft(rows);
+  const quant = referencedIds !== undefined;
+  const count = issues.length === 0 ? values.length : null;
   const errors = Object.fromEntries(issues.map(({ field, message }) => [field, message]));
 
   function append() {
@@ -91,21 +85,21 @@ export function WavelengthProgramSection({ rows, referencedIds, onChange, fieldE
     onChange(next);
   }
 
-  return <FormSection title={referencedIds ? 'Wavelength Quant · 离散波长' : 'Wavelength Program · 离散波长'}>
+  const editor = (
     <Stack spacing={1.5}>
-      <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
-        <Typography variant="body2" color="text.secondary">190–1100 nm · 按下表顺序 · 仅离线配置</Typography>
+      <Stack direction="row" sx={{ justifyContent: quant ? 'flex-end' : 'space-between', alignItems: 'center', gap: 1 }}>
+        {!quant && <Typography variant="body2" color="text.secondary">190–1100 nm · 按下表顺序 · 仅离线配置</Typography>}
         <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
           {referencedIds && <Button size="small" disabled={issues.length > 0 || rows.length < 2}
             onClick={() => onChange([...rows].sort((left, right) =>
               compareNumberDrafts(left.input.trim(), right.input.trim(), { allowScientificNotation: true }) ?? 0))}>
             按波长升序
           </Button>}
-          <Chip size="small" color="primary" variant="outlined" label={`${rows.length} 个波长`} />
+          {!quant && <Chip size="small" color="primary" variant="outlined" label={`${rows.length} 个波长`} />}
         </Stack>
       </Stack>
       <Stack component="ol" aria-label="离散波长顺序" spacing={1} sx={{ m: 0, p: 0.75, listStyle: 'none',
-        maxHeight: 340, overflow: 'auto', border: 1, borderColor: 'divider', borderRadius: 1 }}>
+        maxHeight: 340, overflow: 'auto', border: quant ? 0 : 1, borderColor: 'divider', borderRadius: 1 }}>
         {rows.map(({ id, input }, index) => {
           const path = wavelengthRowPath(index);
           return <Box component="li" key={id} data-wavelength-row={id} sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
@@ -144,5 +138,16 @@ export function WavelengthProgramSection({ rows, referencedIds, onChange, fieldE
       </Stack>
       {batch.notice && <Typography role="status" variant="caption" color="text.secondary">{batch.notice}</Typography>}
     </Stack>
+  );
+
+  return <FormSection title={quant ? 'Wavelength Quant · 离散波长' : 'Wavelength Program · 离散波长'}>
+    {quant ? <Stack spacing={1.5}>
+      <ScanEstimateFrame label="离散采集估算">
+        <Typography variant="body2">预计采点：<strong>{count === null ? '—' : `${count} 点`}</strong></Typography>
+        <Typography variant="body2">单次参考耗时：<strong>{count === null ? '—' : `约 ${(count * 1.5).toFixed(1)} s`}</strong></Typography>
+        <Typography variant="caption" color="text.secondary">1.5 s/点，不代表实测耗时或可执行性</Typography>
+      </ScanEstimateFrame>
+      <ScanCollectionCard title="测量" meta="190–1100 nm · 仅离线配置">{editor}</ScanCollectionCard>
+    </Stack> : editor}
   </FormSection>;
 }

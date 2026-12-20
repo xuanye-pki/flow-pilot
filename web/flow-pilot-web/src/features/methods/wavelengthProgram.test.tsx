@@ -39,30 +39,44 @@ describe('discrete wavelength editor', () => {
     expect(readWavelengthBatch('650', full)).toMatchObject({ values: [], error: expect.stringContaining('超过') });
   });
 
-  it('shows the fixed BCA single-pass estimate only for valid Quant wavelength rows', () => {
+  it('shows one Quant estimate above the actual editable rows, with no numeric estimate for incomplete input', () => {
     const bcaRows = [{ id: 'signal', input: '562' }, { id: 'baseline', input: '650' }];
-    const { rerender } = render(<WavelengthProgramPreview rows={bcaRows} showSinglePassEstimate />);
-    expect(screen.getByText('预计采点：2 点 / 次')).toBeVisible();
-    expect(screen.getByText('单次参考耗时：约 3.0 s')).toBeVisible();
-    expect(screen.getByText(/不代表实测耗时或可执行性/u)).toBeVisible();
+    function View({ rows, quant = true }: { rows: WavelengthDraftRow[]; quant?: boolean }) {
+      return <>
+        <WavelengthProgramSection rows={rows} referencedIds={quant ? ['signal', 'baseline'] : undefined}
+          batch={{ input: '', error: '', notice: '' }} fieldErrors={{}}
+          onChange={() => {}} onBatchChange={() => {}} batchInputRef={() => {}} rowInputRef={() => () => {}} />
+        <WavelengthProgramPreview rows={rows} />
+      </>;
+    }
+    const { rerender } = render(<View rows={bcaRows} />);
+    const measurement = screen.getByRole('region', { name: '测量' });
+    const estimate = screen.getByRole('group', { name: '离散采集估算' });
+    expect(estimate).toHaveTextContent('预计采点：2 点');
+    expect(estimate).toHaveTextContent('单次参考耗时：约 3.0 s');
+    expect(screen.getAllByText('单次参考耗时：')).toHaveLength(1);
+    expect(estimate).toHaveTextContent(/不代表实测耗时或可执行性/u);
+    expect(within(measurement).getByRole('textbox', { name: '第 1 行波长' })).toHaveValue('562');
+    expect(within(measurement).getByRole('textbox', { name: '第 2 行波长' })).toHaveValue('650');
 
-    for (const input of ['', '562.', '189.999', '1100.001']) {
-      rerender(<WavelengthProgramPreview rows={[{ id: 'signal', input }, bcaRows[1]]} showSinglePassEstimate />);
-      expect(screen.queryByText(/单次参考耗时/u)).not.toBeInTheDocument();
-      expect(screen.queryByText(/预计采点/u)).not.toBeInTheDocument();
+    for (const rows of [[], ...['', '562.', '189.999', '1100.001'].map(input => [{ id: 'signal', input }, bcaRows[1]])]) {
+      rerender(<View rows={rows} />);
+      expect(estimate).toHaveTextContent('预计采点：—');
+      expect(estimate).toHaveTextContent('单次参考耗时：—');
+      expect(screen.queryByRole('img', { name: /离散波长预览/u })).not.toBeInTheDocument();
       expect(screen.getByRole('alert')).toBeVisible();
     }
-    rerender(<WavelengthProgramPreview rows={[]} showSinglePassEstimate />);
-    expect(screen.queryByText(/单次参考耗时/u)).not.toBeInTheDocument();
 
     const third = [{ id: 'new', input: '500.0000000000000000001' }, ...bcaRows];
-    rerender(<WavelengthProgramPreview rows={third} showSinglePassEstimate />);
-    expect(screen.getByText('预计采点：3 点 / 次')).toBeVisible();
-    expect(screen.getByText('单次参考耗时：约 4.5 s')).toBeVisible();
+    rerender(<View rows={third} />);
+    expect(estimate).toHaveTextContent('预计采点：3 点');
+    expect(estimate).toHaveTextContent('单次参考耗时：约 4.5 s');
     expect(screen.getByRole('img', { name: /3 个配置点/u })).toBeVisible();
 
-    rerender(<WavelengthProgramPreview rows={bcaRows} />);
-    expect(screen.queryByText(/单次参考耗时/u)).not.toBeInTheDocument();
+    rerender(<View rows={bcaRows} quant={false} />);
+    expect(screen.queryByRole('group', { name: '离散采集估算' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '测量' })).not.toBeInTheDocument();
+    expect(screen.getByText('2 个波长')).toBeVisible();
     expect(screen.getByRole('img', { name: /2 个配置点/u })).toBeVisible();
   });
 
