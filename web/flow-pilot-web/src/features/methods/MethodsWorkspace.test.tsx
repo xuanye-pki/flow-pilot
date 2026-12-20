@@ -793,7 +793,7 @@ describe('Method Library and Editor Workspaces', () => {
     expect(wave()).toHaveValue('725');
 
     await user.click(tabA());
-    await within(activePanel()).findByText(/当前工作副本仍包含后续未保存修改/);
+    await within(activePanel()).findByText(/当前工作副本与已保存版本不同/);
     expect(wave()).toHaveValue('755');
     expect(tabA().closest('.wb-tab')).toHaveAttribute('data-dirty', 'true');
 

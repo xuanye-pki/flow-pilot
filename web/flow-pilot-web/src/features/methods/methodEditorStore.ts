@@ -1049,6 +1049,17 @@ export function createMethodEditorController(
       ...(peltierDecimalText ? { peltierDecimalText } : {}) };
   }
 
+  function rebindSaveEcho<T>(submitted: T, working: T, saved: T): T {
+    if (working !== submitted || working === saved) return working;
+    // JSONB can reorder object keys. Keep arrays, raw strings and omission vs null as serialized.
+    function orderedKeys(_key: string, value: unknown) {
+      return value !== null && typeof value === 'object' && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+        : value;
+    }
+    return JSON.stringify(working, orderedKeys) === JSON.stringify(saved, orderedKeys) ? saved : working;
+  }
+
   async function saveDraft(): Promise<boolean> {
     if (!guardStagedEditors()) return false;
     const state = store.getState();
@@ -1143,9 +1154,22 @@ export function createMethodEditorController(
         store.setState({ methodId });
         onPersisted?.(saved);
       }
-      if (store.getState().methodId !== methodId) return false;
-      const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
+      const current = store.getState();
+      if (current.methodId !== methodId) return false;
+      const hasNewerEdits = current.editSeq !== submittedEditSeq;
       const savedFields = fieldsFromDetail(saved);
+      const ordinarySettlement = hasNewerEdits && !isUnsavedMethod(submittedDetail) &&
+        saved.methodId === submittedDetail.methodId && saved.configuration.methodType === submittedDetail.configuration.methodType &&
+        saved.configuration.instrumentModel === submittedDetail.configuration.instrumentModel && !isQuant(saved.configuration.methodType);
+      // Undo may restore the submitted object even though the edit sequence changed.
+      // Rebind only an unchanged object that the server echoed exactly.
+      const workingFields = ordinarySettlement ? {
+        ...current.fields,
+        sampleTemplate: rebindSaveEcho(state.fields.sampleTemplate, current.fields.sampleTemplate, savedFields.sampleTemplate),
+        accessories: rebindSaveEcho(state.fields.accessories, current.fields.accessories, savedFields.accessories),
+        processing: rebindSaveEcho(state.fields.processing, current.fields.processing, savedFields.processing),
+      } : current.fields;
+      const hasUnsavedChanges = hasNewerEdits && (!ordinarySettlement || isMethodDirty(saved, workingFields));
       // A successful echo may retain the projection only if the exact submitted sample
       // basis and Quant units were saved and there is no later working edit.
       const samePreparedBasis = effective && !hasNewerEdits && parsed.configuration &&
@@ -1159,7 +1183,7 @@ export function createMethodEditorController(
         firstSaveRecovery: null,
         calibrationSnapshot: samePreparedBasis && calibrationSnapshot
           ? { ...calibrationSnapshot, methodId: saved.methodId, draftVersion: saved.draftVersion } : null,
-        fields: hasNewerEdits ? prev.fields : {
+        fields: hasNewerEdits ? workingFields : {
           ...savedFields,
           ...(savedFields.scanningQuant && prev.fields.scanningQuant
             ? { scanningQuant: quantAfterSave(savedFields.scanningQuant, prev.fields.scanningQuant) } : {}),
@@ -1175,8 +1199,10 @@ export function createMethodEditorController(
         conflictActionError: '',
         currentValidation: hasNewerEdits || prev.currentValidation?.isValid ? prev.currentValidation : null,
         fieldErrors: hasNewerEdits ? prev.fieldErrors : {},
-        actionNotice: hasNewerEdits
-          ? `已保存提交时的草稿（草稿版本 ${saved.draftVersion}），当前工作副本仍包含后续未保存修改。`
+        actionNotice: hasUnsavedChanges
+          ? ordinarySettlement
+            ? `已保存提交时的草稿（草稿版本 ${saved.draftVersion}），当前工作副本与已保存版本不同。`
+            : `已保存提交时的草稿（草稿版本 ${saved.draftVersion}），当前工作副本仍包含后续未保存修改。`
           : `草稿已保存（草稿版本 ${saved.draftVersion}）。`,
       }));
       notifyMeta();

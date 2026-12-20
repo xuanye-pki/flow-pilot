@@ -1596,6 +1596,92 @@ describe('methodEditorStore', () => {
     expect(onMetaChange).toHaveBeenLastCalledWith({ title: '标准吸光度扫描', dirty: false });
   });
 
+  it.each(['undone', 'raw edit', 'sample edit', 'accessory edit', 'exact accessory edit',
+    'changed sample echo', 'changed accessory echo', 'reordered sample keys', 'reordered processing keys',
+    'edited processing', 'different processing array order', 'omitted sample null', 'different exact sample text'] as const)(
+    'settles an ordinary pending save without losing working inputs (%s)', async scenario => {
+      const sourceTemplate = addSampleRow(EMPTY_SAMPLE_TEMPLATE).template;
+      const high = 'f0000000-0000-4000-8000-000000000001', low = '10000000-0000-4000-8000-000000000001';
+      const exactSample = '0.0250050000010000000001';
+      const template: SampleTemplate = { ...sourceTemplate, columns: [
+        { id: high, name: 'High key', kind: 'DataEntry', fieldType: 'Number', unit: null, required: false, choices: [] },
+        { id: low, name: 'Low key', kind: 'DataEntry', fieldType: 'Number', unit: null, required: false, choices: [] },
+      ], rows: [{ ...sourceTemplate.rows[0]!, cell: undefined, values: { [high]: exactSample, [low]: null } }] };
+      const [smooth, derivative] = [newProcessingStep('Smooth', []), newProcessingStep('Derivative', [])];
+      const processing = { preProcessChain: [{ ...smooth, parameters: { width: '5', smoothType: 'Triangular' } }, derivative], postProcessChain: [] };
+      const accessories = { sipper: { enabled: false, fillSeconds: 2, flush: false } };
+      const exact = { fillSeconds: '2.000000000000000000000000001' };
+      const a = makeMethodDetail({ methodId: 'method-a',
+        configuration: { ...makeMethodDetail().configuration, sampleTemplate: template, accessories, processing },
+        sipperDecimalText: exact,
+      });
+      const b = makeMethodDetail({ methodId: 'method-b', name: 'Method B', draftVersion: 3 });
+      let deliver!: (detail: ScanMethodDetail) => void;
+      const saveDraft = vi.fn<MethodApiClient['saveDraft']>(() => new Promise<ScanMethodDetail>(resolve => { deliver = resolve; }));
+      const api: MethodApiClient = {
+        getMethod: vi.fn(async id => id === a.methodId ? a : b), getCapabilities: vi.fn(async () => capabilitiesFixture),
+        saveDraft, create: vi.fn(), list: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+      };
+      const onMetaChange = vi.fn();
+      const current = createMethodEditorController(a.methodId, api, onMetaChange);
+      const other = createMethodEditorController(b.methodId, api);
+      await Promise.all([current.load(), other.load()]);
+      const otherBefore = other.store.getState();
+      current.setField('name', 'Saved rename');
+      const request = current.saveDraft();
+      expect(saveDraft).toHaveBeenCalledTimes(1);
+      current.setField('startWavelengthInput', '620.');
+      if (scenario !== 'raw edit') current.session.undo?.();
+      if (scenario === 'sample edit') current.setField('sampleTemplate', {
+        ...template, rows: [{ ...template.rows[0]!, description: 'typed after send' }],
+      });
+      if (scenario === 'accessory edit') current.setField('accessories', { sipper: { ...accessories.sipper, flush: true } });
+      if (scenario === 'exact accessory edit') current.setField('sipperDecimalText', { fillSeconds: '2.000000000000000000000000002' });
+      if (scenario === 'edited processing') current.setField('processing', {
+        ...processing, preProcessChain: [{ ...smooth, name: 'Edited while saving' }, derivative],
+      });
+      const working = current.store.getState();
+      const configuration = saveDraft.mock.calls[0]![1].configuration;
+      // A real response crosses JSON. Its values can match without sharing client object identity.
+      const saved: ScanMethodDetail = JSON.parse(JSON.stringify({
+        ...a, configuration, name: 'Saved rename', draftVersion: 2,
+      }));
+      if (scenario === 'changed sample echo') saved.configuration.sampleTemplate!.rows[0]!.description = 'distinct returned sample';
+      if (scenario === 'changed accessory echo') saved.configuration.accessories!.sipper!.flush = true;
+      if (scenario === 'reordered sample keys') saved.configuration.sampleTemplate!.rows[0]!.values = { [low]: null, [high]: exactSample };
+      if (scenario === 'omitted sample null') delete saved.configuration.sampleTemplate!.rows[0]!.values[low];
+      if (scenario === 'different exact sample text') saved.configuration.sampleTemplate!.rows[0]!.values[high] = '0.0250050000010000000002';
+      if (scenario === 'reordered processing keys')
+        saved.configuration.processing!.preProcessChain[0]!.parameters = { smoothType: 'Triangular', width: '5' };
+      if (scenario === 'different processing array order') saved.configuration.processing!.preProcessChain.reverse();
+      expect(saved.configuration.sampleTemplate).not.toBe(template);
+      expect(saved.configuration.accessories).not.toBe(accessories);
+      deliver(saved);
+
+      expect(await request).toBe(true);
+      expect(other.store.getState()).toBe(otherBefore);
+      const settled = current.store.getState();
+      expect(settled.detail?.draftVersion).toBe(2);
+      expect(settled.undoStack).toBe(working.undoStack);
+      expect(settled.redoStack).toBe(working.redoStack);
+      expect(settled.fields.startWavelengthInput).toBe(scenario === 'raw edit' ? '620.' : '600');
+      expect(settled.fields.sipperDecimalText).toBe(working.fields.sipperDecimalText);
+      const dirty = !['undone', 'reordered sample keys', 'reordered processing keys'].includes(scenario);
+      expect(current.session.closeState()).toBe(dirty ? 'dirty' : 'clean');
+      expect(settled.fields.sampleTemplate).toBe(
+        ['sample edit', 'changed sample echo', 'omitted sample null', 'different exact sample text'].includes(scenario)
+          ? working.fields.sampleTemplate : saved.configuration.sampleTemplate);
+      expect(settled.fields.accessories).toBe(scenario === 'accessory edit' || scenario === 'changed accessory echo'
+        ? working.fields.accessories : saved.configuration.accessories);
+      expect(settled.fields.processing).toBe(scenario === 'edited processing' || scenario === 'different processing array order'
+        ? working.fields.processing : saved.configuration.processing);
+      expect(onMetaChange).toHaveBeenLastCalledWith({ title: 'Saved rename', dirty });
+      expect(settled.actionNotice).toBe(dirty
+        ? '已保存提交时的草稿（草稿版本 2），当前工作副本与已保存版本不同。' : '草稿已保存（草稿版本 2）。');
+      if (!dirty) expect(await saveDocumentSession(current.session)).toBe(true);
+      expect(saveDraft).toHaveBeenCalledTimes(1);
+    });
+
   it('preserves newer edits made after submit when a late save succeeds', async () => {
     const detail = makeMethodDetail();
     let resolveSave!: (value: ScanMethodDetail) => void;
