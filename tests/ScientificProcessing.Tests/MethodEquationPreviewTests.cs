@@ -159,6 +159,90 @@ public sealed class MethodEquationPreviewTests
         Assert.Equal((2, 1), (invalid.Diagnostic.Start, invalid.Diagnostic.Length));
     }
 
+    // Spectrum UV 95cca4f: equationEngine.ts:605–645,736–756,2006–2043.
+    [Theory]
+    [InlineData("1 < 2 And 2 < 3", 1d)]
+    [InlineData("1 Or 0 And 0", 1d)]
+    [InlineData("0 And 1 = 0", 0d)]
+    [InlineData("Not 1 > 1", 0d)]
+    [InlineData("Not (1 > 1)", 1d)]
+    [InlineData("Not 0 ^ 0", 1d)]
+    [InlineData("Not (0 ^ 0)", 0d)]
+    [InlineData("NoT(-0) oR 0", 1d)]
+    [InlineData("Not Not 7", 1d)]
+    [InlineData("2 And -3", 1d)]
+    [InlineData("0 Or -2", 1d)]
+    [InlineData("0 Or 0", 0d)]
+    [InlineData("0And(7)", 0d)]
+    public void LogicalOperatorsUsePinnedPrecedenceAndNumericTruth(string formula, double expected)
+    {
+        var result = MethodEquationPreview.Evaluate(formula, []);
+        Assert.Equal("Ready", result.State);
+        Assert.Equal("SampleCustom", result.Target);
+        Assert.Null(result.Unit);
+        Assert.Equal(expected, result.Scalar!.Value);
+    }
+
+    // Like EQ-408, an invalid operand propagates even when the other operand could decide the flag.
+    [Theory]
+    [InlineData("0 And (1/0)", 8)]
+    [InlineData("1 Or (1/0)", 7)]
+    [InlineData("Not (1/0)", 6)]
+    public void LogicalOperatorsPreserveInvalidOperandDiagnostics(string formula, int start)
+    {
+        var result = MethodEquationPreview.Evaluate(formula, []);
+        Assert.Equal("Invalid", result.State);
+        Assert.Null(result.Scalar);
+        Assert.Equal("DivisionByZero", result.Diagnostic!.Code);
+        Assert.Equal((start, 1), (result.Diagnostic.Start, result.Diagnostic.Length));
+    }
+
+    [Theory]
+    [InlineData("0 And [𝐀]", 0d, 0d, 6)]
+    [InlineData("1 Or [𝐀]", 1d, 1d, 5)]
+    [InlineData("Not [𝐀]", 1d, 0d, 4)]
+    [InlineData("1 And [𝐀]", 0d, 1d, 6)]
+    public void LogicalOperatorsKeepSampleIdsAndTypedNulls(string formula, double atZero, double atNegative, int operandStart)
+    {
+        var input = Series("𝐀", "Standard", null, [("missing", null), ("negative", -2), ("zero", 0)], isResult: true);
+        var result = MethodEquationPreview.Evaluate(formula, [input]);
+        Assert.Equal("Ready", result.State);
+        Assert.Equal("StandardResult", result.Target);
+        Assert.Null(result.Unit);
+        Assert.Collection(result.Rows!,
+            row =>
+            {
+                Assert.Equal("missing", row.SampleId);
+                Assert.Null(row.Value);
+                Assert.Equal("MissingNumericValue", row.Diagnostic!.Code);
+                Assert.Equal((operandStart, 4), (row.Diagnostic.Start, row.Diagnostic.Length));
+            },
+            row => Assert.Equal(new("negative", atNegative), row),
+            row => Assert.Equal(new("zero", atZero), row));
+    }
+
+    [Theory]
+    [InlineData("  [𝐀] aNd 1", 7, 3)]
+    [InlineData("1 oR [𝐀]", 2, 2)]
+    [InlineData("  nOt [𝐀]", 2, 3)]
+    public void LogicalOperatorsRefuseDimensionedInputsAtTheWholeOperator(string formula, int start, int length)
+    {
+        var result = MethodEquationPreview.Evaluate(formula, [Series("𝐀", "Sample", "A", [("row", 1)])]);
+        Assert.Equal("Invalid", result.State);
+        Assert.Null(result.Scalar);
+        Assert.Equal("DimensionlessInputRequired", result.Diagnostic!.Code);
+        Assert.Equal((start, length), (result.Diagnostic.Start, result.Diagnostic.Length));
+    }
+
+    [Fact]
+    public void LogicalOperatorsKeepExistingDepthAndNodeLimits()
+    {
+        var nested = string.Concat(Enumerable.Repeat("Not ", 33)) + "0";
+        Assert.Equal("FormulaTooDeep", MethodEquationPreview.Evaluate(nested, []).Diagnostic!.Code);
+        var wide = string.Concat(Enumerable.Repeat("0 Or ", 80)) + "0";
+        Assert.Equal("FormulaTooComplex", MethodEquationPreview.Evaluate(wide, []).Diagnostic!.Code);
+    }
+
     // Spectrum UV 95cca4f, tests/processing.test.ts:850–883. Deliberately reverse the right operand's order.
     [Fact]
     public void ScopedVectorsAlignByOrdinalIdsPreservingMissingValuesAndFiniteReductions()
@@ -260,7 +344,13 @@ public sealed class MethodEquationPreviewTests
     [InlineData("1 >=", "Invalid", "UnexpectedToken", 4, 0)]
     [InlineData("1 == 1", "Invalid", "UnexpectedToken", 3, 1)]
     [InlineData("1 != 1", "Invalid", "UnexpectedToken", 2, 1)]
-    [InlineData("1 < 2 And 2 < 3", "Invalid", "UnexpectedToken", 6, 1)]
+    [InlineData("1 And", "Invalid", "UnexpectedToken", 5, 0)]
+    [InlineData("1 And2", "Invalid", "UnexpectedToken", 2, 1)]
+    [InlineData("1 Or.foo", "Invalid", "UnexpectedToken", 2, 1)]
+    [InlineData("Notable(0)", "Invalid", "UnknownFunction", 0, 7)]
+    [InlineData("True Or 0", "Invalid", "ExpectedFunctionCall", 0, 4)]
+    [InlineData("1 && 2", "Invalid", "UnexpectedToken", 2, 1)]
+    [InlineData("1 || 2", "Invalid", "UnexpectedToken", 2, 1)]
     [InlineData("NoSuchFunction(2)", "Invalid", "UnknownFunction", 0, 14)]
     [InlineData("Pi(2)", "Invalid", "WrongArgumentCount", 0, 2)]
     [InlineData("Ln([Column]+)", "Invalid", "UnexpectedToken", 12, 1)]

@@ -50,6 +50,7 @@ internal static class NumericMethodEquation
     private sealed record Variable(string Name, Span At) : Node(At);
     private sealed record MetadataKey(string Text, Span At) : Node(At);
     private sealed record Unary(char Operator, Node Operand, Span At) : Node(At);
+    private sealed record LogicalNot(Node Operand, Span At) : Node(At);
     private sealed record Binary(string Operator, Node Left, Node Right, Span At) : Node(At);
     private sealed record Call(string Name, Node[] Arguments, Span At) : Node(At);
 
@@ -453,7 +454,13 @@ internal static class NumericMethodEquation
             case Unary unary:
                 return Map(Calculate(unary.Operand, inputs), (n) =>
                     n.Value is double value ? Finite(unary.Operator == '-' ? -value : value, at) : n);
+            case LogicalNot logicalNot:
+                var operand = Calculate(logicalNot.Operand, inputs);
+                if (operand.Unit is not null)
+                    throw Error(at, "DimensionlessInputRequired", "Logical operations need dimensionless operands in this preview.");
+                return Map(operand, number => number.Value is double value ? Flag(value == 0d) : number);
             case Binary binary:
+                // Both operands are evaluated. Missing or invalid values must never become a flag.
                 var left = Calculate(binary.Left, inputs);
                 var right = Calculate(binary.Right, inputs);
                 var unit = binary.Operator switch
@@ -465,6 +472,8 @@ internal static class NumericMethodEquation
                     "^" when left.Unit is null && right.Unit is null => null,
                     "^" => throw Error(at, "DimensionlessInputRequired", "Exponentiation needs dimensionless operands in this preview."),
                     "<" or "<=" or ">" or ">=" or "=" or "<>" when left.Unit == right.Unit => null,
+                    "And" or "Or" when left.Unit is null && right.Unit is null => null,
+                    "And" or "Or" => throw Error(at, "DimensionlessInputRequired", "Logical operations need dimensionless operands in this preview."),
                     _ => throw Error(at, "UnitMismatch", "These units cannot be combined without a defined conversion."),
                 };
                 return Lift(left, right, unit, at, (a, b) => binary.Operator switch
@@ -482,6 +491,8 @@ internal static class NumericMethodEquation
                     // Only equality uses the absolute tolerance from the frozen reference.
                     "=" => Flag(Math.Abs(a - b) < 1e-9),
                     "<>" => Flag(Math.Abs(a - b) >= 1e-9),
+                    "And" => Flag(a != 0d && b != 0d),
+                    "Or" => Flag(a != 0d || b != 0d),
                     _ => throw new InvalidOperationException("The parser admitted an unrecognized operator."),
                 });
             case Call call:
@@ -725,8 +736,10 @@ internal static class NumericMethodEquation
 
     private sealed class Parser(string source, bool geometry)
     {
-        private const int ComparisonPrecedence = 0;
-        private const int PowerPrecedence = 3;
+        private const int OrPrecedence = 0;
+        private const int AndPrecedence = 1;
+        private const int ComparisonPrecedence = 2;
+        private const int PowerPrecedence = 5;
         private int position;
         private int nodes;
         private char Current => position < source.Length ? source[position] : '\0';
@@ -764,10 +777,10 @@ internal static class NumericMethodEquation
             var next = position + 1 < source.Length ? source[position + 1] : '\0';
             return Current switch
             {
-                '+' => ("+", 1),
-                '-' => ("-", 1),
-                '*' => ("*", 2),
-                '/' => ("/", 2),
+                '+' => ("+", 3),
+                '-' => ("-", 3),
+                '*' => ("*", 4),
+                '/' => ("/", 4),
                 '^' when !geometry => ("^", PowerPrecedence),
                 '<' when !geometry && next == '=' => ("<=", ComparisonPrecedence),
                 '<' when !geometry && next == '>' => ("<>", ComparisonPrecedence),
@@ -775,13 +788,30 @@ internal static class NumericMethodEquation
                 '<' when !geometry => ("<", ComparisonPrecedence),
                 '>' when !geometry => (">", ComparisonPrecedence),
                 '=' when !geometry => ("=", ComparisonPrecedence),
+                'A' or 'a' when !geometry && AtKeyword("And") => ("And", AndPrecedence),
+                'O' or 'o' when !geometry && AtKeyword("Or") => ("Or", OrPrecedence),
                 _ => ("", -1),
             };
+        }
+
+        private bool AtKeyword(string keyword)
+        {
+            if (!source.AsSpan(position).StartsWith(keyword, StringComparison.OrdinalIgnoreCase)) return false;
+            var end = position + keyword.Length;
+            // As in the pinned lexer, a keyword cannot be an identifier prefix.
+            return end == source.Length || !(char.IsAsciiLetterOrDigit(source[end]) || source[end] is '_' or '.');
         }
 
         private Node Atom(int depth)
         {
             var at = Here;
+            const string notKeyword = "Not";
+            if (!geometry && (Current is 'N' or 'n') && AtKeyword(notKeyword))
+            {
+                var keywordSpan = new Span(position, notKeyword.Length);
+                position += notKeyword.Length;
+                return Make(new LogicalNot(Expression(PowerPrecedence + 1, depth + 1), keywordSpan));
+            }
             switch (Current)
             {
                 case '+' or '-':

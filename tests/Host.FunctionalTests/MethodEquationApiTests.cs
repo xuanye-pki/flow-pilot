@@ -80,6 +80,23 @@ public sealed partial class MethodApiTests
         Assert.Equal(0d, flagRows[2]!["value"]!.GetValue<double>());
         Assert.Null(flagRows[2]!["diagnostic"]);
 
+        var logic = comparison.DeepClone().AsObject();
+        logic["text"] = "  Not ([Abs A] < [Abs B]) And [Abs A] >= [Abs B]  ";
+        using var checkedLogic = await secondClient.PostAsJsonAsync($"{MethodsUrl}/equation-preview",
+            new { equation = logic, values = comparisonValues });
+        Assert.Equal(HttpStatusCode.OK, checkedLogic.StatusCode);
+        var logicResult = (await checkedLogic.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("Ready", logicResult["state"]!.GetValue<string>());
+        Assert.Equal("SampleResult", logicResult["target"]!.GetValue<string>());
+        Assert.Null(logicResult["unit"]);
+        var logicRows = logicResult["rows"]!.AsArray();
+        Assert.Equal(new[] { "S1", "S2", "S4" }, logicRows.Select(row => row!["sampleId"]!.GetValue<string>()).ToArray());
+        Assert.Equal(1d, logicRows[0]!["value"]!.GetValue<double>());
+        Assert.Null(logicRows[1]!["value"]);
+        Assert.Equal("MissingNumericValue", logicRows[1]!["diagnostic"]!["code"]!.GetValue<string>());
+        Assert.Equal(0d, logicRows[2]!["value"]!.GetValue<double>());
+        Assert.Null(logicRows[2]!["diagnostic"]);
+
         Assert.True(JsonNode.DeepEquals(reopened, await secondClient.GetFromJsonAsync<JsonObject>(methodUrl)));
         Assert.DoesNotContain("S4", string.Join(' ', (await fixture.ReadDraftVersionsAsync(id)).Select(x => x.Configuration)));
 

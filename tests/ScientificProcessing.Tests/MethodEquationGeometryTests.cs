@@ -336,6 +336,8 @@ public sealed class MethodEquationGeometryTests
         Refuses("Sqrt([curve])", spectrum, "Unsupported", "SpectrumGeometrySignatureUnavailable", 0, 4);
         Refuses("Npts([curve])+1", spectrum, "Unsupported", "SpectrumGeometrySignatureUnavailable", 13, 1);
         Refuses("Npts([curve])>=2", spectrum, "Unsupported", "SyntaxUnavailable", 13, 1);
+        Refuses("Npts([curve]) And 1", spectrum, "Invalid", "UnexpectedToken", 14, 1);
+        Refuses("Not Npts([curve])", spectrum, "Invalid", "ExpectedFunctionCall", 0, 3);
         Assert.Equal(MethodEquationPreview.Evaluate("Npts([curve])!", []).Diagnostic, Evaluate("Npts([curve])!", spectrum).Diagnostic);
     }
 
