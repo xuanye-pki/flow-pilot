@@ -38,3 +38,9 @@
 - `MetaD([Spectrum], "npts")`（无单位）、`"start"`、`"end"`、`"interval"`（nm）按[固定版](https://github.com/xuanye/spectrum-uv/blob/95cca4f6bfed288b2c152949bcd5c37f76421658/src/utils/equationEngine.ts#L2870-L2886)只读取这次提交的点，与对应的几何函数等价。第二项只接受直接提供的单引号或双引号字面量，忽略其大小写与两端空白；单点的间距不存在。不会读取光谱头、已存文件、狭缝、扫描速度、仪器或方法配置；其他键明确不可用，不当作零。
 
 在「Processing → Equation → Preview a CSV spectrum」中，临时公式使用独立的 `[Spectrum]` 变量。支持 UTF-8 两列 CSV，第一列为 `wavelength_nm`，第二列为 `absorbance`、`absorbance_reconstructed` 或 `percent_transmittance`。文件名和原始文件不上传，仅在点击 Calculate 时以类型化点数组提交；切换方法或步骤后清空临时状态。多列文件不会自动选择列。
+
+### 数值试算中的幂运算（#42）
+
+「Preview numerical formula」支持无量纲的 `^`。运算顺序与固定参考的可执行表达式一致：`2^3^2 = 512`（从右结合），`-2^2 = 4`（一元正负号先结合）；要得到 `-4`，写 `-(2^2)`。只有有限、真实且无单位的操作数可参与；缺失行仍缺失，`0^0 = 1`，非法实数域或溢出按原公式 UTF-16 位置定位到 `^`，不补出零。既有输入、深度和节点上限不变。
+
+此变化只涉及方法编辑器的临时数值试算。CSV 单谱、几何模式、工作流和正式结果均不开放该运算。实际 Browser/Server/PostgreSQL 17.12 在两个常用尺寸及新 Server 进程读回后验证：保留原始公式，临时试算输入不进草稿。

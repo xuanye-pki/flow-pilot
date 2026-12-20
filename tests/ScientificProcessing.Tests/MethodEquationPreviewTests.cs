@@ -23,6 +23,87 @@ public sealed class MethodEquationPreviewTests
         Assert.Equal(expected, result.Scalar!.Value, 12);
     }
 
+    // Spectrum UV 95cca4f: equationEngine.ts parsePower/parseUnary and applyBinaryOpScalar.
+    [Theory]
+    [InlineData("2^3^2", 512d)]
+    [InlineData("(2^3)^2", 64d)]
+    [InlineData("-2^2", 4d)]
+    [InlineData("-(2^2)", -4d)]
+    [InlineData("2^-2", .25d)]
+    [InlineData("2*3^2", 18d)]
+    [InlineData("0^0", 1d)]
+    [InlineData("(-2)^3", -8d)]
+    public void PowerMatchesPinnedNumericPrecedence(string formula, double expected)
+    {
+        var result = MethodEquationPreview.Evaluate(formula, []);
+        Assert.Equal("Ready", result.State);
+        Assert.Equal(expected, result.Scalar);
+        Assert.Null(result.Unit);
+        Assert.Null(result.Diagnostic);
+    }
+
+    [Theory]
+    [InlineData("0^-1", "InvalidNumericDomain", 1)]
+    [InlineData("(-4)^0.5", "InvalidNumericDomain", 4)]
+    [InlineData("1e308^2", "NonFiniteResult", 5)]
+    public void PowerRefusesNonfiniteResultsAtTheOperator(string formula, string code, int start)
+    {
+        var result = MethodEquationPreview.Evaluate(formula, []);
+        Assert.Equal("Invalid", result.State);
+        Assert.Null(result.Scalar);
+        Assert.Equal(code, result.Diagnostic!.Code);
+        Assert.Equal((start, 1), (result.Diagnostic.Start, result.Diagnostic.Length));
+    }
+
+    [Fact]
+    public void PowerKeepsOrdinalRowAlignmentMissingValuesAndUtf16OperatorOffsets()
+    {
+        var left = Series("𝐀", "Sample", null, [("third", 2), ("second", -4), ("first", 0), ("missing", 4)]);
+        var right = Series("B", "Sample", null, [("first", 0), ("second", .5), ("third", 3), ("missing", null)], isResult: true);
+        var result = MethodEquationPreview.Evaluate("  [𝐀]^[B]", [left, right]);
+        Assert.Equal("Ready", result.State);
+        Assert.Equal("SampleResult", result.Target);
+        Assert.Null(result.Unit);
+        Assert.Collection(result.Rows!,
+            row => Assert.Equal(new("third", 8), row),
+            row =>
+            {
+                Assert.Equal("second", row.SampleId);
+                Assert.Null(row.Value);
+                Assert.Equal("InvalidNumericDomain", row.Diagnostic!.Code);
+                Assert.Equal((6, 1), (row.Diagnostic.Start, row.Diagnostic.Length));
+            },
+            row => Assert.Equal(new("first", 1), row),
+            row =>
+            {
+                Assert.Equal("missing", row.SampleId);
+                Assert.Null(row.Value);
+                Assert.Equal("MissingNumericValue", row.Diagnostic!.Code);
+                Assert.Equal((7, 3), (row.Diagnostic.Start, row.Diagnostic.Length));
+            });
+    }
+
+    [Theory]
+    [InlineData("[Amount]^2", 8)]
+    [InlineData("2^[Amount]", 1)]
+    public void PowerRequiresBothOperandsToBeDimensionless(string formula, int start)
+    {
+        var operand = new EquationPreviewInput("Amount", "Sample", "nm", IsResult: false, HasValues: true, Scalar: 4, Rows: null);
+        var result = MethodEquationPreview.Evaluate(formula, [operand]);
+        Assert.Equal("Invalid", result.State);
+        Assert.Null(result.Scalar);
+        Assert.Equal("DimensionlessInputRequired", result.Diagnostic!.Code);
+        Assert.Equal((start, 1), (result.Diagnostic.Start, result.Diagnostic.Length));
+    }
+
+    [Fact]
+    public void RightAssociatedPowerKeepsTheExistingDepthBudget()
+    {
+        var result = MethodEquationPreview.Evaluate(string.Join('^', Enumerable.Repeat("1", 34)), []);
+        Assert.Equal("Invalid", result.State);
+        Assert.Equal("FormulaTooDeep", result.Diagnostic!.Code);
+    }
+
     // Spectrum UV 95cca4f, tests/processing.test.ts:850–883. Deliberately reverse the right operand's order.
     [Fact]
     public void ScopedVectorsAlignByOrdinalIdsPreservingMissingValuesAndFiniteReductions()
@@ -119,7 +200,8 @@ public sealed class MethodEquationPreviewTests
     [InlineData("  Mean(1,2)", "Unsupported", "SignatureUnavailable", 2, 4)]
     [InlineData("Yval([All],260)", "Unsupported", "FunctionUnavailable", 0, 4)]
     [InlineData("MetaD([Spectrum],1)", "Unsupported", "FunctionUnavailable", 0, 5)]
-    [InlineData("2^3", "Unsupported", "SyntaxUnavailable", 1, 1)]
+    [InlineData("2^", "Invalid", "UnexpectedToken", 2, 0)]
+    [InlineData("^2", "Invalid", "UnexpectedToken", 0, 1)]
     [InlineData("NoSuchFunction(2)", "Invalid", "UnknownFunction", 0, 14)]
     [InlineData("Pi(2)", "Invalid", "WrongArgumentCount", 0, 2)]
     [InlineData("Ln([Column]+)", "Invalid", "UnexpectedToken", 12, 1)]

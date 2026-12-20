@@ -6,6 +6,14 @@ namespace FlowPilot.Tests.ScientificProcessing;
 
 public sealed class MethodEquationGeometryTests
 {
+    [Fact]
+    public void SpectrumGeometryDoesNotAdmitNumericPowerSyntax()
+    {
+        var spectrum = new SpectralPreviewReference("nm", "A", [new(250, 2), new(260, 2)]);
+        Refuses("Npts([curve])^2", spectrum, "Unsupported", "SyntaxUnavailable", 13, 1);
+        Refuses("Yval([curve], 2^8)", spectrum, "Unsupported", "SyntaxUnavailable", 15, 1);
+    }
+
     [Theory]
     [InlineData("chianti-1")]
     [InlineData("chianti-2")]

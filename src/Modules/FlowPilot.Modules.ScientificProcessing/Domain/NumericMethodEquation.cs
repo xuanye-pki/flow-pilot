@@ -14,13 +14,13 @@ internal static class NumericMethodEquation
     // Explicit spectrum only. The numeric API and its public catalogue cannot dispatch spectra.
     internal static EquationPreviewResult EvaluateGeometry(string formula, string operandName, string datasetName,
         SpectralPreviewReference input) =>
-        Evaluate(formula, tree => CalculateGeometry(tree, operandName, datasetName, input), allowGeometryMetadata: true);
+        Evaluate(formula, tree => CalculateGeometry(tree, operandName, datasetName, input), geometry: true);
 
-    private static EquationPreviewResult Evaluate(string formula, Func<Node, Value> calculate, bool allowGeometryMetadata = false)
+    private static EquationPreviewResult Evaluate(string formula, Func<Node, Value> calculate, bool geometry = false)
     {
         try
         {
-            var value = calculate(new Parser(formula, allowGeometryMetadata).Read());
+            var value = calculate(new Parser(formula, geometry).Read());
             var standard = value.Scope == "Standard";
             var target = value.Rows is null ? standard ? "StandardCustom" : "SampleCustom" :
                 standard ? value.IsResult ? "StandardResult" : "Standard" : value.IsResult ? "SampleResult" : "Sample";
@@ -68,6 +68,14 @@ internal static class NumericMethodEquation
 
     private static Number Finite(double v, Span at) => double.IsFinite(v)
         ? new(v, null) : new(null, at.Issue("NonFiniteResult", "The calculation did not produce a finite number."));
+
+    private static Number Power(double @base, double exponent, Span at)
+    {
+        var result = Math.Pow(@base, exponent);
+        return (@base == 0 && exponent < 0) || double.IsNaN(result)
+            ? new(null, at.Issue("InvalidNumericDomain", "Invalid exponentiation domain."))
+            : Finite(result, at);
+    }
 
     private static Value CalculateGeometry(Node tree, string operandName, string datasetName, SpectralPreviewReference input)
     {
@@ -452,6 +460,8 @@ internal static class NumericMethodEquation
                     '*' when left.Unit is null => right.Unit,
                     '*' or '/' when right.Unit is null => left.Unit,
                     '/' when left.Unit == right.Unit => null,
+                    '^' when left.Unit is null && right.Unit is null => null,
+                    '^' => throw Error(at, "DimensionlessInputRequired", "Exponentiation needs dimensionless operands in this preview."),
                     _ => throw Error(at, "UnitMismatch", "These units cannot be combined without a defined conversion."),
                 };
                 return Lift(left, right, unit, at, (a, b) => binary.Operator switch
@@ -461,6 +471,7 @@ internal static class NumericMethodEquation
                     '*' => Finite(a * b, at),
                     '/' when b == 0 => new(null, at.Issue("DivisionByZero", "Cannot divide by zero.")),
                     '/' => Finite(a / b, at),
+                    '^' => Power(a, b, at),
                     _ => throw new InvalidOperationException("The parser admitted an unrecognized operator."),
                 });
             case Call call:
@@ -702,8 +713,9 @@ internal static class NumericMethodEquation
         return MergeScope(left, right);
     }
 
-    private sealed class Parser(string source, bool allowGeometryMetadata)
+    private sealed class Parser(string source, bool geometry)
     {
+        private const int PowerPrecedence = 2;
         private int position;
         private int nodes;
         private char Current => position < source.Length ? source[position] : '\0';
@@ -729,14 +741,20 @@ internal static class NumericMethodEquation
             {
                 var at = Here;
                 var op = source[position++];
-                var right = Expression(precedence + 1, depth + 1);
+                var right = Expression(op == '^' ? precedence : precedence + 1, depth + 1);
                 left = Make(new Binary(op, left, right, at));
                 White();
             }
             return left;
         }
 
-        private static int Precedence(char token) => token switch { '+' or '-' => 0, '*' or '/' => 1, _ => -1 };
+        private int Precedence(char token) => token switch
+        {
+            '+' or '-' => 0,
+            '*' or '/' => 1,
+            '^' when !geometry => PowerPrecedence,
+            _ => -1,
+        };
 
         private Node Atom(int depth)
         {
@@ -745,7 +763,8 @@ internal static class NumericMethodEquation
             {
                 case '+' or '-':
                     var op = source[position++];
-                    return Make(new Unary(op, Expression(2, depth + 1), at));
+                    // The pinned numeric grammar binds unary signs more tightly than right-associated power.
+                    return Make(new Unary(op, Expression(PowerPrecedence + 1, depth + 1), at));
                 case '(':
                     position++;
                     var group = Expression(0, depth + 1);
@@ -784,7 +803,7 @@ internal static class NumericMethodEquation
                             throw Error(Here, "TooManyFunctionArguments", "Use up to 16 function arguments.");
                         White();
                         // Only scratch MetaD takes a quoted value. Do not extend the numeric grammar or treat it as a spectrum binding.
-                        args.Add(allowGeometryMetadata && args.Count == 1 &&
+                        args.Add(geometry && args.Count == 1 &&
                             string.Equals(name, "MetaD", StringComparison.OrdinalIgnoreCase) && Current is '\'' or '"'
                             ? ReadMetadataKey()
                             : Expression(0, depth + 1));
@@ -848,7 +867,7 @@ internal static class NumericMethodEquation
             throw Error(node.Span, "FormulaTooComplex", "Use at most 160 formula terms.");
 
         private FormulaError Unexpected(string message = "Unexpected formula character.") =>
-            Current is '^' or '<' or '>' or '=' or '\'' or '"'
+            (geometry && Current == '^') || Current is '<' or '>' or '=' or '\'' or '"'
                 ? Error(Here, "SyntaxUnavailable", "This syntax is not available in the offline numeric preview.", "Unsupported")
                 : Error(Here, "UnexpectedToken", message);
     }
