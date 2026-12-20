@@ -79,6 +79,40 @@ describe('method conflict field comparison', () => {
         serverChanged: true, workingChanged, hasDiff: true });
     }
   });
+  it('compares active Scan cycles as one setting and preserves unfinished working input', () => {
+    const base: ScanMethodDetail = {
+      methodId: 'method', methodCode: 'M-001', name: 'Scan', updatedAtUtc: '', createdAtUtc: '',
+      description: null, acquisitionType: null, draftVersion: 1, hasUnpublishedChanges: true,
+      effectiveLampSwitchWavelengthNm: null, latestPublishedRevision: null, revisions: [],
+      configuration: { methodType: 'Scan', schemaVersion: 1, instrumentModel: 'Lambda 35 Peak',
+        acquisition: { startWavelengthNm: 600, endWavelengthNm: 400, intervalNm: 1, scanSpeedCode: 7,
+          measurementMode: 'Absorbance', slitBandwidthNm: 2, lampSwitchWavelengthNm: 340, uvLampEnabled: true, visibleLampEnabled: true },
+      },
+    };
+    const capabilities = { speeds: [], measurementModes: [] } as unknown as Lambda35PeakCapabilities;
+    const withCycles = (cycles: ScanMethodDetail['configuration']['cycles'], draftVersion = 2): ScanMethodDetail =>
+      ({ ...base, draftVersion, configuration: { ...base.configuration, cycles } });
+    const changed = (original: ScanMethodDetail, server: ScanMethodDetail, edits: Partial<ReturnType<typeof fieldsFromDetail>> = {}) =>
+      buildConflictComparisonRows(original, server, { ...fieldsFromDetail(original), ...edits }, capabilities).filter(row => row.hasDiff);
+    const immediate = withCycles({ count: 2, mode: 'Immediate' });
+    const timed = withCycles({ count: 2, mode: 'Timed', interval: 10, unit: 's' });
+    expect(changed(immediate, withCycles({ count: 3, mode: 'Immediate' }))).toEqual([expect.objectContaining({
+      key: 'cycles', label: '扫描周期', baseValue: '2 次 · 连续扫描', serverValue: '3 次 · 连续扫描', workingChanged: false,
+    })]);
+    expect(changed(timed, withCycles({ count: 3, mode: 'Timed', interval: 10, unit: 's' }), {
+      cycleCountInput: '04', cycleIntervalInput: '10.00',
+    })).toEqual([expect.objectContaining({ key: 'cycles', baseValue: '2 次 · 定时间隔 · 10 s',
+      serverValue: '3 次 · 定时间隔 · 10 s', workingValue: '4 次 · 定时间隔 · 10 s',
+    })]);
+    expect(changed(timed, timed, { cycleCountInput: '02', cycleIntervalInput: '10.00' })).toEqual([]);
+    expect(changed(timed, timed, { cycleIntervalInput: '10.000000000000000001' })).toEqual([]);
+    expect(changed(base, withCycles({ count: 1, mode: 'Immediate', interval: 31, unit: 'min' }))).toEqual([]);
+    expect(changed(immediate, immediate, { cycleIntervalInput: '10.', cycleUnit: 'min' })).toEqual([]);
+    expect(changed(timed, timed, { cycleIntervalInput: '10.' })[0]).toMatchObject({ workingValue: '2 次 · 定时间隔 · 10. s（无效）' });
+    expect(changed(timed, timed, { cycleCountInput: '' })[0]).toMatchObject({ workingValue: '扫描次数：未填写（无效）' });
+    expect(changed(timed, timed, { cycleUnit: 'min' })[0]).toMatchObject({ workingValue: '2 次 · 定时间隔 · 10 min' });
+  });
+
   it('compares the Sipper pump setting without replacing raw or missing input', () => {
     const base: ScanMethodDetail = {
       methodId: 'method', methodCode: 'M-001', name: 'Sipper scan', updatedAtUtc: '', createdAtUtc: '',

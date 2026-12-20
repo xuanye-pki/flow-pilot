@@ -22,6 +22,7 @@ import { typography } from '../../shared/tokens/designTokens';
 import { compareNumberDrafts, shiftDecimal } from '../../shared/ui/inputs/numberDraft';
 import { exactCalibrationNumber, validCalibrationLimit, type CalibrationFields, type CalibrationLimitInput } from './calibrationDraft';
 import type { Lambda35PeakCapabilities } from './methodApi';
+import { cyclePaths, parseCycleDraft } from './scanCycleDraft';
 import { fieldsFromDetail, type MethodFormFields, type MethodVersionConflict, type EditableMethodDetail } from './methodEditorStore';
 
 interface ConflictComparisonRow {
@@ -57,6 +58,20 @@ function formatMeasurementMode(mode: string, capabilities: Lambda35PeakCapabilit
 
 function formatSlitValue(slitNm: number): string {
   return `${slitNm} nm`;
+}
+
+function formatScanCycle(fields: MethodFormFields): string {
+  const { multiple, timed, issues, settings } = parseCycleDraft(fields);
+  if (issues.some(issue => issue.field === cyclePaths.count))
+    return `扫描次数：${fields.cycleCountInput || '未填写'}（无效）`;
+  if (!multiple) return '1 次（单次扫描）';
+  const count = Number(fields.cycleCountInput);
+  if (!timed) return `${count} 次 · 连续扫描`;
+  const invalid = issues.some(issue => issue.field === cyclePaths.interval);
+  const raw = fields.cycleIntervalInput;
+  const stored = String(settings?.interval ?? raw);
+  const interval = invalid ? raw || '未填写' : shiftDecimal(stored, 0) ?? stored;
+  return `${count} 次 · 定时间隔 · ${interval} ${fields.cycleUnit}${invalid ? '（无效）' : ''}`;
 }
 
 function formatLampState(enabled: boolean): string {
@@ -342,6 +357,7 @@ export function buildConflictComparisonRows(
       specs.push({ key, label, format: f => boundText(f, f.wavelengthQuant?.quant?.[key]) });
   }
   if (localBase.configuration.methodType === 'Scan') specs.push(
+    { key: 'cycles', label: '扫描周期', format: formatScanCycle },
     { key: 'use100Baseline', label: '100%T / 0A 基线', format: (f) => formatLampState(f.use100Baseline) },
     { key: 'use0Baseline', label: '0%T 基线', format: (f) => formatLampState(f.use0Baseline) },
   );
