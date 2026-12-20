@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -452,7 +452,7 @@ export interface MethodVersionConflictDialogProps {
   actionError: string;
   copyUnavailable?: string;
   onCancelAndKeep: () => void;
-  onConfirmReload: () => void;
+  onConfirmReload: (reviewedVersion: number) => void;
   onSaveAsNewDraft: () => void;
   onExited?: () => void;
 }
@@ -470,13 +470,19 @@ export function MethodVersionConflictDialog({
   onSaveAsNewDraft,
   onExited,
 }: MethodVersionConflictDialogProps) {
-  const [confirmingReload, setConfirmingReload] = useState(false);
+  const [reloadVersion, setReloadVersion] = useState<number | null>(null);
+  const reloadButton = useRef<HTMLButtonElement>(null);
+  const confirmingReload = reloadVersion !== null && reloadVersion === conflict?.serverDraft.draftVersion;
+  const isResolving = busy === 'reload' || busy === 'saveAsNew';
 
   useEffect(() => {
     if (!open) {
-      setConfirmingReload(false);
+      setReloadVersion(null);
+    } else if (reloadVersion !== null && !confirmingReload && !isResolving) {
+      setReloadVersion(null);
+      reloadButton.current?.focus();
     }
-  }, [open, conflict?.serverDraft.draftVersion]);
+  }, [open, reloadVersion, confirmingReload, isResolving]);
 
   const rows = useMemo(() => {
     if (!conflict) return [];
@@ -484,7 +490,6 @@ export function MethodVersionConflictDialog({
   }, [conflict, workingFields, capabilities]);
 
   const changedCount = rows.filter((row) => row.hasDiff).length;
-  const isResolving = busy === 'reload' || busy === 'saveAsNew';
 
   if (!conflict) {
     return null;
@@ -674,7 +679,7 @@ export function MethodVersionConflictDialog({
                     size="small"
                     color="inherit"
                     disabled={isResolving}
-                    onClick={() => setConfirmingReload(false)}
+                    onClick={() => setReloadVersion(null)}
                   >
                     返回
                   </Button>
@@ -683,7 +688,7 @@ export function MethodVersionConflictDialog({
                     variant="contained"
                     color="warning"
                     disabled={isResolving}
-                    onClick={onConfirmReload}
+                    onClick={() => onConfirmReload(serverDraft.draftVersion)}
                   >
                     {busy === 'reload' ? '重载中…' : '确认重载服务端版本'}
                   </Button>
@@ -701,8 +706,9 @@ export function MethodVersionConflictDialog({
       <DialogActions sx={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
         <Button
           variant="outlined"
+          ref={reloadButton}
           disabled={isResolving || confirmingReload}
-          onClick={() => setConfirmingReload(true)}
+          onClick={() => setReloadVersion(serverDraft.draftVersion)}
         >
           重载服务端版本
         </Button>

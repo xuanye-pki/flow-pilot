@@ -225,7 +225,7 @@ describe('separate Formula working copy', () => {
     a.session.requestSaveAs?.();
     vi.mocked(api.getMethod).mockClear();
     await a.load(true);
-    expect(await a.reloadFromServer()).toBe(false);
+    expect(await a.reloadFromServer(2)).toBe(false);
     expect(api.getMethod).not.toHaveBeenCalled();
     expect(a.store.getState().loadState).toBe('ready');
     expect(await a.session.save()).toBe(false);
@@ -1917,10 +1917,112 @@ describe('methodEditorStore', () => {
     controller.setField('startWavelengthInput', '810');
     expect(await controller.saveDraft()).toBe(false);
     expect(controller.store.getState().conflictDialogOpen).toBe(true);
-    expect(await controller.reloadFromServer()).toBe(true);
+    expect(await controller.reloadFromServer(2)).toBe(true);
     expect(controller.store.getState().conflict).toBeNull();
     expect(controller.store.getState().conflictDialogOpen).toBe(false);
     expect(controller.store.getState().fields.endWavelengthInput).toBe('350');
     expect(controller.session.closeState()).toBe('clean');
+  });
+});
+
+describe('reviewed conflict reload', () => {
+  async function fixture() {
+    const base = makeMethodDetail();
+    const remote = (draftVersion: number, wavelength: number) => makeMethodDetail({
+      draftVersion, libraryVersion: 1, name: `Server v${draftVersion}`,
+      configuration: scanConfiguration({ ...base.configuration.acquisition!, startWavelengthNm: wavelength }),
+    });
+    const reviewed = remote(2, 610);
+    let rejectSave!: (reason: Error) => void;
+    const rejectedSave = new Promise<never>((_, reject) => { rejectSave = reject; });
+    const api: MethodApiClient = {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(async () => base),
+      list: vi.fn(), saveDraft: vi.fn(() => rejectedSave), create: vi.fn(),
+      validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    };
+    const controller = createMethodEditorController(base.methodId, api);
+    await controller.load();
+    controller.setField('startWavelengthInput', '620');
+    const save = controller.saveDraft();
+    controller.setField('startWavelengthInput', '600.');
+    controller.setField('description', 'Pending redo content');
+    controller.session.undo?.();
+    rejectSave(new MethodCommandError(409, 'MethodDraftVersionConflict', '草稿冲突', [], 2, reviewed));
+    expect(await save).toBe(false);
+    const state = () => controller.store.getState();
+    const before = state();
+    expect(before.fields.startWavelengthInput).toBe('600.');
+    expect(before.undoStack.length).toBeGreaterThan(0);
+    expect(before.redoStack).toHaveLength(1);
+    const expectWorkingCopyUnchanged = () => {
+      for (const key of ['methodId', 'detail', 'fields', 'undoStack', 'redoStack', 'currentValidation',
+        'fieldErrors', 'scanPreview', 'actionNotice', 'editSeq'] as const) expect(state()[key]).toBe(before[key]);
+      expect(state().conflict?.localBase).toBe(before.conflict!.localBase);
+      expect(state().busy).toBeNull();
+      expect(controller.session.closeState()).toBe('dirty');
+      expect(api.saveDraft).toHaveBeenCalledTimes(1);
+      expect(api.create).not.toHaveBeenCalled();
+    };
+    return { controller, state, before, remote, reviewed, api, expectWorkingCopyUnchanged };
+  }
+
+  it('updates only the reviewed comparison for an advanced draft and accepts a fresh confirmation of that version', async () => {
+    const { controller, state, before, remote, api, expectWorkingCopyUnchanged } = await fixture();
+    const next = remote(3, 670);
+    const lookup = vi.mocked(api.getMethod);
+    lookup.mockResolvedValueOnce(next);
+    expect(await controller.reloadFromServer(2)).toBe(false);
+    expectWorkingCopyUnchanged();
+    expect(state().conflict).toMatchObject({ operation: 'save', submittedDraftVersion: 1, serverDraft: next });
+    expect(state().conflictDialogOpen).toBe(true);
+    expect(state().conflictActionError).toContain('v3');
+
+    expect(await controller.reloadFromServer(2)).toBe(false);
+    expect(lookup).toHaveBeenCalledTimes(2); // Initial load and one confirmed GET only.
+    expectWorkingCopyUnchanged();
+
+    // Other library metadata can advance without changing the already approved draft version.
+    lookup.mockResolvedValueOnce({ ...next, folderId: 'moved-folder', libraryVersion: 3 });
+    expect(await controller.reloadFromServer(3)).toBe(true);
+    expect(state().detail).toMatchObject({ draftVersion: 3, folderId: 'moved-folder', libraryVersion: 3 });
+    expect(state().fields.startWavelengthInput).toBe('670');
+    expect(state().conflict).toBeNull();
+    expect(state().conflictDialogOpen).toBe(false);
+    expect(state().editSeq).toBe(before.editSeq + 1);
+    expect(state().undoStack).toEqual([]);
+    expect(state().redoStack).toEqual([]);
+    expect(controller.session.closeState()).toBe('clean');
+    expect(api.saveDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['older', 'different method', 'archived', 'unavailable'] as const)(
+    'keeps the reviewed draft and raw working copy when the confirmation reads an %s result', async (kind) => {
+      const { controller, state, before, remote, reviewed, api, expectWorkingCopyUnchanged } = await fixture();
+      const lookup = vi.mocked(api.getMethod);
+      if (kind === 'unavailable') lookup.mockRejectedValueOnce(new Error('unavailable'));
+      else lookup.mockResolvedValueOnce(kind === 'older' ? remote(1, 600) : kind === 'different method'
+        ? { ...reviewed, methodId: 'method-2' } : { ...reviewed, archivedAtUtc: reviewed.updatedAtUtc });
+      expect(await controller.reloadFromServer(2)).toBe(false);
+      expectWorkingCopyUnchanged();
+      expect(state().conflict).toBe(before.conflict);
+      expect(state().conflictDialogOpen).toBe(true);
+      expect(state().conflictActionError).toContain('工作副本已保留');
+    });
+
+  it('ignores a delayed reload response when the comparison is no longer open', async () => {
+    const { controller, state, before, reviewed, api, expectWorkingCopyUnchanged } = await fixture();
+    let resolve!: (detail: ScanMethodDetail) => void;
+    vi.mocked(api.getMethod).mockImplementationOnce(() => new Promise(ok => { resolve = ok; }));
+    const reload = controller.reloadFromServer(2);
+    expect(state().busy).toBe('reload');
+    controller.dismissConflictDialog();
+    controller.reopenConflictDialog();
+    expect(state().conflictDialogOpen).toBe(false);
+    resolve(reviewed);
+    expect(await reload).toBe(false);
+    expectWorkingCopyUnchanged();
+    expect(state().conflict).toBe(before.conflict);
+    expect(state().conflictDialogOpen).toBe(false);
+    expect(state().conflictActionError).toBe('');
   });
 });

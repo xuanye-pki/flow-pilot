@@ -1249,7 +1249,7 @@ describe('Method Library and Editor Workspaces', () => {
     await waitFor(() => expect(screen.queryByRole('tab', { name: '方法甲' })).not.toBeInTheDocument());
   }, 20_000);
 
-  it('displays field-level version conflict diff and handles cancel-keep, confirmed reload, and save-as-new-draft with focus restoration', async () => {
+  it('displays the conflict diff, preserves copies, and requires fresh confirmation if the remote draft advances before reload', async () => {
     const user = userEvent.setup();
     const v1Parameters: MpWavelengthScanParameters = {
       startWavelengthNm: 600,
@@ -1393,12 +1393,32 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(within(activePanel()).getByRole('button', { name: '保存草稿' }));
     const dialogForReload = await screen.findByRole('dialog', { name: /保存冲突/ });
     await user.click(within(dialogForReload).getByRole('button', { name: '重载服务端版本' }));
-    expect(within(dialogForReload).getByText(/确认放弃当前工作副本/)).toBeInTheDocument();
+    expect(within(dialogForReload).getByText(/确认放弃当前工作副本.*v3/)).toBeInTheDocument();
+    methods.set('m1', {
+      ...methods.get('m1')!,
+      draftVersion: 4,
+      configuration: scanConfiguration({ ...m1.configuration.acquisition!, startWavelengthNm: 695, endWavelengthNm: 350 }),
+    });
+    const saves = vi.mocked(api.saveDraft).mock.calls.length;
     await user.click(within(dialogForReload).getByRole('button', { name: '确认重载服务端版本' }));
+    const refreshed = within(await screen.findByRole('dialog', { name: /保存冲突/ }));
+    expect(await refreshed.findByText('服务端最新 (v4)')).toBeInTheDocument();
+    expect(refreshed.getByRole('alert')).toHaveTextContent(/v4.*工作副本已保留/);
+    expect(refreshed.getByText('790 nm')).toBeInTheDocument();
+    expect(refreshed.getByText('695 nm')).toBeInTheDocument();
+    expect(refreshed.queryByRole('button', { name: '确认重载服务端版本' })).not.toBeInTheDocument();
+    const reload = refreshed.getByRole('button', { name: '重载服务端版本' });
+    await waitFor(() => expect(reload).toHaveFocus());
+    expect(api.saveDraft).toHaveBeenCalledTimes(saves);
+
+    await user.click(reload);
+    expect(refreshed.getByText(/确认放弃当前工作副本.*v4/)).toBeInTheDocument();
+    await user.click(refreshed.getByRole('button', { name: '确认重载服务端版本' }));
     await waitFor(() => expect(document.activeElement?.closest('[role=tabpanel]')?.id).toBe(activePanel().id));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' })).toHaveValue('680');
+    expect(within(activePanel()).getByRole('textbox', { name: '起始波长 (nm)' })).toHaveValue('695');
+    expect(api.saveDraft).toHaveBeenCalledTimes(saves);
     expect(within(activePanel()).getByRole('button', { name: '保存草稿' })).toBeDisabled();
   }, 25_000);
 

@@ -559,8 +559,8 @@ export function MethodEditorWorkspace({
     controller.dismissConflictDialog();
   }
 
-  async function handleConfirmReload() {
-    if (!await controller.reloadFromServer()) return;
+  async function handleConfirmReload(reviewedVersion: number) {
+    if (!await controller.reloadFromServer(reviewedVersion)) return;
     setReloadFocusPending(true);
     void queryClient.invalidateQueries({ queryKey: methodsListKey });
   }
@@ -1309,7 +1309,7 @@ export function MethodEditorWorkspace({
         busy={busy}
         actionError={conflictActionError}
         onCancelAndKeep={handleCancelConflict}
-        onConfirmReload={() => void handleConfirmReload()}
+        onConfirmReload={reviewedVersion => void handleConfirmReload(reviewedVersion)}
         copyUnavailable={copyPreparation || hasSamplePreparation(conflict?.serverDraft.configuration.sampleTemplate)
           ? samplePreparationCopyUnavailable : undefined}
         onSaveAsNewDraft={() => void handleSaveAsNewDraft()}

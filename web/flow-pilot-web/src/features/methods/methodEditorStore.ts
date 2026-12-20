@@ -1527,20 +1527,55 @@ export function createMethodEditorController(
   }
 
   function reopenConflictDialog() {
-    const { equationText, conflict } = store.getState();
-    if (equationText && !guardStagedEditors()) return;
+    const { equationText, conflict, busy } = store.getState();
+    if (busy === 'reload' || (equationText && !guardStagedEditors())) return;
     if (conflict) {
       store.setState({ conflictDialogOpen: true, conflictActionError: '' });
     }
   }
 
-  async function reloadFromServer(): Promise<boolean> {
+  async function reloadFromServer(reviewedVersion: number): Promise<boolean> {
     const state = store.getState();
     if (state.equationText && !guardStagedEditors()) return false;
-    if (state.loadState !== 'ready' || state.busy !== null) return false;
-    store.setState({ busy: 'reload', conflictActionError: '', actionError: '' });
+    const { conflict } = state;
+    if (state.loadState !== 'ready' || state.busy !== null || !state.conflictDialogOpen ||
+        !conflict || conflict.methodId !== methodId || conflict.serverDraft.draftVersion !== reviewedVersion) return false;
+
+    function ownsReload() {
+      const current = store.getState();
+      return current.busy === 'reload' && current.loadState === 'ready' && current.methodId === methodId &&
+        current.conflictDialogOpen && current.conflict === conflict && current.detail === state.detail;
+    }
+
+    store.setState({ busy: 'reload', conflictActionError: '' });
     try {
-      const latest = readEditableDetail(await api.getMethod(methodId));
+      const response = await api.getMethod(methodId);
+      if (!ownsReload()) return false;
+      const latest = readEditableDetail(response);
+      const reviewed = conflict.serverDraft;
+      if (latest.methodId !== methodId || latest.methodId !== reviewed.methodId || latest.archivedAtUtc ||
+          latest.configuration.methodType !== reviewed.configuration.methodType ||
+          latest.configuration.instrumentModel !== reviewed.configuration.instrumentModel ||
+          !Number.isSafeInteger(latest.draftVersion)) {
+        store.setState({ conflictActionError: '未能确认同一方法的可用服务端草稿。当前工作副本已保留，请重试。' });
+        return false;
+      }
+      if (latest.draftVersion < reviewedVersion) {
+        store.setState({ conflictActionError: `收到的服务端草稿版本早于已核对的 v${reviewedVersion}。当前工作副本已保留，请重试。` });
+        return false;
+      }
+      if (latest.draftVersion > reviewedVersion) {
+        // A newer draft is only evidence to review, not consent to discard the working copy.
+        store.setState({
+          conflict: { ...conflict, serverDraft: latest },
+          conflictActionError: `服务端又更新至 v${latest.draftVersion}。当前工作副本已保留，请核对后重新确认。`,
+        });
+        return false;
+      }
+      if (store.getState().editSeq !== state.editSeq) {
+        store.setState({ conflictActionError: '确认后工作副本发生了变化。当前编辑已保留，请重新确认。' });
+        return false;
+      }
       store.setState((prev) => ({
         detail: latest,
         fields: fieldsFromDetail(latest),
@@ -1559,12 +1594,14 @@ export function createMethodEditorController(
       notifyMeta();
       return true;
     } catch (error) {
-      store.setState({
-        conflictActionError: error instanceof ApiError ? error.message : '无法重载服务端版本，请确认 Server 可达后重试。',
-      });
+      if (ownsReload()) {
+        const message = error instanceof ApiError || error instanceof UnsupportedMethodEditorError
+          ? error.message : '无法重载服务端版本，请确认 Server 可达后重试。';
+        store.setState({ conflictActionError: message + ' 当前工作副本已保留。' });
+      }
       return false;
     } finally {
-      store.setState({ busy: null });
+      if (store.getState().busy === 'reload') store.setState({ busy: null });
     }
   }
 
