@@ -20,3 +20,9 @@
 3. **持久化**：保留 F3 旧参数 unit/delta/threshold、修订及步 ID；不自动补写历史链。Interpolate 在稿件保存区间；Peak Table 使用该步单位与阈值、独立检测开关和 X/Y 小数位。峰表专用参数上限放宽；旧值不补写。显著位格式与按单位分别保存两套阈值不是本批实现。现有启用处理链的发布阻断继续保持。
 4. **界面**：原谱保留采集单位与下载，派生谱标明 Derived preview。表头为 # / Type / Abscissa (unit) / Ordinate (unit)，格式精度不修改原始数据或峰记录。点选、Enter、Space 高亮对应步骤的曲线，Clear 清除；后续单位不一致时不在错图上标记。少于五点时告诉用户不可检测，区别于有足够数据但零匹配。UI 参考：[参数](https://github.com/xuanye/spectrum-uv/blob/95cca4f6bfed288b2c152949bcd5c37f76421658/src/components/workbench/processing/ProcessingStepParams.tsx#L667-L1035)、[峰表](https://github.com/xuanye/spectrum-uv/blob/95cca4f6bfed288b2c152949bcd5c37f76421658/src/components/workbench/processing/ProcessingPreviewPane.tsx#L593-L674)。
 5. **验证**：托管原谱测试夹具由真实 Scientific Data 密封；隔离 PostgreSQL 和 Server 重启后，顺序、步 ID、参数、范围和预览相同，原始文件字节不变、无正式计算记录。直接 API 验证越界、导数/参考混合拒绝和非波长操作来源拒绝；纯测试覆盖错误组名/单位和缺失/超预算。Chromium 在 1280×800 和 1440×900 上通过编辑、保存、用键盘高亮精确峰位置和重启后重开。未取得 A3 正式数值、真实格式、物理硬件或报告证据，均不开放。
+
+### 峰表显示精度补齐
+
+检测结果的坐标与数值保持完整。只在峰表渲染时，对 X／Y 分别选择小数位（0–15）或有效数字（1–15）。旧草稿仍按 X 1／Y 4 位小数；初次选择有效数字为 4，同轴切换不会覆盖另一模式的设置。有效数字遵循固定参考 `processingChain.ts:902–909`：原生 `toPrecision` 后转数值再转字符串，故不保留补齐的尾零，也不替换小数点。显示相同的两行仍使用各自原始坐标高亮，后续转换不会重新标记其单位。
+
+设置随现有峰表步骤保存在方法草稿，不替换旧键，也不会自动补写至旧草稿。服务端仅在该轴启用有效数字时返回该轴的显示精度；旧预览响应字段和峰结果数据不变。测试使用仓库已有的合成重建红酒 Chianti 1（不是原始仪器实测文件），由现有拥有者在隔离环境密封并复验。检测阈值、位置估算、排序、光谱文件和正式执行边界不变。

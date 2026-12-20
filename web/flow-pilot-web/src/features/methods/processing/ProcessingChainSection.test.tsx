@@ -69,6 +69,73 @@ describe('processing configuration', () => {
     expect(width).toHaveFocus();
   });
 
+  it('keeps independent Peak Table display modes and remembers inactive precision without writing defaults', async () => {
+    const user = userEvent.setup();
+    const preset = newProcessingStep('PeakTable', [], undefined, [380, 780]);
+    const step = { ...preset, parameters: { ...preset.parameters, xDecimals: '1.e0', yDecimals: '4e0' } };
+    const onChange = vi.fn();
+    const doc = { preProcessChain: [step], postProcessChain: [] };
+    function View() {
+      const [value, setValue] = useState<ProcessingConfiguration>(doc);
+      return <ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
+        value={value} fieldErrors={{}} onChange={(next) => { setValue(next); onChange(next); }} />;
+    }
+    render(<View />);
+    const controls = within(screen.getByRole('group', { name: 'Formatting' }));
+    const select = async (label: string, option: string) => {
+      await user.click(controls.getByRole('combobox', { name: label }));
+      await user.click(screen.getByRole('option', { name: option }));
+    };
+    const saved = () => onChange.mock.lastCall![0].preProcessChain[0];
+    expect(controls.getByRole('combobox', { name: 'X decimal places' })).toHaveTextContent('1');
+    expect(controls.getByRole('combobox', { name: 'Y decimal places' })).toHaveTextContent('4');
+    expect(onChange).not.toHaveBeenCalled();
+    await select('Y precision mode', 'Significant figures');
+    expect(saved().parameters.xDecimals).toBe('1.e0');
+    await select('Y precision mode', 'Decimal places');
+    await select('X decimal places', '0');
+    await select('X precision mode', 'Significant figures');
+    expect(controls.getByRole('combobox', { name: 'X significant figures' })).toHaveTextContent('4');
+    expect(saved().parameters).not.toHaveProperty('xSignificantFigures');
+    await select('X significant figures', '2');
+    await select('Y precision mode', 'Significant figures');
+    await select('Y significant figures', '15');
+    await select('X precision mode', 'Decimal places');
+    expect(controls.getByRole('combobox', { name: 'X decimal places' })).toHaveTextContent('0');
+    expect(saved().parameters).toEqual({ ...step.parameters, xDecimals: '0', xSignificantFigures: '2',
+      yPrecisionMode: 'SignificantFigure', ySignificantFigures: '15' });
+    await select('X precision mode', 'Significant figures');
+    expect(controls.getByRole('combobox', { name: 'X significant figures' })).toHaveTextContent('2');
+    expect(saved().id).toBe(step.id);
+    expect(saved().dependsOn).toEqual(step.dependsOn);
+  });
+
+  it('locates a bad remembered Peak Table format directly, even while its mode is dormant', () => {
+    const step = { ...newProcessingStep('PeakTable', []), parameters: { xSignificantFigures: '16' } };
+    const path = 'configuration.processing.preProcessChain[0].parameters.xSignificantFigures';
+    render(<ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
+      value={{ preProcessChain: [step], postProcessChain: [] }} onChange={vi.fn()}
+      fieldErrors={{ [path]: 'Invalid precision' }}
+      locate={{ path, target: { kind: 'step', id: step.id, field: 'parameters.xSignificantFigures' } }} />);
+    const input = screen.getByRole('combobox', { name: 'X significant figures' });
+    expect(input).toHaveTextContent('16 (unsupported)');
+    expect(input).toHaveFocus();
+  });
+
+  it('does not disguise an already-invalid extreme legacy precision token as supported zero', () => {
+    const step = newProcessingStep('PeakTable', []);
+    const value = { preProcessChain: [{ ...step, parameters: { ...step.parameters, xDecimals: '0e1000' } }], postProcessChain: [] };
+    const onChange = vi.fn();
+    const path = 'configuration.processing.preProcessChain[0].parameters.xDecimals';
+    render(<ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
+      value={value} onChange={onChange} fieldErrors={{ [path]: 'Invalid precision' }}
+      locate={{ path, target: { kind: 'step', id: step.id, field: 'parameters.xDecimals' } }} />);
+    const input = screen.getByRole('combobox', { name: 'X decimal places' });
+    expect(input).toHaveTextContent('0e1000 (unsupported)');
+    expect(input).toHaveFocus();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it('requires confirmation and does not silently remove dependent references', async () => {
     const user = userEvent.setup();
     const source = newProcessingStep('Smooth', []);

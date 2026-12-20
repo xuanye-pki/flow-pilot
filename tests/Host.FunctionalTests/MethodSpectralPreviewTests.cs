@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using Dapper;
 using FlowPilot.HostRuntime;
@@ -222,6 +223,96 @@ public sealed partial class MethodAcquisitionEndToEndTests
                 JsonNode.DeepEquals(point["y"], row["y"]));
         }
 
+        // Repository replay fixture, not a measured instrument trace. The real owner seals
+        // the supplied descending nm/A data as a named Spectrum for isolated HTTP coverage.
+        var wineLines = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "wine-analysis", "chianti-1.csv"));
+        Assert.Equal("wavelength_nm,absorbance_reconstructed,absorbance_digitized", wineLines[0]);
+        var winePoints = wineLines.Skip(1).Select(line =>
+        {
+            var fields = line.Split(',');
+            return new SpectrumChunkPoint(double.Parse(fields[0], CultureInfo.InvariantCulture),
+                double.Parse(fields[1], CultureInfo.InvariantCulture));
+        }).ToArray();
+        Assert.Equal(401, winePoints.Length);
+        var (wineAcquisition, _) = await SealReferenceAsync(app.Services.GetRequiredService<IManagedSpectrumStorage>(),
+            countConnection, winePoints, "Synthetic Chianti 1 replay", (780, 380, 1));
+        var wineRawPath = $"/api/acquisitions/{wineAcquisition:D}/sp";
+        var wineRaw = await client.GetByteArrayAsync(wineRawPath);
+        var formatId = Guid.NewGuid();
+        var legacyFormats = new Dictionary<string, string> {
+            ["start"] = "380", ["end"] = "780", ["threshold"] = "0.1", ["peaks"] = "true", ["bases"] = "true",
+            ["refinePosition"] = "false", ["topCount"] = "10", ["xDecimals"] = "1.e0", ["yDecimals"] = "4.",
+        };
+        var legacyWine = await ReadPreviewAsync(client, new[] { Step(formatId, "PeakTable", [], legacyFormats) }, sourceId: wineAcquisition);
+        var legacyPeak = legacyWine["peakTable"]!.AsObject();
+        Assert.Equal(1, legacyPeak["xDecimals"]!.GetValue<int>());
+        Assert.Equal(4, legacyPeak["yDecimals"]!.GetValue<int>());
+        Assert.False(legacyPeak.ContainsKey("xSignificantFigures"));
+        Assert.False(legacyPeak.ContainsKey("ySignificantFigures"));
+
+        var advancedFormats = new Dictionary<string, string>(legacyFormats)
+        {
+            ["xPrecisionMode"] = "SignificantFigure", ["xSignificantFigures"] = "2",
+            ["yPrecisionMode"] = "DecimalPlace", ["ySignificantFigures"] = "15", ["yDecimals"] = "15",
+        };
+        var wineSteps = new[] { Step(formatId, "PeakTable", [], advancedFormats) };
+        var wineConfig = JsonSerializer.SerializeToNode(MethodTestBody.Scan(), JsonOptions)!.AsObject();
+        wineConfig["acquisition"]!["startWavelengthNm"] = 780;
+        wineConfig["acquisition"]!["endWavelengthNm"] = 380;
+        wineConfig["processing"] = JsonSerializer.SerializeToNode(new { preProcessChain = wineSteps, postProcessChain = Array.Empty<object>() }, JsonOptions);
+        using var wineSaved = await client.PostAsJsonAsync("/api/methods", new
+        {
+            requestId = Guid.NewGuid(), name = "Display precision for synthetic Chianti 1", configuration = wineConfig,
+        });
+        Assert.True(wineSaved.StatusCode == HttpStatusCode.Created, await wineSaved.Content.ReadAsStringAsync());
+        var wineDetail = (await wineSaved.Content.ReadFromJsonAsync<JsonObject>())!;
+        var wineMethodId = wineDetail["methodId"]!.GetValue<Guid>();
+        var wineRevision = wineDetail["processingRevision"]!.GetValue<string>();
+        var advancedWine = await ReadPreviewAsync(client, wineSteps, sourceId: wineAcquisition);
+        var newPeak = advancedWine["peakTable"]!.AsObject();
+        Assert.Equal(2, newPeak["xSignificantFigures"]!.GetValue<int>());
+        Assert.Equal(15, newPeak["yDecimals"]!.GetValue<int>());
+        Assert.False(newPeak.ContainsKey("ySignificantFigures"));
+        Assert.Equal(formatId, newPeak["stepId"]!.GetValue<Guid>());
+        Assert.Equal(508d, newPeak["rows"]![0]!["x"]!.GetValue<double>());
+        Assert.Equal(.742138539, newPeak["rows"]![0]!["y"]!.GetValue<double>());
+        Assert.Equal(513d, newPeak["rows"]![1]!["x"]!.GetValue<double>());
+        Assert.Equal(.740509498, newPeak["rows"]![1]!["y"]!.GetValue<double>());
+        Assert.True(JsonNode.DeepEquals(legacyPeak["rows"], newPeak["rows"]));
+        Assert.True(JsonNode.DeepEquals(legacyWine["output"], advancedWine["output"]));
+        Assert.True(JsonNode.DeepEquals(legacyWine["raw"], advancedWine["raw"]));
+        Assert.Equal(780d, advancedWine["raw"]![0]!["x"]!.GetValue<double>());
+        Assert.Equal(380d, advancedWine["raw"]!.AsArray()[400]!["x"]!.GetValue<double>());
+
+        foreach (var (key, value) in new[] {
+            ("xPrecisionMode", "Unknown"), ("xSignificantFigures", "0"), ("ySignificantFigures", "16"), ("yDecimals", "16"),
+            ("xDecimals", "15.00000000000000000000000000000001"), ("yDecimals", "0.99999999999999999999999999999999"),
+            ("xDecimals", "1e-1000"), ("xDecimals", "0e1000"), ("xDecimals", " 4.00 "), ("xDecimals", "4\0"),
+            ("xSignificantFigures", "2.00000000000000000001"), ("ySignificantFigures", "4\0"), ("strokeWidth", "2"),
+        })
+        {
+            var badFormats = new Dictionary<string, string>(advancedFormats);
+            // Use a recognized-size payload when specifically testing the unknown-key whitelist.
+            if (!badFormats.ContainsKey(key)) badFormats.Remove("ySignificantFigures");
+            badFormats[key] = value;
+            var badSteps = new[] { Step(formatId, "PeakTable", [], badFormats) };
+            var badConfig = (JsonObject)wineConfig.DeepClone();
+            badConfig["processing"]!["preProcessChain"] = JsonSerializer.SerializeToNode(badSteps, JsonOptions);
+            using var invalidDraft = await client.PostAsJsonAsync("/api/methods", new
+            {
+                requestId = Guid.NewGuid(), name = "Invalid display precision", configuration = badConfig,
+            });
+            Assert.Equal(HttpStatusCode.BadRequest, invalidDraft.StatusCode);
+            var invalidDetail = (await invalidDraft.Content.ReadFromJsonAsync<JsonObject>())!;
+            var field = key == "strokeWidth" ? "parameters" : $"parameters.{key}";
+            Assert.Contains(invalidDetail["issues"]!.AsArray(), issue =>
+                issue!["field"]!.GetValue<string>() == $"configuration.processing.preProcessChain[0].{field}");
+            var refused = await ReadPreviewAsync(client, badSteps, sourceId: wineAcquisition);
+            Assert.Equal(formatId, refused["issue"]!["stepId"]!.GetValue<Guid>());
+            if (key != "strokeWidth") Assert.Contains(key, refused["issue"]!["message"]!.GetValue<string>());
+            Assert.Null(refused["peakTable"]);
+        }
+
         var outsideId = Guid.NewGuid();
         var outside = await ReadPreviewAsync(client, new[] { regrid, Step(outsideId, "Interpolate", [transformId], new()
             { ["start"] = "500", ["end"] = "510", ["delta"] = "1" }) });
@@ -310,6 +401,12 @@ public sealed partial class MethodAcquisitionEndToEndTests
         Assert.True(JsonNode.DeepEquals(transformConfig["processing"], transformHistory!["configuration"]));
         Assert.True(JsonNode.DeepEquals(beforeTransform, await ReadPreviewAsync(newClient, transformHistory["configuration"]!["preProcessChain"])));
         Assert.Equal(rawBefore, await newClient.GetByteArrayAsync(rawPath));
+        var wineHistory = await newClient.GetFromJsonAsync<JsonObject>(
+            $"/api/methods/{wineMethodId:D}/processing-revisions/{wineRevision}");
+        Assert.True(JsonNode.DeepEquals(wineConfig["processing"], wineHistory!["configuration"]));
+        Assert.True(JsonNode.DeepEquals(advancedWine, await ReadPreviewAsync(newClient,
+            wineHistory["configuration"]!["preProcessChain"], sourceId: wineAcquisition)));
+        Assert.Equal(wineRaw, await newClient.GetByteArrayAsync(wineRawPath));
         Assert.Equal(formalBefore, await countConnection.ExecuteScalarAsync<int>("SELECT count(*) FROM scientific_processing.calculation_executions;"));
 
         async Task ChangeActionAsync(string action) => await countConnection.ExecuteAsync("""
@@ -318,9 +415,9 @@ public sealed partial class MethodAcquisitionEndToEndTests
             WHERE acquisition_id = @AcquisitionId;
             """, new { AcquisitionId = acquisitionId, Action = action });
 
-        async Task<JsonObject> ReadPreviewAsync(HttpClient host, object? sequence, Guid? throughStepId = null)
+        async Task<JsonObject> ReadPreviewAsync(HttpClient host, object? sequence, Guid? throughStepId = null, Guid? sourceId = null)
         {
-            using var response = await host.PostAsJsonAsync(previewPath, new { acquisitionId, steps = sequence, throughStepId });
+            using var response = await host.PostAsJsonAsync(previewPath, new { acquisitionId = sourceId ?? acquisitionId, steps = sequence, throughStepId });
             Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
             return (await response.Content.ReadFromJsonAsync<JsonObject>())!;
         }
@@ -336,13 +433,14 @@ public sealed partial class MethodAcquisitionEndToEndTests
     }
 
     private static async Task<(Guid AcquisitionId, ArtifactRecord Artifact)> SealReferenceAsync(
-        IManagedSpectrumStorage storage, NpgsqlConnection connection, SpectrumChunkPoint[]? fixturePoints = null)
+        IManagedSpectrumStorage storage, NpgsqlConnection connection, SpectrumChunkPoint[]? fixturePoints = null,
+        string? fixtureLabel = null, (double Start, double End, double Interval)? axis = null)
     {
         var acquisitionId = Guid.NewGuid();
         var requestId = Guid.NewGuid();
         var operationId = Guid.NewGuid();
         var commitId = Guid.NewGuid();
-        var label = fixturePoints is null ? "F5 recorded reference fixture" : "F6 sealed non-finite source fixture";
+        var label = fixtureLabel ?? (fixturePoints is null ? "F5 recorded reference fixture" : "F6 sealed non-finite source fixture");
         SpectrumChunkPoint[] points = fixturePoints ?? [new(499, 0.5), new(521, 0.5)];
         var staged = await storage.ReceiveChunkAsync(new ReceiveSpectrumChunkRequest(commitId, operationId, "primary", 0, 0, points));
         Assert.Equal(ChunkReceiveStatus.Accepted, staged.Status);
@@ -362,7 +460,7 @@ public sealed partial class MethodAcquisitionEndToEndTests
         var artifact = sealedReference.Receipt!.Artifact;
         var snapshot = JsonSerializer.Serialize(new
         {
-            startWavelengthNm = 499.0, endWavelengthNm = 521.0, intervalNm = 22.0, scanSpeedCode = 7u,
+            startWavelengthNm = axis?.Start ?? 499.0, endWavelengthNm = axis?.End ?? 521.0, intervalNm = axis?.Interval ?? 22.0, scanSpeedCode = 7u,
             expectedPointCount = points.Length, actionType = "PassiveScan", actionVersion = 1, semanticDigest = "f5-preview-test",
         }, JsonOptions);
         await connection.ExecuteAsync("""

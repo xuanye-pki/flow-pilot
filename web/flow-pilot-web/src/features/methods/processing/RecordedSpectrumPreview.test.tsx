@@ -91,6 +91,34 @@ describe('Recorded spectrum preview', () => {
     expect(screen.queryByText(/Derivative changes/)).not.toBeInTheDocument();
   });
 
+  it('uses projected significant figures without merging equal display labels or moving raw highlights', async () => {
+    const features = [ { x: 508, y: .742138539 }, { x: 513, y: .740509498 } ];
+    const basis = { xUnit: 'nm', yUnit: 'A', derivedGrid: false, derivedSignal: false };
+    http.POST.mockResolvedValue({ data: {
+      raw: features, output: features, ...basis, rawOverlayCompatible: true, issue: null,
+      peakTable: { stepId: sourceId, basis, rows: features.map(feature => ({
+        ...feature, kind: 'Peak', position: 'CurrentGridPoint',
+      })), canHighlight: true, xDecimals: 1, yDecimals: 4, xSignificantFigures: 2 },
+    } });
+    const user = userEvent.setup();
+    render(<RecordedSpectrumPreview ports={ports} selectedId={sourceId} steps={[
+      { ...steps[0], id: sourceId, type: 'PeakTable' },
+    ]} />);
+    await user.click(screen.getByRole('button', { name: 'Choose recorded spectrum' }));
+    await user.click(await screen.findByRole('combobox', { name: 'Recorded spectrum' }));
+    await user.click(await screen.findByRole('option', { name: /Recorded F4 test/ }));
+    await user.click(screen.getByRole('button', { name: 'Calculate preview' }));
+    const table = within(await screen.findByRole('table', { name: 'Detected peak features' }));
+    expect(table.getAllByRole('cell', { name: '510' })).toHaveLength(2);
+    const rows = table.getAllByRole('row').slice(1);
+    const chart = within(screen.getByRole('region', { name: 'Processed preview' }));
+    for (const [index, row] of rows.entries()) {
+      row.focus();
+      await user.keyboard(index === 0 ? '{Enter}' : ' ');
+      expect(JSON.parse(chart.getByRole('status').textContent!).highlight).toEqual(features[index]);
+    }
+  });
+
   it('has an explicit empty state without making a synthetic preview', async () => {
     vi.mocked(ports.listSources).mockResolvedValue([]);
     const user = userEvent.setup();

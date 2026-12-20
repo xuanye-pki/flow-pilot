@@ -16,6 +16,7 @@ import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
+import { shiftDecimal } from '../../../shared/ui/inputs/numberDraft';
 import { FormGrid } from '../../../shared/ui/forms/FormLayout';
 import Switch from '@mui/material/Switch';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -74,7 +75,7 @@ function stepSummary(step: ProcessingStep): string {
 
 const parameterLabels: Record<string, string> = {
   SavitzkyGolay: 'Savitzky–Golay', BlockAverage: 'Block average', MaximumOrdinate: 'Maximum ordinate', AbscissaPoint: 'Abscissa point',
-  Autozero: 'Autozero', Manualzero: 'Manual zero', 'cm-1': 'cm⁻¹', um: 'µm', A: 'A',
+  Autozero: 'Autozero', Manualzero: 'Manual zero', DecimalPlace: 'Decimal places', SignificantFigure: 'Significant figures', 'cm-1': 'cm⁻¹', um: 'µm', A: 'A',
 };
 const parameterOptionLabel = (value: string) => parameterLabels[value] ?? value;
 
@@ -145,6 +146,50 @@ export function ProcessingChainSection({
       .find((element) => element.dataset.processingStep === target.id);
     (exact ?? (parameters.length === 1 ? parameters[0] : group) ?? step ?? root).focus();
   }, [locate, selected?.id, steps]);
+
+  const visibleParameters = selected ? selectedSpec?.parameters.filter(parameter =>
+    (parameter.visible?.(selected.parameters) ?? true) ||
+    (parameter.group === 'formatting' && Boolean(fieldErrors[`${activePath}.parameters.${parameter.key}`]))) ?? [] : [];
+
+  function renderParameter(parameter: StepParameter, step: ProcessingStep) {
+    const raw = step.parameters[parameter.key] ?? parameter.displayDefault ?? parameter.initial;
+    // Project the legacy exact numeric aliases to select options without rewriting the draft.
+    const numericPrecision = /^(x|y)Decimals$/u.test(parameter.key)
+      || (/^(x|y)SignificantFigures$/u.test(parameter.key) && /^[0-9]+$/u.test(raw));
+    const exponent = /[eE]([+-]?\d+)$/u.exec(raw)?.[1];
+    const canProject = numericPrecision && raw.length <= 100 && raw === raw.trim()
+      && (exponent === undefined || Math.abs(Number(exponent)) <= 100);
+    const current = (canProject ? shiftDecimal(raw.replace(/(\d)\.(?=[eE]|$)/u, '$1'), 0) : null) ?? raw;
+    const options = step.type === 'Arithmetic' && parameter.key === 'operator' && step.parameters.operand === 'Reference'
+      ? ['+', '-'] : parameter.options;
+    const set = (value: string) => {
+      const parameters = { ...step.parameters, [parameter.key]: value };
+      if (step.type === 'PeakTable' && parameter.key === 'topCount' && value === '') delete parameters.topCount;
+      if (step.type === 'PeakTable' && (parameter.key === 'xPrecisionMode' || parameter.key === 'yPrecisionMode')
+        && value === 'DecimalPlace') delete parameters[parameter.key];
+      if (step.type === 'ConvertX' && parameter.key === 'unit') {
+        const intervals: Record<string, string> = { 'cm-1': '100', um: '0.001', nm: '1', A: '10', h: '0.001', min: '0.1', s: '10' };
+        parameters.delta = intervals[value] ?? parameters.delta;
+      }
+      edit(step.id, { parameters });
+    };
+    if (['overRange', 'peaks', 'bases', 'refinePosition'].includes(parameter.key)) return <FormControlLabel key={parameter.key}
+      label={parameter.label} control={<Switch size="small" checked={current === 'true'}
+        slotProps={{ input: { 'data-processing-field': `parameters.${parameter.key}` } as HTMLAttributes<HTMLInputElement> }}
+        onChange={(_, checked) => set(String(checked))} />} />;
+    return <TextField
+      key={parameter.key} label={parameter.label} size="small" select={Boolean(options)}
+      value={current} sx={formControlSx}
+      error={Boolean(fieldErrors[`${activePath}.parameters`] || fieldErrors[`${activePath}.parameters.${parameter.key}`])}
+      onChange={(event) => set(event.target.value)}
+      slotProps={options
+        ? { select: { SelectDisplayProps: { 'data-processing-field': `parameters.${parameter.key}` } as HTMLAttributes<HTMLDivElement> } }
+        : { htmlInput: { maxLength: 100, 'data-processing-field': `parameters.${parameter.key}` } }}>
+      {options?.map((option) => <MenuItem key={option} value={option}>{step.type === 'ConvertX' && option === 'A' ? 'Å' : parameterOptionLabel(option)}</MenuItem>)}
+      {options && current && !options.includes(current) &&
+        <MenuItem value={current} disabled>{current} (unsupported)</MenuItem>}
+    </TextField>;
+  }
 
   function update(items: ProcessingStep[]) {
     onChange({ ...configuration, [chain]: items });
@@ -265,37 +310,15 @@ export function ProcessingChainSection({
                 onChange={(event) => edit(selected.id, { name: event.target.value })}
                 error={Boolean(fieldErrors[`${activePath}.name`])} helperText={fieldErrors[`${activePath}.name`]}
                 slotProps={{ htmlInput: { maxLength: 100, 'data-processing-field': 'name' } }} />
-              {selectedSpec?.parameters.filter((parameter) => parameter.visible?.(selected.parameters) ?? true).map((parameter) => {
-                const current = selected.parameters[parameter.key] ?? parameter.initial;
-                const options = selected.type === 'Arithmetic' && parameter.key === 'operator' && selected.parameters.operand === 'Reference'
-                  ? ['+', '-'] : parameter.options;
-                const set = (value: string) => {
-                  const parameters = { ...selected.parameters, [parameter.key]: value };
-                  if (selected.type === 'PeakTable' && parameter.key === 'topCount' && value === '') delete parameters.topCount;
-                  if (selected.type === 'ConvertX' && parameter.key === 'unit') {
-                    const intervals: Record<string, string> = { 'cm-1': '100', um: '0.001', nm: '1', A: '10', h: '0.001', min: '0.1', s: '10' };
-                    parameters.delta = intervals[value] ?? parameters.delta;
-                  }
-                  edit(selected.id, { parameters });
-                };
-                if (['overRange', 'peaks', 'bases', 'refinePosition'].includes(parameter.key)) return <FormControlLabel key={parameter.key}
-                  label={parameter.label} control={<Switch size="small" checked={current === 'true'}
-                    slotProps={{ input: { 'data-processing-field': `parameters.${parameter.key}` } as HTMLAttributes<HTMLInputElement> }}
-                    onChange={(_, checked) => set(String(checked))} />} />;
-                return <TextField
-                  key={parameter.key} label={parameter.label} size="small" select={Boolean(options)}
-                  value={current} sx={formControlSx}
-                  error={Boolean(fieldErrors[`${activePath}.parameters`] || fieldErrors[`${activePath}.parameters.${parameter.key}`])}
-                  onChange={(event) => set(event.target.value)}
-                  slotProps={options
-                    ? { select: { SelectDisplayProps: { 'data-processing-field': `parameters.${parameter.key}` } as HTMLAttributes<HTMLDivElement> } }
-                    : { htmlInput: { maxLength: 100, 'data-processing-field': `parameters.${parameter.key}` } }}>
-                  {options?.map((option) => <MenuItem key={option} value={option}>{selected.type === 'ConvertX' && option === 'A' ? 'Å' : parameterOptionLabel(option)}</MenuItem>)}
-                  {options && current && !options.includes(current) &&
-                    <MenuItem value={current} disabled>{current} (unsupported)</MenuItem>}
-                </TextField>;
-              })}
+              {visibleParameters.filter(({ group }) => !group).map(parameter => renderParameter(parameter, selected))}
             </FormGrid>
+            {selected.type === 'PeakTable' && (
+              <Box component="fieldset" sx={{ border: '1px solid var(--wb-rule)', borderRadius: 'var(--wb-radius)', m: 0, p: 1, minWidth: 0 }}>
+                <Typography component="legend" variant="caption" sx={{ px: 0.5 }}>Formatting</Typography>
+                <FormGrid>{visibleParameters.filter(({ group }) => group === 'formatting')
+                  .map(parameter => renderParameter(parameter, selected))}</FormGrid>
+              </Box>
+            )}
             {previewPorts && referenceRequired(selected.type, selected.parameters) && <ProcessingReferenceField
               key={selected.id} params={selected.parameters} ports={previewPorts}
               error={fieldErrors[`${activePath}.parameters.referenceAcquisitionId`]}

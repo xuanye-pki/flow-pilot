@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using FlowPilot.Modules.ScientificProcessing.Domain;
 
 namespace FlowPilot.Modules.ScientificProcessing.Contracts;
@@ -23,7 +24,9 @@ public sealed record SpectralPreviewResult(
 public sealed record SpectralPreviewOutputInfo(string XUnit, string YUnit, bool DerivedGrid, bool DerivedSignal);
 public sealed record SpectralPreviewPeakRow(double X, double Y, string Kind, string Position);
 public sealed record SpectralPreviewPeakTable(Guid StepId, SpectralPreviewOutputInfo Basis,
-    IReadOnlyList<SpectralPreviewPeakRow> Rows, bool CanHighlight, int XDecimals, int YDecimals);
+    IReadOnlyList<SpectralPreviewPeakRow> Rows, bool CanHighlight, int XDecimals, int YDecimals,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? XSignificantFigures = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? YSignificantFigures = null);
 
 /// <summary>Non-persisting method-editor preview, not a formal calculation or an acquisition.</summary>
 public static class SpectralFilterPreview
@@ -31,7 +34,7 @@ public static class SpectralFilterPreview
     public const int MaxInputPoints = 20_000;
 
     public static bool IsTransformStep(string type) => type is "ConvertX" or "ConvertY" or "Interpolate" or "PeakTable";
-    public static int MaxParameters(string type) => type == "PeakTable" ? 10 : 8;
+    public static int MaxParameters(string type) => type == "PeakTable" ? 13 : 8;
     public static SpectralPreviewResult Calculate(IReadOnlyList<SpectralPreviewPoint> input,
         IReadOnlyList<SpectralPreviewStep> steps, Guid? throughStepId = null, CancellationToken ct = default,
         string? xUnit = null, string? yUnit = null,

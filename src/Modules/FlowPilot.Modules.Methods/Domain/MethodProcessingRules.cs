@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -79,7 +80,7 @@ internal static class MethodProcessingRules
                 if (step.Id == Guid.Empty || !previous.TryAdd(step.Id, step.Enabled))
                     Add("id", "InvalidProcessingStepId", "每个处理步骤必须具有唯一的稳定标识。");
 
-                if (step.Parameters is null || step.Parameters.Count > (step.Type == "PeakTable" ? 10 : 8))
+                if (step.Parameters is null || step.Parameters.Count > (step.Type == "PeakTable" ? 13 : 8))
                 {
                     Add("parameters", "InvalidProcessingParameters", "处理步骤参数无效。");
                     continue;
@@ -88,6 +89,7 @@ internal static class MethodProcessingRules
                     if (!ValidParameter(step.Type, key, value))
                     {
                         var field = key is "start" or "end" or "delta" or "threshold" or "topCount" or "xDecimals" or "yDecimals"
+                            or "xPrecisionMode" or "yPrecisionMode" or "xSignificantFigures" or "ySignificantFigures"
                             ? $"parameters.{key}" : "parameters";
                         Add(field, "InvalidProcessingParameters", "步骤参数不适用于此类型，或超出允许范围。");
                     }
@@ -205,7 +207,10 @@ internal static class MethodProcessingRules
             ("PeakTable", "threshold") => Number(out var threshold) && threshold is >= 0.00001m and <= 100m,
             ("PeakTable", "peaks" or "bases" or "refinePosition") => value is "true" or "false",
             ("PeakTable", "topCount") => Whole(1, 199),
-            ("PeakTable", "xDecimals" or "yDecimals") => Whole(0, 9),
+            ("PeakTable", "xDecimals" or "yDecimals") => TryPeakTableDecimalPlaces(value, out _),
+            ("PeakTable", "xPrecisionMode" or "yPrecisionMode") => value is "DecimalPlace" or "SignificantFigure",
+            ("PeakTable", "xSignificantFigures" or "ySignificantFigures") =>
+                int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var figures) && figures is >= 1 and <= 15,
             ("Equation", "variableName") => ValidVariableName(value),
             _ => false,
         };
@@ -224,6 +229,23 @@ internal static class MethodProcessingRules
             TimeDriveMethodConfiguration a => Ordered(0, a.DurationSeconds),
             _ => null,
         };
+    }
+
+
+    // Preserve exact integral legacy aliases without letting CLR decimal round away fractions.
+    private static bool TryPeakTableDecimalPlaces(string text, out int number)
+    {
+        const NumberStyles styles = NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent;
+        number = default;
+        if (text.Length is < 1 or > 100 || text.Contains('\0')) return false;
+        var exponentAt = text.AsSpan().IndexOfAny('e', 'E');
+        if (exponentAt >= 0 &&
+            (!int.TryParse(text.AsSpan(exponentAt + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var exponent)
+                || exponent is < -100 or > 100)) return false;
+        if (!BigInteger.TryParse(text, styles, CultureInfo.InvariantCulture, out var exact) || exact < 0 || exact > 15)
+            return false;
+        number = (int)exact;
+        return true;
     }
 
     private static bool ParseNumber(string? value, out decimal number) =>

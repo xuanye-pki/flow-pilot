@@ -31,6 +31,8 @@ export function processingSections(methodType: string): ChainSpec[] {
 export type StepParameter = {
   key: string; label: string; initial: string;
   options?: readonly string[];
+  group?: 'formatting';
+  displayDefault?: string;
   visible?: (params: Record<string, string>) => boolean;
 };
 export type ProcessingAxisRange = readonly [number, number];
@@ -40,6 +42,19 @@ const smoothRange = (params: Record<string, string>) => params.overRange === 'tr
 const maxBasis = (params: Record<string, string>) => params.flag !== 'AbscissaPoint';
 
 const delta: StepParameter = { key: 'delta', label: 'Interval', initial: '1' };
+const precisionDigits = Array.from({ length: 16 }, (_, index) => String(index));
+const peakPrecisionParameters: StepParameter[] = (['x', 'y'] as const).flatMap(axis => {
+  const name = axis.toUpperCase();
+  const significant = (params: Record<string, string>) => params[`${axis}PrecisionMode`] === 'SignificantFigure';
+  return [
+    { key: `${axis}PrecisionMode`, label: `${name} precision mode`, initial: '', displayDefault: 'DecimalPlace',
+      group: 'formatting', options: ['DecimalPlace', 'SignificantFigure'] },
+    { key: `${axis}Decimals`, label: `${name} decimal places`, initial: axis === 'x' ? '1' : '4',
+      group: 'formatting', options: precisionDigits, visible: (params: Record<string, string>) => !significant(params) },
+    { key: `${axis}SignificantFigures`, label: `${name} significant figures`, initial: '', displayDefault: '4',
+      group: 'formatting', options: precisionDigits.slice(1), visible: significant },
+  ] satisfies StepParameter[];
+});
 export const stepTypes = {
   Smooth: { label: 'Smooth', parameters: [
     { key: 'smoothType', label: 'Smoothing algorithm', initial: 'SavitzkyGolay', options: ['BlockAverage', 'Triangular', 'SavitzkyGolay'] },
@@ -87,8 +102,7 @@ export const stepTypes = {
     { key: 'bases', label: 'Find bases', initial: 'false' },
     { key: 'refinePosition', label: 'Estimate between grid points', initial: 'true' },
     { key: 'topCount', label: 'Top results (blank: all)', initial: '' },
-    { key: 'xDecimals', label: 'X decimal places', initial: '1' },
-    { key: 'yDecimals', label: 'Y decimal places', initial: '4' },
+    ...peakPrecisionParameters,
   ] },
   Equation: { label: 'Equation', parameters: [{ key: 'variableName', label: 'Variable name', initial: 'Equation1' }] },
 } satisfies Record<string, { label: string; parameters: StepParameter[] }>;

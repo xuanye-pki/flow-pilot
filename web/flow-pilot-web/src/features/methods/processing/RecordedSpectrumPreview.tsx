@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import Alert from '@mui/material/Alert';
-import { Table, TableBody, TableCell, TableHead, TableRow } from '@mui/material';
+import { Table, TableBody, TableCell, TableContainer, TableHead, TableRow } from '@mui/material';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
@@ -11,6 +11,7 @@ import { requireData } from '../../../infrastructure/http/apiError';
 import type { components } from '../../../infrastructure/http/generated/schema';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
 import type { ProcessingStep } from './processingChains';
+import { formatPeakNumber } from './peakTablePrecision';
 
 type PreviewResponse = components['schemas']['MethodProcessingPreviewResponse'];
 type PreviewPoint = components['schemas']['SpectralPreviewPoint'];
@@ -24,12 +25,33 @@ export type ReferencePin = {
 };
 type Curve = { name: string; points: PreviewPoint[]; xUnit: string; yUnit: string; highlight?: { x: number; y: number } };
 const displayUnit = (unit: string) => unit === 'cm-1' ? 'cm⁻¹' : unit === 'um' ? 'µm' : unit;
-const formatNumber = (value: number, decimals: number) => value.toFixed(decimals);
 
 export interface RecordedSpectrumPreviewPorts {
   listSources: () => Promise<RecordedSource[]>;
   readReferencePin?: (acquisitionId: string) => Promise<ReferencePin | null>;
   renderCurve: (curve: Curve) => ReactNode;
+}
+
+function PeakTableViewport({ children }: { children: ReactNode }) {
+  const container = useRef<HTMLDivElement>(null);
+  const [overflow, setOverflow] = useState(false);
+  useLayoutEffect(() => {
+    const viewport = container.current;
+    if (!viewport) return;
+    const checkOverflow = () => setOverflow(viewport.scrollWidth > viewport.clientWidth);
+    checkOverflow();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(checkOverflow);
+    observer.observe(viewport);
+    if (viewport.firstElementChild) observer.observe(viewport.firstElementChild);
+    return () => observer.disconnect();
+  }, []);
+  return <TableContainer ref={container} role={overflow ? 'region' : undefined}
+    aria-label={overflow ? 'Scroll detected peak features' : undefined}
+    tabIndex={overflow ? 0 : undefined}
+    sx={{ '&:focus-visible': { outline: '2px solid var(--wb-accent)', outlineOffset: -2 } }}>
+    {children}
+  </TableContainer>;
 }
 
 export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
@@ -134,7 +156,7 @@ export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
             {!peak.canHighlight && ' Preview through Peak Table to highlight a feature on its own curve.'}
           </Typography>
           {peak.rows.length === 0 ? <Typography variant="body2">No matching peaks or bases.</Typography> :
-            <Table aria-label="Detected peak features" size="small">
+            <PeakTableViewport><Table aria-label="Detected peak features" size="small">
               <TableHead><TableRow><TableCell>#</TableCell><TableCell>Type</TableCell>
                 <TableCell align="right">Abscissa ({displayUnit(peak.basis.xUnit)})</TableCell>
                 <TableCell align="right">Ordinate ({peak.basis.yUnit})</TableCell>
@@ -151,12 +173,12 @@ export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
                     }
                   }}>
                   <TableCell>{index + 1}</TableCell><TableCell>{row.kind}</TableCell>
-                  <TableCell align="right">{formatNumber(row.x, peak.xDecimals)}</TableCell>
-                  <TableCell align="right">{formatNumber(row.y, peak.yDecimals)}</TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{formatPeakNumber(row.x, peak.xDecimals, peak.xSignificantFigures)}</TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{formatPeakNumber(row.y, peak.yDecimals, peak.ySignificantFigures)}</TableCell>
                   <TableCell>{row.position === 'QuadraticEstimate' ? 'Quadratic estimate' : 'Current grid point'}</TableCell>
                 </TableRow>;
               })}</TableBody>
-            </Table>}
+            </Table></PeakTableViewport>}
           {feature && <Button size="small" onClick={() => setHighlighted(undefined)}>Clear highlight</Button>}
         </Stack>}
         {ports.renderCurve({ name: 'Original spectrum', points: data.raw, xUnit: displayUnit(data.xUnit), yUnit: data.yUnit })}

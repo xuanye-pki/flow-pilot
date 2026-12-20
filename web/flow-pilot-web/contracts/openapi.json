@@ -10723,6 +10723,20 @@
           "yDecimals": {
             "type": "integer",
             "format": "int32"
+          },
+          "xSignificantFigures": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "ySignificantFigures": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         }
       },

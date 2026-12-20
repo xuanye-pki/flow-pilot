@@ -1928,6 +1928,8 @@ export interface components {
       canHighlight: boolean;
       xDecimals: number;
       yDecimals: number;
+      xSignificantFigures?: null | number;
+      ySignificantFigures?: null | number;
     };
     SpectralPreviewPoint: {
       x: number;
