@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { buildConflictComparisonRows } from './MethodVersionConflictDialog';
-import { fieldsFromDetail, type ScanMethodDetail } from './methodEditorStore';
+import { fieldsFromDetail, type EditableMethodDetail, type ScanMethodDetail } from './methodEditorStore';
+import { defaultCalibration, type CalibrationSettings } from './calibrationDraft';
+import { defaultScanningQuant } from './scanningQuantDraft';
+import { defaultWavelengthQuant } from './wavelengthQuantDraft';
+import type { SampleRow } from './methodSampleTemplate';
 import type { Lambda35PeakCapabilities } from './methodApi';
 
 describe('method conflict field comparison', () => {
@@ -124,5 +128,88 @@ describe('method conflict field comparison', () => {
     expect(find(base, withSpeed(25), '25.0000000000000000000000001')).toMatchObject({
       workingValue: '25.0000000000000000000000001', hasDiff: true, workingChanged: true,
     });
+  });
+});
+
+describe('Quant calibration conflict rows', () => {
+  const capabilities = { speeds: [], measurementModes: [] } as unknown as Lambda35PeakCapabilities;
+  const sample = (id: string): SampleRow => ({ id, groupId: 'group', sampleId: 'STD A', type: 'Standard', description: null, comments: null, concentration: '2', factor: null, values: {} });
+  const repeated = [sample('standard-1'), sample('standard-2')];
+  const savedCalibration: CalibrationSettings = {
+    ...defaultCalibration, standards: [
+      { rowId: 'standard-1', response: '1', excluded: false },
+      { rowId: 'standard-2', response: '2', excluded: false },
+    ],
+  };
+  function fixture(type: 'ScanningQuant' | 'WavelengthQuant', calibration?: CalibrationSettings, rows = repeated): EditableMethodDetail {
+    return {
+      methodId: 'method', methodCode: 'M-001', name: 'Quant', createdAtUtc: '', updatedAtUtc: '',
+      description: null, acquisitionType: null, draftVersion: 1, hasUnpublishedChanges: true,
+      effectiveLampSwitchWavelengthNm: null, latestPublishedRevision: null, revisions: [],
+      configuration: { ...(type === 'ScanningQuant' ? defaultScanningQuant('Lambda 365+') : defaultWavelengthQuant('Lambda 365+')),
+        sampleTemplate: { columns: [], rows }, ...(calibration ? { calibration } : {}) },
+    };
+  }
+
+  it.each(['ScanningQuant', 'WavelengthQuant'] as const)(
+    'keeps exact server/local/base thresholds and unfinished responses on the same repeated-name UUID (%s)',
+    (type) => {
+      const base = fixture(type, savedCalibration);
+      const remote = fixture(type, { ...savedCalibration, r2Limit: '0.9950000000000000000000000001',
+        standards: [{ rowId: 'standard-2', response: '2.0000000000000000000000000001', excluded: false }, savedCalibration.standards[0]!] });
+      const working = fieldsFromDetail(base);
+      working.calibration = { ...working.calibration!, r2Limit: '0.9950000000000000000000000002',
+        standards: [savedCalibration.standards[0]!, { rowId: 'standard-2', response: '2e', excluded: false }] };
+      const changed = buildConflictComparisonRows(base, remote, working, capabilities).filter((row) => row.hasDiff);
+      expect(changed).toEqual([
+        { key: 'calibration.r2Limit', label: '校准 · R² 阈值', baseValue: '0.995',
+          serverValue: '0.9950000000000000000000000001', workingValue: '0.9950000000000000000000000002',
+          numeric: true, hasDiff: true, serverChanged: true, workingChanged: true },
+        { key: 'calibration.standards.standard-2.response', label: '校准 · STD A (2/2) · 响应', baseValue: '2',
+          serverValue: '2.0000000000000000000000000001', workingValue: '2e',
+          numeric: true, hasDiff: true, serverChanged: true, workingChanged: true },
+      ]);
+    },
+  );
+
+  it('does not manufacture untouched default settings, differences for equivalent decimals or reordered responses, or orphan rows', () => {
+    const missing = fixture('ScanningQuant');
+    const legacy = buildConflictComparisonRows(missing, missing, fieldsFromDetail(missing), capabilities);
+    expect(legacy.some((row) => row.key.startsWith('calibration.'))).toBe(false);
+
+    const base = fixture('ScanningQuant', savedCalibration);
+    const working = fieldsFromDetail(base);
+    working.calibration = { ...working.calibration!, r2Limit: '9.950e-1',
+      standards: [
+        { rowId: 'standard-2', response: '2.00', excluded: false }, savedCalibration.standards[0]!,
+        { rowId: 'removed-row', response: '25', excluded: true },
+      ] };
+    expect(buildConflictComparisonRows(base, base, working, capabilities).filter((row) => row.hasDiff)).toEqual([]);
+  });
+
+  it('separates missing from zero/true and shows actual disabled numeric text without substituting saved defaults', () => {
+    const base = fixture('ScanningQuant', { ...savedCalibration, standards: [] });
+    const remote = fixture('ScanningQuant', { ...savedCalibration, standards: [
+      { rowId: 'standard-2', response: '0', excluded: true },
+    ] });
+    const working = fieldsFromDetail(base);
+    working.calibration = { ...working.calibration!, checkR2: false, intercept: '1e' };
+    const changed = buildConflictComparisonRows(base, remote, working, capabilities).filter((row) => row.hasDiff);
+    expect(changed.map(({ key, baseValue, serverValue, workingValue }) => [key, baseValue, serverValue, workingValue])).toEqual([
+      ['calibration.checkR2', '启用', '启用', '停用'],
+      ['calibration.intercept', '0', '0', '1e'],
+      ['calibration.standards.standard-2.response', '—', '0', '—'],
+      ['calibration.standards.standard-2.excluded', '停用', '启用', '停用'],
+    ]);
+  });
+
+  it('caps individual standard comparison details and reports the omitted actual changes', () => {
+    const many = Array.from({ length: 13 }, (_, index) => sample(`std-${index}`));
+    const base = fixture('ScanningQuant', { ...savedCalibration, standards: [] }, many);
+    const server = fixture('ScanningQuant', { ...savedCalibration,
+      standards: many.map((item) => ({ rowId: item.id, response: '0', excluded: false })) }, many);
+    const changed = buildConflictComparisonRows(base, server, fieldsFromDetail(base), capabilities).filter((row) => row.hasDiff);
+    expect(changed).toHaveLength(13);
+    expect(changed.at(-1)).toMatchObject({ key: 'calibration.standards.more', serverValue: '1 项变更', workingValue: '0 项变更' });
   });
 });

@@ -20,6 +20,7 @@ import MergeTypeOutlinedIcon from '@mui/icons-material/MergeTypeOutlined';
 import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined';
 import { typography } from '../../shared/tokens/designTokens';
 import { compareNumberDrafts, shiftDecimal } from '../../shared/ui/inputs/numberDraft';
+import { exactCalibrationNumber, validCalibrationLimit, type CalibrationFields, type CalibrationLimitInput } from './calibrationDraft';
 import type { Lambda35PeakCapabilities } from './methodApi';
 import { fieldsFromDetail, type MethodFormFields, type MethodVersionConflict, type EditableMethodDetail } from './methodEditorStore';
 
@@ -170,6 +171,92 @@ function collectionComparison(
   return rows;
 }
 
+type CalibrationValue = string | boolean | undefined;
+type CalibrationValues = [CalibrationValue, CalibrationValue, CalibrationValue];
+
+const calibrationScalars = [
+  ['type', '校准类型'], ['curveType', '曲线拟合'], ['forceZero', '强制过原点'],
+  ['forceRecalibration', '强制定期重校准'], ['recalDaysInput', '重校准周期 (天)', true],
+  ['checkR2', '检查决定系数 (R²)'], ['r2Limit', 'R² 阈值', true],
+  ['checkStandardTolerance', '检查标准容差'], ['standardTolerance', '标准容差 (%)', true],
+  ['checkControlTolerance', '检查质控容差'], ['controlTolerance', '质控容差 (%)', true],
+  ['allowExtrapolation', '允许外推'], ['standardLevel', '标准水平', true],
+  ['factor', '校准因子', true], ['slope', '斜率', true], ['intercept', '截距', true],
+] as const satisfies readonly (readonly [Exclude<keyof CalibrationFields, 'standards'>, string, true?])[];
+
+function calibrationDeltaRow(
+  key: string, label: string, values: CalibrationValues, numeric = false, limit?: CalibrationLimitInput,
+): ConflictComparisonRow | undefined {
+  const exact = (value: CalibrationValue) => numeric && typeof value === 'string' &&
+    (!limit || validCalibrationLimit(limit, value)) ? exactCalibrationNumber(value) : null;
+  const originals = values.map(exact);
+  const changed = (index: 1 | 2) => values[index] !== values[0] &&
+    (originals[0] == null || originals[index] == null || compareNumberDrafts(originals[0], originals[index]) !== 0);
+  const serverChanged = changed(1);
+  const workingChanged = changed(2);
+  if (!serverChanged && !workingChanged) return undefined;
+  const [base, server, working] = values;
+  return { key, label, baseValue: displayValue(base), serverValue: displayValue(server), workingValue: displayValue(working),
+    numeric, serverChanged, workingChanged, hasDiff: true };
+}
+
+function calibrationStandards(fields: MethodFormFields) {
+  const standardRows = (fields.sampleTemplate?.rows ?? []).filter((row) => row.type === 'Standard');
+  const entries = new Map((fields.calibration?.standards ?? []).map((entry) => [entry.rowId, entry]));
+  const totals = new Map<string, number>();
+  const seen = new Map<string, number>();
+  for (const { sampleId } of standardRows) totals.set(sampleId, (totals.get(sampleId) ?? 0) + 1);
+  return new Map(standardRows.map(({ id, sampleId }) => {
+    const count = (seen.get(sampleId) ?? 0) + 1;
+    seen.set(sampleId, count);
+    const total = totals.get(sampleId) ?? 1;
+    const standard = entries.get(id);
+    return [id, { label: total > 1 ? `${sampleId} (${count}/${total})` : sampleId, standard }] as const;
+  }));
+}
+
+function calibrationComparison(versions: [MethodFormFields, MethodFormFields, MethodFormFields]) {
+  const settings = versions.map((fields) => fields.calibration);
+  if (settings.every((value) => value === undefined)) return [];
+  const results: ConflictComparisonRow[] = [];
+  const addScalar = (row: ConflictComparisonRow | undefined) => { if (row) results.push(row); };
+  addScalar(calibrationDeltaRow('calibration.present', '校准配置',
+    settings.map((setting) => setting ? '已配置' : undefined) as CalibrationValues));
+  for (const [key, label, numeric] of calibrationScalars) {
+    const limit = key === 'recalDaysInput' || key === 'r2Limit' || key === 'standardTolerance' || key === 'controlTolerance'
+      ? key : undefined;
+    addScalar(calibrationDeltaRow(`calibration.${key}`, `校准 · ${label}`,
+      settings.map((setting) => setting?.[key]) as CalibrationValues, numeric, limit));
+  }
+
+  // Sample identities come from each snapshot, not calibration array order, names or row indexes.
+  const versionsById = versions.map(calibrationStandards);
+  const ids = new Set(versionsById.flatMap((items) => [...items.keys()]));
+  let shown = 0, omittedServer = 0, omittedLocal = 0;
+  function addStandard(row: ConflictComparisonRow | undefined) {
+    if (!row) return;
+    if (shown < 12) { results.push(row); shown += 1; }
+    else { omittedServer += Number(row.serverChanged); omittedLocal += Number(row.workingChanged); }
+  }
+  for (const id of ids) {
+    const samples = versionsById.map((items) => items.get(id));
+    if (samples.every((entry) => !entry?.standard)) continue;
+    const label = samples.find((entry) => entry !== undefined)!.label;
+    const key = `calibration.standards.${id}`;
+    addStandard(calibrationDeltaRow(`${key}.response`, `校准 · ${label} · 响应`,
+      samples.map((entry) => entry?.standard?.response ?? undefined) as CalibrationValues, true));
+    // An absent response entry for an existing standard is not an exclusion change.
+    addStandard(calibrationDeltaRow(`${key}.excluded`, `校准 · ${label} · 排除`,
+      samples.map((entry) => entry?.standard?.excluded ?? false) as CalibrationValues));
+  }
+  if (omittedServer || omittedLocal) {
+    results.push({ key: 'calibration.standards.more', label: '校准 · 其余标准字段', baseValue: '—',
+      serverValue: `${omittedServer} 项变更`, workingValue: `${omittedLocal} 项变更`,
+      serverChanged: omittedServer > 0, workingChanged: omittedLocal > 0, hasDiff: true });
+  }
+  return results;
+}
+
 export function buildConflictComparisonRows(
   localBase: EditableMethodDetail,
   serverDraft: EditableMethodDetail,
@@ -284,6 +371,8 @@ export function buildConflictComparisonRows(
     });
   }
   return [
+    ...(localBase.configuration.methodType === 'ScanningQuant' || localBase.configuration.methodType === 'WavelengthQuant'
+      ? calibrationComparison([baseFields, serverFields, workingFields]) : []),
     ...rows,
     ...collectionComparison('thermalRamp', '温度阶段', compareAcross((f) => (f.thermalRows ?? [])
       .map(({ id, savedSeconds: _savedSeconds, ...fields }, index) => ({ id, label: String(index + 1), fields })))),
