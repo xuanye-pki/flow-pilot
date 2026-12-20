@@ -60,6 +60,26 @@ public sealed partial class MethodApiTests
         Assert.Equal("SampleCustom", result["target"]!.GetValue<string>());
         Assert.Equal(27.5, result["scalar"]!.GetValue<double>());
         Assert.Equal("Abs", result["unit"]!.GetValue<string>());
+
+        var comparison = equation.DeepClone().AsObject();
+        comparison["text"] = "  [Abs A] >= [Abs B]  ";
+        var comparisonValues = values!.DeepClone();
+        comparisonValues[1]!["rows"]![2]!["value"] = 0d; // S1 only; S2 is missing, S4 stays lower on the left.
+        using var compared = await secondClient.PostAsJsonAsync($"{MethodsUrl}/equation-preview",
+            new { equation = comparison, values = comparisonValues });
+        Assert.Equal(HttpStatusCode.OK, compared.StatusCode);
+        var flags = (await compared.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("Ready", flags["state"]!.GetValue<string>());
+        Assert.Equal("SampleResult", flags["target"]!.GetValue<string>());
+        Assert.Null(flags["unit"]);
+        var flagRows = flags["rows"]!.AsArray();
+        Assert.Equal(new[] { "S1", "S2", "S4" }, flagRows.Select(row => row!["sampleId"]!.GetValue<string>()).ToArray());
+        Assert.Equal(1d, flagRows[0]!["value"]!.GetValue<double>());
+        Assert.Null(flagRows[1]!["value"]);
+        Assert.Equal("MissingNumericValue", flagRows[1]!["diagnostic"]!["code"]!.GetValue<string>());
+        Assert.Equal(0d, flagRows[2]!["value"]!.GetValue<double>());
+        Assert.Null(flagRows[2]!["diagnostic"]);
+
         Assert.True(JsonNode.DeepEquals(reopened, await secondClient.GetFromJsonAsync<JsonObject>(methodUrl)));
         Assert.DoesNotContain("S4", string.Join(' ', (await fixture.ReadDraftVersionsAsync(id)).Select(x => x.Configuration)));
 

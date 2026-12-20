@@ -104,6 +104,61 @@ public sealed class MethodEquationPreviewTests
         Assert.Equal("FormulaTooDeep", result.Diagnostic!.Code);
     }
 
+    // Spectrum UV 95cca4f: equationEngine.ts:647–669,2013–2043.
+    [Theory]
+    [InlineData("2^3 + 1 >= 9", 1d)]
+    [InlineData("2 * (3 < 4)", 2d)]
+    [InlineData("3 < 3", 0d)]
+    [InlineData("3 <= 3", 1d)]
+    [InlineData("3 > 3", 0d)]
+    [InlineData("3 >= 3", 1d)]
+    [InlineData("0 = 0.000000000999", 1d)]
+    [InlineData("0 = 0.000000001", 0d)]
+    [InlineData("0 <> 0.000000000999", 0d)]
+    [InlineData("0 <> 0.000000001", 1d)]
+    [InlineData("0 < 0.000000000999", 1d)]
+    [InlineData("1e308 <> -1e308", 1d)]
+    [InlineData("3 < 2 < 1", 1d)] // Left association, not a mathematical chained inequality.
+    public void NumericComparisonsMatchPinnedOrderAndEqualityBoundary(string formula, double expected)
+    {
+        var result = MethodEquationPreview.Evaluate(formula, []);
+        Assert.Equal("Ready", result.State);
+        Assert.Equal("SampleCustom", result.Target);
+        Assert.Null(result.Unit);
+        Assert.Equal(expected, result.Scalar!.Value);
+    }
+
+    [Fact]
+    public void ComparisonsKeepMissingAndRealFalseDistinctAndOnlyAcceptSameUnits()
+    {
+        const string formula = "  [响应] >= [阈值]";
+        var first = Series("响应", "Sample", "A", [("S1", 2), ("S2", null), ("S3", 0)]);
+        var second = Series("阈值", "Sample", "A", [("S3", 1), ("S2", 1), ("S1", 2)], isResult: true);
+        var result = MethodEquationPreview.Evaluate(formula, [first, second]);
+        Assert.Equal("Ready", result.State);
+        Assert.Equal("SampleResult", result.Target);
+        Assert.Null(result.Unit);
+        Assert.Equal(["S1", "S2", "S3"], result.Rows!.Select(row => row.SampleId));
+        Assert.Equal([1d, null, 0d], result.Rows!.Select(row => row.Value));
+        Assert.Equal("MissingNumericValue", result.Rows![1].Diagnostic!.Code);
+        Assert.Null(result.Rows![2].Diagnostic);
+
+        foreach (var invalidUnit in new[] { "%T", null })
+        {
+            var mismatch = MethodEquationPreview.Evaluate(formula, [first, second with { Unit = invalidUnit }]);
+            Assert.Equal("Invalid", mismatch.State);
+            Assert.Equal("UnitMismatch", mismatch.Diagnostic!.Code);
+            Assert.Equal((7, 2), (mismatch.Diagnostic.Start, mismatch.Diagnostic.Length));
+        }
+
+        // EQ-407: an invalid arithmetic operand is not a false comparison.
+        var invalid = MethodEquationPreview.Evaluate("(1/0)>0", []);
+        Assert.Equal("Invalid", invalid.State);
+        Assert.Null(invalid.Scalar);
+        Assert.Equal("DivisionByZero", invalid.Diagnostic!.Code);
+        Assert.Equal((2, 1), (invalid.Diagnostic.Start, invalid.Diagnostic.Length));
+    }
+
     // Spectrum UV 95cca4f, tests/processing.test.ts:850–883. Deliberately reverse the right operand's order.
     [Fact]
     public void ScopedVectorsAlignByOrdinalIdsPreservingMissingValuesAndFiniteReductions()
@@ -202,6 +257,10 @@ public sealed class MethodEquationPreviewTests
     [InlineData("MetaD([Spectrum],1)", "Unsupported", "FunctionUnavailable", 0, 5)]
     [InlineData("2^", "Invalid", "UnexpectedToken", 2, 0)]
     [InlineData("^2", "Invalid", "UnexpectedToken", 0, 1)]
+    [InlineData("1 >=", "Invalid", "UnexpectedToken", 4, 0)]
+    [InlineData("1 == 1", "Invalid", "UnexpectedToken", 3, 1)]
+    [InlineData("1 != 1", "Invalid", "UnexpectedToken", 2, 1)]
+    [InlineData("1 < 2 And 2 < 3", "Invalid", "UnexpectedToken", 6, 1)]
     [InlineData("NoSuchFunction(2)", "Invalid", "UnknownFunction", 0, 14)]
     [InlineData("Pi(2)", "Invalid", "WrongArgumentCount", 0, 2)]
     [InlineData("Ln([Column]+)", "Invalid", "UnexpectedToken", 12, 1)]

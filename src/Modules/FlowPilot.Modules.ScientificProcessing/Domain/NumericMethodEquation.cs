@@ -50,7 +50,7 @@ internal static class NumericMethodEquation
     private sealed record Variable(string Name, Span At) : Node(At);
     private sealed record MetadataKey(string Text, Span At) : Node(At);
     private sealed record Unary(char Operator, Node Operand, Span At) : Node(At);
-    private sealed record Binary(char Operator, Node Left, Node Right, Span At) : Node(At);
+    private sealed record Binary(string Operator, Node Left, Node Right, Span At) : Node(At);
     private sealed record Call(string Name, Node[] Arguments, Span At) : Node(At);
 
     private sealed class FormulaError(string state, EquationPreviewDiagnostic diagnostic) : Exception(diagnostic.Message)
@@ -68,6 +68,8 @@ internal static class NumericMethodEquation
 
     private static Number Finite(double v, Span at) => double.IsFinite(v)
         ? new(v, null) : new(null, at.Issue("NonFiniteResult", "The calculation did not produce a finite number."));
+
+    private static Number Flag(bool value) => new(value ? 1d : 0d, null);
 
     private static Number Power(double @base, double exponent, Span at)
     {
@@ -456,22 +458,30 @@ internal static class NumericMethodEquation
                 var right = Calculate(binary.Right, inputs);
                 var unit = binary.Operator switch
                 {
-                    '+' or '-' when left.Unit == right.Unit => left.Unit,
-                    '*' when left.Unit is null => right.Unit,
-                    '*' or '/' when right.Unit is null => left.Unit,
-                    '/' when left.Unit == right.Unit => null,
-                    '^' when left.Unit is null && right.Unit is null => null,
-                    '^' => throw Error(at, "DimensionlessInputRequired", "Exponentiation needs dimensionless operands in this preview."),
+                    "+" or "-" when left.Unit == right.Unit => left.Unit,
+                    "*" when left.Unit is null => right.Unit,
+                    "*" or "/" when right.Unit is null => left.Unit,
+                    "/" when left.Unit == right.Unit => null,
+                    "^" when left.Unit is null && right.Unit is null => null,
+                    "^" => throw Error(at, "DimensionlessInputRequired", "Exponentiation needs dimensionless operands in this preview."),
+                    "<" or "<=" or ">" or ">=" or "=" or "<>" when left.Unit == right.Unit => null,
                     _ => throw Error(at, "UnitMismatch", "These units cannot be combined without a defined conversion."),
                 };
                 return Lift(left, right, unit, at, (a, b) => binary.Operator switch
                 {
-                    '+' => Finite(a + b, at),
-                    '-' => Finite(a - b, at),
-                    '*' => Finite(a * b, at),
-                    '/' when b == 0 => new(null, at.Issue("DivisionByZero", "Cannot divide by zero.")),
-                    '/' => Finite(a / b, at),
-                    '^' => Power(a, b, at),
+                    "+" => Finite(a + b, at),
+                    "-" => Finite(a - b, at),
+                    "*" => Finite(a * b, at),
+                    "/" when b == 0 => new(null, at.Issue("DivisionByZero", "Cannot divide by zero.")),
+                    "/" => Finite(a / b, at),
+                    "^" => Power(a, b, at),
+                    "<" => Flag(a < b),
+                    "<=" => Flag(a <= b),
+                    ">" => Flag(a > b),
+                    ">=" => Flag(a >= b),
+                    // Only equality uses the absolute tolerance from the frozen reference.
+                    "=" => Flag(Math.Abs(a - b) < 1e-9),
+                    "<>" => Flag(Math.Abs(a - b) >= 1e-9),
                     _ => throw new InvalidOperationException("The parser admitted an unrecognized operator."),
                 });
             case Call call:
@@ -715,7 +725,8 @@ internal static class NumericMethodEquation
 
     private sealed class Parser(string source, bool geometry)
     {
-        private const int PowerPrecedence = 2;
+        private const int ComparisonPrecedence = 0;
+        private const int PowerPrecedence = 3;
         private int position;
         private int nodes;
         private char Current => position < source.Length ? source[position] : '\0';
@@ -737,24 +748,36 @@ internal static class NumericMethodEquation
             White();
             var left = Atom(depth);
             White();
-            while (Precedence(Current) is var precedence && precedence >= min && precedence >= 0)
+            while (PeekOperator() is var op && op.Precedence >= min)
             {
-                var at = Here;
-                var op = source[position++];
-                var right = Expression(op == '^' ? precedence : precedence + 1, depth + 1);
-                left = Make(new Binary(op, left, right, at));
+                var at = new Span(position, op.Text.Length);
+                position += op.Text.Length;
+                var right = Expression(op.Text == "^" ? op.Precedence : op.Precedence + 1, depth + 1);
+                left = Make(new Binary(op.Text, left, right, at));
                 White();
             }
             return left;
         }
 
-        private int Precedence(char token) => token switch
+        private (string Text, int Precedence) PeekOperator()
         {
-            '+' or '-' => 0,
-            '*' or '/' => 1,
-            '^' when !geometry => PowerPrecedence,
-            _ => -1,
-        };
+            var next = position + 1 < source.Length ? source[position + 1] : '\0';
+            return Current switch
+            {
+                '+' => ("+", 1),
+                '-' => ("-", 1),
+                '*' => ("*", 2),
+                '/' => ("/", 2),
+                '^' when !geometry => ("^", PowerPrecedence),
+                '<' when !geometry && next == '=' => ("<=", ComparisonPrecedence),
+                '<' when !geometry && next == '>' => ("<>", ComparisonPrecedence),
+                '>' when !geometry && next == '=' => (">=", ComparisonPrecedence),
+                '<' when !geometry => ("<", ComparisonPrecedence),
+                '>' when !geometry => (">", ComparisonPrecedence),
+                '=' when !geometry => ("=", ComparisonPrecedence),
+                _ => ("", -1),
+            };
+        }
 
         private Node Atom(int depth)
         {
@@ -867,7 +890,7 @@ internal static class NumericMethodEquation
             throw Error(node.Span, "FormulaTooComplex", "Use at most 160 formula terms.");
 
         private FormulaError Unexpected(string message = "Unexpected formula character.") =>
-            (geometry && Current == '^') || Current is '<' or '>' or '=' or '\'' or '"'
+            (geometry && (Current is '^' or '<' or '>' or '=')) || Current is '\'' or '"'
                 ? Error(Here, "SyntaxUnavailable", "This syntax is not available in the offline numeric preview.", "Unsupported")
                 : Error(Here, "UnexpectedToken", message);
     }
