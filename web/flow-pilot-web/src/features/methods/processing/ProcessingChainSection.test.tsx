@@ -216,6 +216,47 @@ describe('processing configuration', () => {
     expect(inserted[1]).toEqual(resample);
   });
 
+  it('lists wavelength units for Scan without rewriting a saved time unit until explicitly changed', async () => {
+    const user = userEvent.setup();
+    const saved = { ...newProcessingStep('ConvertX', []), parameters: { unit: 'min', delta: '0.123400' } };
+    const onChange = vi.fn();
+    function Editor() {
+      const [value, setValue] = useState<ProcessingConfiguration>({ preProcessChain: [saved], postProcessChain: [] });
+      return <ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing" value={value}
+        fieldErrors={{}} onChange={next => { setValue(next); onChange(next); }} />;
+    }
+    render(<Editor />);
+    const unit = screen.getByRole('combobox', { name: 'X unit' });
+    expect(unit).toHaveTextContent('min (unsupported)');
+    await user.click(unit);
+    const options = screen.getAllByRole('option');
+    expect(options.map(option => option.textContent)).toEqual(['nm', 'cm⁻¹', 'µm', 'Å', 'min (unsupported)']);
+    expect(options.at(-1)).toHaveAttribute('aria-disabled', 'true');
+    await user.keyboard('{Escape}');
+    expect(onChange).not.toHaveBeenCalled();
+    const stepName = screen.getByRole('textbox', { name: 'Step name' });
+    await user.type(stepName, ' revised');
+    expect(onChange.mock.lastCall![0].preProcessChain[0].parameters).toEqual(saved.parameters);
+    onChange.mockClear();
+    await user.click(unit);
+    await user.click(screen.getByRole('option', { name: 'Å' }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.lastCall![0].preProcessChain[0].parameters).toEqual({ unit: 'A', delta: '10' });
+  });
+
+  it('does not change time-drive Convert X unit choices', async () => {
+    const user = userEvent.setup();
+    const step = { ...newProcessingStep('ConvertX', []), parameters: { unit: 'min', delta: '0.1' } };
+    const onChange = vi.fn();
+    render(<ProcessingChainSection methodType="TimeDrive" chain="preProcessChain" label="Processing"
+      value={{ preProcessChain: [step], postProcessChain: [] }} onChange={onChange} fieldErrors={{}} />);
+    const unit = screen.getByRole('combobox', { name: 'X unit' });
+    expect(unit).toHaveTextContent(/^min$/u);
+    await user.click(unit);
+    for (const name of ['s', 'min', 'h']) expect(screen.getByRole('option', { name })).not.toHaveAttribute('aria-disabled', 'true');
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it('inserts the only allowed Equation before in one edit without a second chooser', async () => {
     const user = userEvent.setup();
     const first = newProcessingStep('Equation', []);

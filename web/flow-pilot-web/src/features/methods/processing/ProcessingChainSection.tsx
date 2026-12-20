@@ -169,8 +169,10 @@ export function ProcessingChainSection({
     const canProject = numericPrecision && raw.length <= 100 && raw === raw.trim()
       && (exponent === undefined || Math.abs(Number(exponent)) <= 100);
     const current = (canProject ? shiftDecimal(raw.replace(/(\d)\.(?=[eE]|$)/u, '$1'), 0) : null) ?? raw;
-    const options = step.type === 'Arithmetic' && parameter.key === 'operator' && step.parameters.operand === 'Reference'
-      ? ['+', '-'] : parameter.options;
+    const options = step.type === 'ConvertX' && parameter.key === 'unit' && methodType === 'Scan'
+      ? ['nm', 'cm-1', 'um', 'A']
+      : step.type === 'Arithmetic' && parameter.key === 'operator' && step.parameters.operand === 'Reference'
+        ? ['+', '-'] : parameter.options;
     const set = (value: string) => {
       const parameters = { ...step.parameters, [parameter.key]: value };
       if (step.type === 'PeakTable' && parameter.key === 'topCount' && value === '') delete parameters.topCount;
