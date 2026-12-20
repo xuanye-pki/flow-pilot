@@ -250,6 +250,99 @@ public sealed partial class MethodApiTests
     }
 
     [FolderDeleteAcceptanceFact]
+    public async Task WavelengthProgramS23CloneKeepsExactDefaultsAndRowIdentityAfterRestart()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = ReceiptClient(fixture, "tenant-a");
+
+        var wavelengthId = Guid.NewGuid();
+        const string rowOverride = "108.001230000000000000000000000";
+        var row = SampleSamplerRow("Synthetic sample", new JsonObject
+        {
+            ["position"] = 2, ["returnPosition"] = "Original", ["probeDepthMmOverride"] = rowOverride,
+        });
+        var settings = SamplerSettings();
+        settings["probeDepthMm"] = 130m;
+        settings["fillSeconds"] = 2m;
+        settings["purgeSeconds"] = 3m;
+        settings["delaySeconds"] = 4m;
+        var configuration = new JsonObject
+        {
+            ["methodType"] = "WavelengthProgram", ["schemaVersion"] = 1, ["instrumentModel"] = "Lambda 365+",
+            ["wavelengths"] = new JsonArray(new JsonObject { ["id"] = wavelengthId, ["wavelengthNm"] = 270m }),
+            ["sampleTemplate"] = new JsonObject { ["columns"] = new JsonArray(), ["rows"] = new JsonArray(row) },
+            ["accessories"] = new JsonObject { ["legacyAutoSampler"] = settings },
+        };
+        var wavelengthDecimalText = new[] { new { id = wavelengthId, text = "270.00000000000000000000000001" } };
+        var autoSamplerDecimalText = new
+        {
+            probeDepthMm = "130.0000000000000000000000001", fillSeconds = "2.000000000000000000000000001",
+            purgeSeconds = "3.000000000000000000000000001", delaySeconds = "4.000000000000000000000000001",
+        };
+        using var createdSource = await client.PostAsJsonAsync(MethodsUrl, new
+        {
+            requestId = Guid.NewGuid(), name = "Precise S23 source", configuration, wavelengthDecimalText, autoSamplerDecimalText,
+        });
+        Assert.True(createdSource.StatusCode == HttpStatusCode.Created, await createdSource.Content.ReadAsStringAsync());
+        var sourceId = (await createdSource.Content.ReadFromJsonAsync<JsonObject>())!["methodId"]!.GetValue<Guid>();
+        using var renamed = await client.PutAsJsonAsync($"{MethodsUrl}/{sourceId}/draft", new
+        {
+            expectedDraftVersion = 1, name = "Precise S23 source V2", configuration, wavelengthDecimalText, autoSamplerDecimalText,
+        });
+        Assert.True(renamed.StatusCode == HttpStatusCode.OK, await renamed.Content.ReadAsStringAsync());
+        var source = (await renamed.Content.ReadFromJsonAsync<JsonObject>())!;
+        var command = new
+        {
+            requestId = Guid.NewGuid(), name = "Precise S23 clone", configuration, wavelengthDecimalText, autoSamplerDecimalText,
+            origin = new { operation = "Clone", sourceMethodId = sourceId, sourceDraftVersion = 2 },
+            newFolder = new { name = "S23 staged destination" },
+        };
+        await AssertCode(HttpStatusCode.Conflict, "MethodCloneSourceChanged", client.PostAsJsonAsync(MethodsUrl, command with
+        {
+            requestId = Guid.NewGuid(), origin = command.origin with { sourceDraftVersion = 1 },
+        }));
+        using var invalid = await client.PostAsJsonAsync(MethodsUrl, command with
+        {
+            requestId = Guid.NewGuid(), autoSamplerDecimalText = autoSamplerDecimalText with { probeDepthMm = "131" },
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Contains("InvalidAutoSamplerDecimalText", await invalid.Content.ReadAsStringAsync());
+        Assert.Empty((await client.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!);
+        Assert.Single((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
+
+        using var created = await client.PostAsJsonAsync(MethodsUrl, command);
+        Assert.True(created.StatusCode == HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
+        var clone = (await created.Content.ReadFromJsonAsync<JsonObject>())!;
+        var cloneId = clone["methodId"]!.GetValue<Guid>();
+        Assert.NotEqual(sourceId, cloneId);
+        Assert.Equal(1L, clone["draftVersion"]!.GetValue<long>());
+        Assert.Equal("Clone", (string?)clone["origin"]!["operation"]);
+        Assert.Equal(sourceId, clone["origin"]!["sourceMethodId"]!.GetValue<Guid>());
+        Assert.Equal(2L, clone["origin"]!["sourceDraftVersion"]!.GetValue<long>());
+        Assert.Empty(clone["revisions"]!.AsArray());
+        Assert.True(JsonNode.DeepEquals(source["configuration"], clone["configuration"]));
+        Assert.True(JsonNode.DeepEquals(source["wavelengthDecimalText"], clone["wavelengthDecimalText"]));
+        Assert.True(JsonNode.DeepEquals(source["autoSamplerDecimalText"], clone["autoSamplerDecimalText"]));
+        var cloneConfiguration = clone["configuration"]!;
+        Assert.Equal(130.0000000000000000000000001m,
+            cloneConfiguration["accessories"]!["legacyAutoSampler"]!["probeDepthMm"]!.GetValue<decimal>());
+        var clonedRow = cloneConfiguration["sampleTemplate"]!["rows"]![0]!;
+        Assert.Equal((Guid?)row["id"], (Guid?)clonedRow["id"]);
+        Assert.Equal(rowOverride, (string?)clonedRow["autoSampler"]!["probeDepthMmOverride"]);
+
+        await using var restarted = await fixture.ReopenAsync();
+        using var fresh = ReceiptClient(restarted, "tenant-a-renamed");
+        Assert.True(JsonNode.DeepEquals(source, await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{sourceId}")));
+        Assert.True(JsonNode.DeepEquals(clone, await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{cloneId}")));
+        using var replay = await fresh.PostAsJsonAsync(MethodsUrl, command);
+        Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
+        Assert.True(JsonNode.DeepEquals(clone, await replay.Content.ReadFromJsonAsync<JsonObject>()));
+        Assert.Equal(new long[] { 1, 2 }, (await restarted.ReadDraftVersionsAsync(sourceId)).Select(v => v.Version));
+        Assert.Single(await restarted.ReadDraftVersionsAsync(cloneId));
+        Assert.Single((await fresh.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!);
+    }
+
+    [FolderDeleteAcceptanceFact]
     public async Task AutoSamplerDecimalTextValidatesActiveBoundsAndRetainsSparseOldNumericDefaults()
     {
         await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());

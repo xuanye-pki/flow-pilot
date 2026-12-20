@@ -807,6 +807,59 @@ describe('methodEditorStore', () => {
     expect(source.sipperDecimalText).toBe(sipperDecimalText);
   });
 
+  it('clones a verified Wavelength Program S23 with exact defaults and the stable row override', async () => {
+    const wavelengthId = crypto.randomUUID();
+    const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const override = '108.001230000000000000000000000';
+    const sample = { ...row, autoSampler: { position: 2, returnPosition: 'Original', probeDepthMmOverride: override } };
+    const autoSampler = { enabled: true, model: 'S23', trayPositions: 96, autozeroPosition: 1, flush: false,
+      probeDepthMm: 130, fillSeconds: 2, purgeSeconds: 3, delaySeconds: 4 };
+    const autoSamplerDecimalText = { probeDepthMm: '130.0000000000000000000000001',
+      fillSeconds: '2.000000000000000000000000001', purgeSeconds: '3.000000000000000000000000001',
+      delaySeconds: '4.000000000000000000000000001' };
+    const wavelengthDecimalText = [{ id: wavelengthId, text: '270.00000000000000000000000001' }];
+    const configuration = { methodType: 'WavelengthProgram' as const, schemaVersion: 1, instrumentModel: 'Lambda 365+',
+      wavelengths: [{ id: wavelengthId, wavelengthNm: 270 }], sampleTemplate: { ...template, rows: [sample] },
+      accessories: { legacyAutoSampler: autoSampler } };
+    const source: WavelengthScanMethodDetail = { ...makeMethodDetail(), methodType: 'WavelengthProgram', acquisitionType: null,
+      draftVersion: 3, configuration, wavelengthDecimalText, autoSamplerDecimalText };
+    const origin = { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: 3 } as const;
+    const copy = { ...source, methodId: 'sampler-copy', draftVersion: 1, origin };
+    const create = vi.fn<MethodApiClient['create']>().mockResolvedValue(copy);
+    const clone = readMethodLibraryClone(source);
+    expect(clone?.autoSamplerDecimalText).toEqual(autoSamplerDecimalText);
+    for (const refused of [
+      { ...source, autoSamplerDecimalText: undefined },
+      { ...source, autoSamplerDecimalText: { ...autoSamplerDecimalText, probeDepthMm: '131' } },
+      { ...source, autoSamplerDecimalText: { ...autoSamplerDecimalText, fillSeconds: undefined },
+        configuration: { ...configuration, accessories: { legacyAutoSampler: { ...autoSampler, fillSeconds: undefined } } } },
+      { ...source, autoSamplerDecimalText: undefined,
+        configuration: { ...configuration, accessories: { legacyAutoSampler: { enabled: true, model: 'S23' } } } },
+      { ...source, wavelengthDecimalText: undefined },
+      { ...source, configuration: { ...configuration, accessories: { legacyAutoSampler: { ...autoSampler, model: 'S25' } } } },
+      { ...source, configuration: { ...configuration, accessories: { legacyAutoSampler: { ...autoSampler, enabled: false } } } },
+      { ...source, configuration: { ...configuration, accessories: { ...configuration.accessories, sipper: { enabled: false } } } },
+      { ...source, configuration: { ...configuration,
+        processing: { preProcessChain: [newProcessingStep('Equation', [])], postProcessChain: [] } } },
+    ]) expect(readMethodLibraryClone(refused)).toBeUndefined();
+
+    const controller = createMethodEditorController({ ...clone!, name: 'Exact S23 clone', origin }, {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create,
+      list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    });
+    await controller.load();
+    expect(controller.store.getState()).toMatchObject({ methodId: '', loadState: 'ready',
+      fields: { autoSamplerDecimalText, sampleTemplate: { rows: [sample] } } });
+    expect(controller.store.getState().fields.sampleTemplate?.rows[0]).not.toBe(sample);
+    expect(create).not.toHaveBeenCalled();
+    expect(await controller.saveDraft()).toBe(true);
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      name: 'Exact S23 clone', origin, wavelengthDecimalText, autoSamplerDecimalText,
+      configuration: expect.objectContaining({ sampleTemplate: configuration.sampleTemplate, accessories: configuration.accessories }),
+    }));
+    expect(source.configuration.sampleTemplate?.rows[0]).toBe(sample);
+  });
+
   it('refuses newly supported clones with unprojected accessory decimals, including dormant values', () => {
     const source: WavelengthScanMethodDetail = { ...makeMethodDetail(), methodType: 'ScanningQuant',
       configuration: { methodType: 'ScanningQuant', schemaVersion: 1, instrumentModel: 'Lambda 365+',

@@ -219,7 +219,7 @@ export function methodLibraryCloneUnavailableReason(type?: string, detail?: Wave
       type !== 'TimeDrive' && type !== 'ThermalDenaturation')
     return '该方法类型暂不支持克隆';
 
-  const { legacyAutoSampler: sampler, peltier, sipper } = detail?.configuration.accessories ?? {};
+  const { legacyAutoSampler: sampler, peltier, sipper, linearCellChanger, stirrer } = detail?.configuration.accessories ?? {};
   const correction = peltier?.ptck?.correction;
   // This verified copy path excludes processing chains and the resources they may reference.
   const processing = detail?.configuration.processing;
@@ -228,10 +228,17 @@ export function methodLibraryCloneUnavailableReason(type?: string, detail?: Wave
       Array.isArray(processing.postProcessChain) && processing.postProcessChain.length === 0);
   const exactSipperClone = type === 'ScanningQuant' && detail?.configuration.instrumentModel === 'Lambda 365+'
     && noProcessing && hasSipperPrecision(detail);
-  if ([sampler?.probeDepthMm, sampler?.fillSeconds, sampler?.purgeSeconds, sampler?.delaySeconds,
-    peltier?.targetTemperatureC, peltier?.ptck?.errorRangeC, correction?.startC, correction?.endC,
-    correction?.intervalC, correction?.errorRangeC, correction?.rateCPerMin, correction?.holdMinutes, correction?.waitMinutes]
-    .some(value => value != null)
+  const samplerDefaults = [sampler?.probeDepthMm, sampler?.fillSeconds, sampler?.purgeSeconds, sampler?.delaySeconds];
+  const s23CloneLane = type === 'WavelengthProgram' && detail?.configuration.instrumentModel === 'Lambda 365+'
+    && sampler?.enabled === true && sampler.model === 'S23';
+  const exactSamplerClone = s23CloneLane && noProcessing
+    && sipper == null && peltier == null && linearCellChanger == null && stirrer == null
+    && samplerDefaults.every(value => value != null)
+    && consistentAutoSamplerProjection(sampler, detail.autoSamplerDecimalText);
+  if ((!exactSamplerClone && (s23CloneLane || samplerDefaults.some(value => value != null)))
+    || [peltier?.targetTemperatureC, peltier?.ptck?.errorRangeC, correction?.startC, correction?.endC,
+      correction?.intervalC, correction?.errorRangeC, correction?.rateCPerMin, correction?.holdMinutes, correction?.waitMinutes]
+      .some(value => value != null)
     || (!exactSipperClone && [sipper?.fillSeconds, sipper?.purgeSeconds, sipper?.delaySeconds, sipper?.pumpSpeedRpm]
       .some(value => value != null)))
     return '来源草稿包含尚未开放克隆或无法确认精度的附件数值，暂不能克隆。';
