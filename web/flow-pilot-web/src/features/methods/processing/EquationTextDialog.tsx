@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Typography } from '@mui/material';
 import type { EquationTextDraft } from '../methodEditorStore';
 import { EquationOperandEditor } from './EquationOperandEditor';
+import { EquationFunctionPicker } from './EquationFunctionPicker';
 
 export function EquationTextDialog({ draft, active, onEdit, onFinish }: {
   draft: EquationTextDraft;
@@ -39,6 +40,8 @@ export function EquationTextDialog({ draft, active, onEdit, onFinish }: {
           {draft.stale && <Alert severity="warning">The source or selection changed. Cancel, then reopen the intended Formula.</Alert>}
           {!draft.stale && draft.notice && <Alert severity="warning">{draft.notice}</Alert>}
           <EquationOperandEditor text={draft.text} input={input} operands={operands} onChange={onEdit} />
+          <EquationFunctionPicker input={input} text={draft.text} scope={draft}
+            available={open && !draft.stale && !confirmDiscard} onInsert={onEdit} />
         </Stack>
       </DialogContent>
       <DialogActions>

@@ -5,10 +5,6 @@ import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
-import Dialog from '@mui/material/Dialog';
-import DialogActions from '@mui/material/DialogActions';
-import DialogContent from '@mui/material/DialogContent';
-import DialogTitle from '@mui/material/DialogTitle';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
@@ -21,8 +17,7 @@ import type { components } from '../../../infrastructure/http/generated/schema';
 import { FormGrid } from '../../../shared/ui/forms/FormLayout';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
 import { EquationOperandEditor } from './EquationOperandEditor';
-import { insertFunctionTemplate, numericFunctionTemplate } from './equationFunctionInsertion';
-import type { FormulaRange } from './equationOperandCompletion';
+import { EquationFunctionPicker } from './EquationFunctionPicker';
 import { maxSpectrumPreviewBytes, readPreviewNumber, readSpectrumPreviewCsv, type SpectrumPreviewTrace } from './equationSpectrumCsv';
 
 type Formula = components['schemas']['MethodEquationDefinition'];
@@ -33,8 +28,6 @@ const isMissing = (diagnostic: Diagnostic) => diagnostic.code === 'MissingNumeri
   diagnostic.code === 'MissingSampleValue' || diagnostic.code === 'MissingReferenceValue';
 type PreviewValues = components['schemas']['EquationPreviewOperandValues'];
 type PreviewRequest = components['schemas']['EquationPreviewRequest'];
-type Catalog = components['schemas']['EquationFunctionCatalogResponse'];
-type FunctionTarget = { definition: Formula; field: HTMLTextAreaElement; range: FormulaRange };
 const api = createApiClient();
 const initialFormula: Formula = { kind: 'Formula', text: '', operands: [] };
 const initialSpectrumFormula = 'Yval([Spectrum], 520)';
@@ -77,7 +70,6 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
   const spectrumInput = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const spectrumPanelId = useId();
-  const functionsTitleId = useId();
   const generation = useRef(0);
   const csvGeneration = useRef(0);
   const spectrumRequest = useRef<AbortController | null>(null);
@@ -87,15 +79,6 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
   const [spectrumOpen, setSpectrumOpen] = useState(false);
   const [spectrumFormula, setSpectrumFormula] = useState(initialSpectrumFormula);
   const [csv, setCsv] = useState<CsvSelection>();
-  const [functionsOpen, setFunctionsOpen] = useState(false);
-  const [functionTarget, setFunctionTarget] = useState<FunctionTarget>();
-  const [functionSearch, setFunctionSearch] = useState('');
-  const [functionCategory, setFunctionCategory] = useState('');
-  const [insertionError, setInsertionError] = useState('');
-  const [catalog, setCatalog] = useState<Catalog>();
-  const [catalogError, setCatalogError] = useState('');
-  const catalogRequest = useRef<AbortController | null>(null);
-  const insertedCaret = useRef<{ field: HTMLTextAreaElement; text: string; caret: number } | undefined>(undefined);
   const key = spectrumOpen ? spectrumFormula : JSON.stringify([definition, values]);
   const displayed = preview?.key === key ? preview : undefined;
 
@@ -114,18 +97,6 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
       setRunning(false);
     };
   }, [spectrumOpen]);
-
-  useLayoutEffect(() => () => {
-    // A document hidden by Workbench Activity keeps React state, but not a pending insertion target.
-    catalogRequest.current?.abort();
-    insertedCaret.current = undefined;
-    setFunctionsOpen(false);
-    setFunctionTarget(undefined);
-  }, []);
-
-  useLayoutEffect(() => {
-    if (functionTarget && functionTarget.definition !== definition) setFunctionTarget(undefined);
-  }, [definition, functionTarget]);
 
   function resetPreview() {
     generation.current += 1;
@@ -199,67 +170,6 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
     }
   }
 
-  async function loadFunctions() {
-    catalogRequest.current?.abort();
-    const request = new AbortController();
-    catalogRequest.current = request;
-    setCatalogError('');
-    try {
-      const { data } = await api.GET('/api/methods/equation-functions', { signal: request.signal });
-      if (!request.signal.aborted) setCatalog(requireData(data));
-    } catch (error) {
-      if (!request.signal.aborted) setCatalogError(error instanceof Error ? error.message : 'Could not load the function catalog.');
-    }
-  }
-
-  function showFunctions() {
-    const field = input.current;
-    insertedCaret.current = undefined;
-    setFunctionTarget(!spectrumOpen && field && field.value === definition.text ? {
-      definition, field, range: { start: field.selectionStart, end: field.selectionEnd },
-    } : undefined);
-    setFunctionSearch('');
-    setFunctionCategory('');
-    setInsertionError('');
-    setFunctionsOpen(true);
-    if (!catalog) void loadFunctions();
-  }
-
-  function closeFunctions() {
-    catalogRequest.current?.abort();
-    setFunctionsOpen(false);
-    setFunctionTarget(undefined);
-  }
-
-  function insertFunction(fn: Catalog['functions'][number]) {
-    const target = functionTarget;
-    const template = numericFunctionTemplate(fn);
-    if (spectrumOpen || !target || target.definition !== definition || input.current !== target.field ||
-        !target.field.isConnected || target.field.value !== definition.text || !template) return;
-    const inserted = insertFunctionTemplate(definition.text, target.range, template);
-    if (!inserted) {
-      setInsertionError('Cannot insert into this selection. The Formula limit is 512 characters.');
-      return;
-    }
-    insertedCaret.current = { ...inserted, field: target.field };
-    closeFunctions();
-    if (inserted.text !== definition.text) edit({ ...definition, text: inserted.text });
-  }
-
-  function focusInsertedFormula() {
-    const pending = insertedCaret.current;
-    insertedCaret.current = undefined;
-    if (pending && input.current === pending.field && pending.field.isConnected && pending.field.value === pending.text) {
-      pending.field.focus();
-      pending.field.setSelectionRange(pending.caret, pending.caret);
-    }
-  }
-
-  const catalogCategories = [...new Set(catalog?.functions.map((item) => item.category))];
-  const query = functionSearch.trim().toLowerCase();
-  const visibleFunctions = catalog?.functions.filter((item) => (!functionCategory || item.category === functionCategory) &&
-    (item.name.toLowerCase().includes(query) || item.category.toLowerCase().includes(query)));
-
   const diagnostic = displayed?.result?.diagnostic;
   function locateIssue(issue: Diagnostic) {
     const field = spectrumOpen ? spectrumInput.current : input.current;
@@ -275,7 +185,13 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
         onClick={() => edit({ ...definition, operands: [
           ...definition.operands, { name: '', shape: 'Scalar', scope: 'Sample' },
         ] })}>Add input</Button>
-      <Button size="small" onClick={showFunctions}>Functions</Button>
+      <EquationFunctionPicker input={input} text={definition.text} scope={definition} allowInsert={!spectrumOpen}
+        onInsert={(text) => edit({ ...definition, text })}
+        inventoryNote={spectrumOpen && <Alert severity="info" sx={{ mb: 1.25 }}>
+          CSV preview supports one call with <code>[Spectrum]</code>: Npts, Start, End, Interval, Yval, Ymax, Ymin, XYmax, XYmin,
+          Area (zero, one or two baseline anchors), Xval (default mode), Height, MaxHt, Trend, RCoeff, YShift (local ordinate or mean), Mean (optional range), SD or RMS (whole trace). <code>MetaD([Spectrum], "npts")</code> also accepts
+          "start", "end" or "interval", from CSV points only. The list below describes numeric preview only.
+        </Alert>} />
     </Stack>
     {definition.operands.map((operand, index) => {
       const series = operand.shape === 'NumericSeries';
@@ -392,52 +308,5 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
         </Stack>}
       </Box>
     </Stack>
-    <Dialog open={functionsOpen} onClose={closeFunctions} fullWidth maxWidth="sm"
-      aria-labelledby={functionsTitleId} slotProps={{ transition: { onExited: focusInsertedFormula } }}>
-      <DialogTitle id={functionsTitleId}>Equation functions</DialogTitle>
-      <DialogContent dividers>
-        {spectrumOpen && <Alert severity="info" sx={{ mb: 1.25 }}>
-          CSV preview supports one call with <code>[Spectrum]</code>: Npts, Start, End, Interval, Yval, Ymax, Ymin, XYmax, XYmin,
-          Area (zero, one or two baseline anchors), Xval (default mode), Height, MaxHt, Trend, RCoeff, YShift (local ordinate or mean), Mean (optional range), SD or RMS (whole trace). <code>MetaD([Spectrum], "npts")</code> also accepts
-          "start", "end" or "interval", from CSV points only. The list below describes numeric preview only.
-        </Alert>}
-        {catalog?.functions.some((item) => item.name === 'Atan2' && item.supportsOfflinePreview) && <Typography variant="caption" color="text.secondary">
-          Trigonometric angles are in radians. Atan2 takes y, then x.
-        </Typography>}
-        {catalogError && <Alert severity="error" action={<Button color="inherit" onClick={() => void loadFunctions()}>Retry</Button>}>
-          {catalogError}
-        </Alert>}
-        {!catalog && !catalogError && <Typography role="status" variant="body2">Loading functions…</Typography>}
-        {catalog && <Stack direction="row" spacing={1} sx={{ my: 1, alignItems: 'center' }}>
-          <TextField fullWidth size="small" autoFocus label="Search functions" value={functionSearch}
-            onChange={(event) => setFunctionSearch(event.target.value)} sx={formControlSx} />
-          <TextField select size="small" label="Category" value={functionCategory}
-            onChange={(event) => setFunctionCategory(event.target.value)} sx={{ ...formControlSx, minWidth: 144 }}>
-            <MenuItem value="">All categories</MenuItem>
-            {catalogCategories.map((category) => <MenuItem key={category} value={category}>{category}</MenuItem>)}
-          </TextField>
-        </Stack>}
-        {catalog && !spectrumOpen && !functionTarget && <Alert severity="info" sx={{ mb: 1 }}>
-          Reopen Functions to insert into the current Formula.
-        </Alert>}
-        {insertionError && <Alert severity="warning" sx={{ mb: 1 }}>{insertionError}</Alert>}
-        {visibleFunctions?.length === 0 && <Typography role="status" variant="body2">No matching functions.</Typography>}
-        {visibleFunctions && visibleFunctions.length > 0 && <Box component="table" aria-label="Pinned Spectrum UV function inventory" sx={{ width: '100%', textAlign: 'left' }}>
-          <thead><tr><th scope="col">Function</th><th scope="col">Category</th><th scope="col">Offline preview</th>
-            {!spectrumOpen && <th scope="col">Insert into Formula</th>}
-          </tr></thead>
-          <tbody>{visibleFunctions.map((item) => <tr key={item.name}>
-            <th scope="row">{item.name}</th><td>{item.category}</td><td>{
-              item.supportsOfflinePreview ? item.previewSignature ?? ((item.spectrumUvMinArguments === item.previewMaxArguments
-                ? item.previewMaxArguments : `${item.spectrumUvMinArguments}–${item.previewMaxArguments}`) + ' arguments')
-                : 'Not available'
-            }</td>
-            {!spectrumOpen && <td>{numericFunctionTemplate(item) && <Button size="small" disabled={!functionTarget}
-              aria-label={`Insert ${item.name}`} onClick={() => insertFunction(item)}>Insert</Button>}</td>}
-          </tr>)}</tbody>
-        </Box>}
-      </DialogContent>
-      <DialogActions><Button onClick={closeFunctions}>Close</Button></DialogActions>
-    </Dialog>
   </Stack>;
 }
