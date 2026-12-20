@@ -49,7 +49,7 @@ interface MethodSampleGridProps {
   onCellEdit?: (row: SampleRow, field: string, value: string) => void;
   onMove?: (from: SampleRow, to: SampleRow) => void;
   onAnchorChange?: (anchor: SamplePasteAnchor) => void;
-  onPaste?: (text: string, anchor: SamplePasteAnchor) => boolean;
+  onPaste?: (text: string, anchor: SamplePasteAnchor, stillCurrent?: () => boolean) => boolean;
   pasteFocus?: Required<SamplePasteAnchor>;
   focusEditableCellRef?: Ref<(cell: Required<SamplePasteAnchor>) => void>;
   previewSelectedColumn?: string;
@@ -67,6 +67,7 @@ export function MethodSampleGrid({
   const apiRef = useRef<GridApi<SampleRow> | null>(null);
   const editingListener = useRef(onEditingChange);
   const flushing = useRef(false);
+  const pasteContext = useRef<{ generation: number; rowId?: string; columnId?: string }>({ generation: 0 });
   const focusedPasteIssue = useRef<Required<SamplePasteAnchor> | undefined>(undefined);
   const groups = new Map<string, string[]>();
   for (const row of template.rows) {
@@ -101,6 +102,7 @@ export function MethodSampleGrid({
 
   function syncEditing({ api }: { api: GridApi<SampleRow> }) {
     if (api === apiRef.current && !api.isDestroyed()) {
+      pasteContext.current.generation++;
       editingListener.current?.(api.getEditingCells().length > 0);
     }
   }
@@ -138,8 +140,18 @@ export function MethodSampleGrid({
     event.preventDefault();
     const cell = api.getFocusedCell();
     const row = cell && !cell.rowPinned ? api.getDisplayedRowAtIndex(cell.rowIndex)?.data : undefined;
+    const anchor = { rowId: row?.id, columnId: cell?.column.getColId() };
+    const generation = pasteContext.current.generation;
+    const stillCurrent = !inline && anchor.rowId && anchor.columnId === 'sampleId' && !flushing.current &&
+      !api.getEditingCells().length ? () => {
+        if (api !== apiRef.current || api.isDestroyed() || flushing.current ||
+            pasteContext.current.generation !== generation || api.getEditingCells().length) return false;
+        const target = api.getFocusedCell();
+        return !!target && !target.rowPinned && target.column.getColId() === anchor.columnId &&
+          api.getDisplayedRowAtIndex(target.rowIndex)?.data?.id === anchor.rowId;
+      } : undefined;
     // Rejecting an empty or malformed batch must not clear a pending inline edit.
-    if (onPaste(text, { rowId: row?.id, columnId: cell?.column.getColId() }) && inline) api.stopEditing(true);
+    if (onPaste(text, anchor, stillCurrent) && inline) api.stopEditing(true);
   }
 
   function flushEditor() {
@@ -165,6 +177,7 @@ export function MethodSampleGrid({
   }
 
   function editCell({ data, column, oldValue, newValue }: CellEditRequestEvent<SampleRow>) {
+    pasteContext.current.generation++;
     const raw = String(newValue ?? '');
     if (raw !== (oldValue ?? '')) onCellEdit?.(data, column.getColId(), raw);
   }
@@ -255,8 +268,12 @@ export function MethodSampleGrid({
         onCellFocused={({ api, rowIndex, column }) => {
           const row = rowIndex === null ? undefined : api.getDisplayedRowAtIndex(rowIndex)?.data;
           if (row) {
+            const nextColumn = typeof column === 'string' ? column : column?.getColId();
+            const current = pasteContext.current;
+            if (current.rowId !== row.id || current.columnId !== nextColumn)
+              pasteContext.current = { generation: current.generation + 1, rowId: row.id, columnId: nextColumn };
             onSelect?.(row.id);
-            onAnchorChange?.({ rowId: row.id, columnId: typeof column === 'string' ? column : column?.getColId() });
+            onAnchorChange?.({ rowId: row.id, columnId: nextColumn });
           }
         }}
         onColumnHeaderClicked={({ column }) => {

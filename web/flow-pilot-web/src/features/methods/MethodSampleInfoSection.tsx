@@ -48,6 +48,10 @@ type SampleResizeContext = {
   apply: (next: SampleTemplate, base: SampleTemplate | null | undefined, editSeq: number) => boolean;
 };
 
+type SampleIdentityPasteRetry = {
+  text: string; anchor: SamplePasteAnchor; rowNumber: number; stillCurrent: () => boolean;
+};
+
 interface SampleInfoProps {
   value?: SampleTemplate | null;
   sipper?: SipperSettings;
@@ -110,7 +114,8 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   const [pasteDraft, setPasteDraft] = useState('');
   const [pasteReview, setPasteReview] = useState(false);
   const [manualError, setManualError] = useState<string>();
-  const [pasteOutcome, setPasteOutcome] = useState<{ message: string; issues: SamplePasteIssue[]; fatal?: boolean }>();
+  const [pasteOutcome, setPasteOutcome] =
+    useState<{ message: string; issues: SamplePasteIssue[]; fatal?: boolean; retry?: SampleIdentityPasteRetry }>();
   const [issuePage, setIssuePage] = useState(1);
   const [pasteFocus, setPasteFocus] = useState<Required<SamplePasteAnchor>>();
   const clipboardAnchor = useRef<SamplePasteAnchor>({});
@@ -118,6 +123,9 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   const clipboardRequest = useRef<{ template: SampleTemplate } | null>(null);
   const attachmentColumns = JSON.stringify([cellSlots ?? null, targetTemperature !== undefined, autoSampler ?? null, !!sipper]);
   useLayoutEffect(() => () => { clipboardRequest.current = null; }, [active, template, attachmentColumns]);
+  useLayoutEffect(() => {
+    setPasteOutcome((current) => current?.retry ? { ...current, retry: undefined } : current);
+  }, [active, readOnly, methodType, template, attachmentColumns, resize?.editSeq]);
   const selectionIndex = useRef(0);
   const selectedIndex = rows.findIndex((row) => row.id === rowId);
   // Undo can temporarily remove the selected UUID. Show its nearest neighbor without
@@ -329,11 +337,18 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
     onChange?.(editSampleRow(template, current, patch));
   }
 
-  function applyPaste(text: string, anchor: SamplePasteAnchor) {
+  const canRetrySampleIdentity = active && !readOnly && methodType === 'Scan' &&
+    !cellSlots && targetTemperature === undefined && !autoSampler && !sipper;
+
+  function applyPaste(text: string, anchor: SamplePasteAnchor, retry?: (() => boolean) | 'confirmed') {
     if (!active || !onChange || dissolved) return { changed: false };
-    const plan = planSamplePaste(template, text, sampleColumns, anchor);
+    const plan = planSamplePaste(template, text, sampleColumns, anchor, undefined,
+      { interpretSampleIdentityAsData: retry === 'confirmed' });
     if (plan.fatal) {
-      setPasteOutcome({ message: plan.fatal, issues: [], fatal: true });
+      const rowNumber = rows.findIndex(({ id }) => id === anchor.rowId) + 1;
+      const retryAction = typeof retry === 'function' && canRetrySampleIdentity && !!rowNumber && plan.canRetrySampleIdentityAsData
+        ? { text, anchor, rowNumber, stillCurrent: retry } : undefined;
+      setPasteOutcome({ message: plan.fatal, issues: [], fatal: true, retry: retryAction });
       return { changed: false, fatal: plan.fatal };
     }
     const changed = plan.template !== template;
@@ -349,6 +364,15 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
       issues: plan.issues,
     });
     return { changed };
+  }
+
+  function retrySampleIdentity(context: SampleIdentityPasteRetry) {
+    if (!canRetrySampleIdentity || pasteOutcome?.retry !== context) return;
+    if (!context.stillCurrent()) {
+      setPasteOutcome({ message: '粘贴目标已变化。请重新定位后粘贴。', issues: [], fatal: true });
+      return;
+    }
+    applyPaste(context.text, context.anchor, 'confirmed');
   }
 
   async function pasteFromClipboard() {
@@ -476,6 +500,11 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             <Alert severity={pasteOutcome.fatal ? 'error' : pasteOutcome.issues.length ? 'warning' : 'info'}
               onClose={() => { setPasteOutcome(undefined); clipboardSource.current = null; }}>
               {pasteOutcome.message}
+              {pasteOutcome.retry && <Stack sx={{ alignItems: "flex-start" }}>
+                <Button size="small" color="inherit" onClick={() => retrySampleIdentity(pasteOutcome.retry!)}>
+                  从第 {pasteOutcome.retry.rowNumber} 行的样品名称列粘贴（首行是数据）
+                </Button>
+              </Stack>}
               {pasteOutcome.issues.length > 0 && ` 跳过 ${pasteOutcome.issues.length} 个无效单元格。`}
               {pasteOutcome.issues.length > 0 && (
                 <Stack sx={{ alignItems: 'flex-start' }}>
@@ -505,7 +534,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             focusEditableCellRef={focusEditableCellRef}
             onCellEdit={editGridCell} onMove={(from, to) => move(from, sampleGroupId(to))}
             onAnchorChange={(anchor) => { clipboardAnchor.current = anchor; }}
-            onPaste={dissolved ? undefined : (text, anchor) => applyPaste(text, anchor).changed} pasteFocus={pasteFocus} />
+            onPaste={dissolved ? undefined : (text, anchor, stillCurrent) => applyPaste(text, anchor, stillCurrent).changed} pasteFocus={pasteFocus} />
             : <TableContainer sx={{ border: '1px solid var(--wb-rule)' }}>
             <Table size="small" aria-label="方法样品模板" sx={{ '& td, & th': { whiteSpace: 'nowrap' } }}>
               <TableHead sx={{ bgcolor: 'var(--wb-subtle)' }}>

@@ -22,6 +22,73 @@ function setup() {
   return { template, columns: samplePasteColumns(template, false, true), makeId: () => String(id++) };
 }
 
+describe('explicit sample identity paste recovery', () => {
+  const raw = 'Factor\tSample\nUnknown-01\tBlank';
+  const anchor = { rowId: 'existing', columnId: 'sampleId' };
+  const confirmed = { interpretSampleIdentityAsData: true };
+
+  it('keeps the automatic header refusal atomic, and only reinterprets after opt-in', () => {
+    const { template, columns, makeId } = setup();
+    template.rows[0]!.factor = '-1.2500';
+    const rejected = planSamplePaste(template, raw, columns, anchor, makeId);
+    expect(rejected).toMatchObject({ fatal: expect.stringContaining('表头未知'), canRetrySampleIdentityAsData: true,
+      template, editedCells: 0, addedRows: 0 });
+    expect(rejected.template).toBe(template);
+    const applied = planSamplePaste(template, raw, columns, anchor, makeId, confirmed);
+    expect(applied.fatal).toBeUndefined();
+    expect(applied.issues).toEqual([]);
+    expect(applied.template.rows.map(({ id, sampleId, type, factor }) => [id, sampleId, type, factor])).toEqual([
+      ['existing', 'Factor', 'Sample', '-1.2500'], ['100', 'Unknown-01', 'Blank', '1'],
+    ]);
+    expect(applied.template.rows[0]?.values).toBe(template.rows[0]?.values);
+  });
+
+  it.each([
+    'Factor\tType\n1.25\tBlank',
+    'Factor\tUnknown header\n1.25\tSample',
+    'Factor\tFactor\n1.25\tSample',
+    'Sample Name\tSample\nUnknown-01\tBlank',
+    'Factor *\tSample\nUnknown-01\tBlank',
+    'Factor\tSample\nUnknown-01\tUnknown type',
+    'Factor\tSample\nUnknown-01\tBlank\tUnmapped',
+    'Factor\tSample\n\tBlank',
+    'Factor\tSample\n"Unknown-01\tBlank',
+  ])('does not offer or run recovery for %j', (invalid) => {
+    const { template, columns, makeId } = setup();
+    expect(planSamplePaste(template, invalid, columns, anchor, makeId).canRetrySampleIdentityAsData).toBeFalsy();
+    const forced = planSamplePaste(template, invalid, columns, anchor, makeId, confirmed);
+    expect(forced.fatal).toBeDefined();
+    expect(forced.template).toBe(template);
+  });
+
+  it('never treats an ambiguous second header with normalized aliases as a Type data cell', () => {
+    const { template, makeId } = setup();
+    const custom = { ...template.columns[1]!, id: 'custom-a', name: 'Sample', unit: null };
+    const ambiguous = { ...template, columns: [...template.columns, custom, { ...custom, id: 'custom-b', name: 'Sample *' }] };
+    const columns = samplePasteColumns(ambiguous, false, true);
+    const rejected = planSamplePaste(ambiguous, raw, columns, anchor, makeId);
+    expect(rejected.fatal).toContain('表头未知');
+    expect(rejected.canRetrySampleIdentityAsData).toBeFalsy();
+    expect(planSamplePaste(ambiguous, raw, columns, anchor, makeId, confirmed).template).toBe(ambiguous);
+  });
+
+  it('requires the original visible anchored name/type positions and a visible unique Factor alias', () => {
+    const { template, columns, makeId } = setup();
+    for (const wrongAnchor of [{}, { rowId: 'missing', columnId: 'sampleId' }, { ...anchor, columnId: 'sequence' }]) {
+      expect(planSamplePaste(template, raw, columns, wrongAnchor, makeId).canRetrySampleIdentityAsData).toBeFalsy();
+      expect(planSamplePaste(template, raw, columns, wrongAnchor, makeId, confirmed).template).toBe(template);
+    }
+    for (const unavailable of [
+      { ...template, display: { columns: [{ columnId: 'factor', hidden: true }] } },
+      { ...template, display: { columns: [{ columnId: 'sampleId' }, { columnId: 'description' }, { columnId: 'type' }] } },
+    ]) expect(planSamplePaste(unavailable, raw, columns, anchor, makeId, confirmed).template).toBe(unavailable);
+
+    const ambiguous = { ...template, columns: [...template.columns,
+      { ...template.columns[0]!, id: 'different', name: 'Factor' }] };
+    expect(planSamplePaste(ambiguous, raw, samplePasteColumns(ambiguous, false, true), anchor, makeId, confirmed).template).toBe(ambiguous);
+  });
+});
+
 describe('sample paste', () => {
   it('maps the active physical slot column, rejecting numbers outside the enabled mask', () => {
     const { template, makeId } = setup();

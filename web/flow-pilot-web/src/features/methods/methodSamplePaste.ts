@@ -24,6 +24,7 @@ export interface SamplePasteResult {
   template: SampleTemplate;
   issues: SamplePasteIssue[];
   fatal?: string;
+  canRetrySampleIdentityAsData?: true;
   lastRowId?: string;
   editedCells: number;
   addedRows: number;
@@ -167,12 +168,13 @@ function mapHeaders(firstRow: string[], columns: PasteColumn[]) {
     ...sipperRowColumns.flatMap(({ field, title, aliases }) => [sipperColumnId(field), title, ...aliases]),
     ...samplerRowColumns.flatMap(({ field, title, aliases }) => [samplerColumnId(field), title, ...aliases]),
   ].map(normalizeHeader);
-  if (!normalized.some((label) => {
+  const recognized = normalized.map((label) => {
     const unqualified = label.replace(/\s*\([^)]*\)$/u, '').trim();
     return labels.has(label) || labels.has(unqualified) || accessoryHeaders.includes(unqualified);
-  })) return undefined;
+  });
+  if (!recognized.some(Boolean)) return undefined;
   const used = new Set<string>();
-  return normalized.map((label) => {
+  const mapping = normalized.map((label) => {
     if (!label) return undefined;
     const matches = labels.get(label);
     if (matches?.size !== 1) return null;
@@ -181,6 +183,7 @@ function mapHeaders(firstRow: string[], columns: PasteColumn[]) {
     used.add(col.id);
     return col;
   });
+  return { mapping, recognized };
 }
 
 function validValue(raw: string, column: PasteColumn, concentrationRequired: boolean): { value?: string; reason?: string } {
@@ -221,6 +224,7 @@ type AcceptedCell = { sourceRow: number; sourceColumn: number; column: PasteColu
 export function planSamplePaste(
   template: SampleTemplate, raw: string, columns: PasteColumn[], anchor: SamplePasteAnchor = {},
   makeId: () => string = () => crypto.randomUUID(),
+  { interpretSampleIdentityAsData = false }: { interpretSampleIdentityAsData?: boolean } = {},
 ): SamplePasteResult {
   const result: SamplePasteResult = { template, issues: [], editedCells: 0, addedRows: 0 };
   const parsed = parseSampleClipboard(raw);
@@ -232,10 +236,24 @@ export function planSamplePaste(
   if (start < 0) return { ...result, fatal: '原目标样品行已不在表格中，请重新定位后粘贴。' };
   const visibleColumns = projectSampleColumns(columns, template.display);
   const focusedColumn = visibleColumns.findIndex(({ id }) => id === anchor.columnId);
-  const mapping = table.length > 1 ? mapHeaders(table[0]!, columns) : undefined;
-  const badHeader = mapping?.findIndex((column) => column === null || (column && !visibleColumns.includes(column))) ?? -1;
-  if (badHeader >= 0)
-    return { ...result, fatal: `第 ${badHeader + 1} 列的表头未知、已隐藏、重复或有歧义，请使用可见列的唯一名称后再粘贴。` };
+  const inferredHeader = table.length > 1 ? mapHeaders(table[0]!, columns) : undefined;
+  const headers = inferredHeader?.mapping;
+  const badHeader = headers?.findIndex((column) => column === null || (column && !visibleColumns.includes(column))) ?? -1;
+  const nameColumn = visibleColumns[focusedColumn];
+  const typeColumn = visibleColumns[focusedColumn + 1];
+  // A literal sample named "Factor" collides with the real header. Require the
+  // proven two-column shape and an exact anchor before offering an explicit retry.
+  const canRetry = badHeader === 1 && headers?.length === 2 && table[0]?.[0] === 'Factor' &&
+    headers[0]?.id === 'factor' && inferredHeader?.recognized[1] === false && !!anchor.rowId &&
+    nameColumn?.id === 'sampleId' && typeColumn?.id === 'type' && table.length <= SAMPLE_PASTE_MAX_ROWS &&
+    table.every(([name, type, ...extra]) => name !== undefined && type !== undefined && extra.length === 0 &&
+      validValue(name, nameColumn, false).value !== undefined && validValue(type, typeColumn, false).value !== undefined);
+  if (interpretSampleIdentityAsData && !canRetry)
+    return { ...result, fatal: '无法从当前行按样品名称和类型粘贴，请重新定位后粘贴。' };
+  if (badHeader >= 0 && !interpretSampleIdentityAsData)
+    return { ...result, fatal: `第 ${badHeader + 1} 列的表头未知、已隐藏、重复或有歧义，请使用可见列的唯一名称后再粘贴。`,
+      ...(canRetry ? { canRetrySampleIdentityAsData: true } : {}) };
+  const mapping = interpretSampleIdentityAsData ? undefined : headers;
   if (!mapping && anchor.columnId && anchor.columnId !== 'sequence' && focusedColumn < 0)
     return { ...result, fatal: '原目标列已移除或隐藏。请重新选择目标单元格，或使用明确的表头。' };
   const offset = Math.max(0, focusedColumn);
