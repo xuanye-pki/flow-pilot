@@ -67,6 +67,27 @@ public sealed class SpectralTransformPreviewTests
         }
     }
 
+    [Fact]
+    public void SharedNegativeVectorsRejectUnsupportedAxisOrdinateDomainAndExtrapolation()
+    {
+        foreach (var v in Cases.NegativeVectors.Where(x => x.KernelIssue is not null))
+        {
+            var source = SpectralTransforms.ReadSpectrum("Spectrum", v.XUnit == "s" ? "Second" : v.XUnit, v.YUnit, v.Input);
+            var raw = v.Input.ToArray();
+            var result = source.Output is null ? source : v.Step.Type switch
+            {
+                "ConvertY" => SpectralTransforms.ConvertY(source.Output, Y(v.Step.Parameters["unit"])),
+                "Interpolate" => SpectralTransforms.Interpolate(source.Output, Number("start"), Number("end"), Number("delta")),
+                _ => throw new InvalidOperationException(v.Name),
+            };
+            Assert.Null(result.Output);
+            Assert.Equal(v.KernelIssue, result.Issue?.Code);
+            Assert.Equal<SpectralPreviewPoint>(raw, v.Input);
+
+            double Number(string key) => double.Parse(v.Step.Parameters[key], System.Globalization.CultureInfo.InvariantCulture);
+        }
+    }
+
     [Theory]
     [InlineData("Image", "nm", "A")]
     [InlineData("EventMarker", "nm", "%T")]
@@ -261,7 +282,11 @@ public sealed class SpectralTransformPreviewTests
         _ => throw new InvalidOperationException(unit),
     };
 
-    private sealed record Fixture(IReadOnlyList<Vector> PositiveVectors, IReadOnlyList<PeakVector> PeakVectors);
+    private sealed record Fixture(IReadOnlyList<Vector> PositiveVectors, IReadOnlyList<PeakVector> PeakVectors,
+        IReadOnlyList<NegativeVector> NegativeVectors);
+    private sealed record NegativeVector(string Name, IReadOnlyList<SpectralPreviewPoint> Input, string XUnit, string YUnit,
+        FailureStep Step, string? KernelIssue);
+    private sealed record FailureStep(string Type, Dictionary<string, string> Parameters);
     private sealed record Vector(string Name, string Operation, IReadOnlyList<SpectralPreviewPoint> Input, string XUnit, string YUnit,
         string? Target, double? Start, double? End, double? Delta, string OutputXUnit, string OutputYUnit,
         bool DerivedGrid, bool DerivedSignal, IReadOnlyList<SpectralPreviewPoint> DisplayOutput);

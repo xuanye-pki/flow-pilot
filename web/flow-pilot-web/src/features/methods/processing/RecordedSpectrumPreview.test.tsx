@@ -120,7 +120,7 @@ describe('Recorded spectrum preview', () => {
     }
   });
 
-  describe('shared spectral-filter fixtures', () => {
+  describe('shared recorded preview fixtures', () => {
     async function renderAndCalculate(fixture: { steps: ReadonlyArray<{ parameters: object } & Omit<ProcessingStep, 'parameters'>> }) {
       const fixtureSteps: ProcessingStep[] = fixture.steps.map(step => ({
         ...step, parameters: Object.fromEntries(Object.entries(step.parameters)
@@ -187,6 +187,28 @@ describe('Recorded spectrum preview', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent(message);
       expect(await readCurve('Original spectrum')).toEqual({ points: fixture.input, xUnit: 'nm', yUnit: 'A' });
       expect(screen.queryByRole('region', { name: 'Processed preview' })).not.toBeInTheDocument();
+    });
+
+    it.each(transforms.negativeVectors)('renders the shared F6 refusal $name without a derived curve', async fixture => {
+      const result = fixture.http;
+      if (result.retainsRaw) {
+        http.POST.mockResolvedValueOnce({ data: {
+          raw: fixture.input, output: null, xUnit: fixture.xUnit, yUnit: fixture.yUnit,
+          rawOverlayCompatible: false, issue: { stepId: fixture.step.id, code: result.code, message: result.message },
+        } });
+      } else {
+        http.POST.mockRejectedValueOnce(new ApiError(result.status, result.code, result.message));
+      }
+      await renderAndCalculate({ steps: [fixture.step] });
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(result.retainsRaw ? `${fixture.step.name}: ${result.message}` : result.message);
+      if (result.retainsRaw) {
+        expect(await readCurve('Original spectrum')).toEqual({ points: fixture.input, xUnit: fixture.xUnit, yUnit: fixture.yUnit });
+      } else {
+        expect(screen.queryByRole('region', { name: 'Original spectrum' })).not.toBeInTheDocument();
+      }
+      expect(screen.queryByRole('region', { name: 'Processed preview' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('table', { name: 'Detected peak features' })).not.toBeInTheDocument();
     });
 
     it.each([

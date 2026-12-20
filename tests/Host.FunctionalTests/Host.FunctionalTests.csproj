@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <None Include="../fixtures/wine-analysis/samples/chianti-1.csv" Link="wine-analysis/chianti-1.csv" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../fixtures/spectral-transform-preview.json" Link="spectral-transform-preview.json" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Dapper" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />

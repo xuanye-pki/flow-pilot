@@ -313,6 +313,39 @@ public sealed partial class MethodAcquisitionEndToEndTests
             Assert.Null(refused["peakTable"]);
         }
 
+        // Reuse the same refusal vectors as the pure-domain and frontend contract tests.
+        var transformFixture = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "spectral-transform-preview.json")))!;
+        foreach (var item in transformFixture["negativeVectors"]!.AsArray())
+        {
+            var vector = item!;
+            var step = vector["step"]!;
+            var points = vector["input"]!.AsArray();
+            var expected = vector["http"]!;
+            var recorded = points.Count == 0 ? Guid.NewGuid() : (await SealReferenceAsync(
+                app.Services.GetRequiredService<IManagedSpectrumStorage>(), countConnection,
+                points.Select(point => new SpectrumChunkPoint(point!["x"]!.GetValue<double>(), point["y"]!.GetValue<double>())).ToArray(),
+                fixtureLabel: $"F6 refusal {vector["name"]}",
+                xUnit: (string?)vector["xUnit"] == "s" ? SpUnitType.Second : SpUnitType.Nanometer)).AcquisitionId;
+            using var response = await client.PostAsJsonAsync(previewPath, new { acquisitionId = recorded, steps = new[] { step } });
+            Assert.Equal(expected["status"]!.GetValue<int>(), (int)response.StatusCode);
+            var refusal = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+            if (expected["retainsRaw"]!.GetValue<bool>())
+            {
+                Assert.True(JsonNode.DeepEquals(points, refusal["raw"]));
+                Assert.Equal(step["id"]!.GetValue<Guid>(), refusal["issue"]!["stepId"]!.GetValue<Guid>());
+                Assert.Equal((string?)expected["code"], (string?)refusal["issue"]!["code"]);
+                Assert.Equal((string?)expected["message"], (string?)refusal["issue"]!["message"]);
+            }
+            else
+            {
+                Assert.False(refusal.ContainsKey("raw"));
+                Assert.Equal((string?)expected["code"], (string?)refusal["code"]);
+                Assert.Equal((string?)expected["message"], (string?)refusal["message"]);
+            }
+            Assert.Null(refusal["output"]);
+            Assert.Null(refusal["peakTable"]);
+        }
+
         var outsideId = Guid.NewGuid();
         var outside = await ReadPreviewAsync(client, new[] { regrid, Step(outsideId, "Interpolate", [transformId], new()
             { ["start"] = "500", ["end"] = "510", ["delta"] = "1" }) });
@@ -434,7 +467,7 @@ public sealed partial class MethodAcquisitionEndToEndTests
 
     private static async Task<(Guid AcquisitionId, ArtifactRecord Artifact)> SealReferenceAsync(
         IManagedSpectrumStorage storage, NpgsqlConnection connection, SpectrumChunkPoint[]? fixturePoints = null,
-        string? fixtureLabel = null, (double Start, double End, double Interval)? axis = null)
+        string? fixtureLabel = null, (double Start, double End, double Interval)? axis = null, SpUnitType xUnit = SpUnitType.Nanometer)
     {
         var acquisitionId = Guid.NewGuid();
         var requestId = Guid.NewGuid();
@@ -449,6 +482,7 @@ public sealed partial class MethodAcquisitionEndToEndTests
             {
                 SpectrumId = acquisitionId.ToString("D"),
                 Alias = label,
+                XUnitType = xUnit,
                 AcquisitionMetadata = new SpAcquisitionMetadata
                 {
                     IsPartial = false, ReceivedPointCount = points.Length, ExpectedPointCount = points.Length,
