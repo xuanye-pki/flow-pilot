@@ -31,6 +31,20 @@ function countFixture() {
   ] };
 }
 
+it.each([false, true])('advises above 2,000 sample rows (read only: %s)', (readOnly) => {
+  const rows = Array.from({ length: 2_001 }, (_, i): SampleTemplate['rows'][number] => ({
+    id: 'row-' + i, groupId: null, sampleId: 'Sample_' + (i + 1), type: 'Sample',
+    description: null, comments: null, concentration: null, factor: '1', values: {},
+  }));
+  const view = (n: number) => <MethodSampleInfoSection methodType="Scan"
+    value={{ ...EMPTY_SAMPLE_TEMPLATE, rows: rows.slice(0, n) }} onChange={readOnly ? undefined : vi.fn()} />;
+  const { rerender } = render(view(2_000));
+  const warning = '2,001 行。超过 2,000 行时，表格操作可能变慢。';
+  expect(screen.queryByText(/表格操作可能变慢/u)).not.toBeInTheDocument();
+  rerender(view(2_001));
+  expect(screen.getByText(warning).closest('[role="status"]')).toBeVisible();
+}, 15_000);
+
 describe('Method sample group count', () => {
   it('appends a fresh template member after the final nonadjacent sibling without copying any input', () => {
     const base = countFixture();

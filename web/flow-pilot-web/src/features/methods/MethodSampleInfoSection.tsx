@@ -457,8 +457,8 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
           {dissolved && <Typography variant="caption" color="text.secondary">
             溶解固体 · 在检查器输入重量与制备体积。浓度由服务器计算，本模式暂不支持批量粘贴。
           </Typography>}
-          {!readOnly && rows.length > 2_000 && (
-            <Alert severity="warning">{rows.length.toLocaleString('en-US')} 行。超过 2,000 行时，表格操作可能变慢。</Alert>
+          {rows.length > 2_000 && (
+            <Alert severity="warning" role="status">{rows.length.toLocaleString('en-US')} 行。超过 2,000 行时，表格操作可能变慢。</Alert>
           )}
           {!readOnly && pasteOutcome && (
             <Alert severity={pasteOutcome.fatal ? 'error' : pasteOutcome.issues.length ? 'warning' : 'info'}
