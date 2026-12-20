@@ -1604,6 +1604,8 @@ public sealed partial class MethodApiTests
             MethodLibraryExamples.SeedAsync(new NpgsqlConnectionStringBuilder(_connectionString) { SearchPath = _schema }.ConnectionString,
                 _app.Services.GetRequiredService<IWavelengthScanMethods>(), includeDrafts);
 
+        public Task StopAsync() => _app.StopAsync();
+
         public async Task<MethodApiFixture> ReopenAsync(ClaimsPrincipal? trustedUser = null)
         {
             var reopened = new MethodApiFixture(_connectionString, oneConnection: false, reopenSchema: _schema, trustedUser: trustedUser);
