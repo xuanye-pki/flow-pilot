@@ -16,7 +16,9 @@ import GridViewOutlinedIcon from '@mui/icons-material/GridViewOutlined';
 import VerticalSplitOutlinedIcon from '@mui/icons-material/VerticalSplitOutlined';
 import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
 import FolderOpenOutlinedIcon from '@mui/icons-material/FolderOpenOutlined';
+import RestartAltOutlinedIcon from '@mui/icons-material/RestartAltOutlined';
 import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined';
+import SearchOffOutlinedIcon from '@mui/icons-material/SearchOffOutlined';
 import { SimpleTreeView } from '@mui/x-tree-view/SimpleTreeView';
 import { TreeItem } from '@mui/x-tree-view/TreeItem';
 import { Group, Panel, Separator } from 'react-resizable-panels';
@@ -163,6 +165,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   useEffect(() => cancelHeaderFocus, [cancelHeaderFocus]);
 
   const [activeFolder, setActiveFolder] = useState<FolderId>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const [expanded, setExpanded] = useState<string[]>();
   const [foldersOpen, setFoldersOpen] = useState(true);
   const [detailsOpen, setDetailsOpen] = useState(true);
@@ -269,6 +272,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const children = global || filtered || page > 0 ? [] : childFolders(folderId);
   const detailFolder = children.find((folder) => folder.folderId === detailFolderId);
   const detail = detailFolder ? undefined : rows.find((row) => row.methodId === detailId) ?? rows[0];
+  const noInspectorSelection = !detail && !detailFolder;
   const detailQuery = useQuery({
     queryKey: ['methods', 'library-inspector', detail?.methodId, detail?.draftVersion],
     queryFn: () => api.getMethod(detail!.methodId),
@@ -626,8 +630,11 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     bgcolor: 'var(--wb-subtle)', border: '1px solid var(--wb-rule)', borderRadius: 'var(--wb-radius)', p: 1,
   } as const;
   const noMethods = totalMethods === 0;
-  const emptyMessage = onlyFavorites && !result?.canFavorite ? '登录后可以查看个人收藏。'
-    : filtered ? '未找到匹配的方法。' : onlyFavorites ? '还没有收藏的方法。使用行操作中的星标添加。'
+  const favoritesUnavailable = onlyFavorites && !result?.canFavorite;
+  const noResults = listQuery.isSuccess && rows.length === 0 && children.length === 0;
+  const noFilterMatches = noResults && filtered && !favoritesUnavailable;
+  const emptyMessage = favoritesUnavailable ? '登录后可以查看个人收藏。'
+    : onlyFavorites ? '还没有收藏的方法。使用行操作中的星标添加。'
     : global || (folderId == null && noMethods) ? '暂无方法。点击“新建方法”创建草稿。' : '此文件夹暂无方法。';
   const showTable = view === 'table' && (gridRows.length > 0 || (filtered && !listQuery.isError));
   useEffect(() => {
@@ -648,8 +655,8 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     }
   }, [browseFocusKey, cancelHeaderFocus, listQuery.isSuccess]);
 
-  const emptyNotice = listQuery.isSuccess && rows.length === 0 && children.length === 0 ? (
-    <Alert severity="info" action={filtered && <Button size="small" onClick={clearFilters}>清除搜索</Button>}>
+  const emptyNotice = noResults && !noFilterMatches ? (
+    <Alert severity="info" action={filtered && <Button size="small" onClick={clearFilters}>清除筛选</Button>}>
       {emptyMessage}
     </Alert>
   ) : null;
@@ -708,7 +715,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
               <Typography component="h1" sx={{ position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clipPath: 'inset(50%)' }}>方法库</Typography>
               <Stack direction="row" sx={{ ...toolbarRow, gap: '6px' }}>
                 {hasFolders && !foldersOpen && <Button variant="outlined" size="small" onClick={() => setFoldersOpen(true)}>显示目录</Button>}
-                <TextField slotProps={{ htmlInput: { 'aria-label': '搜索方法' } }} placeholder="搜索方法" size="small"
+                <TextField inputRef={searchInput} slotProps={{ htmlInput: { 'aria-label': '搜索方法' } }} placeholder="搜索方法" size="small"
                   value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }}
                   sx={{ ...compactControl, flex: '1 1 155px', minWidth: 120, maxWidth: 295 }} />
                 {hasFolders && <TextField select size="small" value={scope} sx={{ ...compactControl, minWidth: 100 }}
@@ -770,7 +777,8 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
               </Stack>
             </Stack>
             <Box role="region" aria-label="方法列表" sx={{ flex: 1, minHeight: 0, minWidth: 0, overflow: 'auto',
-              containerType: 'inline-size', containerName: 'method-results' }}>
+              containerType: 'inline-size', containerName: 'method-results',
+              ...(noFilterMatches ? { display: 'flex', flexDirection: 'column' } : {}) }}>
               <Stack component="div" direction="row" sx={{ ...panelHeader, justifyContent: 'space-between', minHeight: 27, px: '10px' }}>
                 <Typography component="h2" variant="caption" sx={{ fontWeight: 650 }}>{global ? scopeLabel : breadcrumb.at(-1)?.name ?? '方法库'}</Typography>
                 {result && <Typography variant="caption" color="text.secondary">{result.totalCount} 个方法</Typography>}
@@ -787,7 +795,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                   dense={dense} rowMetadata={global || Boolean(query)} onSort={changeSort} onSortHeaderReady={restoreHeaderFocus}
                   select={selectEntry} open={openEntry} menu={openEntryMenu} />
                 {emptyNotice}
-              </> : (
+              </> : !noFilterMatches && (
                 <Box aria-label="方法库卡片" sx={{
                   display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 238px), 1fr))',
                   gap: '9px', alignItems: 'start', alignContent: 'start', bgcolor: 'var(--wb-bg)', minHeight: '100%', p: '13px',
@@ -831,6 +839,14 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                   </Card>)}
                 </Box>
               )}
+              {noFilterMatches && <Stack sx={{ flex: 1, justifyContent: 'center', alignItems: 'center',
+                gap: 'var(--wb-space-sm)', p: 'var(--wb-inset)', textAlign: 'center' }}>
+                <SearchOffOutlinedIcon fontSize="small" aria-hidden="true" sx={{ color: 'text.secondary' }} />
+                <Typography role="status" variant="body2" sx={{ fontWeight: 650 }}>未找到匹配的方法。</Typography>
+                <Button variant="outlined" size="small" startIcon={<RestartAltOutlinedIcon aria-hidden="true" />}
+                  sx={{ color: 'text.primary', borderColor: 'var(--wb-rule-strong)' }}
+                  onClick={() => { clearFilters(); searchInput.current?.focus(); }}>清除筛选</Button>
+              </Stack>}
             </Box>
             <Stack component="footer" direction="row" sx={{ px: 'var(--wb-inset)', py: 0.25, flexShrink: 0,
               alignItems: 'center', justifyContent: 'space-between', color: 'text.secondary', bgcolor: 'var(--wb-subtle)',
@@ -855,8 +871,12 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                   <CloseOutlinedIcon fontSize="small" />
                 </IconButton>
               </Stack>
-              <Stack spacing={1.25} sx={{ flex: 1, minHeight: 0, p: 'var(--wb-inset)', overflow: 'auto', overflowWrap: 'anywhere' }}>
-                {!detail && !detailFolder && <Typography variant="caption" color="text.secondary">选择一个方法或文件夹查看详情。</Typography>}
+              <Stack spacing={1.25} sx={{ flex: 1, minHeight: 0, p: 'var(--wb-inset)', overflow: 'auto', overflowWrap: 'anywhere',
+                ...(noInspectorSelection ? { justifyContent: 'center', alignItems: 'center', textAlign: 'center' } : {}) }}>
+                {noInspectorSelection && <Stack spacing={0.5}>
+                  <Typography variant="caption" sx={{ fontWeight: 650 }}>未选择方法</Typography>
+                  <Typography variant="caption" color="text.secondary">选择一个方法或文件夹查看详情。</Typography>
+                </Stack>}
                 {detail && <>
                   <Typography component="h2" sx={{ fontSize: 15, lineHeight: 1.35, fontWeight: 650 }}>{detail.name}</Typography>
                   <Stack direction="row" sx={{ gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>

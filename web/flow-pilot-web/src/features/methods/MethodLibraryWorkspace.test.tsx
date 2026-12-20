@@ -78,7 +78,9 @@ describe('C1 method-library navigation and inspection', () => {
     expect(await results().findByRole('button', { name: '打开文件夹 DNA / Purity' })).toBeInTheDocument();
     const search = screen.getByRole('textbox', { name: '搜索方法' });
     fireEvent.change(search, { target: { value: 'M-999' } });
-    expect(await results().findByText('未找到匹配的方法。')).toBeInTheDocument();
+    expect(await results().findByText('未找到匹配的方法。')).toHaveAttribute('role', 'status');
+    expect(results().queryByRole('alert')).not.toBeInTheDocument();
+    expect(inspector().getByText('未选择方法')).toBeInTheDocument();
     const filteredGrid = within(await results().findByRole('grid', { name: '方法库列表' }));
     const headers = filteredGrid.getAllByRole('columnheader');
     expect(headers.filter(header => header.hasAttribute('aria-sort'))).toHaveLength(1);
@@ -109,15 +111,34 @@ describe('C1 method-library navigation and inspection', () => {
     expect(results().getByText('未找到匹配的方法。')).toBeInTheDocument();
     expect(results().queryByRole('grid')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '表格' }));
-    await user.click(results().getByRole('button', { name: '清除搜索' }));
+    await user.click(results().getByRole('button', { name: '清除筛选' }));
     expect(search).toHaveValue('');
+    expect(search).toHaveFocus();
     expect(await results().findByRole('button', { name: '打开文件夹 DNA / Purity' })).toBeInTheDocument();
     expect(path().getByRole('button', { name: /Biochemistry/ })).toHaveAttribute('aria-current', 'location');
 
     await user.click(tree().getByText('Empty folder', { exact: true }));
     expect(await results().findByText('此文件夹暂无方法。')).toBeInTheDocument();
     expect(results().queryByRole('grid')).not.toBeInTheDocument();
+    expect(results().queryByRole('button', { name: '清除筛选' })).not.toBeInTheDocument();
   }, 15_000);
+
+  it('does not show a no-match action while a filtered request is pending or failed', async () => {
+    const mock = setup().api.browseLibrary!;
+    const browse = vi.mocked(mock).getMockImplementation()!;
+    let rejectLookup!: (reason: Error) => void;
+    const waiting = new Promise<never>((_, reject) => { rejectLookup = reject; });
+    vi.mocked(mock).mockImplementation(query => query.Query === 'wait then fail' ? waiting : browse(query));
+    const results = () => within(screen.getByRole('region', { name: '方法列表' }));
+    expect(await results().findByRole('button', { name: '打开 DNA Purity' })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索方法' }), { target: { value: 'wait then fail' } });
+    expect(await results().findByText('正在加载方法库…')).toBeInTheDocument();
+    expect(results().queryByText('未找到匹配的方法。')).not.toBeInTheDocument();
+    expect(results().queryByRole('button', { name: '清除筛选' })).not.toBeInTheDocument();
+    rejectLookup(new Error('fixture lookup failed'));
+    expect(await results().findByRole('alert')).toHaveTextContent('加载方法库失败');
+    expect(results().queryByText('未找到匹配的方法。')).not.toBeInTheDocument();
+  });
 
   it('clones the selected saved Scanning Quant draft and exact decimals locally, not its published revision', async () => {
     const user = userEvent.setup();
@@ -267,7 +288,7 @@ describe('C1 method-library navigation and inspection', () => {
     expect(await screen.findByText('未找到匹配的方法。', {}, { timeout: 4000 })).toBeInTheDocument();
     expect(tree().getByRole('treeitem', { name: /DNA \/ Purity/ })).toHaveAttribute('aria-description', '1 个方法');
     expect(tree().getByRole('treeitem', { name: /全部方法/ })).toHaveTextContent('2');
-    await user.click(screen.getByRole('button', { name: '清除搜索' }));
+    await user.click(within(screen.getByRole('region', { name: '方法列表' })).getByRole('button', { name: '清除筛选' }));
     await user.click(await screen.findByRole('button', { name: '仅显示收藏' }));
     await waitFor(() => expect(api.browseLibrary).toHaveBeenLastCalledWith(expect.objectContaining({
       FolderOnly: true, FolderId: 'nested', FavoritesOnly: true, Page: 0,
@@ -320,7 +341,7 @@ describe('C1 method-library navigation and inspection', () => {
     expect(results().queryByRole('button', { name: childName })).not.toBeInTheDocument();
     expect(inspector().getByText('选择一个方法或文件夹查看详情。')).toBeInTheDocument();
 
-    await user.click(results().getByRole('button', { name: '清除搜索' }));
+    await user.click(results().getByRole('button', { name: '清除筛选' }));
     expect(await results().findByRole('button', { name: childName })).toBeInTheDocument();
     expect(results().getByRole('button', { name: '打开 Visible scan' })).toBeInTheDocument();
     expect(path().getByRole('button', { name: /Biochemistry/ })).toHaveAttribute('aria-current', 'location');
