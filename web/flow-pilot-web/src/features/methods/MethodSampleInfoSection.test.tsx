@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { MethodSampleInfoSection } from './MethodSampleInfoSection';
 import {
-  addSampleRow, changeSampleGroup, duplicateSampleGroup, editSampleRow, EMPTY_SAMPLE_TEMPLATE, SAMPLE_PATH,
+  addSampleRow, changeSampleGroup, countSampleGroups, duplicateSampleGroup, editSampleRow, EMPTY_SAMPLE_TEMPLATE, planSampleGroupResize, SAMPLE_PATH,
   moveSampleGroup, removeSampleColumn, removeSampleGroup, sampleGroupId, type SampleTemplate,
 } from './methodSampleTemplate';
 
@@ -15,6 +15,143 @@ function Fixture({ methodType = 'Scan', locate, fieldErrors = {} }: {
   return <MethodSampleInfoSection value={template} methodType={methodType} onChange={setTemplate}
     locate={locate} fieldErrors={fieldErrors} />;
 }
+
+function countFixture() {
+  const generated = Array.from({ length: 6 }).reduce<SampleTemplate>(
+    (template) => addSampleRow(template).template, EMPTY_SAMPLE_TEMPLATE);
+  const [blank, first, standard, tail, control, last] = generated.rows;
+  const tailId = tail!.id;
+  return { ...generated, rows: [
+    { ...blank!, type: 'Blank' },
+    { ...first!, values: { opaque: null }, description: 'keep me' },
+    { ...standard!, type: 'Standard', concentration: '1.000' },
+    { ...tail!, groupId: tailId, comments: 'explicit user values' },
+    { ...control!, type: 'Control', concentration: '0.000' },
+    { ...last!, groupId: tailId, sampleId: tail!.sampleId, factor: '1.0300' },
+  ] };
+}
+
+describe('Method sample group count', () => {
+  it('counts only Sample UUID groups and plans against whole nonadjacent tails without changing other rows', () => {
+    const template = countFixture();
+    expect(countSampleGroups(template)).toBe(2);
+    expect(planSampleGroupResize(template, 2)).toEqual({ kind: 'noop' });
+    for (const bad of [0, -1, 1.2, 1000, NaN, Infinity])
+      expect(planSampleGroupResize(template, bad).kind).toBe('invalid');
+    const grown = planSampleGroupResize(template, 4);
+    if (grown.kind !== 'grow') throw new Error('expected additive resize');
+    expect(grown.template.rows.slice(0, 6)).toEqual(template.rows);
+    expect(grown.template.rows.slice(6).map((row) => ({ ...row, id: undefined }))).toEqual(
+      ['Sample_6', 'Sample_7'].map((sampleId) => ({
+        id: undefined, groupId: null, sampleId, type: 'Sample', description: '', comments: '',
+        concentration: null, factor: '1', values: {},
+      })));
+    expect(new Set(grown.template.rows.map((row) => row.id)).size).toBe(8);
+    const shrink = planSampleGroupResize(template, 1);
+    if (shrink.kind !== 'shrink') throw new Error('expected explicit shrink');
+    expect(shrink).toMatchObject({ removedGroups: 1, removedRows: 2 });
+    expect(shrink.template.rows).toEqual([0, 1, 2, 4].map((i) => template.rows[i]));
+    expect(shrink.template.rows[1]).toBe(template.rows[1]);
+    expect(template.rows[5]?.factor).toBe('1.0300');
+  });
+
+  it('refuses a mixed-role or unfamiliar shape atomically without deleting a different tail', () => {
+    const template = countFixture();
+    const altered = (change: Partial<SampleTemplate['rows'][number]>) => ({
+      ...template, rows: template.rows.map((row, i) => i === 5 ? { ...row, ...change } : row),
+    });
+    for (const unsafe of [
+      altered({ type: 'Control' }),
+      altered({ sampleId: 'Conflicting same-group name' }),
+      altered({ id: template.rows[0]!.id }),
+      altered({ ...({ sampleStatus: 'Completed' } as Partial<SampleTemplate['rows'][number]>) }),
+    ]) {
+      const before = JSON.stringify(unsafe);
+      expect(planSampleGroupResize(unsafe, 1).kind).toBe('invalid');
+      expect(JSON.stringify(unsafe)).toBe(before);
+    }
+  });
+
+  it('scopes local keyboard commands to uncommitted count text and cancels it when focus leaves the document', async () => {
+    const user = userEvent.setup();
+    const apply = vi.fn();
+    render(<>
+      <button type="button">另一份文档</button>
+      <div role="tabpanel" aria-label="方法">
+        <MethodSampleInfoSection value={countFixture()} methodType="Scan" onChange={() => undefined}
+          resize={{ editSeq: 1, apply }} />
+      </div>
+    </>);
+    const count = screen.getByRole('spinbutton', { name: '样品组数量' });
+    expect(count).not.toHaveAttribute('data-document-shortcuts');
+    await user.clear(count);
+    await user.type(count, '1');
+    expect(count).toHaveAttribute('data-document-shortcuts', 'local');
+    expect(screen.getByText('Enter 确认，Esc 取消。')).toBeVisible();
+    await user.keyboard('{Escape}');
+    expect(count).toHaveValue(2);
+    expect(count).not.toHaveAttribute('data-document-shortcuts');
+    await user.clear(count);
+    await user.type(count, '1');
+    await user.click(screen.getByRole('button', { name: '另一份文档' }));
+    expect(count).toHaveValue(2);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it('confirms decreases explicitly, restores focus, and rechecks the current edit sequence and active tab', async () => {
+    const user = userEvent.setup();
+    const template = countFixture();
+    const change = vi.fn();
+    const apply = vi.fn().mockReturnValue(true);
+    const view = (editSeq: number, active = true, blockedReason?: string) =>
+      <MethodSampleInfoSection value={template} methodType="Scan" active={active} onChange={change}
+        resize={{ editSeq, blockedReason, apply }} />;
+    const ui = render(view(4));
+    const count = screen.getByRole('spinbutton', { name: '样品组数量' });
+    expect(count).toHaveValue(2);
+    const resize = async (text: string) => {
+      await user.clear(count);
+      await user.type(count, text);
+      await user.keyboard('{Enter}');
+    };
+    await resize('2');
+    expect(apply).not.toHaveBeenCalled();
+    await resize('1e2');
+    expect(screen.getByText('请输入 1–999 的整数样品组数量。')).toBeVisible();
+    expect(apply).not.toHaveBeenCalled();
+    await resize('1');
+    const confirm = () => screen.getByRole('dialog', { name: '减少样品组' });
+    expect(within(confirm()).getByText(/1 个 Sample 组，共 2 行/u)).toBeVisible();
+    expect(apply).not.toHaveBeenCalled();
+    await user.click(within(confirm()).getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(count).toHaveFocus());
+    expect(count).toHaveValue(2);
+    expect(apply).not.toHaveBeenCalled();
+
+    await resize('1');
+    const staleButton = within(confirm()).getByRole('button', { name: '移除样品组' });
+    ui.rerender(view(6)); // The same array can return after undo; editSeq still changed.
+    fireEvent.click(staleButton);
+    expect(apply).not.toHaveBeenCalled();
+    await resize('1');
+    ui.rerender(view(6, false));
+    expect(count).toBeDisabled();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '减少样品组' })).not.toBeInTheDocument());
+    ui.rerender(view(7, true, '当前附件不支持批量调整'));
+    expect(count).toBeDisabled();
+    expect(screen.getByText('当前附件不支持批量调整')).toBeVisible();
+    ui.rerender(view(8));
+
+    await resize('1');
+    await user.click(within(confirm()).getByRole('button', { name: '移除样品组' }));
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledWith({
+      ...template, rows: [0, 1, 2, 4].map((i) => template.rows[i]),
+    }, template, 8);
+    expect(change).not.toHaveBeenCalled();
+  });
+});
 
 describe('Method Sample Info', () => {
   it('defaults to empty method rows, adds a standard row, and adapts concentration to the role', async () => {

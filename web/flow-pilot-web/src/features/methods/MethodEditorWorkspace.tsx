@@ -361,6 +361,13 @@ export function MethodEditorWorkspace({
   const baseCellCounts = accessoryProfile?.linearCellChangerSlotCounts ?? [];
   const cellCounts = peltier?.enabled && peltier.kind === 'PTCK' && temperature?.controllerKind === 'PTCK'
     ? temperature.linkedCellChangerSlotCounts : baseCellCounts;
+  const invalidResizeHolder = cellChanger?.enabled && (!cellCounts.includes(cellChanger.slotCount)
+    || !cellChanger.enabledSlots.length || new Set(cellChanger.enabledSlots).size !== cellChanger.enabledSlots.length
+    || cellChanger.enabledSlots.some((slot) => !Number.isInteger(slot) || slot < 1 || slot > cellChanger.slotCount)
+    || legacyAutoSampler?.enabled);
+  const invalidResizeSampler = legacyAutoSampler?.enabled && !activeSamplerLayout?.positions.length;
+  const sampleResizeBlock = busy !== null ? '请等待当前操作完成。'
+    : invalidResizeHolder || invalidResizeSampler ? '请先修正当前样品附件或位置配置。' : undefined;
   const accessoryExecutionUnavailable = peltier?.enabled === true
     || cellChanger?.enabled === true || fields.accessories?.legacyAutoSampler?.enabled === true;
 
@@ -947,6 +954,13 @@ export function MethodEditorWorkspace({
             {section === 'samples' && (
               <MethodSampleInfoSection active={visible} value={fields.sampleTemplate} methodType={detail.methodType ?? detail.configuration.methodType}
                 registerPendingEdit={registerPendingEdit}
+                resize={{ editSeq: state.editSeq, blockedReason: sampleResizeBlock, apply: (next, base, editSeq) => {
+                  const current = controller.store.getState();
+                  if (!visible || sampleResizeBlock || current.loadState !== 'ready' || current.busy !== null
+                      || current.editSeq !== editSeq || current.fields.sampleTemplate !== base) return false;
+                  controller.setField('sampleTemplate', next);
+                  return true;
+                } }}
                 onOpenFormat={() => controller.openFormatTable()}
                 formatButtonRef={formatButtonRef}
                 cellSlots={cellChanger?.enabled ? cellChanger.enabledSlots : undefined}

@@ -11,6 +11,7 @@ export const COLUMN_KINDS = [
   { value: 'SampleTag', label: '样品标签' },
 ] as const;
 export const SAMPLE_PATH = 'configuration.sampleTemplate';
+export const MAX_SAMPLE_GROUP_COUNT = 999;
 export const EMPTY_SAMPLE_TEMPLATE: SampleTemplate = { rows: [], columns: [] };
 
 export const sampleGroupId = (row: SampleRow) => row.groupId ?? row.id;
@@ -21,19 +22,85 @@ export const sampleConcentrationMissing = (row: SampleRow) =>
   sampleRoleRequiresConcentration(row.type) && !row.concentration?.trim();
 export const isQuant = (methodType: string) => methodType === 'ScanningQuant' || methodType === 'WavelengthQuant';
 
-function nextSampleName(rows: SampleRow[]) {
+function sampleNameSequence(rows: SampleRow[]) {
   const names = new Set(rows.map((row) => row.sampleId.trim()));
   let counter = 1;
-  while (names.has(`Sample_${counter}`)) counter++;
-  return `Sample_${counter}`;
+  const name = () => 'Sample_' + counter;
+  return () => {
+    while (names.has(name())) counter++;
+    const next = name();
+    counter++;
+    return next;
+  };
+}
+
+const nextSampleName = (rows: SampleRow[]) => sampleNameSequence(rows)();
+
+function newSampleRow(sampleId: string): SampleRow {
+  return {
+    id: crypto.randomUUID(), groupId: null, sampleId,
+    type: 'Sample', description: '', comments: '', concentration: null, factor: '1', values: {},
+  };
 }
 
 export function addSampleRow(template: SampleTemplate) {
-  const row: SampleRow = {
-    id: crypto.randomUUID(), groupId: null, sampleId: nextSampleName(template.rows),
-    type: 'Sample', description: '', comments: '', concentration: null, factor: '1', values: {},
-  };
+  const row = newSampleRow(nextSampleName(template.rows));
   return { row, template: { ...template, rows: [...template.rows, row] } };
+}
+
+const ordinarySampleGroups = (rows: readonly SampleRow[]) =>
+  new Set(rows.filter(({ type }) => type === 'Sample').map(sampleGroupId));
+export const countSampleGroups = (template: SampleTemplate) => ordinarySampleGroups(template.rows).size;
+
+const knownRowFields: ReadonlySet<string> = new Set([
+  'id', 'groupId', 'sampleId', 'type', 'description', 'comments', 'concentration', 'factor', 'values',
+  'cell', 'targetTemperatureCOverride', 'autoSampler', 'sipper',
+] satisfies (keyof SampleRow)[]);
+
+type SampleGroupResizePlan =
+  | { kind: 'invalid'; message: string }
+  | { kind: 'noop' }
+  | { kind: 'grow'; template: SampleTemplate; lastId: string }
+  | { kind: 'shrink'; template: SampleTemplate; removedGroups: number; removedRows: number };
+
+export function planSampleGroupResize(template: SampleTemplate, desired: number): SampleGroupResizePlan {
+  if (!Number.isInteger(desired) || desired < 1 || desired > MAX_SAMPLE_GROUP_COUNT)
+    return { kind: 'invalid', message: '请输入 1–999 的整数样品组数量。' };
+
+  const groupIds = ordinarySampleGroups(template.rows);
+  if (desired === groupIds.size) return { kind: 'noop' };
+
+  // Methods owns editable templates only. Do not guess how unfamiliar runtime or protected row data should be rewritten.
+  if (Object.keys(template).some((key) => key !== 'rows' && key !== 'columns' && key !== 'display') ||
+      template.rows.some((row) => Object.keys(row).some((field) => !knownRowFields.has(field))))
+    return { kind: 'invalid', message: '样品模板包含不受支持的行或表属性，未调整数量。' };
+
+  const names = new Map<string, string>();
+  const ids = new Set<string>();
+  for (const row of template.rows) {
+    if (!row.id || ids.has(row.id))
+      return { kind: 'invalid', message: '存在重复或缺失的行标识，未调整数量。' };
+    ids.add(row.id);
+    const groupId = sampleGroupId(row);
+    if (!groupIds.has(groupId)) continue;
+    const name = row.sampleId.trim();
+    if (row.type !== 'Sample' || names.has(groupId) && names.get(groupId) !== name)
+      return { kind: 'invalid', message: '样品组混用了类型或名称。请修复分组后再调整数量。' };
+    names.set(groupId, name);
+  }
+
+  if (desired > groupIds.size) {
+    const name = sampleNameSequence(template.rows);
+    const added = Array.from({ length: desired - groupIds.size }, () => newSampleRow(name()));
+    return { kind: 'grow', template: { ...template, rows: [...template.rows, ...added] }, lastId: added.at(-1)!.id };
+  }
+
+  const tail = new Set([...groupIds].slice(desired));
+  const rows = template.rows.filter((row) => !tail.has(sampleGroupId(row)));
+  return {
+    kind: 'shrink', template: { ...template, rows },
+    removedGroups: tail.size, removedRows: template.rows.length - rows.length,
+  };
 }
 
 export function editSampleRow(template: SampleTemplate, selected: SampleRow, update: Partial<SampleRow>) {

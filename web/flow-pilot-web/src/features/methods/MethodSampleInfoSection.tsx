@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type Ref } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type HTMLAttributes, type Ref } from 'react';
 import Alert from '@mui/material/Alert';
 import Dialog from '@mui/material/Dialog';
 import DialogTitle from '@mui/material/DialogTitle';
@@ -22,7 +22,8 @@ import TextField, { type TextFieldProps } from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import {
   addSampleRow, changeSampleGroup, COLUMN_KINDS, duplicateSampleGroup, editSampleRow, EMPTY_SAMPLE_TEMPLATE, isQuant, isRepeatable,
-  moveSampleGroup, removeSampleColumn, removeSampleGroup, SAMPLE_PATH, SAMPLE_TYPES, sampleConcentrationMissing, sampleGroupId, sampleRoleRequiresConcentration,
+  countSampleGroups, MAX_SAMPLE_GROUP_COUNT, moveSampleGroup, planSampleGroupResize, removeSampleColumn, removeSampleGroup,
+  SAMPLE_PATH, SAMPLE_TYPES, sampleConcentrationMissing, sampleGroupId, sampleRoleRequiresConcentration,
   type SampleColumn, type SampleRow, type SampleTemplate,
 } from './methodSampleTemplate';
 import { sipperColumnId, sipperRowColumns, sipperRowField, sampleSipperValue, withSipperRowValue, type SipperSettings } from './methodFluidics';
@@ -34,6 +35,12 @@ import { planSamplePaste, samplePasteColumns, SAMPLE_PASTE_MAX_CHARS, type Paste
 
 import { resolveMethodIssueTarget, type MethodIssueLocation } from './MethodIssuesInspector';
 
+type SampleResizeContext = {
+  editSeq: number;
+  blockedReason?: string;
+  apply: (next: SampleTemplate, base: SampleTemplate | null | undefined, editSeq: number) => boolean;
+};
+
 interface SampleInfoProps {
   value?: SampleTemplate | null;
   sipper?: SipperSettings;
@@ -41,6 +48,7 @@ interface SampleInfoProps {
   targetTemperature?: number | null;
   cellSlots?: readonly number[];
   methodType: string;
+  resize?: SampleResizeContext;
   active?: boolean;
   onOpenFormat?: () => void;
   formatButtonRef?: Ref<HTMLButtonElement>;
@@ -50,7 +58,7 @@ interface SampleInfoProps {
   registerPendingEdit?: (commit: () => void) => () => void;
 }
 
-export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTemperature, autoSampler, sipper, active = true, onChange, onOpenFormat, formatButtonRef, fieldErrors = {}, locate, registerPendingEdit }: SampleInfoProps) {
+export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTemperature, autoSampler, sipper, active = true, onChange, onOpenFormat, formatButtonRef, fieldErrors = {}, locate, registerPendingEdit, resize }: SampleInfoProps) {
   const { rows, columns } = value ?? EMPTY_SAMPLE_TEMPLATE;
   const template = value ?? EMPTY_SAMPLE_TEMPLATE;
   const readOnly = !onChange;
@@ -59,6 +67,23 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   const ref = useRef<HTMLDivElement>(null);
   const [rowId, setRowId] = useState<string>();
   const [columnId, setColumnId] = useState<string>();
+  const resizeTitleId = useId();
+  const sampleCountInput = useRef<HTMLInputElement>(null);
+  const [countDraft, setCountDraft] = useState<string>();
+  const [countError, setCountError] = useState<string>();
+  const [resizePending, setResizePending] = useState<{
+    base: SampleInfoProps['value'];
+    editSeq: number;
+    plan: Extract<ReturnType<typeof planSampleGroupResize>, { kind: 'shrink' }>;
+  }>();
+  const count = resize ? countSampleGroups(template) : 0;
+  const canResize = active && !readOnly && !!resize && !resize.blockedReason;
+  const canConfirmResize = canResize && !!resizePending && resizePending.base === value && resizePending.editSeq === resize.editSeq;
+  useLayoutEffect(() => {
+    setCountDraft(undefined);
+    setCountError(undefined);
+    setResizePending(undefined);
+  }, [active, value, resize?.editSeq, resize?.blockedReason]);
   const sampleColumns = samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, !!sipper);
   const displayColumns = projectSampleColumns(sampleColumns, template.display);
   const displayById = new Map(template.display?.columns.map((item) => [item.columnId, item]));
@@ -177,6 +202,26 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   function selectRow(id?: string) {
     setColumnId(undefined);
     setRowId(id);
+  }
+
+  function commitSampleCount(raw: string) {
+    setCountDraft(undefined);
+    setCountError(undefined);
+    if (!canResize) return;
+    // Reject browser spellings such as a fractional or exponent count instead of interpreting them as a resize.
+    const desired = /^[0-9]+$/u.test(raw) ? Number(raw) : NaN;
+    const plan = planSampleGroupResize(template, desired);
+    if (plan.kind === 'invalid') setCountError(plan.message);
+    else if (plan.kind === 'shrink') setResizePending({ base: value, editSeq: resize.editSeq, plan });
+    else if (plan.kind === 'grow' && resize.apply(plan.template, value, resize.editSeq)) selectRow(plan.lastId);
+  }
+
+  function confirmSampleResize() {
+    if (!canConfirmResize) return;
+    const { base, editSeq, plan } = resizePending;
+    if (resize.apply(plan.template, base, editSeq) && row && !plan.template.rows.includes(row))
+      selectRow(plan.template.rows[Math.min(rowIndex, plan.template.rows.length - 1)]?.id);
+    setResizePending(undefined);
   }
 
   function duplicate() {
@@ -320,6 +365,30 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
       }}>
         <Stack spacing={1.25} sx={{ minWidth: 0 }}>
           {!readOnly && <Stack direction="row" sx={{ gap: 0.75, flexWrap: 'wrap' }}>
+            {resize && <TextField
+              inputRef={sampleCountInput} type="number" label="样品组数量" size="small"
+              value={countDraft ?? count} disabled={!canResize} error={!!countError}
+              helperText={countError ?? resize.blockedReason ?? (countDraft !== undefined ? 'Enter 确认，Esc 取消。' : undefined)}
+              onChange={(event) => { setCountDraft(event.target.value); setCountError(undefined); }}
+              onBlur={(event) => {
+                if (countDraft === undefined) return;
+                const pane = event.currentTarget.closest('[role="tabpanel"]');
+                if (pane && event.relatedTarget && !pane.contains(event.relatedTarget)) {
+                  setCountDraft(undefined); // Moving to another document does not apply a quantity.
+                  return;
+                }
+                commitSampleCount(countDraft);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') { event.preventDefault(); sampleCountInput.current?.blur(); }
+                if (event.key === 'Escape') { event.preventDefault(); setCountDraft(undefined); setCountError(undefined); }
+              }}
+              slotProps={{ htmlInput: {
+                min: 1, max: MAX_SAMPLE_GROUP_COUNT, step: 1,
+                // Do not run document Save/Save As/Undo while this text still needs Enter or Escape.
+                ...(countDraft !== undefined ? { 'data-document-shortcuts': 'local' } : {}),
+              } }}
+              sx={{ width: countError || resize.blockedReason ? 200 : 105 }} />}
             <Button size="small" variant="outlined" onClick={addRow}>新增样品行</Button>
             <Button size="small" variant="outlined" disabled={!row} onClick={duplicate}>复制</Button>
             <Button size="small" variant="outlined" aria-label="上移样品组" disabled={!row || selectedGroupIndex < 1}
@@ -522,6 +591,19 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
           {!row && !column && <Typography variant="body2" color="text.secondary">选中样品或列标题查看详情。</Typography>}
         </Stack>
       </Box>
+      <Dialog open={!!canConfirmResize} onClose={() => setResizePending(undefined)}
+        aria-labelledby={resizeTitleId} maxWidth="xs" fullWidth
+        slotProps={{ transition: { onExited: () => { if (canResize) sampleCountInput.current?.focus(); } } }}>
+        <DialogTitle id={resizeTitleId}>减少样品组</DialogTitle>
+        <DialogContent>
+          <Typography>将移除末尾 {resizePending?.plan.removedGroups} 个 Sample 组，共 {resizePending?.plan.removedRows} 行及其已填写的数据。</Typography>
+          <Typography color="text.secondary">其他组和样品顺序不变。此草稿操作可以撤销。</Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setResizePending(undefined)} autoFocus>取消</Button>
+          <Button onClick={confirmSampleResize} disabled={!canConfirmResize} color="error" variant="contained">移除样品组</Button>
+        </DialogActions>
+      </Dialog>
       <Dialog open={active && !!pasteDialog} onClose={closePasteDialog} aria-labelledby="sample-paste-title" maxWidth="sm" fullWidth>
         <DialogTitle id="sample-paste-title">{pasteReview ? '查看原始粘贴内容' : '从 Excel / CSV 粘贴'}</DialogTitle>
         <Box component="form" onSubmit={(event) => {
