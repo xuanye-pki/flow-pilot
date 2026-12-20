@@ -152,6 +152,22 @@ describe('Quant calibration conflict rows', () => {
   }
 
   it.each(['ScanningQuant', 'WavelengthQuant'] as const)(
+    'shows the persisted sample preparation mode even when the sample rows match (%s)', (type) => {
+      const base = fixture(type);
+      const remote: EditableMethodDetail = { ...base, draftVersion: 2, configuration: { ...base.configuration,
+        sampleTemplate: { ...base.configuration.sampleTemplate!, preparationMode: 'Concentration' },
+      } };
+      const local = fieldsFromDetail(base);
+      const changed = buildConflictComparisonRows(base, remote, local, capabilities).filter(row => row.hasDiff);
+      expect(changed).toEqual([expect.objectContaining({
+        key: 'preparationMode', label: '样品制备方式', baseValue: '手工浓度', serverValue: '手工浓度（保留制备配置）',
+        workingValue: '手工浓度', serverChanged: true, workingChanged: false,
+      })]);
+      expect(buildConflictComparisonRows(remote, remote, fieldsFromDetail(remote), capabilities).filter(row => row.hasDiff)).toEqual([]);
+    },
+  );
+
+  it.each(['ScanningQuant', 'WavelengthQuant'] as const)(
     'keeps exact server/local/base thresholds and unfinished responses on the same repeated-name UUID (%s)',
     (type) => {
       const base = fixture(type, savedCalibration);

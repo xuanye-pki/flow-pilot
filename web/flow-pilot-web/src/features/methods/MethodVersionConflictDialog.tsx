@@ -281,7 +281,7 @@ export function buildConflictComparisonRows(
         f.sampleTemplate?.preparationMode === 'DissolvedSolid' ? '溶解固体' :
         f.sampleTemplate?.preparationMode === 'Concentration' ? '手工浓度（保留制备配置）' : '手工浓度',
     }] : []),
-    ...(localBase.configuration.methodType === 'ThermalDenaturation' ? [{
+    ...(localBase.configuration.methodType === 'ScanningQuant' ? [] : localBase.configuration.methodType === 'ThermalDenaturation' ? [{
       key: 'thermalWavelength', label: '采集波长', numeric: true,
       format: (f: MethodFormFields) => formatWavelengthValue(f.thermalWavelengthInput ?? ''),
     }] : (localBase.configuration.methodType === 'WavelengthProgram' || localBase.configuration.methodType === 'WavelengthQuant') ? [{
@@ -321,7 +321,6 @@ export function buildConflictComparisonRows(
   ];
 
   if (localBase.configuration.methodType === 'ScanningQuant') {
-    specs.splice(2, specs.length - 2);
     for (const [key, label] of [
       ['startWavelengthInput', '起始波长 (nm)'], ['endWavelengthInput', '结束波长 (nm)'], ['intervalInput', '采点间隔 (nm)'],
     ] as const) specs.push({ key, label, numeric: true, format: f => formatOptionalText(f[key]) });
