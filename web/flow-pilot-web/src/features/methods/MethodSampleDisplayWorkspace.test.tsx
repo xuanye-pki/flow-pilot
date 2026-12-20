@@ -40,6 +40,26 @@ function dragColumn(from: string) {
 }
 
 describe('Format Table workspace', () => {
+  it.each(['factor', 'removed-column'])('opens untouched with the requested existing column (%s)', (initialColumnId) => {
+    const props = fixture();
+    const template = { ...props.template, display: { columns: [
+      { columnId: 'sampleId' }, { columnId: 'type' }, { columnId: 'factor', hidden: true },
+    ] } };
+    render(<MethodSampleDisplayWorkspace {...props} template={template} initialColumnId={initialColumnId} />);
+    const list = within(screen.getByRole('list', { name: '列顺序' }));
+    const factor = list.getByRole('button', { name: '因子（已隐藏）' });
+    if (initialColumnId === 'factor') {
+      expect(factor).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByRole('checkbox', { name: '显示此列' })).not.toBeChecked();
+    } else {
+      expect(factor).toHaveAttribute('aria-pressed', 'false');
+      expect(columnRows()[0]).toContainElement(list.getByRole('button', { pressed: true }));
+    }
+    expect(screen.getByRole('button', { name: '应用格式' })).toBeDisabled();
+    expect(props.onDirty).not.toHaveBeenCalled();
+    expect(props.onApply).not.toHaveBeenCalled();
+  });
+
   it.each(['Scan', 'WavelengthProgram', 'ThermalDenaturation'])('hides the Factor column as display only in %s', async (methodType) => {
     const user = userEvent.setup();
     const props = fixture();

@@ -59,7 +59,7 @@ interface SampleInfoProps {
   groupAppend?: { blockedReason?: string; apply: (base: SampleTemplate, selected: SampleRow) => SampleRow | undefined };
   inspectorDock?: { target: HTMLDivElement | null; selected: boolean; open: () => void };
   active?: boolean;
-  onOpenFormat?: () => void;
+  onOpenFormat?: (initialColumnId?: string) => void;
   formatButtonRef?: Ref<HTMLButtonElement>;
   onChange?: (value: SampleTemplate) => void;
   fieldErrors?: Record<string, string>;
@@ -103,6 +103,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   useLayoutEffect(() => { setAppendError(false); }, [active, value, rowId, groupAppend?.blockedReason]);
   const sampleColumns = samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, !!sipper);
   const displayColumns = projectSampleColumns(sampleColumns, template.display);
+  const displayed = new Set(displayColumns.map(({ id }) => id));
   const displayById = new Map(template.display?.columns.map((item) => [item.columnId, item]));
   const [pasteDialog, setPasteDialog] = useState<{ anchor: SamplePasteAnchor; attachmentColumns: string }>();
   const [pasteDraft, setPasteDraft] = useState('');
@@ -131,12 +132,20 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   const activeRowPath = row ? `${SAMPLE_PATH}.rows[${rowIndex}]` : '';
   const activeColumnPath = column ? `${SAMPLE_PATH}.columns[${columnIndex}]` : '';
   const issueTarget = locate?.target;
-  const issueGridColumn = inspectorActive && !readOnly && issueTarget?.kind === 'row'
-    && issueTarget.id === rowId && issueTarget.id === row?.id
+  const currentRowIssue = inspectorActive && !readOnly && issueTarget?.kind === 'row'
+    && issueTarget.id === rowId && issueTarget.id === row?.id ? issueTarget : undefined;
+  const issueGridColumn = currentRowIssue
     ? displayColumns.find((item) => (configurableSampleColumn(item) || item.id === SAMPLE_TEMPERATURE)
-      && issueTarget.field === (item.custom ? `values.${item.id}` : item.id)
+      && currentRowIssue.field === (item.custom ? `values.${item.id}` : item.id)
       && !(dissolved && item.id === 'concentration'))
     : undefined;
+  const currentIssuePath = currentRowIssue ? `${activeRowPath}.${currentRowIssue.field}` : undefined;
+  const hiddenIssueMessage = currentIssuePath && currentIssuePath === locate?.path ? fieldErrors[currentIssuePath] : undefined;
+  const hiddenIssueColumn = hiddenIssueMessage && currentRowIssue
+    ? sampleColumns.find((item) => (item.custom || item.id === 'description' || item.id === 'comments' || item.id === 'factor')
+      && !displayed.has(item.id) && currentRowIssue.field === (item.custom ? `values.${item.id}` : item.id))
+    : undefined;
+  const hiddenIssueColumnId = hiddenIssueColumn?.id;
   const pendingFocus = useRef<MethodIssueLocation | null>(null);
   const receivedLocate = useRef<MethodIssueLocation | undefined>(undefined);
   const groups = new Map<string, string[]>();
@@ -191,10 +200,12 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
       ref.current?.querySelector<HTMLElement>('[data-sample-preparation-format]')?.focus();
       return;
     }
+    // The hidden field has no DOM target. Keep the operator on the requested row, not its neighbor.
+    const focusPath = hiddenIssueColumnId ? `${activeRowPath}.sampleId` : path;
     const target = Array.from(inspectorRef.current?.querySelectorAll<HTMLElement>('[data-sample-field]') ?? [])
-      .find((element) => element.dataset.sampleField === path) ?? ref.current;
+      .find((element) => element.dataset.sampleField === focusPath) ?? ref.current;
     target?.focus();
-  }, [inspectorActive, locate, rows, columns, row?.id, column?.id, activeRowPath, activeColumnPath]);
+  }, [inspectorActive, locate, rows, columns, row?.id, column?.id, activeRowPath, activeColumnPath, hiddenIssueColumnId]);
 
   function feedback(path: string) {
     return fieldErrors[path] ? { error: true, helperText: fieldErrors[path] } : {};
@@ -396,7 +407,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
         <Typography variant="h2">{readOnly ? '冻结的样品信息' : '样品信息'}</Typography>
         <Typography variant="body2" color="text.secondary">{rows.length} 行 · 可选默认样品</Typography>
         {readOnly && onOpenFormat &&
-          <Button ref={formatButtonRef} size="small" variant="outlined" onClick={onOpenFormat}>Format Table</Button>}
+          <Button ref={formatButtonRef} size="small" variant="outlined" onClick={() => onOpenFormat()}>Format Table</Button>}
       </Stack>
       <Box sx={{
         display: 'grid', alignItems: 'start', gap: 1.5, gridTemplateColumns: 'minmax(0, 1fr)',
@@ -451,7 +462,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             <Button size="small" variant="outlined" onClick={addColumn}>新增自定义列</Button>
             {inspectorDock && <Button size="small" variant="outlined" color="inherit"
               startIcon={<ViewSidebarOutlinedIcon />} onClick={inspectorDock.open}>检查器</Button>}
-            {onOpenFormat && <Button data-sample-preparation-format ref={formatButtonRef} size="small" variant="outlined" onClick={onOpenFormat}>Format Table</Button>}
+            {onOpenFormat && <Button data-sample-preparation-format ref={formatButtonRef} size="small" variant="outlined" onClick={() => onOpenFormat()}>Format Table</Button>}
           </Stack>}
           {appendError && <Alert severity="warning">未新增组内样品行。请检查分组或重新选择当前样品。</Alert>}
           {dissolved && <Typography variant="caption" color="text.secondary">
@@ -556,6 +567,11 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             </Button>}
           </Stack>
           {row && <>
+            {hiddenIssueColumn && <Alert severity="warning">
+              “{hiddenIssueColumn.title}”列已隐藏。{hiddenIssueMessage}
+              {onOpenFormat && <Button size="small" color="inherit" sx={{ mt: 0.5, display: 'block', textAlign: 'start' }}
+                onClick={() => onOpenFormat(hiddenIssueColumn.id)}>在 Format Table 中查看此列</Button>}
+            </Alert>}
             {input('样品名称', `${activeRowPath}.sampleId`, { required: true, value: row.sampleId,
               onChange: (e) => onChange?.(editSampleRow(template, row, { sampleId: e.target.value })) })}
             {input('样品类型', `${activeRowPath}.type`, { select: true, value: row.type,
@@ -571,7 +587,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                   .map(([id, item]) => <MenuItem key={id} value={id}>{item.sampleId}</MenuItem>),
               ],
             })}
-            {input('样品说明', `${activeRowPath}.description`, { value: row.description ?? '',
+            {displayed.has('description') && input('样品说明', `${activeRowPath}.description`, { value: row.description ?? '',
               onChange: (e) => onChange?.(editSampleRow(template, row, { description: e.target.value })) })}
             {quantified && (!dissolved || fieldErrors[`${activeRowPath}.concentration`]) && input(dissolved ? '手工浓度（保留值）' : '浓度', `${activeRowPath}.concentration`, {
               required: sampleRoleRequiresConcentration(row.type), value: row.concentration ?? '',
@@ -603,7 +619,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             {dissolved && <Typography variant="body2" color="text.secondary">
               浓度 (mg/mL)：{effectiveConcentrations?.[row.id] ?? '—'}
             </Typography>}
-            {factorVisible && input('因子', `${activeRowPath}.factor`, { value: row.factor ?? '',
+            {displayed.has('factor') && input('因子', `${activeRowPath}.factor`, { value: row.factor ?? '',
               onChange: (e) => onChange?.(editSampleRow(template, row, { factor: e.target.value || null })) })}
             {cellSlots && input('池架槽位', `${activeRowPath}.cell`, {
               select: true, required: true, value: String(row.cell ?? ''),
@@ -637,9 +653,9 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
               value: sampleSipperValue(row, field), placeholder: sipper[methodField] == null ? '默认' : `默认 · ${sipper[methodField]} s`,
               onChange: (event) => editGridCell(row, sipperColumnId(field), event.target.value),
             }))}
-            {input('备注', `${activeRowPath}.comments`, { value: row.comments ?? '',
+            {displayed.has('comments') && input('备注', `${activeRowPath}.comments`, { value: row.comments ?? '',
               onChange: (e) => onChange?.(editSampleRow(template, row, { comments: e.target.value })) })}
-            {columns.map((field, i) => input(field.name || `未命名列 ${i + 1}`, `${activeRowPath}.values.${field.id}`, {
+            {columns.map((field, i) => displayed.has(field.id) && input(field.name || `未命名列 ${i + 1}`, `${activeRowPath}.values.${field.id}`, {
               required: field.required, value: row.values[field.id] ?? '', select: field.fieldType === 'Enum',
               onChange: (e) => onChange?.(editSampleRow(template, row, { values: { ...row.values, [field.id]: e.target.value || null } })),
               children: field.fieldType === 'Enum' ? [

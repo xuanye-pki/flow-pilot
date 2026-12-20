@@ -178,7 +178,7 @@ export interface MethodEditorState {
   fields: MethodFormFields;
   editSeq: number;
   equationText: EquationTextDraft | null;
-  formatTable: { base: SampleTemplate | null | undefined; dirty: boolean; notice?: string } | null;
+  formatTable: { base: SampleTemplate | null | undefined; dirty: boolean; notice?: string; initialColumnId?: string } | null;
   undoStack: readonly MethodFormFields[];
   redoStack: readonly MethodFormFields[];
   busy: 'save' | 'validate' | 'publish' | 'reload' | 'saveAsNew' | null;
@@ -905,11 +905,12 @@ export function createMethodEditorController(
     applyFields(nextFields, intervalAdjustment);
   }
 
-  function openFormatTable(): boolean {
+  function openFormatTable(issue?: { columnId: string; editSeq: number }): boolean {
     commitPendingEdit();
     const state = store.getState();
-    if (state.loadState !== 'ready' || state.busy !== null || state.formatTable || state.equationText || isStagedPreparedClone(state.detail)) return false;
-    store.setState({ formatTable: { base: state.fields.sampleTemplate, dirty: false } });
+    if (state.loadState !== 'ready' || state.busy !== null || state.formatTable || state.equationText ||
+        isStagedPreparedClone(state.detail) || (issue && issue.editSeq !== state.editSeq)) return false;
+    store.setState({ formatTable: { base: state.fields.sampleTemplate, dirty: false, initialColumnId: issue?.columnId } });
     return true;
   }
 

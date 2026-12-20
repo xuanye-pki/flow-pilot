@@ -603,6 +603,7 @@ export function MethodEditorWorkspace({
       active={visible}
       stale={formatTable.base !== fields.sampleTemplate}
       notice={formatTable.notice}
+      initialColumnId={formatTable.initialColumnId}
       template={fields.sampleTemplate ?? EMPTY_SAMPLE_TEMPLATE}
       methodName={fields.name.trim() || detail.name}
       methodType={detail.configuration.methodType}
@@ -1061,7 +1062,9 @@ export function MethodEditorWorkspace({
                   controller.setField('sampleTemplate', next);
                   return true;
                 } }}
-                onOpenFormat={() => controller.openFormatTable()}
+                onOpenFormat={(columnId) => {
+                  if (visible) controller.openFormatTable(columnId ? { columnId, editSeq: state.editSeq } : undefined);
+                }}
                 formatButtonRef={formatButtonRef}
                 cellSlots={cellChanger?.enabled ? cellChanger.enabledSlots : undefined}
                 sipper={activeSipperSettings}

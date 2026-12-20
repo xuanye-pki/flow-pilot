@@ -818,6 +818,34 @@ describe('methodEditorStore', () => {
     expect(controller.session.closeState()).toBe('clean');
   });
 
+  it('opens Format for the exact current issue editSeq but refuses a target invalidated by an inline edit', async () => {
+    const source = makeMethodDetail();
+    const { template } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    source.configuration.sampleTemplate = { ...template, display: { columns: [{ columnId: 'factor', hidden: true }] } };
+    const api: MethodApiClient = {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(async () => source), create: vi.fn(),
+      list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    };
+    const controller = createMethodEditorController(source.methodId, api);
+    await controller.load();
+    const issue = { columnId: 'factor', editSeq: controller.store.getState().editSeq };
+    const stopInline = controller.registerPendingEdit(() => controller.setField('description', 'New raw inline edit'));
+    expect(controller.openFormatTable(issue)).toBe(false);
+    stopInline();
+    expect(controller.store.getState().fields.description).toBe('New raw inline edit');
+    expect(controller.store.getState().formatTable).toBeNull();
+    const current = controller.store.getState();
+    expect(controller.openFormatTable({ ...issue, editSeq: current.editSeq })).toBe(true);
+    expect(controller.store.getState().formatTable).toEqual({
+      base: source.configuration.sampleTemplate, dirty: false, initialColumnId: 'factor',
+    });
+    expect(controller.finishFormatTable()).toBe(true);
+    expect(controller.store.getState().fields.sampleTemplate).toBe(current.fields.sampleTemplate);
+    expect(controller.store.getState().undoStack).toEqual(current.undoStack);
+    expect(api.saveDraft).not.toHaveBeenCalled();
+    expect(api.validate).not.toHaveBeenCalled();
+  });
+
   it.each(['ScanningQuant', 'WavelengthQuant'] as const)(
     'copies untouched manual %s calibration verbatim, but still parses explicit changes', async methodType => {
       const [a, b, waveId] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];

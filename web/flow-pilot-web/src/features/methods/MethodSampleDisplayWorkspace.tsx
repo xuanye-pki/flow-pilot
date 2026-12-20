@@ -45,6 +45,7 @@ function isPending(initial: DraftColumn[], draft: DraftColumn[]) {
 
 type Props = {
   active: boolean;
+  initialColumnId?: string;
   methodName: string;
   methodType: string;
   template: SampleTemplate;
@@ -61,7 +62,7 @@ type Props = {
 );
 
 export function MethodSampleDisplayWorkspace({
-  active, stale, notice, frozenRevision, methodName, methodType, template, sipper, autoSampler, targetTemperature, cellSlots, preparation,
+  active, stale, notice, frozenRevision, methodName, methodType, template, sipper, autoSampler, targetTemperature, cellSlots, preparation, initialColumnId,
   onDirty, onApply, onClose,
 }: Props) {
   const readOnly = frozenRevision !== undefined;
@@ -70,7 +71,8 @@ export function MethodSampleDisplayWorkspace({
   const columns = samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, sipper);
   const [initial] = useState(() => initialize(columns, template.display));
   const [draft, setDraft] = useState(initial);
-  const [selected, setSelected] = useState(initial[0]?.columnId ?? '');
+  const [selected, setSelected] = useState(() => initial.find(({ columnId }) => columnId === initialColumnId)?.columnId
+    ?? initial[0]?.columnId ?? '');
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const draggedColumn = useRef<string>(undefined);
   const [dropColumn, setDropColumn] = useState<string>();

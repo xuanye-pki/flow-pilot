@@ -317,7 +317,8 @@ describe('Method Sample Info', () => {
     const ui = render(<MethodSampleInfoSection {...props}
       value={{ ...template, display: { columns: [{ columnId: 'description', hidden: true }] } }}
       locate={request('description')} />);
-    expect(screen.getByRole('textbox', { name: '样品说明' })).toHaveFocus();
+    expect(screen.queryByRole('textbox', { name: '样品说明' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('样品信息编辑器')).toHaveFocus();
     absent();
     ui.rerender(<MethodSampleInfoSection {...props} value={template} locate={request('factor', 'missing-row')} />);
     absent();
@@ -329,6 +330,46 @@ describe('Method Sample Info', () => {
       methodType="WavelengthQuant" locate={request('concentration')} />);
     absent();
     expect(props.onChange).not.toHaveBeenCalled();
+  });
+
+  it('omits hidden ordinary inputs and locates an exact hidden Lot error without changing its raw data', async () => {
+    const user = userEvent.setup();
+    const first = addSampleRow(EMPTY_SAMPLE_TEMPLATE), second = addSampleRow(first.template);
+    const id = '3b20e250-cc53-4e37-9beb-23be9874782a';
+    const value = {
+      ...second.template,
+      rows: [
+        { ...first.row, values: { [id]: 'Beta' } },
+        { ...second.row, description: 'raw description', comments: 'raw note', factor: '-0.0000', values: { [id]: 'Alpha' } },
+      ],
+      columns: [{ id, name: 'Lot', kind: 'TextSelection', fieldType: 'Enum', unit: null, required: false, choices: ['Beta'] }],
+      display: { columns: ['description', 'comments', 'factor', id].map((columnId) => ({ columnId, hidden: true })) },
+    };
+    const snapshot = JSON.stringify(value);
+    const path = `${SAMPLE_PATH}.rows[1].values.${id}`;
+    const locate = { path, target: { kind: 'row', id: second.row.id, field: `values.${id}` } } as const;
+    const onOpenFormat = vi.fn(), onChange = vi.fn();
+    const props = { value, methodType: 'Scan', locate, onOpenFormat, onChange, fieldErrors: { [path]: '检查 Lot 的选项。' } };
+    const view = render(<MethodSampleInfoSection {...props} />);
+    const hiddenAction = '在 Format Table 中查看此列';
+    expect(screen.getByRole('textbox', { name: '样品名称' })).toHaveValue(second.row.sampleId);
+    expect(screen.getByRole('textbox', { name: '样品名称' })).toHaveFocus();
+    expect(screen.getByRole('combobox', { name: '样品类型' })).toBeVisible();
+    for (const name of ['样品说明', '备注', '因子']) expect(screen.queryByRole('textbox', { name })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Lot' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: hiddenAction }));
+    expect(onOpenFormat.mock.calls).toEqual([[id]]);
+
+    view.rerender(<MethodSampleInfoSection {...props} fieldErrors={{}} />);
+    expect(screen.queryByRole('button', { name: hiddenAction })).not.toBeInTheDocument();
+    view.rerender(<MethodSampleInfoSection {...props} locate={{ path, target: { ...locate.target, id: 'deleted-row' } }} />);
+    expect(screen.getByLabelText('样品信息编辑器')).toHaveFocus();
+    expect(screen.queryByRole('button', { name: hiddenAction })).not.toBeInTheDocument();
+    view.rerender(<MethodSampleInfoSection {...props} onChange={undefined} />);
+    expect(screen.queryByRole('button', { name: hiddenAction })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Lot' })).not.toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(JSON.stringify(value)).toBe(snapshot);
   });
 
   it('hides dormant Routine values, then focuses the exact invalid row; zero is not inheritance', () => {
