@@ -107,15 +107,15 @@ export function TimeDriveSchedulePreview({ fields, native, onChange }: Pick<Prop
   const position = (time: bigint) => Number(time) / Number(plan.end) * 100;
   const samplePosition = (index: number) => `${position(BigInt(index) * plan.step)}%`;
   const sampleText = (index: number) => `${durationInUnit(scheduledTime(schedule.step, index), unit)} ${unit}`;
+  const nearestSample = (time: bigint) => Math.min(max, Number((2n * time + plan.step) / (2n * plan.step)));
   function visibleSamples(first: number, last: number) {
     const count = Math.min(last - first + 1, 25);
     return Array.from({ length: count }, (_, index) => first + (count === 1 ? 0 : Math.round(index * (last - first) / (count - 1))));
   }
 
-  function range(start: TimeField, end: TimeField, label: string, from: bigint, to: bigint, minimum = 1) {
-    const index = (time: bigint) => Math.min(max, Number((2n * time + plan.step) / (2n * plan.step)));
+  function range(start: TimeField, end: TimeField, label: string, value: number | number[], minimum = 1) {
     return <><Slider size="small" min={0} max={max} step={1} disableSwap sx={{ width: samplePosition(max) }}
-      value={start === end ? index(from) : [index(from), index(to)]}
+      value={value}
       getAriaLabel={thumb => `${label}${start === end ? '' : thumb === 0 ? '起点' : '终点'}`}
       getAriaValueText={sampleText} valueLabelFormat={sampleText} valueLabelDisplay="auto"
       onChange={(_, value, thumb) => {
@@ -143,6 +143,8 @@ export function TimeDriveSchedulePreview({ fields, native, onChange }: Pick<Prop
   function window(start: TimeField, end: TimeField, minimum: number, label: string, axisLabel: string, color: 'primary.main' | 'info.main') {
     const selected = readRateWindow(fields.values[start], fields.values[end], plan, minimum);
     const valid = selected.status === 'valid';
+    // Do not collapse previously separate touch handles onto a single included tick.
+    const distinctTicks = valid && selected.first !== selected.last;
     return <Stack spacing={0.5}>
       <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <Typography variant="caption">{label}</Typography>
@@ -165,7 +167,8 @@ export function TimeDriveSchedulePreview({ fields, native, onChange }: Pick<Prop
         </Typography>
       </>}
       {(selected.status === 'valid' || selected.status === 'too-few') &&
-        range(start, end, axisLabel, selected.start, selected.end, minimum)}
+        range(start, end, axisLabel, distinctTicks ? [selected.first, selected.last]
+          : [nearestSample(selected.start), nearestSample(selected.end)], minimum)}
     </Stack>;
   }
 
@@ -198,7 +201,7 @@ export function TimeDriveSchedulePreview({ fields, native, onChange }: Pick<Prop
           {durationInUnit(fields.values['rate.endpointSeconds'], unit)} {unit}
           {manual % plan.step !== 0n && ' · 不在计划采样点上'}
         </Typography>
-        {range('rate.endpointSeconds', 'rate.endpointSeconds', '终点轴', manual, manual)}
+        {range('rate.endpointSeconds', 'rate.endpointSeconds', '终点轴', nearestSample(manual))}
       </> : <Typography variant="caption" color="error.main">终点无效</Typography>}
     </Stack>}
     {onChange && active.baseline && window('rate.baselineStartSeconds', 'rate.baselineEndSeconds', 1, '基线区间', '基线轴', 'info.main')}

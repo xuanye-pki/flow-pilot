@@ -33,6 +33,57 @@ describe('Time Drive plan and Rate ranges', () => {
     expect(start).toHaveAttribute('aria-valuetext', '20 s');
   });
 
+  it('projects distinct included ticks while preserving one-point baseline repair handles and exact raw fields', () => {
+    const slopeStart = '0.0010000000000000000000007';
+    const slopeEnd = '29.9990000000000000000000007';
+    const baselineStart = '0.0020000000000000000000007';
+    const baselineEnd = '19.9000000000000000000000007';
+    const raw = timeDriveFieldsFromConfiguration({
+      ...method, rate: { mode: 'Slope', startSeconds: Number(slopeStart), endSeconds: Number(slopeEnd),
+        useBaseline: true, baselineStartSeconds: Number(baselineStart), baselineEndSeconds: Number(baselineEnd) },
+    }, [
+      { field: 'rate.startSeconds', text: slopeStart }, { field: 'rate.endSeconds', text: slopeEnd },
+      { field: 'rate.baselineStartSeconds', text: baselineStart }, { field: 'rate.baselineEndSeconds', text: baselineEnd },
+    ]);
+    const change = vi.fn();
+    const { rerender } = render(<TimeDriveSchedulePreview native={false} fields={raw} onChange={change} />);
+    const slopeFirst = screen.getByRole('slider', { name: '斜率轴起点' });
+    const slopeLast = screen.getByRole('slider', { name: '斜率轴终点' });
+    const baselineFirst = screen.getByRole('slider', { name: '基线轴起点' });
+    const baselineLast = screen.getByRole('slider', { name: '基线轴终点' });
+    expect(screen.getByText('10 s – 20 s')).toBeVisible();
+    expect(screen.getByText('1 个计划点')).toBeVisible();
+    expect(slopeFirst).toHaveAttribute('aria-valuenow', '1');
+    expect(slopeFirst).toHaveAttribute('aria-valuetext', '10 s');
+    expect(slopeLast).toHaveAttribute('aria-valuenow', '2');
+    expect(slopeLast).toHaveAttribute('aria-valuetext', '20 s');
+    expect(baselineFirst).toHaveAttribute('aria-valuetext', '0 s');
+    expect(baselineLast).toHaveAttribute('aria-valuetext', '20 s');
+    expect(change).not.toHaveBeenCalled();
+
+    baselineLast.focus();
+    fireEvent.change(baselineLast, { target: { value: '3' } });
+    expect(change).toHaveBeenCalledExactlyOnceWith({ ...raw, values: { ...raw.values, 'rate.baselineEndSeconds': '30' } });
+    expect(baselineLast).toHaveFocus();
+    rerender(<TimeDriveSchedulePreview native={false} fields={change.mock.calls[0][0]} onChange={change} />);
+    expect(baselineFirst).toHaveAttribute('aria-valuetext', '10 s');
+    expect(baselineLast).toHaveAttribute('aria-valuetext', '30 s');
+    rerender(<TimeDriveSchedulePreview native={false} fields={raw} onChange={change} />);
+    expect(baselineFirst).toHaveAttribute('aria-valuetext', '0 s');
+    expect(baselineLast).toHaveAttribute('aria-valuetext', '20 s');
+    expect(change).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps nearest-thumb repair for a slope with too few scheduled points', () => {
+    const fields = timeDriveFieldsFromConfiguration({ ...method, rate: { mode: 'Slope', startSeconds: 0.001, endSeconds: 19.9 } });
+    const change = vi.fn();
+    render(<TimeDriveSchedulePreview native={false} fields={fields} onChange={change} />);
+    expect(screen.getByText('仅 1 个计划点，至少需要 2 个')).toBeVisible();
+    expect(screen.getByRole('slider', { name: '斜率轴起点' })).toHaveAttribute('aria-valuetext', '0 s');
+    expect(screen.getByRole('slider', { name: '斜率轴终点' })).toHaveAttribute('aria-valuetext', '20 s');
+    expect(change).not.toHaveBeenCalled();
+  });
+
   it('does not draw a reversed span or turn an entered off-grid endpoint into a planned sample', () => {
     const change = vi.fn();
     const fields = timeDriveFieldsFromConfiguration({ ...method, rate: { mode: 'Slope', startSeconds: 25, endSeconds: 20 } });
@@ -44,6 +95,7 @@ describe('Time Drive plan and Rate ranges', () => {
     const manual = timeDriveFieldsFromConfiguration({ ...method, rate: { mode: 'Endpoint', endpointMode: 'Manual', endpointSeconds: 33 } });
     rerender(<TimeDriveSchedulePreview native={false} fields={manual} onChange={change} />);
     expect(screen.getByText('33 s · 不在计划采样点上')).toBeVisible();
+    expect(screen.getByRole('slider', { name: '终点轴' })).toHaveAttribute('aria-valuetext', '30 s');
     expect(screen.getByText('采样间隔 10 s · 末点 30 s')).toBeVisible();
     expect(screen.getByText('仅显示时间安排，未采集数据，不计算分析结果。')).toBeVisible();
     expect(change).not.toHaveBeenCalled();
