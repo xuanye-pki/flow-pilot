@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import vectors from '../../../../../../tests/fixtures/spectral-filter-preview.json';
 import transforms from '../../../../../../tests/fixtures/spectral-transform-preview.json';
+import { ApiError } from '../../../infrastructure/http/apiError';
 import { RecordedSpectrumPreview, type RecordedSpectrumPreviewPorts } from './RecordedSpectrumPreview';
 import type { ProcessingStep } from './processingChains';
 
@@ -117,6 +118,90 @@ describe('Recorded spectrum preview', () => {
       await user.keyboard(index === 0 ? '{Enter}' : ' ');
       expect(JSON.parse(chart.getByRole('status').textContent!).highlight).toEqual(features[index]);
     }
+  });
+
+  describe('shared spectral-filter fixtures', () => {
+    async function renderAndCalculate(fixture: { steps: ReadonlyArray<{ parameters: object } & Omit<ProcessingStep, 'parameters'>> }) {
+      const fixtureSteps: ProcessingStep[] = fixture.steps.map(step => ({
+        ...step, parameters: Object.fromEntries(Object.entries(step.parameters)
+          .filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
+      }));
+      const user = userEvent.setup();
+      render(<RecordedSpectrumPreview ports={ports} steps={fixtureSteps} selectedId={fixtureSteps[0].id} />);
+      await user.click(screen.getByRole('button', { name: 'Choose recorded spectrum' }));
+      await user.click(await screen.findByRole('combobox', { name: 'Recorded spectrum' }));
+      await user.click(await screen.findByRole('option', { name: /Recorded F4 test/ }));
+      await user.click(screen.getByRole('button', { name: 'Calculate preview' }));
+      expect(http.POST).toHaveBeenCalledExactlyOnceWith('/api/methods/processing-preview', {
+        body: { acquisitionId: sourceId, steps: fixtureSteps, throughStepId: fixtureSteps[0].id },
+      });
+    }
+
+    async function readCurve(name: string) {
+      const curve = within(await screen.findByRole('region', { name }));
+      return JSON.parse(curve.getByRole('status').textContent!);
+    }
+
+    it.each(['smooth-constant', 'derivative-constant', 'normalize-constant'])(
+      'renders the server contract for %s without substituting or relabeling readings', async name => {
+        const fixture = vectors.vectors.find(item => item.name === name)!;
+        http.POST.mockResolvedValueOnce({ data: {
+          raw: fixture.input, output: fixture.expected, xUnit: fixture.xUnit, yUnit: fixture.yUnit,
+          rawOverlayCompatible: fixture.rawOverlayCompatible, issue: null,
+        } });
+        await renderAndCalculate(fixture);
+        expect(await readCurve('Original spectrum')).toEqual({
+          points: fixture.input, xUnit: fixture.xUnit, yUnit: fixture.yUnit,
+        });
+        expect(await readCurve('Processed preview')).toEqual({
+          points: fixture.expected, xUnit: fixture.xUnit,
+          yUnit: fixture.rawOverlayCompatible ? fixture.yUnit : `Derived scale (input ${fixture.yUnit})`,
+        });
+      },
+    );
+
+    it.each([
+      ['invalid-width', 'Filter width must be 5, 9, 13, 19, 25, 37 or 49 points.'],
+      ['invalid-normalize-target', 'Normalize target must be 0.001–100.'],
+    ])('keeps original readings but no output on shared %s', async (name, message) => {
+      const fixture = vectors.failures.find(item => item.name === name)!;
+      const failed = fixture.steps[0];
+      http.POST.mockResolvedValueOnce({ data: {
+        raw: fixture.input, output: null, xUnit: 'nm', yUnit: 'A', rawOverlayCompatible: false,
+        issue: { code: fixture.issueCode, stepId: failed.id, message },
+      } });
+      await renderAndCalculate(fixture);
+      expect(await screen.findByRole('alert')).toHaveTextContent(`${failed.name}: ${message}`);
+      expect(await readCurve('Original spectrum')).toEqual({ points: fixture.input, xUnit: 'nm', yUnit: 'A' });
+      expect(screen.queryByRole('region', { name: 'Processed preview' })).not.toBeInTheDocument();
+    });
+
+    it('shows a refused null reading without filling it with a fabricated measurement', async () => {
+      const fixture = vectors.failures.find(item => item.name === 'missing-reading')!;
+      const message = 'Preview requires 1–20,000 complete, finite spectrum points.';
+      http.POST.mockResolvedValueOnce({ data: {
+        raw: fixture.input, output: null, xUnit: 'nm', yUnit: 'A', rawOverlayCompatible: false,
+        issue: { code: fixture.issueCode, stepId: null, message },
+      } });
+      await renderAndCalculate(fixture);
+      expect(await screen.findByRole('alert')).toHaveTextContent(message);
+      expect(await readCurve('Original spectrum')).toEqual({ points: fixture.input, xUnit: 'nm', yUnit: 'A' });
+      expect(screen.queryByRole('region', { name: 'Processed preview' })).not.toBeInTheDocument();
+    });
+
+    it.each([
+      [404, 'PreviewSpectrumNotFound', 'The recorded spectrum was not found.'],
+      [422, 'PreviewSpectrumIncomplete', 'Preview requires a complete, finite saved spectrum with no more than 20,000 points.'],
+    ] as const)('uses HTTP %s for an unavailable/empty source without drawing synthetic curves', async (status, code, message) => {
+      const fixture = vectors.failures.find(item => item.name === 'missing-input')!;
+      expect(fixture.input).toHaveLength(0);
+      // The owned HTTP reader rejects missing sources before the pure empty-input vector can be evaluated.
+      http.POST.mockRejectedValueOnce(new ApiError(status, code, message));
+      await renderAndCalculate(fixture);
+      expect(await screen.findByRole('alert')).toHaveTextContent(message);
+      expect(screen.queryByRole('region', { name: 'Processed preview' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: 'Original spectrum' })).not.toBeInTheDocument();
+    });
   });
 
   it('has an explicit empty state without making a synthetic preview', async () => {
