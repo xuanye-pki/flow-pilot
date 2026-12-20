@@ -658,18 +658,20 @@ describe('methodEditorStore', () => {
     expect(source.peltierDecimalText?.ptck?.correction?.errorRangeC).toBe(exact.ptck.correction.errorRangeC);
   });
 
-  it.each(['ScanningQuant', 'WavelengthQuant'] as const)(
-    'first-saves an eligible %s Solid clone from its source snapshot, not its editable form', async methodType => {
+  it.each([
+    ['ScanningQuant', false], ['WavelengthQuant', false], ['ScanningQuant', true], ['WavelengthQuant', true],
+  ] as const)('first-saves an eligible %s prepared clone (dilution=%s) from its source snapshot', async (methodType, diluted) => {
       const wave = crypto.randomUUID();
       const [first, second] = [crypto.randomUUID(), crypto.randomUUID()];
       const sampleTemplate: SampleTemplate = {
-        columns: [], preparationMode: 'DissolvedSolid', rows: [first, second].map((id, index) => ({
+        columns: [], preparationMode: diluted ? 'DissolvedAndDilution' : 'DissolvedSolid', rows: [first, second].map((id, index) => ({
           id, sampleId: id, type: 'Standard', concentration: '77.000', values: {},
           groupId: null, description: null, comments: null, factor: null,
-          dissolvedSolid: { weightMg: index ? '20.0000' : '0010.0000', preparationVolumeMl: '5.00' },
+          dissolvedSolid: { weightMg: index ? '20.0000' : '0010.0000', preparationVolumeMl: '5.00',
+            ...(diluted ? { dilution: { aliquotVolumeMl: '002.50000', finalVolumeMl: '5.0000' } } : {}) },
         })),
       };
-      const calibration = { ...defaultCalibration, type: 'SingleStandard', standardLevel: '2.000',
+      const calibration = { ...defaultCalibration, type: 'SingleStandard', standardLevel: diluted ? '1.000' : '2.000',
         standards: [{ rowId: second, response: null, excluded: false }, { rowId: first, response: '0.500', excluded: false }] };
       const quant = { componentName: 'Synthetic', concentrationUnit: 'mg/mL', ordinateMode: 'Wavelength', baselineMode: 'None' };
       const config: WavelengthScanMethodDetail['configuration'] = methodType === 'ScanningQuant'
@@ -683,28 +685,37 @@ describe('methodEditorStore', () => {
         : { wavelengthDecimalText: [{ id: wave, text: '562.000000000000000000001' }] };
       const source: WavelengthScanMethodDetail = { ...makeMethodDetail(), methodType, acquisitionType: null, draftVersion: 2,
         configuration: config, ...optical };
-      expect(readMethodLibraryClone(source)).toBeUndefined(); // The old capability does not imply clone.
-      expect(readMethodLibraryClone({ ...source, scanningQuantDecimalText: null, wavelengthDecimalText: null }, true)).toBeUndefined();
-      expect(readMethodLibraryClone({ ...source, configuration: { ...config,
-        sampleTemplate: { ...sampleTemplate, rows: sampleTemplate.rows.map(row => ({ ...row,
-          dissolvedSolid: { weightMg: row.dissolvedSolid?.weightMg ?? null,
-            preparationVolumeMl: row.dissolvedSolid?.preparationVolumeMl ?? null,
-            dilution: { aliquotVolumeMl: null, finalVolumeMl: null } },
-        })) },
-      } }, true)).toBeUndefined();
+      const authoring = { ...capabilitiesFixture, quantDissolvedSolidPreparationVersion: 1, quantDissolvedAndDilutionPreparationVersion: 1 };
+      const solidClone = { ...authoring, quantDissolvedSolidCloneVersion: 1 };
+      const capabilities = { ...solidClone, quantDissolvedAndDilutionCloneVersion: 1 };
+      expect(readMethodLibraryClone(source, authoring)).toBeUndefined(); // Authoring support does not imply clone.
+      expect(readMethodLibraryClone({ ...source, scanningQuantDecimalText: null, wavelengthDecimalText: null }, capabilities)).toBeUndefined();
+      if (diluted) {
+        expect(readMethodLibraryClone(source, solidClone)).toBeUndefined(); // Actual #146 advertises only this clone lane.
+        expect(readMethodLibraryClone(source, { ...capabilities, quantDissolvedAndDilutionPreparationVersion: undefined })).toBeUndefined();
+      }
+      for (const preparationMode of ['Concentration', 'DissolvedSolid']) {
+        expect(readMethodLibraryClone({ ...source, configuration: { ...config,
+          sampleTemplate: { ...sampleTemplate, preparationMode, rows: sampleTemplate.rows.map(row => ({ ...row,
+            dissolvedSolid: { weightMg: row.dissolvedSolid?.weightMg ?? null,
+              preparationVolumeMl: row.dissolvedSolid?.preparationVolumeMl ?? null,
+              dilution: { aliquotVolumeMl: null, finalVolumeMl: null } },
+          })) },
+        } }, capabilities)).toBeUndefined();
+      }
 
-      const clone = readMethodLibraryClone(source, true)!;
+      const clone = readMethodLibraryClone(source, diluted ? capabilities : solidClone)!;
       const origin = { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: 2 } as const;
       const create = vi.fn<MethodApiClient['create']>().mockResolvedValue({ ...source, methodId: 'solid-copy', draftVersion: 1, origin });
       const api: MethodApiClient = {
-        getCapabilities: vi.fn(async () => ({ ...capabilitiesFixture, quantDissolvedSolidPreparationVersion: 1, quantDissolvedSolidCloneVersion: 1 })),
+        getCapabilities: vi.fn(async () => diluted ? capabilities : solidClone),
         getMethod: vi.fn(), create, list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), previewCalibration: vi.fn(),
         publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
       };
       const target = { ...clone, name: 'Solid copy', origin, newFolder: { name: 'Prepared copies' } };
-      const downgraded = createMethodEditorController(target, { ...api, getCapabilities: vi.fn(async () => ({
-        ...capabilitiesFixture, quantDissolvedSolidPreparationVersion: 1,
-      })) });
+      const downgraded = createMethodEditorController(target, {
+        ...api, getCapabilities: vi.fn(async () => diluted ? solidClone : authoring),
+      });
       await downgraded.load();
       expect(downgraded.store.getState().loadState).toBe('error');
       expect(await downgraded.saveDraft()).toBe(false);

@@ -115,29 +115,48 @@ public sealed partial class MethodApiTests
     }
 
     [FolderDeleteAcceptanceFact]
-    public async Task CloneDissolvedSolidCopiesOnlyExactOriginConfigurationInBothQuantTypes()
+    public async Task ClonePreparedCopiesOnlyExactOriginConfigurationInBothQuantTypes()
     {
         await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
-        using var compatible = fixture.CreateClient();
-        compatible.DefaultRequestHeaders.Add(PreparationHeader, "1");
+        using var v1 = ReceiptClient(fixture, "tenant-a");
+        v1.DefaultRequestHeaders.Add(PreparationHeader, "1");
+        using var v2 = ReceiptClient(fixture, "tenant-a");
+        EnableDilution(v2);
+        using var dilutionOnly = ReceiptClient(fixture, "tenant-a");
+        dilutionOnly.DefaultRequestHeaders.Add(DilutionHeader, "1");
         using var old = fixture.CreateClient();
-        var caps = (await compatible.GetFromJsonAsync<JsonObject>(MethodsUrl + "/capabilities/lambda35-peak"))!;
+        var caps = (await v2.GetFromJsonAsync<JsonObject>(MethodsUrl + "/capabilities/lambda35-peak"))!;
         Assert.Equal(1, (int?)caps["quantDissolvedSolidCloneVersion"]);
+        Assert.Equal(1, (int?)caps["quantDissolvedAndDilutionCloneVersion"]);
         var ids = new List<(Guid Source, Guid Copy, JsonNode Configuration)>();
-        foreach (var discrete in new[] { false, true })
+        foreach (var (discrete, diluted) in new[] { (false, false), (true, false), (false, true), (true, true) })
         {
-            var configuration = DissolvedConfiguration(discrete, out var firstId, out var secondId);
+            var compatible = diluted ? v2 : v1;
+            Guid firstId, secondId;
+            var configuration = diluted ? DilutedConfiguration(discrete, out firstId, out secondId)
+                : DissolvedConfiguration(discrete, out firstId, out secondId);
             var preciseOptical = discrete ? configuration["wavelengths"]![0]! : configuration["acquisition"]!;
             var opticalKey = discrete ? "wavelengthNm" : "endWavelengthNm";
             preciseOptical[opticalKey] = JsonNode.Parse(discrete ? "562.0000000000000000000010" : "400.0000000000000000000010");
             var thirdId = Guid.NewGuid();
             var template = configuration["sampleTemplate"]!;
+            var thirdInput = DissolvedInput("0015.0000", "5.00");
+            if (diluted) thirdInput["dilution"] = DilutionInput("2.50", "5.000");
             template["rows"]!.AsArray().Add(new JsonObject
             {
                 ["id"] = thirdId, ["sampleId"] = "No response", ["type"] = "Standard", ["values"] = new JsonObject(),
                 ["concentration"] = "231.000",
-                ["dissolvedSolid"] = DissolvedInput("0015.0000", "5.00"),
+                ["dissolvedSolid"] = thirdInput,
             });
+            if (diluted)
+            {
+                var control = DissolvedInput("30.000", "5.00");
+                control["dilution"] = DilutionInput("2.500", "5.0");
+                template["rows"]!.AsArray().Add(new JsonObject { ["id"] = Guid.NewGuid(), ["sampleId"] = "Control",
+                    ["type"] = "Control", ["values"] = new JsonObject(), ["concentration"] = "17.000", ["dissolvedSolid"] = control });
+                template["rows"]!.AsArray().Add(new JsonObject { ["id"] = Guid.NewGuid(), ["sampleId"] = "Blank",
+                    ["type"] = "Blank", ["values"] = new JsonObject() });
+            }
             var calibration = configuration["calibration"]!;
             var originalStandards = calibration["standards"]!.AsArray();
             calibration["standards"] = new JsonArray(originalStandards[1]!.DeepClone(), new JsonObject
@@ -145,19 +164,20 @@ public sealed partial class MethodApiTests
                 ["rowId"] = thirdId, ["response"] = null, ["excluded"] = false,
             }, originalStandards[0]!.DeepClone());
             calibration["type"] = "SingleStandard";
-            calibration["standardLevel"] = "2.000";
-            using var created = await compatible.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = $"Source {discrete}", configuration });
+            calibration["standardLevel"] = diluted ? "1.000" : "2.000";
+            var suffix = $"{discrete} {diluted}";
+            using var created = await compatible.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = $"Source {suffix}", configuration });
             Assert.Equal(HttpStatusCode.Created, created.StatusCode);
             var source = (await created.Content.ReadFromJsonAsync<JsonObject>())!;
             var sourceId = source["methodId"]!.GetValue<Guid>();
             var exact = source["configuration"]!;
             var floor = (await compatible.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!.Count;
             var requestId = Guid.NewGuid();
-            object Copy(JsonNode value, string operation = "Clone", int sourceVersion = 1) => new
+            object Copy(JsonNode value, string operation = "Clone", int sourceVersion = 1, Guid? from = null) => new
             {
-                requestId, name = $"Prepared Clone {discrete}", configuration = value,
-                origin = new { operation, sourceMethodId = sourceId, sourceDraftVersion = sourceVersion },
-                newFolder = new { name = "Prepared clone " + discrete },
+                requestId, name = $"Prepared Clone {suffix}", configuration = value,
+                origin = new { operation, sourceMethodId = from ?? sourceId, sourceDraftVersion = sourceVersion },
+                newFolder = new { name = "Prepared clone " + suffix },
             };
 
             var stripped = exact.DeepClone();
@@ -175,12 +195,60 @@ public sealed partial class MethodApiTests
                 Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
                 AssertIssue((await refused.Content.ReadFromJsonAsync<JsonObject>())!, "MethodPreparedCopyUnavailable", "origin");
             }
+            if (diluted)
+            {
+                foreach (var unprepared in new[] { v1, dilutionOnly, old })
+                {
+                    using var refused = await unprepared.PostAsJsonAsync(MethodsUrl, Copy(exact));
+                    Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+                    AssertIssue((await refused.Content.ReadFromJsonAsync<JsonObject>())!, PreparationUnsupported, PreparationModePath);
+                }
+
+                // Both client modes submit a well-formed V1 body. The selected immutable V2
+                // source, not those downgraded fields, decides compatibility and copy eligibility.
+                var direct = exact.DeepClone();
+                direct["sampleTemplate"]!["preparationMode"] = "DissolvedSolid";
+                foreach (var row in direct["sampleTemplate"]!["rows"]!.AsArray())
+                    row!["dissolvedSolid"]?.AsObject().Remove("dilution");
+                await ReadPreparationAsync(v1, direct);
+                foreach (var client in new[] { v1, v2 })
+                {
+                    using var refused = await client.PostAsJsonAsync(MethodsUrl, Copy(direct));
+                    Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+                    AssertIssue((await refused.Content.ReadFromJsonAsync<JsonObject>())!, "MethodPreparedCopyUnavailable", "origin");
+                }
+
+                var incompletePair = exact.DeepClone();
+                incompletePair["sampleTemplate"]!["rows"]![3]!["dissolvedSolid"]!["dilution"]!["finalVolumeMl"] = null;
+                using var missing = await v2.PostAsJsonAsync(MethodsUrl, Copy(incompletePair));
+                Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+                AssertIssue((await missing.Content.ReadFromJsonAsync<JsonObject>())!, "MissingSamplePreparationInput",
+                    "configuration.sampleTemplate.rows[3].dissolvedSolid.dilution.finalVolumeMl");
+
+                foreach (var dormantMode in new[] { "DissolvedSolid", "Concentration" })
+                {
+                    var dormant = exact.DeepClone();
+                    dormant["sampleTemplate"]!["preparationMode"] = dormantMode;
+                    dormant["sampleTemplate"]!["rows"]![0]!["dissolvedSolid"]!["dilution"] = DilutionInput(null, null);
+                    using var createdDormant = await v2.PostAsJsonAsync(MethodsUrl,
+                        new { requestId = Guid.NewGuid(), name = $"{suffix} {dormantMode}", configuration = dormant });
+                    Assert.Equal(HttpStatusCode.Created, createdDormant.StatusCode);
+                    var dormantDetail = (await createdDormant.Content.ReadFromJsonAsync<JsonObject>())!;
+                    var dormantId = dormantDetail["methodId"]!.GetValue<Guid>();
+                    using var refused = await v2.PostAsJsonAsync(MethodsUrl, Copy(dormantDetail["configuration"]!, from: dormantId));
+                    Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+                    AssertIssue((await refused.Content.ReadFromJsonAsync<JsonObject>())!, "MethodPreparedCopyUnavailable", "origin");
+                    Assert.Single(await fixture.ReadDraftVersionsAsync(dormantId));
+                }
+            }
             using var unavailable = await compatible.PostAsJsonAsync(MethodsUrl, Copy(exact, operation: "SaveAs"));
             Assert.Equal(HttpStatusCode.BadRequest, unavailable.StatusCode);
             AssertIssue((await unavailable.Content.ReadFromJsonAsync<JsonObject>())!, "MethodPreparedCopyUnavailable", "origin");
 
             var changed = exact.DeepClone();
-            changed["sampleTemplate"]!["rows"]![0]!["dissolvedSolid"]!["weightMg"] = "10.0000";
+            var changedPreparation = changed["sampleTemplate"]!["rows"]![0]!["dissolvedSolid"]!;
+            if (diluted) changedPreparation["dilution"]!["aliquotVolumeMl"] = "2.5";
+            else changedPreparation["weightMg"] = "10.0000";
             using var differentLexeme = await compatible.PostAsJsonAsync(MethodsUrl, Copy(changed));
             Assert.Equal(HttpStatusCode.BadRequest, differentLexeme.StatusCode);
             AssertIssue((await differentLexeme.Content.ReadFromJsonAsync<JsonObject>())!, "MethodPreparedCloneSnapshotMismatch", "origin");
@@ -228,15 +296,21 @@ public sealed partial class MethodApiTests
             Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
             Assert.True(JsonNode.DeepEquals(copy, await replay.Content.ReadFromJsonAsync<JsonObject>()));
             var validated = await ReadPreparationAsync(compatible, copy["configuration"]!);
-            Assert.Equal("2", (string?)validated["effectiveSampleConcentrations"]![firstId.ToString()]);
-            Assert.Equal("4", (string?)validated["effectiveSampleConcentrations"]![secondId.ToString()]);
-            Coefficients(validated["calibrationPreview"]!.AsObject(), 0, 0.25);
+            Assert.Equal(diluted ? "1" : "2", (string?)validated["effectiveSampleConcentrations"]![firstId.ToString()]);
+            Assert.Equal(diluted ? "2" : "4", (string?)validated["effectiveSampleConcentrations"]![secondId.ToString()]);
+            Coefficients(validated["calibrationPreview"]!.AsObject(), 0, diluted ? 0.5 : 0.25);
+            if (diluted)
+            {
+                var receiptPath = $"{MethodsUrl}/commands/create/{requestId}";
+                await AssertCode(HttpStatusCode.Conflict, PreparationUnsupported, v1.GetAsync(receiptPath));
+                Assert.True(JsonNode.DeepEquals(copy, await v2.GetFromJsonAsync<JsonObject>(receiptPath)));
+            }
             ids.Add((sourceId, copyId, exact.DeepClone()));
         }
 
         await using var restarted = await fixture.ReopenAsync();
         using var fresh = restarted.CreateClient();
-        fresh.DefaultRequestHeaders.Add(PreparationHeader, "1");
+        EnableDilution(fresh);
         foreach (var (source, copy, configuration) in ids)
         {
             foreach (var id in new[] { source, copy })

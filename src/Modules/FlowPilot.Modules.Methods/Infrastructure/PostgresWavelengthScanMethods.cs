@@ -296,6 +296,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             QuantDissolvedSolidPreparationVersion = 1,
             QuantDissolvedAndDilutionPreparationVersion = 1,
             QuantDissolvedSolidCloneVersion = 1,
+            QuantDissolvedAndDilutionCloneVersion = 1,
         };
 
     public ReferenceScanProfile? GetReferenceScanProfile(string instrumentModel) =>

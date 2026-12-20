@@ -213,28 +213,26 @@ export interface NewMethodDraft extends DraftDestination {
   origin?: CreateMethodPayload['origin'];
 }
 
-export function supportsDissolvedSolidClone(capabilities: Lambda35PeakCapabilities | null | undefined) {
-  return capabilities?.quantDissolvedSolidPreparationVersion === 1 && capabilities.quantDissolvedSolidCloneVersion === 1;
-}
-
-function canCloneDissolvedSolid(configuration: EditableMethodConfiguration) {
+function canClonePreparedQuant(configuration: EditableMethodConfiguration, capabilities: Lambda35PeakCapabilities | null | undefined) {
   const { sampleTemplate, processing, accessories } = configuration;
-  return (configuration.methodType === 'ScanningQuant' || configuration.methodType === 'WavelengthQuant') &&
-    configuration.instrumentModel === 'Lambda 365+' && configuration.quant?.concentrationUnit === dissolvedSolidUnit &&
-    sampleTemplate?.preparationMode === 'DissolvedSolid' && Array.isArray(sampleTemplate.rows) &&
-    !requiresDilutionPreparation(sampleTemplate) &&
-    accessories == null && (processing == null || (
-      Array.isArray(processing.preProcessChain) && processing.preProcessChain.length === 0 &&
-      Array.isArray(processing.postProcessChain) && processing.postProcessChain.length === 0));
+  if ((configuration.methodType !== 'ScanningQuant' && configuration.methodType !== 'WavelengthQuant') ||
+      configuration.instrumentModel !== 'Lambda 365+' || configuration.quant?.concentrationUnit !== dissolvedSolidUnit ||
+      !sampleTemplate || !Array.isArray(sampleTemplate.rows) || accessories != null || (processing != null && (
+        !Array.isArray(processing.preProcessChain) || processing.preProcessChain.length !== 0 ||
+        !Array.isArray(processing.postProcessChain) || processing.postProcessChain.length !== 0))) return false;
+  if (sampleTemplate.preparationMode === 'DissolvedAndDilution')
+    return supportsDilutionPreparation(capabilities) && capabilities?.quantDissolvedAndDilutionCloneVersion === 1;
+  return sampleTemplate.preparationMode === 'DissolvedSolid' && !requiresDilutionPreparation(sampleTemplate) &&
+    capabilities?.quantDissolvedSolidPreparationVersion === 1 && capabilities.quantDissolvedSolidCloneVersion === 1;
 }
 
 export function isStagedPreparedClone(detail: WavelengthScanMethodDetail | null) {
   return !!detail && !detail.methodId && detail.origin?.operation === 'Clone' && hasSamplePreparation(detail.configuration.sampleTemplate);
 }
 
-export function methodLibraryCloneUnavailableReason(type?: string, detail?: WavelengthScanMethodDetail, preparedClone = false) {
+export function methodLibraryCloneUnavailableReason(type?: string, detail?: WavelengthScanMethodDetail, capabilities?: Lambda35PeakCapabilities) {
   if (detail && hasSamplePreparation(detail.configuration.sampleTemplate) &&
-      (!preparedClone || !canCloneDissolvedSolid(detail.configuration))) return samplePreparationCopyUnavailable;
+      !canClonePreparedQuant(detail.configuration, capabilities)) return samplePreparationCopyUnavailable;
   if (type === 'Scan') return undefined;
   if (type !== 'ScanningQuant' && type !== 'WavelengthProgram' && type !== 'WavelengthQuant' &&
       type !== 'TimeDrive' && type !== 'ThermalDenaturation')
@@ -280,9 +278,9 @@ export function methodLibraryCloneUnavailableReason(type?: string, detail?: Wave
   return undefined;
 }
 
-export function readMethodLibraryClone(detail: WavelengthScanMethodDetail, preparedClone = false) {
+export function readMethodLibraryClone(detail: WavelengthScanMethodDetail, capabilities?: Lambda35PeakCapabilities) {
   if (!detail.methodId || detail.archivedAtUtc ||
-      methodLibraryCloneUnavailableReason(detail.configuration.methodType, detail, preparedClone)) return undefined;
+      methodLibraryCloneUnavailableReason(detail.configuration.methodType, detail, capabilities)) return undefined;
   try {
     const { configuration, scanningQuantDecimalText, wavelengthDecimalText, timeDriveDecimalText, thermalDecimalText, sipperDecimalText, autoSamplerDecimalText, peltierDecimalText } = readEditableDetail(detail);
     return { methodType: configuration.methodType, configuration, scanningQuantDecimalText, wavelengthDecimalText, timeDriveDecimalText, thermalDecimalText,
@@ -788,7 +786,7 @@ export function createMethodEditorController(
       if (methodType === 'Scan' && model !== nativeScanModel && !referenceProfile) throw new UnsupportedMethodEditorError();
       const detail = loaded ? readEditableDetail(loaded) : unsavedDetail(target as NewMethodDraft, capabilities, referenceProfile);
       if (isStagedPreparedClone(detail)) {
-        if (!supportsDissolvedSolidClone(capabilities) || !canCloneDissolvedSolid(detail.configuration))
+        if (!canClonePreparedQuant(detail.configuration, capabilities))
           throw new UnsupportedMethodEditorError(samplePreparationCopyUnavailable);
         readEditableDetail(detail, true);
       }
@@ -1064,7 +1062,7 @@ export function createMethodEditorController(
       return false;
     }
     const preparedClone = isStagedPreparedClone(state.detail);
-    if (preparedClone && !supportsDissolvedSolidClone(state.capabilities)) {
+    if (preparedClone && !canClonePreparedQuant(state.detail.configuration, state.capabilities)) {
       store.setState({ actionError: samplePreparationCopyUnavailable });
       return false;
     }

@@ -8,7 +8,7 @@ import CloseOutlinedIcon from '@mui/icons-material/CloseOutlined';
 import NoteAddOutlinedIcon from '@mui/icons-material/NoteAddOutlined';
 import { useQuery } from '@tanstack/react-query';
 import type { MethodApiClient, MethodFolder, WavelengthScanMethodSummary } from './methodApi';
-import { methodLibraryCloneUnavailableReason, nativeScanModel, readMethodLibraryClone, scanModels, supportsDissolvedSolidClone, type NewMethodDraft } from './methodEditorStore';
+import { methodLibraryCloneUnavailableReason, nativeScanModel, readMethodLibraryClone, scanModels, type NewMethodDraft } from './methodEditorStore';
 import type { FolderId } from './methodFolderPreferences';
 import { folderPath } from './methodFolderUi';
 import { methodTypeLabel, methodTypeLabels } from './methodTypes';
@@ -60,9 +60,9 @@ export function NewMethodDialog({
     queryFn: () => api.getCapabilities(),
     enabled: mode === 'clone' && preparedSource,
   });
-  const preparedClone = !cloneCapabilities.isError && supportsDissolvedSolidClone(cloneCapabilities.data);
+  const preparedCloneCapabilities = cloneCapabilities.isError ? undefined : cloneCapabilities.data;
   const checkingPreparation = preparedSource && cloneCapabilities.isFetching;
-  const cloneDraft = savedSource ? readMethodLibraryClone(savedSource, preparedClone) : undefined;
+  const cloneDraft = savedSource ? readMethodLibraryClone(savedSource, preparedCloneCapabilities) : undefined;
   const unavailableSource = persisted.isError || (persisted.isSuccess && !checkingPreparation && !cloneDraft);
   const cloneConfig = cloneDraft?.configuration;
   const needsThermalFields = cloneConfig?.methodType === 'ThermalDenaturation' &&
@@ -171,7 +171,7 @@ export function NewMethodDialog({
             {unavailableSource && <Alert severity="warning"
               action={<Button size="small" onClick={() => { setSource(undefined); void cloneList.refetch(); }}>刷新来源</Button>}>
               {savedSource && !savedSource.archivedAtUtc && !persisted.isError
-                ? methodLibraryCloneUnavailableReason(savedSource.configuration.methodType, savedSource, preparedClone) ??
+                ? methodLibraryCloneUnavailableReason(savedSource.configuration.methodType, savedSource, preparedCloneCapabilities) ??
                   '来源草稿缺少兼容配置或完整精度信息，暂不能克隆。'
                 : '来源草稿已变化或不可用，请重新选择。'}
             </Alert>}

@@ -6472,6 +6472,13 @@
               "integer"
             ],
             "format": "int32"
+          },
+          "quantDissolvedAndDilutionCloneVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         }
       },

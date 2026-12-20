@@ -20,15 +20,25 @@ internal sealed partial class PostgresWavelengthScanMethods
     private static CreationDestination InvalidDestination(string field, string code, string message) =>
         new(null, new(Issues: [new(field, code, message)]));
 
-    private static bool CanCloneDissolvedSolid(MethodConfiguration configuration) =>
-        configuration.InstrumentModel == "Lambda 365+" && configuration.Accessories is null &&
-        (configuration.Processing is null || configuration.Processing is {
-            PreProcessChain.Count: 0, PostProcessChain.Count: 0 }) &&
-        configuration.SampleTemplate is {
-            PreparationMode: "DissolvedSolid", RequiredPreparationSupport: MethodPreparationSupport.DissolvedSolid
-        } &&
-        (configuration is ScanningQuantMethodConfiguration { Quant.ConcentrationUnit: "mg/mL" } or
-            WavelengthQuantMethodConfiguration { Quant.ConcentrationUnit: "mg/mL" });
+    private static MethodPreparationSupport ClonePreparation(MethodConfiguration configuration)
+    {
+        if (configuration.InstrumentModel != "Lambda 365+" || configuration.Accessories is not null ||
+            configuration.Processing is not (null or { PreProcessChain.Count: 0, PostProcessChain.Count: 0 }) ||
+            configuration is not (ScanningQuantMethodConfiguration { Quant.ConcentrationUnit: "mg/mL" } or
+                WavelengthQuantMethodConfiguration { Quant.ConcentrationUnit: "mg/mL" }))
+            return MethodPreparationSupport.None;
+
+        // The authored mode must match the support needed by its raw inputs. Do
+        // not promote a Solid or manual draft just because it has dormant dilution.
+        return configuration.SampleTemplate switch
+        {
+            { PreparationMode: "DissolvedSolid", RequiredPreparationSupport: MethodPreparationSupport.DissolvedSolid }
+                => MethodPreparationSupport.DissolvedSolid,
+            { PreparationMode: "DissolvedAndDilution", RequiredPreparationSupport: MethodPreparationSupport.DissolvedAndDilution }
+                => MethodPreparationSupport.DissolvedAndDilution,
+            _ => MethodPreparationSupport.None,
+        };
+    }
 
     private static async Task<CreationDestination> PrepareCreationAsync(
         NpgsqlConnection connection, NpgsqlTransaction transaction, Guid? folderId, CreateMethodFolderRequest? newFolder,
@@ -96,10 +106,11 @@ internal sealed partial class PostgresWavelengthScanMethods
                     if (configuration.SampleTemplate?.RequiresPreparationClient == true ||
                         saved.SampleTemplate?.RequiresPreparationClient == true)
                     {
-                        if (preparationSupport < MethodPreparationSupport.DissolvedSolid ||
-                            !CanCloneDissolvedSolid(saved) || !CanCloneDissolvedSolid(configuration))
+                        var required = ClonePreparation(saved);
+                        if (required == MethodPreparationSupport.None || preparationSupport < required ||
+                            ClonePreparation(configuration) != required)
                             return InvalidDestination("origin", "MethodPreparedCopyUnavailable",
-                                "仅支持克隆已保存的 Lambda 365+ 溶解固体定量草稿，不支持稀释、附件或处理链。");
+                                "仅支持克隆已保存的 Lambda 365+ 溶解固体或溶解固体加稀释定量草稿，不支持停用的制备配置、附件或处理链。");
                         if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(saved, JsonOptions),
                             JsonSerializer.SerializeToElement(configuration, JsonOptions)))
                             return InvalidDestination("origin", "MethodPreparedCloneSnapshotMismatch",
