@@ -238,15 +238,30 @@ export function methodLibraryCloneUnavailableReason(type?: string, detail?: Wave
       type !== 'TimeDrive' && type !== 'ThermalDenaturation')
     return '该方法类型暂不支持克隆';
 
-  const { legacyAutoSampler: sampler, peltier, sipper, linearCellChanger, stirrer } = detail?.configuration.accessories ?? {};
+  const configuration = detail?.configuration;
+  const accessories = configuration?.accessories;
+  const { legacyAutoSampler: sampler, peltier, sipper, linearCellChanger, stirrer } = accessories ?? {};
   const correction = peltier?.ptck?.correction;
   // This verified copy path excludes processing chains and the resources they may reference.
-  const processing = detail?.configuration.processing;
+  const processing = configuration?.processing;
   const noProcessing = processing == null ||
     (Array.isArray(processing.preProcessChain) && processing.preProcessChain.length === 0 &&
       Array.isArray(processing.postProcessChain) && processing.postProcessChain.length === 0);
-  const exactSipperClone = type === 'ScanningQuant' && detail?.configuration.instrumentModel === 'Lambda 365+'
-    && noProcessing && hasSipperPrecision(detail);
+  const sipperDefaults = [sipper?.fillSeconds, sipper?.purgeSeconds, sipper?.delaySeconds, sipper?.pumpSpeedRpm];
+  const activeProgramSipper = type === 'WavelengthProgram' && sipper?.enabled === true;
+  // The verified discrete profile has only Sipper and, optionally, the empty disabled Stirrer record.
+  const exactProgramSipperShape = activeProgramSipper && configuration?.methodType === 'WavelengthProgram'
+    && configuration.schemaVersion === 1 && detail?.acquisitionType === null
+    && sipperDefaults.every(value => value != null)
+    && Object.keys(accessories ?? {}).every(key => key === 'sipper' || key === 'stirrer')
+    && Object.keys(sipper).every(key => ['enabled', 'flush', 'promptBeforeFlushing', 'description',
+      'fillSeconds', 'purgeSeconds', 'delaySeconds', 'pumpSpeedRpm'].includes(key))
+    && (stirrer == null || (stirrer.enabled === false && stirrer.speed == null && stirrer.description == null &&
+      Object.keys(stirrer).every(key => key === 'enabled' || key === 'speed' || key === 'description')))
+    && (configuration.sampleTemplate?.rows.every(row => row.autoSampler == null &&
+      row.targetTemperatureCOverride == null && row.cell == null) ?? true);
+  const exactSipperClone = (type === 'ScanningQuant' || exactProgramSipperShape)
+    && detail?.configuration.instrumentModel === 'Lambda 365+' && noProcessing && hasSipperPrecision(detail);
   const samplerDefaults = [sampler?.probeDepthMm, sampler?.fillSeconds, sampler?.purgeSeconds, sampler?.delaySeconds];
   const s23CloneLane = type === 'WavelengthProgram' && detail?.configuration.instrumentModel === 'Lambda 365+'
     && sampler?.enabled === true && sampler.model === 'S23';
@@ -272,8 +287,7 @@ export function methodLibraryCloneUnavailableReason(type?: string, detail?: Wave
     && peltier.targetTemperatureC != null && consistentPeltierProjection(peltier, detail.peltierDecimalText);
   if ((!exactSamplerClone && (s23CloneLane || samplerDefaults.some(value => value != null)))
     || (!exactPtckClone && !exactRoutineClone && (ptckCloneLane || routineCloneLane || peltierDefaults.some(value => value != null)))
-    || (!exactSipperClone && [sipper?.fillSeconds, sipper?.purgeSeconds, sipper?.delaySeconds, sipper?.pumpSpeedRpm]
-      .some(value => value != null)))
+    || (!exactSipperClone && (activeProgramSipper || sipperDefaults.some(value => value != null))))
     return '来源草稿包含尚未开放克隆或无法确认精度的附件数值，暂不能克隆。';
   return undefined;
 }

@@ -446,6 +446,85 @@ describe('methodEditorStore', () => {
       origin: expect.objectContaining({ operation: 'Clone' }) }));
   });
 
+  describe('verified Wavelength Program library clone with Sipper', () => {
+    function fixture() {
+      const waveId = crypto.randomUUID();
+      const wavelengthDecimalText = [{ id: waveId, text: '270.0000000000000000000000001' }];
+      const sipperDecimalText = { fillSeconds: '2.000000000000000000000000001', purgeSeconds: '3.000000000000000000000000001',
+        delaySeconds: '4.000000000000000000000000001', pumpSpeedRpm: '25.0000000000000000000000001' };
+      const sipper = { enabled: true, flush: false, fillSeconds: 2, purgeSeconds: 3, delaySeconds: 4, pumpSpeedRpm: 25 };
+      const accessories = { sipper, stirrer: { enabled: false, speed: null, description: null } };
+      const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+      const sampleTemplate = { ...template, rows: [{ ...row, sipper: { fillSecondsOverride: '1.23000' } }] };
+      const configuration = { methodType: 'WavelengthProgram' as const, instrumentModel: 'Lambda 365+', schemaVersion: 1,
+        wavelengths: [{ id: waveId, wavelengthNm: 270 }], accessories, sampleTemplate };
+      const source: WavelengthScanMethodDetail = { ...makeMethodDetail(), methodType: 'WavelengthProgram', draftVersion: 3,
+        acquisitionType: null, configuration, wavelengthDecimalText, sipperDecimalText };
+      return { source, sipper, accessories, sampleTemplate, configuration, wavelengthDecimalText, sipperDecimalText };
+    }
+
+    it('stages an independent exact copy and forwards the saved wavelength and Sipper inputs only after explicit save', async () => {
+      const { source, sipper, configuration, wavelengthDecimalText, sipperDecimalText } = fixture();
+      expect(readMethodLibraryClone({ ...source, configuration: { ...configuration, accessories: { sipper } } })).toBeDefined();
+      const draft = readMethodLibraryClone(source);
+      expect(draft).toMatchObject({ configuration, wavelengthDecimalText, sipperDecimalText });
+      const origin = { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: source.draftVersion } as const;
+      const created = { ...source, methodId: 'new-sipper-method', name: 'Sipper copy', draftVersion: 1, origin };
+      const create = vi.fn<MethodApiClient['create']>().mockResolvedValue(created);
+      const saveDraft = vi.fn();
+      const controller = createMethodEditorController({ ...draft!, name: created.name, origin }, {
+        getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create, saveDraft,
+        list: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+      });
+      await controller.load();
+      const staged = controller.store.getState();
+      expect(staged.detail?.configuration).toEqual(configuration);
+      expect(staged.detail?.configuration).not.toBe(configuration);
+      expect(staged.fields.sampleTemplate?.rows[0]).not.toBe(configuration.sampleTemplate.rows[0]);
+      expect(staged.fields.sipperDecimalText).not.toBe(sipperDecimalText);
+      expect(create).not.toHaveBeenCalled();
+
+      expect(await controller.saveDraft()).toBe(true);
+      expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        origin, configuration, wavelengthDecimalText, sipperDecimalText,
+      }));
+      expect(saveDraft).not.toHaveBeenCalled();
+      expect(source.draftVersion).toBe(3);
+      expect(source.configuration.sampleTemplate?.rows[0].sipper?.fillSecondsOverride).toBe('1.23000');
+    });
+
+    it('does not broaden clone admission to incomplete, native, archived, mixed or unsupported profiles', () => {
+      const { source, sipper, accessories, sampleTemplate, configuration, sipperDecimalText } = fixture();
+      const withConfig = (patch: Partial<typeof configuration>): WavelengthScanMethodDetail =>
+        ({ ...source, configuration: { ...configuration, ...patch } });
+      const withAccessories = (patch: NonNullable<typeof source.configuration.accessories>): WavelengthScanMethodDetail =>
+        ({ ...source, configuration: { ...configuration, accessories: patch } });
+      for (const refused of [
+        { ...source, sipperDecimalText: undefined },
+        { ...source, sipperDecimalText: { ...sipperDecimalText, fillSeconds: null } },
+        { ...source, sipperDecimalText: { ...sipperDecimalText, pumpSpeedRpm: '26' } },
+        { ...source, wavelengthDecimalText: undefined },
+        { ...source, wavelengthDecimalText: [{ id: crypto.randomUUID(), text: '270' }] },
+        { ...source, acquisitionType: 'MpWavelengthScan' },
+        { ...source, archivedAtUtc: source.updatedAtUtc },
+        withConfig({ instrumentModel: 'Lambda 365' }),
+        withConfig({ schemaVersion: 2 }),
+        withAccessories({ ...accessories, sipper: { ...sipper, enabled: false } }),
+        withAccessories({ ...accessories, sipper: { ...sipper, fillSeconds: undefined } }),
+        { ...withAccessories({ sipper: { enabled: true } }), sipperDecimalText: undefined },
+        withAccessories({ ...accessories, stirrer: { enabled: true, speed: 'High' } }),
+        withAccessories({ ...accessories, stirrer: { enabled: false, speed: 'High' } }),
+        withAccessories({ ...accessories, stirrer: { enabled: false, description: 'dormant authored text' } }),
+        withAccessories({ ...accessories, stirrer: { enabled: false, ...{ future: true } } }),
+        withAccessories({ ...accessories, sipper: { ...sipper, ...{ future: true } } }),
+        withAccessories({ ...accessories, ...{ anotherAccessory: { enabled: false } } }),
+        withAccessories({ ...accessories, peltier: { enabled: false, kind: 'Routine' } }),
+        withConfig({ sampleTemplate: { ...sampleTemplate, rows: [{ ...sampleTemplate.rows[0], ...{ autoSampler: { position: 2 } } }] } }),
+        { ...source, configuration: { ...configuration, processing: { preProcessChain: [newProcessingStep('Equation', [])], postProcessChain: [] } } },
+      ]) expect(readMethodLibraryClone(refused)).toBeUndefined();
+    });
+  });
+
   it('tracks an AutoSampler same-Number edit and retains old-server guarded local work and row identity', async () => {
     const original = makeMethodDetail();
     const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
