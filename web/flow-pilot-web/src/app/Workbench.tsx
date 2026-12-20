@@ -89,8 +89,10 @@ export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProp
         '[role="dialog"], [role="alertdialog"], [data-document-shortcuts="local"]',
       ));
       const session = active.session;
-      if (event.key === 'F5' && (session?.undo || blocked)) {
-        // Starting acquisition is a separate, device-gated command. Don't reload an editable document.
+      if (event.key === 'F5' && (session?.undo || blocked || documentsStore.getState().documents.some(
+        ({ key, session: candidate }) => key.startsWith('method:') && candidate && candidate.closeState() !== 'clean',
+      ))) {
+        // Starting acquisition is separate. Do not refresh away a background method's working copy.
         event.preventDefault();
         return;
       }
@@ -113,7 +115,7 @@ export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProp
     }
     window.addEventListener('keydown', handleDocumentShortcut);
     return () => window.removeEventListener('keydown', handleDocumentShortcut);
-  }, [active.session, closeTarget]);
+  }, [active.session, closeTarget, documentsStore]);
 
   return <ThemeProvider theme={theme}><QueryClientProvider client={query}>
     <CssBaseline enableColorScheme />

@@ -992,6 +992,41 @@ describe('Method Library and Editor Workspaces', () => {
     expect(api.saveDraft).toHaveBeenCalledTimes(1);
   }, 20_000);
 
+  it('reserves F5 while a background method has unsaved input, but not for a clean Library', async () => {
+    const user = userEvent.setup();
+    const { api } = createFakeMethodServer();
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+    const active = () => within(screen.getByRole('tabpanel'));
+    const library = () => screen.getByRole('tab', { name: /^方法库$/u });
+    const method = () => screen.getByRole('tab', { name: /^F5 草稿$/u });
+    const wavelength = () => active().getByRole('textbox', { name: '起始波长 (nm)' });
+    const f5 = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'F5', cancelable: true });
+    await user.click(screen.getByRole('button', { name: '打开 方法库' }));
+    expect(f5()).toBe(true);
+    await user.click(await active().findByRole('button', { name: '新建方法' }));
+    const create = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    await user.type(create.getByRole('textbox', { name: '方法名称' }), 'F5 草稿');
+    await user.click(create.getByRole('button', { name: '创建并打开编辑器' }));
+    await user.click(await active().findByRole('button', { name: '保存草稿' }));
+    expect(await active().findByText(/草稿已保存/)).toBeInTheDocument();
+    await user.click(active().getByRole('button', { name: '采集' }));
+    wavelength().focus();
+    fireEvent.change(wavelength(), { target: { value: '620.' } });
+    expect(f5()).toBe(false);
+
+    await user.click(library());
+    expect(f5()).toBe(false);
+    await user.click(method());
+    expect(wavelength()).toHaveValue('620.');
+    expect(wavelength()).toHaveFocus();
+    expect(api.create).toHaveBeenCalledTimes(1);
+    expect(api.saveDraft).not.toHaveBeenCalled();
+
+    fireEvent.change(wavelength(), { target: { value: '600' } });
+    await user.click(library());
+    expect(f5()).toBe(true);
+  }, 20_000);
+
   it('routes button, shortcut and modal save to current raw input; issues and section counts share focus targets', async () => {
     const user = userEvent.setup();
     const { api } = createFakeMethodServer();
