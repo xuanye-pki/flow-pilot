@@ -269,6 +269,96 @@ public sealed partial class MethodApiTests
     }
 
     [FolderDeleteAcceptanceFact]
+    public async Task WavelengthProgramPtckCloneAndSaveAsPreserveExactCompanionsAfterRestart()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = ReceiptClient(fixture, "tenant-a");
+        var config = ExactPtckConfiguration();
+        var waveId = config["wavelengths"]![0]!["id"]!.GetValue<Guid>();
+        var wavelengthDecimalText = new[] { new { id = waveId, text = "270.00000000000000000000000001" } };
+        var precise = ExactPtckText();
+        using var seed = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Linked PTCK source",
+            configuration = config, wavelengthDecimalText, peltierDecimalText = precise });
+        Assert.Equal(HttpStatusCode.Created, seed.StatusCode);
+        var sourceId = (await seed.Content.ReadFromJsonAsync<JsonObject>())!["methodId"]!.GetValue<Guid>();
+        using var rename = await client.PutAsJsonAsync($"{MethodsUrl}/{sourceId}/draft", new { name = "Linked PTCK source V2",
+            expectedDraftVersion = 1, configuration = config, wavelengthDecimalText, peltierDecimalText = precise });
+        Assert.Equal(HttpStatusCode.OK, rename.StatusCode);
+        var source = (await rename.Content.ReadFromJsonAsync<JsonObject>())!;
+
+        var clone = new { name = "Linked PTCK clone", requestId = Guid.NewGuid(), configuration = config,
+            wavelengthDecimalText, peltierDecimalText = precise,
+            origin = new { operation = "Clone", sourceMethodId = sourceId, sourceDraftVersion = 2 },
+            newFolder = new { name = "PTCK copies" } };
+        await AssertCode(HttpStatusCode.Conflict, "MethodCloneSourceChanged", client.PostAsJsonAsync(MethodsUrl, clone with
+        {
+            requestId = Guid.NewGuid(), origin = clone.origin with { sourceDraftVersion = 1 },
+        }));
+        var mismatch = precise.DeepClone().AsObject();
+        mismatch["ptck"]!["correction"]!["errorRangeC"] = "0.26";
+        using var invalid = await client.PostAsJsonAsync(MethodsUrl, clone with
+        {
+            requestId = Guid.NewGuid(), peltierDecimalText = mismatch,
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Contains("InvalidPeltierDecimalText", await invalid.Content.ReadAsStringAsync());
+        var noHolder = config.DeepClone().AsObject();
+        noHolder["accessories"]!.AsObject().Remove("linearCellChanger");
+        using var disabled = await client.PostAsJsonAsync(MethodsUrl, clone with
+        {
+            requestId = Guid.NewGuid(), configuration = noHolder,
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, disabled.StatusCode);
+        Assert.Contains("PtckRequiresCellChanger", await disabled.Content.ReadAsStringAsync());
+        Assert.Empty((await client.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!);
+        Assert.Single((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
+
+        using var created = await client.PostAsJsonAsync(MethodsUrl, clone);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var copy = (await created.Content.ReadFromJsonAsync<JsonObject>())!;
+        var copyId = copy["methodId"]!.GetValue<Guid>();
+        Assert.NotEqual(sourceId, copyId);
+        Assert.Equal("Clone", (string?)copy["origin"]!["operation"]);
+        Assert.Equal(sourceId, copy["origin"]!["sourceMethodId"]!.GetValue<Guid>());
+        Assert.Equal(2L, copy["origin"]!["sourceDraftVersion"]!.GetValue<long>());
+        Assert.Equal(1L, copy["draftVersion"]!.GetValue<long>());
+        Assert.Empty(copy["revisions"]!.AsArray());
+        Assert.True(JsonNode.DeepEquals(source["configuration"], copy["configuration"]));
+        Assert.True(JsonNode.DeepEquals(source["wavelengthDecimalText"], copy["wavelengthDecimalText"]));
+        Assert.True(JsonNode.DeepEquals(precise, copy["peltierDecimalText"]));
+
+        var edited = precise.DeepClone().AsObject();
+        edited["ptck"]!["correction"]!["errorRangeC"] = "0.2500000000000000000000000002";
+        var saveAs = new { name = "PTCK edited copy", requestId = Guid.NewGuid(), configuration = config, wavelengthDecimalText,
+            peltierDecimalText = edited, origin = clone.origin with { operation = "SaveAs" }, folderId = copy["folderId"]!.GetValue<Guid>() };
+        using var saved = await client.PostAsJsonAsync(MethodsUrl, saveAs);
+        Assert.Equal(HttpStatusCode.Created, saved.StatusCode);
+        var duplicate = (await saved.Content.ReadFromJsonAsync<JsonObject>())!;
+        var duplicateId = duplicate["methodId"]!.GetValue<Guid>();
+        Assert.NotEqual(copyId, duplicateId);
+        Assert.Equal("SaveAs", (string?)duplicate["origin"]!["operation"]);
+        Assert.True(JsonNode.DeepEquals(edited, duplicate["peltierDecimalText"]));
+        Assert.True(JsonNode.DeepEquals(precise, source["peltierDecimalText"]));
+        var correction = duplicate["configuration"]!["accessories"]!["peltier"]!["ptck"]!["correction"]!;
+        Assert.Equal(decimal.MaxValue, correction["rateCPerMin"]!.GetValue<decimal>());
+        Assert.Equal(0m, correction["waitMinutes"]!.GetValue<decimal>());
+
+        await using var restarted = await fixture.ReopenAsync();
+        using var fresh = ReceiptClient(restarted, "tenant-a-renamed");
+        foreach (var item in new[] { (sourceId, source), (copyId, copy), (duplicateId, duplicate) })
+            Assert.True(JsonNode.DeepEquals(item.Item2, await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{item.Item1}")));
+        using var replay = await fresh.PostAsJsonAsync(MethodsUrl, saveAs);
+        Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
+        Assert.True(JsonNode.DeepEquals(duplicate, await replay.Content.ReadFromJsonAsync<JsonObject>()));
+        await AssertCode(HttpStatusCode.Conflict, "MethodCreateRequestConflict", fresh.PostAsJsonAsync(MethodsUrl, saveAs with
+        {
+            peltierDecimalText = precise,
+        }));
+        Assert.Single((await fresh.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!);
+        Assert.Equal(new long[] { 1, 2 }, (await restarted.ReadDraftVersionsAsync(sourceId)).Select(row => row.Version));
+    }
+
+    [FolderDeleteAcceptanceFact]
     public async Task PeltierDecimalTextRequiresNestedPresenceAndKeepsRoutineAndDormantLegacyCompatible()
     {
         await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());

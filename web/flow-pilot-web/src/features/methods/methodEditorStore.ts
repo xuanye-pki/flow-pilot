@@ -235,10 +235,18 @@ export function methodLibraryCloneUnavailableReason(type?: string, detail?: Wave
     && sipper == null && peltier == null && linearCellChanger == null && stirrer == null
     && samplerDefaults.every(value => value != null)
     && consistentAutoSamplerProjection(sampler, detail.autoSamplerDecimalText);
+  const peltierDefaults = [peltier?.targetTemperatureC, peltier?.ptck?.errorRangeC, correction?.startC, correction?.endC,
+    correction?.intervalC, correction?.errorRangeC, correction?.rateCPerMin, correction?.holdMinutes, correction?.waitMinutes];
+  const ptckCloneLane = type === 'WavelengthProgram' && detail?.configuration.instrumentModel === 'Lambda 365+'
+    && peltier?.enabled === true && peltier.kind === 'PTCK';
+  const exactPtckClone = ptckCloneLane && noProcessing
+    && sampler == null && sipper == null && stirrer == null && peltier.routine == null
+    && peltier.ptck?.predicted === true && correction?.precise === true
+    && linearCellChanger?.enabled === true && linearCellChanger.slotCount === 6
+    && peltierDefaults.every(value => value != null)
+    && consistentPeltierProjection(peltier, detail.peltierDecimalText);
   if ((!exactSamplerClone && (s23CloneLane || samplerDefaults.some(value => value != null)))
-    || [peltier?.targetTemperatureC, peltier?.ptck?.errorRangeC, correction?.startC, correction?.endC,
-      correction?.intervalC, correction?.errorRangeC, correction?.rateCPerMin, correction?.holdMinutes, correction?.waitMinutes]
-      .some(value => value != null)
+    || (!exactPtckClone && (ptckCloneLane || peltierDefaults.some(value => value != null)))
     || (!exactSipperClone && [sipper?.fillSeconds, sipper?.purgeSeconds, sipper?.delaySeconds, sipper?.pumpSpeedRpm]
       .some(value => value != null)))
     return '来源草稿包含尚未开放克隆或无法确认精度的附件数值，暂不能克隆。';
