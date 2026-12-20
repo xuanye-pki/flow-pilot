@@ -2736,6 +2736,13 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-FlowPilot-Prepared-Sample-Save-As",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -6474,6 +6481,13 @@
             "format": "int32"
           },
           "quantDissolvedAndDilutionCloneVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "quantPreparedSampleSaveAsVersion": {
             "type": [
               "null",
               "integer"

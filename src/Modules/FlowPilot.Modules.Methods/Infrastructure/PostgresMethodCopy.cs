@@ -43,7 +43,7 @@ internal sealed partial class PostgresWavelengthScanMethods
     private static async Task<CreationDestination> PrepareCreationAsync(
         NpgsqlConnection connection, NpgsqlTransaction transaction, Guid? folderId, CreateMethodFolderRequest? newFolder,
         MethodDraftOrigin? origin, MethodConfiguration configuration, MethodPreparationSupport preparationSupport,
-        bool allowPeakThresholdPair, CancellationToken ct)
+        bool allowPeakThresholdPair, bool allowPreparedSampleSaveAs, bool preparedCopyPrecision, CancellationToken ct)
     {
         if (newFolder is not null && folderId is not null)
             return InvalidDestination("folderId", "AmbiguousMethodDestination", "请选择现有文件夹或新建文件夹，不能同时指定。");
@@ -123,9 +123,17 @@ internal sealed partial class PostgresWavelengthScanMethods
                 else
                 {
                     var current = await ReadMethodRowAsync(connection, origin.SourceMethodId, ct, transaction);
-                    if (configuration.SampleTemplate?.RequiresPreparationClient == true ||
+                    var saved = Deserialize<MethodConfiguration>(snapshot.DraftConfigurationJson);
+                    if (configuration.SampleTemplate?.RequiresPreparationClient == true || saved.SampleTemplate?.RequiresPreparationClient == true ||
                         current is not null && Deserialize<MethodConfiguration>(current.DraftConfigurationJson).SampleTemplate?.RequiresPreparationClient == true)
-                        return InvalidDestination("origin", "MethodPreparedCopyUnavailable", "本版本不支持克隆或另存为包含样品制备的定量方法。");
+                    {
+                        if (!allowPreparedSampleSaveAs)
+                            return InvalidDestination("origin", "MethodPreparedCopyUnavailable", "此客户端暂不支持另存包含样品制备的定量方法。");
+                        var prepared = PrepareSampleOnlySaveAs(origin, snapshot, current, saved, configuration,
+                            preparationSupport, preparedCopyPrecision);
+                        if (prepared.Error is not null) return prepared;
+                        exactSource = prepared.ExactSource;
+                    }
                 }
             }
         }

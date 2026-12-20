@@ -297,6 +297,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             QuantDissolvedAndDilutionPreparationVersion = 1,
             QuantDissolvedSolidCloneVersion = 1,
             QuantDissolvedAndDilutionCloneVersion = 1,
+            QuantPreparedSampleSaveAsVersion = 1,
         };
 
     public ReferenceScanProfile? GetReferenceScanProfile(string instrumentModel) =>
@@ -395,7 +396,8 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
     }
 
     public async Task<CreateWavelengthScanMethodResult> CreateAsync(CreateMethodDraftRequest request, CancellationToken ct = default, string? updatedBy = null,
-        MethodVerifiedPrincipal? principal = null, MethodPreparationSupport preparationSupport = MethodPreparationSupport.None, bool allowPeakThresholdPair = false)
+        MethodVerifiedPrincipal? principal = null, MethodPreparationSupport preparationSupport = MethodPreparationSupport.None,
+        bool allowPeakThresholdPair = false, bool allowPreparedSampleSaveAs = false)
     {
         if (request.Configuration is { SampleTemplate: { } template } &&
             MethodSamplePreparationRules.ClientIssue(template, preparationSupport) is { } unsupported)
@@ -457,8 +459,16 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         if (!validation.IsValid)
             return new(Issues: validation.Issues);
 
+        // Legacy producers may omit exact numeric companions on ordinary saves. This
+        // new copy operation requires all of the same typed optical values to be proven.
+        var preparedCopyPrecision = configuration switch
+        {
+            ScanningQuantMethodConfiguration => request.ScanningQuantDecimalText is not null,
+            WavelengthQuantMethodConfiguration discrete => request.WavelengthDecimalText?.Count == discrete.Wavelengths.Count,
+            _ => false,
+        };
         var destination = await PrepareCreationAsync(connection, transaction, request.FolderId, newFolder, origin,
-            configuration, preparationSupport, allowPeakThresholdPair, ct);
+            configuration, preparationSupport, allowPeakThresholdPair, allowPreparedSampleSaveAs, preparedCopyPrecision, ct);
         if (destination.Error is { } error) return error;
         configuration = destination.ExactSource ?? configuration;
 

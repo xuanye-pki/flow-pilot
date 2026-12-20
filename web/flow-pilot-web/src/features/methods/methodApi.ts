@@ -1,6 +1,7 @@
 import { ApiError, ProtocolError, requireData, TransportError } from '../../infrastructure/http/apiError';
 import { createApiClient, type ApiHttpClient } from '../../infrastructure/http/client';
 import type { components, operations } from '../../infrastructure/http/generated/schema';
+import { hasSamplePreparation } from './methodSampleTemplate';
 import { serializeScanningQuantDraft } from './scanningQuantDraft';
 import { peakThresholdHeaders, peakThresholdVersionHeader, processingHasPeakThresholdPair } from './processing/peakThresholdPair';
 
@@ -198,8 +199,10 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
     create: async (payload: CreateMethodPayload, onDirectPost?: (detail: WavelengthScanMethodDetail) => void): Promise<WavelengthScanMethodDetail> => {
       const requiresPair = processingHasPeakThresholdPair(payload.configuration?.processing);
       if (requiresPair) await requirePeakThresholdCapability();
+      const headers = payload.origin?.operation === 'SaveAs' && hasSamplePreparation(payload.configuration.sampleTemplate)
+        ? { ...methodEditorHeaders, 'X-FlowPilot-Prepared-Sample-Save-As': '1' } : methodEditorHeaders;
       return withReceipt(
-        () => runMethodCommand(http.POST('/api/methods', { headers: methodEditorHeaders, body: payload, bodySerializer: () => serializeScanningQuantDraft(payload) }),
+        () => runMethodCommand(http.POST('/api/methods', { headers, body: payload, bodySerializer: () => serializeScanningQuantDraft(payload) }),
           (result) => {
             const detail = readAcknowledgedMethod(result, requiresPair);
             if (result.response?.status === 201) onDirectPost?.(detail);

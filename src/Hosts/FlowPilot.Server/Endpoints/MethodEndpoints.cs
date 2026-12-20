@@ -15,6 +15,7 @@ public static class MethodEndpoints
     private const string MethodFolderAdministratorRole = "MethodLibraryAdministrator";
     private const string QuantPreparationHeader = "X-FlowPilot-Quant-Preparation";
     private const string QuantDilutionHeader = "X-FlowPilot-Quant-Dilution";
+    private const string PreparedSampleSaveAsHeader = "X-FlowPilot-Prepared-Sample-Save-As";
 
     public static IEndpointRouteBuilder MapMethodApi(this IEndpointRouteBuilder app)
     {
@@ -55,6 +56,7 @@ public static class MethodEndpoints
             [FromHeader(Name = MethodPeakThresholdPair.HeaderName)] string? peakThresholdVersion,
             [FromHeader(Name = QuantPreparationHeader)] string? preparationVersion,
             [FromHeader(Name = QuantDilutionHeader)] string? dilutionVersion,
+            [FromHeader(Name = PreparedSampleSaveAsHeader)] string? preparedSampleSaveAsVersion,
             HttpContext context,
             [FromServices] IWavelengthScanMethods methods,
             CancellationToken ct) =>
@@ -63,7 +65,8 @@ public static class MethodEndpoints
             if (principal is null && HasAuthenticatedIdentity(context)) return CommandIdentityRequired();
             var attribution = principal is null ? null : AuthenticatedActor(context) ?? principal.Subject;
             var result = await methods.CreateAsync(request, ct, attribution, principal,
-                ReadPreparationSupport(preparationVersion, dilutionVersion), IsPeakThresholdVersion(peakThresholdVersion));
+                ReadPreparationSupport(preparationVersion, dilutionVersion), IsPeakThresholdVersion(peakThresholdVersion),
+                preparedSampleSaveAsVersion == "1");
             if (result.RequestConflict)
                 return Results.Conflict(new ApiErrorResponse("MethodCreateRequestConflict", "此保存请求已用于不同的内容。"));
             if (result.Conflict is { } conflict)

@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { MethodApiClient, WavelengthScanMethodDetail } from './methodApi';
 import type { FolderId } from './methodFolderPreferences';
 import { folderPath, methodFoldersKey, renderFolderDestination, renderFolderPicker } from './methodFolderUi';
-import type { DraftDestination, SaveMethodCopyInput } from './methodEditorStore';
+import { preparedSampleSaveAsRetryNotice, type DraftDestination, type SaveMethodCopyInput } from './methodEditorStore';
 import { StagedMethodFolder } from './StagedMethodFolder';
 
 interface Props {
@@ -13,6 +13,8 @@ interface Props {
   detail: WavelengthScanMethodDetail;
   open: boolean;
   firstSaveDestination?: DraftDestination;
+  preparedSampleOnly?: boolean;
+  retryOriginal?: boolean;
   workingName: string;
   workingDescription: string;
   busy: boolean;
@@ -21,8 +23,9 @@ interface Props {
   onSave: (input: SaveMethodCopyInput) => void;
 }
 
-export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, workingName, workingDescription, busy, error, onClose, onSave }: Props) {
+export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, preparedSampleOnly, retryOriginal, workingName, workingDescription, busy, error, onClose, onSave }: Props) {
   const retarget = firstSaveDestination !== undefined;
+  const recovering = !retarget && retryOriginal;
   const [name, setName] = useState(`${workingName.trim().slice(0, 195)}_Copy`);
   const [description, setDescription] = useState(workingDescription);
   const [source] = useState(() => ({ methodId: detail.methodId, version: detail.draftVersion }));
@@ -30,16 +33,19 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
   const sourceCurrent = detail.methodId === source.methodId && detail.draftVersion === source.version;
   const sourceFolder = useQuery({
     queryKey: ['method-copy-source-folder', dialogId, source.methodId, source.version],
-    enabled: !retarget && sourceCurrent && open,
+    enabled: !retarget && !recovering && sourceCurrent && open,
     queryFn: async () => {
       const latest = await api.getMethod(source.methodId);
       if (latest.methodId !== source.methodId || latest.draftVersion < source.version)
         throw new Error('Unexpected copy source');
-      return { folderId: latest.folderId ?? null };
+      return { folderId: latest.folderId ?? null, version: latest.draftVersion,
+        unavailable: Boolean(latest.archivedAtUtc || latest.latestPublishedRevision || latest.revisions.length) };
     },
     retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false, gcTime: 0,
   });
-  const sourceReady = retarget || (sourceCurrent && sourceFolder.isSuccess && !sourceFolder.isFetching);
+  const preparedSourceChanged = preparedSampleOnly && !recovering && sourceFolder.data &&
+    (sourceFolder.data.version !== source.version || sourceFolder.data.unavailable);
+  const sourceReady = retarget || (sourceCurrent && sourceFolder.isSuccess && !sourceFolder.isFetching && !preparedSourceChanged);
   const initialFolder = retarget
     ? (firstSaveDestination.newFolder ? firstSaveDestination.newFolder.parentFolderId : firstSaveDestination.folderId) ?? null
     : sourceReady ? sourceFolder.data?.folderId : undefined;
@@ -51,20 +57,26 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
   const [newFolderName, setNewFolderName] = useState(firstSaveDestination?.newFolder?.name ?? '');
   const [attempted, setAttempted] = useState(false);
   const folderQuery = useQuery({
-    queryKey: methodFoldersKey, enabled: !!api.listFolders && open, queryFn: () => api.listFolders!(),
+    queryKey: methodFoldersKey, enabled: !!api.listFolders && open && !recovering, queryFn: () => api.listFolders!(),
     refetchOnMount: retarget ? 'always' : true,
   });
   const folders = folderQuery.data ?? [];
   const destinationValid = destination !== undefined && (!api.listFolders || (folderQuery.isSuccess &&
     (!retarget || !folderQuery.isFetching) && (destination === null || folders.some(folder => folder.folderId === destination))));
-  const canSave = !busy && sourceReady && (retarget || !!name.trim()) && destinationValid && (!stageFolder || !!newFolderName.trim());
+  const canSave = !busy && (recovering || (sourceReady && (retarget || !!name.trim()) && destinationValid &&
+    (!stageFolder || !!newFolderName.trim())));
 
   return <Dialog open={open} fullWidth maxWidth="md" aria-labelledby="save-method-copy-title"
     onClose={() => { if (!busy) onClose(); }}
     onSubmit={event => {
       event.preventDefault();
-      if (!canSave || destination === undefined) return;
+      if (!canSave) return;
       setAttempted(true);
+      if (recovering) {
+        onSave({ name, description }); // The controller uses only the frozen original request.
+        return;
+      }
+      if (destination === undefined) return;
       onSave({
         name: name.trim(), description: description.trim(),
         ...(stageFolder ? { newFolder: { name: newFolderName.trim(), parentFolderId: destination } } : { folderId: destination }),
@@ -76,6 +88,9 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
       {retarget ? '更改保存位置' : '另存为方法'}
     </DialogTitle>
     <DialogContent dividers sx={{ display: 'flex', gap: 2, overflow: 'hidden' }}>
+      {recovering ? <Alert severity="info" sx={{ alignSelf: 'flex-start' }}>
+        {error || preparedSampleSaveAsRetryNotice}
+      </Alert> : <>
       {api.listFolders && <Stack spacing={1} sx={{ flex: retarget ? 1 : '0 0 39%', minWidth: 0, minHeight: 0 }}>
         <Typography variant="subtitle2">目标目录</Typography>
         {folderQuery.isPending && <Typography role="status" variant="caption">正在加载目录…</Typography>}
@@ -90,6 +105,7 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
       </Stack>}
       {!retarget && <Stack spacing={1.25} sx={{ flex: 1, minWidth: 0 }}>
         {!sourceCurrent ? <Alert severity="warning">来源草稿已变化。请关闭后重新打开另存窗口。</Alert>
+          : preparedSourceChanged ? <Alert severity="warning">来源草稿已变化或已不可另存，请先核对当前版本。</Alert>
           : sourceFolder.isFetching || sourceFolder.isPending
             ? <Typography role="status" variant="caption">正在核对来源目录…</Typography>
             : sourceFolder.isError && <Alert severity="error"
@@ -101,16 +117,20 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
         <Typography variant="body2" color="text.secondary">
           来源：{detail.methodCode}（草稿 r{detail.draftVersion}）。原方法、工作副本和已发布修订不变。
         </Typography>
+        {preparedSampleOnly && <Typography variant="body2" color="text.secondary">
+          仅带入已应用到编辑器中的普通样品制备输入，以及此处填写的名称、说明和目标位置。
+        </Typography>}
         {attempted && error && <Alert severity="error">{error}</Alert>}
       </Stack>}
+      </>}
     </DialogContent>
     <DialogActions>
-      {stageFolder && newFolderName.trim() && destination !== undefined ? <Typography variant="body2" role="status"
+      {!recovering && (stageFolder && newFolderName.trim() && destination !== undefined ? <Typography variant="body2" role="status"
         sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
         保存到：{folderPath(folders, destination)} / {newFolderName.trim()}（首存创建）
-      </Typography> : api.listFolders && renderFolderDestination(folders, destination, '保存到', showPath, () => setShowPath(!showPath))}
+      </Typography> : api.listFolders && renderFolderDestination(folders, destination, '保存到', showPath, () => setShowPath(!showPath)))}
       <Button disabled={busy} onClick={onClose}>取消</Button>
-      <Button type="submit" variant="contained" disabled={!canSave}>{retarget ? '更新保存位置' : busy ? '正在另存…' : '保存独立副本'}</Button>
+      <Button type="submit" variant="contained" disabled={!canSave}>{retarget ? '更新保存位置' : busy ? '正在另存…' : recovering ? '重试原另存请求' : '保存独立副本'}</Button>
     </DialogActions>
   </Dialog>;
 }

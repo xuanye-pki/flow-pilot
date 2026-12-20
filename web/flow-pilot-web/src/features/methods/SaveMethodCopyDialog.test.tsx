@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { SaveMethodCopyDialog } from './SaveMethodCopyDialog';
@@ -75,6 +75,42 @@ describe('ordinary Save As source folder', () => {
     expect(screen.getByText('来源草稿已变化。请关闭后重新打开另存窗口。')).toBeInTheDocument();
     expect(save).toBeDisabled();
     expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('refuses a fresh prepared copy after its folder lookup observes a newer draft', async () => {
+    const { onSave } = fixture(vi.fn(async () => current), { preparedSampleOnly: true });
+    expect(await screen.findByText('来源草稿已变化或已不可另存，请先核对当前版本。')).toBeInTheDocument();
+    const save = screen.getByRole('button', { name: '保存独立副本' });
+    expect(save).toBeDisabled();
+    fireEvent.submit(save.closest('form')!);
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('can retry the frozen prepared request without looking up the source or destination', async () => {
+    const getMethod = vi.fn<MethodApiClient['getMethod']>().mockRejectedValue(new Error('Source unavailable'));
+    const { user, api, onSave } = fixture(getMethod, { preparedSampleOnly: true, retryOriginal: true });
+    const retry = await screen.findByRole('button', { name: '重试原另存请求' });
+    expect(screen.queryByRole('textbox', { name: '新方法名称' })).not.toBeInTheDocument();
+    expect(retry).toBeEnabled();
+    await user.click(retry);
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({ name: '本地名称_Copy', description: '本地说明' });
+    expect(getMethod).not.toHaveBeenCalled();
+    expect(api.listFolders).not.toHaveBeenCalled();
+  });
+
+  it('keeps a terminal retry refusal visible when a reopened dialog returns to fresh entry', async () => {
+    const getMethod = vi.fn<MethodApiClient['getMethod']>().mockResolvedValue(detail);
+    const { user, onSave, api, rerender, props, client } = fixture(getMethod, { preparedSampleOnly: true, retryOriginal: true });
+    expect(screen.getByText(/若尚未保存，重试会按原请求保存/u)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '重试原另存请求' }));
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(getMethod).not.toHaveBeenCalled();
+    expect(api.listFolders).not.toHaveBeenCalled();
+    const refusal = '此目录下已有同名文件夹。请选择现有目录或更改新目录名称。';
+    rerender(<QueryClientProvider client={client}><SaveMethodCopyDialog {...props}
+      retryOriginal={false} error={refusal} /></QueryClientProvider>);
+    expect(await screen.findByRole('alert')).toHaveTextContent(refusal);
+    expect(await screen.findByRole('button', { name: /方法库 \/ 旧目录/u })).toBeVisible();
   });
 
   it('does not query a source when fixing the first-save destination', async () => {

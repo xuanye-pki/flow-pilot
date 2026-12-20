@@ -1095,6 +1095,7 @@ export interface components {
       scanPeakThresholdPairVersion?: null | number;
       quantDissolvedSolidCloneVersion?: null | number;
       quantDissolvedAndDilutionCloneVersion?: null | number;
+      quantPreparedSampleSaveAsVersion?: null | number;
     };
     Lambda35PeakMeasurementModeCapability: {
       value: string;
@@ -4496,6 +4497,7 @@ export interface operations {
         "X-FlowPilot-Peak-Thresholds"?: string;
         "X-FlowPilot-Quant-Preparation"?: string;
         "X-FlowPilot-Quant-Dilution"?: string;
+        "X-FlowPilot-Prepared-Sample-Save-As"?: string;
       };
       path?: never;
       cookie?: never;

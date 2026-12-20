@@ -34,7 +34,7 @@ import { SearchSelect } from '../../shared/ui/inputs/SearchSelect';
 import type { MethodApiClient, WavelengthScanMethodRevisionSummary } from './methodApi';
 import { methodFoldersKey } from './methodFolderUi';
 import { SaveMethodCopyDialog } from './SaveMethodCopyDialog';
-import { currentCalibrationSnapshot, getMethodDraftIssues, isEnergyMode, isMethodDirty, isStagedPreparedClone, isUnsavedMethod, nativeScanModel, type MethodEditorController, type MethodFormFields } from './methodEditorStore';
+import { currentCalibrationSnapshot, getMethodDraftIssues, isEnergyMode, isMethodDirty, isStagedPreparedClone, isUnsavedMethod, nativeScanModel, ordinaryPreparedSaveAsUnavailableReason, type MethodEditorController, type MethodFormFields } from './methodEditorStore';
 import { MethodIssuesInspector, methodIssueAnchor, resolveMethodIssueTarget, type MethodEditorIssue, type SampleDockTab } from './MethodIssuesInspector';
 import { methodsListKey } from './MethodLibraryWorkspace';
 import { methodTypeLabel } from './methodTypes';
@@ -241,9 +241,9 @@ export function MethodEditorWorkspace({
     const current = controller.store.getState();
     if (!visible || !methodFolderApi || copyOpen || confirmPublishOpen || pendingSampler ||
       current.conflictDialogOpen || current.formatTable || current.equationText || current.busy !== null ||
-      current.loadState !== 'ready' || !current.detail || !current.capabilities || isUnsavedMethod(current.detail) ||
-      hasSamplePreparation(current.fields.sampleTemplate) || hasSamplePreparation(current.detail.configuration.sampleTemplate)) return;
+      current.loadState !== 'ready' || !current.detail || !current.capabilities || isUnsavedMethod(current.detail)) return;
     controller.session.commitPendingEdit();
+    if (!controller.hasPendingPreparedSampleCopy() && ordinaryPreparedSaveAsUnavailableReason(controller.store.getState())) return;
     setCopyOpen(true);
   }, [controller, copyOpen, confirmPublishOpen, methodFolderApi, pendingSampler, visible]);
 
@@ -422,6 +422,9 @@ export function MethodEditorWorkspace({
   const invalidResizeSampler = legacyAutoSampler?.enabled && !activeSamplerLayout?.positions.length;
   const preparationPresent = hasSamplePreparation(fields.sampleTemplate);
   const copyPreparation = preparationPresent || hasSamplePreparation(detail.configuration.sampleTemplate);
+  const preparedCopyUnavailable = copyPreparation && !controller.hasPendingPreparedSampleCopy()
+    ? ordinaryPreparedSaveAsUnavailableReason(state) : undefined;
+  const preparedCopyReasonId = `prepared-copy-reason-${detail.methodId}`;
   const sampleResizeBlock = preparationPresent ? '样品制备模板暂不支持批量调整样品组。' : busy !== null ? '请等待当前操作完成。'
     : invalidResizeHolder || invalidResizeSampler ? '请先修正当前样品附件或位置配置。' : undefined;
   const sampleAppendBlock = preparationPresent ? '样品制备模板暂不支持新增组内样品行。'
@@ -656,6 +659,8 @@ export function MethodEditorWorkspace({
               ? `最新已发布 V${detail.latestPublishedRevision.revisionNumber}`
               : '尚未发布正式版本'}
           </p>
+          {methodFolderApi && !unsaved && preparedCopyUnavailable && <Typography id={preparedCopyReasonId} variant="caption"
+            color="text.secondary">{preparedCopyUnavailable}</Typography>}
         </div>
         <div className="wb-command-bar">
           <Button color="inherit" title="撤销 (Ctrl+Z)" disabled={!undoStack.length || busy === 'reload'} onClick={controller.session.undo}>
@@ -672,8 +677,8 @@ export function MethodEditorWorkspace({
           >
             {busy === 'save' ? '保存中…' : '保存草稿'}
           </Button>
-          {methodFolderApi && !isUnsavedMethod(detail) && <Button variant="outlined" disabled={busy !== null || copyPreparation}
-            title={copyPreparation ? samplePreparationCopyUnavailable : undefined}
+          {methodFolderApi && !isUnsavedMethod(detail) && <Button variant="outlined" disabled={busy !== null || Boolean(preparedCopyUnavailable)}
+            aria-describedby={preparedCopyUnavailable ? preparedCopyReasonId : undefined}
             onClick={requestSaveAs}>
             另存为
           </Button>}
@@ -1285,6 +1290,7 @@ export function MethodEditorWorkspace({
       </Dialog>
       {copyOpen && methodFolderApi && <SaveMethodCopyDialog api={methodFolderApi} detail={detail} open={visible}
         firstSaveDestination={unsaved ? firstSaveDestination : undefined}
+        preparedSampleOnly={copyPreparation && !unsaved} retryOriginal={controller.hasPendingPreparedSampleCopy()}
         workingName={fields.name} workingDescription={fields.description} busy={busy === 'saveAsNew'} error={state.actionError}
         onClose={() => setCopyOpen(false)} onSave={input => {
           if (unsaved) {

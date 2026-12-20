@@ -226,6 +226,71 @@ function canClonePreparedQuant(configuration: EditableMethodConfiguration, capab
     capabilities?.quantDissolvedSolidPreparationVersion === 1 && capabilities.quantDissolvedSolidCloneVersion === 1;
 }
 
+export const preparedSampleSaveAsRetryNotice =
+  '上次另存结果尚未确认。若尚未保存，重试会按原请求保存，不会带入后续编辑。';
+
+const preparedSampleSaveAsScope = '当前仅支持另存普通样品的制备输入。其他未保存的配置更改不能带入副本。';
+
+type PreparedSampleSaveAs = Pick<CreateMethodPayload, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText'>;
+
+function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | { reason: string } | undefined {
+  const { detail, fields, capabilities } = state;
+  const base = detail?.configuration;
+  const template = base?.sampleTemplate;
+  const working = fields.sampleTemplate;
+  if (!hasSamplePreparation(template) && !hasSamplePreparation(working)) return;
+  if (!detail?.methodId || !base || detail.draftVersion < 1 || detail.archivedAtUtc || detail.latestPublishedRevision ||
+      detail.revisions.length || state.conflict)
+    return { reason: '仅可另存当前未发布、未归档且无版本冲突的样品制备草稿。' };
+  if (capabilities?.quantPreparedSampleSaveAsVersion !== 1)
+    return { reason: '当前服务器不支持另存普通样品的制备输入。' };
+  if ((base.methodType !== 'ScanningQuant' && base.methodType !== 'WavelengthQuant') ||
+      base.instrumentModel !== 'Lambda 365+' || base.quant?.concentrationUnit !== dissolvedSolidUnit ||
+      !template || !working || base.accessories != null ||
+      (base.processing != null && (base.processing.preProcessChain.length !== 0 || base.processing.postProcessChain.length !== 0)) ||
+      !isDerivedPreparation(template.preparationMode) || template.preparationMode !== working.preparationMode ||
+      capabilities.quantDissolvedSolidPreparationVersion !== 1 ||
+      (template.preparationMode === 'DissolvedAndDilution' ? !supportsDilutionPreparation(capabilities) : requiresDilutionPreparation(template)) ||
+      template.rows.some(row => row.cell != null || row.targetTemperatureCOverride != null || row.autoSampler != null || row.sipper != null))
+    return { reason: '仅支持另存 Lambda 365+ 已启用制备的 mg/mL 定量草稿，不支持附件、处理链或更改制备模式。' };
+  if (base.methodType === 'ScanningQuant' ? !detail.scanningQuantDecimalText
+    : detail.wavelengthDecimalText?.length !== base.wavelengths.length)
+    return { reason: '另存样品制备草稿需要完整的精确波长和采集数值。请重新打开来源后重试。' };
+
+  const rawConfigFields = ({ sampleTemplate: _, name: __, description: ___, ...raw }: MethodFormFields) => raw;
+  const unchanged = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+  const { rows: savedRows, ...savedTable } = template;
+  const { rows: workingRows, ...workingTable } = working;
+  if (!unchanged(rawConfigFields(fields), rawConfigFields(fieldsFromDetail(detail))) ||
+      !unchanged(savedTable, workingTable) || savedRows.length !== workingRows.length)
+    return { reason: preparedSampleSaveAsScope };
+
+  const rows = savedRows.slice();
+  for (let index = 0; index < rows.length; index++) {
+    const saved = rows[index]!;
+    const edited = workingRows[index]!;
+    const { dissolvedSolid: oldPrep, ...savedFields } = saved;
+    const { dissolvedSolid: newPrep, ...editedFields } = edited;
+    if (!unchanged(savedFields, editedFields)) return { reason: preparedSampleSaveAsScope };
+    if (unchanged(oldPrep, newPrep)) continue;
+    if (saved.type !== 'Sample' || (template.preparationMode === 'DissolvedSolid' && newPrep?.dilution != null))
+      return { reason: preparedSampleSaveAsScope };
+    if (!newPrep?.weightMg?.trim() || !newPrep.preparationVolumeMl?.trim() ||
+        (template.preparationMode === 'DissolvedAndDilution' &&
+         (!newPrep.dilution?.aliquotVolumeMl?.trim() || !newPrep.dilution.finalVolumeMl?.trim())))
+      return { reason: '请补全已编辑的普通样品制备输入后再另存。' };
+    rows[index] = { ...saved, dissolvedSolid: newPrep };
+  }
+  return { configuration: { ...base, sampleTemplate: { ...template, rows } },
+    ...(base.methodType === 'ScanningQuant' ? { scanningQuantDecimalText: detail.scanningQuantDecimalText }
+      : { wavelengthDecimalText: detail.wavelengthDecimalText }) };
+}
+
+export function ordinaryPreparedSaveAsUnavailableReason(state: MethodEditorState) {
+  const candidate = preparedSampleSaveAs(state);
+  return candidate && 'reason' in candidate ? candidate.reason : undefined;
+}
+
 export function isStagedPreparedClone(detail: WavelengthScanMethodDetail | null) {
   return !!detail && !detail.methodId && detail.origin?.operation === 'Clone' && hasSamplePreparation(detail.configuration.sampleTemplate);
 }
@@ -1624,39 +1689,44 @@ export function createMethodEditorController(
     commitPendingEdit();
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || isUnsavedMethod(state.detail) || state.busy !== null) return null;
-    if (!pendingOrdinaryCopy && (hasSamplePreparation(state.fields.sampleTemplate) || hasSamplePreparation(state.detail.configuration.sampleTemplate))) {
-      store.setState({ actionError: samplePreparationCopyUnavailable });
-      return null;
-    }
-    const base = state.detail.configuration;
-    const parsed = parseDraftInputs({ ...state.fields, name: input.name, description: input.description }, base);
-    if (!parsed.configuration && !pendingOrdinaryCopy) {
-      store.setState({ actionError: parsed.issues[0]?.message ?? '修正工作副本的无效输入后才能另存。',
-        currentValidation: diagnostics(parsed.issues), fieldErrors: toFieldErrorMap(parsed.issues) });
-      return null;
-    }
+    if (!pendingOrdinaryCopy) {
+      const prepared = preparedSampleSaveAs(state);
+      if (prepared && 'reason' in prepared) {
+        store.setState({ actionError: prepared.reason });
+        return null;
+      }
+      const base = state.detail.configuration;
+      const parsed = prepared ? { ...prepared, name: input.name.trim(), description: input.description.trim() || null, issues: [] }
+        : parseDraftInputs({ ...state.fields, name: input.name, description: input.description }, base);
+      if (!parsed.name || !parsed.configuration) {
+        store.setState({ actionError: parsed.issues[0]?.message ?? (!parsed.name ? '方法名称不能为空。' : '修正工作副本的无效输入后才能另存。'),
+          currentValidation: diagnostics(parsed.issues), fieldErrors: toFieldErrorMap(parsed.issues) });
+        return null;
+      }
 
-    let configuration = parsed.configuration;
-    // Keep authored calibration when copying a method without edits to its inputs.
-    if (!pendingOrdinaryCopy && (base.methodType === 'ScanningQuant' || base.methodType === 'WavelengthQuant') && base.calibration &&
-        (configuration?.methodType === 'ScanningQuant' || configuration?.methodType === 'WavelengthQuant') &&
-        state.fields.sampleTemplate === base.sampleTemplate &&
-        JSON.stringify(state.fields.calibration) === JSON.stringify(calibrationFields(base.calibration))) {
-      configuration = { ...configuration, calibration: base.calibration };
-    }
-    store.setState({ busy: 'saveAsNew', actionError: '', actionNotice: '' });
-    try {
-      // After uncertain transport, only repeat the original request; never create a second copy implicitly.
-      pendingOrdinaryCopy ??= {
+      let configuration = parsed.configuration;
+      // Keep authored calibration when copying a manual method without edits to its inputs.
+      if (!prepared && (base.methodType === 'ScanningQuant' || base.methodType === 'WavelengthQuant') && base.calibration &&
+          (configuration.methodType === 'ScanningQuant' || configuration.methodType === 'WavelengthQuant') &&
+          state.fields.sampleTemplate === base.sampleTemplate &&
+          JSON.stringify(state.fields.calibration) === JSON.stringify(calibrationFields(base.calibration))) {
+        configuration = { ...configuration, calibration: base.calibration };
+      }
+      // After uncertain transport, only repeat the original request; never use later edits.
+      const copy: CreateMethodPayload = {
         requestId: crypto.randomUUID(), name: parsed.name, description: parsed.description,
-        configuration: configuration!, folderId: input.folderId, newFolder: input.newFolder,
+        configuration, folderId: input.folderId, newFolder: input.newFolder,
         ...(parsed.scanningQuantDecimalText ? { scanningQuantDecimalText: parsed.scanningQuantDecimalText } : {}),
         ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
-        ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
-        ...(parsed.thermalDecimalText ? { thermalDecimalText: parsed.thermalDecimalText } : {}),
+        ...('timeDriveDecimalText' in parsed && parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
+        ...('thermalDecimalText' in parsed && parsed.thermalDecimalText ? { thermalDecimalText: parsed.thermalDecimalText } : {}),
         ...accessoryCommandText(state.fields),
         origin: { operation: 'SaveAs', sourceMethodId: state.detail.methodId, sourceDraftVersion: state.detail.draftVersion },
       };
+      pendingOrdinaryCopy = prepared ? structuredClone(copy) : copy;
+    }
+    store.setState({ busy: 'saveAsNew', actionError: '', actionNotice: '' });
+    try {
       const created = await api.create(pendingOrdinaryCopy);
       pendingOrdinaryCopy = undefined;
       rememberFolder(created.folderId ?? null);
@@ -1669,7 +1739,8 @@ export function createMethodEditorController(
         pendingOrdinaryCopy = undefined;
       store.setState({
         actionError: pendingOrdinaryCopy
-          ? '尚未确认另存结果。再次确认只会核对原提交，不会使用后来修改的内容。'
+          ? hasSamplePreparation(pendingOrdinaryCopy.configuration.sampleTemplate) ? preparedSampleSaveAsRetryNotice
+            : '尚未确认另存结果。再次确认只会核对原提交，不会使用后来修改的内容。'
           : error instanceof MethodCommandError || error instanceof ApiError ? error.message : '另存失败，原工作副本已保留。',
       });
       return null;
@@ -1816,6 +1887,7 @@ export function createMethodEditorController(
     reloadFromServer,
     saveAsNewDraft,
     saveMethodCopy,
+    hasPendingPreparedSampleCopy: () => hasSamplePreparation(pendingOrdinaryCopy?.configuration.sampleTemplate),
   };
 }
 
