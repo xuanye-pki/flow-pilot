@@ -8,6 +8,64 @@ import type { SampleRow } from './methodSampleTemplate';
 import type { Lambda35PeakCapabilities } from './methodApi';
 
 describe('method conflict field comparison', () => {
+  it('compares applied sample display by stable identity and effective settings', () => {
+    const base: ScanMethodDetail = {
+      methodId: 'method', methodCode: 'M-001', name: 'Scan', updatedAtUtc: '', createdAtUtc: '',
+      description: null, acquisitionType: 'MpWavelengthScan', draftVersion: 1, hasUnpublishedChanges: true,
+      effectiveLampSwitchWavelengthNm: null, latestPublishedRevision: null, revisions: [],
+      configuration: {
+        methodType: 'Scan', schemaVersion: 1, instrumentModel: 'Lambda 35 Peak',
+        acquisition: { startWavelengthNm: 600, endWavelengthNm: 400, intervalNm: 1, scanSpeedCode: 7,
+          measurementMode: 'Absorbance', slitBandwidthNm: 2, lampSwitchWavelengthNm: 340,
+          uvLampEnabled: true, visibleLampEnabled: true },
+        sampleTemplate: { columns: [], rows: [] },
+      },
+    };
+    const template = base.configuration.sampleTemplate!;
+    const ids = ['sampleId', 'type', 'description', 'factor', 'comments'];
+    const defaults = ids.map(columnId => ({ columnId }));
+    const capabilities = { speeds: [], measurementModes: [] } as unknown as Lambda35PeakCapabilities;
+    const compare = (remote: typeof template, local: typeof template, original = template) => {
+      const initial = { ...base, configuration: { ...base.configuration, sampleTemplate: original } };
+      const server = { ...initial, draftVersion: 2, configuration: { ...initial.configuration, sampleTemplate: remote } };
+      const working = { ...fieldsFromDetail(initial), sampleTemplate: local };
+      return buildConflictComparisonRows(initial, server, working, capabilities).filter(row => row.hasDiff);
+    };
+    expect(compare(
+      { ...template, display: { columns: [...defaults.slice(0, 4), { columnId: 'comments', hidden: true }] } },
+      { ...template, display: { columns: defaults.map(item => item.columnId === 'factor'
+        ? { ...item, precisionMode: 'DecimalPlaces', digits: 2 } : item) } },
+    )).toMatchObject([
+      { key: 'sampleDisplay.factor.配置', baseValue: '显示 · 自动（原样）', serverValue: '显示 · 自动（原样）',
+        workingValue: '显示 · 2 位小数', serverChanged: false, workingChanged: true },
+      { key: 'sampleDisplay.comments.配置', baseValue: '显示', serverValue: '隐藏', workingValue: '显示',
+        serverChanged: true, workingChanged: false },
+    ]);
+    expect(compare({ ...template, display: { columns: defaults.map(item => ({
+      ...item, hidden: false, precisionMode: null, digits: null,
+    })) } }, template)).toEqual([]);
+    expect(compare({ ...template, display: { columns: [defaults[0]!, defaults[1]!, defaults[4]!, defaults[2]!, defaults[3]!] } },
+      template).map(row => row.key)).toEqual(['sampleDisplay.order']);
+    const custom = { id: '39e63ffe-3b1a-4aee-b131-3e56d0062152', name: '浓度 2', kind: 'DataEntry',
+      fieldType: 'Number', required: false, unit: 'mg/mL', choices: [] };
+    expect(compare({ ...template, columns: [custom], display: { columns: [{ columnId: custom.id }, ...defaults] } },
+      template).map(row => row.key)).toEqual(['sampleColumns.' + custom.id]);
+    expect(compare({ ...template, columns: [custom], display: { columns: [
+      { columnId: custom.id, hidden: true, precisionMode: 'SignificantFigures', digits: 4 }, ...defaults,
+    ] } }, template)).toMatchObject([
+      { key: 'sampleColumns.' + custom.id, serverChanged: true, workingChanged: false },
+      { key: 'sampleDisplay.' + custom.id + '.配置', baseValue: '—', serverValue: '隐藏 · 4 位有效数字',
+        workingValue: '—', serverChanged: true, workingChanged: false },
+    ]);
+    expect(compare({ ...template, columns: [custom], display: { columns: [...defaults,
+      { columnId: custom.id, precisionMode: 'SignificantFigures', digits: 4 }] } },
+      template, { ...template, columns: [custom] })).toMatchObject([
+      { key: 'sampleColumns.' + custom.id, serverChanged: false, workingChanged: true },
+      { key: 'sampleDisplay.' + custom.id + '.配置', serverValue: '显示 · 4 位有效数字', workingValue: '—',
+        serverChanged: true, workingChanged: false },
+    ]);
+  });
+
   it('compares real reference speed, baselines, samples, and processing without a false key-order diff', () => {
     const base: ScanMethodDetail = {
       methodId: 'method', methodCode: 'M-001', name: 'Reference', updatedAtUtc: '', createdAtUtc: '',

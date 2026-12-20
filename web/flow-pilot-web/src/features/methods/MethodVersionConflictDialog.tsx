@@ -23,6 +23,9 @@ import { compareNumberDrafts, shiftDecimal } from '../../shared/ui/inputs/number
 import { exactCalibrationNumber, validCalibrationLimit, type CalibrationFields, type CalibrationLimitInput } from './calibrationDraft';
 import type { Lambda35PeakCapabilities } from './methodApi';
 import { cyclePaths, parseCycleDraft } from './scanCycleDraft';
+import { samplePasteColumns } from './methodSamplePaste';
+import { EMPTY_SAMPLE_TEMPLATE, isQuant } from './methodSampleTemplate';
+import { configurableSampleColumn, projectSampleColumns, requiredDisplayColumn } from './sampleTableDisplay';
 import { fieldsFromDetail, type MethodFormFields, type MethodVersionConflict, type EditableMethodDetail } from './methodEditorStore';
 
 interface ConflictComparisonRow {
@@ -101,7 +104,7 @@ function formatPumpSpeed(value: string | undefined): string {
   return value === undefined ? '—' : value === '' ? '未填写' : value;
 }
 
-type ConflictItem = { id: string; label: string; fields: Record<string, unknown> };
+type ConflictItem = { id: string; label: string; fields: Record<string, unknown>; defaults?: Record<string, unknown> };
 
 function displayValue(value: unknown): string {
   if (value == null) return '—';
@@ -125,20 +128,21 @@ function flattenFields(record: Record<string, unknown>, parent = ''): Map<string
 }
 
 function collectionComparison(
-  key: string, label: string, versions: [ConflictItem[], ConflictItem[], ConflictItem[]],
+  key: string, label: string, versions: [ConflictItem[], ConflictItem[], ConflictItem[]], compareMembership = true,
 ): ConflictComparisonRow[] {
   const [base, server, local] = versions.map((items) => new Map(items.map((item, index) => [item.id, { ...item, index }])));
   const ids = new Set([...base.keys(), ...server.keys(), ...local.keys()]);
   const rows: ConflictComparisonRow[] = [];
   let omittedServer = 0;
   let omittedLocal = 0;
-  function add(path: string, title: string, [base, remote, local]: [unknown, unknown, unknown]) {
+  function add(path: string, title: string, [base, remote, local]: [unknown, unknown, unknown],
+    compareServer = true, compareWorking = true) {
     const equivalent = (left: unknown, right: unknown): boolean =>
       Array.isArray(left) && Array.isArray(right)
         ? left.length === right.length && left.every((entry, index) => Object.is(entry, right[index]))
         : Object.is(left, right);
-    const serverChanged = !equivalent(remote, base);
-    const workingChanged = !equivalent(local, base);
+    const serverChanged = compareServer && !equivalent(remote, base);
+    const workingChanged = compareWorking && !equivalent(local, base);
     const [baseValue, serverValue, workingValue] = [base, remote, local].map(displayValue) as [string, string, string];
     if (!serverChanged && !workingChanged) return;
     if (rows.length < 12) {
@@ -168,14 +172,19 @@ function collectionComparison(
     // The position disambiguates replicates with the same sample ID.
     const title = `${item.label} (#${item.index + 1})`;
     if (entities.some((entity) => entity === undefined)) {
-      add(id, title, entities.map((entity) => entity?.label ?? '—') as [string, string, string]);
-      continue;
+      if (compareMembership) {
+        add(id, title, entities.map((entity) => entity?.label ?? '—') as [string, string, string]);
+        continue;
+      }
     }
-    const fields = entities.map((entity) => flattenFields(entity!.fields));
-    const paths = new Set(fields.flatMap((values) => [...values.keys()]));
+    const fields = entities.map((entity) => entity && flattenFields(entity.fields));
+    const paths = new Set(fields.flatMap((values) => values ? [...values.keys()] : []));
     for (const path of paths) {
+      // A new column appears in the schema list; show its format here only when it is not the default.
+      const shouldCompare = (side: 1 | 2) => !!entities[side]
+        && (!!entities[0] || !Object.is(fields[side]?.get(path), entities[side]?.defaults?.[path]));
       add(`${id}.${path}`, `${title} · ${path}`,
-        fields.map((values) => values.get(path)) as [unknown, unknown, unknown]);
+        fields.map((values) => values?.get(path)) as [unknown, unknown, unknown], shouldCompare(1), shouldCompare(2));
     }
   }
   if (omittedServer || omittedLocal) {
@@ -184,6 +193,29 @@ function collectionComparison(
       serverChanged: omittedServer > 0, workingChanged: omittedLocal > 0, hasDiff: true });
   }
   return rows;
+}
+
+function sampleDisplayItems(fields: MethodFormFields, methodType: string): ConflictItem[] {
+  const template = fields.sampleTemplate ?? EMPTY_SAMPLE_TEMPLATE;
+  const quantified = isQuant(methodType);
+  // Attachment columns are not configurable in Format Table.
+  const columns = samplePasteColumns(template, quantified, !quantified && methodType !== 'TimeDrive');
+  const options = new Map(template.display?.columns.map(option => [option.columnId, option]));
+  return projectSampleColumns(columns, template.display, true).filter(configurableSampleColumn).map(column => {
+    const saved = options.get(column.id);
+    const visibility = saved?.hidden && !requiredDisplayColumn(column) ? '隐藏' : '显示';
+    const digits = saved?.digits;
+    let precision = '';
+    if (column.numeric) {
+      precision = ' · 自动（原样）';
+      if (digits != null && Number.isInteger(digits) && digits <= 9) {
+        if (saved?.precisionMode === 'DecimalPlaces' && digits >= 0) precision = ` · ${digits} 位小数`;
+        if (saved?.precisionMode === 'SignificantFigures' && digits >= 1) precision = ` · ${digits} 位有效数字`;
+      }
+    }
+    const defaultFormat = column.numeric ? '显示 · 自动（原样）' : '显示';
+    return { id: column.id, label: column.title, fields: { 配置: visibility + precision }, defaults: { 配置: defaultFormat } };
+  });
 }
 
 type CalibrationValue = string | boolean | undefined;
@@ -399,6 +431,9 @@ export function buildConflictComparisonRows(
       .map(({ id, savedSeconds: _savedSeconds, ...fields }, index) => ({ id, label: String(index + 1), fields })))),
     ...collectionComparison('sampleColumns', '样品列', compareAcross((f) => (f.sampleTemplate?.columns ?? [])
       .map(({ id, name, ...fields }) => ({ id, label: name, fields: { name, ...fields } })))),
+    // Sample-column membership is already shown by the schema comparison.
+    ...collectionComparison('sampleDisplay', '列显示格式',
+      compareAcross((f) => sampleDisplayItems(f, localBase.configuration.methodType)), false),
     ...collectionComparison('sampleRows', '样品行', compareAcross((f) => (f.sampleTemplate?.rows ?? [])
       .map(({ id, sampleId, ...fields }) => ({ id, label: sampleId, fields: { sampleId, ...fields } })))),
     ...(['preProcessChain', 'postProcessChain'] as const).flatMap((key) => collectionComparison(
