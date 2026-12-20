@@ -426,7 +426,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                        result_unit AS ResultUnit,
                        device_evidence_json::text AS DeviceEvidenceJson
                 FROM measurement.acquisitions
-                ORDER BY created_at_utc DESC
+                ORDER BY created_at_utc DESC, acquisition_id DESC
                 LIMIT @Limit OFFSET @Offset;
                 """,
                 new { Limit = clampedLimit, Offset = clampedOffset },

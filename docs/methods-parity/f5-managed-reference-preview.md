@@ -31,3 +31,9 @@ real batch identity or Equation vector alignment (#42).
   harness providing the exact fresh `*_spectral_preview` database.
 - Preview remains separate from publishing, instrument execution, file parsing,
   batch acquisition mapping, and approved scientific result generation.
+
+### 浏览更早的参考谱
+
+参考谱浏览器按原始记录翻页：每批 50 条，再从该批中筛出已完成、有完整覆盖和托管文件的候选。当前批为空仍可继续加载；关闭或切走会取消正在读取的请求，读取失败可重试同一条。只有选择并确认后才更新原引用，格式、版本与摘要仍由现有校验检查。主谱预览入口的最近记录列表不变。
+
+服务端对相同时间戳用采集 UUID 排序。本列表不冻结采集数据库：浏览期间新建或移除记录可能改变页边界，界面按采集 UUID 去重，最终引用始终重新核对所选源。

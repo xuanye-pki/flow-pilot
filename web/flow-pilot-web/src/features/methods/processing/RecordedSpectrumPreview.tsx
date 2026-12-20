@@ -18,6 +18,7 @@ type PreviewResponse = components['schemas']['MethodProcessingPreviewResponse'];
 type PreviewPoint = components['schemas']['SpectralPreviewPoint'];
 const api = createApiClient();
 export type RecordedSource = { acquisitionId: string; label: string; createdAtUtc: string };
+export type RecordedSourcePage = { sources: RecordedSource[]; nextOffset: number | null };
 export type ReferencePin = {
   referenceAcquisitionId: string;
   referenceArtifactId: string;
@@ -29,7 +30,8 @@ const displayUnit = (unit: string) => unit === 'cm-1' ? 'cm⁻¹' : unit === 'um
 
 export interface RecordedSpectrumPreviewPorts {
   listSources: () => Promise<RecordedSource[]>;
-  readReferencePin?: (acquisitionId: string) => Promise<ReferencePin | null>;
+  listReferencePage?: (offset: number, signal?: AbortSignal) => Promise<RecordedSourcePage>;
+  readReferencePin?: (acquisitionId: string, signal?: AbortSignal) => Promise<ReferencePin | null>;
   renderCurve: (curve: Curve) => ReactNode;
 }
 

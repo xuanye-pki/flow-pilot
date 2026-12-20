@@ -27,11 +27,11 @@ export interface FlowPilotApiClient {
   instruments?: InstrumentApiClient;
   getSystemStatus(instrumentId?: string): Promise<SystemStatusResponse>;
   confirmRecovery(payload: ConfirmRecoveryPayload): Promise<void>;
-  listAcquisitions(limit?: number, offset?: number): Promise<AcquisitionListResult>;
+  listAcquisitions(limit?: number, offset?: number, signal?: AbortSignal): Promise<AcquisitionListResult>;
   getAcquisition(id: string): Promise<AcquisitionRecord>;
   getAcquisitionByIdempotencyKey?(idempotencyKey: string): Promise<AcquisitionRecord | null>;
   getSpectrum(id: string): Promise<AcquisitionSpectrumResult>;
-  getArtifactInfo(id: string): Promise<ArtifactInfo | null>;
+  getArtifactInfo(id: string, signal?: AbortSignal): Promise<ArtifactInfo | null>;
   startAcquisition(payload: StartAcquisitionPayload): Promise<AcquisitionRecord>;
   checkMethodRevision?(methodRevisionId: string, instrumentId?: string): Promise<AcquisitionMethodCheckResult>;
   stopAcquisition(id: string, reason?: string): Promise<void>;
@@ -66,9 +66,9 @@ export function createHttpApiClient(clientOrFetch?: ApiHttpClient | typeof fetch
       await http.POST('/api/system/confirm-recovery', { body: payload });
     },
 
-    async listAcquisitions(limit = 50, offset = 0): Promise<AcquisitionListResult> {
+    async listAcquisitions(limit = 50, offset = 0, signal?: AbortSignal): Promise<AcquisitionListResult> {
       const { data } = await http.GET('/api/acquisitions', {
-        params: { query: { limit, offset } },
+        params: { query: { limit, offset } }, ...(signal ? { signal } : {}),
       });
       const raw = requireData(data);
       return {
@@ -105,10 +105,10 @@ export function createHttpApiClient(clientOrFetch?: ApiHttpClient | typeof fetch
       return requireData(data);
     },
 
-    async getArtifactInfo(id: string): Promise<ArtifactInfo | null> {
+    async getArtifactInfo(id: string, signal?: AbortSignal): Promise<ArtifactInfo | null> {
       try {
         const { data } = await http.GET('/api/acquisitions/{id}/artifact-info', {
-          params: { path: { id } },
+          params: { path: { id } }, ...(signal ? { signal } : {}),
         });
         return requireData(data);
       } catch (err) {

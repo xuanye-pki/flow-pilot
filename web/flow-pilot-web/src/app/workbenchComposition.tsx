@@ -37,18 +37,25 @@ const WorkflowExplorer = lazy(async () => ({ default: (await import('../features
 const WorkflowRuns = lazy(async () => ({ default: (await import('../features/workflows/runs/WorkflowRuns')).WorkflowRuns }));
 const WorkflowRunDetails = lazy(async () => ({ default: (await import('../features/workflows/runs/WorkflowRuns')).WorkflowRunDetails }));
 
-const recordedSpectrumPreviewPorts: RecordedSpectrumPreviewPorts = {
-  async listSources() {
-    const { items } = await createHttpApiClient().listAcquisitions(50, 0);
-    return items.filter((item) => item.state === 'Completed' && item.coverageState === 'Full' && item.artifactId)
-      .map((item) => ({
+async function listRecordedSpectrumPage(offset: number, signal?: AbortSignal) {
+  const { items, totalCount } = await createHttpApiClient().listAcquisitions(50, offset, signal);
+  const after = offset + items.length;
+  return {
+    sources: items.filter(item => item.state === 'Completed' && item.coverageState === 'Full' && item.artifactId)
+      .map(item => ({
         acquisitionId: item.acquisitionId,
         label: item.sampleLabel || item.methodName || item.acquisitionId,
         createdAtUtc: item.createdAtUtc,
-      }));
-  },
-  async readReferencePin(acquisitionId) {
-    const artifact = await createHttpApiClient().getArtifactInfo(acquisitionId);
+      })),
+    nextOffset: items.length > 0 && after < totalCount ? after : null,
+  };
+}
+
+const recordedSpectrumPreviewPorts: RecordedSpectrumPreviewPorts = {
+  async listSources() { return (await listRecordedSpectrumPage(0)).sources; },
+  listReferencePage: listRecordedSpectrumPage,
+  async readReferencePin(acquisitionId, signal) {
+    const artifact = await createHttpApiClient().getArtifactInfo(acquisitionId, signal);
     return artifact && !artifact.isPartial && artifact.pointCount >= 2 && artifact.pointCount <= 20_000 &&
       artifact.byteLength > 0 && artifact.byteLength <= 4 * 1024 * 1024
       ? { referenceAcquisitionId: acquisitionId, referenceArtifactId: artifact.artifactId,
