@@ -860,6 +860,7 @@ export interface components {
       thermalDecimalText?: null | components["schemas"]["ThermalDecimalText"];
       sipperDecimalText?: null | components["schemas"]["SipperDecimalText"];
       autoSamplerDecimalText?: null | components["schemas"]["AutoSamplerDecimalText"];
+      peltierDecimalText?: null | components["schemas"]["PeltierDecimalText"];
     };
     CreateMethodFolderRequest: {
       name: null | string;
@@ -1616,6 +1617,10 @@ export interface components {
       effectiveLampSwitchWavelengthNm?: null | number;
       methodPublication?: null | components["schemas"]["MethodPublicationSnapshot"];
     };
+    PeltierDecimalText: {
+      targetTemperatureC?: null | string;
+      ptck?: null | components["schemas"]["PtckDecimalText"];
+    };
     PendingConfirmationOperationHttpDto: {
       operationId: string;
       deviceCommandId: string;
@@ -1648,6 +1653,19 @@ export interface components {
       formatVersion?: null | number;
       spectrum?: null | components["schemas"]["CalculationSpectrumDeclaration"];
       sampleFields?: null | components["schemas"]["CalculationSampleField"][];
+    };
+    PtckCorrectionDecimalText: {
+      startC?: null | string;
+      endC?: null | string;
+      intervalC?: null | string;
+      errorRangeC?: null | string;
+      rateCPerMin?: null | string;
+      holdMinutes?: null | string;
+      waitMinutes?: null | string;
+    };
+    PtckDecimalText: {
+      errorRangeC?: null | string;
+      correction?: null | components["schemas"]["PtckCorrectionDecimalText"];
     };
     PtckPeltierSettings: {
       errorRangeC?: null | number;
@@ -1807,6 +1825,7 @@ export interface components {
       thermalDecimalText?: null | components["schemas"]["ThermalDecimalText"];
       sipperDecimalText?: null | components["schemas"]["SipperDecimalText"];
       autoSamplerDecimalText?: null | components["schemas"]["AutoSamplerDecimalText"];
+      peltierDecimalText?: null | components["schemas"]["PeltierDecimalText"];
     };
     SaveWorkflowDraft: {
       expectedVersion: number;
@@ -1994,6 +2013,7 @@ export interface components {
       thermalDecimalText?: null | components["schemas"]["ThermalDecimalText"];
       sipperDecimalText?: null | components["schemas"]["SipperDecimalText"];
       autoSamplerDecimalText?: null | components["schemas"]["AutoSamplerDecimalText"];
+      peltierDecimalText?: null | components["schemas"]["PeltierDecimalText"];
     };
     WavelengthQuantSettings: {
       componentName: string;
@@ -2031,6 +2051,7 @@ export interface components {
       thermalDecimalText?: null | components["schemas"]["ThermalDecimalText"];
       sipperDecimalText?: null | components["schemas"]["SipperDecimalText"];
       autoSamplerDecimalText?: null | components["schemas"]["AutoSamplerDecimalText"];
+      peltierDecimalText?: null | components["schemas"]["PeltierDecimalText"];
     };
     WavelengthScanMethodRevision: {
       revisionId: string;

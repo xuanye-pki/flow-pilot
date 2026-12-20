@@ -1,4 +1,5 @@
 import { compareNumberDrafts, parseNumberDraft, shiftDecimal } from '../../shared/ui/inputs/numberDraft';
+import { peltierWireNumbers, type Peltier, type PeltierDecimalText } from './methodTemperature';
 import { samplerWireNumbers } from './methodAutoSampler';
 import { sipperWireNumbers } from './methodFluidics';
 import type { CreateMethodPayload, MethodValidationIssue, SaveMethodDraftPayload, ValidateMethodPayload, WavelengthScanMethodDetail } from './methodApi';
@@ -119,6 +120,19 @@ function objectWire(object: object, replacements: ReadonlyArray<readonly [string
   }).join(',') + '}';
 }
 
+function exceptionalPeltierWire(settings: Peltier, text?: PeltierDecimalText | null): string | undefined {
+  const exceptional = peltierWireNumbers(settings, text);
+  const ptck = settings.ptck;
+  const rootRaw: [string, string][] = [...exceptional.root];
+  if (ptck) {
+    const ptckRaw: [string, string][] = [...exceptional.ptck];
+    if (ptck.correction && exceptional.correction.length)
+      ptckRaw.push(['correction', objectWire(ptck.correction, exceptional.correction)]);
+    if (ptckRaw.length) rootRaw.push(['ptck', objectWire(ptck, ptckRaw)]);
+  }
+  return rootRaw.length ? objectWire(settings, rootRaw) : undefined;
+}
+
 export function serializeScanningQuantDraft(body: CreateMethodPayload | SaveMethodDraftPayload | ValidateMethodPayload): string {
   const { configuration } = body;
   const replacements: [string, string][] = [];
@@ -141,6 +155,8 @@ export function serializeScanningQuantDraft(body: CreateMethodPayload | SaveMeth
     const samplerRaw = samplerWireNumbers(accessories.legacyAutoSampler, body.autoSamplerDecimalText);
     if (accessories.sipper && sipperRaw.length) raw.push(['sipper', objectWire(accessories.sipper, sipperRaw)]);
     if (accessories.legacyAutoSampler && samplerRaw.length) raw.push(['legacyAutoSampler', objectWire(accessories.legacyAutoSampler, samplerRaw)]);
+    const peltierRaw = accessories.peltier && exceptionalPeltierWire(accessories.peltier, body.peltierDecimalText);
+    if (peltierRaw) raw.push(['peltier', peltierRaw]);
     if (raw.length) replacements.push(['accessories', objectWire(accessories, raw)]);
   }
 

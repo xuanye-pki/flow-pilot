@@ -7,7 +7,7 @@ import { cycleFieldsFromSettings, defaultCycleFields, parseCycleDraft, type Scan
 import type { ProcessingConfiguration } from './processing/processingChains';
 import { rememberFolder } from './methodFolderPreferences';
 import { defaultWavelengthProgramRows, normalizeWavelengthDecimal, readWavelengthDraft, type WavelengthDecimalText, type WavelengthDraftRow, type WavelengthProgramConfiguration } from './wavelengthProgram';
-import { temperatureDraftIssues, type TemperatureDraftInputs } from './methodTemperature';
+import { consistentPeltierProjection, peltierProjectionInputs, peltierTextForSettings, temperatureDraftIssues, type PeltierDecimalText, type TemperatureDraftInputs } from './methodTemperature';
 import { changeSamplerRows, consistentAutoSamplerProjection, samplerDraftIssues, samplerLayout, samplerTextForSettings, type AutoSamplerDecimalText, type SamplerDraftInputs } from './methodAutoSampler';
 import { consistentSipperProjection, sipperDraftIssues, sipperTextForSettings, type SipperDecimalText, type SipperDrafts } from './methodFluidics';
 import { assignSampleCells, type MethodAccessories } from './methodAccessories';
@@ -44,6 +44,7 @@ export function scanConfiguration(acquisition: MpWavelengthScanParameters): Scan
   return { methodType: 'Scan', schemaVersion: 1, instrumentModel: nativeScanModel, acquisition };
 }
 
+const peltierPrecisionUnavailable = '服务器未提供可靠的温控数值精度。请更新服务器后重新打开，避免改写原有数值。';
 const samplerPrecisionUnavailable = '服务器未提供可靠的自动进样器数值精度。请更新服务器后重新打开，避免改写原有数值。';
 const sipperPrecisionUnavailable = '服务器未提供可靠的 Sipper 数值精度。请更新服务器后重新打开，避免改写原有数值。';
 
@@ -55,6 +56,8 @@ function accessoryPrecisionIssue(detail: WavelengthScanMethodDetail) {
   if (!hasSipperPrecision(detail)) return sipperPrecisionUnavailable;
   if (!consistentAutoSamplerProjection(detail.configuration.accessories?.legacyAutoSampler, detail.autoSamplerDecimalText))
     return samplerPrecisionUnavailable;
+  if (!consistentPeltierProjection(detail.configuration.accessories?.peltier, detail.peltierDecimalText))
+    return peltierPrecisionUnavailable;
 }
 
 function readEditableDetail(detail: WavelengthScanMethodDetail): EditableMethodDetail {
@@ -110,6 +113,7 @@ export interface MethodFormFields extends ScanCycleDraftFields {
   samplerDraftInputs?: SamplerDraftInputs;
   autoSamplerDecimalText?: AutoSamplerDecimalText | null;
   temperatureDraftInputs?: TemperatureDraftInputs;
+  temperatureDecimalInputs?: TemperatureDraftInputs;
   scanningQuant?: ScanningQuantFields;
   thermalWavelengthInput?: string;
   thermalRows?: readonly ThermalDraftRow[];
@@ -177,6 +181,7 @@ export interface NewMethodDraft extends DraftDestination {
   thermalDecimalText?: ThermalDecimalText | null;
   sipperDecimalText?: SipperDecimalText | null;
   autoSamplerDecimalText?: AutoSamplerDecimalText | null;
+  peltierDecimalText?: PeltierDecimalText | null;
   origin?: CreateMethodPayload['origin'];
 }
 
@@ -201,9 +206,10 @@ export function readMethodLibraryClone(detail: WavelengthScanMethodDetail) {
   if (!detail.methodId || detail.archivedAtUtc ||
       methodLibraryCloneUnavailableReason(detail.configuration.methodType, detail.configuration.accessories)) return undefined;
   try {
-    const { configuration, scanningQuantDecimalText, wavelengthDecimalText, timeDriveDecimalText, thermalDecimalText, sipperDecimalText, autoSamplerDecimalText } = readEditableDetail(detail);
+    const { configuration, scanningQuantDecimalText, wavelengthDecimalText, timeDriveDecimalText, thermalDecimalText, sipperDecimalText, autoSamplerDecimalText, peltierDecimalText } = readEditableDetail(detail);
     return { methodType: configuration.methodType, configuration, scanningQuantDecimalText, wavelengthDecimalText, timeDriveDecimalText, thermalDecimalText,
-      ...(sipperDecimalText ? { sipperDecimalText } : {}), ...(autoSamplerDecimalText ? { autoSamplerDecimalText } : {}) };
+      ...(sipperDecimalText ? { sipperDecimalText } : {}), ...(autoSamplerDecimalText ? { autoSamplerDecimalText } : {}),
+      ...(peltierDecimalText ? { peltierDecimalText } : {}) };
   } catch (error) {
     if (!(error instanceof UnsupportedMethodEditorError)) throw error;
     return undefined;
@@ -274,6 +280,7 @@ function unsavedDetail(draft: NewMethodDraft, capabilities: Lambda35PeakCapabili
     ...(draft.thermalDecimalText ? { thermalDecimalText: structuredClone(draft.thermalDecimalText) } : {}),
     ...(draft.sipperDecimalText ? { sipperDecimalText: structuredClone(draft.sipperDecimalText) } : {}),
     ...(draft.autoSamplerDecimalText ? { autoSamplerDecimalText: structuredClone(draft.autoSamplerDecimalText) } : {}),
+    ...(draft.peltierDecimalText ? { peltierDecimalText: structuredClone(draft.peltierDecimalText) } : {}),
   };
 }
 
@@ -298,7 +305,7 @@ const emptyFields: MethodFormFields = {
 
 export function fieldsFromDetail(detail: EditableMethodDetail): MethodFormFields {
   return { ...regularFieldsFromDetail(detail), sipperDecimalText: detail.sipperDecimalText,
-    autoSamplerDecimalText: detail.autoSamplerDecimalText };
+    autoSamplerDecimalText: detail.autoSamplerDecimalText, temperatureDecimalInputs: peltierProjectionInputs(detail.peltierDecimalText) };
 }
 
 function regularFieldsFromDetail(detail: EditableMethodDetail): MethodFormFields {
@@ -547,6 +554,9 @@ export function isMethodDirty(detail: EditableMethodDetail | null, fields: Metho
   const sampler = samplerTextForSettings(fields.accessories?.legacyAutoSampler, fields.autoSamplerDecimalText);
   const savedSampler = samplerTextForSettings(savedFields.accessories?.legacyAutoSampler, savedFields.autoSamplerDecimalText);
   if (JSON.stringify(sampler) !== JSON.stringify(savedSampler)) return true;
+  const peltier = peltierTextForSettings(fields.accessories?.peltier, fields.temperatureDecimalInputs);
+  const savedPeltier = peltierTextForSettings(savedFields.accessories?.peltier, savedFields.temperatureDecimalInputs);
+  if (JSON.stringify(peltier) !== JSON.stringify(savedPeltier)) return true;
   if (detail.configuration.methodType === 'ScanningQuant' || detail.configuration.methodType === 'WavelengthQuant') {
     const candidate = parseDraftInputs(fields, detail.configuration);
     const saved = parseDraftInputs(savedFields, detail.configuration);
@@ -855,7 +865,9 @@ export function createMethodEditorController(
   function accessoryCommandText(fields: MethodFormFields) {
     const sipperDecimalText = sipperTextForSettings(fields.accessories?.sipper, fields.sipperDecimalText);
     const autoSamplerDecimalText = samplerTextForSettings(fields.accessories?.legacyAutoSampler, fields.autoSamplerDecimalText);
-    return { ...(sipperDecimalText ? { sipperDecimalText } : {}), ...(autoSamplerDecimalText ? { autoSamplerDecimalText } : {}) };
+    const peltierDecimalText = peltierTextForSettings(fields.accessories?.peltier, fields.temperatureDecimalInputs);
+    return { ...(sipperDecimalText ? { sipperDecimalText } : {}), ...(autoSamplerDecimalText ? { autoSamplerDecimalText } : {}),
+      ...(peltierDecimalText ? { peltierDecimalText } : {}) };
   }
 
   async function saveDraft(): Promise<boolean> {

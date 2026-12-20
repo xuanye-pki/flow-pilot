@@ -85,6 +85,27 @@ public sealed record PtckTemperatureCorrection(
     decimal? HoldMinutes = null,
     decimal? WaitMinutes = null);
 
+// Exact companion for Peltier method defaults. It does not carry Routine per-sample strings.
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record PeltierDecimalText(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TargetTemperatureC = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PtckDecimalText? Ptck = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record PtckDecimalText(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ErrorRangeC = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PtckCorrectionDecimalText? Correction = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record PtckCorrectionDecimalText(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? StartC = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? EndC = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IntervalC = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ErrorRangeC = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RateCPerMin = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HoldMinutes = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WaitMinutes = null);
+
 // Intended reference editor settings only; not a connected instrument capability.
 public sealed record ReferenceTemperatureCapability(string ControllerKind, IReadOnlyList<int> LinkedCellChangerSlotCounts);
 

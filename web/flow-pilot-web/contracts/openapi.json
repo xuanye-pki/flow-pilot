@@ -5098,6 +5098,16 @@
                 "$ref": "#/components/schemas/AutoSamplerDecimalText"
               }
             ]
+          },
+          "peltierDecimalText": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PeltierDecimalText"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -9119,6 +9129,28 @@
           }
         }
       },
+      "PeltierDecimalText": {
+        "type": "object",
+        "properties": {
+          "targetTemperatureC": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "ptck": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PtckDecimalText"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "PendingConfirmationOperationHttpDto": {
         "required": [
           "operationId",
@@ -9299,6 +9331,76 @@
             }
           }
         }
+      },
+      "PtckCorrectionDecimalText": {
+        "type": "object",
+        "properties": {
+          "startC": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "endC": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "intervalC": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "errorRangeC": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "rateCPerMin": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "holdMinutes": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "waitMinutes": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PtckDecimalText": {
+        "type": "object",
+        "properties": {
+          "errorRangeC": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "correction": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PtckCorrectionDecimalText"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "PtckPeltierSettings": {
         "type": "object",
@@ -10129,6 +10231,16 @@
               },
               {
                 "$ref": "#/components/schemas/AutoSamplerDecimalText"
+              }
+            ]
+          },
+          "peltierDecimalText": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PeltierDecimalText"
               }
             ]
           }
@@ -11084,6 +11196,16 @@
                 "$ref": "#/components/schemas/AutoSamplerDecimalText"
               }
             ]
+          },
+          "peltierDecimalText": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PeltierDecimalText"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -11319,6 +11441,16 @@
               },
               {
                 "$ref": "#/components/schemas/AutoSamplerDecimalText"
+              }
+            ]
+          },
+          "peltierDecimalText": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PeltierDecimalText"
               }
             ]
           }

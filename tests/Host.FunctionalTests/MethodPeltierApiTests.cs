@@ -168,4 +168,144 @@ public sealed partial class MethodApiTests
         Assert.False(rows[3]!.AsObject().ContainsKey("targetTemperatureCOverride"));
         Assert.Equal(incomplete["id"]!.GetValue<Guid>(), rows[2]!["id"]!.GetValue<Guid>());
     }
+
+    private static JsonObject ExactPtckConfiguration()
+    {
+        var configuration = TemperatureProgram("Lambda 365+");
+        configuration["accessories"] = new JsonObject
+        {
+            ["peltier"] = new JsonObject { ["enabled"] = true, ["kind"] = "PTCK", ["targetTemperatureC"] = 55m,
+                ["ptck"] = new JsonObject { ["errorRangeC"] = .5m, ["predicted"] = true, ["monitor"] = "Probe 1",
+                    ["correction"] = new JsonObject { ["startC"] = 30m, ["endC"] = 90m, ["intervalC"] = 5m,
+                        ["errorRangeC"] = .25m, ["probe"] = "Probe 1", ["precise"] = true, ["rateCPerMin"] = decimal.MaxValue,
+                        ["holdMinutes"] = 3m, ["waitMinutes"] = 0m } } },
+            ["linearCellChanger"] = new JsonObject { ["enabled"] = true, ["slotCount"] = 6,
+                ["enabledSlots"] = new JsonArray(1, 3, 6), ["autozeroEveryCell"] = false, ["autozeroCell"] = 2 }
+        };
+        return configuration;
+    }
+
+    private static JsonObject ExactPtckText() => new()
+    {
+        ["targetTemperatureC"] = "55.0000000000000000000000001",
+        ["ptck"] = new JsonObject { ["errorRangeC"] = "0.5000000000000000000000000001",
+            ["correction"] = new JsonObject { ["startC"] = "30.0000000000000000000000001", ["endC"] = "90.0000000000000000000000001",
+                ["intervalC"] = "5.000000000000000000000000001", ["errorRangeC"] = "0.2500000000000000000000000001",
+                ["rateCPerMin"] = "79228162514264337593543950335", ["holdMinutes"] = "3.000000000000000000000000001",
+                ["waitMinutes"] = "0" } },
+    };
+
+    [FolderDeleteAcceptanceFact]
+    public async Task PeltierDecimalTextKeepsExactLinkedPtckHistoryReceiptAndCurrentConflict()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = ReceiptClient(fixture, "tenant-a");
+        var configuration = ExactPtckConfiguration();
+        var exact = ExactPtckText();
+        var edited = exact.DeepClone().AsObject();
+        edited["ptck"]!["correction"]!["errorRangeC"] = "0.2500000000000000000000000002";
+        var requestId = Guid.NewGuid();
+        object Create(JsonObject text) => new { requestId, name = "Exact PTCK", configuration, peltierDecimalText = text };
+        using var create = await client.PostAsJsonAsync(MethodsUrl, Create(exact));
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var v1 = (await create.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.True(JsonNode.DeepEquals(exact, v1["peltierDecimalText"]));
+        var id = v1["methodId"]!.GetValue<Guid>();
+        var url = MethodsUrl + "/" + id;
+        Task<HttpResponseMessage> Save(int version, JsonObject text) =>
+            client.PutAsJsonAsync(url + "/draft", new { expectedDraftVersion = version,
+                name = "Only rename, then edit tolerance", configuration, peltierDecimalText = text });
+        using var rename = await Save(1, exact);
+        Assert.Equal(HttpStatusCode.OK, rename.StatusCode);
+        var v2 = (await rename.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.True(JsonNode.DeepEquals(v1["configuration"], v2["configuration"]));
+        using var changed = await Save(2, edited);
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        var v3 = (await changed.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.True(JsonNode.DeepEquals(edited, v3["peltierDecimalText"]));
+        using var stale = await Save(2, exact);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.True(JsonNode.DeepEquals(edited, (await stale.Content.ReadFromJsonAsync<JsonObject>())!["currentDraft"]!["peltierDecimalText"]));
+        await using var resumed = await fixture.ReopenAsync();
+        using var fresh = ReceiptClient(resumed, "tenant-a-renamed");
+        Assert.True(JsonNode.DeepEquals(v3, await fresh.GetFromJsonAsync<JsonObject>(url)));
+        Assert.True(JsonNode.DeepEquals(v1, await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/commands/create/{requestId}")));
+        using var replay = await fresh.PostAsJsonAsync(MethodsUrl, Create(exact));
+        Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
+        Assert.True(JsonNode.DeepEquals(v1, await replay.Content.ReadFromJsonAsync<JsonObject>()));
+        await AssertCode(HttpStatusCode.Conflict, "MethodCreateRequestConflict", fresh.PostAsJsonAsync(MethodsUrl, Create(edited)));
+        Assert.DoesNotContain("peltierDecimalText", await resumed.ReadCreateReceiptAsync(id));
+        var versions = await resumed.ReadDraftVersionsAsync(id);
+        Assert.Equal(new long[] { 1, 2, 3 }, versions.Select(row => row.Version));
+        var accessories = versions.Select(row => JsonNode.Parse(row.Configuration)!["accessories"]!).ToArray();
+        Assert.Equal(new[] { 0.2500000000000000000000000001m, 0.2500000000000000000000000001m, 0.2500000000000000000000000002m },
+            accessories.Select(row => row["peltier"]!["ptck"]!["correction"]!["errorRangeC"]!.GetValue<decimal>()));
+        Assert.All(accessories, values =>
+        {
+            Assert.True(JsonNode.DeepEquals(v1["configuration"]!["accessories"]!["linearCellChanger"], values["linearCellChanger"]));
+            Assert.Equal(decimal.MaxValue, values["peltier"]!["ptck"]!["correction"]!["rateCPerMin"]!.GetValue<decimal>());
+        });
+    }
+
+    [FolderDeleteAcceptanceFact]
+    public async Task PeltierDecimalTextRequiresNestedPresenceAndKeepsRoutineAndDormantLegacyCompatible()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = fixture.CreateClient();
+        var configuration = ExactPtckConfiguration();
+        var exact = ExactPtckText();
+        async Task<JsonArray> Issues(JsonObject companion)
+        {
+            using var response = await client.PostAsJsonAsync(MethodsUrl + "/validate", new { name = "Validate Peltier", configuration, peltierDecimalText = companion });
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<JsonObject>())!["issues"]!.AsArray();
+        }
+        Assert.Empty(await Issues(exact));
+        const string path = "configuration.accessories.peltier";
+        var noPtck = exact.DeepClone().AsObject();
+        noPtck.Remove("ptck");
+        Assert.Equal(path + ".ptck", (string?)Assert.Single(await Issues(noPtck))!["field"]);
+        var noCorrection = exact.DeepClone().AsObject();
+        noCorrection["ptck"]!.AsObject().Remove("correction");
+        Assert.Equal(path + ".ptck.correction", (string?)Assert.Single(await Issues(noCorrection))!["field"]);
+        var wrongError = exact.DeepClone().AsObject();
+        wrongError["ptck"]!["correction"]!["errorRangeC"] = "0.5";
+        var correctionIssue = Assert.Single(await Issues(wrongError))!;
+        Assert.Equal("InvalidPeltierDecimalText", (string?)correctionIssue["code"]);
+        Assert.Equal(path + ".ptck.correction.errorRangeC", (string?)correctionIssue["field"]);
+
+        configuration["accessories"]!["peltier"]!["ptck"]!["errorRangeC"] = 2m;
+        var above = exact.DeepClone().AsObject();
+        above["ptck"]!["errorRangeC"] = "2.000000000000000000000000001";
+        var rangeIssue = Assert.Single(await Issues(above))!;
+        Assert.Equal("InvalidPeltierSetting", (string?)rangeIssue["code"]);
+        Assert.Equal(path + ".ptck.errorRangeC", (string?)rangeIssue["field"]);
+        configuration["accessories"]!["peltier"]!["ptck"]!["errorRangeC"] = .5m;
+        configuration["accessories"]!["linearCellChanger"]!["enabled"] = false;
+        Assert.Equal("PtckRequiresCellChanger", (string?)Assert.Single(await Issues(exact))!["code"]);
+
+        var routine = TemperatureProgram("Lambda 45");
+        routine["accessories"] = new JsonObject { ["peltier"] = new JsonObject { ["enabled"] = true, ["kind"] = "Routine",
+            ["targetTemperatureC"] = -4.000000000000000000000000001m,
+            ["routine"] = new JsonObject { ["temperatureControl"] = true, ["externalProbe"] = false } } };
+        const string rowOverride = "37.123456789012345678901230000";
+        routine["sampleTemplate"] = new JsonObject { ["columns"] = new JsonArray(), ["rows"] = new JsonArray(new JsonObject {
+            ["id"] = Guid.NewGuid(), ["sampleId"] = "Routine row", ["type"] = "Sample", ["values"] = new JsonObject(),
+            ["targetTemperatureCOverride"] = rowOverride }) };
+        using var legacy = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Routine old numeric client", configuration = routine });
+        Assert.Equal(HttpStatusCode.Created, legacy.StatusCode);
+        var legacyDetail = (await legacy.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("-4.000000000000000000000000001", (string?)legacyDetail["peltierDecimalText"]?["targetTemperatureC"]);
+        Assert.Null(legacyDetail["peltierDecimalText"]?["ptck"]);
+        Assert.Equal(rowOverride, (string?)legacyDetail["configuration"]?["sampleTemplate"]?["rows"]?[0]?["targetTemperatureCOverride"]);
+
+        var dormant = TemperatureProgram("Lambda 365+");
+        dormant["accessories"] = new JsonObject { ["peltier"] = new JsonObject { ["enabled"] = false, ["kind"] = "PTCK",
+            ["ptck"] = new JsonObject { ["correction"] = new JsonObject { ["waitMinutes"] = 0m } } } };
+        using var sparse = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Dormant sparse PTCK", configuration = dormant });
+        Assert.Equal(HttpStatusCode.Created, sparse.StatusCode);
+        var sparseDetail = (await sparse.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{"ptck":{"correction":{"waitMinutes":"0"}}}"""), sparseDetail["peltierDecimalText"]));
+        Assert.Null(sparseDetail["configuration"]?["accessories"]?["peltier"]?["ptck"]?["correction"]?["holdMinutes"]);
+    }
 }

@@ -10,9 +10,10 @@ import Typography from '@mui/material/Typography';
 import { FormGrid, FormSection } from '../../shared/ui/forms/FormLayout';
 import { formControlSx } from '../../shared/ui/forms/formStyles';
 import { NumberInput } from '../../shared/ui/inputs/NumberInput';
+import { accessoryDefaultText } from './methodAccessoryDecimals';
 import { SearchSelect } from '../../shared/ui/inputs/SearchSelect';
 import {
-  defaultPeltier, defaultTemperatureCorrection, numericTemperature, TEMPERATURE_PATH, withTemperatureNumber,
+  defaultPeltier, defaultTemperatureCorrection, TEMPERATURE_PATH, withTemperatureNumber,
   type Peltier, type TemperatureCapability, type TemperatureDraftInputs, type TemperatureField,
 } from './methodTemperature';
 
@@ -20,16 +21,17 @@ interface Props {
   capability: TemperatureCapability;
   value?: Peltier | null;
   raw?: TemperatureDraftInputs;
+  exact?: TemperatureDraftInputs;
   fieldErrors: Record<string, string>;
   focusRef: (anchor: string) => (node: HTMLElement | null) => void;
-  onChange: (next: Peltier, raw?: TemperatureDraftInputs) => void;
+  onChange: (next: Peltier, raw?: TemperatureDraftInputs, accepted?: TemperatureDraftInputs) => void;
   conflictsWithHolder: boolean;
 }
 
 const probeOptions = ['Probe 1', 'Probe 2'].map((value) => ({ label: value, value }));
 const monitorOptions = [{ value: 'Block', label: 'Block' }, ...probeOptions];
 
-export function MethodPeltierSection({ capability, value, raw, fieldErrors, focusRef, onChange, conflictsWithHolder }: Props) {
+export function MethodPeltierSection({ capability, value, raw, exact, fieldErrors, focusRef, onChange, conflictsWithHolder }: Props) {
   const settings = value ?? defaultPeltier(capability.controllerKind);
   const defaults = defaultPeltier(capability.controllerKind);
   const routine = settings.routine ?? defaults.routine;
@@ -43,13 +45,15 @@ export function MethodPeltierSection({ capability, value, raw, fieldErrors, focu
   const patchCorrection = (update: Partial<NonNullable<NonNullable<Peltier['ptck']>['correction']>>) =>
     patchPtck({ correction: { ...correction, ...update } });
   const number = (field: TemperatureField, label: string, saved: number | null | undefined, unitLabel = '°C',
-    limits: { min?: number; max?: number } = {}) => <NumberInput label={label} value={raw?.[field] ?? (saved == null ? '' : String(saved))}
+    limits: { min?: number; max?: number } = {}) => <NumberInput label={label} value={raw?.[field] ?? exact?.[field] ?? (saved == null ? '' : String(saved))}
       required allowScientificNotation unitLabel={unitLabel} {...limits}
       error={!!err(field)} helperText={err(field)} inputRef={ref(field)}
       onChange={(text) => {
         const draft = { ...raw, [field]: text };
         const next = ptckMode ? { ...settings, ptck } : settings;
-        onChange(withTemperatureNumber(next, field, numericTemperature(text)), draft);
+        const accepted = accessoryDefaultText(text);
+        onChange(withTemperatureNumber(next, field, accepted === undefined ? undefined : Number(accepted)), draft,
+          accepted === undefined ? undefined : { [field]: accepted });
       }} />;
   const check = (name: string, checked: boolean, onChange: (checked: boolean) => void, field?: string) =>
     <FormControlLabel label={name} control={<Checkbox size="small" checked={checked}

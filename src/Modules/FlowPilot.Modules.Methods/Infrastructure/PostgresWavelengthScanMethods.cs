@@ -313,12 +313,13 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         detail = ScanningQuantDecimalWire.Project(detail);
         detail = ThermalDecimalWire.Project(detail);
         detail = SipperDecimalWire.Project(detail);
-        return AutoSamplerDecimalWire.Project(detail);
+        detail = AutoSamplerDecimalWire.Project(detail);
+        return PeltierDecimalWire.Project(detail);
     }
 
     private static (MethodConfiguration Configuration, MethodValidationIssue? Issue) ReadDecimalWire(
         MethodConfiguration configuration, IReadOnlyList<MethodWavelengthDecimalText>? wavelengths,
-        IReadOnlyList<MethodTimeDriveDecimalText>? timeDrive, ScanningQuantDecimalText? scanningQuant, ThermalDecimalText? thermal, SipperDecimalText? sipper, AutoSamplerDecimalText? sampler)
+        IReadOnlyList<MethodTimeDriveDecimalText>? timeDrive, ScanningQuantDecimalText? scanningQuant, ThermalDecimalText? thermal, SipperDecimalText? sipper, AutoSamplerDecimalText? sampler, PeltierDecimalText? peltier)
     {
         var (normalized, issue) = WavelengthDecimalWire.Read(configuration, wavelengths);
         if (issue is not null) return (normalized, issue);
@@ -329,13 +330,15 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         (normalized, issue) = ThermalDecimalWire.Read(normalized, thermal);
         if (issue is not null) return (normalized, issue);
         (normalized, issue) = SipperDecimalWire.Read(normalized, sipper);
-        return issue is null ? AutoSamplerDecimalWire.Read(normalized, sampler) : (normalized, issue);
+        if (issue is not null) return (normalized, issue);
+        (normalized, issue) = AutoSamplerDecimalWire.Read(normalized, sampler);
+        return issue is null ? PeltierDecimalWire.Read(normalized, peltier) : (normalized, issue);
     }
 
     public MethodValidationResult ValidateDraft(ValidateMethodDraftRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText, request.ScanningQuantDecimalText, request.ThermalDecimalText, request.SipperDecimalText, request.AutoSamplerDecimalText);
+        var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText, request.ScanningQuantDecimalText, request.ThermalDecimalText, request.SipperDecimalText, request.AutoSamplerDecimalText, request.PeltierDecimalText);
         return precisionIssue is null
             ? MethodConfigurationRules.Validate(request.Name?.Trim(), request.Description?.Trim(), configuration)
             : new(false, null, null, [precisionIssue]);
@@ -386,7 +389,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
 
         var name = request.Name?.Trim() ?? string.Empty;
         var description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
-        var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText, request.ScanningQuantDecimalText, request.ThermalDecimalText, request.SipperDecimalText, request.AutoSamplerDecimalText);
+        var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText, request.ScanningQuantDecimalText, request.ThermalDecimalText, request.SipperDecimalText, request.AutoSamplerDecimalText, request.PeltierDecimalText);
         if (precisionIssue is not null) return new(Issues: [precisionIssue]);
         var origin = request.Origin;
         var newFolder = request.NewFolder is { } proposed ? proposed with { Name = proposed.Name?.Trim() } : null;
@@ -522,7 +525,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
     {
         var normalizedName = request.Name?.Trim() ?? string.Empty;
         var normalizedDescription = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
-        var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText, request.ScanningQuantDecimalText, request.ThermalDecimalText, request.SipperDecimalText, request.AutoSamplerDecimalText);
+        var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText, request.ScanningQuantDecimalText, request.ThermalDecimalText, request.SipperDecimalText, request.AutoSamplerDecimalText, request.PeltierDecimalText);
         if (precisionIssue is not null) return new(Issues: [precisionIssue]);
         var validation = MethodConfigurationRules.Validate(normalizedName, normalizedDescription, configuration, draftOnly: true);
         if (!validation.IsValid)

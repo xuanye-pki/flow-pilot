@@ -249,6 +249,80 @@ describe('methodEditorStore', () => {
     }));
   });
 
+  it('tracks PTCK same-alias accepted text separately from raw and preserves holder/row through stale guard', async () => {
+    const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const placed = { ...template, rows: [{ ...row, cell: 3 }] };
+    const peltier = { kind: 'PTCK', enabled: true, targetTemperatureC: 55,
+      ptck: { errorRangeC: 0.5, predicted: true, correction: { startC: 30, endC: 90, intervalC: 5, errorRangeC: 0.25,
+        probe: 'Probe 1', precise: true, rateCPerMin: 5, holdMinutes: 3, waitMinutes: 0 } } };
+    const holder = { enabled: true, slotCount: 6, enabledSlots: [1, 3, 6], autozeroEveryCell: false, autozeroCell: 2 };
+    const exact = { targetTemperatureC: '55.0000000000000000000000001', ptck: { errorRangeC: '0.5',
+      correction: { startC: '30', endC: '90', intervalC: '5', errorRangeC: '0.2500000000000000000000000001',
+        rateCPerMin: '5', holdMinutes: '3', waitMinutes: '0' } } };
+    const source: WavelengthScanMethodDetail = { ...makeMethodDetail(), methodType: 'ScanningQuant', acquisitionType: null,
+      configuration: { ...defaultScanningQuant('Lambda 365+'), sampleTemplate: placed, accessories: { peltier, linearCellChanger: holder } },
+      scanningQuantDecimalText: { startWavelengthNm: '200', endWavelengthNm: '400', intervalNm: '1', speedNmPerMin: '480', analyticalWavelengthNm: '255' },
+      peltierDecimalText: exact };
+    const copiedWithoutProjection = { ...source, peltierDecimalText: undefined };
+    const getMethod = vi.fn<MethodApiClient['getMethod']>().mockResolvedValueOnce(copiedWithoutProjection).mockResolvedValue(source);
+    const saveDraft = vi.fn<MethodApiClient['saveDraft']>().mockRejectedValue(
+      new MethodCommandError(409, 'MethodDraftVersionConflict', '版本冲突', [], 2, { ...copiedWithoutProjection, draftVersion: 2 }));
+    const api: MethodApiClient = {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod, create: vi.fn(), list: vi.fn(), saveDraft,
+      validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    };
+    const old = createMethodEditorController(source.methodId, api);
+    await old.load();
+    expect(old.store.getState()).toMatchObject({ loadState: 'error', loadError: expect.stringContaining('温控') });
+    expect(await old.saveDraft()).toBe(false);
+    const ready = createMethodEditorController(source.methodId, api);
+    await ready.load();
+    expect(ready.session.closeState()).toBe('clean');
+    const edit = '0.2500000000000000000000000002';
+    expect(Number(edit)).toBe(peltier.ptck.correction.errorRangeC);
+    ready.applyFields({ temperatureDraftInputs: { 'ptck.correction.errorRangeC': edit },
+      temperatureDecimalInputs: { ...ready.store.getState().fields.temperatureDecimalInputs, 'ptck.correction.errorRangeC': edit } });
+    expect(ready.session.closeState()).toBe('dirty');
+    expect(ready.store.getState().fields.sampleTemplate).toBe(placed);
+    ready.session.undo?.();
+    expect(ready.session.closeState()).toBe('clean');
+    ready.session.redo?.();
+    ready.setField('name', 'PTCK target retained');
+    expect(await ready.saveDraft()).toBe(false);
+    expect(saveDraft).toHaveBeenCalledExactlyOnceWith(source.methodId, expect.objectContaining({
+      name: 'PTCK target retained', peltierDecimalText: { ...exact, ptck: { ...exact.ptck,
+        correction: { ...exact.ptck.correction, errorRangeC: edit } } },
+    }));
+    expect(ready.store.getState()).toMatchObject({ busy: null, conflict: null, actionError: expect.stringContaining('当前编辑已保留'),
+      fields: { sampleTemplate: placed, accessories: { linearCellChanger: holder }, temperatureDecimalInputs: { 'ptck.correction.errorRangeC': edit } } });
+  });
+
+  it('forwards only safe exact Peltier values for an already-eligible Scan clone', async () => {
+    const source = makeMethodDetail();
+    const exact = { targetTemperatureC: '0', ptck: { correction: { rateCPerMin: '0.0000000000000000000000000001' } } };
+    source.configuration.accessories = { peltier: { enabled: false, kind: 'PTCK', targetTemperatureC: 0,
+      ptck: { correction: { rateCPerMin: 1e-28 } } } };
+    source.peltierDecimalText = exact;
+    const cloned = readMethodLibraryClone(source);
+    expect(cloned?.peltierDecimalText).toEqual(exact);
+    expect(readMethodLibraryClone({ ...source, peltierDecimalText: undefined })).toBeUndefined();
+    expect(readMethodLibraryClone({ ...source, methodType: 'ScanningQuant',
+      configuration: { ...defaultScanningQuant('Lambda 365+'), accessories: source.configuration.accessories } })).toBeUndefined();
+    const create = vi.fn<MethodApiClient['create']>().mockResolvedValue({ ...source, methodId: 'peltier-copy', name: 'Exact clone' });
+    const controller = createMethodEditorController({
+      ...cloned!, name: 'Exact clone', origin: { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: source.draftVersion },
+    }, {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create, list: vi.fn(),
+      saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    });
+    await controller.load();
+    expect(create).not.toHaveBeenCalled();
+    expect(await controller.saveDraft()).toBe(true);
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      peltierDecimalText: exact, origin: expect.objectContaining({ operation: 'Clone' }),
+    }));
+  });
+
   it('keeps Format Table local, blocks method commands beforehand, and applies one exact undo record', async () => {
     const source = makeMethodDetail();
     const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);

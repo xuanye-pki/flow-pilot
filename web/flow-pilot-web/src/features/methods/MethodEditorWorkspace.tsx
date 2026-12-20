@@ -353,7 +353,7 @@ export function MethodEditorWorkspace({
   const accessoryExecutionUnavailable = peltier?.enabled === true
     || cellChanger?.enabled === true || fields.accessories?.legacyAutoSampler?.enabled === true;
 
-  function applyAccessories(next: (current: MethodAccessories | null | undefined) => MethodAccessories, raw?: TemperatureDraftInputs) {
+  function applyAccessories(next: (current: MethodAccessories | null | undefined) => MethodAccessories, raw?: TemperatureDraftInputs, accepted?: TemperatureDraftInputs) {
     controller.session.commitPendingEdit?.();
     const current = controller.store.getState().fields;
     const accessories = next(current.accessories);
@@ -363,6 +363,7 @@ export function MethodEditorWorkspace({
     controller.applyFields({
       accessories,
       ...(raw === undefined ? {} : { temperatureDraftInputs: raw }),
+      ...(accepted === undefined ? {} : { temperatureDecimalInputs: { ...current.temperatureDecimalInputs, ...accepted } }),
       ...(placementChanged ? { sampleTemplate: assignSampleCells(current.sampleTemplate, holder, 'remap') } : {}),
     });
   }
@@ -949,10 +950,10 @@ export function MethodEditorWorkspace({
                 <MethodAutoSamplerSection capability={samplerCapability} value={legacyAutoSampler} raw={fields.samplerDraftInputs} exact={fields.autoSamplerDecimalText}
                   conflict={cellChanger?.enabled === true || (peltier?.enabled === true && peltier.kind === 'PTCK')}
                   fieldErrors={fieldErrors} focusRef={setFieldRef} onChange={updateAutoSampler} />
-                {temperature && <MethodPeltierSection capability={temperature} value={peltier} raw={fields.temperatureDraftInputs}
+                {temperature && <MethodPeltierSection capability={temperature} value={peltier} raw={fields.temperatureDraftInputs} exact={fields.temperatureDecimalInputs}
                   conflictsWithHolder={fields.accessories?.legacyAutoSampler?.enabled === true}
                   fieldErrors={fieldErrors} focusRef={setFieldRef}
-                  onChange={(next, raw) => applyAccessories((current) => changePeltier(current, next, temperature, baseCellCounts), raw)} />}
+                  onChange={(next, raw, accepted) => applyAccessories((current) => changePeltier(current, next, temperature, baseCellCounts), raw, accepted)} />}
                 <MethodFluidicsSection capability={fluidicCapability} sipper={sipper} stirrer={stirrer} raw={fields.sipperDrafts} exact={fields.sipperDecimalText}
                   fieldErrors={fieldErrors} focusRef={setFieldRef}
                   onSipperChange={(value, raw, accepted) => applyFluidics({ sipper: value }, raw, accepted)}

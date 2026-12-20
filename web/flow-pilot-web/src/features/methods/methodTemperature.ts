@@ -1,5 +1,6 @@
 import type { components } from '../../infrastructure/http/generated/schema';
 import { parseNumberDraft } from '../../shared/ui/inputs/numberDraft';
+import { accessoryDefaultText } from './methodAccessoryDecimals';
 import type { MethodValidationIssue } from './methodApi';
 import { defaultCellChanger, physicalSlots, type MethodAccessories, type LinearCellChanger } from './methodAccessories';
 
@@ -7,6 +8,7 @@ type Schemas = components['schemas'];
 export type Peltier = Schemas['MethodPeltierSettings'];
 export type TemperatureCapability = Schemas['ReferenceTemperatureCapability'];
 type Correction = Schemas['PtckTemperatureCorrection'];
+export type PeltierDecimalText = Schemas['PeltierDecimalText'];
 export const TEMPERATURE_PATH = 'configuration.accessories.peltier';
 export const SAMPLE_TEMPERATURE = 'targetTemperatureCOverride';
 
@@ -14,6 +16,88 @@ const correctionFields = ['startC', 'endC', 'intervalC', 'errorRangeC', 'rateCPe
 type CorrectionField = typeof correctionFields[number];
 export type TemperatureField = 'targetTemperatureC' | 'ptck.errorRangeC' | `ptck.correction.${CorrectionField}`;
 export type TemperatureDraftInputs = Partial<Record<TemperatureField, string>>;
+
+const temperatureFields: readonly TemperatureField[] = [
+  'targetTemperatureC', 'ptck.errorRangeC', ...correctionFields.map(field => `ptck.correction.${field}` as const),
+];
+
+function temperatureValue(settings: Peltier | null | undefined, field: TemperatureField) {
+  if (field === 'targetTemperatureC') return settings?.targetTemperatureC;
+  if (field === 'ptck.errorRangeC') return settings?.ptck?.errorRangeC;
+  return settings?.ptck?.correction?.[field.slice('ptck.correction.'.length) as CorrectionField];
+}
+
+function projectedText(text: PeltierDecimalText | null | undefined, field: TemperatureField) {
+  if (field === 'targetTemperatureC') return text?.targetTemperatureC;
+  if (field === 'ptck.errorRangeC') return text?.ptck?.errorRangeC;
+  return text?.ptck?.correction?.[field.slice('ptck.correction.'.length) as CorrectionField];
+}
+
+function exactNode(node: unknown, keys: readonly string[]) {
+  return Boolean(node) && typeof node === 'object' && !Array.isArray(node) && Object.keys(node!).every(key => keys.includes(key));
+}
+
+export function consistentPeltierProjection(settings: Peltier | null | undefined,
+  projection: unknown): projection is PeltierDecimalText | undefined | null {
+  const correctionExists = correctionFields.some(field => settings?.ptck?.correction?.[field] != null);
+  const ptckExists = settings?.ptck?.errorRangeC != null || correctionExists;
+  if (settings?.targetTemperatureC == null && !ptckExists) return projection == null;
+  if (!exactNode(projection, ['targetTemperatureC', 'ptck'])) return false;
+  const text = projection as PeltierDecimalText;
+  if (ptckExists ? !exactNode(text.ptck, ['errorRangeC', 'correction']) : text.ptck != null) return false;
+  if (correctionExists ? !exactNode(text.ptck?.correction, correctionFields) : text.ptck?.correction != null) return false;
+  return temperatureFields.every(field => {
+    const value = temperatureValue(settings, field), exact = projectedText(text, field);
+    return value == null ? exact == null : typeof exact === 'string' && accessoryDefaultText(exact) === exact && Number(exact) === value;
+  });
+}
+
+export function peltierProjectionInputs(text: PeltierDecimalText | null | undefined): TemperatureDraftInputs | undefined {
+  if (!text) return;
+  const fields: TemperatureDraftInputs = {};
+  for (const field of temperatureFields) {
+    const exact = projectedText(text, field);
+    if (exact != null) fields[field] = exact;
+  }
+  return fields;
+}
+
+export function peltierTextForSettings(settings: Peltier | null | undefined,
+  accepted?: TemperatureDraftInputs): PeltierDecimalText | undefined {
+  const read = (field: TemperatureField) => {
+    const alias = temperatureValue(settings, field);
+    if (alias == null) return;
+    const existing = accepted?.[field];
+    return existing != null && Number(existing) === alias ? existing : accessoryDefaultText(String(alias));
+  };
+  const targetTemperatureC = read('targetTemperatureC');
+  const errorRangeC = read('ptck.errorRangeC');
+  const correction: NonNullable<NonNullable<PeltierDecimalText['ptck']>['correction']> = {};
+  for (const field of correctionFields) {
+    const exact = read(`ptck.correction.${field}`);
+    if (exact !== undefined) correction[field] = exact;
+  }
+  const exactCorrection = Object.keys(correction).length ? correction : undefined;
+  const ptck = errorRangeC !== undefined || exactCorrection ? { errorRangeC, correction: exactCorrection } : undefined;
+  return targetTemperatureC !== undefined || ptck ? { targetTemperatureC, ptck } : undefined;
+}
+
+// The active precise rate and dormant leaves can reach CLR decimal bounds.
+export function peltierWireNumbers(settings: Peltier | null | undefined, text?: PeltierDecimalText | null) {
+  const root: Array<['targetTemperatureC', string]> = [];
+  const ptck: Array<['errorRangeC', string]> = [];
+  const correction: Array<[CorrectionField, string]> = [];
+  if (text && consistentPeltierProjection(settings, text)) {
+    for (const field of temperatureFields) {
+      const alias = temperatureValue(settings, field), exact = projectedText(text, field);
+      if (alias == null || exact == null || accessoryDefaultText(String(alias)) !== undefined) continue;
+      if (field === 'targetTemperatureC') root.push([field, exact]);
+      else if (field === 'ptck.errorRangeC') ptck.push(['errorRangeC', exact]);
+      else correction.push([field.slice('ptck.correction.'.length) as CorrectionField, exact]);
+    }
+  }
+  return { root, ptck, correction };
+}
 
 export const defaultTemperatureCorrection: Correction = {
   startC: 30, endC: 90, intervalC: 5, errorRangeC: 0.5, probe: 'Probe 1', precise: false, rateCPerMin: 5, holdMinutes: 3, waitMinutes: 10,
@@ -57,7 +141,7 @@ export function temperatureDraftIssues(settings: Peltier | null | undefined, raw
       active.push(...fields.map((field): TemperatureField => `ptck.correction.${field}`));
     }
   }
-  return active.flatMap((field) => raw[field] !== undefined && numericTemperature(raw[field]) === undefined ? [{
+  return active.flatMap((field) => raw[field] !== undefined && accessoryDefaultText(raw[field]) === undefined ? [{
     field: `${TEMPERATURE_PATH}.${field}`, severity: 'error', code: 'InvalidTemperatureNumber', message: '请输入有效的温控参数。',
   }] : []);
 }
