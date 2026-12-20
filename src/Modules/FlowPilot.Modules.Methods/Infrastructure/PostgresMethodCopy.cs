@@ -12,7 +12,7 @@ internal sealed partial class PostgresWavelengthScanMethods
 
     private sealed record MethodOriginSnapshot(string MethodType, string InstrumentModel);
 
-    private static bool IsValidFolderName(string? name) =>
+    internal static bool IsValidFolderName(string? name) =>
         !string.IsNullOrWhiteSpace(name) && name.Length <= 200 &&
         name is not ("." or "..") && !name.Contains('/') && !name.Contains((char)92) && !name.Any(char.IsControl);
 

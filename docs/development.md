@@ -106,6 +106,19 @@ Start PostgreSQL separately as above and supply `PGPASSWORD` through the environ
 
 The script builds `FlowPilot.sln` once, then runs the .NET processes with `--no-build` in the current console, sets both hosts to `Development`, and binds Server to `127.0.0.1:5100` and Vite to `127.0.0.1:5173`. Use a running PostgreSQL instance and installed frontend dependencies. If execution policy blocks the script, run it with `powershell -ExecutionPolicy Bypass -File scripts\start-develop-host.ps1`.
 
+**Optional method library examples.** Set one environment variable before starting the development processes:
+
+```powershell
+$env:FlowPilot__Methods__ExampleData = "FoldersAndMethods"
+.\scripts\start-develop-host.ps1
+```
+
+- `Off` (default): leave the library as it is; new databases stay empty.
+- `Folders`: add an **Examples** root with the reference's QC, Nucleic Acid & Protein, and Stability & R&D folder trees.
+- `FoldersAndMethods`: also add six editable **[Example]** drafts, one for each method type. No methods are published and no acquisition is started.
+
+Use a disposable or dedicated development database with one Server process. A newly created or fully reset database gets the same examples on startup while the setting is enabled. Each catalog is applied once per database: upgrading from `Folders` to `FoldersAndMethods` adds drafts to intact example folders; restart does not overwrite edits or restore deleted examples. If a user already owns an **Examples** root, the initializer leaves it untouched and reports the conflict. Switching back to `Off` stops seeding without deleting any data. Seeding is rejected outside `Development`.
+
 Until EXT-01 supplies object-level authorization, the formal calculation HTTP routes (submit, query and download, including the Chianti result projection) only accept loopback requests in `Development`. Do not expose these listeners through a reverse proxy, tunnel, or port forward. This is a development boundary, not operator authentication or authorization to deploy the formal calculation API in production.
 
 `-Desktop` requires Go and WebView2 Runtime. It starts Wails only after the same Vite server responds; it does not start a second frontend. If Vite exits or takes more than 30 seconds to become ready, the launcher warns and does not open Wails. Closing the desktop window does not stop the other processes. If the stack is already running, start only the desktop window using `corepack pnpm desktop:dev` from `web/flow-pilot-web`.

@@ -5,6 +5,7 @@ using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement;
 using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.Methods;
+using FlowPilot.Modules.Methods.Contracts;
 using FlowPilot.Modules.Samples;
 using FlowPilot.Modules.ScientificData;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
@@ -41,6 +42,14 @@ if (exportOpenApiIndex >= 0)
 }
 
 var builder = WebApplication.CreateBuilder(args);
+
+var methodExamples = builder.Configuration["FlowPilot:Methods:ExampleData"] ?? "Off";
+if (methodExamples is not ("Off" or "Folders" or "FoldersAndMethods") ||
+    methodExamples != "Off" && !builder.Environment.IsDevelopment())
+{
+    Console.Error.WriteLine("[FlowPilot.Server] Fatal: FlowPilot:Methods:ExampleData must be Off, Folders or FoldersAndMethods; seeding requires Development.");
+    return 1;
+}
 
 var lockDirectory = builder.Configuration["FlowPilot:Runtime:LockDirectory"]
     ?? Environment.GetEnvironmentVariable("FLOWPILOT_LOCK_DIR");
@@ -190,6 +199,18 @@ using (singleInstanceLock)
     }
 
     var app = builder.Build();
+
+    if (methodExamples != "Off")
+    {
+        if (storageOptions is null)
+        {
+            app.Logger.LogError("Method examples require a configured PostgreSQL database.");
+            return 1;
+        }
+        var methods = app.Services.GetRequiredService<IWavelengthScanMethods>();
+        if (!await MethodLibraryExamples.SeedAsync(storageOptions.ConnectionString, methods, methodExamples == "FoldersAndMethods"))
+            app.Logger.LogWarning("Method examples were not added because the Examples folder already exists.");
+    }
 
     if (storageOptions is not null)
     {

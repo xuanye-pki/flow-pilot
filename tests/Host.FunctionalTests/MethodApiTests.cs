@@ -10,6 +10,7 @@ using FlowPilot.Modules.Methods.Contracts;
 using FlowPilot.Server.Endpoints;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 
@@ -1599,6 +1600,10 @@ public sealed partial class MethodApiTests
                 """);
         }
 
+        public Task<bool> SeedExamplesAsync(bool includeDrafts) =>
+            MethodLibraryExamples.SeedAsync(new NpgsqlConnectionStringBuilder(_connectionString) { SearchPath = _schema }.ConnectionString,
+                _app.Services.GetRequiredService<IWavelengthScanMethods>(), includeDrafts);
+
         public async Task<MethodApiFixture> ReopenAsync(ClaimsPrincipal? trustedUser = null)
         {
             var reopened = new MethodApiFixture(_connectionString, oneConnection: false, reopenSchema: _schema, trustedUser: trustedUser);
@@ -1681,7 +1686,7 @@ public sealed partial class MethodApiTests
             try
             {
                 var assembly = typeof(MethodEndpoints).Assembly;
-                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql", "0024_method_draft_versions.sql", "0025_method_publication_receipts.sql", "0026_reference_scan_drafts.sql", "0027_method_processing_revisions.sql", "0028_method_favorites.sql", "0029_method_draft_origin.sql", "0030_method_archive.sql", "0031_method_concurrency_receipts.sql" })
+                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql", "0024_method_draft_versions.sql", "0025_method_publication_receipts.sql", "0026_reference_scan_drafts.sql", "0027_method_processing_revisions.sql", "0028_method_favorites.sql", "0029_method_draft_origin.sql", "0030_method_archive.sql", "0031_method_concurrency_receipts.sql", "0032_method_library_examples.sql" })
                 {
                     if (file == "0024_method_draft_versions.sql" && beforeDraftHistory is not null)
                     {

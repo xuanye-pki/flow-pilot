@@ -129,6 +129,7 @@ public sealed class PostgresMigrationTests : IDisposable
             "0029_method_draft_origin.sql",
             "0030_method_archive.sql",
             "0031_method_concurrency_receipts.sql",
+            "0032_method_library_examples.sql",
         ];
 
         // First run applies all migrations.
@@ -154,6 +155,8 @@ public sealed class PostgresMigrationTests : IDisposable
             """)).ToArray();
 
         Assert.Equal(["instruments", "measurement", "scientific_data"], schemas);
+        Assert.Equal(0, await conn.ExecuteScalarAsync<int>("SELECT count(*) FROM methods.method_library_examples;"));
+        Assert.Equal(0, await conn.ExecuteScalarAsync<int>("SELECT count(*) FROM methods.method_folders;"));
 
         var tables = (await conn.QueryAsync<string>(
             """
