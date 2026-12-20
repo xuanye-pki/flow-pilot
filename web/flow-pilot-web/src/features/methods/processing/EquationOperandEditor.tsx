@@ -12,12 +12,13 @@ function readRange(field: HTMLTextAreaElement): FormulaRange {
   return { start: field.selectionStart, end: field.selectionEnd };
 }
 
-export function EquationOperandEditor({ text, operands, fieldError, input, onChange }: {
+export function EquationOperandEditor({ text, operands, fieldError, input, onChange, expanded = false }: {
   text: string;
   operands: readonly { name: string }[];
   fieldError?: string;
   input: RefObject<HTMLTextAreaElement | null>;
   onChange: (text: string) => void;
+  expanded?: boolean;
 }) {
   const [session, setSession] = useState<CompletionSession>();
   const pendingSelection = useRef<{ source: string; caret: number } | undefined>(undefined);
@@ -102,7 +103,8 @@ export function EquationOperandEditor({ text, operands, fieldError, input, onCha
         setSession(field && !ime ? { source: value, range: readRange(field), choice: 0 } : undefined);
         onChange(value);
       }}
-      error={Boolean(fieldError)} helperText={fieldError} sx={formControlSx}
+      error={Boolean(fieldError)} helperText={fieldError}
+      sx={[formControlSx, expanded && { '& textarea:not([aria-hidden="true"])': { minHeight: '50dvh' } }]}
       slotProps={{ htmlInput: {
         maxLength: maxMethodFormulaLength, spellCheck: false, 'data-processing-field': 'equation',
         'aria-autocomplete': 'list',

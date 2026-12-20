@@ -1,5 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Typography } from '@mui/material';
+import CloseFullscreenIcon from '@mui/icons-material/CloseFullscreen';
+import OpenInFullIcon from '@mui/icons-material/OpenInFull';
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import type { EquationTextDraft } from '../methodEditorStore';
 import { EquationOperandEditor } from './EquationOperandEditor';
 import { EquationFunctionPicker } from './EquationFunctionPicker';
@@ -14,10 +16,15 @@ export function EquationTextDialog({ draft, active, onEdit, onFinish }: {
   const discardTitleId = useId();
   const input = useRef<HTMLTextAreaElement>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [maximized, setMaximized] = useState(false);
   const open = active && draft.visible;
   const dirty = draft.text !== draft.originalText;
   const operands = draft.step.equation?.operands ?? [];
-  useLayoutEffect(() => () => setConfirmDiscard(false), [open]);
+  const sizeAction = maximized ? 'Restore Formula editor' : 'Maximize Formula editor';
+  useLayoutEffect(() => () => {
+    setConfirmDiscard(false);
+    setMaximized(false);
+  }, [open]);
 
   function requestClose() {
     if (dirty) setConfirmDiscard(true);
@@ -25,9 +32,16 @@ export function EquationTextDialog({ draft, active, onEdit, onFinish }: {
   }
 
   return <>
-    <Dialog open={open} onClose={requestClose} aria-labelledby={titleId} fullWidth maxWidth="md"
+    <Dialog open={open} onClose={requestClose} aria-labelledby={titleId} fullWidth maxWidth="md" fullScreen={maximized}
       slotProps={{ transition: { onEntered: () => input.current?.focus() } }}>
-      <DialogTitle id={titleId}>Edit Formula separately</DialogTitle>
+      <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', pr: 3 }}>
+        <DialogTitle id={titleId}>Edit Formula separately</DialogTitle>
+        <Tooltip title={sizeAction}>
+          <IconButton aria-label={sizeAction} onClick={() => setMaximized((value) => !value)}>
+            {maximized ? <CloseFullscreenIcon /> : <OpenInFullIcon />}
+          </IconButton>
+        </Tooltip>
+      </Stack>
       <DialogContent dividers>
         <Stack spacing={1.25}>
           <Typography variant="body2">
@@ -39,7 +53,7 @@ export function EquationTextDialog({ draft, active, onEdit, onFinish }: {
           </Typography>
           {draft.stale && <Alert severity="warning">The source or selection changed. Cancel, then reopen the intended Formula.</Alert>}
           {!draft.stale && draft.notice && <Alert severity="warning">{draft.notice}</Alert>}
-          <EquationOperandEditor text={draft.text} input={input} operands={operands} onChange={onEdit} />
+          <EquationOperandEditor text={draft.text} input={input} operands={operands} onChange={onEdit} expanded={maximized} />
           <EquationFunctionPicker input={input} text={draft.text} scope={draft}
             available={open && !draft.stale && !confirmDiscard} onInsert={onEdit} />
         </Stack>

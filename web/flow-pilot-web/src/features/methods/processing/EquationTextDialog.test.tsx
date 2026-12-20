@@ -28,21 +28,67 @@ function fixture(text = '2') {
   const finish = vi.fn();
   const applied = vi.fn();
   let update!: Dispatch<SetStateAction<EquationTextDraft>>;
+  let setActive!: Dispatch<SetStateAction<boolean>>;
   function Harness() {
     const [state, setState] = useState(draft);
+    const [active, setVisible] = useState(true);
     update = setState;
-    return <EquationTextDialog draft={state} active onEdit={(text) => setState({ ...state, text })} onFinish={(apply) => {
+    setActive = setVisible;
+    return <EquationTextDialog draft={state} active={active} onEdit={(text) => setState({ ...state, text })} onFinish={(apply) => {
       finish(apply);
       if (apply) applied(state.text);
     }} />;
   }
-  const modal = () => within(screen.getByRole('dialog', { name: 'Edit Formula separately' }));
+  const modal = () => within(screen.getByRole('dialog', { name: /^Edit Formula separately$/ }));
   const confirm = () => within(screen.getByRole('dialog', { name: 'Discard separate Formula changes?' }));
   render(<Harness />);
-  return { user: userEvent.setup(), finish, applied, modal, confirm, update: (next: SetStateAction<EquationTextDraft>) => act(() => update(next)) };
+  return {
+    user: userEvent.setup(), finish, applied, modal, confirm,
+    update: (next: SetStateAction<EquationTextDraft>) => act(() => update(next)),
+    setActive: (active: boolean) => act(() => setActive(active)),
+  };
 }
 
 describe('separate Formula dialog', () => {
+  it('resizes the same textarea without moving its selection or applying the shadow', async () => {
+    const { modal, user, finish, applied } = fixture('2+old+[Alpha]');
+    const input = modal().getByRole<HTMLTextAreaElement>('textbox', { name: 'Formula' });
+    input.focus();
+    input.setSelectionRange(2, 5, 'backward');
+    await user.click(modal().getByRole('button', { name: 'Maximize Formula editor' }));
+    expect(modal().getByRole('textbox', { name: 'Formula' })).toBe(input);
+    expect([input.selectionStart, input.selectionEnd, input.selectionDirection]).toEqual([2, 5, 'backward']);
+    await user.click(modal().getByRole('button', { name: 'Restore Formula editor' }));
+    expect(modal().getByRole('textbox', { name: 'Formula' })).toBe(input);
+    expect([input.selectionStart, input.selectionEnd, input.selectionDirection]).toEqual([2, 5, 'backward']);
+    expect(input).toHaveValue('2+old+[Alpha]');
+    expect(finish).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+    await user.click(modal().getByRole('button', { name: 'Apply to draft' }));
+    expect(finish.mock.calls).toEqual([[true]]);
+    expect(applied.mock.calls).toEqual([['2+old+[Alpha]']]);
+  });
+
+  it.each(['Workbench activity', 'draft visibility'])('resets size but keeps shadow text after hiding the %s', async (source) => {
+    const { modal, user, update, setActive, finish } = fixture();
+    await user.type(modal().getByRole('textbox', { name: 'Formula' }), '+1');
+    await user.click(modal().getByRole('button', { name: 'Maximize Formula editor' }));
+    expect(modal().getByRole('button', { name: 'Restore Formula editor' })).toBeInTheDocument();
+    if (source === 'Workbench activity') {
+      setActive(false);
+      setActive(true);
+    } else {
+      update((old) => ({ ...old, visible: false }));
+      update((old) => ({ ...old, visible: true }));
+    }
+    expect(modal().getByRole('button', { name: 'Maximize Formula editor' })).toBeInTheDocument();
+    expect(modal().getByRole('textbox', { name: 'Formula' })).toHaveValue('2+1');
+    expect(finish).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it('dismisses an open operand suggestion before showing the dirty discard confirmation', async () => {
     const { modal, confirm, user, finish } = fixture();
     const input = modal().getByRole('textbox', { name: 'Formula' });
@@ -104,11 +150,13 @@ describe('Function Library inside the separate Formula editor', () => {
     const { user, modal, confirm, finish, applied } = fixture();
     const input = modal().getByRole('textbox', { name: 'Formula' });
     await user.type(input, '+1');
+    await user.click(modal().getByRole('button', { name: 'Maximize Formula editor' }));
     await user.click(modal().getByRole('button', { name: 'Functions' }));
     await functions().findByRole('textbox', { name: 'Search functions' });
     await user.keyboard('{Escape}');
     await screen.findByRole('dialog', { name: 'Edit Formula separately' });
     expect(screen.queryByRole('dialog', { name: 'Discard separate Formula changes?' })).not.toBeInTheDocument();
+    expect(modal().getByRole('button', { name: 'Restore Formula editor' })).toBeInTheDocument();
     expect(input).toHaveValue('2+1');
     expect(finish).not.toHaveBeenCalled();
     await user.click(modal().getByRole('button', { name: 'Cancel' }));
