@@ -1369,7 +1369,7 @@ describe('Method Library and Editor Workspaces', () => {
     expect(within(activePanel()).getByRole('button', { name: '查看冲突详情' })).toBeInTheDocument();
   }, 20_000);
 
-  it('describes offline support for the selected new method without advertising a missing editor', async () => {
+  it('clarifies that offline methods can save drafts without offering unsupported publishing', async () => {
     const user = userEvent.setup();
     const { api } = createFakeMethodServer();
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
@@ -1378,20 +1378,32 @@ describe('Method Library and Editor Workspaces', () => {
     const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
     const model = within(dialog.getByRole('group', { name: '目标仪器型号' }));
     const thermal = () => dialog.getByRole('radio', { name: 'Thermal denaturation' });
+    const offlineMessage = '可创建、编辑草稿，校验通过后可保存；当前 Flow Pilot 暂不能发布或运行此组合。';
 
     expect(thermal()).toBeDisabled();
-    expect(dialog.getByText(/Lambda 35 Peak 不支持热变性/)).toBeInTheDocument();
-    expect(dialog.queryByText(/仅供离线编辑/)).not.toBeInTheDocument();
+    expect(dialog.getByText('Lambda 35 Peak 没有热变性硬件，不提供热变性方法。')).toBeInTheDocument();
+    expect(dialog.queryByText(/可创建、编辑草稿，校验通过后可保存/)).not.toBeInTheDocument();
     await user.click(model.getByRole('button', { name: 'Lambda 365+' }));
     expect(thermal()).toBeEnabled();
-    expect(dialog.getByText('Scan 仅供离线编辑，不能发布执行。')).toBeInTheDocument();
+    expect(dialog.getByText(`Scan：${offlineMessage}`)).toBeInTheDocument();
     await user.click(dialog.getByRole('radio', { name: 'Wavelength program' }));
-    expect(dialog.getByText('Wavelength program 仅供离线编辑，不能发布执行。')).toBeInTheDocument();
+    expect(dialog.getByText(`Wavelength program：${offlineMessage}`)).toBeInTheDocument();
     await user.click(model.getByRole('button', { name: 'Lambda 35 Peak' }));
     expect(thermal()).toBeDisabled();
-    expect(dialog.getByText(/Wavelength program 仅供离线编辑.*Lambda 35 Peak 不支持热变性/)).toBeInTheDocument();
-    expect(dialog.queryByText(/等待各自的专用编辑器/)).not.toBeInTheDocument();
-  });
+    expect(dialog.getByRole('radio', { name: 'Wavelength program' })).toBeChecked();
+    expect(dialog.getByText(`Wavelength program：${offlineMessage}`)).toBeInTheDocument();
+    await user.type(dialog.getByRole('textbox', { name: '方法名称' }), '离线波长程序');
+    await user.click(dialog.getByRole('button', { name: '创建并打开编辑器' }));
+
+    const editor = within(screen.getByRole('tabpanel'));
+    expect(await editor.findByText('方法能力：可编辑草稿，校验通过后可保存；当前 Flow Pilot 暂不能发布或运行此组合')).toBeInTheDocument();
+    expect(editor.queryByText(/实际设备准备：/)).not.toBeInTheDocument();
+    expect(editor.getByRole('button', { name: '发布' })).toBeDisabled();
+    await user.click(editor.getByRole('button', { name: '保存草稿' }));
+    await waitFor(() => expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
+      configuration: expect.objectContaining({ methodType: 'WavelengthProgram', instrumentModel: 'Lambda 35 Peak' }),
+    })));
+  }, 20000);
 
   it('allows selecting, saving, validating, and publishing a PercentTransmittance (%T) method revision', async () => {
     const user = userEvent.setup();

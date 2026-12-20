@@ -43,7 +43,9 @@ export function parseWavelengthQuant(fields: WavelengthQuantFields, rows: readon
   const bind = (id: string | null | undefined, field: string, label: string, required: boolean) => {
     if (id == null && !required) return;
     const exact = id ? lookup.get(id) : undefined;
-    check(exact !== undefined, field, `${label}必须引用当前方法中已有的离散波长点，请重新选择。`);
+    check(exact !== undefined, field, field === analyticalIdPath && id == null
+      ? '请选择已有的离散波长作为定量波长。'
+      : `${label}必须引用当前方法中已有的离散波长点，请重新选择。`);
     return exact;
   };
   const start = bind(fields.analyticalWavelengthId, analyticalIdPath, '定量波长', true);

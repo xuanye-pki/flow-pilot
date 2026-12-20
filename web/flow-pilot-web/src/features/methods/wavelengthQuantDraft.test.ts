@@ -26,9 +26,12 @@ describe('Wavelength Quant operand drafts', () => {
     expect(fieldsFromWavelengthQuant(old)).toEqual({ analyticalWavelengthId: c.id, quant: null });
     const dangling = fieldsFromWavelengthQuant({ ...old, analyticalWavelengthId: 'unlisted-id' });
     expect(dangling.analyticalWavelengthId).toBe('unlisted-id');
-    expect(parseWavelengthQuant(dangling, sameNumeric).issues.map(issue => issue.field)).toEqual([analyticalIdPath]);
+    expect(parseWavelengthQuant(dangling, sameNumeric).issues).toMatchObject([{ field: analyticalIdPath,
+      message: '定量波长必须引用当前方法中已有的离散波长点，请重新选择。' }]);
     const blank = fieldsFromWavelengthQuant({ ...old, analyticalWavelengthId: '00000000-0000-0000-0000-000000000000' });
     expect(blank.analyticalWavelengthId).toBeNull();
+    expect(parseWavelengthQuant(blank, sameNumeric).issues).toMatchObject([{ field: analyticalIdPath,
+      message: '请选择已有的离散波长作为定量波长。' }]);
   });
 
   it('reports each active missing operand and each stale stored inactive operand separately', () => {

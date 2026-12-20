@@ -122,11 +122,12 @@ export function NewMethodDialog({
                 ))}
               </RadioGroup>
             </FormControl>
-            <Typography variant="caption" color="text.secondary">
-              {(methodType !== 'Scan' || model !== nativeScanModel) &&
-                `${methodTypeLabels[methodType]} 仅供离线编辑，不能发布执行。`}
-              {!supportsOfflineThermal(model) && `${model} 不支持热变性。`}
-            </Typography>
+            {(methodType !== 'Scan' || model !== nativeScanModel) && <Typography variant="caption" color="text.secondary">
+              {methodTypeLabels[methodType]}：可创建、编辑草稿，校验通过后可保存；当前 Flow Pilot 暂不能发布或运行此组合。
+            </Typography>}
+            {!supportsOfflineThermal(model) && <Typography variant="caption" color="text.secondary">
+              {model} 没有热变性硬件，不提供热变性方法。
+            </Typography>}
           </> : <>
             <TextField label="搜索来源方法" size="small" value={sourceSearch}
               onChange={event => setSourceSearch(event.target.value)}

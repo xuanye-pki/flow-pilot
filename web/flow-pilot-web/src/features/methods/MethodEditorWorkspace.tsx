@@ -428,6 +428,7 @@ export function MethodEditorWorkspace({
     controller.applyFields(pendingSampler.patch);
     setPendingSampler(undefined);
   }
+  const offlineExecutionMessage = '当前 Flow Pilot 暂不能发布或运行此组合';
   const publishDisabledReason = sipper?.enabled || stirrer?.enabled
     ? 'Sipper 和磁力搅拌器仅支持离线配置，暂不可发布执行'
     : accessoryExecutionUnavailable
@@ -436,7 +437,7 @@ export function MethodEditorWorkspace({
     ? '请先保存草稿'
     : multipleCycles ? '多周期扫描不可发布执行'
     : !detail.acquisitionType
-      ? '当前配置仅用于离线编辑，不可发布执行'
+      ? offlineExecutionMessage
       : alreadyPublishedUnchanged ? `当前草稿已发布为 V${latestPublishedRevNumber}`
         : processingExecutionUnavailable ? '已启用的处理步骤仅支持编辑，暂不能发布。' : '';
 
@@ -548,9 +549,7 @@ export function MethodEditorWorkspace({
       onApply={finishFormat} />;
   }
 
-  const instrumentSummary = !detail.acquisitionType
-    ? '当前配置仅用于离线编辑，不关联设备就绪状态'
-    : !instrumentReadiness.serverReachable
+  const instrumentSummary = !instrumentReadiness.serverReachable
     ? 'Server 待连接'
     : !instrumentReadiness.linkState
       ? '未获取'
@@ -780,7 +779,8 @@ export function MethodEditorWorkspace({
               }}
             >
               <Typography variant="body2" color="text.secondary">
-                实际设备准备：{instrumentSummary}
+                {detail.acquisitionType ? `实际设备准备：${instrumentSummary}`
+                  : `方法能力：可编辑草稿，校验通过后可保存；${offlineExecutionMessage}`}
               </Typography>
             </Box>}
 
