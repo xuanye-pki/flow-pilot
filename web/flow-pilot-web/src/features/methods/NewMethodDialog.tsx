@@ -32,7 +32,7 @@ interface NewMethodDialogProps {
 export function NewMethodDialog({
   api, initialSource, onClose, onCreate, folders, destination, folderPicker, destinationSummary, destinationReady = true,
 }: NewMethodDialogProps) {
-  const [mode, setMode] = useState<'blank' | 'clone'>(initialSource ? 'clone' : 'blank');
+  const [mode, setMode] = useState<'blank' | 'clone' | 'import'>(initialSource ? 'clone' : 'blank');
   const [methodType, setMethodType] = useState<NewMethodDraft['methodType']>('Scan');
   const [model, setModel] = useState<typeof scanModels[number]>(nativeScanModel);
   const [source, setSource] = useState<WavelengthScanMethodSummary | undefined>(initialSource);
@@ -67,7 +67,8 @@ export function NewMethodDialog({
   const cloneConfig = cloneDraft?.configuration;
   const needsThermalFields = cloneConfig?.methodType === 'ThermalDenaturation' &&
     cloneConfig.ramp.some(stage => thermalColumns.some(({ field }) => stage[field] == null));
-  const canSubmit = !!name.trim() && destinationReady && (!stageFolder || !!newFolderName.trim()) &&
+  const importing = mode === 'import';
+  const canSubmit = !importing && !!name.trim() && destinationReady && (!stageFolder || !!newFolderName.trim()) &&
     (mode === 'blank' ? methodType !== 'ThermalDenaturation' || supportsOfflineThermal(model)
       : Boolean(cloneDraft && !unavailableSource && !persisted.isFetching && !checkingPreparation));
 
@@ -97,17 +98,28 @@ export function NewMethodDialog({
         <span id="new-method-title">新建方法</span>
         <IconButton size="small" aria-label="关闭新建方法" onClick={onClose} sx={{ ml: 'auto' }}><CloseOutlinedIcon fontSize="small" /></IconButton>
       </DialogTitle>
-      <DialogContent dividers sx={{ display: 'flex', gap: 2, overflow: 'hidden' }}>
-        <Stack spacing={1.5} sx={{ flex: '0 0 46%', minWidth: 0, minHeight: 0 }}>
-          <ToggleButtonGroup exclusive size="small" value={mode} aria-label="新建方法方式"
-            sx={{ '& .MuiToggleButton-root.Mui-selected': { color: 'primary.main', bgcolor: 'action.selected' } }}
-            onChange={(_, value: typeof mode | null) => { if (value) setMode(value); }}>
-            <ToggleButton value="blank">空白方法</ToggleButton>
-            <ToggleButton value="clone">克隆现有方法</ToggleButton>
-          </ToggleButtonGroup>
-          <Typography component="p" variant="caption" color="text.secondary">
-            暂不支持导入 .wlmx：文件格式和版本尚未完成验证。
+      <Box sx={{ px: 3, pb: 1.5 }}>
+        <ToggleButtonGroup exclusive size="small" value={mode} aria-label="新建方法方式"
+          sx={{ '& .MuiToggleButton-root.Mui-selected': { color: 'primary.main', bgcolor: 'action.selected' } }}
+          onChange={(_, value: typeof mode | null) => { if (value) setMode(value); }}>
+          <ToggleButton value="blank">空白方法</ToggleButton>
+          <ToggleButton value="clone">克隆现有方法</ToggleButton>
+          <ToggleButton value="import">导入 .wlmx</ToggleButton>
+        </ToggleButtonGroup>
+      </Box>
+      {importing ? <DialogContent dividers>
+        <Stack component="section" aria-labelledby="new-method-import-title" spacing={1.5} sx={{ maxWidth: 560 }}>
+          <Typography id="new-method-import-title" variant="subtitle1" component="h2">导入方法文件</Typography>
+          <Typography variant="body2">文件类型：.wlmx</Typography>
+          <Typography variant="body2" color="text.secondary">
+            功能启用后，可选择方法文件、核对其中的配置，再打开方法草稿。
           </Typography>
+          <Alert role="status" id="new-method-import-unavailable" severity="info">
+            暂不支持导入 .wlmx：文件格式和版本尚未完成验证。
+          </Alert>
+        </Stack>
+      </DialogContent> : <DialogContent dividers sx={{ display: 'flex', gap: 2, overflow: 'hidden' }}>
+        <Stack spacing={1.5} sx={{ flex: '0 0 46%', minWidth: 0, minHeight: 0 }}>
           {mode === 'blank' ? <>
             <Stack spacing={0.5}>
               <Typography id="new-method-model-label" variant="subtitle2">目标仪器型号</Typography>
@@ -190,15 +202,16 @@ export function NewMethodDialog({
             onEnable={setStageFolder} onName={setNewFolderName} />}
           {folderPicker}
         </Stack>
-      </DialogContent>
+      </DialogContent>}
       <DialogActions>
-        {stageFolder && newFolderName.trim() ? <Typography variant="body2" role="status"
+        {!importing && (stageFolder && newFolderName.trim() ? <Typography variant="body2" role="status"
           sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
           保存到：{folderPath(folders, destination ?? null)} / {newFolderName.trim()}（首存创建）
-        </Typography> : destinationSummary}
+        </Typography> : destinationSummary)}
         <Button onClick={onClose}>取消</Button>
-        <Button variant="contained" type="submit" disabled={!canSubmit}>
-          {mode === 'clone' ? '克隆并打开编辑器' : '创建并打开编辑器'}
+        <Button variant="contained" type={importing ? 'button' : 'submit'} disabled={!canSubmit}
+          aria-describedby={importing ? 'new-method-import-unavailable' : undefined}>
+          {importing ? '导入方法' : mode === 'clone' ? '克隆并打开编辑器' : '创建并打开编辑器'}
         </Button>
       </DialogActions>
     </Dialog>

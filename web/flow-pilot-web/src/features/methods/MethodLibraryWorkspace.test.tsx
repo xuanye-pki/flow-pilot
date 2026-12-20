@@ -218,23 +218,104 @@ describe('C1 method-library navigation and inspection', () => {
     expect(results().queryByText('未找到匹配的方法。')).not.toBeInTheDocument();
   });
 
-  it('explains why .wlmx import is unavailable without creating or uploading anything', async () => {
+  it('opens a separate, non-submittable .wlmx mode and preserves the pending blank setup on return', async () => {
+    const user = userEvent.setup();
+    const { api, newMethod } = setup();
+    await screen.findByRole('button', { name: '打开 Visible scan' });
+    await user.click(tree().getByText('DNA / Purity', { exact: true }));
+    await screen.findByRole('button', { name: '打开 DNA Purity' });
+    await user.click(screen.getByRole('button', { name: '新建方法' }));
+    const element = await screen.findByRole('dialog', { name: '新建方法' });
+    const dialog = within(element);
+    const blank = dialog.getByRole('button', { name: '空白方法' });
+    const destination = () => dialog.getByText(/保存到：.*DNA \/ Purity \/ Staged QA/u);
+    expect(blank).toHaveAttribute('aria-pressed', 'true');
+    await user.type(dialog.getByRole('textbox', { name: '方法名称' }), 'Unsaved blank');
+    await user.type(dialog.getByRole('textbox', { name: '方法说明（可选）' }), 'Keep this description');
+    await user.click(dialog.getByRole('checkbox', { name: '在所选目录下新建文件夹' }));
+    await user.type(dialog.getByRole('textbox', { name: '新文件夹名称' }), 'Staged QA');
+    expect(destination()).toBeVisible();
+    expect(dialog.getByRole('button', { name: '创建并打开编辑器' })).toBeEnabled();
+
+    const reads = vi.mocked(api.getMethod).mock.calls.length;
+    const lists = vi.mocked(api.browseLibrary!).mock.calls.length;
+    const importMode = dialog.getByRole('button', { name: /^导入 \.wlmx$/u });
+    importMode.focus();
+    await user.keyboard('{Enter}');
+    expect(importMode).toHaveFocus();
+    expect(importMode).toHaveAttribute('aria-pressed', 'true');
+    const panel = within(dialog.getByRole('region', { name: '导入方法文件' }));
+    expect(panel.getByText('文件类型：.wlmx')).toBeVisible();
+    expect(panel.getByText('暂不支持导入 .wlmx：文件格式和版本尚未完成验证。')).toBeVisible();
+    const submit = dialog.getByRole('button', { name: /^导入方法$/u });
+    expect(submit).toBeDisabled();
+    expect(submit).toHaveAttribute('type', 'button');
+    expect(submit).toHaveAccessibleDescription('暂不支持导入 .wlmx：文件格式和版本尚未完成验证。');
+    expect(dialog.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(dialog.queryByText(/保存到：/u)).not.toBeInTheDocument();
+    expect(element.querySelector('input[type="file"], [draggable="true"]')).toBeNull();
+    expect(element.querySelector('button[type="submit"]')).toBeNull();
+    fireEvent.submit(element);
+    await user.keyboard('{Enter}');
+    expect(newMethod).not.toHaveBeenCalled();
+    expect(api.create).not.toHaveBeenCalled();
+    expect(api.getMethod).toHaveBeenCalledTimes(reads);
+    expect(api.browseLibrary).toHaveBeenCalledTimes(lists);
+
+    await user.click(blank);
+    expect(dialog.getByRole('textbox', { name: '方法名称' })).toHaveValue('Unsaved blank');
+    expect(dialog.getByRole('textbox', { name: '方法说明（可选）' })).toHaveValue('Keep this description');
+    expect(dialog.getByRole('checkbox', { name: '在所选目录下新建文件夹' })).toBeChecked();
+    expect(dialog.getByRole('textbox', { name: '新文件夹名称' })).toHaveValue('Staged QA');
+    expect(destination()).toBeVisible();
+    await user.click(importMode);
+    await user.click(dialog.getByRole('button', { name: '取消' }));
+    expect(screen.queryByRole('dialog', { name: '新建方法' })).not.toBeInTheDocument();
+    expect(newMethod).not.toHaveBeenCalled();
+    expect(api.create).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it('leaves the existing Clone draft source and metadata intact after visiting .wlmx', async () => {
     const user = userEvent.setup();
     const { api, newMethod } = setup();
     await screen.findByRole('button', { name: '打开 Visible scan' });
     await user.click(screen.getByRole('button', { name: '新建方法' }));
     const element = await screen.findByRole('dialog', { name: '新建方法' });
     const dialog = within(element);
-    const notice = () => dialog.getByText('暂不支持导入 .wlmx：文件格式和版本尚未完成验证。');
-    expect(notice()).toBeVisible();
-    expect(dialog.getByRole('button', { name: '空白方法' })).toHaveAttribute('aria-pressed', 'true');
-    await user.click(dialog.getByRole('button', { name: '克隆现有方法' }));
-    expect(notice()).toBeVisible();
-    expect(dialog.queryByRole('button', { name: /导入/u })).not.toBeInTheDocument();
-    expect(element.querySelector('input[type="file"]')).toBeNull();
-    await user.click(dialog.getByRole('button', { name: '取消' }));
-    expect(screen.queryByRole('dialog', { name: '新建方法' })).not.toBeInTheDocument();
+    const cloneMode = dialog.getByRole('button', { name: '克隆现有方法' });
+    const importMode = dialog.getByRole('button', { name: /^导入 \.wlmx$/u });
+    await user.click(cloneMode);
+    const sources = within(dialog.getByRole('list', { name: '克隆来源' }));
+    await user.click(await sources.findByRole('button', { name: /Visible scan/u }));
+    const name = dialog.getByRole('textbox', { name: '方法名称' });
+    await user.clear(name);
+    await user.type(name, 'Unchanged Clone');
+    await user.type(dialog.getByRole('textbox', { name: '方法说明（可选）' }), 'Keep clone notes');
+    await waitFor(() => expect(dialog.getByRole('button', { name: '克隆并打开编辑器' })).toBeEnabled());
+
+    const reads = vi.mocked(api.getMethod).mock.calls.length;
+    const lists = vi.mocked(api.browseLibrary!).mock.calls.length;
+    await user.click(importMode);
+    expect(dialog.queryByRole('list', { name: '克隆来源' })).not.toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: /^导入方法$/u })).toBeDisabled();
+    fireEvent.submit(element);
     expect(newMethod).not.toHaveBeenCalled();
+    expect(api.create).not.toHaveBeenCalled();
+    expect(api.getMethod).toHaveBeenCalledTimes(reads);
+    expect(api.browseLibrary).toHaveBeenCalledTimes(lists);
+
+    await user.click(cloneMode);
+    expect(await within(dialog.getByRole('list', { name: '克隆来源' })).findByRole('button', { name: /Visible scan/u }))
+      .toHaveAttribute('aria-pressed', 'true');
+    expect(dialog.getByRole('textbox', { name: '方法名称' })).toHaveValue('Unchanged Clone');
+    expect(dialog.getByRole('textbox', { name: '方法说明（可选）' })).toHaveValue('Keep clone notes');
+    const clone = dialog.getByRole('button', { name: '克隆并打开编辑器' });
+    await waitFor(() => expect(clone).toBeEnabled());
+    await user.click(clone);
+    expect(newMethod).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      name: 'Unchanged Clone', description: 'Keep clone notes',
+      origin: { operation: 'Clone', sourceMethodId: scan.methodId, sourceDraftVersion: scan.draftVersion },
+    }));
     expect(api.create).not.toHaveBeenCalled();
   }, 15_000);
 
