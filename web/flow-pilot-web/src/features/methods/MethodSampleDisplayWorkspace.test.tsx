@@ -144,11 +144,74 @@ describe('Format Table workspace', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('locks both configured identity columns and keeps other moves after them', async () => {
+    const user = userEvent.setup();
+    const props = fixture();
+    const custom = { id: 'd4538a36-d578-4408-bca0-74e176a94df5', name: '路径长度', kind: 'DataEntry',
+      fieldType: 'Number', required: false, unit: 'mm', choices: [] };
+    render(<MethodSampleDisplayWorkspace {...props} template={{ ...props.template, columns: [custom] }} cellSlots={[1]} />);
+    const up = screen.getByRole('button', { name: '上移列' });
+    const down = screen.getByRole('button', { name: '下移列' });
+    const select = async (name: string) => {
+      fireEvent.keyDown(screen.getByRole('combobox', { name: '列' }), { key: 'ArrowDown' });
+      await user.click(await screen.findByRole('option', { name }));
+    };
+    expect(up).toBeDisabled();
+    expect(down).toBeDisabled();
+    await select('类型');
+    expect(up).toBeDisabled();
+    expect(down).toBeDisabled();
+    await select('说明');
+    expect(up).toBeDisabled();
+    expect(down).toBeEnabled();
+    await select('路径长度');
+    for (let i = 0; i < 3; i++) await user.click(up);
+    expect(up).toBeDisabled();
+    expect(down).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: '应用格式' }));
+    expect(props.onApply.mock.calls[0]?.[0].columns.map((item: { columnId: string }) => item.columnId))
+      .toEqual(['sampleId', 'type', custom.id, 'description', 'factor', 'comments']);
+  });
+
+  it('does not rearrange a stored legacy layout and leaves its existing move controls available', async () => {
+    const user = userEvent.setup();
+    const props = fixture();
+    const custom = { id: '62282eb7-9c5b-4a95-913a-cdf92c9e49a3', name: '路径长度', kind: 'DataEntry',
+      fieldType: 'Number', required: false, unit: 'mm', choices: [] };
+    const display = { columns: [{ columnId: 'sampleId' }, { columnId: custom.id, precisionMode: 'DecimalPlaces', digits: 2 },
+      { columnId: 'type' }, { columnId: 'description', hidden: true }, { columnId: 'factor' }, { columnId: 'comments' }] };
+    const template = { ...props.template, columns: [custom], display };
+    const stored = JSON.stringify(template);
+    const view = render(<MethodSampleDisplayWorkspace {...props} template={template} />);
+    const apply = () => screen.getByRole('button', { name: '应用格式' });
+    const select = async (name: string) => {
+      fireEvent.keyDown(screen.getByRole('combobox', { name: '列' }), { key: 'ArrowDown' });
+      await user.click(await screen.findByRole('option', { name }));
+    };
+    expect(apply()).toBeDisabled();
+    await select('类型');
+    expect(screen.getByRole('button', { name: '上移列' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: '取消' }));
+    expect(props.onClose).toHaveBeenCalledOnce();
+    expect(props.onApply).not.toHaveBeenCalled();
+    expect(JSON.stringify(template)).toBe(stored);
+    view.unmount();
+    render(<MethodSampleDisplayWorkspace {...props} template={template} />);
+    await select('路径长度');
+    fireEvent.change(screen.getByRole('textbox', { name: '小数位数' }), { target: { value: '4' } });
+    await user.click(apply());
+    expect(props.onApply).toHaveBeenCalledExactlyOnceWith({ columns: display.columns.map(item =>
+      item.columnId === custom.id ? { ...item, digits: 4 } : item) });
+    expect(JSON.stringify(template)).toBe(stored);
+  });
+
   it('retains staged ordering through inactive state and never applies a stale base', async () => {
     const user = userEvent.setup();
     const props = fixture();
     const page = render(<MethodSampleDisplayWorkspace {...props} />);
     const apply = () => screen.getByRole('button', { name: '应用格式' });
+    fireEvent.keyDown(screen.getByRole('combobox', { name: '列' }), { key: 'ArrowDown' });
+    await user.click(await screen.findByRole('option', { name: '说明' }));
     await user.click(screen.getByRole('button', { name: '下移列' }));
     expect(apply()).toBeEnabled();
     page.rerender(<MethodSampleDisplayWorkspace {...props} active={false} />);

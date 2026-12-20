@@ -87,6 +87,9 @@ export function MethodSampleDisplayWorkspace({
   const dirty = !readOnly && (formatDirty || modeChanged);
   const invalid = readOnly ? undefined : draft.find(invalidDigits);
   const slot = current ? draft.indexOf(current) : -1;
+  // Preserve a legacy order for this edit session. New and already aligned layouts
+  // keep the reference's two identity anchors without reordering a saved method.
+  const firstMovableSlot = initial[0]?.columnId === 'sampleId' && initial[1]?.columnId === 'type' ? 2 : 0;
   const titleId = useId();
   const discardTitleId = useId();
   const titleRef = useRef<HTMLElement>(null);
@@ -116,8 +119,14 @@ export function MethodSampleDisplayWorkspace({
   function change(update: Partial<DraftColumn>) {
     stage(draft.map((item) => item.columnId === selected ? { ...item, ...update } : item));
   }
+  function canMove(direction: -1 | 1) {
+    const destination = slot + direction;
+    return !readOnly && !stale && slot >= firstMovableSlot &&
+      destination >= firstMovableSlot && destination < draft.length;
+  }
+
   function move(direction: -1 | 1) {
-    if (!current || slot + direction < 0 || slot + direction >= draft.length) return;
+    if (!current || !canMove(direction)) return;
     const next = [...draft];
     [next[slot], next[slot + direction]] = [next[slot + direction]!, current];
     stage(next);
@@ -207,8 +216,8 @@ export function MethodSampleDisplayWorkspace({
                 <Typography variant="caption" color="text.secondary">{slot + 1} / {draft.length}</Typography>
               </Stack>
               <Stack direction="row" spacing={1}>
-                <Button variant="outlined" size="small" disabled={readOnly || stale || slot < 1} onClick={() => move(-1)}>上移列</Button>
-                <Button variant="outlined" size="small" disabled={readOnly || stale || slot >= draft.length - 1} onClick={() => move(1)}>下移列</Button>
+                <Button variant="outlined" size="small" disabled={!canMove(-1)} onClick={() => move(-1)}>上移列</Button>
+                <Button variant="outlined" size="small" disabled={!canMove(1)} onClick={() => move(1)}>下移列</Button>
               </Stack>
               {definition.numeric && <>
                 <TextField select label="数字格式" size="small" value={current.mode} disabled={readOnly || stale}
