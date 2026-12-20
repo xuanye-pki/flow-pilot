@@ -159,10 +159,30 @@ public sealed partial class MethodAcquisitionEndToEndTests
                 actualOutput[i]!["y"]!.GetValue<double>());
         }
 
-        await AssertReferenceFailureAsync(client, new() { ["factor"] = "2" }, "PreviewReferenceRequired");
-        await AssertReferenceFailureAsync(client, new(pin) { ["referenceSha256"] = new string('0', 64) }, "PreviewReferenceChanged");
-        await AssertReferenceFailureAsync(client, new(pin) { ["referenceAcquisitionId"] = Guid.NewGuid().ToString("D") }, "PreviewReferenceUnavailable");
-        await AssertReferenceFailureAsync(client, new(pin) { ["referenceArtifactId"] = artifact.ArtifactId.ToString("D") }, "PreviewReferenceChanged");
+        // Seal the shared F5 refusal inputs before restart; neither layer substitutes a mock reference.
+        var referenceFixture = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "spectral-reference-preview.json")))!;
+        var sharedRaw = referenceFixture["sample"]!.AsArray();
+        var (sharedAcquisition, _) = await SealReferenceAsync(app.Services.GetRequiredService<IManagedSpectrumStorage>(),
+            countConnection, ChunkPoints(sharedRaw), "F5 shared refusal sample", (220, 200, 10));
+        var sharedRawPath = $"/api/acquisitions/{sharedAcquisition:D}/sp";
+        var sharedBytes = await client.GetByteArrayAsync(sharedRawPath);
+        var sharedRefusals = new List<(Guid StepId, string Type, string Code, Dictionary<string, string> Parameters)>();
+        foreach (var item in referenceFixture["negativeVectors"]!.AsArray())
+        {
+            var vector = item!;
+            var parameters = vector["parameters"]!.Deserialize<Dictionary<string, string>>()!;
+            if (vector["reference"] is { } input)
+            {
+                var (id, sealedArtifact) = await SealReferenceAsync(app.Services.GetRequiredService<IManagedSpectrumStorage>(),
+                    countConnection, ChunkPoints(input["points"]!.AsArray()), $"F5 refusal {vector["name"]}",
+                    xUnit: (string?)input["xUnit"] == "s" ? SpUnitType.Second : SpUnitType.Nanometer);
+                parameters["referenceAcquisitionId"] = id.ToString("D");
+                parameters["referenceArtifactId"] = sealedArtifact.ArtifactId.ToString("D");
+                parameters["referenceFormatId"] = sealedArtifact.FormatId;
+                parameters["referenceSha256"] = sealedArtifact.ContentSha256.ToLowerInvariant();
+            }
+            sharedRefusals.Add((vector["stepId"]!.GetValue<Guid>(), (string)vector["type"]!, (string)vector["code"]!, parameters));
+        }
         // F6 uses an independent recorded source verification and keeps the peak snapshot at its own step.
         var transformId = Guid.NewGuid();
         var peakId = Guid.NewGuid();
@@ -461,6 +481,23 @@ public sealed partial class MethodAcquisitionEndToEndTests
         Assert.True(JsonNode.DeepEquals(beforeReference, await ReadPreviewAsync(newClient, referenceHistory["configuration"]!["preProcessChain"])));
         Assert.Equal(referenceBytes, await newClient.GetByteArrayAsync($"/api/acquisitions/{referenceAcquisition:D}/sp"));
 
+        foreach (var (stepId, type, code, parameters) in sharedRefusals)
+        {
+            var refusal = await ReadPreviewAsync(newClient, new[] { Step(stepId, type, [], parameters) }, sourceId: sharedAcquisition);
+            AssertReferenceFailure(refusal, code, stepId, sharedRaw);
+        }
+        Assert.Equal(sharedBytes, await newClient.GetByteArrayAsync(sharedRawPath));
+
+        // Metadata refusal cases are separate from the shared arithmetic/axis vectors.
+        var missingDigest = new Dictionary<string, string>(pin);
+        Assert.True(missingDigest.Remove("referenceSha256"));
+        await AssertPinFailureAsync(missingDigest, "PreviewReferencePinInvalid");
+        await AssertPinFailureAsync(new(pin) { ["referenceAcquisitionId"] = Guid.NewGuid().ToString("D") }, "PreviewReferenceUnavailable");
+        await AssertPinFailureAsync(new(pin) { ["referenceArtifactId"] = artifact.ArtifactId.ToString("D") }, "PreviewReferenceChanged");
+        var otherFormat = pin["referenceFormatId"] + ".other";
+        await AssertPinFailureAsync(new(pin) { ["referenceFormatId"] = otherFormat }, "PreviewReferenceChanged");
+        await AssertPinFailureAsync(new(pin) { ["referenceSha256"] = new string('0', 64) }, "PreviewReferenceChanged");
+
         // Simulate damaged fixture contents in this isolated store and ensure no successful preview is returned.
         var referenceFile = Path.GetFullPath(Path.Combine(storageRoot, referenceArtifact.RelativePath));
         var changedBytes = referenceBytes.ToArray();
@@ -468,7 +505,7 @@ public sealed partial class MethodAcquisitionEndToEndTests
         try
         {
             await File.WriteAllBytesAsync(referenceFile, changedBytes);
-            await AssertReferenceFailureAsync(newClient, pin, "PreviewReferenceIntegrity");
+            await AssertPinFailureAsync(pin, "PreviewReferenceIntegrity");
         }
         finally { await File.WriteAllBytesAsync(referenceFile, referenceBytes); }
         Assert.True(JsonNode.DeepEquals(beforeReference, await ReadPreviewAsync(newClient, referenceHistory["configuration"]!["preProcessChain"])));
@@ -514,16 +551,26 @@ public sealed partial class MethodAcquisitionEndToEndTests
             return (await response.Content.ReadFromJsonAsync<JsonObject>())!;
         }
 
-        async Task AssertReferenceFailureAsync(HttpClient host, Dictionary<string, string> parameters, string code)
+        async Task AssertPinFailureAsync(Dictionary<string, string> parameters, string code)
         {
-            var response = await ReadPreviewAsync(host, new[] { Step(referenceStepId, "Difference", [], parameters) });
-            Assert.Equal(code, response["issue"]!["code"]!.GetValue<string>());
-            Assert.Equal(referenceStepId, response["issue"]!["stepId"]!.GetValue<Guid>());
-            Assert.Null(response["output"]);
-            Assert.Null(response["references"]);
+            var response = await ReadPreviewAsync(newClient, new[] { Step(referenceStepId, "Difference", [], parameters) });
+            AssertReferenceFailure(response, code, referenceStepId, beforeReference["raw"]!);
         }
     }
 
+    private static SpectrumChunkPoint[] ChunkPoints(JsonArray points) =>
+        points.Select(point => new SpectrumChunkPoint(point!["x"]!.GetValue<double>(), point["y"]!.GetValue<double>())).ToArray();
+
+    private static void AssertReferenceFailure(JsonObject response, string code, Guid stepId, JsonNode raw)
+    {
+        Assert.Equal(code, (string?)response["issue"]?["code"]);
+        Assert.Equal(stepId, response["issue"]!["stepId"]!.GetValue<Guid>());
+        Assert.True(JsonNode.DeepEquals(raw, response["raw"]), $"Raw spectrum changed for {code}.");
+        Assert.Null(response["output"]);
+        Assert.Null(response["references"]);
+        Assert.Null(response["transformOutput"]);
+        Assert.Null(response["peakTable"]);
+    }
 
     private sealed record PeakPairFixture(Guid MethodId, string LegacyRevision, string PairRevision, Guid StepId, JsonObject Expected);
 

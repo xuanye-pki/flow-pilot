@@ -45,20 +45,30 @@ public sealed class SpectralReferencePreviewTests
         Assert.Equal(one.ReferenceUses, byId["sample-a"].ReferenceUses);
     }
 
+    public static TheoryData<string> SharedRefusalNames => new(Cases.NegativeVectors.Select(vector => vector.Name));
+
+    [Theory]
+    [MemberData(nameof(SharedRefusalNames))]
+    public void SharedReferenceRefusalsDoNotProduceOutputOrEvidence(string name)
+    {
+        var vector = Cases.NegativeVectors.Single(candidate => candidate.Name == name);
+        var originalSample = Cases.Sample.ToArray();
+        var originalReference = vector.Reference?.Points.ToArray();
+        var step = new SpectralPreviewStep(vector.StepId, vector.Type, true, [], vector.Parameters);
+        var reference = vector.Reference is { } source ? new SpectralPreviewReference(source.XUnit, "A", source.Points) : null;
+
+        AssertFailure(Calculate(step, reference: reference), vector.Code, step);
+        Assert.Equal(originalSample, Cases.Sample);
+        if (reference is not null) Assert.Equal(originalReference, reference.Points);
+    }
+
     [Fact]
-    public void NoDerivedResultForMissingUnitsCoordinatesOutsideRangeOrAnUnsupportedZeroDivisor()
+    public void NoDerivedResultForMissingSignalUnitsInvalidCoordinatesOrChangedSignalBasis()
     {
         var step = Step("Arithmetic", new() { ["operand"] = "Reference", ["operator"] = "-" });
-        AssertFailure(Calculate(step), "PreviewReferenceRequired", step);
         AssertFailure(Calculate(step, reference: new("nm", "%T", Cases.Reference)), "PreviewReferenceUnitMismatch", step);
-        AssertFailure(Calculate(step, reference: new("s", "A", Cases.Reference)), "PreviewReferenceUnitMismatch", step);
-        AssertFailure(Calculate(step, reference: new("nm", "A", [new(201, 1), new(220, 2)])), "PreviewReferenceRange", step);
         AssertFailure(Calculate(step, reference: new("nm", "A", [new(200, 1), new(220, 2), new(220, 3)])), "PreviewReferenceCoordinates", step);
         AssertFailure(Calculate(step, reference: new("nm", "A", [new(200, 1), new(220, null)])), "PreviewReferenceCoordinates", step);
-        var division = Step("Arithmetic", new() { ["operand"] = "Reference", ["operator"] = "/" });
-        AssertFailure(Calculate(division, reference: new("nm", "A", [new(200, 0), new(220, 1)])), "PreviewReferenceDivisionUnsupported", division);
-        var scalar = Step("Arithmetic", new() { ["operator"] = "/", ["value"] = "0" });
-        AssertFailure(Calculate(scalar), "PreviewDivideByZero", scalar);
         var derivative = Step("Derivative", new() { ["order"] = "1", ["width"] = "5" });
         AssertFailure(SpectralFilterPreview.Calculate(Cases.Sample, [derivative, step], xUnit: "nm", yUnit: "A",
             references: new Dictionary<Guid, SpectralPreviewReferenceInput> { [step.Id] = new(new("nm", "A", Cases.Reference)) }),
@@ -117,9 +127,13 @@ public sealed class SpectralReferencePreviewTests
         Assert.Equal(code, result.Issue?.Code);
         Assert.Equal(step.Id, result.Issue?.StepId);
         Assert.Null(result.Output);
+        Assert.Null(result.ReferenceUses);
     }
 
     private sealed record Fixture(IReadOnlyList<SpectralPreviewPoint> Sample, IReadOnlyList<SpectralPreviewPoint> Reference,
-        IReadOnlyList<Vector> Vectors);
+        IReadOnlyList<Vector> Vectors, IReadOnlyList<NegativeVector> NegativeVectors);
+    private sealed record NegativeVector(string Name, Guid StepId, string Type, Dictionary<string, string> Parameters,
+        ReferenceInput? Reference, string Code);
+    private sealed record ReferenceInput(string XUnit, IReadOnlyList<SpectralPreviewPoint> Points);
     private sealed record Vector(string Type, Dictionary<string, string> Parameters, double? Factor, IReadOnlyList<double> Expected);
 }

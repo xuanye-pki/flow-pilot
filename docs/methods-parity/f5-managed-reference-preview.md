@@ -18,7 +18,13 @@ Reference ordinates and final ordinates round to five places, matching the pinne
 preview precision; [golden cases](../../tests/fixtures/spectral-reference-preview.json)
 use exact expected displayed values for the listed simple vectors. Floating-point
 midpoint cases may differ by one displayed quantum from JavaScript binary formatting;
-this is not an approved tolerance for formal calculations. The pure test applies the
+this is not an approved tolerance for formal calculations. Running the pinned
+linear lookup with reference points (1100, 0) and (1200, 10000) returns the
+endpoint values for queries 1099.9999995 and 1200.0000005. At the represented
+epsilon boundaries 1099.999999 and 1200.000001, the binary subtraction lands just
+above the clamp check; the legacy code displays −0.0001 and 10000.0001.
+This observed rounding edge is not an extrapolation requirement.
+The pure test applies the
 same reference independently to two caller-supplied identities, not an assertion of
 real batch identity or Equation vector alignment (#42).
 
@@ -27,6 +33,13 @@ real batch identity or Equation vector alignment (#42).
   Scientific Data within the same isolated database. It verifies a saved processing
   revision, output and pin after restarting ASP.NET, missing/changed/damaged input
   rejection, unchanged original file bytes, and no formal calculation writes.
+  The same six named synthetic refusal vectors drive the pure kernel and the
+  restarted HTTP path: zero and below-minimum scalar divisors, spectrum division,
+  absent Difference reference, X-unit mismatch, and an endpoint outside epsilon.
+  The HTTP path preserves raw points and returns an issue at the exact step,
+  with neither derived output nor reference-use evidence. Separate storage
+  cases cover a missing digest, missing acquisition, wrong artifact/format/digest,
+  and an isolated damaged file. They do not exercise production custody.
   Run with `scripts/check-postgres.sh` or an equivalent isolated local PostgreSQL
   harness providing the exact fresh `*_spectral_preview` database.
 - Preview remains separate from publishing, instrument execution, file parsing,

@@ -1,5 +1,5 @@
 {
-  "source": "Spectrum UV 95cca4f6bfed288b2c152949bcd5c37f76421658, spectrumEngine.ts Arithmetic and Difference; independently executed switch bodies with equationEngine.ts interpolation.",
+  "source": "Spectrum UV 95cca4f6bfed288b2c152949bcd5c37f76421658, spectrumEngine.ts Arithmetic and Difference; independently executed switch bodies with equationEngine.ts interpolation. The synthetic negative vectors assert Flow Pilot refusals, not pinned error semantics.",
   "sample": [{"x":220,"y":6},{"x":210,"y":4},{"x":200,"y":3}],
   "reference": [{"x":200,"y":0.5},{"x":220,"y":1.5}],
   "vectors": [
@@ -9,5 +9,13 @@
     {"type":"Difference","parameters":{"autoFactor":"true"},"factor":4.142857142857143,"expected":[-0.21429,-0.14286,0.92857]},
     {"type":"Arithmetic","parameters":{"operator":"*","value":"0.5"},"expected":[3,2,1.5]},
     {"type":"Arithmetic","parameters":{"operator":"/","value":"2"},"expected":[3,2,1.5]}
+  ],
+  "negativeVectors": [
+    {"name":"scalar-division-zero","stepId":"00000000-0000-4000-8000-000000000401","type":"Arithmetic","parameters":{"operator":"/","value":"0"},"code":"PreviewDivideByZero"},
+    {"name":"scalar-division-below-minimum-magnitude","stepId":"00000000-0000-4000-8000-000000000402","type":"Arithmetic","parameters":{"operator":"/","value":"0.0000005"},"code":"PreviewInvalidParameter"},
+    {"name":"sealed-reference-division-unsupported","stepId":"00000000-0000-4000-8000-000000000403","type":"Arithmetic","parameters":{"operand":"Reference","operator":"/"},"reference":{"xUnit":"nm","points":[{"x":200,"y":0},{"x":220,"y":1}]},"code":"PreviewReferenceDivisionUnsupported"},
+    {"name":"difference-reference-absent","stepId":"00000000-0000-4000-8000-000000000404","type":"Difference","parameters":{"factor":"2"},"code":"PreviewReferenceRequired"},
+    {"name":"sealed-reference-axis-unit-mismatch","stepId":"00000000-0000-4000-8000-000000000405","type":"Arithmetic","parameters":{"operand":"Reference","operator":"-"},"reference":{"xUnit":"s","points":[{"x":200,"y":0.5},{"x":220,"y":1.5}]},"code":"PreviewReferenceUnitMismatch"},
+    {"name":"sealed-reference-beyond-endpoint-epsilon","stepId":"00000000-0000-4000-8000-000000000406","type":"Arithmetic","parameters":{"operand":"Reference","operator":"-"},"reference":{"xUnit":"nm","points":[{"x":200.000002,"y":0.5},{"x":220,"y":1.5}]},"code":"PreviewReferenceRange"}
   ]
 }
