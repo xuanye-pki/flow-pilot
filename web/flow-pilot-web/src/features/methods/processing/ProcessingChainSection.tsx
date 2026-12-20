@@ -41,6 +41,9 @@ interface Props {
   fieldErrors: Record<string, string>;
   focusRef?: (element: HTMLElement | null) => void;
   locate?: MethodIssueLocation;
+  onEditFormula?: (stepId: string) => void;
+  editingFormulaStep?: string;
+  onFormulaSelectionLost?: () => void;
 }
 
 function PanelHeading({ children, action }: { children: React.ReactNode; action?: React.ReactNode }) {
@@ -77,6 +80,7 @@ const parameterOptionLabel = (value: string) => parameterLabels[value] ?? value;
 
 export function ProcessingChainSection({
   methodType, chain, label, value, onChange, revision, range, previewPorts, fieldErrors, focusRef, locate,
+  onEditFormula, editingFormulaStep, onFormulaSelectionLost,
 }: Props) {
   const [selectedId, setSelectedId] = useState<string>();
   const sectionRef = useRef<HTMLDivElement>(null);
@@ -96,6 +100,9 @@ export function ProcessingChainSection({
     configuration[key].map((step, index) => [step.id, `${step.name.trim() || '(Unnamed step)'} · ${label} #${index + 1}`] as const)));
   const selectedIndex = Math.max(0, steps.findIndex(({ id }) => id === selectedId));
   const selected = steps[selectedIndex];
+  useLayoutEffect(() => {
+    if (editingFormulaStep && selected?.id !== editingFormulaStep) onFormulaSelectionLost?.();
+  }, [editingFormulaStep, onFormulaSelectionLost, selected?.id]);
   const selectedSpec: { label: string; parameters: StepParameter[] } | undefined = selected ? stepTypes[selected.type as StepType] : undefined;
   const earlier = selected ? [
     ...(chain === 'postProcessChain' ? configuration.preProcessChain : []),
@@ -297,8 +304,12 @@ export function ProcessingChainSection({
                 for (const key of referenceFields) delete parameters[key];
                 edit(selected.id, { parameters: { ...parameters, ...pin } });
               }} />}
-            {selected.type === 'Equation' && <EquationFormulaFields key={selected.id} formula={selected.equation}
-              fieldError={fieldErrors[`${activePath}.equation`]} onChange={(equation) => edit(selected.id, { equation })} />}
+            {selected.type === 'Equation' && <>
+              {onEditFormula && <Button size="small" sx={{ alignSelf: 'flex-start' }}
+                onClick={() => onEditFormula(selected.id)}>Edit Formula separately</Button>}
+              <EquationFormulaFields key={selected.id} formula={selected.equation}
+                fieldError={fieldErrors[`${activePath}.equation`]} onChange={(equation) => edit(selected.id, { equation })} />
+            </>}
             <Box component="fieldset" tabIndex={-1} data-processing-field="dependsOn" sx={{ border: '1px solid var(--wb-rule)', m: 0, px: 1, borderRadius: 1, minWidth: 0 }}>
               <Typography component="legend" variant="caption" sx={{ px: 0.5 }}>References to earlier steps</Typography>
               {candidateIds.size === 0 && invalidDependencies.length === 0 &&

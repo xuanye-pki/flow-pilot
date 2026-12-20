@@ -56,6 +56,7 @@ import { thermalPath, thermalWavelengthPath } from './thermalRamp';
 import { MethodVersionConflictDialog } from './MethodVersionConflictDialog';
 import { hasActiveProcessing, processingSections, type ChainKey } from './processing/processingChains';
 import { ProcessingChainSection } from './processing/ProcessingChainSection';
+import { EquationTextDialog } from './processing/EquationTextDialog';
 import type { RecordedSpectrumPreviewPorts } from './processing/RecordedSpectrumPreview';
 
 import { MethodScanPreviewCard, ScanCycleSection } from './ScanCycleAndPreview';
@@ -203,7 +204,7 @@ export function MethodEditorWorkspace({
   const requestSaveAs = useCallback(() => {
     const current = controller.store.getState();
     if (!visible || !methodFolderApi || copyOpen || confirmPublishOpen || pendingSampler ||
-      current.conflictDialogOpen || current.formatTable || current.busy !== null ||
+      current.conflictDialogOpen || current.formatTable || current.equationText || current.busy !== null ||
       current.loadState !== 'ready' || !current.detail || !current.capabilities || isUnsavedMethod(current.detail)) return;
     controller.session.commitPendingEdit();
     setCopyOpen(true);
@@ -212,6 +213,16 @@ export function MethodEditorWorkspace({
   useLayoutEffect(() => {
     if (visible) return controller.registerSaveAsAction(requestSaveAs);
   }, [controller, requestSaveAs, visible]);
+
+  const equationText = state.equationText;
+  useLayoutEffect(() => {
+    controller.setEquationTextVisible(visible);
+    return () => controller.setEquationTextVisible(false);
+  }, [controller, visible]);
+
+  useLayoutEffect(() => {
+    if (equationText && !equationText.stale && section !== equationText.chain) controller.invalidateEquationText();
+  }, [controller, equationText, section]);
 
   if (state.loadState === 'idle' || state.loadState === 'loading') {
     return (
@@ -968,6 +979,9 @@ export function MethodEditorWorkspace({
               label={currentChain.label}
               value={fields.processing}
               onChange={(value) => controller.setField('processing', value)}
+              onEditFormula={(stepId) => controller.beginEquationText(currentChain.key, stepId)}
+              editingFormulaStep={equationText?.chain === currentChain.key ? equationText.step.id : undefined}
+              onFormulaSelectionLost={controller.invalidateEquationText}
               revision={detail.processingRevision}
               previewPorts={timeDrive || thermal ? undefined : previewPorts}
               range={timeDrive ? (timeSchedule ? [0, timeSchedule.duration] : undefined) : !wavelengthProgram && !thermal && fields.startWavelengthInput.trim() && fields.endWavelengthInput.trim() &&
@@ -1139,6 +1153,9 @@ export function MethodEditorWorkspace({
             onOpenMethod?.({ methodId: created.methodId, name: created.name });
           });
         }} />}
+      {equationText && <EquationTextDialog draft={equationText} active={visible}
+        onEdit={(text) => controller.stageEquationText(equationText, text)}
+        onFinish={(apply) => controller.finishEquationText(equationText, apply)} />}
       <MethodVersionConflictDialog
         open={visible && conflictDialogOpen}
         conflict={conflict}

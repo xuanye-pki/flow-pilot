@@ -72,6 +72,159 @@ function makeMethodDetail(overrides: Partial<ScanMethodDetail> = {}): ScanMethod
   };
 }
 
+async function formulaFixture() {
+  const first = newProcessingStep('Equation', []);
+  first.name = 'First Equation';
+  first.equation = { kind: 'Formula', text: '[Alpha]', operands: [{ name: 'Alpha', shape: 'Scalar', scope: 'Sample' }] };
+  const second = newProcessingStep('Equation', [first]);
+  second.equation = { kind: 'Formula', text: '2*[Output]', operands: [{ name: 'Output', shape: 'Scalar', scope: 'Sample' }] };
+  second.dependsOn = [first.id];
+  const source = makeMethodDetail({ processingRevision: 'p1-original' });
+  source.configuration.processing = { preProcessChain: [first, second], postProcessChain: [] };
+  const api: MethodApiClient = {
+    getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(async () => source), create: vi.fn(),
+    list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    previewScan: vi.fn(), previewCalibration: vi.fn(),
+  };
+  const a = createMethodEditorController(source.methodId, api);
+  const b = createMethodEditorController('another-method', api);
+  await a.load();
+  await b.load();
+  a.setEquationTextVisible(true);
+  const edit = () => a.store.getState().equationText!;
+  const working = () => a.store.getState().fields.processing!;
+  return { a, b, api, first, second, edit, working };
+}
+
+describe('separate Formula working copy', () => {
+  it('keeps commands local, applies exactly the target text with one atomic state event and one Undo', async () => {
+    const { a, b, api, first, second, edit, working } = await formulaFixture();
+    a.setField('name', 'Earlier unrelated change');
+    const openState = a.store.getState();
+    a.beginEquationText('preProcessChain', first.id);
+    a.stageEquationText(edit(), 'Log([Alpha], 10)');
+    expect(working()).toBe(openState.fields.processing);
+    expect(a.store.getState().editSeq).toBe(openState.editSeq);
+    expect(a.session.closeState()).toBe('resolve-edit');
+
+    const saveAs = vi.fn();
+    a.registerSaveAsAction(saveAs);
+    a.session.requestSaveAs?.();
+    vi.mocked(api.getMethod).mockClear();
+    await a.load(true);
+    expect(await a.reloadFromServer()).toBe(false);
+    expect(api.getMethod).not.toHaveBeenCalled();
+    expect(a.store.getState().loadState).toBe('ready');
+    expect(await a.session.save()).toBe(false);
+    expect(await a.saveDraft()).toBe(false);
+    expect(await a.publish()).toBeNull();
+    expect(await a.validate()).toBeNull();
+    const signal = new AbortController().signal;
+    await a.requestScanPreview(signal);
+    await a.requestCalibrationPreview(signal);
+    expect(api.previewScan).not.toHaveBeenCalled();
+    expect(api.previewCalibration).not.toHaveBeenCalled();
+    a.session.undo?.();
+    a.session.redo?.();
+    expect(saveAs).not.toHaveBeenCalled();
+    for (const command of [api.saveDraft, api.publish, api.validate, api.create]) expect(command).not.toHaveBeenCalled();
+    expect(a.store.getState().fields).toBe(openState.fields);
+    expect(a.store.getState().undoStack).toBe(openState.undoStack);
+
+    b.setField('name', 'Second method');
+    b.session.undo?.();
+    expect(b.store.getState().fields.name).toBe('标准吸光度扫描');
+    expect(edit().text).toBe('Log([Alpha], 10)');
+    const seen = vi.fn();
+    const cleanup = a.store.subscribe(seen);
+    a.finishEquationText(edit(), true);
+    cleanup();
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(a.store.getState().equationText).toBeNull();
+    expect(a.store.getState().undoStack).toHaveLength(openState.undoStack.length + 1);
+    expect(working().preProcessChain).toEqual([{ ...first, equation: { ...first.equation, text: 'Log([Alpha], 10)' } }, second]);
+    expect(working().preProcessChain[0].equation?.operands).toBe(first.equation?.operands);
+    expect(working().preProcessChain[1]).toBe(second);
+    a.session.undo?.();
+    expect(a.store.getState().fields).toBe(openState.fields);
+    a.session.redo?.();
+    expect(working().preProcessChain[0].equation?.text).toBe('Log([Alpha], 10)');
+  });
+
+  it('leaves same-text and discarded edits unchanged and refuses invalid wire text', async () => {
+    const { a, api, first, edit, working } = await formulaFixture();
+    const original = working();
+    a.beginEquationText('preProcessChain', first.id);
+    a.finishEquationText(edit(), true);
+    expect(a.store.getState().undoStack).toEqual([]);
+    expect(a.store.getState().equationText).toBeNull();
+    a.beginEquationText('preProcessChain', first.id);
+    a.stageEquationText(edit(), '1'.repeat(513));
+    a.finishEquationText(edit(), true);
+    expect(edit().notice).toContain('512 characters');
+    a.stageEquationText(edit(), 'foo' + String.fromCharCode(0) + 'bar');
+    a.finishEquationText(edit(), true);
+    expect(edit().text).toBe('foo' + String.fromCharCode(0) + 'bar');
+    expect(edit().notice).toContain('NUL');
+    a.finishEquationText(edit(), false);
+    expect(a.store.getState().equationText).toBeNull();
+    expect(working()).toBe(original);
+    expect(a.store.getState().undoStack).toEqual([]);
+    expect(api.saveDraft).not.toHaveBeenCalled();
+  });
+
+  it('rejects obsolete callbacks while hidden or returned, and never applies an A→B→A source edit', async () => {
+    const { a, first, edit, working } = await formulaFixture();
+    const original = working();
+    a.setEquationTextVisible(false);
+    a.beginEquationText('preProcessChain', first.id);
+    expect(a.store.getState().equationText).toBeNull();
+    a.setEquationTextVisible(true);
+    a.beginEquationText('preProcessChain', first.id);
+    a.stageEquationText(edit(), '2*[Alpha]');
+    const preHide = edit();
+    a.setEquationTextVisible(false);
+    a.finishEquationText(preHide, true);
+    a.finishEquationText(edit(), true);
+    expect(working()).toBe(original);
+    expect(edit().text).toBe('2*[Alpha]');
+    a.setEquationTextVisible(true);
+    a.finishEquationText(preHide, true);
+    expect(working()).toBe(original);
+    a.setField('processing', { ...original, preProcessChain: [{ ...first, name: 'Changed' }, ...original.preProcessChain.slice(1)] });
+    a.setField('processing', original);
+    const undoBeforeApply = a.store.getState().undoStack;
+    a.finishEquationText(edit(), true);
+    expect(working()).toBe(original);
+    expect(edit().stale).toBe(true);
+    expect(a.store.getState().undoStack).toBe(undoBeforeApply);
+    a.finishEquationText(edit(), false);
+    expect(a.store.getState().equationText).toBeNull();
+  });
+
+  it('requires the same selected step, saved revision and draft version after opening', async () => {
+    const { a, first, second, edit, working } = await formulaFixture();
+    const original = working();
+    a.beginEquationText('preProcessChain', first.id);
+    a.stageEquationText(edit(), '2*[Alpha]');
+    a.invalidateEquationText();
+    a.beginEquationText('preProcessChain', second.id);
+    a.finishEquationText(edit(), true);
+    expect(edit().step.id).toBe(first.id);
+    expect(working()).toBe(original);
+    a.finishEquationText(edit(), false);
+    a.beginEquationText('preProcessChain', first.id);
+    a.stageEquationText(edit(), '3*[Alpha]');
+    a.store.setState((state) => ({
+      detail: state.detail && { ...state.detail, draftVersion: state.detail.draftVersion + 1, processingRevision: 'p1-later' },
+    }));
+    a.finishEquationText(edit(), true);
+    expect(edit().stale).toBe(true);
+    expect(working()).toBe(original);
+    expect(a.store.getState().undoStack).toEqual([]);
+  });
+});
+
 describe('methodEditorStore', () => {
   it('declines persisted Thermal with no precision projection and preserves local work when a stale snapshot lacks it', async () => {
     const rowId = crypto.randomUUID();
