@@ -46,7 +46,7 @@ import { MethodPeltierSection } from './MethodPeltierSection';
 import { MethodAccessoriesSection } from './MethodAccessoriesSection';
 import { MethodSampleInfoSection } from './MethodSampleInfoSection';
 import { MethodSampleDisplayWorkspace } from './MethodSampleDisplayWorkspace';
-import { EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, SAMPLE_PATH, samplePreparationCopyUnavailable, usesDissolvedSolid } from './methodSampleTemplate';
+import { appendOrdinarySampleMember, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, SAMPLE_PATH, samplePreparationCopyUnavailable, usesDissolvedSolid } from './methodSampleTemplate';
 import { WavelengthProgramPreview, WavelengthProgramSection, type WavelengthBatchDraft } from './WavelengthProgramSection';
 import { wavelengthPath } from './wavelengthProgram';
 import { TimeDriveSchedulePreview, TimeDriveSection } from './TimeDriveSection';
@@ -397,6 +397,9 @@ export function MethodEditorWorkspace({
   const copyPreparation = preparationPresent || hasSamplePreparation(detail.configuration.sampleTemplate);
   const sampleResizeBlock = preparationPresent ? '样品制备模板暂不支持批量调整样品组。' : busy !== null ? '请等待当前操作完成。'
     : invalidResizeHolder || invalidResizeSampler ? '请先修正当前样品附件或位置配置。' : undefined;
+  const sampleAppendBlock = preparationPresent ? '样品制备模板暂不支持新增组内样品行。'
+    : cellChanger?.enabled || legacyAutoSampler?.enabled ? '启用池架或 AutoSampler 时不能新增组内样品行。'
+      : busy !== null ? '请等待当前操作完成。' : undefined;
   const accessoryExecutionUnavailable = peltier?.enabled === true
     || cellChanger?.enabled === true || fields.accessories?.legacyAutoSampler?.enabled === true;
 
@@ -994,6 +997,18 @@ export function MethodEditorWorkspace({
                 effectiveConcentrations={calibrationResult?.effectiveSampleConcentrations ?? undefined}
                 inspectorDock={{ target: sampleInspectorTarget, selected: sampleDockTab === 'inspector',
                   open: () => setSampleDockTab('inspector') }}
+                groupAppend={{ blockedReason: sampleAppendBlock, apply: (base, selected) => {
+                  if (!visible || sampleAppendBlock) return;
+                  controller.session.commitPendingEdit();
+                  const current = controller.store.getState();
+                  if (current.loadState !== 'ready' || current.busy !== null || current.editSeq !== state.editSeq
+                      || current.fields.sampleTemplate !== base || current.formatTable || current.equationText
+                      || current.conflictDialogOpen || current.fields.accessories?.linearCellChanger?.enabled
+                      || current.fields.accessories?.legacyAutoSampler?.enabled) return;
+                  const appended = appendOrdinarySampleMember(base, selected);
+                  if (appended) controller.setField('sampleTemplate', appended.template);
+                  return appended?.row;
+                } }}
                 resize={{ editSeq: state.editSeq, blockedReason: sampleResizeBlock, apply: (next, base, editSeq) => {
                   const current = controller.store.getState();
                   if (!visible || sampleResizeBlock || current.loadState !== 'ready' || current.busy !== null

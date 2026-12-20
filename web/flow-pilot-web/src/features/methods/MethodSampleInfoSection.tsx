@@ -52,6 +52,7 @@ interface SampleInfoProps {
   cellSlots?: readonly number[];
   methodType: string;
   resize?: SampleResizeContext;
+  groupAppend?: { blockedReason?: string; apply: (base: SampleTemplate, selected: SampleRow) => SampleRow | undefined };
   inspectorDock?: { target: HTMLDivElement | null; selected: boolean; open: () => void };
   active?: boolean;
   onOpenFormat?: () => void;
@@ -63,7 +64,7 @@ interface SampleInfoProps {
   registerPendingEdit?: (commit: () => void) => () => void;
 }
 
-export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTemperature, autoSampler, sipper, active = true, onChange, onOpenFormat, formatButtonRef, fieldErrors = {}, locate, registerPendingEdit, resize, inspectorDock, effectiveConcentrations }: SampleInfoProps) {
+export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTemperature, autoSampler, sipper, active = true, onChange, onOpenFormat, formatButtonRef, fieldErrors = {}, locate, registerPendingEdit, resize, groupAppend, inspectorDock, effectiveConcentrations }: SampleInfoProps) {
   const { rows, columns } = value ?? EMPTY_SAMPLE_TEMPLATE;
   const template = value ?? EMPTY_SAMPLE_TEMPLATE;
   const readOnly = !onChange;
@@ -79,6 +80,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   const sampleCountInput = useRef<HTMLInputElement>(null);
   const [countDraft, setCountDraft] = useState<string>();
   const [countError, setCountError] = useState<string>();
+  const [appendError, setAppendError] = useState(false);
   const [resizePending, setResizePending] = useState<{
     base: SampleInfoProps['value'];
     editSeq: number;
@@ -92,6 +94,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
     setCountError(undefined);
     setResizePending(undefined);
   }, [active, value, resize?.editSeq, resize?.blockedReason]);
+  useLayoutEffect(() => { setAppendError(false); }, [active, value, rowId, groupAppend?.blockedReason]);
   const sampleColumns = samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, !!sipper);
   const displayColumns = projectSampleColumns(sampleColumns, template.display);
   const displayById = new Map(template.display?.columns.map((item) => [item.columnId, item]));
@@ -410,6 +413,16 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
               } }}
               sx={{ width: countError || resize.blockedReason ? 200 : 105 }} />}
             <Button size="small" variant="outlined" onClick={addRow}>新增样品行</Button>
+            {groupAppend && <Button size="small" variant="outlined"
+              title={groupAppend.blockedReason ?? '只在当前方法草稿追加空白行，不会触发采集。'}
+              disabled={!active || selectedIndex < 0 || row?.type !== 'Sample' || !!groupAppend.blockedReason}
+              onClick={() => {
+                const selected = rows[selectedIndex];
+                if (!active || !selected || selected.type !== 'Sample' || groupAppend.blockedReason) return;
+                const added = groupAppend.apply(template, selected);
+                if (added) selectRow(added.id);
+                else setAppendError(true);
+              }}>新增组内样品行</Button>}
             <Button size="small" variant="outlined" disabled={!row} onClick={duplicate}>复制</Button>
             <Button size="small" variant="outlined" aria-label="上移样品组" disabled={!row || selectedGroupIndex < 1}
               onClick={() => { if (row) move(row, groupIds[selectedGroupIndex - 1]!); }}>上移</Button>
@@ -424,6 +437,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
               startIcon={<ViewSidebarOutlinedIcon />} onClick={inspectorDock.open}>检查器</Button>}
             {onOpenFormat && <Button data-sample-preparation-format ref={formatButtonRef} size="small" variant="outlined" onClick={onOpenFormat}>Format Table</Button>}
           </Stack>}
+          {appendError && <Alert severity="warning">未新增组内样品行。请检查分组或重新选择当前样品。</Alert>}
           {dissolved && <Typography variant="caption" color="text.secondary">
             溶解固体 · 在检查器输入重量与制备体积。浓度由服务器计算，本模式暂不支持批量粘贴。
           </Typography>}

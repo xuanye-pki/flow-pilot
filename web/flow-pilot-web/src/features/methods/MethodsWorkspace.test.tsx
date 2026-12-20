@@ -319,6 +319,45 @@ function createStubAcquisitionClients(): { apiClient: FlowPilotApiClient; realti
 }
 
 describe('Method Library and Editor Workspaces', () => {
+  it('appends one grouped draft row and keeps one Undo/Redo without writing until Save Draft', async () => {
+    const user = userEvent.setup();
+    const { api } = createFakeMethodServer();
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+    await user.click(screen.getByRole('button', { name: '打开 方法库' }));
+    await user.click(await screen.findByRole('button', { name: '新建方法' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    await user.type(dialog.getByRole('textbox', { name: '方法名称' }), '样品组草稿');
+    await user.click(dialog.getByRole('button', { name: '创建并打开编辑器' }));
+    const panel = await screen.findByRole('tabpanel', { name: /样品组草稿/u });
+    const editor = within(panel);
+    await user.click(editor.getByRole('button', { name: '样品信息' }));
+    const command = (name: string) => editor.getByRole('button', { name });
+    const rows = () => Array.from(panel.querySelectorAll('[role="row"][row-id]'), row => row.getAttribute('row-id'));
+    const append = () => command('新增组内样品行');
+    expect(append()).toBeDisabled();
+    await user.click(command('新增样品行'));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    const original = rows();
+    await user.click(append());
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    const expanded = rows();
+    expect(expanded[0]).toBe(original[0]);
+    expect(expanded[1]).not.toBe(original[0]);
+    expect(editor.getByRole('spinbutton', { name: '样品组数量' })).toHaveValue(1);
+    await user.click(command('撤销'));
+    await waitFor(() => expect(rows()).toEqual(original));
+    expect(append()).toBeDisabled();
+    await user.click(command('重做'));
+    await waitFor(() => expect(rows()).toEqual(expanded));
+    expect(api.create).not.toHaveBeenCalled();
+    expect(api.saveDraft).not.toHaveBeenCalled();
+    await user.click(command('保存草稿'));
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    const saved = vi.mocked(api.create).mock.calls[0]?.[0].configuration.sampleTemplate?.rows;
+    expect(saved?.map(row => row.id)).toEqual(expanded);
+    expect(saved?.[1]).toMatchObject({ groupId: original[0], type: 'Sample', values: {} });
+  }, 20000);
+
   it('keeps sample table and valid per-method selection beside one dock, and locates the same exact issue twice', async () => {
     const user = userEvent.setup();
     const { api } = createFakeMethodServer();

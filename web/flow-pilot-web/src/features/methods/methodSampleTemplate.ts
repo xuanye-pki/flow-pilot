@@ -56,6 +56,41 @@ export function addSampleRow(template: SampleTemplate) {
   return { row, template: { ...template, rows: [...template.rows, row] } };
 }
 
+const templateUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const emptyUuid = '00000000-0000-0000-0000-000000000000';
+const validTemplateUuid = (id: unknown): id is string =>
+  typeof id === 'string' && templateUuid.test(id) && id !== emptyUuid;
+
+export function appendOrdinarySampleMember(template: SampleTemplate, selected: SampleRow) {
+  if (hasSamplePreparation(template) || selected.type !== 'Sample' || !template.rows.includes(selected)
+      || typeof selected.sampleId !== 'string' || !selected.sampleId.trim()
+      || selected.sampleId.length > 160 || selected.sampleId.includes('\0')) return;
+  const key = sampleGroupId(selected);
+  if (!validTemplateUuid(key)) return;
+  const groupKey = key.toLowerCase();
+  const name = selected.sampleId.trim();
+  const ids = new Set<string>();
+  const occupied = new Set<string>();
+  let last = -1;
+  for (const [index, row] of template.rows.entries()) {
+    const groupId = sampleGroupId(row);
+    if (!validTemplateUuid(row.id) || !validTemplateUuid(groupId) || typeof row.sampleId !== 'string') return;
+    const rowId = row.id.toLowerCase();
+    if (ids.has(rowId)) return;
+    ids.add(rowId);
+    occupied.add(rowId);
+    occupied.add(groupId.toLowerCase());
+    if (groupId.toLowerCase() === groupKey) {
+      // Mixed-case aliases would look like separate groups in the editor but not on the Server.
+      if (groupId !== key || row.type !== 'Sample' || row.sampleId.trim() !== name) return;
+      last = index;
+    } else if (row.sampleId.trim() === name) return;
+  }
+  const row = { ...newSampleRow(selected.sampleId), groupId: key };
+  if (last < 0 || !validTemplateUuid(row.id) || occupied.has(row.id.toLowerCase())) return;
+  return { row, template: { ...template, rows: [...template.rows.slice(0, last + 1), row, ...template.rows.slice(last + 1)] } };
+}
+
 const ordinarySampleGroups = (rows: readonly SampleRow[]) =>
   new Set(rows.filter(({ type }) => type === 'Sample').map(sampleGroupId));
 export const countSampleGroups = (template: SampleTemplate) => ordinarySampleGroups(template.rows).size;

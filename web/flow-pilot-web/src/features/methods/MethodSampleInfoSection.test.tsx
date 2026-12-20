@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { MethodSampleInfoSection } from './MethodSampleInfoSection';
 import {
-  addSampleRow, changeSampleGroup, countSampleGroups, duplicateSampleGroup, editSampleRow, EMPTY_SAMPLE_TEMPLATE, planSampleGroupResize, SAMPLE_PATH,
+  addSampleRow, appendOrdinarySampleMember, changeSampleGroup, countSampleGroups, duplicateSampleGroup, editSampleRow, EMPTY_SAMPLE_TEMPLATE, planSampleGroupResize, SAMPLE_PATH,
   moveSampleGroup, removeSampleColumn, removeSampleGroup, sampleGroupId, type SampleTemplate,
 } from './methodSampleTemplate';
 
@@ -32,6 +32,37 @@ function countFixture() {
 }
 
 describe('Method sample group count', () => {
+  it('appends a fresh template member after the final nonadjacent sibling without copying any input', () => {
+    const base = countFixture();
+    const template = { ...base, rows: [3, 0, 1, 5, 4, 2].map(i => base.rows[i]!) };
+    const selection = template.rows[0]!;
+    const output = appendOrdinarySampleMember(template, selection)!;
+    expect(output.template.rows).toEqual([...template.rows.slice(0, 4), output.row, ...template.rows.slice(4)]);
+    expect(output.template.rows.filter(row => row.id !== output.row.id).every((row, i) => row === template.rows[i])).toBe(true);
+    expect(output.template.columns).toBe(template.columns);
+    expect(output.row).toEqual({ id: output.row.id, groupId: sampleGroupId(selection), sampleId: selection.sampleId,
+      type: 'Sample', description: '', comments: '', concentration: null, factor: '1', values: {} });
+    expect(countSampleGroups(output.template)).toBe(2);
+    expect(new Set(output.template.rows.map(row => row.id)).size).toBe(7);
+  });
+
+  it('refuses stale selections, other roles, malformed or mixed groups and generated ID collisions', () => {
+    const base = countFixture(), selection = base.rows[3]!, sibling = base.rows[5]!;
+    const update = (change: Partial<typeof sibling>) => ({ ...base, rows: base.rows.map(row => row === sibling ? { ...row, ...change } : row) });
+    for (const row of [{ ...selection }, base.rows[0]!, base.rows[2]!, base.rows[4]!])
+      expect(appendOrdinarySampleMember(base, row)).toBeUndefined();
+    for (const template of [update({ type: 'Control' }), update({ sampleId: 'Different' }), update({ id: selection.id.toUpperCase() }),
+      update({ id: '' }), { ...base, preparationMode: 'DissolvedSolid' }])
+      expect(appendOrdinarySampleMember(template, selection)).toBeUndefined();
+    for (const sampleId of ['bad\0name', 'x'.repeat(161)]) {
+      const rows = base.rows.map(row => sampleGroupId(row) === sampleGroupId(selection) ? { ...row, sampleId } : row);
+      expect(appendOrdinarySampleMember({ ...base, rows }, rows[3]!)).toBeUndefined();
+    }
+    const uuid = vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValue(selection.id as ReturnType<Crypto['randomUUID']>);
+    try { expect(appendOrdinarySampleMember(base, selection)).toBeUndefined(); }
+    finally { uuid.mockRestore(); }
+  });
+
   it('counts only Sample UUID groups and plans against whole nonadjacent tails without changing other rows', () => {
     const template = countFixture();
     expect(countSampleGroups(template)).toBe(2);
