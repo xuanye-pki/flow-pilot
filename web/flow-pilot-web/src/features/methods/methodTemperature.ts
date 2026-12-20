@@ -109,11 +109,6 @@ export function defaultPeltier(kind: string): Peltier {
   } : { routine: { temperatureControl: true, externalProbe: false } }) };
 }
 
-export function numericTemperature(raw: string): number | undefined {
-  return raw.length <= 64 && parseNumberDraft(raw, { allowScientificNotation: true }).status === 'valid'
-    ? Number(raw) : undefined;
-}
-
 export function inheritsTargetTemperature(raw: string) {
   return ['', 'default', '默认'].includes(raw.trim().toLowerCase());
 }
@@ -121,8 +116,8 @@ export function inheritsTargetTemperature(raw: string) {
 export function sampleTargetValue(raw: string): string | null | undefined {
   const text = raw.trim();
   if (inheritsTargetTemperature(text)) return null;
-  const n = numericTemperature(text);
-  return n !== undefined && n >= -5 && n <= 100 ? text : undefined;
+  return text.length <= 64 && parseNumberDraft(text, { min: -5, max: 100, allowScientificNotation: true }).status === 'valid'
+    ? text : undefined;
 }
 
 export function routineTarget(peltier: Peltier | null | undefined): number | null | undefined {

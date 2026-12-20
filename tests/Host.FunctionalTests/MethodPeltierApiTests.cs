@@ -123,9 +123,18 @@ public sealed partial class MethodApiTests
         const string exactText = "37.123456789012345678901230000";
         exact["targetTemperatureCOverride"] = exactText;
         var incomplete = Row("Incomplete");
+        const string rowTemperature = "targetTemperatureCOverride";
+        const string lowerBoundary = "-0.5000000000000000000000000000e1";
+        const string innerUpper = "99.999999999999999999999999999999";
+        const string outsideLower = "-5.000000000000000000000000000001";
+        const string outsideUpper = "1.000000000000000000000000000001e2";
+        var lower = Row("Exact lower bound");
+        lower[rowTemperature] = lowerBoundary;
+        var upper = Row("Inside upper bound");
+        upper[rowTemperature] = innerUpper;
         configuration["sampleTemplate"] = new JsonObject
         {
-            ["rows"] = new JsonArray(zero, exact, incomplete, Row("Default")),
+            ["rows"] = new JsonArray(zero, exact, incomplete, Row("Default"), lower, upper),
             ["columns"] = new JsonArray(),
         };
 
@@ -134,6 +143,15 @@ public sealed partial class MethodApiTests
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var createdBody = (await created.Content.ReadFromJsonAsync<JsonObject>())!;
         var url = MethodsUrl + "/" + createdBody["methodId"]!.GetValue<Guid>();
+        const string precisePath = "configuration.sampleTemplate.rows[1].targetTemperatureCOverride";
+        foreach (var outside in new[] { outsideLower, outsideUpper })
+        {
+            exact[rowTemperature] = outside;
+            Assert.Contains(precisePath, await TemperatureInvalidFields(client, configuration));
+            using var outsideSave = await client.PutAsJsonAsync(url + "/draft", new { expectedDraftVersion = 1, name, configuration });
+            Assert.Equal(HttpStatusCode.BadRequest, outsideSave.StatusCode);
+        }
+        exact[rowTemperature] = exactText;
         routine["temperatureControl"] = false;
         peltier["targetTemperatureC"] = 999m;
         const string incompleteText = "37 invalid";
@@ -144,6 +162,7 @@ public sealed partial class MethodApiTests
             Assert.Contains(overridePath, await TemperatureInvalidFields(client, configuration));
         }
         incomplete["targetTemperatureCOverride"] = incompleteText;
+        upper[rowTemperature] = outsideUpper; // Dormant exact bytes still round-trip.
         Assert.Empty(await TemperatureInvalidFields(client, configuration));
         using var disabled = await client.PutAsJsonAsync(url + "/draft", new { expectedDraftVersion = 1, name, configuration });
         Assert.Equal(HttpStatusCode.OK, disabled.StatusCode);
@@ -165,7 +184,9 @@ public sealed partial class MethodApiTests
         Assert.Equal("0", (string?)rows[0]!["targetTemperatureCOverride"]);
         Assert.Equal(exactText, (string?)rows[1]!["targetTemperatureCOverride"]);
         Assert.Equal(incompleteText, (string?)rows[2]!["targetTemperatureCOverride"]);
-        Assert.False(rows[3]!.AsObject().ContainsKey("targetTemperatureCOverride"));
+        Assert.False(rows[3]!.AsObject().ContainsKey(rowTemperature));
+        Assert.Equal(lowerBoundary, (string?)rows[4]![rowTemperature]);
+        Assert.Equal(outsideUpper, (string?)rows[5]![rowTemperature]);
         Assert.Equal(incomplete["id"]!.GetValue<Guid>(), rows[2]!["id"]!.GetValue<Guid>());
     }
 

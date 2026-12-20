@@ -1,4 +1,3 @@
-using System.Globalization;
 using FlowPilot.Modules.Methods.Contracts;
 
 namespace FlowPilot.Modules.Methods.Domain;
@@ -43,8 +42,7 @@ internal static class MethodPeltierRules
             var rowPath = $"configuration.sampleTemplate.rows[{i}].targetTemperatureCOverride";
             if (!SafeText(temperature, 64))
                 issues.Add(new(rowPath, "InvalidSampleTargetTemperature", "样品目标温度不可含空字符且最多 64 字符。"));
-            else if (routineControl &&
-                (!decimal.TryParse(temperature, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) || !Target(value)))
+            else if (routineControl && !MethodAccessoryDecimal.OverrideInRange(temperature, -5, 100))
                 issues.Add(new(rowPath, "InvalidSampleTargetTemperature", "样品目标温度应为默认值，或 −5 至 100 °C 的有效数字。"));
         }
 

@@ -68,12 +68,19 @@ describe('sample paste', () => {
   it('maps active Routine temperatures, distinguishes zero and inheritance and rejects an invalid row', () => {
     const { template, makeId } = setup();
     const columns = samplePasteColumns(template, false, true, undefined, 25);
-    const plan = planSamplePaste(template, 'Sample ID,Target Temperature (°C)\nExact,37.1234000\nZero,0\nDefault sample,Default\nInvalid,101',
+    const ready = ['Exact,37.1234000', 'Zero,0', 'Default sample,Default', 'Lower,-0.5000000000000000000000000000e1',
+      'Upper,1.000000000000000000000000000000e2', 'Inside,-4.99999999999999999999999999999'];
+    const rejected = ['Too cold,-5.000000000000000000000000000001',
+      'Too warm,1.000000000000000000000000000001e2', 'Invalid,101'];
+    const plan = planSamplePaste(template, ['Sample ID,Target Temperature (°C)', ...ready, ...rejected].join('\n'),
       columns, {}, makeId);
     expect(plan.template.rows.map(({ sampleId, targetTemperatureCOverride }) => [sampleId, targetTemperatureCOverride])).toEqual([
       ['Base', undefined], ['Exact', '37.1234000'], ['Zero', '0'], ['Default sample', undefined],
+      ['Lower', '-0.5000000000000000000000000000e1'], ['Upper', '1.000000000000000000000000000000e2'],
+      ['Inside', '-4.99999999999999999999999999999'],
     ]);
-    expect(plan.issues).toEqual([expect.objectContaining({ columnId: 'targetTemperatureCOverride', sourceRow: 5 })]);
+    expect(plan.issues).toEqual([8, 9, 10].map(sourceRow =>
+      expect.objectContaining({ columnId: 'targetTemperatureCOverride', sourceRow })));
   });
 
   it('never treats a hidden Routine temperature header as a sample name', () => {

@@ -8,10 +8,10 @@ internal static class MethodAccessoryDecimal
     {
         if (!decimal.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) || number < min || number > max)
             return false;
-        if (number != 0 && number != max) return true;
+        if (number != max && !(number == min && min <= 0)) return true;
 
         // The persisted string can carry more digits than decimal.TryParse. At the fixed
-        // integral bounds, rule out a negative underflow or a positive excess rounded away.
+        // integral bounds, reject excess magnitude that was rounded onto either boundary.
         var mantissa = raw.AsSpan().Trim();
         var exponentAt = mantissa.IndexOfAny('e', 'E');
         var exponent = 0;
@@ -28,7 +28,7 @@ internal static class MethodAccessoryDecimal
         var significant = digits.TrimStart('0');
         if (number == 0) return !negative || significant.Length == 0;
         var point = (long)(pointAt < 0 ? mantissa.Length : pointAt) + exponent - (digits.Length - significant.Length);
-        var ceiling = max.ToString("0", CultureInfo.InvariantCulture);
+        var ceiling = decimal.Abs(number).ToString("0", CultureInfo.InvariantCulture);
         if (point != ceiling.Length) return point < ceiling.Length;
         var width = Math.Max(significant.Length, ceiling.Length);
         return string.CompareOrdinal(significant.PadRight(width, '0'), ceiling.PadRight(width, '0')) <= 0;
