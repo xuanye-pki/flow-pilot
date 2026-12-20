@@ -38,6 +38,10 @@ import { planSamplePaste, samplePasteColumns, SAMPLE_PASTE_MAX_CHARS, type Paste
 
 import { resolveMethodIssueTarget, type MethodIssueLocation } from './MethodIssuesInspector';
 
+const DEFAULT_SAMPLE_TAG_NAME = 'Sample Tag';
+// Match the server's .NET Trim for name collisions (including U+0085, excluding U+FEFF).
+const trimColumnName = (name: string) => name.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
+
 type SampleResizeContext = {
   editSeq: number;
   blockedReason?: string;
@@ -120,6 +124,9 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   const columnIndex = columns.findIndex((column) => column.id === columnId);
   const row = rowIndex < 0 ? undefined : rows[rowIndex];
   const column = columnIndex < 0 ? undefined : columns[columnIndex];
+  const tagNameCollision = column !== undefined && trimColumnName(column.name) === '' && columns.some(
+    (item) => item.id !== column.id && trimColumnName(item.name).toLowerCase() === DEFAULT_SAMPLE_TAG_NAME.toLowerCase(),
+  );
   const activeRowPath = row ? `${SAMPLE_PATH}.rows[${rowIndex}]` : '';
   const activeColumnPath = column ? `${SAMPLE_PATH}.columns[${columnIndex}]` : '';
   const pendingFocus = useRef<MethodIssueLocation | null>(null);
@@ -628,12 +635,22 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             }))}
           </>}
           {column && <>
-            {input('列名称', `${activeColumnPath}.name`, { required: true, value: column.name, onChange: (e) => editColumn({ name: e.target.value }) })}
+            {input('列名称', `${activeColumnPath}.name`, {
+              required: true, value: column.name, onChange: (e) => editColumn({ name: e.target.value }),
+              ...(column.kind === 'SampleTag' && tagNameCollision && !fieldErrors[`${activeColumnPath}.name`]
+                ? { helperText: 'Sample Tag 已用于另一列，请输入其他列名称。' } : {}),
+            })}
             {input('列用途', `${activeColumnPath}.kind`, {
               select: true, value: column.kind,
-              onChange: (e) => editColumn({ kind: e.target.value,
-                fieldType: e.target.value === 'DataEntry' ? 'Text' : 'Enum',
-                choices: e.target.value === 'DataEntry' ? [] : column.choices }),
+              onChange: (e) => {
+                const kind = e.target.value;
+                editColumn({
+                  kind, fieldType: kind === 'DataEntry' ? 'Text' : 'Enum',
+                  choices: kind === 'DataEntry' ? [] : column.choices,
+                  ...(kind === 'SampleTag' && column.kind !== 'SampleTag' && !trimColumnName(column.name) && !tagNameCollision
+                    ? { name: DEFAULT_SAMPLE_TAG_NAME } : {}),
+                });
+              },
               children: COLUMN_KINDS.map((kind) => <MenuItem key={kind.value} value={kind.value}
                 disabled={kind.value === 'SampleTag' && columns.some((item) => item.id !== column.id && item.kind === 'SampleTag')}>
                 {kind.label}

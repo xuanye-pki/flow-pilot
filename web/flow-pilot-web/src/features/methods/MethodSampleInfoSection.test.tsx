@@ -449,3 +449,35 @@ describe('Method Sample Info', () => {
   });
 
 });
+
+it.each([
+  { entered: '', existing: '', expected: 'Sample Tag', collision: false },
+  { entered: 'Batch', existing: '', expected: 'Batch', collision: false },
+  { entered: '', existing: '  sAmPlE tAg ', expected: '', collision: true },
+  { entered: '', existing: '\u0085Sample Tag\u0085', expected: '', collision: true },
+])('defaults only a new blank tag with no current-name collision ($expected)', async ({ entered, existing, expected, collision }) => {
+  const user = userEvent.setup();
+  const change = vi.fn<(value: SampleTemplate) => void>();
+  const other: SampleTemplate['columns'][number] = {
+    id: crypto.randomUUID(), name: existing, kind: 'DataEntry', fieldType: 'Text', unit: null, required: false, choices: [],
+  };
+  function Harness() {
+    const [value, setValue] = useState<SampleTemplate>({ ...EMPTY_SAMPLE_TEMPLATE, columns: existing ? [other] : [] });
+    return <MethodSampleInfoSection value={value} methodType="Scan" onChange={next => { change(next); setValue(next); }} />;
+  }
+  render(<Harness />);
+  await user.click(screen.getByRole('button', { name: /^新增自定义列$/u }));
+  const inspector = within(screen.getByRole('complementary', { name: '样品检查器' }));
+  const name = inspector.getByRole('textbox', { name: /^列名称/u });
+  if (entered) await user.type(name, entered);
+  const before = change.mock.lastCall![0];
+  change.mockClear();
+  await user.click(inspector.getByRole('combobox', { name: /^列用途/u }));
+  await user.click(screen.getByRole('option', { name: /^样品标签$/u }));
+  expect(name).toHaveValue(expected);
+  expect(change).toHaveBeenCalledTimes(1);
+  const after = change.mock.lastCall![0];
+  expect(after.columns.at(-1)).toEqual({ ...before.columns.at(-1), name: expected, kind: 'SampleTag', fieldType: 'Enum', choices: [] });
+  if (existing) expect(after.columns[0]).toBe(other);
+  if (collision) expect(inspector.getByText('Sample Tag 已用于另一列，请输入其他列名称。')).toBeVisible();
+});
