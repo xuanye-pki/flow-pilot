@@ -1050,15 +1050,18 @@ export function createMethodEditorController(
       ...(peltierDecimalText ? { peltierDecimalText } : {}) };
   }
 
-  function rebindSaveEcho<T>(submitted: T, working: T, saved: T): T {
-    if (working !== submitted || working === saved) return working;
+  function sameSaveEcho(left: unknown, right: unknown): boolean {
     // JSONB can reorder object keys. Keep arrays, raw strings and omission vs null as serialized.
     function orderedKeys(_key: string, value: unknown) {
       return value !== null && typeof value === 'object' && !Array.isArray(value)
         ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
         : value;
     }
-    return JSON.stringify(working, orderedKeys) === JSON.stringify(saved, orderedKeys) ? saved : working;
+    return JSON.stringify(left, orderedKeys) === JSON.stringify(right, orderedKeys);
+  }
+
+  function rebindSaveEcho<T>(submitted: T, working: T, saved: T): T {
+    return working === submitted && working !== saved && sameSaveEcho(working, saved) ? saved : working;
   }
 
   async function saveDraft(): Promise<boolean> {
@@ -1105,6 +1108,10 @@ export function createMethodEditorController(
     const submittedDetail = state.detail;
     const submittedDraftVersion = submittedDetail.draftVersion;
     const submittedEditSeq = pendingFirstSave?.editSeq ?? state.editSeq;
+    const freshBlankScan = !pendingFirstSave && !methodId && isUnsavedMethod(submittedDetail) && submittedDraftVersion === 0 &&
+      typeof target !== 'string' && !target.configuration && !target.origin && target.methodType === 'Scan' &&
+      parsed.configuration?.methodType === 'Scan';
+    let directPost: WavelengthScanMethodDetail | undefined;
 
     store.setState({
       busy: 'save',
@@ -1135,8 +1142,8 @@ export function createMethodEditorController(
           },
         };
       }
-      const saved = readEditableDetail(pendingFirstSave
-        ? await api.create(pendingFirstSave.payload)
+      const received = pendingFirstSave
+        ? await api.create(pendingFirstSave.payload, ...(freshBlankScan ? [(detail: WavelengthScanMethodDetail) => { directPost = detail; }] as const : []))
         : await api.saveDraft(methodId, {
             expectedDraftVersion: submittedDraftVersion,
             name: parsed.name,
@@ -1147,7 +1154,8 @@ export function createMethodEditorController(
             ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
             ...(parsed.thermalDecimalText ? { thermalDecimalText: parsed.thermalDecimalText } : {}),
             ...accessoryCommandText(state.fields),
-          }, ...(processingHasPeakThresholdPair(submittedDetail.configuration.processing) ? [true] as const : [])));
+          }, ...(processingHasPeakThresholdPair(submittedDetail.configuration.processing) ? [true] as const : []));
+      const saved = readEditableDetail(received);
       pendingFirstSave = undefined;
       if (!methodId) {
         if (state.firstSaveDestination.folderId !== undefined || state.firstSaveDestination.newFolder) rememberFolder(saved.folderId ?? null);
@@ -1159,8 +1167,14 @@ export function createMethodEditorController(
       if (current.methodId !== methodId) return false;
       const hasNewerEdits = current.editSeq !== submittedEditSeq;
       const savedFields = fieldsFromDetail(saved);
-      const ordinarySettlement = hasNewerEdits && !isUnsavedMethod(submittedDetail) &&
-        saved.methodId === submittedDetail.methodId && saved.configuration.methodType === submittedDetail.configuration.methodType &&
+      // A receipt lookup can also return r1. Only the direct first POST owns these submitted fields.
+      const firstPostSettlement = freshBlankScan && directPost === received && current.detail === submittedDetail &&
+        current.fields === state.fields && Boolean(saved.methodId) && saved.draftVersion === 1 &&
+        !saved.origin && !saved.archivedAtUtc && saved.name === parsed.name &&
+        sameSaveEcho(accessoryCommandText(state.fields), accessoryCommandText(savedFields));
+      const ordinarySettlement = hasNewerEdits &&
+        (firstPostSettlement || (!isUnsavedMethod(submittedDetail) && saved.methodId === submittedDetail.methodId)) &&
+        saved.configuration.methodType === submittedDetail.configuration.methodType &&
         saved.configuration.instrumentModel === submittedDetail.configuration.instrumentModel && !isQuant(saved.configuration.methodType);
       // Undo may restore the submitted object even though the edit sequence changed.
       // Rebind only an unchanged object that the server echoed exactly.

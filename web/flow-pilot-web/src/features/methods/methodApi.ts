@@ -195,12 +195,16 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
       runMethodCommand(http.DELETE('/api/methods/{methodId}', { params: { path: { methodId } }, body })),
     moveMethod: async (methodId: string, folderId: string | null, expectedLibraryVersion: number): Promise<WavelengthScanMethodSummary> =>
       runMethodCommand(http.PUT('/api/methods/{methodId}/folder', { params: { path: { methodId } }, body: { folderId, expectedLibraryVersion } })),
-    create: async (payload: CreateMethodPayload): Promise<WavelengthScanMethodDetail> => {
+    create: async (payload: CreateMethodPayload, onDirectPost?: (detail: WavelengthScanMethodDetail) => void): Promise<WavelengthScanMethodDetail> => {
       const requiresPair = processingHasPeakThresholdPair(payload.configuration?.processing);
       if (requiresPair) await requirePeakThresholdCapability();
       return withReceipt(
         () => runMethodCommand(http.POST('/api/methods', { headers: methodEditorHeaders, body: payload, bodySerializer: () => serializeScanningQuantDraft(payload) }),
-          (result) => readAcknowledgedMethod(result, requiresPair)),
+          (result) => {
+            const detail = readAcknowledgedMethod(result, requiresPair);
+            if (result.response?.status === 201) onDirectPost?.(detail);
+            return detail;
+          }),
         () => getCreateReceipt(payload.requestId, requiresPair),
       );
     },

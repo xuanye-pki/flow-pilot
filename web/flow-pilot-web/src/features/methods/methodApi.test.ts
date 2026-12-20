@@ -9,6 +9,21 @@ const json = (status: number, body: unknown) => new Response(JSON.stringify(body
 });
 
 describe('method command receipt reconciliation', () => {
+  it.each(['created', 'other success', 'receipt'] as const)('attests only the directly decoded 201 POST (%s)', async (mode) => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    if (mode === 'receipt') fetchImpl.mockRejectedValueOnce(new TypeError('network error'));
+    fetchImpl.mockResolvedValueOnce(json(mode === 'created' ? 201 : 200, { methodId: 'original' }));
+    const api = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl }));
+    const direct = vi.fn();
+    const detail = await api.create(create, direct);
+    expect(detail.methodId).toBe('original');
+    if (mode === 'created') expect(direct.mock.calls[0]?.[0]).toBe(detail);
+    expect(direct).toHaveBeenCalledTimes(mode === 'created' ? 1 : 0);
+    expect(fetchImpl.mock.calls.map(([input]) => (input as Request).method)).toEqual(
+      mode === 'receipt' ? ['POST', 'GET'] : ['POST'],
+    );
+  });
+
   it.each(['create', 'publish'] as const)('checks the original %s request without re-POST after losing the response', async (kind) => {
     const fetchImpl = vi.fn<typeof fetch>()
       .mockRejectedValueOnce(new TypeError('network error'))

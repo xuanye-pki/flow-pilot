@@ -1224,7 +1224,7 @@ describe('methodEditorStore', () => {
     expect(api.createFolder).not.toHaveBeenCalled();
 
     expect(await controller.saveDraft()).toBe(true);
-    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: 'Blank draft', newFolder }));
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: 'Blank draft', newFolder }), expect.any(Function));
     expect(create.mock.calls[0][0].folderId).toBeUndefined();
     expect(api.createFolder).not.toHaveBeenCalled();
     expect(controller.store.getState().detail?.folderId).toBe('staged-id');
@@ -1709,6 +1709,91 @@ describe('methodEditorStore', () => {
       if (!dirty) expect(await saveDocumentSession(current.session)).toBe(true);
       expect(saveDraft).toHaveBeenCalledTimes(1);
     });
+
+  it.each(['undone', 'raw edit', 'dormant raw edit', 'sample edit', 'different echo', 'receipt', 'replay', 'not version one', 'origin',
+    'different acknowledgement', 'changed accessory echo'] as const)(
+    'settles only an acknowledged fresh Blank Scan POST without changing later input (%s)', async scenario => {
+      const base = makeMethodDetail();
+      const name = 'Blank Scan first save';
+      const [high, low] = ['f0000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000002'];
+      const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+      const samples = { ...template,
+        columns: [high, low].map((id, i) => ({ id, name: 'Numeric ' + i, kind: 'DataEntry', fieldType: 'Number',
+          unit: null, required: false, choices: [] })),
+        rows: [{ ...row, values: { [high]: '0.0250050000010000000001', [low]: null } }],
+      };
+      const otherDetail = makeMethodDetail({ methodId: 'method-b', name: 'Unrelated', draftVersion: 4 });
+      let deliver!: (detail: ScanMethodDetail) => void;
+      let acknowledge: ((detail: WavelengthScanMethodDetail) => void) | undefined;
+      const create = vi.fn((_payload: Parameters<MethodApiClient['create']>[0], directPost?: typeof acknowledge) => {
+        acknowledge = directPost;
+        return new Promise<ScanMethodDetail>(resolve => { deliver = resolve; });
+      });
+      if (scenario === 'replay') create.mockRejectedValueOnce(new TypeError('lost response and receipt'));
+      const api: MethodApiClient = {
+        getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(async () => otherDetail),
+        create, saveDraft: vi.fn(), list: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+      };
+      const onMeta = vi.fn(), onPersisted = vi.fn();
+      const controller = createMethodEditorController({ methodType: 'Scan', name }, api, onMeta, undefined, onPersisted);
+      const other = createMethodEditorController(otherDetail.methodId, api);
+      await Promise.all([controller.load(), other.load()]);
+      const unrelated = other.store.getState();
+      controller.setField('sampleTemplate', samples);
+      if (scenario === 'changed accessory echo') controller.applyFields({
+        accessories: { sipper: { enabled: false, fillSeconds: 2, flush: false } },
+        sipperDecimalText: { fillSeconds: '2.000000000000000000000000001' },
+      });
+      if (scenario === 'replay') expect(await controller.saveDraft()).toBe(false);
+      const submitted = controller.store.getState().fields;
+      const request = saveDocumentSession(controller.session);
+      expect(create).toHaveBeenCalledTimes(scenario === 'replay' ? 2 : 1);
+      controller.setField('startWavelengthInput', '620.');
+      if (scenario !== 'raw edit') controller.session.undo?.();
+      if (scenario === 'dormant raw edit') controller.setField('cycleIntervalInput', '11.');
+      if (scenario === 'sample edit') controller.setField('sampleTemplate', { ...samples,
+        rows: [{ ...samples.rows[0]!, comments: 'Typed after POST' }] });
+      const working = controller.store.getState();
+      if (!['raw edit', 'dormant raw edit', 'sample edit'].includes(scenario)) expect(working.fields).toBe(submitted);
+      const payload = create.mock.calls[0]![0];
+      const saved: ScanMethodDetail = JSON.parse(JSON.stringify({ ...base,
+        methodType: 'Scan', methodId: 'new-native-scan', name, description: null, configuration: payload.configuration,
+        draftVersion: scenario === 'not version one' ? 2 : 1,
+        ...(scenario === 'origin' ? { origin: { operation: 'Clone', sourceMethodId: 'unexpected', sourceDraftVersion: 1 } } : {}),
+      }));
+      saved.configuration.sampleTemplate!.rows[0]!.values = { [low]: null,
+        [high]: scenario === 'different echo' ? '0.0250050000010000000002' : '0.0250050000010000000001' };
+      if (scenario === 'changed accessory echo') saved.sipperDecimalText = { fillSeconds: '2.000000000000000000000000002' };
+      if (scenario !== 'receipt') acknowledge?.(scenario === 'different acknowledgement' ? structuredClone(saved) : saved);
+      deliver(saved);
+      expect(await request).toBe(true);
+      expect(onPersisted).toHaveBeenCalledExactlyOnceWith(saved);
+      expect(other.store.getState()).toBe(unrelated);
+      const settled = controller.store.getState();
+      expect(settled.detail?.draftVersion).toBe(saved.draftVersion);
+      expect(settled.fields.startWavelengthInput).toBe(scenario === 'raw edit' ? '620.' : '600');
+      expect(settled.undoStack).toBe(working.undoStack);
+      expect(settled.redoStack).toBe(working.redoStack);
+      expect(settled.fields.sampleTemplate).toBe(scenario === 'undone' ? saved.configuration.sampleTemplate : working.fields.sampleTemplate);
+      if (scenario === 'dormant raw edit') expect(settled.fields.cycleIntervalInput).toBe('11.');
+      if (scenario === 'changed accessory echo') {
+        expect(settled.fields.accessories).toBe(working.fields.accessories);
+        expect(settled.fields.sipperDecimalText).toBe(working.fields.sipperDecimalText);
+      }
+      const dirty = scenario !== 'undone';
+      expect(onMeta).toHaveBeenLastCalledWith({ title: name, dirty });
+      expect(controller.session.closeState()).toBe(dirty ? 'dirty' : 'clean');
+      if (!dirty) {
+        expect(settled.actionNotice).toBe('草稿已保存（草稿版本 1）。');
+        expect(await saveDocumentSession(controller.session)).toBe(true);
+      }
+      if (scenario === 'replay') {
+        expect(create.mock.calls[1]![0]).toBe(payload);
+        expect(acknowledge).toBeUndefined();
+      }
+      expect(api.saveDraft).not.toHaveBeenCalled();
+    },
+  );
 
   it('preserves newer edits made after submit when a late save succeeds', async () => {
     const detail = makeMethodDetail();

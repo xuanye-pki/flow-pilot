@@ -571,7 +571,7 @@ describe('Method Library and Editor Workspaces', () => {
         accessories: { linearCellChanger: expect.objectContaining({ enabled: false, enabledSlots: [2, 3, 4, 5, 6, 7, 8] }) },
         sampleTemplate: { columns: [], rows: [expect.objectContaining({ cell: 2 }), expect.objectContaining({ cell: 2 })] },
       }),
-    })));
+    }), expect.any(Function)));
   }, 20000);
 
   it('retains a nested destination across filters and creates it only on first save', async () => {
@@ -605,7 +605,7 @@ describe('Method Library and Editor Workspaces', () => {
     expect(api.create).not.toHaveBeenCalled();
     const editor = within(screen.getByRole('tabpanel'));
     await user.click(await editor.findByRole('button', { name: '保存草稿' }));
-    await waitFor(() => expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ folderId: 'qc' })));
+    await waitFor(() => expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ folderId: 'qc' }), expect.any(Function)));
     await user.click(screen.getByRole('tab', { name: '方法库' }));
     expect(await screen.findByRole('button', { name: '打开 嵌套目录方法' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '卡片' })).toHaveAttribute('aria-pressed', 'true');
@@ -682,7 +682,9 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(editor.getByRole('button', { name: '保存草稿' }));
     await screen.findByRole('heading', { name: /首个扫描.*M-001/ });
     expect(api.create).toHaveBeenCalledTimes(1);
-    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ name: '首个扫描', configuration: expect.objectContaining({ methodType: 'Scan' }) }));
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
+      name: '首个扫描', configuration: expect.objectContaining({ methodType: 'Scan' }),
+    }), expect.any(Function));
     expect(editor.getByRole('button', { name: '校验' })).toBeEnabled();
     await user.click(editor.getByRole('button', { name: '采集' }));
     expect(editor.getByRole('heading', { name: 'Scan · 采集参数' })).toBeInTheDocument();
@@ -1157,7 +1159,7 @@ describe('Method Library and Editor Workspaces', () => {
     await waitFor(() => expect(api.create).toHaveBeenCalledTimes(2));
     expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
       configuration: expect.objectContaining({ acquisition: expect.objectContaining({ startWavelengthNm: 712.25 }) }),
-    }));
+    }), expect.any(Function));
   }, 20_000);
 
   it('guards dirty method close with consequence notice, keeps tab open on save failure or conflict, and supports discard/cancel', async () => {
