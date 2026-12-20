@@ -254,6 +254,109 @@ describe('Recorded spectrum preview', () => {
     });
   });
 
+  describe('verified reference provenance', () => {
+    const refAcquisition = 'abcdef00-0000-4000-8000-000000000001';
+    const refArtifact = 'abcdef00-0000-4000-8000-000000000002';
+    const firstId = 'abcdef00-0000-4000-8000-000000000003';
+    const secondId = 'abcdef00-0000-4000-8000-000000000004';
+    const digest = 'a'.repeat(64);
+    const pin = { referenceAcquisitionId: refAcquisition.toUpperCase(), referenceArtifactId: refArtifact,
+      referenceFormatId: 'sp.v1', referenceSha256: digest };
+    const configured: ProcessingStep[] = [firstId, secondId].map((id, index) => ({
+      id, name: 'Repeated reference', type: 'Difference', enabled: true, dependsOn: [],
+      parameters: { ...pin, autoFactor: 'false', factor: index === 0 ? '2.123456789012345' : '1' },
+    }));
+    // Same artifact and duplicate step name, deliberately reversed response order.
+    const evidence = [secondId, firstId].map((stepId, index) => ({
+      stepId, acquisitionId: refAcquisition, artifactId: refArtifact, formatId: pin.referenceFormatId,
+      contentSha256: digest, differenceFactor: index === 0 ? 1 : 2.123456789012345,
+    }));
+    const preview = { acquisitionId: sourceId, raw: vector.input, output: vector.expected,
+      xUnit: 'nm', yUnit: 'A', rawOverlayCompatible: true, issue: null, references: evidence };
+    const group = (id: string) => screen.getByRole('group', { name: 'Verified reference for step ' + id });
+    const calc = (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole('button', { name: 'Calculate preview' }));
+    async function setupPreview() {
+      const user = userEvent.setup();
+      const renderPreview = (current: ProcessingStep[]) =>
+        <RecordedSpectrumPreview ports={ports} steps={current} selectedId={firstId} />;
+      const ui = render(renderPreview(configured));
+      await user.click(screen.getByRole('button', { name: 'Choose recorded spectrum' }));
+      await user.click(await screen.findByRole('combobox', { name: 'Recorded spectrum' }));
+      await user.click(await screen.findByRole('option', { name: /Recorded F4 test/ }));
+      await user.click(screen.getByRole('combobox', { name: 'Preview scope' }));
+      await user.click(screen.getByRole('option', { name: 'Final chain' }));
+      return { ...ui, user, renderPreview };
+    }
+
+    it('binds returned evidence to its stable step instead of the name, order or current edited configuration', async () => {
+      http.POST.mockResolvedValueOnce({ data: preview });
+      const { user, rerender, renderPreview } = await setupPreview();
+      await calc(user);
+      expect(group(firstId)).toHaveTextContent('Step ID: ' + firstId);
+      expect(group(firstId)).toHaveTextContent('Factor: 2.123456789012345');
+      expect(group(secondId)).toHaveTextContent('Factor: 1');
+      expect(group(secondId)).not.toHaveTextContent('Repeated reference');
+      for (const id of [firstId, secondId]) {
+        expect(group(id)).toHaveTextContent('Acquisition: ' + refAcquisition);
+        expect(group(id)).toHaveTextContent('Artifact: ' + refArtifact);
+        expect(group(id)).toHaveTextContent('Format ID: sp.v1');
+        expect(group(id)).toHaveTextContent('SHA-256: ' + digest);
+      }
+      const renamed = [{ ...configured[0], name: 'Renamed after preview' }, configured[1]];
+      rerender(renderPreview(renamed));
+      expect(screen.queryByRole('group', { name: /Verified reference for step/ })).not.toBeInTheDocument();
+      expect(http.POST).toHaveBeenCalledTimes(1);
+
+      http.POST.mockResolvedValueOnce({ data: preview });
+      await calc(user);
+      expect(group(firstId)).toHaveTextContent('Renamed after preview');
+      expect(group(secondId)).toHaveTextContent('Repeated reference');
+    });
+
+    it('does not imply verification for failed, empty, mismatched or out-of-scope evidence', async () => {
+      const { user, renderPreview, rerender } = await setupPreview();
+      const returned = [
+        { ...preview, output: null, issue: { stepId: firstId, code: 'PreviewReferenceChanged', message: 'Pin changed.' } },
+        { ...preview, output: [] },
+        { ...preview, references: [] },
+        { ...preview, acquisitionId: refAcquisition },
+        { ...preview, references: [{ ...evidence[1], artifactId: secondId }, { ...evidence[0], stepId: refArtifact }] },
+        { ...preview, references: [evidence[1], evidence[1]] },
+        { ...preview, references: [{ ...evidence[1], differenceFactor: null }] },
+        { ...preview, references: [{ ...evidence[1], differenceFactor: undefined }] },
+      ];
+      for (const data of returned) {
+        http.POST.mockResolvedValueOnce({ data });
+        await calc(user);
+        expect(screen.queryByText(/Verified reference:/)).not.toBeInTheDocument();
+      }
+      await user.click(screen.getByRole('combobox', { name: 'Preview scope' }));
+      await user.click(screen.getByRole('option', { name: 'Up to selected step' }));
+      http.POST.mockResolvedValueOnce({ data: { ...preview, references: [evidence[0]] } });
+      await calc(user);
+      expect(screen.queryByText(/Verified reference:/)).not.toBeInTheDocument();
+
+      rerender(renderPreview([configured[0], { ...configured[1], id: firstId }]));
+      http.POST.mockResolvedValueOnce({ data: { ...preview, references: [evidence[1]] } });
+      await calc(user);
+      expect(screen.queryByText(/Verified reference:/)).not.toBeInTheDocument();
+    });
+
+    it('shows valid Arithmetic evidence without a factor and rejects a factor attributed to it', async () => {
+      const { user, rerender, renderPreview } = await setupPreview();
+      const arithmetic = { ...configured[0], type: 'Arithmetic', parameters: { ...pin, operator: '-', operand: 'Reference' } };
+      rerender(renderPreview([arithmetic]));
+      http.POST.mockResolvedValueOnce({ data: { ...preview, references: [evidence[1]] } });
+      await calc(user);
+      expect(screen.queryByText(/Verified reference:/)).not.toBeInTheDocument();
+
+      http.POST.mockResolvedValueOnce({ data: { ...preview, references: [{ ...evidence[1], differenceFactor: null }] } });
+      await calc(user);
+      expect(group(firstId)).toHaveTextContent('Repeated reference');
+      expect(group(firstId)).not.toHaveTextContent('Factor:');
+    });
+  });
+
   it('has an explicit empty state without making a synthetic preview', async () => {
     vi.mocked(ports.listSources).mockResolvedValue([]);
     const user = userEvent.setup();

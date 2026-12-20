@@ -11,6 +11,7 @@ import { requireData } from '../../../infrastructure/http/apiError';
 import type { components } from '../../../infrastructure/http/generated/schema';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
 import type { ProcessingStep } from './processingChains';
+import { referenceRequired } from './ProcessingReferenceField';
 import { formatPeakNumber } from './peakTablePrecision';
 import { hasPeakThresholdPair, peakThresholdHeaders, peakThresholdVersionHeader } from './peakThresholdPair';
 
@@ -27,6 +28,8 @@ export type ReferencePin = {
 };
 type Curve = { name: string; points: PreviewPoint[]; xUnit: string; yUnit: string; highlight?: { x: number; y: number } };
 const displayUnit = (unit: string) => unit === 'cm-1' ? 'cm⁻¹' : unit === 'um' ? 'µm' : unit;
+const sameId = (left: string | undefined, right: string | undefined) =>
+  !!left && !!right && left.toLowerCase() === right.toLowerCase();
 
 export interface RecordedSpectrumPreviewPorts {
   listSources: () => Promise<RecordedSource[]>;
@@ -134,17 +137,45 @@ export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
       const selectedRow = highlighted?.key === key ? highlighted.row : undefined;
       const feature = peak?.canHighlight && selectedRow !== undefined ? peak.rows[selectedRow] : undefined;
       const foundStep = steps.find(step => step.id === peak?.stepId);
+      const throughStepId = body.throughStepId;
+      const evaluatedSteps = throughStepId == null ? steps :
+        steps.filter(step => sameId(step.id, throughStepId)).length === 1
+          ? steps.slice(0, steps.findIndex(step => sameId(step.id, throughStepId)) + 1) : [];
+      // The displayed response already matches the full current request key. Only report evidence
+      // the Server returned for a unique matching step in that successful preview.
+      const references = !data.issue && data.output?.length && sameId(data.acquisitionId, acquisitionId)
+        ? (data.references ?? []) : [];
       return <>
         {data.issue && <Alert severity="warning">
           {failedStep ? `${failedStep.name}: ` : ''}
           {data.issue.message}
         </Alert>}
-        {data.references?.map(reference => <Stack key={reference.stepId} spacing={0.25}>
-          <Typography variant="caption" sx={{ overflowWrap: 'anywhere' }}>
-            Verified reference: {reference.artifactId}{reference.differenceFactor == null ? '' : ` · Factor ${reference.differenceFactor.toPrecision(8)}`}
-          </Typography>
-          <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{reference.formatId} · SHA-256: {reference.contentSha256}</Typography>
-        </Stack>)}
+        {references.map(reference => {
+          const matching = steps.filter(step => sameId(step.id, reference.stepId));
+          const [step] = matching;
+          if (matching.length !== 1 || !evaluatedSteps.includes(step) || !step.enabled ||
+            !referenceRequired(step.type, step.parameters) ||
+            references.filter(candidate => sameId(candidate.stepId, reference.stepId)).length !== 1 ||
+            !sameId(reference.acquisitionId, step.parameters.referenceAcquisitionId) ||
+            !sameId(reference.artifactId, step.parameters.referenceArtifactId) ||
+            !reference.formatId || reference.formatId !== step.parameters.referenceFormatId ||
+            !reference.contentSha256 || reference.contentSha256 !== step.parameters.referenceSha256 ||
+            (step.type === 'Difference' ? !Number.isFinite(reference.differenceFactor) : reference.differenceFactor != null)) return null;
+          const name = step.name.trim();
+          const label = name && steps.filter(candidate => candidate.name.trim() === name).length === 1 ? name : '';
+          return <Stack key={reference.stepId} role="group" aria-label={`Verified reference for step ${reference.stepId}`}
+            spacing={0.25} sx={{ overflowWrap: 'anywhere', borderLeft: '2px solid var(--wb-rule)', pl: 1 }}>
+            <Typography variant="subtitle2">Verified reference:{label && ` ${label}`}</Typography>
+            <Typography variant="caption">Step ID: {reference.stepId}</Typography>
+            <Typography variant="caption" color="text.secondary">Acquisition: {reference.acquisitionId}</Typography>
+            <Typography variant="caption" color="text.secondary">Artifact: {reference.artifactId}</Typography>
+            <Typography variant="caption" color="text.secondary">Format ID: {reference.formatId}</Typography>
+            <Typography variant="caption" color="text.secondary">SHA-256: {reference.contentSha256}</Typography>
+            {reference.differenceFactor != null && <Typography variant="caption" color="text.secondary">
+              Factor: {String(reference.differenceFactor)}
+            </Typography>}
+          </Stack>;
+        })}
         {data.output && <>
           {!output && !data.rawOverlayCompatible && <Typography variant="caption" color="text.secondary">
             Derivative changes the ordinate scale, so the curves use separate axes. Preview scales by the first sampling interval in recorded point order.

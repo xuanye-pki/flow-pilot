@@ -39,6 +39,21 @@ function setup() {
 }
 
 describe('saved reference pagination', () => {
+  it('shows the actual saved acquisition and format without reading anything or treating a partial pin as complete', () => {
+    const { ports, onPin, rerender } = setup();
+    expect(screen.getByText('Pinned acquisition: already pinned')).toBeVisible();
+    expect(screen.getByText('Format ID: sp')).toBeVisible();
+    expect(screen.getByText('Pinned artifact: artifact-already pinned')).toBeVisible();
+    expect(screen.getByText('SHA-256: ' + existingPin.referenceSha256)).toBeVisible();
+    expect(ports.listReferencePage).not.toHaveBeenCalled();
+    expect(ports.readReferencePin).not.toHaveBeenCalled();
+    expect(onPin).not.toHaveBeenCalled();
+
+    rerender(<ProcessingReferenceField params={{ ...existingPin, referenceFormatId: '' }} ports={ports} onPin={onPin} />);
+    expect(screen.getByText(/No sealed reference selected/)).toBeVisible();
+    expect(screen.queryByText(/Pinned acquisition:|Format ID:/)).not.toBeInTheDocument();
+  });
+
   it('lets an empty eligible page lead to an older sealed selection, without replacing the pin early', async () => {
     const { user, ports, onPin, choose } = setup();
     ports.listReferencePage.mockResolvedValueOnce({ sources: [], nextOffset: 50 })

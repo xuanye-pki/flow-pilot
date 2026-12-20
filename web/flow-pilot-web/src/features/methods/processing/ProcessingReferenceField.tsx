@@ -93,13 +93,13 @@ export function ProcessingReferenceField({ params, ports, onPin, error }: {
   }
 
   return <Stack spacing={0.75} sx={{ minWidth: 0 }} aria-label="Sealed reference">
-    {pinned ? <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
-      Pinned artifact: {params.referenceArtifactId}
-    </Typography> : <Typography variant="caption" color="text.secondary">
+    {pinned ? <Stack spacing={0.25} sx={{ overflowWrap: 'anywhere' }}>
+      <Typography variant="caption" color="text.secondary">Pinned acquisition: {params.referenceAcquisitionId}</Typography>
+      <Typography variant="caption" color="text.secondary">Pinned artifact: {params.referenceArtifactId}</Typography>
+      <Typography variant="caption" color="text.secondary">Format ID: {params.referenceFormatId}</Typography>
+      <Typography variant="caption" color="text.secondary">SHA-256: {params.referenceSha256}</Typography>
+    </Stack> : <Typography variant="caption" color="text.secondary">
       No sealed reference selected. Choose a saved measurement before previewing.
-    </Typography>}
-    {pinned && <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
-      SHA-256: {params.referenceSha256}
     </Typography>}
     {ports.readReferencePin && !browsing && <Button size="small" variant="outlined"
       data-processing-field="parameters.referenceAcquisitionId" onClick={() => { setBrowsing(true); loadPage(0); }}>Browse saved references</Button>}
