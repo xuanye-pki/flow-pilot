@@ -12,7 +12,7 @@ export function configurableSampleColumn(column: DisplayColumn) {
 }
 
 export function requiredDisplayColumn(column: DisplayColumn) {
-  return column.required || column.id === 'concentration';
+  return column.id !== 'factor' && (column.required || column.id === 'concentration');
 }
 
 export function projectSampleColumns<T extends DisplayColumn>(

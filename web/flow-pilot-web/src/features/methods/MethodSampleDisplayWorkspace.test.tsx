@@ -40,6 +40,31 @@ function dragColumn(from: string) {
 }
 
 describe('Format Table workspace', () => {
+  it.each(['Scan', 'WavelengthProgram', 'ThermalDenaturation'])('hides the Factor column as display only in %s', async (methodType) => {
+    const user = userEvent.setup();
+    const props = fixture();
+    const { template: seed } = props;
+    const template = { ...seed, rows: ['-1.250000000000000001', '+0.0000', '-0.0000', null].map((factor, index) => ({
+      ...seed.rows[0]!, id: String(index), sampleId: `Row ${index}`, factor,
+    })) };
+    const original = JSON.stringify(template);
+    render(<MethodSampleDisplayWorkspace {...props} template={template} methodType={methodType} />);
+    const list = within(screen.getByRole('list', { name: '列顺序' }));
+    await user.click(list.getByRole('button', { name: '因子' }));
+    const shown = screen.getByRole('checkbox', { name: '显示此列' });
+    expect(shown).toBeChecked();
+    expect(shown).toBeEnabled();
+    await user.click(shown);
+    expect(shown).not.toBeChecked();
+    expect(list.getByRole('button', { name: '因子（已隐藏）' })).toHaveAttribute('aria-pressed', 'true');
+    expect(props.onApply).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '应用格式' }));
+    expect(props.onApply).toHaveBeenCalledExactlyOnceWith({
+      columns: expect.arrayContaining([{ columnId: 'factor', hidden: true }]),
+    });
+    expect(JSON.stringify(template)).toBe(original);
+  });
+
   it('inspects a hidden column by name with pointer and keyboard without staging a change', async () => {
     const user = userEvent.setup();
     const props = fixture();

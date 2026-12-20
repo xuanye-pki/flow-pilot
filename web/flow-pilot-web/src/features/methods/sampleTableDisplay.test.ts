@@ -50,6 +50,19 @@ describe('sample table presentation', () => {
     expect(header.template).toBe(template);
   });
 
+  it('does not make Factor optional for paste, or accept that header when hidden by Format Table', () => {
+    const original = makeTable();
+    const display = { columns: [{ columnId: 'factor', hidden: true }] };
+    const template = { ...original, display };
+    const definitions = samplePasteColumns(template, false, true);
+    expect(definitions.find(({ id }) => id === 'factor')?.required).toBe(true);
+    expect(projectSampleColumns(definitions, display).some(({ id }) => id === 'factor')).toBe(false);
+    const anchor = { rowId: template.rows[0]!.id, columnId: 'sampleId' };
+    const header = planSamplePaste(template, 'Factor\tSample ID\n-1.2500\tSample_1', definitions, anchor);
+    expect(header.fatal).toMatch(/已隐藏/u);
+    expect(header.template).toBe(template);
+  });
+
   it('removes a known invalidated display setting without recreating a removed or retyped column', () => {
     const template = makeTable();
     const withoutNumber = reconcileSampleTableDisplay({ ...template, columns: template.columns.slice(1) });

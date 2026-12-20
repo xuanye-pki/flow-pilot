@@ -157,7 +157,7 @@ internal static class MethodSampleTemplateRules
                 "sampleId" or "type" => (false, true),
                 "description" or "comments" => (false, false),
                 "concentration" when quantitative => (true, true),
-                "factor" when hasFactor => (true, true),
+                "factor" when hasFactor => (true, false),
                 _ => null,
             };
             if (traits is null && Guid.TryParseExact(id, "D", out var customId) &&
