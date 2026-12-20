@@ -42,11 +42,13 @@ const folders: MethodFolder[] = [
   { folderId: 'empty', parentFolderId: null, name: 'Empty folder', libraryVersion: 1 },
 ];
 
-function setup(readDetails = details, canFavorite = true, methods = [dna, scan], availableFolders = folders) {
+function setup(readDetails = details, canFavorite = true, methods = [dna, scan], availableFolders = folders,
+  moveMethod?: MethodApiClient['moveMethod']) {
   const api: MethodApiClient = {
     getCapabilities: vi.fn(),
     list: vi.fn(async (query?: string) => methods.filter((item) => !query || (item.name + ' ' + item.methodCode).includes(query))),
     listFolders: vi.fn(async () => availableFolders),
+    moveMethod,
     getMethod: vi.fn(async (id) => readDetails(methods.find(method => method.methodId === id)!)),
     create: vi.fn(),
     saveDraft: vi.fn(),
@@ -72,6 +74,44 @@ const cell = (row: HTMLElement) => within(row).getByText(row.textContent?.includ
 
 
 describe('C1 method-library navigation and inspection', () => {
+  it('preselects a drop destination but does not move until confirmation, using the original library version', async () => {
+    const user = userEvent.setup();
+    const row = { ...scan, libraryVersion: 7 };
+    const moveMethod = vi.fn(async () => ({ ...row, folderId: 'empty', libraryVersion: 8 }));
+    const { open } = setup(details, true, [row], folders, moveMethod);
+    const button = await screen.findByRole('button', { name: '打开 Visible scan' });
+    const target = () => tree().getByText('Empty folder', { exact: true }).closest('.MuiTreeItem-content')!;
+    const state = new Map<string, string>();
+    const dataTransfer = {
+      setData: (key: string, value: string) => state.set(key, value), getData: (key: string) => state.get(key) ?? '',
+      get types() { return [...state.keys()]; }, effectAllowed: 'none', dropEffect: 'none',
+    };
+    state.set('application/x-flow-pilot-method', 'external-data');
+    fireEvent.drop(target(), { dataTransfer });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(button).toHaveAttribute('draggable', 'true');
+    fireEvent.dragStart(button, { dataTransfer });
+    dataTransfer.setData('application/x-flow-pilot-method', 'tampered-marker');
+    fireEvent.drop(target(), { dataTransfer });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(moveMethod).not.toHaveBeenCalled();
+    const drag = () => {
+      fireEvent.dragStart(button, { dataTransfer });
+      fireEvent.dragOver(target(), { dataTransfer });
+      fireEvent.drop(target(), { dataTransfer });
+      return screen.findByRole('dialog', { name: '移动方法' });
+    };
+    let dialog = await drag();
+    expect(within(dialog).getByRole('button', { name: /方法库 \/ Empty folder/u })).toHaveAttribute('aria-pressed', 'true');
+    expect(moveMethod).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: '取消' }));
+    expect(moveMethod).not.toHaveBeenCalled();
+    dialog = await drag();
+    await user.click(within(dialog).getByRole('button', { name: '移动' }));
+    expect(moveMethod).toHaveBeenCalledExactlyOnceWith(row.methodId, 'empty', 7);
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it('toggles all known folder branches without changing the active filtered directory', async () => {
     const user = userEvent.setup();
     const { api } = setup();

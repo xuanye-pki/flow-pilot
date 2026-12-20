@@ -40,6 +40,7 @@ export const methodsListKey = ['methods', 'list'] as const;
 const pageSize = 25;
 const statusLabels: Record<string, string> = { draft: '未发布', published: '已发布', modified: '草稿已修改' };
 const emptyFolders: MethodFolder[] = [];
+const methodDragMime = 'application/x-flow-pilot-method';
 const rootTreeId = 'method-folder-root';
 const allTreeId = 'method-view-all';
 const favoritesTreeId = 'method-view-favorites';
@@ -188,6 +189,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const [deletingFolder, setDeletingFolder] = useState<MethodFolder>();
   const [archivingMethod, setArchivingMethod] = useState<WavelengthScanMethodSummary>();
   const draggedFolder = useRef<MethodFolder | undefined>(undefined);
+  const draggedMethod = useRef<{ row: WavelengthScanMethodSummary; button: HTMLElement; marker: string }>(undefined);
   const [dropTarget, setDropTarget] = useState<FolderId>();
   const [rootDropOpen, setRootDropOpen] = useState(false);
   const [dragError, setDragError] = useState('');
@@ -332,6 +334,11 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     else { setCloneSource(undefined); setNewOpen(true); }
   }
 
+  function beginMethodMove(method: WavelengthScanMethodSummary, target?: FolderId) {
+    begin({ kind: 'moveMethod', method });
+    setDestination(target);
+  }
+
   function readLibraryConflict(error: unknown, original: Operation): Operation | undefined {
     if (!(error instanceof ApiError) || error.code !== 'MethodLibraryVersionConflict') return undefined;
     const current = error.problem?.extensions;
@@ -409,12 +416,32 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     return source && !working && (source.parentFolderId ?? null) !== id &&
       !folderChain(folders, id).some((ancestor) => ancestor.folderId === source.folderId);
   };
+  const canDragMethod = (row: WavelengthScanMethodSummary) =>
+    hasFolders && foldersOpen && ready && listQuery.isSuccess && Boolean(api.moveMethod) &&
+    !working && !menu && !operation && !newOpen && !deletingFolder && !archivingMethod &&
+    Number.isSafeInteger(row.libraryVersion) && (row.libraryVersion ?? 0) > 0;
+  const canDropMethod = (id: FolderId) => {
+    const source = draggedMethod.current;
+    return source && source.button.isConnected && canDragMethod(source.row) && (source.row.folderId ?? null) !== id &&
+      (id === null || folders.some(folder => folder.folderId === id));
+  };
   const resetDrag = () => {
     draggedFolder.current = undefined;
+    draggedMethod.current = undefined;
     setDropTarget(undefined);
     setRootDropOpen(false);
   };
   async function dropFolder(event: DragEvent, id: FolderId) {
+    const method = draggedMethod.current;
+    if (method) {
+      event.preventDefault();
+      event.stopPropagation();
+      const allowed = canDropMethod(id) && method.button.ownerDocument === event.currentTarget.ownerDocument
+        && event.dataTransfer.getData(methodDragMime) === method.marker;
+      resetDrag();
+      if (allowed) beginMethodMove(method.row, id);
+      return;
+    }
     const source = draggedFolder.current;
     if (!source) return;
     event.preventDefault();
@@ -448,6 +475,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     onDragStart: (event: DragEvent<HTMLDivElement>) => {
       if (!folder || !api.moveFolder || working) return;
       event.stopPropagation();
+      draggedMethod.current = undefined;
       draggedFolder.current = folder;
       setRootDropOpen(folder.parentFolderId != null);
       event.dataTransfer.effectAllowed = 'move';
@@ -455,9 +483,9 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
       setDragError('');
     },
     onDragOver: (event: DragEvent<HTMLDivElement>) => {
-      if (!draggedFolder.current) return;
+      if (!draggedFolder.current && !draggedMethod.current) return;
       event.stopPropagation();
-      if (!canDropFolder(id)) {
+      if (!(draggedMethod.current ? canDropMethod(id) : canDropFolder(id))) {
         setDropTarget(undefined);
         event.dataTransfer.dropEffect = 'none';
         return;
@@ -519,6 +547,17 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const methodName = (row: WavelengthScanMethodSummary, card = false) => (
     <Button startIcon={<DescriptionOutlinedIcon fontSize="small" />} aria-label={`打开 ${row.name}`}
       title={row.name} onClick={(event) => { event.stopPropagation(); selectMethod(row.methodId); open(row); }}
+      draggable={canDragMethod(row)}
+      onDragStart={(event) => {
+        if (!canDragMethod(row)) { event.preventDefault(); return; }
+        event.stopPropagation();
+        const marker = crypto.randomUUID();
+        draggedFolder.current = undefined;
+        draggedMethod.current = { row, button: event.currentTarget, marker };
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData(methodDragMime, marker);
+      }}
+      onDragEnd={resetDrag}
       sx={card ? cardNameStyle : gridNameStyle}>
       {entryLabel(row.name)}
     </Button>
@@ -931,7 +970,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                 borderTop: '1px solid var(--wb-rule)', bgcolor: 'var(--wb-subtle)' }}>
                 {detail && <>
                   <Button size="small" variant="outlined" sx={{ flex: 1 }} onClick={() => open(detail)}>打开方法</Button>
-                  {api.moveMethod && ready && <Button size="small" onClick={() => begin({ kind: 'moveMethod', method: detail })}>移动</Button>}
+                  {api.moveMethod && ready && <Button size="small" onClick={() => beginMethodMove(detail)}>移动</Button>}
                   {canArchive && <Button size="small" color="error" onClick={() => setArchivingMethod(detail)}>归档</Button>}
                 </>}
                 {detailFolder && <>
@@ -954,7 +993,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
         {menuMethod && global && (menuMethod.folderId == null || folders.some((item) => item.folderId === menuMethod.folderId)) &&
           <MenuItem onClick={() => { selectMethod(menuMethod.methodId); openFolder(menuMethod.folderId ?? null, true); setMenu(undefined); }}>转到目录</MenuItem>}
         {menuMethod && api.moveMethod && ready &&
-          <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'moveMethod', method: menuMethod }); }}>移动</MenuItem>}
+          <MenuItem onClick={() => { setMenu(undefined); beginMethodMove(menuMethod); }}>移动</MenuItem>}
         {menuMethod && canArchive && <MenuItem sx={{ color: 'error.main' }}
           onClick={() => { setMenu(undefined); setArchivingMethod(menuMethod); }}>归档方法</MenuItem>}
         {menuFolder && <MenuItem onClick={() => { setMenu(undefined); openFolder(menuFolder.folderId); }}>打开文件夹</MenuItem>}
