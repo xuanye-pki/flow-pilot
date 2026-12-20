@@ -42,6 +42,7 @@ interface Props {
   revision?: string | null;
   range?: ProcessingAxisRange;
   timeAxisUnit?: TimeUnit;
+  scanOrdinate?: 'A' | '%T';
   previewPorts?: RecordedSpectrumPreviewPorts;
   scanPeakThresholdPairVersion?: number | null;
   fieldErrors: Record<string, string>;
@@ -67,6 +68,7 @@ const pairedThresholdFields = [
 ];
 
 const timeAxisUnits = ['s', 'min', 'h'] as const;
+const scanWavelengthUnits = ['nm', 'cm-1', 'um', 'A'] as const;
 const convertXIntervals: Record<string, string> = { 'cm-1': '100', um: '0.001', nm: '1', A: '10', h: '0.001', min: '0.1', s: '10' };
 
 function timeConvertXDefaults(base: TimeUnit | undefined, preceding: readonly ProcessingStep[]) {
@@ -79,6 +81,34 @@ function timeConvertXDefaults(base: TimeUnit | undefined, preceding: readonly Pr
   if (!current) return { unit: '', delta: '' };
   const unit = current === 's' ? 'min' : 'h';
   return { unit, delta: convertXIntervals[unit] };
+}
+
+function scanConvertYTarget(initial: Props['scanOrdinate'], preceding: readonly ProcessingStep[]) {
+  if (!initial) return;
+  let ordinate = initial;
+  const enabled = new Set<string>();
+  for (const step of preceding) {
+    if (!step.enabled) continue;
+    if (step.dependsOn.some(id => !enabled.has(id))) return;
+    enabled.add(step.id);
+    // Infer only the configured quantity, not whether the prefix can run on particular data.
+    switch (step.type) {
+      case 'ConvertY':
+        if (step.parameters.unit !== 'A' && step.parameters.unit !== '%T') return;
+        ordinate = step.parameters.unit;
+        break;
+      case 'ConvertX':
+        if (!scanWavelengthUnits.some(unit => unit === step.parameters.unit)) return;
+        break;
+      case 'Smooth':
+      case 'Interpolate':
+      case 'PeakTable':
+        break;
+      default:
+        return;
+    }
+  }
+  return ordinate === '%T' ? 'A' : undefined;
 }
 
 function stepSummary(step: ProcessingStep): string {
@@ -113,7 +143,7 @@ const isDormantSmoothBound = (step: ProcessingStep, key: string) =>
   step.type === 'Smooth' && step.parameters.overRange !== 'true' && (key === 'start' || key === 'end');
 
 export function ProcessingChainSection({
-  methodType, chain, label, value, onChange, revision, range, timeAxisUnit, previewPorts, scanPeakThresholdPairVersion, fieldErrors, focusRef, locate,
+  methodType, chain, label, value, onChange, revision, range, timeAxisUnit, scanOrdinate, previewPorts, scanPeakThresholdPairVersion, fieldErrors, focusRef, locate,
   onEditFormula, editingFormulaStep, onFormulaSelectionLost,
 }: Props) {
   const [selectedId, setSelectedId] = useState<string>();
@@ -216,7 +246,7 @@ export function ProcessingChainSection({
     const current = (canProject ? shiftDecimal(raw.replace(/(\d)\.(?=[eE]|$)/u, '$1'), 0) : null) ?? raw;
     let options = parameter.options;
     if (step.type === 'ConvertX' && parameter.key === 'unit') {
-      if (methodType === 'Scan') options = ['nm', 'cm-1', 'um', 'A'];
+      if (methodType === 'Scan') options = scanWavelengthUnits;
       else if (methodType === 'TimeDrive') options = timeAxisUnits;
     } else if (step.type === 'Arithmetic' && parameter.key === 'operator' && step.parameters.operand === 'Reference') {
       options = ['+', '-'];
@@ -268,6 +298,10 @@ export function ProcessingChainSection({
     const added = newProcessingStep(type, allSteps, source, source ? undefined : processingInputRange(range, preceding));
     if (methodType === 'TimeDrive' && type === 'ConvertX' && !source)
       added.parameters = timeConvertXDefaults(timeAxisUnit, preceding);
+    if (methodType === 'Scan' && chain === 'preProcessChain' && type === 'ConvertY' && !source) {
+      const target = scanConvertYTarget(scanOrdinate, preceding);
+      if (target) added.parameters.unit = target;
+    }
     update([...preceding, added, ...steps.slice(after + 1)]);
     setSelectedId(added.id);
   }

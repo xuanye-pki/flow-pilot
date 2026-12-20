@@ -280,6 +280,97 @@ describe('processing configuration', () => {
     expect(onChange.mock.lastCall![0].preProcessChain[0].parameters).toEqual({ unit: 'A', delta: '10' });
   });
 
+  it.each([
+    { input: '%T', prior: undefined, enabled: true, expected: 'A' },
+    { input: 'A', prior: undefined, enabled: true, expected: '%T' },
+    { input: 'A', prior: '%T', enabled: true, expected: 'A' },
+    { input: 'A', prior: '%T', enabled: false, expected: '%T' },
+  ] as const)('seeds a fresh Scan Convert Y for $input after a $enabled conversion to $prior', async ({ input, prior, enabled, expected }) => {
+    const user = userEvent.setup();
+    const before = prior ? [{ ...newProcessingStep('ConvertY', []), enabled, parameters: { unit: prior } }] : [];
+    const onChange = vi.fn<(value: ProcessingConfiguration) => void>();
+    render(<ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
+      scanOrdinate={input} value={{ preProcessChain: before, postProcessChain: [] }} fieldErrors={{}} onChange={onChange} />);
+    await user.click(screen.getByRole('button', { name: 'Add Step' }));
+    await user.click(screen.getByRole('menuitem', { name: /^Convert Y$/u }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    const steps = onChange.mock.lastCall![0].preProcessChain;
+    expect(steps.slice(0, -1)).toEqual(before);
+    expect(steps.at(-1)?.parameters).toEqual({ unit: expected });
+  });
+
+  it('inserts using the earlier prefix, but duplicates an existing Scan conversion verbatim', async () => {
+    const user = userEvent.setup();
+    const later = { ...newProcessingStep('ConvertY', []), name: 'Existing conversion', parameters: { unit: '%T' } };
+    const onChange = vi.fn<(value: ProcessingConfiguration) => void>();
+    render(<ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
+      scanOrdinate="%T" value={{ preProcessChain: [later], postProcessChain: [] }} fieldErrors={{}} onChange={onChange} />);
+    const actions = () => screen.getByRole('button', { name: 'Actions for Existing conversion' });
+    await user.click(actions());
+    await user.click(screen.getByRole('menuitem', { name: 'Insert step before…' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^Convert Y$/u }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.lastCall![0].preProcessChain).toEqual([
+      expect.objectContaining({ type: 'ConvertY', parameters: { unit: 'A' } }), later,
+    ]);
+
+    await user.click(actions());
+    await user.click(screen.getByRole('menuitem', { name: 'Duplicate' }));
+    expect(onChange).toHaveBeenCalledTimes(2);
+    const [original, copy] = onChange.mock.lastCall![0].preProcessChain;
+    expect(original).toEqual(later);
+    expect(copy?.parameters).toEqual(later.parameters);
+    expect(copy?.id).not.toBe(later.id);
+  });
+
+  it.each([
+    { type: 'ConvertX', unit: 'um', enabled: true, expected: 'A' },
+    { type: 'Smooth', unit: undefined, enabled: true, expected: 'A' },
+    { type: 'Interpolate', unit: undefined, enabled: true, expected: 'A' },
+    { type: 'PeakTable', unit: undefined, enabled: true, expected: 'A' },
+    { type: 'ConvertY', unit: '%R', enabled: true, expected: '%T' },
+    { type: 'ConvertY', unit: '', enabled: true, expected: '%T' },
+    { type: 'ConvertX', unit: 'min', enabled: true, expected: '%T' },
+    { type: 'Derivative', unit: undefined, enabled: true, expected: '%T' },
+    { type: 'Derivative', unit: undefined, enabled: false, expected: 'A' },
+    { type: 'Normalize', unit: undefined, enabled: true, expected: '%T' },
+    { type: 'Arithmetic', unit: undefined, enabled: true, expected: '%T' },
+    { type: 'Difference', unit: undefined, enabled: true, expected: '%T' },
+    { type: 'Equation', unit: undefined, enabled: true, expected: '%T' },
+  ] as const)('only uses proven basis after $type / $unit (enabled: $enabled)', async ({ type, unit, enabled, expected }) => {
+    const user = userEvent.setup();
+    const step = newProcessingStep(type, []);
+    const earlier = { ...step, enabled, parameters: unit === undefined ? step.parameters : { ...step.parameters, unit } };
+    // A later known unit declaration must not revive an ambiguous or incompatible prefix.
+    const conversion = { ...newProcessingStep('ConvertY', [earlier]), name: 'Later Y conversion' };
+    const onChange = vi.fn<(value: ProcessingConfiguration) => void>();
+    render(<ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
+      scanOrdinate="A" value={{ preProcessChain: [earlier, conversion], postProcessChain: [] }}
+      fieldErrors={{}} onChange={onChange} />);
+    await user.click(screen.getByRole('button', { name: /^2\. Later Y conversion/u }));
+    await user.click(screen.getByRole('button', { name: 'Add Step' }));
+    await user.click(screen.getByRole('menuitem', { name: /^Convert Y$/u }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    const steps = onChange.mock.lastCall![0].preProcessChain;
+    expect(steps.slice(0, -1)).toEqual([earlier, conversion]);
+    expect(steps.at(-1)?.parameters).toEqual({ unit: expected });
+  });
+
+  it.each([
+    { methodType: 'Scan', scanOrdinate: undefined, invalidDependency: false },
+    { methodType: 'Scan', scanOrdinate: '%T', invalidDependency: true },
+    { methodType: 'ThermalDenaturation', scanOrdinate: '%T', invalidDependency: false },
+  ] as const)('preserves the generic default when $methodType lacks supported authoring context', async ({ methodType, scanOrdinate, invalidDependency }) => {
+    const user = userEvent.setup();
+    const steps = invalidDependency ? [{ ...newProcessingStep('Smooth', []), dependsOn: [crypto.randomUUID()] }] : [];
+    const onChange = vi.fn<(value: ProcessingConfiguration) => void>();
+    render(<ProcessingChainSection methodType={methodType} chain="preProcessChain" label="Processing"
+      scanOrdinate={scanOrdinate} value={{ preProcessChain: steps, postProcessChain: [] }} fieldErrors={{}} onChange={onChange} />);
+    await user.click(screen.getByRole('button', { name: 'Add Step' }));
+    await user.click(screen.getByRole('menuitem', { name: /^Convert Y$/u }));
+    expect(onChange.mock.lastCall![0].preProcessChain.at(-1)?.parameters).toEqual({ unit: '%T' });
+  });
+
   it('lists only time units for TimeDrive and preserves a legacy wavelength literal until explicit replacement', async () => {
     const user = userEvent.setup();
     const legacy = { ...newProcessingStep('ConvertX', []), parameters: { unit: 'cm-1', delta: '0.123400' } };

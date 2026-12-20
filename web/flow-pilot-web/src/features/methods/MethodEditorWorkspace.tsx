@@ -355,6 +355,8 @@ export function MethodEditorWorkspace({
   const alreadyPublishedUnchanged = !dirty && !detail.hasUnpublishedChanges && latestPublishedRevNumber !== null;
   const dualLamp = fields.uvLampEnabled && fields.visibleLampEnabled;
   const useEnergy = isEnergyMode(fields.measurementMode);
+  const scanOrdinate = fields.measurementMode === 'Absorbance' ? 'A'
+    : fields.measurementMode === 'PercentTransmittance' ? '%T' : undefined;
   const model = detail.configuration.instrumentModel;
   const offline = Boolean(referenceProfile);
   const wavelengthProgram = detail.configuration.methodType === 'WavelengthProgram' || detail.configuration.methodType === 'WavelengthQuant';
@@ -1119,6 +1121,7 @@ export function MethodEditorWorkspace({
               revision={detail.processingRevision}
               previewPorts={timeDrive || thermal ? undefined : previewPorts}
               timeAxisUnit={timeDrive ? timeDrive.durationDisplayUnit ?? 's' : undefined}
+              scanOrdinate={scan ? scanOrdinate : undefined}
               scanPeakThresholdPairVersion={capabilities.scanPeakThresholdPairVersion}
               range={timeDrive ? (timeSchedule ? [0, timeSchedule.duration] : undefined) : !wavelengthProgram && !thermal && fields.startWavelengthInput.trim() && fields.endWavelengthInput.trim() &&
                 Number.isFinite(Number(fields.startWavelengthInput)) && Number.isFinite(Number(fields.endWavelengthInput))
