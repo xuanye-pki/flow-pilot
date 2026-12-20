@@ -2087,6 +2087,13 @@
             }
           },
           {
+            "name": "X-FlowPilot-Peak-Thresholds",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "X-FlowPilot-Quant-Preparation",
             "in": "header",
             "schema": {
@@ -2202,6 +2209,15 @@
           "MethodProcessingPreviewEndpoints"
         ],
         "operationId": "PreviewMethodProcessing",
+        "parameters": [
+          {
+            "name": "X-FlowPilot-Peak-Thresholds",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -2546,6 +2562,13 @@
             }
           },
           {
+            "name": "X-FlowPilot-Peak-Thresholds",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "X-FlowPilot-Quant-Preparation",
             "in": "header",
             "schema": {
@@ -2600,6 +2623,15 @@
           "FlowPilot.Server"
         ],
         "operationId": "GetLambda35PeakMethodCapabilities",
+        "parameters": [
+          {
+            "name": "X-FlowPilot-Peak-Thresholds",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -2685,6 +2717,13 @@
         "operationId": "CreateMethod",
         "parameters": [
           {
+            "name": "X-FlowPilot-Peak-Thresholds",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "X-FlowPilot-Quant-Preparation",
             "in": "header",
             "schema": {
@@ -2761,6 +2800,13 @@
         "operationId": "ValidateCandidateMethodDraft",
         "parameters": [
           {
+            "name": "X-FlowPilot-Peak-Thresholds",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "X-FlowPilot-Quant-Preparation",
             "in": "header",
             "schema": {
@@ -2813,6 +2859,13 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "X-FlowPilot-Peak-Thresholds",
+            "in": "header",
+            "schema": {
+              "type": "string"
             }
           },
           {
@@ -2901,6 +2954,13 @@
             }
           },
           {
+            "name": "X-FlowPilot-Peak-Thresholds",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "X-FlowPilot-Quant-Preparation",
             "in": "header",
             "schema": {
@@ -2969,6 +3029,13 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "X-FlowPilot-Peak-Thresholds",
+            "in": "header",
+            "schema": {
+              "type": "string"
             }
           },
           {
@@ -3137,6 +3204,13 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-FlowPilot-Peak-Thresholds",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3152,6 +3226,16 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "application/json": {
                 "schema": {
@@ -6369,6 +6453,13 @@
             "format": "int32"
           },
           "quantDissolvedAndDilutionPreparationVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "scanPeakThresholdPairVersion": {
             "type": [
               "null",
               "integer"

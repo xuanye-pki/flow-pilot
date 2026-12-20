@@ -5,6 +5,7 @@ import { defaultScanningQuant, fieldsFromQuant, hasConsistentQuantProjection, pa
 import { consistentThermalProjection, defaultThermalStage, readThermalDraft, readThermalWavelength, supportsOfflineThermal, thermalDraftFrom, type ThermalConfiguration, type ThermalDecimalText, type ThermalDraftRow } from './thermalRamp';
 import { cycleFieldsFromSettings, defaultCycleFields, parseCycleDraft, type ScanCycleDraftFields } from './scanCycleDraft';
 import type { ChainKey, ProcessingConfiguration, ProcessingStep } from './processing/processingChains';
+import { processingHasPeakThresholdPair } from './processing/peakThresholdPair';
 import { maxMethodFormulaLength } from './processing/equationOperandCompletion';
 import { rememberFolder } from './methodFolderPreferences';
 import { defaultWavelengthProgramRows, normalizeWavelengthDecimal, readWavelengthDraft, type WavelengthDecimalText, type WavelengthDraftRow, type WavelengthProgramConfiguration } from './wavelengthProgram';
@@ -1097,7 +1098,7 @@ export function createMethodEditorController(
             ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
             ...(parsed.thermalDecimalText ? { thermalDecimalText: parsed.thermalDecimalText } : {}),
             ...accessoryCommandText(state.fields),
-          }));
+          }, ...(processingHasPeakThresholdPair(submittedDetail.configuration.processing) ? [true] as const : [])));
       pendingFirstSave = undefined;
       if (!methodId) {
         if (state.firstSaveDestination.folderId !== undefined || state.firstSaveDestination.newFolder) rememberFolder(saved.folderId ?? null);

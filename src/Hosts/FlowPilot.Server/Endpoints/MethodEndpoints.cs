@@ -26,8 +26,16 @@ public static class MethodEndpoints
         group.MapEquationPreview();
         MapArchive(group);
 
-        group.MapGet("/capabilities/lambda35-peak", ([FromServices] IWavelengthScanMethods methods) =>
-            Results.Ok(methods.GetLambda35PeakCapabilities()))
+        group.MapGet("/capabilities/lambda35-peak", (HttpContext context,
+            [FromHeader(Name = MethodPeakThresholdPair.HeaderName)] string? peakThresholdVersion,
+            [FromServices] IWavelengthScanMethods methods) =>
+        {
+            context.Response.Headers.Append("Vary", MethodPeakThresholdPair.HeaderName);
+            var capabilities = methods.GetLambda35PeakCapabilities();
+            if (AcknowledgePeakThresholds(peakThresholdVersion, context))
+                capabilities = capabilities with { ScanPeakThresholdPairVersion = MethodPeakThresholdPair.Version };
+            return Results.Ok(capabilities);
+        })
             .WithName("GetLambda35PeakMethodCapabilities")
             .Produces<Lambda35PeakCapabilities>();
 
@@ -44,6 +52,7 @@ public static class MethodEndpoints
 
         group.MapPost("", async (
             CreateMethodDraftRequest request,
+            [FromHeader(Name = MethodPeakThresholdPair.HeaderName)] string? peakThresholdVersion,
             [FromHeader(Name = QuantPreparationHeader)] string? preparationVersion,
             [FromHeader(Name = QuantDilutionHeader)] string? dilutionVersion,
             HttpContext context,
@@ -53,17 +62,19 @@ public static class MethodEndpoints
             var principal = VerifiedPrincipal(context);
             if (principal is null && HasAuthenticatedIdentity(context)) return CommandIdentityRequired();
             var attribution = principal is null ? null : AuthenticatedActor(context) ?? principal.Subject;
-            var result = await methods.CreateAsync(request, ct, attribution, principal, ReadPreparationSupport(preparationVersion, dilutionVersion));
+            var result = await methods.CreateAsync(request, ct, attribution, principal,
+                ReadPreparationSupport(preparationVersion, dilutionVersion), IsPeakThresholdVersion(peakThresholdVersion));
             if (result.RequestConflict)
                 return Results.Conflict(new ApiErrorResponse("MethodCreateRequestConflict", "此保存请求已用于不同的内容。"));
             if (result.Conflict is { } conflict)
                 return Results.Conflict(new ApiErrorResponse(conflict.Code, conflict.Message));
 
-            return result.Method is { } method
-                ? CanReadPreparation(method, ReadPreparationSupport(preparationVersion, dilutionVersion), context)
-                    ? Results.Created($"/api/methods/{method.MethodId}", method)
-                    : PreparationClientRequired(method)
-                : Results.BadRequest(new MethodValidationError("InvalidMethodDraft", result.Issues ?? []));
+            if (result.Method is not { } method)
+                return Results.BadRequest(new MethodValidationError("InvalidMethodDraft", result.Issues ?? []));
+            if (MethodDetailClientProblem(method, preparationVersion, dilutionVersion, peakThresholdVersion, context) is { } incompatible)
+                return incompatible;
+            AcknowledgePeakThresholds(peakThresholdVersion, context);
+            return Results.Created($"/api/methods/{method.MethodId}", method);
         })
             .WithName("CreateMethod")
             .Produces<WavelengthScanMethodDetail>(StatusCodes.Status201Created)
@@ -71,19 +82,28 @@ public static class MethodEndpoints
             .Produces<ApiErrorResponse>(StatusCodes.Status401Unauthorized)
             .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
 
-        group.MapPost("/validate", (ValidateMethodDraftRequest request,
+        group.MapPost("/validate", (ValidateMethodDraftRequest request, HttpContext context,
+            [FromHeader(Name = MethodPeakThresholdPair.HeaderName)] string? peakThresholdVersion,
             [FromHeader(Name = QuantPreparationHeader)] string? preparationVersion,
             [FromHeader(Name = QuantDilutionHeader)] string? dilutionVersion, [FromServices] IWavelengthScanMethods methods) =>
-            Results.Ok(methods.ValidateDraft(request, ReadPreparationSupport(preparationVersion, dilutionVersion))))
+        {
+            var allowPeakThresholdPair = AcknowledgePeakThresholds(peakThresholdVersion, context);
+            return Results.Ok(methods.ValidateDraft(request, ReadPreparationSupport(preparationVersion, dilutionVersion), allowPeakThresholdPair));
+        })
             .WithName("ValidateCandidateMethodDraft")
             .Produces<MethodValidationResult>();
 
         group.MapGet("/{methodId:guid}", async (Guid methodId, HttpContext context,
+            [FromHeader(Name = MethodPeakThresholdPair.HeaderName)] string? peakThresholdVersion,
             [FromHeader(Name = QuantPreparationHeader)] string? preparationVersion,
             [FromHeader(Name = QuantDilutionHeader)] string? dilutionVersion, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
-            await methods.GetMethodAsync(methodId, ct) is { } method
-                ? CanReadPreparation(method, ReadPreparationSupport(preparationVersion, dilutionVersion), context) ? Results.Ok(method) : PreparationClientRequired(method)
-                : MethodNotFound())
+        {
+            if (await methods.GetMethodAsync(methodId, ct) is not { } method) return MethodNotFound();
+            if (MethodDetailClientProblem(method, preparationVersion, dilutionVersion, peakThresholdVersion, context) is { } incompatible)
+                return incompatible;
+            AcknowledgePeakThresholds(peakThresholdVersion, context);
+            return Results.Ok(method);
+        })
             .WithName("GetMethod")
             .Produces<WavelengthScanMethodDetail>()
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
@@ -92,13 +112,15 @@ public static class MethodEndpoints
         group.MapPut("/{methodId:guid}/draft", async (
             Guid methodId,
             SaveMethodDraftRequest request,
+            [FromHeader(Name = MethodPeakThresholdPair.HeaderName)] string? peakThresholdVersion,
             [FromHeader(Name = QuantPreparationHeader)] string? preparationVersion,
             [FromHeader(Name = QuantDilutionHeader)] string? dilutionVersion,
             HttpContext context,
             [FromServices] IWavelengthScanMethods methods,
             CancellationToken ct) =>
         {
-            var result = await methods.SaveDraftAsync(methodId, request, ct, AuthenticatedActor(context), ReadPreparationSupport(preparationVersion, dilutionVersion));
+            var result = await methods.SaveDraftAsync(methodId, request, ct, AuthenticatedActor(context),
+                ReadPreparationSupport(preparationVersion, dilutionVersion), IsPeakThresholdVersion(peakThresholdVersion));
             if (result.NotFound)
             {
                 return MethodNotFound();
@@ -108,13 +130,13 @@ public static class MethodEndpoints
                 return Results.Conflict(new ApiErrorResponse("MethodArchived", "已归档的方法不能保存草稿。"));
             if (result.Method is { } method)
             {
+                AcknowledgePeakThresholds(peakThresholdVersion, context);
                 return Results.Ok(method);
             }
 
             return result.CurrentMethod is { } current
-                ? CanReadPreparation(current, ReadPreparationSupport(preparationVersion, dilutionVersion), context)
-                    ? Results.Conflict(new MethodDraftConflict("MethodDraftVersionConflict", current.DraftVersion, current))
-                    : PreparationClientRequired(current)
+                ? MethodDetailClientProblem(current, preparationVersion, dilutionVersion, peakThresholdVersion, context)
+                    ?? Results.Conflict(new MethodDraftConflict("MethodDraftVersionConflict", current.DraftVersion, current))
                 : Results.BadRequest(new MethodValidationError("InvalidMethodDraft", result.Issues ?? []));
         })
             .WithName("SaveMethodDraft")
@@ -125,13 +147,16 @@ public static class MethodEndpoints
 
         group.MapPost("/{methodId:guid}/validate", async (
             Guid methodId,
-            [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ValidateMethodDraftRequest? request,
+            [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ValidateMethodDraftRequest? request, HttpContext context,
+            [FromHeader(Name = MethodPeakThresholdPair.HeaderName)] string? peakThresholdVersion,
             [FromHeader(Name = QuantPreparationHeader)] string? preparationVersion,
             [FromHeader(Name = QuantDilutionHeader)] string? dilutionVersion,
             [FromServices] IWavelengthScanMethods methods,
             CancellationToken ct) =>
         {
-            var result = await methods.ValidateMethodDraftAsync(methodId, request, ct, ReadPreparationSupport(preparationVersion, dilutionVersion));
+            var result = await methods.ValidateMethodDraftAsync(methodId, request, ct,
+                ReadPreparationSupport(preparationVersion, dilutionVersion), IsPeakThresholdVersion(peakThresholdVersion));
+            if (result is not null) AcknowledgePeakThresholds(peakThresholdVersion, context);
             return result is null ? MethodNotFound() : Results.Ok(result);
         })
             .WithName("ValidateMethodDraft")
@@ -141,6 +166,7 @@ public static class MethodEndpoints
         group.MapPost("/{methodId:guid}/revisions", async (
             Guid methodId,
             PublishWavelengthScanMethodRequest request,
+            [FromHeader(Name = MethodPeakThresholdPair.HeaderName)] string? peakThresholdVersion,
             [FromHeader(Name = QuantPreparationHeader)] string? preparationVersion,
             [FromHeader(Name = QuantDilutionHeader)] string? dilutionVersion,
             HttpContext context,
@@ -165,9 +191,8 @@ public static class MethodEndpoints
             }
 
             return result.CurrentMethod is { } current
-                ? CanReadPreparation(current, ReadPreparationSupport(preparationVersion, dilutionVersion), context)
-                    ? Results.Conflict(new MethodPublishConflict("MethodDraftVersionConflict", current.DraftVersion, current))
-                    : PreparationClientRequired(current)
+                ? MethodDetailClientProblem(current, preparationVersion, dilutionVersion, peakThresholdVersion, context)
+                    ?? Results.Conflict(new MethodPublishConflict("MethodDraftVersionConflict", current.DraftVersion, current))
                 : Results.BadRequest(new MethodValidationError("InvalidMethodDefinition", result.Issues ?? []));
         })
             .WithName("PublishMethodRevision")
@@ -191,13 +216,20 @@ public static class MethodEndpoints
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
 
         group.MapGet("/{methodId:guid}/processing-revisions/{revision}", async (
-            Guid methodId, string revision, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
-            await methods.GetProcessingRevisionAsync(methodId, revision, ct) is { } snapshot
-                ? Results.Ok(snapshot)
-                : Results.NotFound(new ApiErrorResponse("MethodProcessingRevisionNotFound", "未找到指定的处理配置修订。")))
+            Guid methodId, string revision, HttpContext context,
+            [FromHeader(Name = MethodPeakThresholdPair.HeaderName)] string? peakThresholdVersion,
+            [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+        {
+            if (await methods.GetProcessingRevisionAsync(methodId, revision, ct) is not { } snapshot)
+                return Results.NotFound(new ApiErrorResponse("MethodProcessingRevisionNotFound", "未找到指定的处理配置修订。"));
+            if (PeakThresholdClientProblem(snapshot.Configuration, peakThresholdVersion, context) is { } incompatible)
+                return incompatible;
+            return Results.Ok(snapshot);
+        })
             .WithName("GetMethodProcessingRevision")
             .Produces<MethodProcessingRevision>()
-            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
 
         return app;
     }
@@ -205,15 +237,19 @@ public static class MethodEndpoints
     private static void MapCommandReceipts(RouteGroupBuilder group)
     {
         group.MapGet("/commands/create/{requestId:guid}", async (
-            Guid requestId, HttpContext context, [FromHeader(Name = QuantPreparationHeader)] string? preparationVersion,
+            Guid requestId, HttpContext context,
+            [FromHeader(Name = MethodPeakThresholdPair.HeaderName)] string? peakThresholdVersion,
+            [FromHeader(Name = QuantPreparationHeader)] string? preparationVersion,
             [FromHeader(Name = QuantDilutionHeader)] string? dilutionVersion,
             [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
         {
             context.Response.Headers.CacheControl = "private, no-store";
             if (VerifiedPrincipal(context) is not { } principal) return ReceiptIdentityRequired();
-            return await methods.ReadCreateReceiptAsync(requestId, principal, ct) is { } method
-                ? CanReadPreparation(method, ReadPreparationSupport(preparationVersion, dilutionVersion), context) ? Results.Ok(method) : PreparationClientRequired(method)
-                : ReceiptNotFound();
+            if (await methods.ReadCreateReceiptAsync(requestId, principal, ct) is not { } method) return ReceiptNotFound();
+            if (MethodDetailClientProblem(method, preparationVersion, dilutionVersion, peakThresholdVersion, context) is { } incompatible)
+                return incompatible;
+            AcknowledgePeakThresholds(peakThresholdVersion, context);
+            return Results.Ok(method);
         })
             .WithName("GetCreateMethodReceipt")
             .Produces<WavelengthScanMethodDetail>()
@@ -234,6 +270,30 @@ public static class MethodEndpoints
             .Produces<ApiErrorResponse>(StatusCodes.Status401Unauthorized)
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
     }
+
+    private static bool IsPeakThresholdVersion(string? version) => version == MethodPeakThresholdPair.VersionToken;
+
+    private static bool AcknowledgePeakThresholds(string? version, HttpContext context)
+    {
+        if (!IsPeakThresholdVersion(version)) return false;
+        context.Response.Headers[MethodPeakThresholdPair.HeaderName] = MethodPeakThresholdPair.VersionToken;
+        return true;
+    }
+
+    private static IResult? PeakThresholdClientProblem(
+        MethodProcessingConfiguration? processing, string? version, HttpContext context)
+    {
+        if (!MethodPeakThresholdPair.HasAny(processing)) return null;
+        context.Response.Headers.CacheControl = "private, no-store";
+        return AcknowledgePeakThresholds(version, context) ? null :
+            Results.Conflict(new ApiErrorResponse(MethodPeakThresholdPair.ClientUnsupportedCode, MethodPeakThresholdPair.ClientUnsupportedMessage));
+    }
+
+    private static IResult? MethodDetailClientProblem(WavelengthScanMethodDetail method, string? preparationVersion,
+        string? dilutionVersion, string? peakThresholdVersion, HttpContext context) =>
+        PeakThresholdClientProblem(method.Configuration.Processing, peakThresholdVersion, context) ??
+        (CanReadPreparation(method, ReadPreparationSupport(preparationVersion, dilutionVersion), context)
+            ? null : PreparationClientRequired(method));
 
     private static MethodPreparationSupport ReadPreparationSupport(string? preparationVersion, string? dilutionVersion) =>
         preparationVersion != "1" ? MethodPreparationSupport.None

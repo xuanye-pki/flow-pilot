@@ -38,3 +38,40 @@ describe('method command receipt reconciliation', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 });
+
+
+describe('Peak Table threshold compatibility', () => {
+  const header = 'X-FlowPilot-Peak-Thresholds';
+  const pairConfiguration = { ...create.configuration, processing: { preProcessChain: [{
+    id: '88618acf-6009-4492-8a10-86bf12434377', name: 'Peak Table', type: 'PeakTable', enabled: false,
+    dependsOn: [], parameters: { threshold: '0.1000', thresholdA: '0.72', thresholdT: '98' },
+  }], postProcessChain: [] } };
+
+  it('will not accept a paired draft from a Server without an affirmative response', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(json(200, { configuration: pairConfiguration }));
+    const api = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl }));
+    await expect(api.getMethod('method')).rejects.toMatchObject({ name: 'ProtocolError' });
+    expect((fetchImpl.mock.calls[0][0] as Request).headers.get(header)).toBe('1');
+  });
+
+  it('checks capability before any create or write that could strip a previously opted-in pair', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => json(200, {}));
+    const api = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl }));
+    await expect(api.create({ ...create, configuration: pairConfiguration }))
+      .rejects.toMatchObject({ code: 'MethodPeakThresholdsClientUnsupported' });
+    await expect(api.saveDraft('method', { expectedDraftVersion: 2, name: 'Edited', configuration: create.configuration }, true))
+      .rejects.toMatchObject({ code: 'MethodPeakThresholdsClientUnsupported' });
+    expect(fetchImpl.mock.calls.map(([input]) => (input as Request).method)).toEqual(['GET', 'GET']);
+  });
+
+  it('sends the exact dormant value and pair with the supported version header', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(json(200, { scanPeakThresholdPairVersion: 1 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ configuration: pairConfiguration }), { status: 200,
+        headers: { [header]: '1', 'content-type': 'application/json' } }));
+    const api = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl }));
+    await expect(api.create({ ...create, configuration: pairConfiguration })).resolves.toMatchObject({ configuration: pairConfiguration });
+    const submitted = fetchImpl.mock.calls[1][0] as Request;
+    expect(submitted.headers.get(header)).toBe('1');
+    expect(await submitted.json()).toMatchObject({ configuration: pairConfiguration });
+  });
+});

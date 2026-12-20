@@ -56,6 +56,34 @@ describe('Recorded spectrum preview', () => {
     expect(screen.queryByRole('region', { name: 'Processed preview' })).not.toBeInTheDocument();
   });
 
+  it('requires an explicit preview version echo even when the old server returns success for skipped Peak', async () => {
+    const header = 'X-FlowPilot-Peak-Thresholds';
+    const data = {
+      raw: vector.input, output: vector.expected, xUnit: vector.xUnit, yUnit: vector.yUnit,
+      rawOverlayCompatible: vector.rawOverlayCompatible, issue: null,
+    };
+    http.POST.mockResolvedValueOnce({ data, response: new Response(null, { status: 200 }) })
+      .mockResolvedValueOnce({ data, response: new Response(null, { status: 200, headers: { [header]: '1' } }) });
+    const pairedSteps: ProcessingStep[] = [...steps, {
+      id: sourceId, type: 'PeakTable', name: 'Peak Table', enabled: false, dependsOn: [steps[0].id],
+      parameters: { threshold: '0.1000', thresholdA: '0.72', thresholdT: '98' },
+    }];
+    const user = userEvent.setup();
+    render(<RecordedSpectrumPreview ports={ports} steps={pairedSteps} selectedId={steps[0].id} />);
+    await user.click(screen.getByRole('button', { name: 'Choose recorded spectrum' }));
+    await user.click(await screen.findByRole('combobox', { name: 'Recorded spectrum' }));
+    await user.click(await screen.findByRole('option', { name: /Recorded F4 test/ }));
+    await user.click(screen.getByRole('button', { name: 'Calculate preview' }));
+    expect(http.POST).toHaveBeenCalledWith('/api/methods/processing-preview', {
+      body: { acquisitionId: sourceId, steps: pairedSteps, throughStepId: steps[0].id },
+      headers: { [header]: '1' },
+    });
+    await screen.findByText('This server cannot preview separate peak thresholds.');
+    expect(screen.queryByRole('region', { name: 'Original spectrum' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Calculate preview' }));
+    expect(await screen.findByRole('region', { name: 'Original spectrum' })).toBeInTheDocument();
+  });
+
   it('does not relabel peaks or pass rounded labels to the chart marker', async () => {
     const xTransform = transforms.positiveVectors.find(item => item.name === 'nm-reciprocal')!;
     const feature = { x: 202.000049, y: 0.400014567, kind: 'Peak', position: 'CurrentGridPoint' };

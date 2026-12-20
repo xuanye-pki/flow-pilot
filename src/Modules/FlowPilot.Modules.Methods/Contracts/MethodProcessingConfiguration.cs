@@ -7,6 +7,26 @@ public sealed record MethodProcessingConfiguration(
     [property: JsonRequired] IReadOnlyList<MethodProcessingStep> PreProcessChain,
     [property: JsonRequired] IReadOnlyList<MethodProcessingStep> PostProcessChain);
 
+// Negotiated only for Scan draft authoring. The values remain raw strings in the existing step dictionary.
+public static class MethodPeakThresholdPair
+{
+    public const string AbsorbanceKey = "thresholdA";
+    public const string TransmittanceKey = "thresholdT";
+    public const string HeaderName = "X-FlowPilot-Peak-Thresholds";
+    public const string VersionToken = "1";
+    public const int Version = 1;
+
+    public const string ClientUnsupportedCode = "MethodPeakThresholdsClientUnsupported";
+    public const string ClientUnsupportedMessage = "此方法含独立的吸光度和透射率峰阈值。请使用支持此设置的 Flow Pilot 版本。";
+
+    public static bool HasAny(MethodProcessingConfiguration? processing) =>
+        processing?.PreProcessChain?.Any(HasReservedKey) == true ||
+        processing?.PostProcessChain?.Any(HasReservedKey) == true;
+
+    private static bool HasReservedKey(MethodProcessingStep? step) =>
+        step?.Parameters is { } p && (p.ContainsKey(AbsorbanceKey) || p.ContainsKey(TransmittanceKey));
+}
+
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MethodProcessingStep(
     [property: JsonRequired] Guid Id,

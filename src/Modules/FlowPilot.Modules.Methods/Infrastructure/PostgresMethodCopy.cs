@@ -10,7 +10,7 @@ internal sealed partial class PostgresWavelengthScanMethods
 
     private sealed record MethodSourceDraft(long DraftVersion, bool IsArchived);
 
-    private sealed record MethodOriginSnapshot(string MethodType, string InstrumentModel);
+    private sealed record MethodOriginSnapshot(string MethodType, string InstrumentModel, string DraftConfigurationJson);
 
     internal static bool IsValidFolderName(string? name) =>
         !string.IsNullOrWhiteSpace(name) && name.Length <= 200 &&
@@ -21,7 +21,7 @@ internal sealed partial class PostgresWavelengthScanMethods
 
     private static async Task<CreationDestination> PrepareCreationAsync(
         NpgsqlConnection connection, NpgsqlTransaction transaction, Guid? folderId, CreateMethodFolderRequest? newFolder,
-        MethodDraftOrigin? origin, MethodConfiguration configuration, CancellationToken ct)
+        MethodDraftOrigin? origin, MethodConfiguration configuration, bool allowPeakThresholdPair, CancellationToken ct)
     {
         if (newFolder is not null && folderId is not null)
             return InvalidDestination("folderId", "AmbiguousMethodDestination", "请选择现有文件夹或新建文件夹，不能同时指定。");
@@ -57,12 +57,23 @@ internal sealed partial class PostgresWavelengthScanMethods
                 return new(null, new(Conflict: new("MethodCloneSourceChanged", $"来源方法已更新到草稿 r{source.DraftVersion}。请重新选择来源后再克隆。")));
 
             var snapshot = await connection.QuerySingleOrDefaultAsync<MethodOriginSnapshot>(new CommandDefinition("""
-                SELECT draft_configuration->>'methodType' AS MethodType, draft_configuration->>'instrumentModel' AS InstrumentModel
+                SELECT draft_configuration->>'methodType' AS MethodType, draft_configuration->>'instrumentModel' AS InstrumentModel,
+                       draft_configuration::text AS DraftConfigurationJson
                 FROM wavelength_scan_method_draft_versions
                 WHERE method_id = @SourceMethodId AND draft_version = @SourceDraftVersion;
                 """, origin, transaction, cancellationToken: ct));
             if (snapshot is null || snapshot.MethodType != configuration.Type || snapshot.InstrumentModel != configuration.InstrumentModel)
                 return InvalidDestination("origin", "InvalidMethodOriginSnapshot", "找不到对应来源草稿，或复制的方法类型和型号与来源不一致。");
+
+            if (configuration is ScanMethodConfiguration &&
+                MethodPeakThresholdPair.HasAny(Deserialize<MethodConfiguration>(snapshot.DraftConfigurationJson).Processing))
+            {
+                if (!allowPeakThresholdPair)
+                    return InvalidDestination("origin", MethodPeakThresholdPair.ClientUnsupportedCode, MethodPeakThresholdPair.ClientUnsupportedMessage);
+                if (!MethodPeakThresholdPair.HasAny(configuration.Processing))
+                    return InvalidDestination("origin", "MethodPeakThresholdsCopyUnavailable",
+                        "复制来源包含独立峰阈值。请先保留阈值完成复制，再在副本中删除峰表。");
+            }
 
             if (configuration is ScanningQuantMethodConfiguration or WavelengthQuantMethodConfiguration)
             {

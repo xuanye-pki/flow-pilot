@@ -80,16 +80,27 @@ internal static class MethodProcessingRules
                 if (step.Id == Guid.Empty || !previous.TryAdd(step.Id, step.Enabled))
                     Add("id", "InvalidProcessingStepId", "每个处理步骤必须具有唯一的稳定标识。");
 
-                if (step.Parameters is null || step.Parameters.Count > (step.Type == "PeakTable" ? 13 : 8))
+                var paired = step.Type == "PeakTable" && step.Parameters is { } peakParameters &&
+                    (peakParameters.ContainsKey(MethodPeakThresholdPair.AbsorbanceKey) || peakParameters.ContainsKey(MethodPeakThresholdPair.TransmittanceKey));
+                if (step.Parameters is null || step.Parameters.Count > (paired ? 15 : step.Type == "PeakTable" ? 13 : 8))
                 {
                     Add("parameters", "InvalidProcessingParameters", "处理步骤参数无效。");
                     continue;
                 }
+                if (paired)
+                {
+                    if (configuration.Type != "Scan" || post)
+                        Add("parameters", "UnsupportedPeakThresholdPair", "独立的吸光度和透射率峰阈值仅支持扫描方法草稿。");
+                    foreach (var key in new[] { MethodPeakThresholdPair.AbsorbanceKey, MethodPeakThresholdPair.TransmittanceKey })
+                        if (!step.Parameters.ContainsKey(key))
+                            Add($"parameters.{key}", "InvalidProcessingParameters", "请分别填写吸光度和透射率峰阈值。");
+                }
                 foreach (var (key, value) in step.Parameters)
-                    if (!ValidParameter(step.Type, key, value))
+                    if (!ValidParameter(step.Type, key, value, paired))
                     {
                         var field = key is "start" or "end" or "delta" or "threshold" or "topCount" or "xDecimals" or "yDecimals"
                             or "xPrecisionMode" or "yPrecisionMode" or "xSignificantFigures" or "ySignificantFigures"
+                            or MethodPeakThresholdPair.AbsorbanceKey or MethodPeakThresholdPair.TransmittanceKey
                             ? $"parameters.{key}" : "parameters";
                         Add(field, "InvalidProcessingParameters", "步骤参数不适用于此类型，或超出允许范围。");
                     }
@@ -176,8 +187,11 @@ internal static class MethodProcessingRules
         KeyValuePair<string, string>[] Parameters,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodEquationDefinition? Equation);
 
-    private static bool ValidParameter(string? type, string key, string? value)
+    private static bool ValidParameter(string? type, string key, string? value, bool paired)
     {
+        // Paired mode retains the legacy literal for an exact round-trip, but detection never uses it.
+        if (paired && key == "threshold")
+            return value is { Length: <= 100 } && !value.Any(char.IsControl);
         if (value is null || value.Length is 0 or > 100 || value.Contains('\0')) return false;
 
         bool Number(out decimal number) => ParseNumber(value, out number);
@@ -205,6 +219,8 @@ internal static class MethodProcessingRules
             ("Interpolate", "delta") => Number(out var interval) && interval is >= 0.01m and <= 1000m,
             ("Interpolate" or "PeakTable", "start" or "end") => Number(out var bound) && bound is >= -1_000_000_000m and <= 1_000_000_000m,
             ("PeakTable", "threshold") => Number(out var threshold) && threshold is >= 0.00001m and <= 100m,
+            ("PeakTable", MethodPeakThresholdPair.AbsorbanceKey) => IsExactPeakThreshold(value, 10),
+            ("PeakTable", MethodPeakThresholdPair.TransmittanceKey) => IsExactPeakThreshold(value, 100),
             ("PeakTable", "peaks" or "bases" or "refinePosition") => value is "true" or "false",
             ("PeakTable", "topCount") => Whole(1, 199),
             ("PeakTable", "xDecimals" or "yDecimals") => TryPeakTableDecimalPlaces(value, out _),
@@ -231,6 +247,33 @@ internal static class MethodProcessingRules
         };
     }
 
+
+    // Matches the guarded ScientificProcessing preview's decimal lexeme limits, without coupling the modules.
+    private static bool IsExactPeakThreshold(string text, int max)
+    {
+        const NumberStyles styles = NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent;
+        if (!double.TryParse(text, styles, CultureInfo.InvariantCulture, out var approximate) || !double.IsFinite(approximate))
+            return false;
+
+        var exponent = 0;
+        var exponentAt = text.AsSpan().IndexOfAny('e', 'E');
+        if (exponentAt >= 0)
+        {
+            if (!int.TryParse(text.AsSpan(exponentAt + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out exponent) ||
+                exponent is < -100 or > 100) return false;
+            text = text[..exponentAt];
+        }
+
+        var point = text.IndexOf('.');
+        var places = point < 0 ? 0 : text.Length - point - 1;
+        var digits = point < 0 ? text : text.Remove(point, 1);
+        if (!BigInteger.TryParse(digits, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var coefficient))
+            return false;
+        var power = exponent - places + 5;
+        var numerator = coefficient * BigInteger.Pow(10, Math.Max(0, power));
+        var denominator = BigInteger.Pow(10, Math.Max(0, -power));
+        return numerator >= denominator && numerator <= max * 100_000 * denominator;
+    }
 
     // Preserve exact integral legacy aliases without letting CLR decimal round away fractions.
     private static bool TryPeakTableDecimalPlaces(string text, out int number)

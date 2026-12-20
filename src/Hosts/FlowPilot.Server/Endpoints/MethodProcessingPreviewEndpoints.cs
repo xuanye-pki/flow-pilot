@@ -21,11 +21,24 @@ internal static class MethodProcessingPreviewEndpoints
             .Produces<ApiErrorResponse>(StatusCodes.Status422UnprocessableEntity);
 
     private static async Task<IResult> CalculateAsync(
-        MethodProcessingPreviewRequest request, IServiceProvider services, CancellationToken ct)
+        MethodProcessingPreviewRequest request,
+        [FromHeader(Name = MethodPeakThresholdPair.HeaderName)] string? peakThresholdVersion,
+        HttpContext context, IServiceProvider services, CancellationToken ct)
     {
+        var hasPeakThresholdPair = request.Steps?.Any(step => step?.Parameters is { } parameters &&
+            (parameters.ContainsKey(MethodPeakThresholdPair.AbsorbanceKey) ||
+             parameters.ContainsKey(MethodPeakThresholdPair.TransmittanceKey))) == true;
+        var acceptsPeakThresholdPair = peakThresholdVersion == MethodPeakThresholdPair.VersionToken;
+        if (hasPeakThresholdPair && !acceptsPeakThresholdPair)
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.BadRequest(new ApiErrorResponse(MethodPeakThresholdPair.ClientUnsupportedCode,
+                MethodPeakThresholdPair.ClientUnsupportedMessage));
+        }
         if (request.AcquisitionId == Guid.Empty || request.Steps is null || request.Steps.Count is 0 or > 64 ||
             request.Steps.Any(step => step?.Type is null || step.Type.Length is 0 or > 32 ||
-                step.DependsOn is null || step.DependsOn.Count > 64 || step.Parameters is null || step.Parameters.Count > SpectralFilterPreview.MaxParameters(step.Type) ||
+                step.DependsOn is null || step.DependsOn.Count > 64 || step.Parameters is null || step.Parameters.Count >
+                    (hasPeakThresholdPair && step.Type == "PeakTable" ? 15 : SpectralFilterPreview.MaxParameters(step.Type)) ||
                 step.Parameters.Any(pair => pair.Key.Length > 32 || pair.Value is null || pair.Value.Length > 100)))
             return Results.BadRequest(new ApiErrorResponse("PreviewRequestInvalid", "Select a recorded spectrum and a valid processing chain."));
 
@@ -116,8 +129,16 @@ internal static class MethodProcessingPreviewEndpoints
                 if (step.Id == request.ThroughStepId) break;
             }
         }
-        var result = SpectralFilterPreview.Calculate(raw, steps, request.ThroughStepId, ct, xUnit, yUnit, references,
-            usesTransforms ? SpDSetNames.Spectrum : null);
+        var verifiedDatasetName = usesTransforms ? SpDSetNames.Spectrum : null;
+        var result = hasPeakThresholdPair
+            ? SpectralFilterPreview.CalculateWithPeakThresholdPair(raw, steps, request.ThroughStepId, ct,
+                xUnit, yUnit, references, verifiedDatasetName)
+            : SpectralFilterPreview.Calculate(raw, steps, request.ThroughStepId, ct, xUnit, yUnit, references, verifiedDatasetName);
+        if (hasPeakThresholdPair)
+        {
+            context.Response.Headers[MethodPeakThresholdPair.HeaderName] = MethodPeakThresholdPair.VersionToken;
+            context.Response.Headers.CacheControl = "no-store";
+        }
         var used = result.ReferenceUses?.Select(use =>
         {
             var pin = pins[use.StepId];

@@ -39,18 +39,24 @@ internal static partial class SpectralFilters
     }
 
     private static (SpectralPreviewPeakTable? Output, SpectralPreviewIssue? Issue) PreviewPeakTable(
-        SpectralTransformTrace trace, SpectralPreviewStep step)
+        SpectralTransformTrace trace, SpectralPreviewStep step, (double A, double PercentT)? thresholdPair)
     {
         var p = step.Parameters;
         CheckKeys(p, "start", "end", "threshold", "peaks", "bases", "refinePosition", "topCount", "xDecimals", "yDecimals",
-            "xPrecisionMode", "yPrecisionMode", "xSignificantFigures", "ySignificantFigures");
+            "xPrecisionMode", "yPrecisionMode", "xSignificantFigures", "ySignificantFigures", "thresholdA", "thresholdT");
         var top = p.ContainsKey("topCount") ? WholeNumber("topCount", 1, 199, 10) : (int?)null;
         var xDecimals = DecimalPlaces("xDecimals", 1);
         var yDecimals = DecimalPlaces("yDecimals", 4);
         var xSignificantFigures = SignificantFigures("xPrecisionMode", "xSignificantFigures");
         var ySignificantFigures = SignificantFigures("yPrecisionMode", "ySignificantFigures");
+        var threshold = thresholdPair is { } pair ? trace.YUnit switch
+        {
+            SpectralTransformYUnit.Absorbance => pair.A,
+            SpectralTransformYUnit.PercentTransmittance => pair.PercentT,
+            _ => throw Invalid("Separate peak thresholds require A or %T."),
+        } : Number(p, "threshold", double.NaN);
         var (table, issue) = SpectralTransforms.PeakTable(trace, step.Id, new(
-            Number(p, "start", double.NaN), Number(p, "end", double.NaN), Number(p, "threshold", double.NaN),
+            Number(p, "start", double.NaN), Number(p, "end", double.NaN), threshold,
             Choice(p, "peaks", "true", "false") == "true", Choice(p, "bases", "false", "true") == "true",
             Choice(p, "refinePosition", "true", "false") == "true", top));
         return table is null ? (null, issue) : (new(table.StepId, TransformInfo(trace),
@@ -82,6 +88,38 @@ internal static partial class SpectralFilters
         }
     }
 
+
+    private static bool HasPeakThresholdPair(SpectralPreviewStep step) =>
+        step.Parameters.ContainsKey("thresholdA") || step.Parameters.ContainsKey("thresholdT");
+
+    private static bool TryReadExactPeakThreshold(string? text, int max, out double number)
+    {
+        const NumberStyles styles = NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent;
+        number = default;
+        if (text is null || text.Length is < 1 or > 100 || text.Contains('\0') ||
+            !double.TryParse(text, styles, CultureInfo.InvariantCulture, out number) || !double.IsFinite(number))
+            return false;
+
+        var exponent = 0;
+        var exponentAt = text.AsSpan().IndexOfAny('e', 'E');
+        if (exponentAt >= 0)
+        {
+            if (!int.TryParse(text.AsSpan(exponentAt + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out exponent)
+                || exponent is < -100 or > 100) return false;
+            text = text[..exponentAt];
+        }
+
+        // Compare the exact decimal lexeme before giving the bounded value to the double-based detector.
+        var point = text.IndexOf('.');
+        var places = point < 0 ? 0 : text.Length - point - 1;
+        var digits = point < 0 ? text : text.Remove(point, 1);
+        if (!BigInteger.TryParse(digits, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var coefficient))
+            return false;
+        var power = exponent - places + 5;
+        var numerator = coefficient * BigInteger.Pow(10, Math.Max(0, power));
+        var denominator = BigInteger.Pow(10, Math.Max(0, -power));
+        return numerator >= denominator && numerator <= max * 100_000 * denominator;
+    }
 
     // Preserve exact integral legacy aliases without letting CLR decimal round away fractions.
     private static bool TryPeakTableDecimalPlaces(string text, out int number)

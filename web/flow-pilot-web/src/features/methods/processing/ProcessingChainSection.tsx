@@ -24,6 +24,7 @@ import FormControlLabel from '@mui/material/FormControlLabel';
 import { RecordedSpectrumPreview, type RecordedSpectrumPreviewPorts } from './RecordedSpectrumPreview';
 import { ProcessingReferenceField, referenceFields, referenceRequired } from './ProcessingReferenceField';
 import { EquationFormulaFields } from './EquationFormulaFields';
+import { hasPeakThresholdPair } from './peakThresholdPair';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
 import type { MethodIssueLocation } from '../MethodIssuesInspector';
 import {
@@ -40,6 +41,7 @@ interface Props {
   revision?: string | null;
   range?: ProcessingAxisRange;
   previewPorts?: RecordedSpectrumPreviewPorts;
+  scanPeakThresholdPairVersion?: number | null;
   fieldErrors: Record<string, string>;
   focusRef?: (element: HTMLElement | null) => void;
   locate?: MethodIssueLocation;
@@ -57,6 +59,11 @@ function PanelHeading({ children, action }: { children: React.ReactNode; action?
 
 const panelSx = { border: '1px solid var(--wb-rule)', borderRadius: 1, minWidth: 0, overflow: 'hidden' };
 
+const pairedThresholdFields = [
+  { key: 'thresholdA', label: 'Peak threshold (A)', initial: '', hint: '0.00001–10 A' },
+  { key: 'thresholdT', label: 'Peak threshold (%T)', initial: '', hint: '0.00001–100 %T' },
+];
+
 function stepSummary(step: ProcessingStep): string {
   const { order, width, variableName, smoothType = 'SavitzkyGolay', value, flag, zeroPoint } = step.parameters;
   if (step.type === 'Smooth' && width) return `${parameterOptionLabel(smoothType)} · ${width} pts`;
@@ -67,7 +74,13 @@ function stepSummary(step: ProcessingStep): string {
   if (step.type === 'ConvertX') return `${parameterOptionLabel(unit ?? '—')} · Δ ${delta ?? '—'}`;
   if (step.type === 'ConvertY') return parameterOptionLabel(unit ?? '—');
   if (step.type === 'Interpolate') return `${start ?? '—'} to ${end ?? '—'} · Δ ${delta ?? '—'}`;
-  if (step.type === 'PeakTable') return `Threshold ${threshold ?? '—'} · ${topCount ? `Top ${topCount}` : 'All features'}`;
+  if (step.type === 'PeakTable') {
+    const { thresholdA, thresholdT } = step.parameters;
+    const summary = hasPeakThresholdPair(step)
+      ? `Threshold ${thresholdA || '—'} A / ${thresholdT || '—'} %T`
+      : `Threshold ${threshold ?? '—'}`;
+    return `${summary} · ${topCount ? `Top ${topCount}` : 'All features'}`;
+  }
   if (step.type === 'Equation' && variableName) return variableName;
   if (step.type === 'Arithmetic') return `Sample ${step.parameters.operator ?? '+'} ${step.parameters.operand === 'Reference' ? 'Reference' : value ?? '0.1'}`;
   if (step.type === 'Difference') return `Reference · ${step.parameters.autoFactor === 'true' ? 'Auto factor' : `Scale ${step.parameters.factor ?? '1'}`}`;
@@ -81,7 +94,7 @@ const parameterLabels: Record<string, string> = {
 const parameterOptionLabel = (value: string) => parameterLabels[value] ?? value;
 
 export function ProcessingChainSection({
-  methodType, chain, label, value, onChange, revision, range, previewPorts, fieldErrors, focusRef, locate,
+  methodType, chain, label, value, onChange, revision, range, previewPorts, scanPeakThresholdPairVersion, fieldErrors, focusRef, locate,
   onEditFormula, editingFormulaStep, onFormulaSelectionLost,
 }: Props) {
   const [selectedId, setSelectedId] = useState<string>();
@@ -103,6 +116,8 @@ export function ProcessingChainSection({
     configuration[key].map((step, index) => [step.id, `${step.name.trim() || '(Unnamed step)'} · ${label} #${index + 1}`] as const)));
   const selectedIndex = Math.max(0, steps.findIndex(({ id }) => id === selectedId));
   const selected = steps[selectedIndex];
+  const pairedPeak = selected?.type === 'PeakTable' && hasPeakThresholdPair(selected);
+  const canEditPeakPair = methodType === 'Scan' && chain === 'preProcessChain' && scanPeakThresholdPairVersion === 1;
   useLayoutEffect(() => {
     if (editingFormulaStep && selected?.id !== editingFormulaStep) onFormulaSelectionLost?.();
   }, [editingFormulaStep, onFormulaSelectionLost, selected?.id]);
@@ -160,7 +175,9 @@ export function ProcessingChainSection({
     (parameter.visible?.(selected.parameters) ?? true) ||
     (parameter.group === 'formatting' && Boolean(fieldErrors[`${activePath}.parameters.${parameter.key}`]))) ?? [] : [];
 
-  function renderParameter(parameter: StepParameter, step: ProcessingStep) {
+  function renderParameter(parameter: StepParameter, step: ProcessingStep,
+    input?: { readOnly?: boolean; hint?: string }) {
+    const fieldError = fieldErrors[`${activePath}.parameters.${parameter.key}`];
     const raw = step.parameters[parameter.key] ?? parameter.displayDefault ?? parameter.initial;
     // Project the legacy exact numeric aliases to select options without rewriting the draft.
     const numericPrecision = /^(x|y)Decimals$/u.test(parameter.key)
@@ -174,6 +191,7 @@ export function ProcessingChainSection({
       : step.type === 'Arithmetic' && parameter.key === 'operator' && step.parameters.operand === 'Reference'
         ? ['+', '-'] : parameter.options;
     const set = (value: string) => {
+      if (input?.readOnly) return;
       const parameters = { ...step.parameters, [parameter.key]: value };
       if (step.type === 'PeakTable' && parameter.key === 'topCount' && value === '') delete parameters.topCount;
       if (step.type === 'PeakTable' && (parameter.key === 'xPrecisionMode' || parameter.key === 'yPrecisionMode')
@@ -191,11 +209,12 @@ export function ProcessingChainSection({
     return <TextField
       key={parameter.key} label={parameter.label} size="small" select={Boolean(options)}
       value={current} sx={formControlSx}
-      error={Boolean(fieldErrors[`${activePath}.parameters`] || fieldErrors[`${activePath}.parameters.${parameter.key}`])}
+      error={Boolean(fieldErrors[`${activePath}.parameters`] || fieldError)}
+      helperText={input ? fieldError || input.hint : undefined}
       onChange={(event) => set(event.target.value)}
       slotProps={options
         ? { select: { SelectDisplayProps: { 'data-processing-field': `parameters.${parameter.key}` } as HTMLAttributes<HTMLDivElement> } }
-        : { htmlInput: { maxLength: 100, 'data-processing-field': `parameters.${parameter.key}` } }}>
+        : { htmlInput: { maxLength: 100, readOnly: input?.readOnly, 'data-processing-field': `parameters.${parameter.key}` } }}>
       {options?.map((option) => <MenuItem key={option} value={option}>{step.type === 'ConvertX' && option === 'A' ? 'Å' : parameterOptionLabel(option)}</MenuItem>)}
       {options && current && !options.includes(current) &&
         <MenuItem value={current} disabled>{current} (unsupported)</MenuItem>}
@@ -329,8 +348,21 @@ export function ProcessingChainSection({
                 onChange={(event) => edit(selected.id, { name: event.target.value })}
                 error={Boolean(fieldErrors[`${activePath}.name`])} helperText={fieldErrors[`${activePath}.name`]}
                 slotProps={{ htmlInput: { maxLength: 100, 'data-processing-field': 'name' } }} />
-              {visibleParameters.filter(({ group }) => !group).map(parameter => renderParameter(parameter, selected))}
+              {visibleParameters.filter(({ group }) => !group).flatMap(parameter =>
+                pairedPeak && parameter.key === 'threshold' ? [
+                  ...pairedThresholdFields.map(field => renderParameter(field, selected,
+                    { hint: field.hint, readOnly: !canEditPeakPair })),
+                  ...(Object.hasOwn(selected.parameters, 'threshold') || fieldErrors[`${activePath}.parameters.threshold`]
+                    ? [renderParameter({ ...parameter, label: 'Legacy threshold (unused)', initial: '' }, selected, { readOnly: true })] : []),
+                ] : [renderParameter(parameter, selected)])}
             </FormGrid>
+            {selected.type === 'PeakTable' && !pairedPeak && canEditPeakPair &&
+              <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => edit(selected.id, {
+                parameters: { ...selected.parameters, thresholdA: '0.1', thresholdT: '1' },
+              })}>Use separate A and %T thresholds</Button>}
+            {pairedPeak && !canEditPeakPair && <Typography variant="caption" color="text.secondary">
+              Separate thresholds are read-only in this editor.
+            </Typography>}
             {selected.type === 'PeakTable' && (
               <Box component="fieldset" sx={{ border: '1px solid var(--wb-rule)', borderRadius: 'var(--wb-radius)', m: 0, p: 1, minWidth: 0 }}>
                 <Typography component="legend" variant="caption" sx={{ px: 0.5 }}>Formatting</Typography>

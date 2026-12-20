@@ -1092,6 +1092,7 @@ export interface components {
       referenceFluidics?: null | components["schemas"]["ReferenceFluidicsCapability"];
       quantDissolvedSolidPreparationVersion?: null | number;
       quantDissolvedAndDilutionPreparationVersion?: null | number;
+      scanPeakThresholdPairVersion?: null | number;
     };
     Lambda35PeakMeasurementModeCapability: {
       value: string;
@@ -4032,6 +4033,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
+        "X-FlowPilot-Peak-Thresholds"?: string;
         "X-FlowPilot-Quant-Preparation"?: string;
         "X-FlowPilot-Quant-Dilution"?: string;
       };
@@ -4116,7 +4118,9 @@ export interface operations {
   PreviewMethodProcessing: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        "X-FlowPilot-Peak-Thresholds"?: string;
+      };
       path?: never;
       cookie?: never;
     };
@@ -4312,6 +4316,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
+        "X-FlowPilot-Peak-Thresholds"?: string;
         "X-FlowPilot-Quant-Preparation"?: string;
         "X-FlowPilot-Quant-Dilution"?: string;
       };
@@ -4416,7 +4421,9 @@ export interface operations {
   GetLambda35PeakMethodCapabilities: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        "X-FlowPilot-Peak-Thresholds"?: string;
+      };
       path?: never;
       cookie?: never;
     };
@@ -4484,6 +4491,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
+        "X-FlowPilot-Peak-Thresholds"?: string;
         "X-FlowPilot-Quant-Preparation"?: string;
         "X-FlowPilot-Quant-Dilution"?: string;
       };
@@ -4534,6 +4542,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
+        "X-FlowPilot-Peak-Thresholds"?: string;
         "X-FlowPilot-Quant-Preparation"?: string;
         "X-FlowPilot-Quant-Dilution"?: string;
       };
@@ -4560,6 +4569,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
+        "X-FlowPilot-Peak-Thresholds"?: string;
         "X-FlowPilot-Quant-Preparation"?: string;
         "X-FlowPilot-Quant-Dilution"?: string;
       };
@@ -4612,6 +4622,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
+        "X-FlowPilot-Peak-Thresholds"?: string;
         "X-FlowPilot-Quant-Preparation"?: string;
         "X-FlowPilot-Quant-Dilution"?: string;
       };
@@ -4648,6 +4659,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
+        "X-FlowPilot-Peak-Thresholds"?: string;
         "X-FlowPilot-Quant-Preparation"?: string;
         "X-FlowPilot-Quant-Dilution"?: string;
       };
@@ -4755,7 +4767,9 @@ export interface operations {
   GetMethodProcessingRevision: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        "X-FlowPilot-Peak-Thresholds"?: string;
+      };
       path: {
         methodId: string;
         revision: string;
@@ -4773,6 +4787,14 @@ export interface operations {
         };
       };
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      409: {
         headers: {
           [name: string]: unknown;
         };

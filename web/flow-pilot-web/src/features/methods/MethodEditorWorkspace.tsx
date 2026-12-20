@@ -60,6 +60,7 @@ import { hasActiveProcessing, processingSections, type ChainKey } from './proces
 import { ProcessingChainSection } from './processing/ProcessingChainSection';
 import { EquationTextDialog } from './processing/EquationTextDialog';
 import type { RecordedSpectrumPreviewPorts } from './processing/RecordedSpectrumPreview';
+import { processingHasPeakThresholdPair } from './processing/peakThresholdPair';
 
 import { MethodScanPreviewCard, ScanCollectionCard, ScanCycleSection, ScanEstimateStrip } from './ScanCycleAndPreview';
 import { cyclePaths, parseCycleDraft } from './scanCycleDraft';
@@ -487,6 +488,7 @@ export function MethodEditorWorkspace({
     : !detail.acquisitionType
       ? offlineExecutionMessage
       : alreadyPublishedUnchanged ? `当前草稿已发布为 V${latestPublishedRevNumber}`
+        : processingHasPeakThresholdPair(fields.processing) ? '独立的吸光度和透射率峰阈值只支持草稿和预览，不能发布。'
         : processingExecutionUnavailable ? '已启用的处理步骤仅支持编辑，暂不能发布。' : '';
 
   function focusIssue(issue: MethodEditorIssue) {
@@ -1105,6 +1107,7 @@ export function MethodEditorWorkspace({
               onFormulaSelectionLost={controller.invalidateEquationText}
               revision={detail.processingRevision}
               previewPorts={timeDrive || thermal ? undefined : previewPorts}
+              scanPeakThresholdPairVersion={capabilities.scanPeakThresholdPairVersion}
               range={timeDrive ? (timeSchedule ? [0, timeSchedule.duration] : undefined) : !wavelengthProgram && !thermal && fields.startWavelengthInput.trim() && fields.endWavelengthInput.trim() &&
                 Number.isFinite(Number(fields.startWavelengthInput)) && Number.isFinite(Number(fields.endWavelengthInput))
                 ? [Math.min(Number(fields.startWavelengthInput), Number(fields.endWavelengthInput)),

@@ -369,3 +369,64 @@ describe('processing configuration', () => {
     expect(onChange.mock.lastCall?.[0].postProcessChain[0].dependsOn).toEqual([second.id]);
   });
 });
+
+
+describe('versioned Peak Table thresholds', () => {
+  it('adds both defaults in one explicit Scan edit and preserves the raw dormant threshold', async () => {
+    const user = userEvent.setup();
+    const created = newProcessingStep('PeakTable', [], undefined, [380, 780]);
+    const peak = { ...created, parameters: { ...created.parameters, threshold: '1.2300e-1' } };
+    const onChange = vi.fn<(value: ProcessingConfiguration) => void>();
+    function View() {
+      const [value, setValue] = useState<ProcessingConfiguration>({ preProcessChain: [peak], postProcessChain: [] });
+      return <ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
+        scanPeakThresholdPairVersion={1} value={value} onChange={next => { setValue(next); onChange(next); }} fieldErrors={{}} />;
+    }
+    render(<View />);
+    expect(screen.getByRole('textbox', { name: 'Peak threshold (current Y unit)' })).toHaveValue('1.2300e-1');
+    expect(onChange).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Use separate A and %T thresholds' }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({
+      preProcessChain: [{ ...peak, parameters: { ...peak.parameters, thresholdA: '0.1', thresholdT: '1' } }], postProcessChain: [],
+    });
+    expect(screen.getByRole('textbox', { name: 'Peak threshold (A)' })).toHaveValue('0.1');
+    const t = screen.getByRole('textbox', { name: 'Peak threshold (%T)' });
+    expect(t).toHaveValue('1');
+    expect(screen.getByRole('textbox', { name: 'Legacy threshold (unused)' })).toHaveAttribute('readonly');
+    expect(screen.queryByRole('button', { name: 'Use separate A and %T thresholds' })).not.toBeInTheDocument();
+    await user.clear(t);
+    await user.type(t, '1e-');
+    expect(t).toHaveValue('1e-');
+    expect(onChange.mock.lastCall?.[0].preProcessChain[0].parameters).toMatchObject({
+      threshold: '1.2300e-1', thresholdA: '0.1', thresholdT: '1e-',
+    });
+  });
+
+  it('does not opt in without Scan capability and keeps an existing partial pair read-only and locatable', async () => {
+    const user = userEvent.setup();
+    const peak = newProcessingStep('PeakTable', [], undefined, [380, 780]);
+    const onChange = vi.fn();
+    const value = { preProcessChain: [peak], postProcessChain: [] };
+    const props = { chain: 'preProcessChain' as const, label: 'Processing', value, onChange, fieldErrors: {} };
+    const view = render(<ProcessingChainSection {...props} methodType="TimeDrive" scanPeakThresholdPairVersion={1} />);
+    expect(screen.queryByRole('button', { name: 'Use separate A and %T thresholds' })).not.toBeInTheDocument();
+    view.rerender(<ProcessingChainSection {...props} methodType="Scan" />);
+    expect(screen.queryByRole('button', { name: 'Use separate A and %T thresholds' })).not.toBeInTheDocument();
+    const path = 'configuration.processing.preProcessChain[0].parameters.thresholdT';
+    const partial = { ...value, preProcessChain: [{ ...peak, parameters: { ...peak.parameters, thresholdA: '0.1200' } }] };
+    const locate = { path, target: { kind: 'step' as const, id: peak.id, field: 'parameters.thresholdT' } };
+    view.rerender(<ProcessingChainSection {...props} methodType="Scan" value={partial}
+      fieldErrors={{ [path]: 'A transmittance threshold is required.' }} locate={locate} />);
+    const a = screen.getByRole('textbox', { name: 'Peak threshold (A)' });
+    const t = screen.getByRole('textbox', { name: 'Peak threshold (%T)' });
+    expect(a).toHaveValue('0.1200');
+    expect(t).toHaveValue('');
+    expect(t).toHaveFocus();
+    expect(t).toHaveAccessibleDescription('A transmittance threshold is required.');
+    expect(a).toHaveAttribute('readonly');
+    expect(t).toHaveAttribute('readonly');
+    await user.type(t, '2');
+    expect(t).toHaveValue('');
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});

@@ -12,7 +12,8 @@ internal static partial class SpectralFilters
 
     public static SpectralPreviewResult Preview(IReadOnlyList<SpectralPreviewPoint> input,
         IReadOnlyList<SpectralPreviewStep> steps, Guid? through, CancellationToken ct,
-        string? xUnit, string? yUnit, IReadOnlyDictionary<Guid, SpectralPreviewReferenceInput>? references, string? verifiedDatasetName)
+        string? xUnit, string? yUnit, IReadOnlyDictionary<Guid, SpectralPreviewReferenceInput>? references, string? verifiedDatasetName,
+        bool allowPeakThresholdPair = false)
     {
         if (input.Count is 0 or > SpectralFilterPreview.MaxInputPoints ||
             input.Any(point => point.Y is not { } y || !double.IsFinite(y) || !double.IsFinite(point.X)))
@@ -21,6 +22,10 @@ internal static partial class SpectralFilters
             return Failure("PreviewStepLimit", $"Preview accepts at most {MaxSteps} steps.");
         if (through is not null && !steps.Any(step => step.Id == through))
             return Failure("PreviewStepNotFound", "The selected step is not in this processing chain.", through);
+
+        // Do not expose the opt-in through the existing unversioned preview, including skipped steps.
+        if (!allowPeakThresholdPair && steps.FirstOrDefault(HasPeakThresholdPair) is { } gatedStep)
+            return Failure("PreviewInvalidParameter", "Separate peak thresholds are not available in this preview.", gatedStep.Id);
 
         IReadOnlyList<SpectralPreviewPoint> current = input;
         SpectralTransformTrace? trace = null;
@@ -42,10 +47,25 @@ internal static partial class SpectralFilters
                 return Failure("PreviewInvalidDependency", "A dependency must point to an earlier available step.", step.Id);
 
             previous.Add(step.Id, step.Enabled);
+            (double A, double PercentT)? peakThresholds = null;
+            if (HasPeakThresholdPair(step))
+            {
+                if (step.Type != "PeakTable")
+                    return Failure("PreviewInvalidParameter", "Separate peak thresholds belong to a peak table.", step.Id);
+                if (step.Parameters.TryGetValue("threshold", out var dormant) &&
+                    (dormant is null || dormant.Length > 100 || dormant.Any(char.IsControl)))
+                    return Failure("PreviewInvalidPeakTableParameter", "The dormant legacy threshold contains unsupported text.", step.Id);
+                if (!TryReadExactPeakThreshold(step.Parameters.GetValueOrDefault("thresholdA"), 10, out var a))
+                    return Failure("PreviewInvalidPeakTableParameter", "thresholdA must be from 0.00001 to 10 A.", step.Id);
+                if (!TryReadExactPeakThreshold(step.Parameters.GetValueOrDefault("thresholdT"), 100, out var percentT))
+                    return Failure("PreviewInvalidPeakTableParameter", "thresholdT must be from 0.00001 to 100 %T.", step.Id);
+                peakThresholds = (a, percentT);
+            }
             if (step.Enabled)
             {
                 var parameters = step.Parameters;
-                if (parameters.Count > SpectralFilterPreview.MaxParameters(step.Type))
+                var maxParameters = peakThresholds is not null ? 15 : SpectralFilterPreview.MaxParameters(step.Type);
+                if (parameters.Count > maxParameters)
                     return Failure("PreviewInvalidParameter", "Too many spectral filter parameters.", step.Id);
                 try
                 {
@@ -66,7 +86,7 @@ internal static partial class SpectralFilters
                         if (step.Type == "PeakTable")
                         {
                             if (peak is not null) return Failure("PreviewDuplicatePeakTable", "Only one peak table is allowed.", step.Id);
-                            var result = PreviewPeakTable(trace, step);
+                            var result = PreviewPeakTable(trace, step, peakThresholds);
                             if (result.Issue is { } peakIssue) return Failure(peakIssue.Code, peakIssue.Message, step.Id);
                             peak = result.Output;
                         }

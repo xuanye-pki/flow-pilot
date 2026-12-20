@@ -2,6 +2,7 @@ import { ApiError, ProtocolError, requireData, TransportError } from '../../infr
 import { createApiClient, type ApiHttpClient } from '../../infrastructure/http/client';
 import type { components, operations } from '../../infrastructure/http/generated/schema';
 import { serializeScanningQuantDraft } from './scanningQuantDraft';
+import { peakThresholdHeaders, peakThresholdVersionHeader, processingHasPeakThresholdPair } from './processing/peakThresholdPair';
 
 type Schemas = components['schemas'];
 
@@ -72,10 +73,23 @@ export class MethodCommandError extends Error {
   }
 }
 
-async function runMethodCommand<T>(request: Promise<{ data?: T }>): Promise<T> {
+function readAcknowledgedMethod(
+  { data, response }: { data?: WavelengthScanMethodDetail; response?: Response }, requiresPair = false,
+): WavelengthScanMethodDetail {
+  const detail = requireData(data);
+  if ((requiresPair || processingHasPeakThresholdPair(detail.configuration?.processing)) &&
+      response?.headers.get(peakThresholdVersionHeader) !== '1') {
+    throw new ProtocolError('This server cannot confirm support for separate peak thresholds.');
+  }
+  return detail;
+}
+
+async function runMethodCommand<T>(
+  request: Promise<{ data?: T; response?: Response }>,
+  read: (result: { data?: T; response?: Response }) => T = ({ data }) => requireData(data),
+): Promise<T> {
   try {
-    const { data } = await request;
-    return requireData(data);
+    return read(await request);
   } catch (error) {
     if (error instanceof ApiError) {
       const extensions = error.problem?.extensions;
@@ -125,20 +139,31 @@ async function withReceipt<T>(write: () => Promise<T>, readOriginal: () => Promi
 }
 
 const preparationHeaders = { 'X-FlowPilot-Quant-Preparation': '1', 'X-FlowPilot-Quant-Dilution': '1' };
+const methodEditorHeaders = { ...preparationHeaders, ...peakThresholdHeaders };
 
 export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
-  const getCreateReceipt = (requestId: string) =>
-    runMethodCommand(http.GET('/api/methods/commands/create/{requestId}', { headers: preparationHeaders, params: { path: { requestId } } }));
+  const getCreateReceipt = (requestId: string, requiresPair = false) =>
+    runMethodCommand(http.GET('/api/methods/commands/create/{requestId}', { headers: methodEditorHeaders, params: { path: { requestId } } }),
+      (result) => readAcknowledgedMethod(result, requiresPair));
   const getPublishReceipt = (requestId: string) =>
     runMethodCommand(http.GET('/api/methods/commands/publish/{requestId}', { params: { path: { requestId } } }));
+
+  const getCapabilities = async (): Promise<Lambda35PeakCapabilities> => {
+    const { data } = await http.GET('/api/methods/capabilities/lambda35-peak', { headers: peakThresholdHeaders });
+    return requireData(data);
+  };
+  async function requirePeakThresholdCapability() {
+    const capabilities = await getCapabilities();
+    if (capabilities.scanPeakThresholdPairVersion !== 1) {
+      throw new MethodCommandError(400, 'MethodPeakThresholdsClientUnsupported',
+        'This server cannot save drafts with separate peak thresholds.');
+    }
+  }
 
   return {
     getCreateReceipt,
     getPublishReceipt,
-    getCapabilities: async (): Promise<Lambda35PeakCapabilities> => {
-      const { data } = await http.GET('/api/methods/capabilities/lambda35-peak');
-      return requireData(data);
-    },
+    getCapabilities,
     getReferenceScanProfile: async (instrumentModel: string): Promise<ReferenceScanProfile> =>
       runMethodCommand(http.GET('/api/methods/capabilities/reference-scan', { params: { query: { instrumentModel } } })),
     list: async (query?: string): Promise<WavelengthScanMethodSummary[]> => {
@@ -170,34 +195,46 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
       runMethodCommand(http.DELETE('/api/methods/{methodId}', { params: { path: { methodId } }, body })),
     moveMethod: async (methodId: string, folderId: string | null, expectedLibraryVersion: number): Promise<WavelengthScanMethodSummary> =>
       runMethodCommand(http.PUT('/api/methods/{methodId}/folder', { params: { path: { methodId } }, body: { folderId, expectedLibraryVersion } })),
-    create: async (payload: CreateMethodPayload): Promise<WavelengthScanMethodDetail> =>
-      withReceipt(
-        () => runMethodCommand(http.POST('/api/methods', { headers: preparationHeaders, body: payload, bodySerializer: () => serializeScanningQuantDraft(payload) })),
-        () => getCreateReceipt(payload.requestId),
-      ),
-    getMethod: async (methodId: string): Promise<WavelengthScanMethodDetail> => {
-      const { data } = await http.GET('/api/methods/{methodId}', { headers: preparationHeaders, params: { path: { methodId } } });
-      return requireData(data);
+    create: async (payload: CreateMethodPayload): Promise<WavelengthScanMethodDetail> => {
+      const requiresPair = processingHasPeakThresholdPair(payload.configuration?.processing);
+      if (requiresPair) await requirePeakThresholdCapability();
+      return withReceipt(
+        () => runMethodCommand(http.POST('/api/methods', { headers: methodEditorHeaders, body: payload, bodySerializer: () => serializeScanningQuantDraft(payload) }),
+          (result) => readAcknowledgedMethod(result, requiresPair)),
+        () => getCreateReceipt(payload.requestId, requiresPair),
+      );
     },
-    saveDraft: async (methodId: string, payload: SaveMethodDraftPayload): Promise<WavelengthScanMethodDetail> =>
-      runMethodCommand(http.PUT('/api/methods/{methodId}/draft', {
-        headers: preparationHeaders, params: { path: { methodId } },
+    getMethod: async (methodId: string): Promise<WavelengthScanMethodDetail> =>
+      runMethodCommand(http.GET('/api/methods/{methodId}', { headers: methodEditorHeaders, params: { path: { methodId } } }),
+        readAcknowledgedMethod),
+    saveDraft: async (methodId: string, payload: SaveMethodDraftPayload, existingPair = false): Promise<WavelengthScanMethodDetail> => {
+      const requiresPair = existingPair || processingHasPeakThresholdPair(payload.configuration?.processing);
+      if (requiresPair) await requirePeakThresholdCapability();
+      return runMethodCommand(http.PUT('/api/methods/{methodId}/draft', {
+        headers: methodEditorHeaders, params: { path: { methodId } },
         body: payload, bodySerializer: () => serializeScanningQuantDraft(payload),
-      })),
-    validate: async (methodId: string, payload: ValidateMethodPayload): Promise<MethodValidationResult> =>
-      methodId
-        ? runMethodCommand(http.POST('/api/methods/{methodId}/validate', {
-            headers: preparationHeaders, params: { path: { methodId } }, body: payload, bodySerializer: () => serializeScanningQuantDraft(payload),
-          }))
-        : runMethodCommand(http.POST('/api/methods/validate', { headers: preparationHeaders, body: payload, bodySerializer: () => serializeScanningQuantDraft(payload) })),
+      }), (result) => readAcknowledgedMethod(result, requiresPair));
+    },
+    validate: async (methodId: string, payload: ValidateMethodPayload): Promise<MethodValidationResult> => {
+      const options = { headers: methodEditorHeaders, body: payload, bodySerializer: () => serializeScanningQuantDraft(payload) };
+      return runMethodCommand(methodId
+        ? http.POST('/api/methods/{methodId}/validate', { ...options, params: { path: { methodId } } })
+        : http.POST('/api/methods/validate', options), ({ data, response }) => {
+          if (processingHasPeakThresholdPair(payload.configuration?.processing) &&
+              response?.headers.get(peakThresholdVersionHeader) !== '1') {
+            throw new ProtocolError('This server cannot validate drafts with separate peak thresholds.');
+          }
+          return requireData(data);
+        });
+    },
     previewScan: async (payload: ValidateMethodPayload, signal: AbortSignal): Promise<MethodValidationResult> =>
       runMethodCommand(http.POST('/api/methods/validate', { body: payload, signal, bodySerializer: () => serializeScanningQuantDraft(payload) })),
     previewCalibration: async (payload: ValidateMethodPayload, signal: AbortSignal): Promise<MethodValidationResult> =>
-      runMethodCommand(http.POST('/api/methods/validate', { headers: preparationHeaders, body: payload, signal, bodySerializer: () => serializeScanningQuantDraft(payload) })),
+      runMethodCommand(http.POST('/api/methods/validate', { headers: methodEditorHeaders, body: payload, signal, bodySerializer: () => serializeScanningQuantDraft(payload) })),
     publish: async (methodId: string, expectedDraftVersion: number, requestId: string): Promise<WavelengthScanMethodRevision> =>
       withReceipt(
         () => runMethodCommand(http.POST('/api/methods/{methodId}/revisions', {
-          headers: preparationHeaders, params: { path: { methodId } }, body: { expectedDraftVersion, requestId },
+          headers: methodEditorHeaders, params: { path: { methodId } }, body: { expectedDraftVersion, requestId },
         })),
         () => getPublishReceipt(requestId),
       ),

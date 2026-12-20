@@ -337,13 +337,18 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         return issue is null ? PeltierDecimalWire.Read(normalized, peltier) : (normalized, issue);
     }
 
-    public MethodValidationResult ValidateDraft(ValidateMethodDraftRequest request, MethodPreparationSupport preparationSupport = MethodPreparationSupport.None)
+    private static readonly MethodValidationIssue PeakThresholdPairClientIssue = new(
+        "configuration.processing", MethodPeakThresholdPair.ClientUnsupportedCode, MethodPeakThresholdPair.ClientUnsupportedMessage);
+
+    public MethodValidationResult ValidateDraft(ValidateMethodDraftRequest request, MethodPreparationSupport preparationSupport = MethodPreparationSupport.None, bool allowPeakThresholdPair = false)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (request.Configuration is { SampleTemplate: { } template } &&
             MethodSamplePreparationRules.ClientIssue(template, preparationSupport) is { } unsupported)
             return new(false, null, null, [unsupported]);
         var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText, request.ScanningQuantDecimalText, request.ThermalDecimalText, request.SipperDecimalText, request.AutoSamplerDecimalText, request.PeltierDecimalText);
+        if (!allowPeakThresholdPair && configuration is { } submitted && MethodPeakThresholdPair.HasAny(submitted.Processing))
+            return new(false, null, null, [PeakThresholdPairClientIssue]);
         return precisionIssue is null
             ? MethodConfigurationRules.Validate(request.Name?.Trim(), request.Description?.Trim(), configuration)
             : new(false, null, null, [precisionIssue]);
@@ -388,7 +393,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
     }
 
     public async Task<CreateWavelengthScanMethodResult> CreateAsync(CreateMethodDraftRequest request, CancellationToken ct = default, string? updatedBy = null,
-        MethodVerifiedPrincipal? principal = null, MethodPreparationSupport preparationSupport = MethodPreparationSupport.None)
+        MethodVerifiedPrincipal? principal = null, MethodPreparationSupport preparationSupport = MethodPreparationSupport.None, bool allowPeakThresholdPair = false)
     {
         if (request.Configuration is { SampleTemplate: { } template } &&
             MethodSamplePreparationRules.ClientIssue(template, preparationSupport) is { } unsupported)
@@ -400,6 +405,8 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         var description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
         var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText, request.ScanningQuantDecimalText, request.ThermalDecimalText, request.SipperDecimalText, request.AutoSamplerDecimalText, request.PeltierDecimalText);
         if (precisionIssue is not null) return new(Issues: [precisionIssue]);
+        if (!allowPeakThresholdPair && configuration is { } submitted && MethodPeakThresholdPair.HasAny(submitted.Processing))
+            return new(Issues: [PeakThresholdPairClientIssue]);
         var origin = request.Origin;
         var newFolder = request.NewFolder is { } proposed ? proposed with { Name = proposed.Name?.Trim() } : null;
         // Legacy first-save receipt comparison requires the original JSON shape when no C5 options were supplied.
@@ -448,7 +455,8 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         if (!validation.IsValid)
             return new(Issues: validation.Issues);
 
-        var destination = await PrepareCreationAsync(connection, transaction, request.FolderId, newFolder, origin, configuration, ct);
+        var destination = await PrepareCreationAsync(connection, transaction, request.FolderId, newFolder, origin,
+            configuration, allowPeakThresholdPair, ct);
         if (destination.Error is { } error) return error;
 
         var identity = await connection.QuerySingleAsync<NewMethodIdentity>(new CommandDefinition(
@@ -534,7 +542,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         SaveMethodDraftRequest request,
         CancellationToken ct = default,
         string? updatedBy = null,
-        MethodPreparationSupport preparationSupport = MethodPreparationSupport.None)
+        MethodPreparationSupport preparationSupport = MethodPreparationSupport.None, bool allowPeakThresholdPair = false)
     {
         if (request.Configuration is { SampleTemplate: { } template } &&
             MethodSamplePreparationRules.ClientIssue(template, preparationSupport) is { } unsupported)
@@ -544,6 +552,8 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         var normalizedDescription = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
         var (configuration, precisionIssue) = ReadDecimalWire(request.Configuration, request.WavelengthDecimalText, request.TimeDriveDecimalText, request.ScanningQuantDecimalText, request.ThermalDecimalText, request.SipperDecimalText, request.AutoSamplerDecimalText, request.PeltierDecimalText);
         if (precisionIssue is not null) return new(Issues: [precisionIssue]);
+        if (!allowPeakThresholdPair && configuration is { } submitted && MethodPeakThresholdPair.HasAny(submitted.Processing))
+            return new(Issues: [PeakThresholdPairClientIssue]);
         var validation = MethodConfigurationRules.Validate(normalizedName, normalizedDescription, configuration, draftOnly: true);
         if (!validation.IsValid)
         {
@@ -556,16 +566,23 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         // preparation marker is intact. The expected-version predicate still guards the write
         // against a concurrent opt-in after this check.
         var omittedPreparation = configuration.SampleTemplate?.PreparationMode is null;
-        if ((configuration is ScanningQuantMethodConfiguration or WavelengthQuantMethodConfiguration)
-            && (omittedPreparation || preparationSupport < MethodPreparationSupport.DissolvedAndDilution))
+        var checkPreparation = (configuration is ScanningQuantMethodConfiguration or WavelengthQuantMethodConfiguration)
+            && (omittedPreparation || preparationSupport < MethodPreparationSupport.DissolvedAndDilution);
+        var checkPeakThresholdPair = configuration is ScanMethodConfiguration && !allowPeakThresholdPair;
+        if (checkPreparation || checkPeakThresholdPair)
         {
             var current = await ReadMethodRowAsync(connection, methodId, ct);
-            if (current is { ArchivedAtUtc: null } && current.DraftVersion == request.ExpectedDraftVersion &&
-                Deserialize<MethodConfiguration>(current.DraftConfigurationJson).SampleTemplate is { RequiresPreparationClient: true } currentTemplate)
+            if (current is { ArchivedAtUtc: null } && current.DraftVersion == request.ExpectedDraftVersion)
             {
-                var issue = MethodSamplePreparationRules.ClientIssue(currentTemplate, preparationSupport);
-                if (issue is not null) return new(Issues: [issue]);
-                if (omittedPreparation) return new(Issues: [MethodSamplePreparationRules.MissingMarker]);
+                var saved = Deserialize<MethodConfiguration>(current.DraftConfigurationJson);
+                if (checkPeakThresholdPair && MethodPeakThresholdPair.HasAny(saved.Processing))
+                    return new(Issues: [PeakThresholdPairClientIssue]);
+                if (checkPreparation && saved.SampleTemplate is { RequiresPreparationClient: true } currentTemplate)
+                {
+                    var issue = MethodSamplePreparationRules.ClientIssue(currentTemplate, preparationSupport);
+                    if (issue is not null) return new(Issues: [issue]);
+                    if (omittedPreparation) return new(Issues: [MethodSamplePreparationRules.MissingMarker]);
+                }
             }
         }
 
@@ -633,7 +650,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         Guid methodId,
         ValidateMethodDraftRequest? request = null,
         CancellationToken ct = default,
-        MethodPreparationSupport preparationSupport = MethodPreparationSupport.None)
+        MethodPreparationSupport preparationSupport = MethodPreparationSupport.None, bool allowPeakThresholdPair = false)
     {
         await using var connection = new NpgsqlConnection(connectionString);
         var row = await ReadMethodRowAsync(connection, methodId, ct);
@@ -644,6 +661,8 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         }
 
         var saved = Deserialize<MethodConfiguration>(row.DraftConfigurationJson);
+        if (!allowPeakThresholdPair && MethodPeakThresholdPair.HasAny(saved.Processing))
+            return new(false, null, null, [PeakThresholdPairClientIssue]);
         if (saved.SampleTemplate is { RequiresPreparationClient: true } savedTemplate)
         {
             if (MethodSamplePreparationRules.ClientIssue(savedTemplate, preparationSupport) is { } unsupported)
@@ -655,7 +674,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             return MethodConfigurationRules.Validate(row.Name, row.Description, saved);
         if (request.Configuration?.Type != saved.Type || request.Configuration.InstrumentModel != saved.InstrumentModel)
             return new(false, null, null, [new("configuration", "MethodConfigurationIdentityMismatch", "已保存方法的仪器型号和方法类型不能更改。")]);
-        return ValidateDraft(request, preparationSupport);
+        return ValidateDraft(request, preparationSupport, allowPeakThresholdPair);
     }
 
     public async Task<PublishWavelengthScanMethodResult> PublishAsync(
@@ -722,6 +741,9 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         }
 
         var draftConfiguration = Deserialize<MethodConfiguration>(methodRow.DraftConfigurationJson);
+        if (MethodPeakThresholdPair.HasAny(draftConfiguration.Processing))
+            return new(Issues: [new("configuration.processing", "MethodPeakThresholdsExecutionUnavailable",
+                "独立的吸光度和透射率峰阈值仅支持草稿和预览，不能发布为可执行方法。")]);
         if (draftConfiguration is ScanMethodConfiguration { Cycles.Count: > 1 })
             return new(Issues: [new("configuration.cycles.count", "MethodCycleExecutionUnavailable",
                 "多周期扫描仅支持草稿编辑和预估，不能发布为可执行方法。")]);

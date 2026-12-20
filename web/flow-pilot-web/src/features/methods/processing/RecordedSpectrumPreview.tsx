@@ -12,6 +12,7 @@ import type { components } from '../../../infrastructure/http/generated/schema';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
 import type { ProcessingStep } from './processingChains';
 import { formatPeakNumber } from './peakTablePrecision';
+import { hasPeakThresholdPair, peakThresholdHeaders, peakThresholdVersionHeader } from './peakThresholdPair';
 
 type PreviewResponse = components['schemas']['MethodProcessingPreviewResponse'];
 type PreviewPoint = components['schemas']['SpectralPreviewPoint'];
@@ -84,7 +85,13 @@ export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
     setPreview(undefined);
     setHighlighted(undefined);
     try {
-      const { data } = await api.POST('/api/methods/processing-preview', { body });
+      const usesThresholdPair = steps.some(hasPeakThresholdPair);
+      const { data, response } = await api.POST('/api/methods/processing-preview', usesThresholdPair
+        ? { body, headers: peakThresholdHeaders }
+        : { body });
+      if (usesThresholdPair && response?.headers.get(peakThresholdVersionHeader) !== '1') {
+        throw new Error('This server cannot preview separate peak thresholds.');
+      }
       setPreview({ key, data: requireData(data) });
     } catch (error) {
       setPreview({ key, error: error instanceof Error ? error.message : 'Spectrum preview failed.' });

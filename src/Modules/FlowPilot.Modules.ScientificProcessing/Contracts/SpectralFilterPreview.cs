@@ -40,4 +40,12 @@ public static class SpectralFilterPreview
         string? xUnit = null, string? yUnit = null,
         IReadOnlyDictionary<Guid, SpectralPreviewReferenceInput>? references = null, string? verifiedDatasetName = null) =>
         SpectralFilters.Preview(input, steps, throughStepId, ct, xUnit, yUnit, references, verifiedDatasetName);
+
+    /// <summary>Version 1 opt-in for a recorded-spectrum editor preview only.</summary>
+    public static SpectralPreviewResult CalculateWithPeakThresholdPair(IReadOnlyList<SpectralPreviewPoint> input,
+        IReadOnlyList<SpectralPreviewStep> steps, Guid? throughStepId, CancellationToken ct,
+        string xUnit, string yUnit, IReadOnlyDictionary<Guid, SpectralPreviewReferenceInput> references,
+        string? verifiedDatasetName) =>
+        SpectralFilters.Preview(input, steps, throughStepId, ct, xUnit, yUnit, references, verifiedDatasetName,
+            allowPeakThresholdPair: true);
 }
