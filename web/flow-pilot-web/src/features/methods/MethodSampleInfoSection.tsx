@@ -133,7 +133,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   const issueTarget = locate?.target;
   const issueGridColumn = inspectorActive && !readOnly && issueTarget?.kind === 'row'
     && issueTarget.id === rowId && issueTarget.id === row?.id
-    ? displayColumns.find((item) => configurableSampleColumn(item)
+    ? displayColumns.find((item) => (configurableSampleColumn(item) || item.id === SAMPLE_TEMPERATURE)
       && issueTarget.field === (item.custom ? `values.${item.id}` : item.id)
       && !(dissolved && item.id === 'concentration'))
     : undefined;

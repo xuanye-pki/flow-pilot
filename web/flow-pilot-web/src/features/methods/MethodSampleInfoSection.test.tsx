@@ -338,15 +338,26 @@ describe('Method Sample Info', () => {
     const path = `${SAMPLE_PATH}.rows[0].targetTemperatureCOverride`;
     const editor = render(<MethodSampleInfoSection value={value} methodType="Scan" onChange={change} />);
     expect(screen.queryByRole('columnheader', { name: '样品目标温度 (°C)' })).not.toBeInTheDocument();
+    const gridLocate = () => screen.queryByRole('button', { name: '在表格中定位' });
+    expect(gridLocate()).not.toBeInTheDocument();
     editor.rerender(<MethodSampleInfoSection value={value} methodType="Scan" targetTemperature={25}
       onChange={change} locate={{ path, target: { kind: 'row', id: row.id, field: 'targetTemperatureCOverride' } }} />);
     const input = screen.getByRole('textbox', { name: '样品目标温度 (°C)' });
     expect(input).toHaveFocus();
     expect(input).toHaveValue('37 invalid');
+    expect(gridLocate()).toBeEnabled();
+    expect(change).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: '0' } });
     expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ rows: [expect.objectContaining({ targetTemperatureCOverride: '0' })] }));
     fireEvent.change(input, { target: { value: '默认' } });
     expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ rows: [expect.objectContaining({ targetTemperatureCOverride: null })] }));
+    const locate = { path, target: { kind: 'row', id: row.id, field: 'targetTemperatureCOverride' } } as const;
+    change.mockClear();
+    editor.rerender(<MethodSampleInfoSection value={value} methodType="Scan" targetTemperature={25} locate={locate} />);
+    expect(gridLocate()).not.toBeInTheDocument();
+    editor.rerender(<MethodSampleInfoSection value={value} methodType="Scan" locate={locate} onChange={change} />);
+    expect(gridLocate()).not.toBeInTheDocument();
+    expect(change).not.toHaveBeenCalled();
   });
 
   it('locates an AutoSampler row error by UUID and keeps raw override visible without replacing explicit zero', () => {
