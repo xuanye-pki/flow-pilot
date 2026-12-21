@@ -22,6 +22,42 @@ public sealed class MethodEquationGeometryTests
         Assert.Equal("nm", result.Unit);
     }
 
+    [Theory]
+    [InlineData("Tcalc([curve], 400, 600, 1.5, 4)", 1.6, "µm")]
+    [InlineData("Tcalc([curve], 600, 400, 1.5, 4, 30)", 1.697056274847714, "µm")]
+    [InlineData("Ri([curve], 600, 400, 1.6, 4)", 1.5, null)]
+    [InlineData("Ri([curve], 400, 600, 1.697056274847714, 4, 30)", 1.5, null)]
+    public void FringePairMatchesPinnedFormula(string formula, double expected, string? unit)
+    {
+        var result = Evaluate(formula, new("nm", "A", [new(250, 2)]));
+        Assert.Equal("Ready", result.State);
+        Assert.Equal(expected, result.Scalar!.Value, precision: 12);
+        Assert.Equal(unit, result.Unit);
+    }
+
+    [Theory]
+    [InlineData("Ri([curve], 400, 600, 1e-200, 4)", 2.4e200)]
+    [InlineData("Tcalc([curve], 400, 600, 1e200, 4)", 2.4e-200)]
+    [InlineData("Tcalc([curve], -1e308, 1e308, 1e308, 4)", -.001)]
+    public void FringePairAvoidsOverflowOfFiniteSolutions(string formula, double expected)
+    {
+        var result = Evaluate(formula, new("nm", "A", [new(250, 2)]));
+        Assert.Equal("Ready", result.State);
+        Assert.Equal(1d, result.Scalar!.Value / expected, precision: 12);
+    }
+
+    [Theory]
+    [InlineData("Tcalc([curve], 1, 2, 1e308, 1e-300)")]
+    [InlineData("Ri([curve], 1, 2, 1e308, 1e-300)")]
+    public void FringePairReportsUnrepresentableNonzeroResults(string formula)
+    {
+        var spectrum = new SpectralPreviewReference("nm", "A", [new(250, 2)]);
+        var result = Evaluate(formula, spectrum);
+        Assert.Equal("Invalid", result.State);
+        Assert.Equal("SpectrumFringeUnderflow", result.Diagnostic!.Code);
+        Assert.Null(result.Scalar);
+    }
+
     [Fact]
     public void SpectrumGeometryDoesNotAdmitNumericPowerSyntax()
     {

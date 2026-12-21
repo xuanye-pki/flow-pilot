@@ -84,7 +84,7 @@ internal static class NumericMethodEquation
     {
         if (tree is not Call call || !NumericEquationCatalog.ByName.TryGetValue(call.Name, out var function) ||
             function.Name is not ("Npts" or "Start" or "End" or "Interval" or "Yval" or "Index" or "Ymax" or "Ymin" or "XYmax" or "XYmin" or
-                "Area" or "Xval" or "Height" or "MaxHt" or "MetaD" or "Trend" or "RCoeff" or "YShift" or "Mean" or "SD" or "RMS" or "PeakX"))
+                "Area" or "Xval" or "Height" or "MaxHt" or "MetaD" or "Trend" or "RCoeff" or "YShift" or "Mean" or "SD" or "RMS" or "PeakX" or "Tcalc" or "Ri"))
             throw Error(tree.Span, "SpectrumGeometrySignatureUnavailable",
                 "Use one supported call with an explicit spectrum operand.", "Unsupported");
         var length = call.Arguments.Length;
@@ -94,6 +94,9 @@ internal static class NumericMethodEquation
         if (function.Name == "PeakX" && length is 6 or 7)
             throw Error(call.Span, "SpectrumPeakExtendedArgumentsUnavailable",
                 "The preview has no verified meaning for the sixth and seventh PeakX arguments.", "Unsupported");
+        if ((function.Name is "Tcalc" or "Ri") && length is 7 or 8)
+            throw Error(call.Span, "SpectrumFringeExtendedArgumentsUnavailable",
+                "The preview has no verified meaning for arguments after the angle.", "Unsupported");
         var (validArity, hint) = function.Name switch
         {
             "Ymax" or "Ymin" or "XYmax" or "XYmin" or "Trend" or "RCoeff" or "Mean" => (length is 1 or 3, "a spectrum and either both wavelength limits or neither"),
@@ -106,6 +109,8 @@ internal static class NumericMethodEquation
             "Xval" => (length is 2 or 4 or 5, "a spectrum and an ordinate, optionally both wavelength limits and a direction flag"),
             "Height" => (length is >= 2 and <= 4, "a spectrum, a wavelength and up to two baseline anchors"),
             "MaxHt" => (length is >= 3 and <= 5, "a spectrum, both wavelength limits and up to two baseline anchors"),
+            "Tcalc" or "Ri" => (length is 5 or 6,
+                "a spectrum, both wavelengths, a refractive index or film thickness, fringe count and an optional angle in degrees"),
             _ => (length == 1, "one spectrum operand"),
         };
         if (!validArity)
@@ -126,6 +131,9 @@ internal static class NumericMethodEquation
                 _ => Error(variable.Span, "SpectrumGeometryInvalidPoints",
                     "Geometry requires 1–20000 complete, finite points at positive coordinates."),
             };
+
+        if (function.Name is "Tcalc" or "Ri")
+            return ReadThinFilm(call, thickness: function.Name == "Tcalc");
 
         var points = spectrum.Points;
         if (function.Name == "Index")
@@ -205,6 +213,57 @@ internal static class NumericMethodEquation
             _ => Math.Abs(points[1].X - points[0].X),
         };
         return new(null, geometry == "Npts" ? null : input.XUnit, false, Finite(result, call.Span));
+    }
+
+    private static Value ReadThinFilm(Call call, bool thickness)
+    {
+        var args = call.Arguments;
+        double Read(int i) => FiniteLiteral(args[i]) is double value && double.IsFinite(value)
+            ? value : throw Error(args[i].Span, "SpectrumFringeLiteralRequired", "Enter a finite numeric thin-film parameter.");
+        var a = Read(1);
+        var b = Read(2);
+        var property = Read(3);
+        var fringes = Read(4);
+        var angle = args.Length == 6 ? Read(5) : 0;
+        if (a == b)
+            throw Error(args[2].Span, "SpectrumFringeWavelengthsEqual", "Enter two distinct wavelengths.");
+        if (fringes <= 0)
+            throw Error(args[4].Span, "SpectrumFringeCountInvalid", "Enter a positive fringe count.");
+
+        var sin = Math.Abs(Math.Sin((angle % 360) * (Math.PI / 180)));
+        var index = Math.Abs(property);
+        if (thickness ? index <= sin : property <= 0)
+            throw Error(args[3].Span, "SpectrumFringePropertyInvalid", thickness
+                ? "The refractive index magnitude must exceed the absolute sine of the angle."
+                : "Enter a positive film thickness.");
+        // Factor n² - sin²(theta) without squaring a potentially large index.
+        var divisor = thickness ? index * Math.Sqrt(((index - sin) / index) * (1 + sin / index)) : property;
+        var lo = Math.Min(a, b);
+        var hi = Math.Max(a, b);
+        var delta = hi - lo;
+        var deltaExponent = 0;
+        if (double.IsPositiveInfinity(delta))
+        {
+            delta = hi / 2 - lo / 2;
+            deltaExponent = 1;
+        }
+        var ratio = lo == 0 || hi == 0 ? 0 : ScaledFringeRatio(fringes, lo, hi, delta, divisor, deltaExponent);
+        if (lo != 0 && hi != 0 && ratio == 0 && (thickness || sin == 0))
+            throw Error(call.Span, "SpectrumFringeUnderflow", "The thin-film result is too small to represent.");
+        return new(null, thickness ? "µm" : null, false, Finite(thickness ? ratio : double.Hypot(ratio, sin), call.Span));
+    }
+
+    private static double ScaledFringeRatio(double fringes, double lo, double hi, double delta, double divisor, int deltaExponent)
+    {
+        // Separate powers of two to avoid overflow before cancellation of the factors.
+        static double Mantissa(double value, int exponent) => Math.ScaleB(value, -exponent);
+        var f = Math.ILogB(fringes);
+        var l = Math.ILogB(lo);
+        var h = Math.ILogB(hi);
+        var d = Math.ILogB(delta);
+        var v = Math.ILogB(divisor);
+        return Math.ScaleB(Mantissa(fringes, f) * Mantissa(lo, l) * Mantissa(hi, h) /
+            (2000 * Mantissa(delta, d) * Mantissa(divisor, v)), f + l + h - d - v - deltaExponent);
     }
 
     private static double? FiniteLiteral(Node node) => node switch
