@@ -1,6 +1,7 @@
 import { consistentTimeDriveProjection, defaultTimeDrive, readTimeDriveDraft, timeDriveFieldsFromConfiguration, type TimeDriveConfiguration, type TimeDriveDecimalText, type TimeDriveFields } from './timeDriveDraft';
 import { defaultWavelengthQuant, fieldsFromWavelengthQuant, parseWavelengthQuant, type WavelengthQuantConfiguration, type WavelengthQuantFields } from './wavelengthQuantDraft';
-import { calibrationFields, defaultCalibration, parseCalibration, preparedInactiveResponsePaths, preserveInactiveCalibration, type CalibrationFields } from './calibrationDraft';
+import { calibrationFields, copyEditedCalibrationStandards, copyPreparedCalibrationModel, defaultCalibration, exactCalibrationNumber, parseCalibration, preparedInactiveResponsePaths, preserveInactiveCalibration, type CalibrationFields } from './calibrationDraft';
+import { preparedCalibrationSettingsPatch, preparedScanSettingsPatch, preparedWaveAnalysisPatch } from './preparedCopySettings';
 import { defaultScanningQuant, fieldsFromQuant, hasConsistentQuantProjection, parseScanningQuant, quantAfterSave, type ScanningQuantConfiguration, type ScanningQuantDecimalText, type ScanningQuantFields } from './scanningQuantDraft';
 import { consistentThermalProjection, defaultThermalStage, readThermalDraft, readThermalWavelength, supportsOfflineThermal, thermalDraftFrom, type ThermalConfiguration, type ThermalDecimalText, type ThermalDraftRow } from './thermalRamp';
 import { cycleFieldsFromSettings, defaultCycleFields, parseCycleDraft, type ScanCycleDraftFields } from './scanCycleDraft';
@@ -13,7 +14,7 @@ import { consistentPeltierProjection, peltierProjectionInputs, peltierTextForSet
 import { changeSamplerRows, consistentAutoSamplerProjection, samplerDraftIssues, samplerLayout, samplerTextForSettings, type AutoSamplerDecimalText, type SamplerDraftInputs } from './methodAutoSampler';
 import { consistentSipperProjection, sipperDraftIssues, sipperTextForSettings, type SipperDecimalText, type SipperDrafts } from './methodFluidics';
 import { assignSampleCells, type MethodAccessories } from './methodAccessories';
-import { dissolvedSolidUnit, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isDerivedPreparation, isQuant, requiresDilutionPreparation, samplePreparationCopyUnavailable, supportsDilutionPreparation, type EffectiveSampleConcentrations, type SamplePreparationMode, type SampleTemplate } from './methodSampleTemplate';
+import { dissolvedSolidUnit, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isCleanManualConcentration, isDerivedPreparation, isManualDormantConcentration, isQuant, requiresDilutionPreparation, samplePreparationCopyUnavailable, supportsDilutionPreparation, type EffectiveSampleConcentrations, type SamplePreparationMode, type SampleTemplate } from './methodSampleTemplate';
 import type { SampleTableDisplay } from './sampleTableDisplay';
 import { createStore } from 'zustand/vanilla';
 import { ApiError } from '../../infrastructure/http/apiError';
@@ -213,6 +214,32 @@ export interface NewMethodDraft extends DraftDestination {
   origin?: CreateMethodPayload['origin'];
 }
 
+function manualConcentrationCopyTemplate(configuration: EditableMethodConfiguration) {
+  const { sampleTemplate, processing, accessories } = configuration;
+  return (configuration.methodType === 'ScanningQuant' || configuration.methodType === 'WavelengthQuant') &&
+    configuration.instrumentModel === 'Lambda 365+' && sampleTemplate?.preparationMode === 'Concentration' &&
+    accessories == null && (processing == null || (Array.isArray(processing.preProcessChain) &&
+      !processing.preProcessChain.length && Array.isArray(processing.postProcessChain) && !processing.postProcessChain.length)) &&
+    Array.isArray(sampleTemplate.rows) &&
+    sampleTemplate.rows.every(row => row != null && row.cell == null && row.targetTemperatureCOverride == null &&
+      row.autoSampler == null && row.sipper == null) ? sampleTemplate : undefined;
+}
+
+function canCopyManualConcentration(configuration: EditableMethodConfiguration, capabilities: Lambda35PeakCapabilities | null | undefined) {
+  return capabilities?.quantManualConcentrationCopyVersion === 1 && capabilities.quantDissolvedSolidPreparationVersion === 1 &&
+    isCleanManualConcentration(manualConcentrationCopyTemplate(configuration));
+}
+
+function canCopyManualDormantConcentration(configuration: EditableMethodConfiguration, capabilities: Lambda35PeakCapabilities | null | undefined) {
+  const template = manualConcentrationCopyTemplate(configuration);
+  return capabilities?.quantManualDormantCopyVersion === 1 && capabilities.quantDissolvedSolidPreparationVersion === 1 &&
+    isManualDormantConcentration(template) && (!requiresDilutionPreparation(template) || supportsDilutionPreparation(capabilities));
+}
+
+function canCloneStagedQuant(configuration: EditableMethodConfiguration, capabilities: Lambda35PeakCapabilities | null | undefined) {
+  return canClonePreparedQuant(configuration, capabilities) || canCopyManualDormantConcentration(configuration, capabilities);
+}
+
 function canClonePreparedQuant(configuration: EditableMethodConfiguration, capabilities: Lambda35PeakCapabilities | null | undefined) {
   const { sampleTemplate, processing, accessories } = configuration;
   if ((configuration.methodType !== 'ScanningQuant' && configuration.methodType !== 'WavelengthQuant') ||
@@ -231,7 +258,75 @@ export const preparedSampleSaveAsRetryNotice =
 
 const preparedSampleSaveAsScope = '当前仅支持另存普通样品的制备输入。其他未保存的配置更改不能带入副本。';
 
-type PreparedSampleSaveAs = Pick<CreateMethodPayload, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText'>;
+type PreparedSampleSaveAs = Pick<CreateMethodPayload, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText' |
+  'preparedCalibrationEdits' | 'preparedQuantEdits' | 'preparedCalibrationModelEdits' | 'preparedWorkingCopySettingsEdits' | 'preparedCalibrationAppends'>
+  & { preparedCopyVersion?: 4 | 5 | 6 };
+type PreparedQuantPatch = Pick<PreparedSampleSaveAs, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText' |
+  'preparedQuantEdits' | 'preparedWorkingCopySettingsEdits'>;
+
+function preparedQuantPatch(base: ScanningQuantConfiguration | WavelengthQuantConfiguration, detail: EditableMethodDetail,
+  fields: MethodFormFields, saved: MethodFormFields, canCopySettings: boolean, canCopyWaveAnalysis: boolean): PreparedQuantPatch | { reason: string } {
+  if (base.methodType === 'ScanningQuant') {
+    const input = fields.scanningQuant, exact = detail.scanningQuantDecimalText;
+    if (!input || !exact || !base.quant) return { reason: preparedSampleSaveAsScope };
+    const parsed = parseScanningQuant(base, fields, input);
+    const { configuration, decimalText } = parsed;
+    if (!configuration?.quant || !decimalText) return { reason: parsed.issues[0]?.message ?? preparedSampleSaveAsScope };
+    const editComponentName = input.componentName !== saved.scanningQuant?.componentName &&
+      configuration.quant.componentName !== base.quant.componentName;
+    const editScanStart = decimalText.startWavelengthNm !== exact.startWavelengthNm;
+    const editScanEnd = decimalText.endWavelengthNm !== exact.endWavelengthNm;
+    const baseline = { ...base, acquisition: { ...base.acquisition,
+      ...(editScanStart ? { startWavelengthNm: configuration.acquisition.startWavelengthNm } : {}),
+      ...(editScanEnd ? { endWavelengthNm: configuration.acquisition.endWavelengthNm } : {}) },
+    quant: editComponentName ? { ...base.quant, componentName: configuration.quant.componentName } : base.quant };
+    const optical = { ...exact, ...(editScanStart ? { startWavelengthNm: decimalText.startWavelengthNm } : {}),
+      ...(editScanEnd ? { endWavelengthNm: decimalText.endWavelengthNm } : {}) };
+    const extra = canCopySettings && saved.scanningQuant
+      ? preparedScanSettingsPatch(baseline, configuration, optical, decimalText, saved.scanningQuant, input) : undefined;
+    if (extra && 'reason' in extra) return extra;
+    return {
+      configuration: extra?.configuration ?? baseline,
+      scanningQuantDecimalText: extra?.decimalText ?? optical,
+      ...(extra?.intent ? { preparedWorkingCopySettingsEdits: { scan: extra.intent } } : {}),
+      ...(editComponentName || editScanStart || editScanEnd
+        ? { preparedQuantEdits: { editComponentName, editScanStart, editScanEnd, wavelengthIds: [] } } : {}),
+    };
+  }
+
+  const rows = fields.wavelengthRows, quant = fields.wavelengthQuant;
+  const projected = new Map(detail.wavelengthDecimalText?.map(row => [row.id, row.text]));
+  if (!rows || !quant || !base.quant || rows.length !== base.wavelengths.length ||
+      rows.some((row, index) => row.id !== base.wavelengths[index]?.id || !projected.has(row.id)))
+    return { reason: '另存只能更改已有波长数值，不能增删或重排波长。' };
+  const wavelengths = readWavelengthDraft(rows);
+  const bound = parseWavelengthQuant(quant, rows);
+  if (wavelengths.issues.length || bound.issues.length || !bound.quant)
+    return { reason: wavelengths.issues[0]?.message ?? bound.issues[0]?.message ?? preparedSampleSaveAsScope };
+  const editComponentName = quant.quant?.componentName !== saved.wavelengthQuant?.quant?.componentName &&
+    bound.quant.componentName !== base.quant.componentName;
+  const wavelengthIds: string[] = [];
+  const wavelengthDecimalText = rows.map(({ id, input }) => {
+    const text = normalizeWavelengthDecimal(input)!; // readWavelengthDraft validated every row above.
+    if (text !== projected.get(id)) wavelengthIds.push(id);
+    return { id, text };
+  });
+  const editAnalyticalWavelengthId = canCopySettings && bound.analyticalWavelengthId !== base.analyticalWavelengthId;
+  const extra = canCopyWaveAnalysis ? preparedWaveAnalysisPatch(base.quant, bound.quant) : undefined;
+  if (extra && 'reason' in extra) return extra;
+  const settings = extra?.settings ?? base.quant;
+  return {
+    configuration: { ...base, wavelengths: wavelengths.values,
+      ...(editAnalyticalWavelengthId ? { analyticalWavelengthId: bound.analyticalWavelengthId! } : {}),
+      quant: editComponentName ? { ...settings, componentName: bound.quant.componentName } : settings },
+    wavelengthDecimalText,
+    ...(editAnalyticalWavelengthId || extra?.intent ? { preparedWorkingCopySettingsEdits: {
+      wavelength: { editAnalyticalWavelengthId, ...(extra?.intent ? { analysis: extra.intent } : {}) },
+    } } : {}),
+    ...(editComponentName || wavelengthIds.length
+      ? { preparedQuantEdits: { editComponentName, editScanStart: false, editScanEnd: false, wavelengthIds } } : {}),
+  };
+}
 
 function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | { reason: string } | undefined {
   const { detail, fields, capabilities } = state;
@@ -239,11 +334,64 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
   const template = base?.sampleTemplate;
   const working = fields.sampleTemplate;
   if (!hasSamplePreparation(template) && !hasSamplePreparation(working)) return;
+  if (isManualDormantConcentration(template) || isManualDormantConcentration(working)) {
+    if (!detail?.methodId || !base || detail.draftVersion < 1 || detail.archivedAtUtc || detail.latestPublishedRevision ||
+        detail.revisions.length || state.conflict ||
+        !canCopyManualDormantConcentration(base, capabilities))
+      return { reason: '仅可使用兼容服务器另存当前未发布、未归档且无冲突的手工浓度草稿。' };
+    if (base.methodType !== 'ScanningQuant' && base.methodType !== 'WavelengthQuant') return { reason: samplePreparationCopyUnavailable };
+    if (base.methodType === 'ScanningQuant' ? !detail.scanningQuantDecimalText
+      : detail.wavelengthDecimalText?.length !== base.wavelengths.length)
+      return { reason: '另存需要完整的精确波长和采集数值。请重新打开来源。' };
+
+    const { name: _, description: __, calibration: oldCalibration, ...saved } = fieldsFromDetail(detail);
+    const { name: ___, description: ____, calibration: newCalibration, ...current } = fields;
+    const unchanged = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+    const canEditAnalyte = base.methodType === 'WavelengthQuant' && capabilities?.quantManualDormantAnalyteSaveAsVersion === 1;
+    const copyScope = canEditAnalyte
+      ? '另存会原样保留停用制备和其他配置，仅可修改分析物名称及当前校准类型启用的系数。'
+      : '另存会原样保留已保存的停用制备和其他配置，仅可修改当前校准类型启用的因子或斜率和截距。';
+    const withoutAnalyte = (raw: typeof saved) => canEditAnalyte && raw.wavelengthQuant?.quant
+      ? { ...raw, wavelengthQuant: { ...raw.wavelengthQuant, quant: { ...raw.wavelengthQuant.quant, componentName: '' } } } : raw;
+    if (!unchanged(withoutAnalyte(saved), withoutAnalyte(current))) return { reason: copyScope };
+    let configuration = base;
+    if (canEditAnalyte && configuration.methodType === 'WavelengthQuant' && configuration.quant && current.wavelengthQuant?.quant &&
+        current.wavelengthQuant.quant.componentName !== saved.wavelengthQuant?.quant?.componentName) {
+      const parsed = parseWavelengthQuant(current.wavelengthQuant, current.wavelengthRows ?? []);
+      if (!parsed.quant || parsed.issues.length) return { reason: parsed.issues[0]?.message ?? copyScope };
+      configuration = { ...configuration, quant: { ...configuration.quant, componentName: parsed.quant.componentName } };
+    }
+    if (!unchanged(oldCalibration, newCalibration)) {
+      if (!base.calibration || !oldCalibration || !newCalibration ||
+          !unchanged(oldCalibration.standards, newCalibration.standards) ||
+          (base.calibration.type !== 'Factor' && base.calibration.type !== 'SlopeIntercept'))
+        return { reason: copyScope };
+      const edited = copyPreparedCalibrationModel(base.calibration, newCalibration);
+      if (!edited?.edits) return { reason: copyScope };
+      configuration = { ...configuration, calibration: edited.settings };
+    }
+    return { configuration, scanningQuantDecimalText: detail.scanningQuantDecimalText,
+      wavelengthDecimalText: detail.wavelengthDecimalText };
+  }
+  if (template?.preparationMode === 'Concentration' || working?.preparationMode === 'Concentration') {
+    if (detail?.methodId && base && detail.draftVersion >= 1 && !detail.archivedAtUtc && !state.conflict &&
+        canCopyManualConcentration(base, capabilities) && canCopyManualConcentration({ ...base, sampleTemplate: working,
+          accessories: fields.accessories, processing: fields.processing }, capabilities)) return;
+    return { reason: '仅支持复制未归档的 Lambda 365+ 手工浓度定量草稿，且不得更改制备模式或携带制备数据、附件和处理链。' };
+  }
   if (!detail?.methodId || !base || detail.draftVersion < 1 || detail.archivedAtUtc || detail.latestPublishedRevision ||
       detail.revisions.length || state.conflict)
     return { reason: '仅可另存当前未发布、未归档且无版本冲突的样品制备草稿。' };
   if (capabilities?.quantPreparedSampleSaveAsVersion !== 1)
     return { reason: '当前服务器不支持另存普通样品的制备输入。' };
+  const canCopyWorking = capabilities.quantPreparedWorkingCopySaveAsVersion === 6;
+  const canCopySettings = canCopyWorking && capabilities.quantPreparedWorkingCopySettingsVersion === 1;
+  const canCopyWaveAnalysis = canCopySettings && capabilities.quantPreparedWaveAnalysisVersion === 1;
+  const canAppendResponses = canCopyWorking && capabilities.quantPreparedCalibrationAppendVersion === 1;
+  const scope = canCopyWorking ? '另存只带入已支持的制备、标准响应、校准模型及指定定量字段。'
+    : capabilities.quantPreparedCalibrationSaveAsVersion === 2
+    ? '当前仅支持另存普通样品制备输入和已有标准响应或排除状态。其他未保存的配置更改不能带入副本。'
+    : preparedSampleSaveAsScope;
   if ((base.methodType !== 'ScanningQuant' && base.methodType !== 'WavelengthQuant') ||
       base.instrumentModel !== 'Lambda 365+' || base.quant?.concentrationUnit !== dissolvedSolidUnit ||
       !template || !working || base.accessories != null ||
@@ -257,32 +405,138 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     : detail.wavelengthDecimalText?.length !== base.wavelengths.length)
     return { reason: '另存样品制备草稿需要完整的精确波长和采集数值。请重新打开来源后重试。' };
 
-  const rawConfigFields = ({ sampleTemplate: _, name: __, description: ___, ...raw }: MethodFormFields) => raw;
+  const rawConfigFields = ({ sampleTemplate: _, name: __, description: ___, calibration: ____, ...raw }: MethodFormFields) => raw;
   const unchanged = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
   const { rows: savedRows, ...savedTable } = template;
   const { rows: workingRows, ...workingTable } = working;
-  if (!unchanged(rawConfigFields(fields), rawConfigFields(fieldsFromDetail(detail))) ||
-      !unchanged(savedTable, workingTable) || savedRows.length !== workingRows.length)
-    return { reason: preparedSampleSaveAsScope };
+  const savedFields = fieldsFromDetail(detail);
+  if (!unchanged(savedTable, workingTable) || savedRows.length !== workingRows.length)
+    return { reason: scope };
+  let quantPatch: PreparedQuantPatch | undefined;
+  if (!unchanged(rawConfigFields(fields), rawConfigFields(savedFields))) {
+    if (!canCopyWorking && capabilities.quantPreparedQuantFieldsSaveAsVersion !== 3) return { reason: scope };
+    const otherFields = (raw: ReturnType<typeof rawConfigFields>) => {
+      if (base.methodType === 'ScanningQuant') {
+        const { startWavelengthInput: _, endWavelengthInput: __, intervalInput, scanningQuant, ...rest } = raw;
+        return { ...rest, ...(canCopySettings ? {} : { intervalInput }),
+          scanningQuant: scanningQuant && { ...scanningQuant, componentName: '',
+            ...(canCopySettings ? { speedInput: '', ordinateMode: '', baselineMode: '', signalStartNm: '',
+              signalEndNm: '', basePoint1Nm: '', basePoint2Nm: '' } : {}) } };
+      }
+      const { wavelengthRows, wavelengthQuant, ...rest } = raw;
+      return { ...rest, wavelengthRows: wavelengthRows?.map(row => ({ ...row, input: '' })),
+        wavelengthQuant: wavelengthQuant && { ...wavelengthQuant, ...(canCopySettings ? { analyticalWavelengthId: '' } : {}),
+        quant: wavelengthQuant.quant && { ...wavelengthQuant.quant, componentName: '', ...(canCopyWaveAnalysis ? {
+          baselineMode: '', basePoint1WavelengthId: null, basePoint2WavelengthId: null, ordinateMode: '', signalEndWavelengthId: null,
+        } : {}) } } };
+    };
+    if (!unchanged(otherFields(rawConfigFields(fields)), otherFields(rawConfigFields(savedFields))))
+      return { reason: canCopySettings ? (base.methodType === 'WavelengthQuant'
+        ? (canCopyWaveAnalysis ? '另存可修改分析物名称及已支持的定量、基线和峰高设置；其他配置更改不能带入副本。'
+          : '另存可重新选择已有波长点作为定量波长，也可修改分析物名称和已有波长数值；不支持更改基线、信号类型或其他定量设置。')
+        : '另存支持分析物名称、扫描端点、间隔、速度及已启用的信号和基线设置；其他配置更改不能带入副本。')
+        : canCopyWorking ? '定量字段仅支持另存分析物名称、扫描端点或已有离散波长数值的修改。'
+        : '另存只能单独带入分析物名称、扫描端点或已有离散波长数值的修改。' };
+    const patch = preparedQuantPatch(base, detail, fields, savedFields, canCopySettings, canCopyWaveAnalysis);
+    if ('reason' in patch) return patch;
+    quantPatch = patch;
+  }
+
+  const baseCalibration = base.calibration;
+  let calibration = baseCalibration;
+  let calibrationEdits: NonNullable<CreateMethodPayload['preparedCalibrationEdits']> | undefined;
+  let calibrationAppends: NonNullable<CreateMethodPayload['preparedCalibrationAppends']> | undefined;
+  let calibrationModelEdits: NonNullable<CreateMethodPayload['preparedCalibrationModelEdits']> | undefined;
+  let preparationCalibrationSettings: NonNullable<CreateMethodPayload['preparedWorkingCopySettingsEdits']>['calibration'];
+  if (!unchanged(savedFields.calibration, fields.calibration)) {
+    if ((!canCopyWorking && capabilities.quantPreparedCalibrationSaveAsVersion !== 2) || !baseCalibration || !fields.calibration)
+      return { reason: scope };
+    const extra = canCopySettings ? preparedCalibrationSettingsPatch(baseCalibration, fields.calibration) : undefined;
+    if (extra && 'reason' in extra) return extra;
+    preparationCalibrationSettings = extra?.intent;
+    const model = canCopyWorking ? copyPreparedCalibrationModel(extra?.settings ?? baseCalibration, fields.calibration) : undefined;
+    if (model === null)
+      return { reason: canCopySettings
+        ? '请检查所选校准类型的参数（拟合、标准水平、因子或斜率与截距）；另存不能带入重校准、校准开关或未启用参数的改动。'
+        : '请修正当前校准模型的修改；另存不接受更改校准类型、重校准或接受条件。' };
+    // Existing IDs retain their saved order even when the editor moves one to
+    // the end on edit. Only newly authored records produce the append intent.
+    const responseFields = model ? { ...calibrationFields(baseCalibration), standards: fields.calibration.standards } : fields.calibration;
+    const savedResponseIds = new Set(baseCalibration.standards.map(entry => entry.rowId));
+    const additions = responseFields.standards.filter(entry => !savedResponseIds.has(entry.rowId));
+    if (additions.length) {
+      if (!canAppendResponses)
+        return { reason: '当前服务器不支持另存新录入的标准响应。' };
+      const available = new Set(savedRows.filter(row => row.type === 'Standard').map(row => row.id));
+      calibrationAppends = [];
+      for (const { rowId, response: raw, excluded } of additions) {
+        const response = raw === '' ? null : raw;
+        if (!available.delete(rowId) || typeof excluded !== 'boolean' || (response === null ? !excluded :
+          typeof response !== 'string' || exactCalibrationNumber(response) === null))
+          return { reason: '每项新增响应须引用不同的现有标准样品，并填写有效响应或明确排除此行。' };
+        calibrationAppends.push({ rowId, response, excluded });
+      }
+    }
+    const edited = copyEditedCalibrationStandards(baseCalibration, additions.length
+      ? { ...responseFields, standards: responseFields.standards.filter(entry => savedResponseIds.has(entry.rowId)) }
+      : responseFields);
+    if (!edited) return { reason: canAppendResponses
+      ? '请检查已有标准的响应值和排除状态；另存不能移除已有响应条目。'
+      : canCopySettings
+      ? '请检查已有标准的响应值和排除状态；另存不能增删标准响应条目。'
+      : '另存仅支持完整修改已有标准响应或排除状态，不能添加或移除标准条目或更改校准设置。' };
+    if (edited !== baseCalibration) {
+      calibrationEdits = edited.standards.filter((entry, index) => entry !== baseCalibration.standards[index])
+        .map(({ rowId, response, excluded }) => ({ rowId, response, excluded }));
+    }
+    calibrationModelEdits = model?.edits;
+    calibration = model ? { ...model.settings, standards: edited.standards } : edited;
+    if (calibrationAppends) calibration = { ...calibration, standards: [...calibration.standards, ...calibrationAppends] };
+  }
 
   const rows = savedRows.slice();
+  let changedSample = false;
+  let changedStandardControl = false;
   for (let index = 0; index < rows.length; index++) {
     const saved = rows[index]!;
     const edited = workingRows[index]!;
     const { dissolvedSolid: oldPrep, ...savedFields } = saved;
     const { dissolvedSolid: newPrep, ...editedFields } = edited;
-    if (!unchanged(savedFields, editedFields)) return { reason: preparedSampleSaveAsScope };
+    if (!unchanged(savedFields, editedFields)) return { reason: scope };
     if (unchanged(oldPrep, newPrep)) continue;
-    if (saved.type !== 'Sample' || (template.preparationMode === 'DissolvedSolid' && newPrep?.dilution != null))
-      return { reason: preparedSampleSaveAsScope };
+    const standardControl = saved.type === 'Standard' || saved.type === 'Control';
+    if ((!standardControl && saved.type !== 'Sample') || (template.preparationMode === 'DissolvedSolid' && newPrep?.dilution != null))
+      return { reason: scope };
+    if (standardControl && !canCopyWorking && capabilities.quantPreparedStandardControlSaveAsVersion !== 5)
+      return { reason: '当前服务器不支持另存标准或质控样品的制备修改。' };
     if (!newPrep?.weightMg?.trim() || !newPrep.preparationVolumeMl?.trim() ||
         (template.preparationMode === 'DissolvedAndDilution' &&
          (!newPrep.dilution?.aliquotVolumeMl?.trim() || !newPrep.dilution.finalVolumeMl?.trim())))
-      return { reason: '请补全已编辑的普通样品制备输入后再另存。' };
+      return { reason: standardControl ? '请补全已编辑标准或质控样品的制备输入后再另存。'
+        : '请补全已编辑的普通样品制备输入后再另存。' };
     rows[index] = { ...saved, dissolvedSolid: newPrep };
+    if (standardControl) changedStandardControl = true;
+    else changedSample = true;
   }
-  return { configuration: { ...base, sampleTemplate: { ...template, rows } },
-    ...(base.methodType === 'ScanningQuant' ? { scanningQuantDecimalText: detail.scanningQuantDecimalText }
+  if (!canCopyWorking && changedStandardControl && (quantPatch?.preparedQuantEdits || calibrationEdits !== undefined))
+    return { reason: '标准或质控样品的制备修改可与普通样品一起另存，但不能同时更改校准或定量字段。' };
+  const composition = !!quantPatch?.preparedQuantEdits && (changedSample || calibrationEdits !== undefined);
+  if (!canCopyWorking && composition && capabilities.quantPreparedCompositionSaveAsVersion !== 4)
+    return { reason: '当前服务器不支持同时另存定量修改与普通样品制备或标准响应修改。' };
+  const settingsEdits = preparationCalibrationSettings
+    ? { ...quantPatch?.preparedWorkingCopySettingsEdits, calibration: preparationCalibrationSettings }
+    : quantPatch?.preparedWorkingCopySettingsEdits;
+  const useWorkingVersion = canCopyWorking && (changedSample || changedStandardControl ||
+    quantPatch?.preparedQuantEdits || calibrationEdits || calibrationModelEdits || settingsEdits || calibrationAppends);
+  return { ...quantPatch, configuration: { ...(quantPatch?.configuration ?? base), sampleTemplate: { ...template, rows },
+    ...(calibrationEdits || calibrationModelEdits || preparationCalibrationSettings || calibrationAppends ? { calibration } : {}) },
+    ...(calibrationEdits ? { preparedCalibrationEdits: calibrationEdits } : {}),
+    ...(calibrationAppends ? { preparedCalibrationAppends: calibrationAppends } : {}),
+    ...(calibrationModelEdits ? { preparedCalibrationModelEdits: calibrationModelEdits } : {}),
+    ...(settingsEdits ? { preparedWorkingCopySettingsEdits: settingsEdits } : {}),
+    ...(useWorkingVersion ? { preparedCopyVersion: 6 as const } : changedStandardControl ? { preparedCopyVersion: 5 as const }
+      : composition ? { preparedCopyVersion: 4 as const } : {}),
+    ...(quantPatch ? {} : base.methodType === 'ScanningQuant' ? { scanningQuantDecimalText: detail.scanningQuantDecimalText }
       : { wavelengthDecimalText: detail.wavelengthDecimalText }) };
 }
 
@@ -292,12 +546,18 @@ export function ordinaryPreparedSaveAsUnavailableReason(state: MethodEditorState
 }
 
 export function isStagedPreparedClone(detail: WavelengthScanMethodDetail | null) {
-  return !!detail && !detail.methodId && detail.origin?.operation === 'Clone' && hasSamplePreparation(detail.configuration.sampleTemplate);
+  const template = detail?.configuration.sampleTemplate;
+  return !!detail && !detail.methodId && detail.origin?.operation === 'Clone' &&
+    hasSamplePreparation(template) && !isCleanManualConcentration(template);
 }
 
 export function methodLibraryCloneUnavailableReason(type?: string, detail?: WavelengthScanMethodDetail, capabilities?: Lambda35PeakCapabilities) {
+  if (detail && isManualDormantConcentration(detail.configuration.sampleTemplate) &&
+      (detail.latestPublishedRevision || detail.revisions.length))
+    return '只能克隆当前未发布的手工浓度草稿。';
   if (detail && hasSamplePreparation(detail.configuration.sampleTemplate) &&
-      !canClonePreparedQuant(detail.configuration, capabilities)) return samplePreparationCopyUnavailable;
+      !canCopyManualConcentration(detail.configuration, capabilities) &&
+      !canCloneStagedQuant(detail.configuration, capabilities)) return samplePreparationCopyUnavailable;
   if (type === 'Scan') return undefined;
   if (type !== 'ScanningQuant' && type !== 'WavelengthProgram' && type !== 'WavelengthQuant' &&
       type !== 'TimeDrive' && type !== 'ThermalDenaturation')
@@ -312,21 +572,26 @@ export function methodLibraryCloneUnavailableReason(type?: string, detail?: Wave
   const noProcessing = processing == null ||
     (Array.isArray(processing.preProcessChain) && processing.preProcessChain.length === 0 &&
       Array.isArray(processing.postProcessChain) && processing.postProcessChain.length === 0);
-  const sipperDefaults = [sipper?.fillSeconds, sipper?.purgeSeconds, sipper?.delaySeconds, sipper?.pumpSpeedRpm];
+  const sipperTimings = [sipper?.fillSeconds, sipper?.purgeSeconds, sipper?.delaySeconds];
+  const withPump = configuration?.instrumentModel === 'Lambda 365+';
   const activeProgramSipper = type === 'WavelengthProgram' && sipper?.enabled === true;
-  // The verified discrete profile has only Sipper and, optionally, the empty disabled Stirrer record.
+  // Lambda 45 has no active RPM control. Any stored dormant RPM still needs exact precision.
+  const programStirrer = stirrer == null || (Object.keys(stirrer).every(key =>
+    key === 'enabled' || key === 'speed' || key === 'description') &&
+    (stirrer.enabled === false ? stirrer.speed == null && stirrer.description == null
+      : withPump && stirrer.enabled === true && ['Stop', 'Low', 'Medium', 'High'].includes(stirrer.speed ?? '')));
   const exactProgramSipperShape = activeProgramSipper && configuration?.methodType === 'WavelengthProgram'
+    && (withPump || configuration.instrumentModel === 'Lambda 45')
     && configuration.schemaVersion === 1 && detail?.acquisitionType === null
-    && sipperDefaults.every(value => value != null)
+    && sipperTimings.every(value => value != null) && (!withPump || sipper.pumpSpeedRpm != null)
     && Object.keys(accessories ?? {}).every(key => key === 'sipper' || key === 'stirrer')
     && Object.keys(sipper).every(key => ['enabled', 'flush', 'promptBeforeFlushing', 'description',
       'fillSeconds', 'purgeSeconds', 'delaySeconds', 'pumpSpeedRpm'].includes(key))
-    && (stirrer == null || (stirrer.enabled === false && stirrer.speed == null && stirrer.description == null &&
-      Object.keys(stirrer).every(key => key === 'enabled' || key === 'speed' || key === 'description')))
+    && programStirrer
     && (configuration.sampleTemplate?.rows.every(row => row.autoSampler == null &&
       row.targetTemperatureCOverride == null && row.cell == null) ?? true);
-  const exactSipperClone = (type === 'ScanningQuant' || exactProgramSipperShape)
-    && detail?.configuration.instrumentModel === 'Lambda 365+' && noProcessing && hasSipperPrecision(detail);
+  const exactSipperClone = detail && ((type === 'ScanningQuant' && withPump) || exactProgramSipperShape)
+    && noProcessing && hasSipperPrecision(detail);
   const samplerDefaults = [sampler?.probeDepthMm, sampler?.fillSeconds, sampler?.purgeSeconds, sampler?.delaySeconds];
   const s23CloneLane = type === 'WavelengthProgram' && detail?.configuration.instrumentModel === 'Lambda 365+'
     && sampler?.enabled === true && sampler.model === 'S23';
@@ -334,15 +599,17 @@ export function methodLibraryCloneUnavailableReason(type?: string, detail?: Wave
     && sipper == null && peltier == null && linearCellChanger == null && stirrer == null
     && samplerDefaults.every(value => value != null)
     && consistentAutoSamplerProjection(sampler, detail.autoSamplerDecimalText);
-  const peltierDefaults = [peltier?.targetTemperatureC, peltier?.ptck?.errorRangeC, correction?.startC, correction?.endC,
-    correction?.intervalC, correction?.errorRangeC, correction?.rateCPerMin, correction?.holdMinutes, correction?.waitMinutes];
+  const ptckBaseDefaults = [peltier?.targetTemperatureC, peltier?.ptck?.errorRangeC, correction?.startC, correction?.endC,
+    correction?.intervalC, correction?.errorRangeC];
+  const ptckPreciseDefaults = [correction?.rateCPerMin, correction?.holdMinutes, correction?.waitMinutes];
   const ptckCloneLane = type === 'WavelengthProgram' && detail?.configuration.instrumentModel === 'Lambda 365+'
     && peltier?.enabled === true && peltier.kind === 'PTCK';
   const exactPtckClone = ptckCloneLane && noProcessing
     && sampler == null && sipper == null && stirrer == null && peltier.routine == null
-    && peltier.ptck?.predicted === true && correction?.precise === true
+    && peltier.ptck?.predicted === true && typeof correction?.precise === 'boolean'
     && linearCellChanger?.enabled === true && linearCellChanger.slotCount === 6
-    && peltierDefaults.every(value => value != null)
+    && ptckBaseDefaults.every(value => value != null)
+    && (!correction.precise || ptckPreciseDefaults.every(value => value != null))
     && consistentPeltierProjection(peltier, detail.peltierDecimalText);
   const routineCloneLane = type === 'WavelengthProgram' && detail?.configuration.instrumentModel === 'Lambda 45'
     && peltier?.enabled === true && peltier.kind === 'Routine';
@@ -351,8 +618,9 @@ export function methodLibraryCloneUnavailableReason(type?: string, detail?: Wave
     && peltier.routine?.temperatureControl === true && peltier.routine.externalProbe === false
     && peltier.targetTemperatureC != null && consistentPeltierProjection(peltier, detail.peltierDecimalText);
   if ((!exactSamplerClone && (s23CloneLane || samplerDefaults.some(value => value != null)))
-    || (!exactPtckClone && !exactRoutineClone && (ptckCloneLane || routineCloneLane || peltierDefaults.some(value => value != null)))
-    || (!exactSipperClone && (activeProgramSipper || sipperDefaults.some(value => value != null))))
+    || (!exactPtckClone && !exactRoutineClone && (ptckCloneLane || routineCloneLane ||
+      [...ptckBaseDefaults, ...ptckPreciseDefaults].some(value => value != null)))
+    || (!exactSipperClone && (activeProgramSipper || sipper?.pumpSpeedRpm != null || sipperTimings.some(value => value != null))))
     return '来源草稿包含尚未开放克隆或无法确认精度的附件数值，暂不能克隆。';
   return undefined;
 }
@@ -530,6 +798,17 @@ function regularFieldsFromDetail(detail: EditableMethodDetail): MethodFormFields
   };
 }
 
+// A copy of untouched manual inputs retains the recorded level and ordered response entries.
+function preserveManualCopyCalibration(configuration: EditableMethodConfiguration,
+  base: EditableMethodConfiguration, fields: MethodFormFields): EditableMethodConfiguration {
+  if ((base.methodType === 'ScanningQuant' || base.methodType === 'WavelengthQuant') && base.calibration &&
+      (configuration.methodType === 'ScanningQuant' || configuration.methodType === 'WavelengthQuant') &&
+      fields.sampleTemplate === base.sampleTemplate &&
+      JSON.stringify(fields.calibration) === JSON.stringify(calibrationFields(base.calibration)))
+    return { ...configuration, calibration: base.calibration };
+  return configuration;
+}
+
 function parseStrictFiniteNumber(raw: string): number | null {
   return parseNumberDraft(raw, { allowScientificNotation: true }).status === 'valid' ? Number(raw) : null;
 }
@@ -541,7 +820,7 @@ function parseStrictInteger(raw: string): number | null {
 }
 
 function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfiguration, previewOnly = false,
-  effective?: EffectiveSampleConcentrations): {
+  effective?: EffectiveSampleConcentrations, options?: { preserveSavedNullResponses: boolean }): {
   name: string;
   description: string | null;
   configuration: EditableMethodConfiguration | null;
@@ -566,7 +845,8 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
 
   if (base.methodType === 'ScanningQuant') {
     const parsed = parseScanningQuant(base, fields, fields.scanningQuant ?? fieldsFromQuant(base));
-    const calibration = fields.calibration ? parseCalibration(fields.calibration, fields.sampleTemplate, base.calibration ?? undefined, { preview: previewOnly, effective }) : null;
+    const calibration = fields.calibration ? parseCalibration(fields.calibration, fields.sampleTemplate, base.calibration ?? undefined,
+      { preview: previewOnly, effective, ...options }) : null;
     issues.push(...parsed.issues, ...(calibration?.issues ?? []));
     return { name: trimmedName, description: fields.description.trim() || null, issues,
       scanningQuantDecimalText: parsed.decimalText,
@@ -606,7 +886,8 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
     let configuration: WavelengthProgramConfiguration | WavelengthQuantConfiguration | null = null;
     if (base.methodType === 'WavelengthQuant') {
       const bound = parseWavelengthQuant(fields.wavelengthQuant ?? fieldsFromWavelengthQuant(base), rows);
-      const calibration = fields.calibration ? parseCalibration(fields.calibration, fields.sampleTemplate, base.calibration ?? undefined, { preview: previewOnly, effective }) : null;
+      const calibration = fields.calibration ? parseCalibration(fields.calibration, fields.sampleTemplate, base.calibration ?? undefined,
+        { preview: previewOnly, effective, ...options }) : null;
       issues.push(...bound.issues, ...(calibration?.issues ?? []));
       if (!issues.length && bound.analyticalWavelengthId) configuration = { ...base, ...shared,
         analyticalWavelengthId: bound.analyticalWavelengthId, quant: bound.quant ?? undefined,
@@ -806,7 +1087,7 @@ export function createMethodEditorController(
   let methodId = typeof target === 'string' ? target : '';
   let pendingPublication: { methodId: string; draftVersion: number; requestId: string } | undefined;
   let pendingFirstSave: { payload: CreateMethodPayload; editSeq: number } | undefined;
-  let pendingOrdinaryCopy: CreateMethodPayload | undefined;
+  let pendingOrdinaryCopy: { payload: CreateMethodPayload; preparedCopyVersion?: 4 | 5 | 6 } | undefined;
   let pendingSaveAs: { payload: CreateMethodPayload; editSeq: number; base: EditableMethodDetail } | undefined;
   let inlineEdit: { commit: () => void } | undefined;
   let blockedLocalSave: MethodValidationResult | undefined;
@@ -865,7 +1146,12 @@ export function createMethodEditorController(
       if (methodType === 'Scan' && model !== nativeScanModel && !referenceProfile) throw new UnsupportedMethodEditorError();
       const detail = loaded ? readEditableDetail(loaded) : unsavedDetail(target as NewMethodDraft, capabilities, referenceProfile);
       if (isStagedPreparedClone(detail)) {
-        if (!canClonePreparedQuant(detail.configuration, capabilities))
+        if (!canCloneStagedQuant(detail.configuration, capabilities))
+          throw new UnsupportedMethodEditorError(samplePreparationCopyUnavailable);
+        readEditableDetail(detail, true);
+      } else if (isUnsavedMethod(detail) && detail.origin?.operation === 'Clone' &&
+          isCleanManualConcentration(detail.configuration.sampleTemplate)) {
+        if (!canCopyManualConcentration(detail.configuration, capabilities))
           throw new UnsupportedMethodEditorError(samplePreparationCopyUnavailable);
         readEditableDetail(detail, true);
       }
@@ -1156,8 +1442,17 @@ export function createMethodEditorController(
       return false;
     }
     const preparedClone = isStagedPreparedClone(state.detail);
-    if (preparedClone && !canClonePreparedQuant(state.detail.configuration, state.capabilities)) {
+    if (preparedClone && !pendingFirstSave && !canCloneStagedQuant(state.detail.configuration, state.capabilities)) {
       store.setState({ actionError: samplePreparationCopyUnavailable });
+      return false;
+    }
+    const base = state.detail.configuration;
+    // Only a fresh command uses the live fields. A receipt retry must replay its frozen body.
+    if (!pendingFirstSave && !preparedClone && isUnsavedMethod(state.detail) && state.detail.origin?.operation === 'Clone' &&
+        (base.sampleTemplate?.preparationMode === 'Concentration' || state.fields.sampleTemplate?.preparationMode === 'Concentration') &&
+        (!canCopyManualConcentration(base, state.capabilities) || !canCopyManualConcentration({ ...base,
+          sampleTemplate: state.fields.sampleTemplate, accessories: state.fields.accessories, processing: state.fields.processing }, state.capabilities))) {
+      store.setState({ actionError: '克隆须保留手工浓度模式，且不能添加制备数据、附件或处理链。' });
       return false;
     }
     const calibrationSnapshot = currentCalibrationSnapshot(state);
@@ -1171,7 +1466,8 @@ export function createMethodEditorController(
       scanningQuantDecimalText: state.detail.scanningQuantDecimalText ?? undefined,
       wavelengthDecimalText: state.detail.wavelengthDecimalText ?? undefined,
       issues: name ? [] : [{ severity: 'error', field: 'name', code: 'InvalidMethodName', message: '方法名称不能为空。' }],
-    } : parseDraftInputs(state.fields, state.detail.configuration, false, effective);
+    } : parseDraftInputs(state.fields, state.detail.configuration, false, effective,
+      { preserveSavedNullResponses: !isUnsavedMethod(state.detail) });
     if (!parsed.configuration && !pendingFirstSave) {
       const localValidation = diagnostics(parsed.issues);
       blockedLocalSave = localValidation;
@@ -1203,6 +1499,8 @@ export function createMethodEditorController(
       // Never retry an uncertain first save with changed content. Reconcile the exact original
       // request first, keeping any subsequent input edits in the working copy.
       if (!pendingFirstSave && isUnsavedMethod(submittedDetail) && parsed.configuration) {
+        const configuration = !preparedClone && submittedDetail.origin?.operation === 'Clone'
+          ? preserveManualCopyCalibration(parsed.configuration, submittedDetail.configuration, state.fields) : parsed.configuration;
         pendingFirstSave = {
           editSeq: state.editSeq,
           payload: {
@@ -1212,7 +1510,7 @@ export function createMethodEditorController(
             ...(typeof target !== 'string' && target.origin ? { origin: target.origin } : {}),
             name: parsed.name,
             description: parsed.description,
-            configuration: parsed.configuration,
+            configuration,
             ...(parsed.scanningQuantDecimalText ? { scanningQuantDecimalText: parsed.scanningQuantDecimalText } : {}),
             ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
             ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
@@ -1305,7 +1603,8 @@ export function createMethodEditorController(
     } catch (error) {
       if (pendingFirstSave && (error instanceof MethodCommandError || error instanceof ApiError)) {
         const codes = [error.code, ...(error instanceof MethodCommandError ? error.issues.map(issue => issue.code) : [])];
-        const recovery = codes.some(code => ['MethodCloneSourceChanged', 'MethodOriginNotFound', 'MethodCloneSourceArchived', 'MethodPreparedCloneSnapshotMismatch'].includes(code))
+        const recovery = codes.some(code => ['MethodCloneSourceChanged', 'MethodOriginNotFound', 'MethodCloneSourceArchived', 'MethodPreparedCloneSnapshotMismatch',
+          'MethodManualDormantCopySourceUnavailable', 'MethodManualDormantCopySnapshotMismatch'].includes(code))
           ? 'clone-source'
           : codes.some(code => ['MethodDestinationFolderConflict', 'DestinationFolderNotFound', 'InvalidFolderName', 'AmbiguousMethodDestination'].includes(code))
             ? 'destination' : null;
@@ -1689,6 +1988,7 @@ export function createMethodEditorController(
     commitPendingEdit();
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || isUnsavedMethod(state.detail) || state.busy !== null) return null;
+    const retryingPreparedCopy = hasSamplePreparation(pendingOrdinaryCopy?.payload.configuration.sampleTemplate);
     if (!pendingOrdinaryCopy) {
       const prepared = preparedSampleSaveAs(state);
       if (prepared && 'reason' in prepared) {
@@ -1704,30 +2004,33 @@ export function createMethodEditorController(
         return null;
       }
 
-      let configuration = parsed.configuration;
-      // Keep authored calibration when copying a manual method without edits to its inputs.
-      if (!prepared && (base.methodType === 'ScanningQuant' || base.methodType === 'WavelengthQuant') && base.calibration &&
-          (configuration.methodType === 'ScanningQuant' || configuration.methodType === 'WavelengthQuant') &&
-          state.fields.sampleTemplate === base.sampleTemplate &&
-          JSON.stringify(state.fields.calibration) === JSON.stringify(calibrationFields(base.calibration))) {
-        configuration = { ...configuration, calibration: base.calibration };
-      }
+      const configuration = prepared ? parsed.configuration
+        : preserveManualCopyCalibration(parsed.configuration, base, state.fields);
       // After uncertain transport, only repeat the original request; never use later edits.
       const copy: CreateMethodPayload = {
         requestId: crypto.randomUUID(), name: parsed.name, description: parsed.description,
         configuration, folderId: input.folderId, newFolder: input.newFolder,
         ...(parsed.scanningQuantDecimalText ? { scanningQuantDecimalText: parsed.scanningQuantDecimalText } : {}),
         ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
+        ...(prepared?.preparedCalibrationEdits ? { preparedCalibrationEdits: prepared.preparedCalibrationEdits } : {}),
+        ...(prepared?.preparedCalibrationAppends ? { preparedCalibrationAppends: prepared.preparedCalibrationAppends } : {}),
+        ...(prepared?.preparedQuantEdits ? { preparedQuantEdits: prepared.preparedQuantEdits } : {}),
+        ...(prepared?.preparedCalibrationModelEdits ? { preparedCalibrationModelEdits: prepared.preparedCalibrationModelEdits } : {}),
+        ...(prepared?.preparedWorkingCopySettingsEdits ? { preparedWorkingCopySettingsEdits: prepared.preparedWorkingCopySettingsEdits } : {}),
         ...('timeDriveDecimalText' in parsed && parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
         ...('thermalDecimalText' in parsed && parsed.thermalDecimalText ? { thermalDecimalText: parsed.thermalDecimalText } : {}),
         ...accessoryCommandText(state.fields),
         origin: { operation: 'SaveAs', sourceMethodId: state.detail.methodId, sourceDraftVersion: state.detail.draftVersion },
       };
-      pendingOrdinaryCopy = prepared ? structuredClone(copy) : copy;
+      pendingOrdinaryCopy = {
+        payload: prepared || isCleanManualConcentration(configuration.sampleTemplate) ? structuredClone(copy) : copy,
+        preparedCopyVersion: prepared?.preparedCopyVersion,
+      };
     }
+    const { payload: submitted, preparedCopyVersion } = pendingOrdinaryCopy;
     store.setState({ busy: 'saveAsNew', actionError: '', actionNotice: '' });
     try {
-      const created = await api.create(pendingOrdinaryCopy);
+      const created = await (preparedCopyVersion ? api.create(submitted, undefined, preparedCopyVersion) : api.create(submitted));
       pendingOrdinaryCopy = undefined;
       rememberFolder(created.folderId ?? null);
       store.setState({ actionNotice: `已另存为「${created.name}」。原方法与未保存的工作副本未改变。` });
@@ -1739,9 +2042,11 @@ export function createMethodEditorController(
         pendingOrdinaryCopy = undefined;
       store.setState({
         actionError: pendingOrdinaryCopy
-          ? hasSamplePreparation(pendingOrdinaryCopy.configuration.sampleTemplate) ? preparedSampleSaveAsRetryNotice
+          ? hasSamplePreparation(pendingOrdinaryCopy.payload.configuration.sampleTemplate) ? preparedSampleSaveAsRetryNotice
             : '尚未确认另存结果。再次确认只会核对原提交，不会使用后来修改的内容。'
-          : error instanceof MethodCommandError || error instanceof ApiError ? error.message : '另存失败，原工作副本已保留。',
+          : hasSamplePreparation(submitted.configuration.sampleTemplate) && (retryingPreparedCopy || store.getState().editSeq !== state.editSeq)
+            ? '原样品制备另存请求未成功。当前工作副本未改动，请核对后重新发起另存。'
+            : error instanceof MethodCommandError || error instanceof ApiError ? error.message : '另存失败，原工作副本已保留。',
       });
       return null;
     } finally {
@@ -1887,7 +2192,7 @@ export function createMethodEditorController(
     reloadFromServer,
     saveAsNewDraft,
     saveMethodCopy,
-    hasPendingPreparedSampleCopy: () => hasSamplePreparation(pendingOrdinaryCopy?.configuration.sampleTemplate),
+    hasPendingPreparedSampleCopy: () => hasSamplePreparation(pendingOrdinaryCopy?.payload.configuration.sampleTemplate),
   };
 }
 

@@ -55,6 +55,126 @@ describe('method command receipt reconciliation', () => {
 });
 
 
+describe('prepared calibration Save As negotiation', () => {
+  const header = 'X-FlowPilot-Prepared-Sample-Save-As';
+  const prepared: CreateMethodPayload = { ...create, configuration: { methodType: 'WavelengthQuant', schemaVersion: 1,
+    instrumentModel: 'Lambda 365+', wavelengths: [{ id: requestId, wavelengthNm: 562 }], analyticalWavelengthId: requestId,
+    sampleTemplate: { preparationMode: 'DissolvedAndDilution', rows: [], columns: [] } },
+    origin: { operation: 'SaveAs', sourceMethodId: requestId, sourceDraftVersion: 2 } };
+
+  it('copies a clean explicit manual marker with ordinary create and the existing preparation header', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(json(201, { methodId: 'manual-copy' }));
+    const api = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl }));
+    const payload = { ...prepared, configuration: { ...prepared.configuration,
+      sampleTemplate: { preparationMode: 'Concentration', rows: [], columns: [] } } };
+    await expect(api.create(payload)).resolves.toMatchObject({ methodId: 'manual-copy' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const submitted = fetchImpl.mock.calls[0]![0] as Request;
+    expect(submitted.headers.get('X-FlowPilot-Quant-Preparation')).toBe('1');
+    expect(submitted.headers.has(header)).toBe(false);
+    expect(await submitted.json()).toEqual(payload);
+  });
+
+  it.each(['Clone', 'SaveAs'] as const)('negotiates dormant manual %s without the active-preparation copy header', async operation => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(json(201, { methodId: 'dormant-copy' }));
+    const api = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl }));
+    const payload: CreateMethodPayload = {
+      ...prepared, origin: { operation, sourceMethodId: requestId, sourceDraftVersion: 2 },
+      configuration: { ...prepared.configuration, sampleTemplate: { preparationMode: 'Concentration', columns: [], rows: [{
+        id: requestId, sampleId: 'Sample', type: 'Sample', groupId: null, description: null, comments: null,
+        concentration: null, factor: null, values: {},
+        dissolvedSolid: { weightMg: '0005.00000', preparationVolumeMl: null,
+          dilution: { aliquotVolumeMl: null, finalVolumeMl: null } },
+      }] } },
+    };
+    await expect(api.create(payload)).resolves.toMatchObject({ methodId: 'dormant-copy' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const request = fetchImpl.mock.calls[0]![0] as Request;
+    expect(request.headers.get('X-FlowPilot-Manual-Dormant-Copy')).toBe('1');
+    expect(request.headers.get('X-FlowPilot-Quant-Preparation')).toBe('1');
+    expect(request.headers.get('X-FlowPilot-Quant-Dilution')).toBe('1');
+    expect(request.headers.has(header)).toBe(false);
+    expect(await request.json()).toEqual(payload);
+  });
+
+  it('keeps V1 default, requests V2 only for the exact prepared edit payload, and does not retry a rejected old Server', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(json(201, { methodId: 'legacy' }))
+      .mockResolvedValueOnce(json(400, { code: 'MethodPreparedCopyUnavailable' }))
+      .mockResolvedValueOnce(json(201, { methodId: 'calibration-copy' }));
+    const api = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl }));
+    const payload: CreateMethodPayload = { ...prepared,
+      preparedCalibrationEdits: [{ rowId: requestId, response: null, excluded: false }] };
+
+    await expect(api.create(prepared)).resolves.toMatchObject({ methodId: 'legacy' });
+    await expect(api.create(payload)).rejects.toMatchObject({ status: 400, code: 'MethodPreparedCopyUnavailable' });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    await expect(api.create(payload)).resolves.toMatchObject({ methodId: 'calibration-copy' });
+
+    const requests = fetchImpl.mock.calls.map(([input]) => input as Request);
+    expect(requests.map(({ method }) => method)).toEqual(['POST', 'POST', 'POST']);
+    expect(requests.map(request => request.headers.get(header))).toEqual(['1', '2', '2']);
+    expect(await requests[0]!.json()).not.toHaveProperty('preparedCalibrationEdits');
+    expect(await requests[1]!.json()).toEqual(await requests[2]!.json());
+  });
+
+  it('uses V3 only for declared quant fields and does not retry an old Server refusal', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(json(400, { code: 'MethodPreparedCopyUnavailable' }));
+    const api = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl }));
+    const payload: CreateMethodPayload = { ...prepared,
+      preparedQuantEdits: { editComponentName: false, editScanStart: false, editScanEnd: false, wavelengthIds: [requestId] } };
+    await expect(api.create(payload)).rejects.toMatchObject({ status: 400, code: 'MethodPreparedCopyUnavailable' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const submitted = fetchImpl.mock.calls[0]![0] as Request;
+    expect(submitted.headers.get(header)).toBe('3');
+    expect(await submitted.json()).toEqual(payload);
+  });
+
+  it('sends negotiated V4 only in the header, without changing the existing typed body or receipt protocol', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockRejectedValueOnce(new TypeError('network error'))
+      .mockResolvedValueOnce(json(200, { methodId: 'composed-copy' }));
+    const api = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl }));
+    const body: CreateMethodPayload = { ...prepared,
+      preparedCalibrationEdits: [{ rowId: requestId, response: null, excluded: true }],
+      preparedQuantEdits: { editComponentName: true, editScanStart: false, editScanEnd: false, wavelengthIds: [] } };
+    await expect(api.create(body, undefined, 4)).resolves.toMatchObject({ methodId: 'composed-copy' });
+    const [post, receipt] = fetchImpl.mock.calls.map(([input]) => input as Request);
+    expect(post?.method).toBe('POST');
+    expect(post?.headers.get(header)).toBe('4');
+    expect(post?.headers.get('X-FlowPilot-Quant-Preparation')).toBe('1');
+    expect(await post?.json()).toEqual(body);
+    expect(receipt?.method).toBe('GET');
+    expect(receipt?.headers.has(header)).toBe(false);
+    expect(receipt?.url).toContain(`/api/methods/commands/create/${body.requestId}`);
+  });
+
+  it('uses exact V5 opt-in for preparation-role edits without new body members or fallback', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(json(400, { code: 'MethodPreparedCopyUnavailable' }))
+      .mockResolvedValueOnce(json(201, { methodId: 'prepared-copy' }));
+    const api = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl }));
+    await expect(api.create(prepared, undefined, 5)).rejects.toMatchObject({ status: 400, code: 'MethodPreparedCopyUnavailable' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    await expect(api.create(prepared, undefined, 5)).resolves.toMatchObject({ methodId: 'prepared-copy' });
+    const requests = fetchImpl.mock.calls.map(([request]) => request as Request);
+    expect(requests.map(request => request.headers.get(header))).toEqual(['5', '5']);
+    expect(await requests[0]?.json()).toEqual(prepared);
+    expect(await requests[1]?.json()).toEqual(prepared);
+  });
+
+  it('uses one V6 header with only the typed working-copy intent and no automatic downgrade', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(json(400, { code: 'InvalidMethodDraft' }));
+    const api = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl }));
+    const body: CreateMethodPayload = { ...prepared,
+      preparedCalibrationModelEdits: { editCurveType: false, editForceZero: false, editStandardLevel: true,
+        editFactor: false, editSlope: false, editIntercept: false } };
+    await expect(api.create(body, undefined, 6)).rejects.toMatchObject({ status: 400 });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const submitted = fetchImpl.mock.calls[0]![0] as Request;
+    expect(submitted.headers.get(header)).toBe('6');
+    expect(await submitted.json()).toEqual(body);
+  });
+});
+
 describe('Peak Table threshold compatibility', () => {
   const header = 'X-FlowPilot-Peak-Thresholds';
   const pairConfiguration = { ...create.configuration, processing: { preProcessChain: [{

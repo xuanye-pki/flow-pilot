@@ -329,7 +329,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     setShowPath(false);
     setActionError('');
     setFolderName(op?.kind === 'renameFolder' ? op.folder.name : '');
-    setDestination(!op || op.kind === 'createFolder' ? defaultParent : undefined);
+    setDestination(op?.kind === 'createFolder' ? defaultParent : undefined);
     if (op) setOperation(op);
     else { setCloneSource(undefined); setNewOpen(true); }
   }
@@ -988,7 +988,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
         anchorPosition={menu?.position} open={Boolean(menu)} onClose={() => setMenu(undefined)}>
         {menuMethod && <MenuItem onClick={() => { setMenu(undefined); selectMethod(menuMethod.methodId); open(menuMethod); }}>打开方法</MenuItem>}
         {menuMethod && api.browseLibrary && <MenuItem disabled={Boolean(cloneUnavailableReason)} onClick={() => {
-          setMenu(undefined); begin(); setCloneSource(menuMethod); setDestination(menuMethod.folderId ?? null);
+          setMenu(undefined); begin(); setCloneSource(menuMethod);
         }}>克隆为新方法{cloneUnavailableReason && `（${cloneUnavailableReason}）`}</MenuItem>}
         {menuMethod && global && (menuMethod.folderId == null || folders.some((item) => item.folderId === menuMethod.folderId)) &&
           <MenuItem onClick={() => { selectMethod(menuMethod.methodId); openFolder(menuMethod.folderId ?? null, true); setMenu(undefined); }}>转到目录</MenuItem>}
@@ -1028,15 +1028,9 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
             client.invalidateQueries({ queryKey: ['methods', 'library-inspector'] }),
           ]);
         }} />}
-      {newOpen && <NewMethodDialog api={api} initialSource={cloneSource} folders={folders} destination={destination}
-        onClose={() => setNewOpen(false)}
-        folderPicker={hasFolders ? picker() : undefined}
-        destinationSummary={hasFolders ? renderFolderDestination(folders, destination, '保存到', showPath, () => setShowPath(!showPath)) : undefined}
-        destinationReady={!hasFolders || destination !== undefined}
-        onCreate={(draft) => {
-          setNewOpen(false);
-          onNewMethod(hasFolders && !draft.newFolder ? { ...draft, folderId: destination ?? null } : draft);
-        }} />}
+      {newOpen && <NewMethodDialog api={api} initialSource={cloneSource} folders={folders} currentFolder={folderId}
+        hasFolders={hasFolders} onClose={() => setNewOpen(false)}
+        onCreate={(draft) => { setNewOpen(false); onNewMethod(draft); }} />}
       {operation && <Dialog open fullWidth maxWidth={wantsDestination ? 'sm' : 'xs'} aria-labelledby="method-library-operation-title"
         onClose={() => { if (!working) setOperation(undefined); }}
         onSubmit={(event) => { event.preventDefault(); void submitOperation(); }}

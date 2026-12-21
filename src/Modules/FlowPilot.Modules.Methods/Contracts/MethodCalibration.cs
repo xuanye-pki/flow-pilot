@@ -29,6 +29,23 @@ public sealed record MethodCalibrationStandard(
     string? Response,
     bool Excluded);
 
+// An explicit prepared-copy command edit. Null clears a response, but omitted fields do not.
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record MethodPreparedCalibrationEdit(
+    [property: JsonRequired] Guid RowId,
+    [property: JsonRequired] string? Response,
+    [property: JsonRequired] bool Excluded);
+
+// Explicit model-field intent; the only values are in the typed draft configuration.
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record MethodPreparedCalibrationModelEdits(
+    [property: JsonRequired] bool EditCurveType,
+    [property: JsonRequired] bool EditForceZero,
+    [property: JsonRequired] bool EditStandardLevel,
+    [property: JsonRequired] bool EditFactor,
+    [property: JsonRequired] bool EditSlope,
+    [property: JsonRequired] bool EditIntercept);
+
 public sealed record MethodCalibrationPreview(
     string Status,
     IReadOnlyList<double>? Coefficients,

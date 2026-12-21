@@ -2743,6 +2743,13 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-FlowPilot-Manual-Dormant-Copy",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -5321,6 +5328,54 @@
                 "$ref": "#/components/schemas/PeltierDecimalText"
               }
             ]
+          },
+          "preparedCalibrationEdits": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/MethodPreparedCalibrationEdit"
+            }
+          },
+          "preparedQuantEdits": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodPreparedQuantEdits"
+              }
+            ]
+          },
+          "preparedCalibrationModelEdits": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodPreparedCalibrationModelEdits"
+              }
+            ]
+          },
+          "preparedWorkingCopySettingsEdits": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodPreparedWorkingCopySettingsEdits"
+              }
+            ]
+          },
+          "preparedCalibrationAppends": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/MethodPreparedCalibrationEdit"
+            }
           }
         },
         "additionalProperties": false
@@ -6488,6 +6543,83 @@
             "format": "int32"
           },
           "quantPreparedSampleSaveAsVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "quantPreparedCalibrationSaveAsVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "quantManualConcentrationCopyVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "quantManualDormantCopyVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "quantPreparedQuantFieldsSaveAsVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "quantPreparedCompositionSaveAsVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "quantPreparedStandardControlSaveAsVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "quantPreparedWorkingCopySaveAsVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "quantPreparedWorkingCopySettingsVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "quantPreparedCalibrationAppendVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "quantPreparedWaveAnalysisVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "quantManualDormantAnalyteSaveAsVersion": {
             "type": [
               "null",
               "integer"
@@ -8024,6 +8156,240 @@
               },
               {
                 "$ref": "#/components/schemas/PtckPeltierSettings"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodPreparedCalibrationEdit": {
+        "required": [
+          "rowId",
+          "response",
+          "excluded"
+        ],
+        "type": "object",
+        "properties": {
+          "rowId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "response": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "excluded": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodPreparedCalibrationModelEdits": {
+        "required": [
+          "editCurveType",
+          "editForceZero",
+          "editStandardLevel",
+          "editFactor",
+          "editSlope",
+          "editIntercept"
+        ],
+        "type": "object",
+        "properties": {
+          "editCurveType": {
+            "type": "boolean"
+          },
+          "editForceZero": {
+            "type": "boolean"
+          },
+          "editStandardLevel": {
+            "type": "boolean"
+          },
+          "editFactor": {
+            "type": "boolean"
+          },
+          "editSlope": {
+            "type": "boolean"
+          },
+          "editIntercept": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodPreparedCalibrationSettingsEdits": {
+        "required": [
+          "editType",
+          "editR2Limit",
+          "editStandardTolerance",
+          "editControlTolerance"
+        ],
+        "type": "object",
+        "properties": {
+          "editType": {
+            "type": "boolean"
+          },
+          "editR2Limit": {
+            "type": "boolean"
+          },
+          "editStandardTolerance": {
+            "type": "boolean"
+          },
+          "editControlTolerance": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodPreparedQuantEdits": {
+        "required": [
+          "editComponentName",
+          "editScanStart",
+          "editScanEnd",
+          "wavelengthIds"
+        ],
+        "type": "object",
+        "properties": {
+          "editComponentName": {
+            "type": "boolean"
+          },
+          "editScanStart": {
+            "type": "boolean"
+          },
+          "editScanEnd": {
+            "type": "boolean"
+          },
+          "wavelengthIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodPreparedScanSettingsEdits": {
+        "required": [
+          "editInterval",
+          "editSpeed",
+          "editOrdinateMode",
+          "editSignalStart",
+          "editSignalEnd",
+          "editBaselineMode",
+          "editBasePoint1",
+          "editBasePoint2"
+        ],
+        "type": "object",
+        "properties": {
+          "editInterval": {
+            "type": "boolean"
+          },
+          "editSpeed": {
+            "type": "boolean"
+          },
+          "editOrdinateMode": {
+            "type": "boolean"
+          },
+          "editSignalStart": {
+            "type": "boolean"
+          },
+          "editSignalEnd": {
+            "type": "boolean"
+          },
+          "editBaselineMode": {
+            "type": "boolean"
+          },
+          "editBasePoint1": {
+            "type": "boolean"
+          },
+          "editBasePoint2": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodPreparedWaveAnalysisEdits": {
+        "required": [
+          "editBaselineMode",
+          "editBasePoint1",
+          "editBasePoint2",
+          "editOrdinateMode",
+          "editSignalEnd"
+        ],
+        "type": "object",
+        "properties": {
+          "editBaselineMode": {
+            "type": "boolean"
+          },
+          "editBasePoint1": {
+            "type": "boolean"
+          },
+          "editBasePoint2": {
+            "type": "boolean"
+          },
+          "editOrdinateMode": {
+            "type": "boolean"
+          },
+          "editSignalEnd": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodPreparedWavelengthSettingsEdits": {
+        "required": [
+          "editAnalyticalWavelengthId"
+        ],
+        "type": "object",
+        "properties": {
+          "editAnalyticalWavelengthId": {
+            "type": "boolean"
+          },
+          "analysis": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodPreparedWaveAnalysisEdits"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodPreparedWorkingCopySettingsEdits": {
+        "type": "object",
+        "properties": {
+          "calibration": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodPreparedCalibrationSettingsEdits"
+              }
+            ]
+          },
+          "scan": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodPreparedScanSettingsEdits"
+              }
+            ]
+          },
+          "wavelength": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodPreparedWavelengthSettingsEdits"
               }
             ]
           }

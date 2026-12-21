@@ -1,8 +1,38 @@
 import { describe, expect, it } from 'vitest';
 import {
-  calibrationFields, calibrationSection, exactCalibrationNumber, parseCalibration,
+  calibrationFields, calibrationSection, copyEditedCalibrationStandards, copyPreparedCalibrationModel, defaultCalibration, exactCalibrationNumber, parseCalibration,
   preserveInactiveCalibration, responseField, setStandard, standardLevels, standardRows,
 } from './calibrationDraft';
+
+describe('prepared calibration model copy intent', () => {
+  it.each([
+    ['MultiStandard', { curveType: 'Quadratic', forceZero: true }, { editCurveType: true, editForceZero: true }],
+    ['SingleStandard', { standardLevel: '01.00000' }, { editStandardLevel: true }],
+    ['Factor', { factor: '1.000000000000000000002' }, { editFactor: true }],
+    ['SlopeIntercept', { slope: '+01.7500', intercept: '-00.12500' }, { editSlope: true, editIntercept: true }],
+  ] as const)('maps only active %s controls and preserves raw input and ordered calibration rows', (type, changed, expected) => {
+    const baseline = { ...defaultCalibration, type, factor: '1.000000000000000000001', standardLevel: '0.50000',
+      standards: [{ rowId: 'missing', response: null, excluded: false }, { rowId: 'first', response: '001.2500', excluded: false }] };
+    const fields = calibrationFields(baseline);
+    const copy = copyPreparedCalibrationModel(baseline, { ...fields, ...changed });
+    expect(copy).toMatchObject({ settings: { ...baseline, ...changed }, edits: expected });
+    expect(copy?.settings.standards).toBe(baseline.standards);
+    expect(copyPreparedCalibrationModel(baseline, fields)).toEqual({ settings: baseline });
+    expect(copyPreparedCalibrationModel(baseline, { ...fields, checkControlTolerance: !fields.checkControlTolerance })).toBeNull();
+    expect(copyPreparedCalibrationModel(baseline, { ...fields, type: type === 'Factor' ? 'MultiStandard' : 'Factor' })).toBeNull();
+  });
+
+  it('refuses zero/invalid active inputs, a duplicate Single level value, and dormant coefficient changes', () => {
+    const factor = { ...defaultCalibration, type: 'Factor' };
+    const slope = { ...defaultCalibration, type: 'SlopeIntercept' };
+    const single = { ...defaultCalibration, type: 'SingleStandard', standardLevel: '1.00' };
+    expect(copyPreparedCalibrationModel(factor, { ...calibrationFields(factor), factor: '-0.000' })).toBeNull();
+    expect(copyPreparedCalibrationModel(slope, { ...calibrationFields(slope), intercept: '2e' })).toBeNull();
+    expect(copyPreparedCalibrationModel(single, { ...calibrationFields(single), standardLevel: '001.0000' })).toBeNull();
+    expect(copyPreparedCalibrationModel(single, { ...calibrationFields(single), standardLevel: '-2' })).toBeNull();
+    expect(copyPreparedCalibrationModel(single, { ...calibrationFields(single), intercept: '-3' })).toBeNull();
+  });
+});
 import type { SampleRow, SampleTemplate } from './methodSampleTemplate';
 
 const standard = (id: string, concentration: string, type = 'Standard'): SampleRow =>
@@ -36,6 +66,31 @@ describe('scanning quant calibration working copies', () => {
     expect(parseCalibration(fields, { ...prepared, preparationMode: 'Concentration' }).settings?.standardLevel).toBe('2');
   });
 
+  it('copies only existing responses by stable ID and keeps authored order, raw precision and explicit nulls', () => {
+    const saved = { ...defaultCalibration, standardLevel: '9.0000', standards: [
+      { rowId: 'b', response: '4.0000', excluded: false },
+      { rowId: 'c', response: null, excluded: false },
+      { rowId: 'a', response: null, excluded: false },
+    ] };
+    const original = calibrationFields(saved);
+    const markedClear = setStandard(original, 'b', { response: '' }, true);
+    const edited = setStandard(markedClear, 'a', { response: '+2.0000000000000000000000010', excluded: true });
+    expect(copyEditedCalibrationStandards(saved, edited)?.standards).toEqual([
+      { rowId: 'b', response: null, excluded: false },
+      { rowId: 'c', response: null, excluded: false },
+      { rowId: 'a', response: '+2.0000000000000000000000010', excluded: true },
+    ]);
+    expect(copyEditedCalibrationStandards(saved, edited)?.standards[1]).toBe(saved.standards[1]);
+    expect(copyEditedCalibrationStandards(saved, original)).toBe(saved);
+    expect(saved.standards[0]?.response).toBe('4.0000');
+
+    expect(copyEditedCalibrationStandards(saved, setStandard(original, 'b', { response: '' }))).toBeNull();
+    expect(copyEditedCalibrationStandards(saved, setStandard(markedClear, 'a', { response: '2e' }))).toBeNull();
+    expect(copyEditedCalibrationStandards(saved, setStandard(markedClear, 'new', { response: '4' }))).toBeNull();
+    expect(copyEditedCalibrationStandards(saved, { ...edited, standards: [edited.standards[0]!, edited.standards[0]!, edited.standards[2]!] })).toBeNull();
+    expect(copyEditedCalibrationStandards(saved, { ...edited, standardLevel: '9' })).toBeNull();
+  });
+
   it('keeps rows tied to UUID through reorder, removes orphaned response writes, and leaves original input untouched', () => {
     const original = calibrationFields();
     const draft = setStandard(setStandard(original, x.id, { response: '4' }), y.id, { response: '-2' });
@@ -44,6 +99,34 @@ describe('scanning quant calibration working copies', () => {
     const removed = parseCalibration(draft, { ...template, rows: [y, other] }).settings?.standards;
     expect(removed?.map(value => value.rowId)).toEqual([y.id]);
     expect(original.standards).toEqual([]);
+  });
+
+  it('keeps only an already saved and still authored literal-null response on ordinary Save, not on preview', () => {
+    const standards = [
+      { rowId: x.id, response: null, excluded: false },
+      { rowId: y.id, response: '004.25000', excluded: false },
+      { rowId: other.id, response: '002.50000', excluded: false },
+      { rowId: 'removed', response: null, excluded: false },
+      { rowId: 'retyped', response: null, excluded: false },
+      { rowId: 'no longer authored', response: null, excluded: false },
+      { rowId: 'was excluded', response: null, excluded: true },
+    ];
+    const saved = { ...defaultCalibration, standards };
+    const work = calibrationFields(saved);
+    const edited = setStandard({ ...work, standards: [...work.standards.filter(entry => entry.rowId !== 'no longer authored'),
+      { rowId: 'new empty', response: null, excluded: false }] }, y.id, { response: '' }, true);
+    const latest = setStandard(edited, 'was excluded', { excluded: false }, true);
+    const manual: SampleTemplate = { ...template, preparationMode: 'Concentration', rows: [...template.rows,
+      standard('retyped', '1', 'Control'), standard('no longer authored', '1'), standard('was excluded', '1'),
+      standard('new empty', '1'), standard('never entered', '1')] };
+    const result = parseCalibration(latest, manual, saved, { preserveSavedNullResponses: true });
+    expect(result.issues).toEqual([]);
+    expect(result.settings?.standards).toEqual([standards[0], standards[2]]);
+    expect(result.settings?.standards[0]).toBe(standards[0]);
+    expect(parseCalibration(latest, manual, saved, { preview: true, preserveSavedNullResponses: true }).settings?.standards)
+      .toEqual([standards[2]]);
+    expect(parseCalibration(latest, manual, saved).settings?.standards).toEqual([standards[2]]);
+    expect(standards[1]?.response).toBe('004.25000');
   });
 
   it('blocks active invalid input, preserves it when inactive without replacing previously saved values', () => {
