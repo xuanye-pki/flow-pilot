@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useState, type KeyboardEvent } from 'react';
 import {
   Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, FormControlLabel,
   FormLabel, IconButton, List, ListItemButton, Radio, RadioGroup, Stack, TextField, ToggleButton,
@@ -10,7 +10,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { MethodApiClient, MethodFolder, WavelengthScanMethodSummary } from './methodApi';
 import { methodLibraryCloneUnavailableReason, nativeScanModel, readMethodLibraryClone, scanModels, type NewMethodDraft } from './methodEditorStore';
 import type { FolderId } from './methodFolderPreferences';
-import { folderPath } from './methodFolderUi';
+import { folderPath, renderFolderDestination, renderFolderPicker } from './methodFolderUi';
 import { methodTypeLabel, methodTypeLabels } from './methodTypes';
 import { supportsOfflineThermal, thermalColumns } from './thermalRamp';
 import { StagedMethodFolder } from './StagedMethodFolder';
@@ -22,23 +22,28 @@ interface NewMethodDialogProps {
   onClose: () => void;
   onCreate: (draft: NewMethodDraft) => void;
   folders: MethodFolder[];
-  destination?: FolderId;
-  folderPicker?: ReactNode;
-  destinationSummary?: ReactNode;
-  destinationReady?: boolean;
+  currentFolder: FolderId;
+  hasFolders: boolean;
 }
 
 // Nothing is persisted here; a new method and any requested folder are created on the first draft save.
 export function NewMethodDialog({
-  api, initialSource, onClose, onCreate, folders, destination, folderPicker, destinationSummary, destinationReady = true,
+  api, initialSource, onClose, onCreate, folders, currentFolder: openingFolder, hasFolders,
 }: NewMethodDialogProps) {
   const [mode, setMode] = useState<'blank' | 'clone' | 'import'>(initialSource ? 'clone' : 'blank');
   const [methodType, setMethodType] = useState<NewMethodDraft['methodType']>('Scan');
   const [model, setModel] = useState<typeof scanModels[number]>(nativeScanModel);
   const [source, setSource] = useState<WavelengthScanMethodSummary | undefined>(initialSource);
   const [sourceSearch, setSourceSearch] = useState('');
-  const [name, setName] = useState(initialSource ? copyName(initialSource.name) : '');
-  const [description, setDescription] = useState(initialSource?.description ?? '');
+  const [blankName, setBlankName] = useState<string>();
+  const [blankDescription, setBlankDescription] = useState('');
+  const [cloneName, setCloneName] = useState(initialSource ? copyName(initialSource.name) : '');
+  const [cloneDescription, setCloneDescription] = useState(initialSource?.description ?? '');
+  // A library refresh can remove the opening folder; it must not retarget the dialog to root.
+  const [currentFolder] = useState(openingFolder);
+  const [destinationOverride, setDestinationOverride] = useState<FolderId>();
+  const [destinationFilter, setDestinationFilter] = useState('');
+  const [showPath, setShowPath] = useState(false);
   const [stageFolder, setStageFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
 
@@ -50,6 +55,7 @@ export function NewMethodDialog({
   const persisted = useQuery({
     queryKey: ['methods', 'clone-source', source?.methodId, source?.draftVersion],
     queryFn: () => api.getMethod(source!.methodId), enabled: mode === 'clone' && !!source,
+    staleTime: 0,
   });
   const savedSource = source && persisted.data?.methodId === source.methodId &&
     persisted.data.draftVersion === source.draftVersion && persisted.data.configuration.methodType === source.methodType
@@ -61,21 +67,33 @@ export function NewMethodDialog({
     enabled: mode === 'clone' && preparedSource,
   });
   const preparedCloneCapabilities = cloneCapabilities.isError ? undefined : cloneCapabilities.data;
-  const checkingPreparation = preparedSource && cloneCapabilities.isFetching;
+  const checkingPreparation = preparedSource && cloneCapabilities.fetchStatus !== 'idle';
   const cloneDraft = savedSource ? readMethodLibraryClone(savedSource, preparedCloneCapabilities) : undefined;
   const unavailableSource = persisted.isError || (persisted.isSuccess && !checkingPreparation && !cloneDraft);
   const cloneConfig = cloneDraft?.configuration;
   const needsThermalFields = cloneConfig?.methodType === 'ThermalDenaturation' &&
     cloneConfig.ramp.some(stage => thermalColumns.some(({ field }) => stage[field] == null));
   const importing = mode === 'import';
-  const canSubmit = !importing && !!name.trim() && destinationReady && (!stageFolder || !!newFolderName.trim()) &&
+  const cloning = mode === 'clone';
+  const suggestedName = `New_${methodType}`;
+  const name = cloning ? cloneName : blankName ?? suggestedName;
+  const submittedName = name.trim() || (cloning ? '' : suggestedName);
+  const description = cloning ? cloneDescription : blankDescription;
+  const cloneReady = Boolean(cloneDraft && persisted.isSuccess && persisted.fetchStatus === 'idle' && !checkingPreparation);
+  // A folder move need not change draftVersion: only suggest the current, fully checked source path.
+  const suggestedDestination = cloning ? cloneReady ? savedSource?.folderId ?? null : undefined : currentFolder;
+  const requestedDestination = destinationOverride !== undefined ? destinationOverride : suggestedDestination;
+  const destination = requestedDestination === null || folders.some(folder => folder.folderId === requestedDestination)
+    ? requestedDestination : undefined;
+  const canSubmit = !importing && !!submittedName && (!hasFolders || destination !== undefined) &&
+    (!stageFolder || !!newFolderName.trim()) &&
     (mode === 'blank' ? methodType !== 'ThermalDenaturation' || supportsOfflineThermal(model)
-      : Boolean(cloneDraft && !unavailableSource && !persisted.isFetching && !checkingPreparation));
+      : cloneReady);
 
   function chooseSource(row: WavelengthScanMethodSummary) {
     setSource(row);
-    setName(copyName(row.name));
-    setDescription(row.description ?? '');
+    setCloneName(copyName(row.name));
+    setCloneDescription(row.description ?? '');
   }
 
   return (
@@ -83,8 +101,9 @@ export function NewMethodDialog({
       onSubmit={(event) => {
         event.preventDefault();
         if (!canSubmit) return;
-        const target = stageFolder ? { newFolder: { name: newFolderName.trim(), parentFolderId: destination ?? null } } : {};
-        const metadata = { name: name.trim(), ...(description.trim() ? { description: description.trim() } : {}) };
+        const target = stageFolder ? { newFolder: { name: newFolderName.trim(), parentFolderId: destination ?? null } }
+          : hasFolders ? { folderId: destination ?? null } : {};
+        const metadata = { name: submittedName, ...(description.trim() ? { description: description.trim() } : {}) };
         if (mode === 'clone' && source && cloneDraft) {
           onCreate({ ...metadata, ...target, ...cloneDraft,
             origin: { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: source.draftVersion } });
@@ -195,20 +214,37 @@ export function NewMethodDialog({
           </>}
         </Stack>
         <Stack spacing={1} sx={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-          <TextField label="方法名称" name="name" autoFocus required fullWidth size="small"
-            value={name} onChange={event => setName(event.target.value)} slotProps={{ htmlInput: { maxLength: 200 } }} />
+          <TextField label="方法名称" name="name" autoFocus required={cloning} fullWidth size="small"
+            value={name} placeholder={cloning ? undefined : suggestedName}
+            onFocus={event => { if (!cloning && blankName === undefined) event.target.select(); }}
+            onChange={event => (cloning ? setCloneName : setBlankName)(event.target.value)}
+            slotProps={{ htmlInput: { maxLength: 200 } }} />
           <TextField label="方法说明（可选）" fullWidth size="small" multiline rows={2}
-            value={description} onChange={event => setDescription(event.target.value)} slotProps={{ htmlInput: { maxLength: 1000 } }} />
-          {folderPicker && <StagedMethodFolder enabled={stageFolder} name={newFolderName}
-            onEnable={setStageFolder} onName={setNewFolderName} />}
-          {folderPicker}
+            value={description} onChange={event => (cloning ? setCloneDescription : setBlankDescription)(event.target.value)}
+            slotProps={{ htmlInput: { maxLength: 1000 } }} />
+          {hasFolders && <StagedMethodFolder enabled={stageFolder} name={newFolderName}
+            disabled={!stageFolder && destination === undefined}
+            onEnable={(enabled) => {
+              // The displayed parent is confirmed by staging, even if it is the library root.
+              if (enabled) {
+                if (destination === undefined) return;
+                setDestinationOverride(destination);
+              }
+              setStageFolder(enabled);
+            }} onName={setNewFolderName} />}
+          {hasFolders && renderFolderPicker({
+            folders, destination, current: currentFolder, filter: destinationFilter, showPath,
+            setFilter: (value) => { setDestinationFilter(value); setShowPath(false); },
+            select: setDestinationOverride,
+          })}
         </Stack>
       </DialogContent>}
       <DialogActions>
-        {!importing && (stageFolder && newFolderName.trim() ? <Typography variant="body2" role="status"
-          sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
-          保存到：{folderPath(folders, destination ?? null)} / {newFolderName.trim()}（首存创建）
-        </Typography> : destinationSummary)}
+        {!importing && hasFolders && (stageFolder && newFolderName.trim() && destination !== undefined
+          ? <Typography variant="body2" role="status" sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+            保存到：{folderPath(folders, destination)} / {newFolderName.trim()}（首存创建）
+          </Typography>
+          : renderFolderDestination(folders, destination, '保存到', showPath, () => setShowPath(!showPath)))}
         <Button onClick={onClose}>取消</Button>
         <Button variant="contained" type={importing ? 'button' : 'submit'} disabled={!canSubmit}
           aria-describedby={importing ? 'new-method-import-unavailable' : undefined}>
