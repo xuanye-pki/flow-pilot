@@ -9005,6 +9005,13 @@
               "null",
               "string"
             ]
+          },
+          "replicatesPerSample": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         },
         "additionalProperties": false

@@ -1548,6 +1548,7 @@ export interface components {
       columns: components["schemas"]["MethodSampleTemplateColumn"][];
       display?: null | components["schemas"]["MethodSampleTableDisplay"];
       preparationMode?: null | string;
+      replicatesPerSample?: null | number;
     };
     MethodSampleTemplateColumn: {
       id: string;

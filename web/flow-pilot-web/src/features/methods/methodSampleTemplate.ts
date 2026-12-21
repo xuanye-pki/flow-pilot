@@ -39,6 +39,7 @@ export const COLUMN_KINDS = [
 ] as const;
 export const SAMPLE_PATH = 'configuration.sampleTemplate';
 export const MAX_SAMPLE_GROUP_COUNT = 999;
+const MAX_REPLICATE_TEMPLATE_ROWS = MAX_SAMPLE_GROUP_COUNT * 9;
 export const EMPTY_SAMPLE_TEMPLATE: SampleTemplate = { rows: [], columns: [] };
 
 export const sampleGroupId = (row: SampleRow) => row.groupId ?? row.id;
@@ -70,9 +71,89 @@ function newSampleRow(sampleId: string): SampleRow {
   };
 }
 
-export function addSampleRow(template: SampleTemplate) {
+function newReplicateRows(row: SampleRow, count?: number | null): SampleRow[] {
+  return !isRepeatable(row.type) || !validReplicateCount(count) || count === 1 ? [row] :
+    [row, ...Array.from({ length: count - 1 }, () => ({
+      ...row, id: crypto.randomUUID(), groupId: sampleGroupId(row), cell: undefined, values: { ...row.values },
+    }))];
+}
+
+export function validReplicateCount(count: number | null | undefined): count is number {
+  return typeof count === 'number' && Number.isInteger(count) && count >= 1 && count <= 9;
+}
+
+export function canConfigureSampleReplicates(template: SampleTemplate, methodType: string) {
+  return ['Scan', 'WavelengthProgram', 'TimeDrive'].includes(methodType) && !hasSamplePreparation(template) &&
+    hasKnownResizeShape(template, false) && template.rows.every(row =>
+      row.autoSampler == null && row.sipper == null && row.targetTemperatureCOverride == null && row.cell == null);
+}
+
+export function planSampleReplicates(template: SampleTemplate, count: number, methodType: string) {
+  if (!validReplicateCount(count) || !canConfigureSampleReplicates(template, methodType)) return null;
+  const groups = new Map<string, { anchor: SampleRow; count: number; last: number }>();
+  const ids = new Set<string>();
+  const occupied = new Set<string>();
+  for (const [index, row] of template.rows.entries()) {
+    const key = sampleGroupId(row);
+    if (!validTemplateUuid(row.id) || row.id !== row.id.toLowerCase() || ids.has(row.id) ||
+        !validTemplateUuid(key) || key !== key.toLowerCase()) return null;
+    ids.add(row.id);
+    occupied.add(row.id);
+    occupied.add(key);
+    const group = groups.get(key);
+    if (group) {
+      if (!isRepeatable(row.type) || group.anchor.type !== row.type ||
+          group.anchor.sampleId.trim() !== row.sampleId.trim()) return null;
+      group.count++;
+      group.last = index;
+    } else {
+      groups.set(key, { anchor: row, count: 1, last: index });
+    }
+  }
+  const repeatable = [...groups.values()].filter(group => isRepeatable(group.anchor.type));
+  const removed = repeatable.reduce((total, group) => total + Math.max(0, group.count - count), 0);
+  const added = repeatable.reduce((total, group) => total + Math.max(0, count - group.count), 0);
+  if (added > 0 && template.rows.length - removed + added > MAX_REPLICATE_TEMPLATE_ROWS) return null;
+  return {
+    added, removed,
+    apply(): SampleTemplate | null {
+      const rows: SampleRow[] = [];
+      const seen = new Map<string, number>();
+      const used = new Set(occupied);
+      for (const [index, row] of template.rows.entries()) {
+        const key = sampleGroupId(row);
+        const group = groups.get(key)!;
+        if (!isRepeatable(row.type)) { rows.push(row); continue; }
+        const ordinal = (seen.get(key) ?? 0) + 1;
+        seen.set(key, ordinal);
+        if (ordinal <= count) rows.push(row);
+        if (index !== group.last) continue;
+        for (let missing = group.count; missing < count; missing++) {
+          const id = crypto.randomUUID();
+          if (!validTemplateUuid(id) || used.has(id)) return null;
+          used.add(id);
+          rows.push({ ...group.anchor, id, groupId: key, values: { ...group.anchor.values } });
+        }
+      }
+      return { ...template, rows, replicatesPerSample: count };
+    },
+  };
+}
+
+export function exceedsReplicateCapacity(template: SampleTemplate, methodType: string, type = 'Sample') {
+  const count = defaultReplicateSize(template, methodType);
+  return isRepeatable(type) && count > 1 && template.rows.length + count > MAX_REPLICATE_TEMPLATE_ROWS;
+}
+
+function defaultReplicateSize(template: SampleTemplate, methodType: string) {
+  return canConfigureSampleReplicates(template, methodType) && validReplicateCount(template.replicatesPerSample)
+    ? template.replicatesPerSample : 1;
+}
+
+export function addSampleRow(template: SampleTemplate, methodType = 'Scan') {
   const row = newSampleRow(nextSampleName(template.rows));
-  return { row, template: { ...template, rows: [...template.rows, row] } };
+  const count = defaultReplicateSize(template, methodType);
+  return { row, template: { ...template, rows: [...template.rows, ...newReplicateRows(row, count)] } };
 }
 
 const templateUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -120,7 +201,7 @@ const knownRowFields: ReadonlySet<string> = new Set([
 ] satisfies (keyof SampleRow)[]);
 
 function hasKnownResizeShape(template: SampleTemplate, manual: boolean) {
-  return Object.keys(template).every(key => key === 'rows' || key === 'columns' || key === 'display' ||
+  return Object.keys(template).every(key => key === 'rows' || key === 'columns' || key === 'display' || key === 'replicatesPerSample' ||
     manual && key === 'preparationMode') &&
     template.rows.every(row => Object.keys(row).every(key => knownRowFields.has(key) ||
       manual && key === 'dissolvedSolid' && row.dissolvedSolid == null));
@@ -186,7 +267,10 @@ export function planSampleGroupResize(template: SampleTemplate, desired: number,
         used.add(id);
       }
     }
-    return { kind: 'grow', template: { ...template, rows: [...template.rows, ...added] }, lastId: added.at(-1)!.id };
+    const count = defaultReplicateSize(template, methodType);
+    if (count > 1 && template.rows.length + count * added.length > MAX_REPLICATE_TEMPLATE_ROWS)
+      return { kind: 'invalid', message: '重复样品行超出可调整容量，未新增样品。' };
+    return { kind: 'grow', template: { ...template, rows: [...template.rows, ...added.flatMap(row => newReplicateRows(row, count))] }, lastId: added.at(-1)!.id };
   }
 
   const tail = new Set([...groupIds].slice(desired));
@@ -244,15 +328,16 @@ function sampleGroupIndex(template: SampleTemplate, groupId: string, last = fals
   return -1;
 }
 
-export function duplicateSampleGroup(template: SampleTemplate, selected: SampleRow) {
+export function duplicateSampleGroup(template: SampleTemplate, selected: SampleRow, methodType = 'Scan') {
   const groupId = sampleGroupId(selected);
   const anchor = template.rows.find((row) => sampleGroupId(row) === groupId);
   if (!anchor) return { template };
   const row: SampleRow = {
     ...anchor, id: crypto.randomUUID(), groupId: null, cell: undefined, sampleId: nextSampleName(template.rows), values: { ...anchor.values },
   };
+  const count = defaultReplicateSize(template, methodType);
   const after = sampleGroupIndex(template, groupId, true) + 1;
-  return { row, template: { ...template, rows: [...template.rows.slice(0, after), row, ...template.rows.slice(after)] } };
+  return { row, template: { ...template, rows: [...template.rows.slice(0, after), ...newReplicateRows(row, count), ...template.rows.slice(after)] } };
 }
 
 export function moveSampleGroup(template: SampleTemplate, fromId: string, toId: string): SampleTemplate {

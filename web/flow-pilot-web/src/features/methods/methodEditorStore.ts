@@ -14,7 +14,7 @@ import { consistentPeltierProjection, peltierProjectionInputs, peltierTextForSet
 import { changeSamplerRows, consistentAutoSamplerProjection, samplerDraftIssues, samplerLayout, samplerTextForSettings, type AutoSamplerDecimalText, type SamplerDraftInputs } from './methodAutoSampler';
 import { consistentSipperProjection, sipperDraftIssues, sipperTextForSettings, type SipperDecimalText, type SipperDrafts } from './methodFluidics';
 import { assignSampleCells, type MethodAccessories } from './methodAccessories';
-import { dissolvedSolidUnit, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isCleanManualConcentration, isDerivedPreparation, isManualDormantConcentration, isQuant, requiresDilutionPreparation, samplePreparationCopyUnavailable, supportsDilutionPreparation, type EffectiveSampleConcentrations, type SamplePreparationMode, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
+import { dissolvedSolidUnit, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isCleanManualConcentration, isDerivedPreparation, isManualDormantConcentration, isQuant, planSampleReplicates, requiresDilutionPreparation, samplePreparationCopyUnavailable, supportsDilutionPreparation, type EffectiveSampleConcentrations, type SamplePreparationMode, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
 import type { SampleTableDisplay } from './sampleTableDisplay';
 import { createStore } from 'zustand/vanilla';
 import { ApiError } from '../../infrastructure/http/apiError';
@@ -1401,9 +1401,9 @@ export function createMethodEditorController(
       store.setState({ formatTable: { ...formatTable, dirty, notice: undefined } });
   }
 
-  function finishFormatTable(display?: SampleTableDisplay, preparationMode?: SamplePreparationMode): boolean {
+  function finishFormatTable(display?: SampleTableDisplay, preparationMode?: SamplePreparationMode, replicates?: number): boolean {
     const state = store.getState();
-    const applying = display !== undefined || preparationMode !== undefined;
+    const applying = display !== undefined || preparationMode !== undefined || replicates !== undefined;
     if (!state.formatTable || (applying && (state.busy !== null || !state.formatTable.dirty ||
         state.formatTable.base !== state.fields.sampleTemplate))) return false;
     if (preparationMode) {
@@ -1414,9 +1414,13 @@ export function createMethodEditorController(
           (isDerivedPreparation(preparationMode) && unit !== dissolvedSolidUnit) ||
           (preparationMode === 'DissolvedAndDilution' && !supportsDilutionPreparation(state.capabilities))) return false;
     }
+    const baseTemplate = state.fields.sampleTemplate ?? EMPTY_SAMPLE_TEMPLATE;
+    const nextTemplate = replicates === undefined ? baseTemplate : state.detail && !state.detail.archivedAtUtc && !preparationMode
+      ? planSampleReplicates(baseTemplate, replicates, state.detail.configuration.methodType)?.apply() : null;
+    if (!nextTemplate) return false;
     store.setState({ formatTable: null });
     if (applying) applyFields({ sampleTemplate: {
-      ...(state.fields.sampleTemplate ?? EMPTY_SAMPLE_TEMPLATE),
+      ...nextTemplate,
       ...(display === undefined ? {} : { display }),
       ...(preparationMode === undefined ? {} : { preparationMode }),
     } });

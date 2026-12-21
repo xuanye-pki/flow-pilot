@@ -1,13 +1,13 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogTitle, FormControlLabel,
+  Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, FormControlLabel,
   MenuItem, Stack, Tab, Tabs, TextField, Typography,
 } from '@mui/material';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import { MethodSampleGrid } from './MethodSampleGrid';
 import { samplePasteColumns, type PasteColumn } from './methodSamplePaste';
-import { dissolvedSolidUnit, isDerivedPreparation, isQuant, samplePreparationLabels, type EffectiveSampleConcentrations, type SamplePreparationMode, type SampleTemplate } from './methodSampleTemplate';
+import { canConfigureSampleReplicates, dissolvedSolidUnit, isDerivedPreparation, isQuant, planSampleReplicates, samplePreparationLabels, type EffectiveSampleConcentrations, type SamplePreparationMode, type SampleTemplate } from './methodSampleTemplate';
 import type { SamplerLayout } from './methodAutoSampler';
 import { configurableSampleColumn, displaySampleNumber, projectSampleColumns, requiredDisplayColumn,
   type SampleColumnDisplay, type SampleTableDisplay } from './sampleTableDisplay';
@@ -58,7 +58,7 @@ type Props = {
 } & (
   | { frozenRevision: number; stale?: never; notice?: never; onDirty?: never; onApply?: never }
   | { frozenRevision?: never; stale: boolean; notice?: string;
-      onDirty: (dirty: boolean) => void; onApply: (value?: SampleTableDisplay, preparationMode?: SamplePreparationMode) => void }
+      onDirty: (dirty: boolean) => void; onApply: (value?: SampleTableDisplay, preparationMode?: SamplePreparationMode, replicates?: number) => void }
 );
 
 export function MethodSampleDisplayWorkspace({
@@ -73,10 +73,26 @@ export function MethodSampleDisplayWorkspace({
   const [draft, setDraft] = useState(initial);
   const [selected, setSelected] = useState(() => initial.find(({ columnId }) => columnId === initialColumnId)?.columnId
     ?? initial[0]?.columnId ?? '');
+  const canChooseReplicates = !readOnly && !preparation && canConfigureSampleReplicates(template, methodType);
+  const showReplicates = canChooseReplicates || template.replicatesPerSample != null;
+  const hasSettings = !!preparation || showReplicates;
   const [pane, setPane] = useState<'settings' | 'columns'>(() =>
-    preparation && !initial.some(({ columnId }) => columnId === initialColumnId) ? 'settings' : 'columns');
-  const activePane = preparation ? pane : 'columns';
+    hasSettings && !readOnly && !initial.some(({ columnId }) => columnId === initialColumnId) ? 'settings' : 'columns');
+  const activePane = hasSettings ? pane : 'columns';
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [confirmResize, setConfirmResize] = useState(false);
+  const [initialReplicates] = useState(() => template.replicatesPerSample?.toString() ?? '');
+  const [replicates, setReplicates] = useState(initialReplicates);
+  const replicatesChanged = canChooseReplicates && initialReplicates !== replicates;
+  const replicatePlan = useMemo(() => replicatesChanged && /^[1-9]$/u.test(replicates)
+    ? planSampleReplicates(template, Number(replicates), methodType) : null,
+  [replicatesChanged, replicates, template, methodType]);
+  const replicatePreview = useMemo(() => replicatePlan?.apply(), [replicatePlan]);
+  const previewTemplate = replicatePreview ?? template;
+  const replicateError = replicatesChanged && !replicatePreview;
+  const replicateErrorText = !/^[1-9]$/u.test(replicates)
+    ? '请输入 1–9 的整数。'
+    : '无法调整此样品模板。请检查分组和行数。';
   const draggedColumn = useRef<string>(undefined);
   const [dropColumn, setDropColumn] = useState<string>();
   const current = draft.find((item) => item.columnId === selected);
@@ -93,7 +109,7 @@ export function MethodSampleDisplayWorkspace({
   const cannotChoosePreparation = (mode: SamplePreparationMode) =>
     (isDerivedPreparation(mode) && unsupportedUnit) || (mode === 'DissolvedAndDilution' && !preparation?.supportsDilution);
   const formatDirty = isPending(initial, draft);
-  const dirty = !readOnly && (formatDirty || modeChanged);
+  const dirty = !readOnly && (formatDirty || modeChanged || replicatesChanged);
   const invalid = readOnly ? undefined : draft.find(invalidDigits);
   const slot = current ? draft.indexOf(current) : -1;
   // Preserve a legacy order for this edit session. New and already aligned layouts
@@ -101,10 +117,13 @@ export function MethodSampleDisplayWorkspace({
   const firstMovableSlot = initial[0]?.columnId === 'sampleId' && initial[1]?.columnId === 'type' ? 2 : 0;
   const titleId = useId();
   const discardTitleId = useId();
+  const resizeTitleId = useId();
   const paneId = useId();
   const titleRef = useRef<HTMLElement>(null);
   const digitsRef = useRef<HTMLInputElement>(null);
   const focusDigits = useRef(false);
+  const replicateRef = useRef<HTMLInputElement>(null);
+  const focusReplicates = useRef(false);
 
   useLayoutEffect(() => {
     if (active) titleRef.current?.focus();
@@ -122,19 +141,26 @@ export function MethodSampleDisplayWorkspace({
     }
   }, [selected, active, activePane]);
 
+  useLayoutEffect(() => {
+    if (focusReplicates.current && active && activePane === 'settings') {
+      focusReplicates.current = false;
+      replicateRef.current?.focus();
+    }
+  }, [active, activePane]);
+
   function inspectColumn(id: string) {
-    if (preparation) setPane('columns');
+    if (hasSettings) setPane('columns');
     setSelected(id);
   }
 
   function stage(next: DraftColumn[]) {
     if (!onDirty || stale) return;
-    onDirty(isPending(initial, next) || modeChanged);
+    onDirty(isPending(initial, next) || modeChanged || replicatesChanged);
     setDraft(next);
   }
   function stagePreparation(next: SamplePreparationMode) {
     if (!onDirty || !preparation || stale || cannotChoosePreparation(next)) return;
-    onDirty(formatDirty || next !== initialMode);
+    onDirty(formatDirty || next !== initialMode || replicatesChanged);
     setDraftMode(next);
   }
   function change(update: Partial<DraftColumn>) {
@@ -158,6 +184,23 @@ export function MethodSampleDisplayWorkspace({
     draggedColumn.current = undefined;
     setDropColumn(undefined);
   }
+  function stageReplicates(next: string) {
+    if (!onDirty || !canChooseReplicates || stale) return;
+    onDirty(formatDirty || modeChanged || next !== initialReplicates);
+    setReplicates(next);
+  }
+  const blocked = !dirty || !!invalid || stale || (modeChanged && cannotChoosePreparation(draftMode)) ||
+    replicateError;
+  function apply(confirmed = false) {
+    if (!onApply || blocked) return;
+    if (!confirmed && replicatePlan?.removed) { setConfirmResize(true); return; }
+    setConfirmResize(false);
+    const currentDisplay = formatDirty ? display : undefined;
+    const currentPreparation = modeChanged ? draftMode : undefined;
+    if (replicatePlan) onApply(currentDisplay, currentPreparation, Number(replicates));
+    else if (modeChanged) onApply(currentDisplay, currentPreparation);
+    else onApply(display);
+  }
   function close() {
     if (dirty) setConfirmDiscard(true);
     else onClose();
@@ -174,17 +217,18 @@ export function MethodSampleDisplayWorkspace({
       </div>
       <div className="wb-command-bar">
         <Button variant="outlined" onClick={close}>{readOnly ? '关闭' : '取消'}</Button>
-        {onApply && <Button variant="contained" disabled={!dirty || !!invalid || stale || (modeChanged && cannotChoosePreparation(draftMode))}
-          onClick={() => modeChanged ? onApply(formatDirty ? display : undefined, draftMode) : onApply(display)}>应用格式</Button>}
+        {onApply && <Button variant="contained" disabled={blocked} onClick={() => apply()}>应用格式</Button>}
       </div>
     </header>
     <Stack spacing={0.75} sx={{ px: 'var(--wb-inset)', py: 1, borderBottom: '1px solid var(--wb-rule)' }}>
       <Typography variant="body2" color="text.secondary">
-        {template.rows.length} 行 · {readOnly
+        {readOnly
           ? '仅显示该已发布修订保存的格式与样品数据，不读取当前草稿。'
           : preparation
             ? '显示格式不会改变原始数值。样品制备设置会影响定量浓度；应用后需保存草稿。'
-            : '这里仅更改显示，原始、计算和导出值不变。应用后需保存草稿。'}
+            : canChooseReplicates
+              ? '列格式不改变原始值；调整重复次数会增删模板行。应用后需保存草稿。'
+              : '这里仅更改显示，原始、计算和导出值不变。应用后需保存草稿。'}
       </Typography>
       {stale && <Alert severity="warning">当前样品模板已变化。请取消并重新打开格式设置。</Alert>}
       {notice && <Alert severity="info">{notice}</Alert>}
@@ -194,24 +238,36 @@ export function MethodSampleDisplayWorkspace({
       }}>定位位数</Button>}>
         {definitions.get(invalid.columnId)?.title ?? '列'}的位数设置无效。
       </Alert>}
+      {replicateError && activePane === 'columns' && <Alert severity="error"
+        action={<Button size="small" color="inherit" disabled={stale} onClick={() => {
+          endColumnDrag();
+          focusReplicates.current = true;
+          setPane('settings');
+        }}>定位重复次数</Button>}>{replicateErrorText}</Alert>}
     </Stack>
     <Box sx={{ flex: 1, minHeight: 0 }}>
       <Group orientation="horizontal">
         <Panel minSize="35%">
-          <Box sx={{ height: '100%', minHeight: 0, p: 'var(--wb-inset)' }}>
-            <MethodSampleGrid template={readOnly ? template : { ...template, display, preparationMode: modeChanged ? draftMode : template.preparationMode }}
+          <Stack sx={{ height: '100%', minHeight: 0, p: 'var(--wb-inset)' }} spacing={1}>
+            <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'baseline', gap: 1 }}>
+              <Typography variant="h2">表格预览</Typography>
+              <Typography variant="body2" color="text.secondary" role="status">{previewTemplate.rows.length} 行</Typography>
+            </Stack>
+            <Box sx={{ flex: 1, minHeight: 0 }}>
+            <MethodSampleGrid template={readOnly ? template : { ...previewTemplate, display, preparationMode: modeChanged ? draftMode : template.preparationMode }}
               effectiveConcentrations={modeChanged ? undefined : preparation?.effective}
               quantified={quantified} factorVisible={factorVisible}
               autoSampler={autoSampler} targetTemperature={targetTemperature} cellSlots={cellSlots} sipper={sipper}
               fieldErrors={{}} previewSelectedColumn={activePane === 'columns' ? selected : ''}
               onInspectColumn={(id) => { if (draft.some((item) => item.columnId === id)) inspectColumn(id); }} />
-          </Box>
+            </Box>
+          </Stack>
         </Panel>
         <Separator className="wb-splitter" aria-label="调整表格预览和列设置宽度" />
         <Panel defaultSize="320px" minSize="240px" maxSize="480px">
-          <Stack spacing={1.25} component="aside" aria-label={preparation ? "样品表格式设置" : "列显示设置"}
+          <Stack spacing={1.25} component="aside" aria-label={hasSettings ? "样品表格式设置" : "列显示设置"}
             sx={{ p: 'var(--wb-inset)', height: '100%', overflow: 'auto', bgcolor: 'var(--wb-subtle)' }}>
-            {preparation && <Tabs value={activePane} variant="fullWidth" sx={{ minHeight: 38, '& .MuiTab-root': { minHeight: 38 } }}
+            {hasSettings && <Tabs value={activePane} variant="fullWidth" sx={{ minHeight: 38, '& .MuiTab-root': { minHeight: 38 } }}
               onChange={(_, next: 'settings' | 'columns') => {
               if (next === 'settings') endColumnDrag();
               setPane(next);
@@ -219,9 +275,22 @@ export function MethodSampleDisplayWorkspace({
               <Tab value="settings" label="表格设置" id={paneId + '-settings-tab'} aria-controls={paneId + '-settings'} />
               <Tab value="columns" label="列" id={paneId + '-columns-tab'} aria-controls={paneId + '-columns'} />
             </Tabs>}
-            {preparation && <Box role="tabpanel" id={paneId + '-settings'} aria-labelledby={paneId + '-settings-tab'}
+            {hasSettings && <Box role="tabpanel" id={paneId + '-settings'} aria-labelledby={paneId + '-settings-tab'}
               hidden={activePane !== 'settings'}>
               <Stack spacing={1.25}>
+                {showReplicates && <>
+                  <Typography variant="h2">样品设计</Typography>
+                  <TextField label="每个样品的重复次数" size="small" inputRef={replicateRef}
+                    placeholder="1（未设置）" value={replicates} disabled={stale || !canChooseReplicates}
+                    onChange={event => stageReplicates(event.target.value)}
+                    error={replicateError}
+                    helperText={!canChooseReplicates ? readOnly ? '已发布的重复次数，仅供查看。' : '当前模板不支持调整重复次数。'
+                      : replicateError ? replicateErrorText : replicatePlan
+                        ? `应用后新增 ${replicatePlan.added} 行，移除 ${replicatePlan.removed} 行。`
+                        : '适用于现有、新增和复制的 Sample 和 Standard；不改变空白样或质控样。'}
+                    slotProps={{ htmlInput: { inputMode: 'numeric' } }} />
+                </>}
+                {preparation && <>
               <Typography variant="h2">样品制备</Typography>
               <TextField select label="制备方式" size="small" value={draftMode} disabled={stale}
                 onChange={event => stagePreparation(event.target.value as SamplePreparationMode)}
@@ -238,10 +307,11 @@ export function MethodSampleDisplayWorkspace({
                   {samplePreparationLabels.DissolvedAndDilution}
                 </MenuItem>}
               </TextField>
+                </>}
               </Stack>
             </Box>}
-            <Box role={preparation ? 'tabpanel' : undefined} id={preparation ? paneId + '-columns' : undefined}
-              aria-labelledby={preparation ? paneId + '-columns-tab' : undefined} hidden={activePane !== 'columns'}>
+            <Box role={hasSettings ? 'tabpanel' : undefined} id={hasSettings ? paneId + '-columns' : undefined}
+              aria-labelledby={hasSettings ? paneId + '-columns-tab' : undefined} hidden={activePane !== 'columns'}>
             <Stack spacing={1.25}>
             <Typography variant="h2">列显示设置</Typography>
             <TextField select label="列" size="small" value={selected} disabled={stale}
@@ -332,6 +402,14 @@ export function MethodSampleDisplayWorkspace({
         </Panel>
       </Group>
     </Box>
+    <Dialog open={active && confirmResize} onClose={() => setConfirmResize(false)} aria-labelledby={resizeTitleId}>
+      <DialogTitle id={resizeTitleId}>减少样品重复行？</DialogTitle>
+      <DialogContent><DialogContentText>将从方法草稿移除 {replicatePlan?.removed} 行及其输入值，保留每组前面的行。</DialogContentText></DialogContent>
+      <DialogActions>
+        <Button autoFocus onClick={() => setConfirmResize(false)}>返回</Button>
+        <Button variant="contained" color="error" disabled={blocked} onClick={() => apply(true)}>确认并应用</Button>
+      </DialogActions>
+    </Dialog>
     <Dialog open={active && confirmDiscard} onClose={() => setConfirmDiscard(false)} aria-labelledby={discardTitleId}>
       <DialogTitle id={discardTitleId}>放弃未应用的表格格式？</DialogTitle>
       <DialogActions>

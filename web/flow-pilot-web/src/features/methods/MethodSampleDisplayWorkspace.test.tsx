@@ -3,7 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { MethodSampleDisplayWorkspace } from './MethodSampleDisplayWorkspace';
-import { addSampleRow, EMPTY_SAMPLE_TEMPLATE } from './methodSampleTemplate';
+import { addSampleRow, duplicateSampleGroup, EMPTY_SAMPLE_TEMPLATE, planSampleReplicates, sampleGroupId } from './methodSampleTemplate';
 
 function fixture() {
   const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
@@ -40,12 +40,93 @@ function dragColumn(from: string) {
 }
 
 describe('Format Table workspace', () => {
+  it('separates settings from columns and shows the live preview count in either pane', async () => {
+    const user = userEvent.setup();
+    const props = fixture();
+    render(<MethodSampleDisplayWorkspace {...props} />);
+    expect(screen.getByRole('tabpanel', { name: '表格设置' })).toBeVisible();
+    expect(screen.getByRole('status')).toHaveTextContent('1 行');
+    const repeats = screen.getByRole('textbox', { name: '每个样品的重复次数' });
+    fireEvent.change(repeats, { target: { value: '2' } });
+    expect(screen.getByRole('status')).toHaveTextContent('2 行');
+    await user.click(screen.getByRole('tab', { name: '列' }));
+    expect(screen.queryByRole('textbox', { name: '每个样品的重复次数' })).not.toBeInTheDocument();
+    expect(screen.getByRole('tabpanel', { name: '列' })).toBeVisible();
+    expect(screen.getByRole('status')).toHaveTextContent('2 行');
+    await user.click(screen.getByRole('tab', { name: '表格设置' }));
+    fireEvent.change(repeats, { target: { value: '0' } });
+    expect(screen.getByRole('status')).toHaveTextContent('1 行');
+    await user.click(screen.getByRole('tab', { name: '列' }));
+    await user.click(screen.getByRole('button', { name: '定位重复次数' }));
+    expect(repeats).toHaveFocus();
+    expect(repeats).toHaveValue('0');
+    expect(screen.getByRole('button', { name: '应用格式' })).toBeDisabled();
+    expect(props.onApply).not.toHaveBeenCalled();
+  });
+
+  it('proposes a resize and asks before removing distinct recorded values', async () => {
+    const user = userEvent.setup();
+    const props = fixture();
+    const template = planSampleReplicates(props.template, 2, 'Scan')!.apply()!;
+    template.rows[1] = { ...template.rows[1]!, factor: '1.234567890123456789' };
+    render(<MethodSampleDisplayWorkspace {...props} template={template} />);
+    const input = screen.getByRole('textbox', { name: '每个样品的重复次数' });
+    expect(input).toHaveValue('2');
+    await user.clear(input);
+    expect(screen.getByRole('button', { name: '应用格式' })).toBeDisabled();
+    fireEvent.change(input, { target: { value: '1' } });
+    expect(input).toHaveValue('1');
+    expect(screen.getByRole('button', { name: '应用格式' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: '应用格式' }));
+    expect(props.onApply).not.toHaveBeenCalled();
+    const confirm = screen.getByRole('dialog', { name: '减少样品重复行？' });
+    expect(within(confirm).getByText(/移除 1 行/)).toBeVisible();
+    await user.click(within(confirm).getByRole('button', { name: '返回' }));
+    expect(props.onApply).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole('button', { name: '应用格式' }));
+    await user.click(screen.getByRole('button', { name: '确认并应用' }));
+    expect(props.onApply).toHaveBeenCalledExactlyOnceWith(undefined, undefined, 1);
+    expect(template.rows[1]!.factor).toBe('1.234567890123456789');
+  });
+
+  it('keeps legacy rows, grows Sample/Standard only, and uses configured size for Add and Copy', () => {
+    const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const blank = { ...addSampleRow(template).row, type: 'Blank' };
+    const normal = { ...addSampleRow({ ...template, rows: [row, blank] }).row, type: 'Standard' };
+    const manualMember = { ...row, id: crypto.randomUUID(), groupId: row.id, factor: '1.234567890123456789' };
+    const before = { ...template, rows: [row, blank, manualMember, normal] };
+    expect(before.replicatesPerSample).toBeUndefined();
+    const plan = planSampleReplicates(before, 3, 'Scan')!;
+    expect(plan).toMatchObject({ removed: 0, added: 3 });
+    const after = plan.apply()!;
+    expect(after.rows).toHaveLength(7);
+    expect(after.rows.slice(0, 3)).toEqual([row, blank, manualMember]);
+    expect(after.rows.filter(r => r.type === 'Standard')).toHaveLength(3);
+    expect(after.rows.filter(r => r.type === 'Blank')).toEqual([blank]);
+    const add = addSampleRow(after);
+    const copy = duplicateSampleGroup(add.template, manualMember);
+    expect(copy.template.rows.filter(r => sampleGroupId(r) === add.row.id)).toHaveLength(3);
+    const copyGroup = copy.template.rows.filter(r => sampleGroupId(r) === copy.row?.id);
+    expect(copyGroup).toHaveLength(3);
+    expect(copyGroup.map(r => r.factor)).toEqual(['1','1','1']);
+    expect(new Set(copy.template.rows.map(r => r.id)).size).toBe(copy.template.rows.length);
+    const shrink = planSampleReplicates(after, 1, 'Scan')!;
+    expect(shrink.removed).toBe(4);
+    expect(shrink.apply()!.rows).toEqual([row, blank, normal]);
+    expect(planSampleReplicates(before, 2, 'ThermalDenaturation')).toBeNull();
+  });
+
   it.each(['factor', 'removed-column'])('opens untouched with the requested existing column (%s)', (initialColumnId) => {
     const props = fixture();
     const template = { ...props.template, display: { columns: [
       { columnId: 'sampleId' }, { columnId: 'type' }, { columnId: 'factor', hidden: true },
     ] } };
     render(<MethodSampleDisplayWorkspace {...props} template={template} initialColumnId={initialColumnId} />);
+    if (initialColumnId === 'factor') expect(screen.getByRole('tab', { name: '列' })).toHaveAttribute('aria-selected', 'true');
+    else {
+      expect(screen.getByRole('tab', { name: '表格设置' })).toHaveAttribute('aria-selected', 'true');
+      fireEvent.click(screen.getByRole('tab', { name: '列' }));
+    }
     const list = within(screen.getByRole('list', { name: '列顺序' }));
     const factor = list.getByRole('button', { name: '因子（已隐藏）' });
     if (initialColumnId === 'factor') {
@@ -68,7 +149,7 @@ describe('Format Table workspace', () => {
       ...seed.rows[0]!, id: String(index), sampleId: `Row ${index}`, factor,
     })) };
     const original = JSON.stringify(template);
-    render(<MethodSampleDisplayWorkspace {...props} template={template} methodType={methodType} />);
+    render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" template={template} methodType={methodType} />);
     const list = within(screen.getByRole('list', { name: '列顺序' }));
     await user.click(list.getByRole('button', { name: '因子' }));
     const shown = screen.getByRole('checkbox', { name: '显示此列' });
@@ -93,7 +174,7 @@ describe('Format Table workspace', () => {
       { columnId: 'factor' }, { columnId: 'comments', hidden: true },
     ] } };
     const saved = JSON.stringify(template);
-    const view = render(<MethodSampleDisplayWorkspace {...props} template={template} />);
+    const view = render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" template={template} />);
     const list = within(screen.getByRole('list', { name: '列顺序' }));
     const factor = list.getByRole('button', { name: '因子' });
     const comments = list.getByRole('button', { name: '备注（已隐藏）' });
@@ -118,7 +199,7 @@ describe('Format Table workspace', () => {
     expect(factor).toHaveFocus();
     expect(columnRows().map((row) => row.dataset.formatColumn)).toEqual(order);
     expect(screen.getByRole('button', { name: '应用格式' })).toBeDisabled();
-    view.rerender(<MethodSampleDisplayWorkspace {...props} template={template} stale />);
+    view.rerender(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" template={template} stale />);
     expect(comments).toBeDisabled();
     fireEvent.click(comments);
     expect(factor).toHaveAttribute('aria-pressed', 'true');
@@ -143,7 +224,7 @@ describe('Format Table workspace', () => {
     const template = { ...props.template, columns: [custom], display };
     const originalOrder = display.columns.map((item) => item.columnId);
     const order = () => columnRows().map((item) => item.dataset.formatColumn);
-    render(<MethodSampleDisplayWorkspace {...props} template={template} />);
+    render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" template={template} />);
     expect(order()).toEqual(originalOrder);
     for (const id of ['sampleId', 'type']) {
       expect(within(columnRows().find((row) => row.dataset.formatColumn === id)!).queryByTitle('拖动列以调整顺序')).toBeNull();
@@ -169,15 +250,15 @@ describe('Format Table workspace', () => {
   it('discards a column drag and cannot drop into a base that became stale', async () => {
     const user = userEvent.setup();
     const props = fixture();
-    const view = render(<MethodSampleDisplayWorkspace {...props} />);
+    const view = render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" />);
     const originalOrder = columnRows().map((item) => item.dataset.formatColumn);
     const staleDrag = dragColumn('factor');
-    view.rerender(<MethodSampleDisplayWorkspace {...props} stale />);
+    view.rerender(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" stale />);
     staleDrag.drop('description');
     expect(columnRows().map((item) => item.dataset.formatColumn)).toEqual(originalOrder);
     expect(props.onDirty).not.toHaveBeenCalled();
     expect(screen.queryByTitle('拖动列以调整顺序')).toBeNull();
-    view.rerender(<MethodSampleDisplayWorkspace {...props} />);
+    view.rerender(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" />);
     dragColumn('factor').drop('description');
     expect(props.onDirty).toHaveBeenCalledExactlyOnceWith(true);
     await user.click(screen.getByRole('button', { name: '取消' }));
@@ -190,11 +271,11 @@ describe('Format Table workspace', () => {
   it.each([{ active: false }, { stale: true }])(
     'cannot replay a drag after the editor leaves its editable scope (%j)', (interruption) => {
       const props = fixture();
-      const view = render(<MethodSampleDisplayWorkspace {...props} />);
+      const view = render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" />);
       const before = columnRows().map((row) => row.dataset.formatColumn);
       const first = dragColumn('factor');
-      view.rerender(<MethodSampleDisplayWorkspace {...props} {...interruption} />);
-      view.rerender(<MethodSampleDisplayWorkspace {...props} />);
+      view.rerender(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" {...interruption} />);
+      view.rerender(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" />);
       first.drop('description');
       expect(columnRows().map((row) => row.dataset.formatColumn)).toEqual(before);
       expect(props.onDirty).not.toHaveBeenCalled();
@@ -207,7 +288,7 @@ describe('Format Table workspace', () => {
   it('cannot replay a drag after Workbench Activity hides and shows the editor', () => {
     const props = fixture();
     const section = (mode: 'visible' | 'hidden') => <Activity mode={mode}>
-      <MethodSampleDisplayWorkspace {...props} />
+      <MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" />
     </Activity>;
     const view = render(section('visible'));
     const expected = columnRows().map((row) => row.dataset.formatColumn);
@@ -320,10 +401,10 @@ describe('Format Table workspace', () => {
   it('keeps a numeric setting local and locates its invalid field across column selection', async () => {
     const user = userEvent.setup();
     const props = fixture();
-    render(<MethodSampleDisplayWorkspace {...props} />);
+    render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" />);
     expect(screen.getByRole('heading', { name: /Format Table/ })).toHaveFocus();
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.getByRole('tab', { name: '列', selected: true })).toBeVisible();
     expect(screen.getByRole('checkbox', { name: '显示此列' })).toBeDisabled();
     const select = async (name: string, option: string) => {
       fireEvent.keyDown(screen.getByRole('combobox', { name }), { key: 'ArrowDown' });
@@ -355,7 +436,7 @@ describe('Format Table workspace', () => {
   it('projects the pinned format example without adding a sample or writing configuration', async () => {
     const user = userEvent.setup();
     const props = fixture();
-    render(<MethodSampleDisplayWorkspace {...props} />);
+    render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" />);
     const select = async (label: string, value: string) => {
       fireEvent.keyDown(screen.getByRole('combobox', { name: label }), { key: 'ArrowDown' });
       await user.click(await screen.findByRole('option', { name: value }));
@@ -417,7 +498,7 @@ describe('Format Table workspace', () => {
     const props = fixture();
     const custom = { id: 'd4538a36-d578-4408-bca0-74e176a94df5', name: '路径长度', kind: 'DataEntry',
       fieldType: 'Number', required: false, unit: 'mm', choices: [] };
-    render(<MethodSampleDisplayWorkspace {...props} template={{ ...props.template, columns: [custom] }} cellSlots={[1]} />);
+    render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" template={{ ...props.template, columns: [custom] }} cellSlots={[1]} />);
     const up = screen.getByRole('button', { name: '上移列' });
     const down = screen.getByRole('button', { name: '下移列' });
     const select = async (name: string) => {
@@ -450,7 +531,7 @@ describe('Format Table workspace', () => {
       { columnId: 'type' }, { columnId: 'description', hidden: true }, { columnId: 'factor' }, { columnId: 'comments' }] };
     const template = { ...props.template, columns: [custom], display };
     const stored = JSON.stringify(template);
-    const view = render(<MethodSampleDisplayWorkspace {...props} template={template} />);
+    const view = render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" template={template} />);
     const apply = () => screen.getByRole('button', { name: '应用格式' });
     const select = async (name: string) => {
       fireEvent.keyDown(screen.getByRole('combobox', { name: '列' }), { key: 'ArrowDown' });
@@ -464,7 +545,7 @@ describe('Format Table workspace', () => {
     expect(props.onApply).not.toHaveBeenCalled();
     expect(JSON.stringify(template)).toBe(stored);
     view.unmount();
-    render(<MethodSampleDisplayWorkspace {...props} template={template} />);
+    render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" template={template} />);
     await select('路径长度');
     fireEvent.change(screen.getByRole('textbox', { name: '小数位数' }), { target: { value: '4' } });
     await user.click(apply());
@@ -476,14 +557,14 @@ describe('Format Table workspace', () => {
   it('retains staged ordering through inactive state and never applies a stale base', async () => {
     const user = userEvent.setup();
     const props = fixture();
-    const page = render(<MethodSampleDisplayWorkspace {...props} />);
+    const page = render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" />);
     const apply = () => screen.getByRole('button', { name: '应用格式' });
     fireEvent.keyDown(screen.getByRole('combobox', { name: '列' }), { key: 'ArrowDown' });
     await user.click(await screen.findByRole('option', { name: '说明' }));
     await user.click(screen.getByRole('button', { name: '下移列' }));
     expect(apply()).toBeEnabled();
-    page.rerender(<MethodSampleDisplayWorkspace {...props} active={false} />);
-    page.rerender(<MethodSampleDisplayWorkspace {...props} stale />);
+    page.rerender(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" active={false} />);
+    page.rerender(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" stale />);
     expect(screen.getByRole('alert')).toHaveTextContent('当前样品模板已变化');
     expect(apply()).toBeDisabled();
     await user.click(screen.getByRole('button', { name: '取消' }));

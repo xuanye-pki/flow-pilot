@@ -25,7 +25,7 @@ import TableRow from '@mui/material/TableRow';
 import TextField, { type TextFieldProps } from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import {
-  addSampleRow, changeSampleGroup, COLUMN_KINDS, duplicateSampleGroup, editSampleRow, EMPTY_SAMPLE_TEMPLATE, isQuant, isRepeatable,
+  addSampleRow, exceedsReplicateCapacity, changeSampleGroup, COLUMN_KINDS, duplicateSampleGroup, editSampleRow, EMPTY_SAMPLE_TEMPLATE, isQuant, isRepeatable,
   countSampleGroups, MAX_SAMPLE_GROUP_COUNT, moveSampleGroup, planSampleGroupResize, removeSampleColumn, removeSampleGroup,
   SAMPLE_PATH, SAMPLE_TYPES, sampleConcentrationMissing, sampleGroupId, sampleRoleRequiresConcentration, usesPreparedConcentration,
   type EffectiveSampleConcentrations,
@@ -251,7 +251,12 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   }
 
   function addRow() {
-    const added = addSampleRow(template);
+    if (exceedsReplicateCapacity(template, methodType)) {
+      setCountError('重复样品行超出可调整容量，未新增样品。');
+      return;
+    }
+    setCountError(undefined);
+    const added = addSampleRow(template, methodType);
     onChange?.(added.template);
     setColumnId(undefined);
     setRowId(added.row.id);
@@ -284,7 +289,12 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
 
   function duplicate() {
     if (!row) return;
-    const next = duplicateSampleGroup(template, row);
+    if (exceedsReplicateCapacity(template, methodType, row.type)) {
+      setCountError('重复样品行超出可调整容量，未复制样品。');
+      return;
+    }
+    setCountError(undefined);
+    const next = duplicateSampleGroup(template, row, methodType);
     if (!next.row) return;
     onChange?.(next.template);
     selectRow(next.row.id);

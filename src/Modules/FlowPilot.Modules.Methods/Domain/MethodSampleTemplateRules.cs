@@ -12,6 +12,9 @@ internal static class MethodSampleTemplateRules
         void Issue(string field, string code, string message) =>
             issues.Add(new($"configuration.sampleTemplate.{field}", code, message));
 
+        if (template.ReplicatesPerSample is < 1 or > 9)
+            Issue("replicatesPerSample", "InvalidSampleReplicateCount", "每个样品的重复次数必须为 1–9。");
+
         static bool SafeText(string? text, int max) => text is null || (text.Length <= max && !text.Contains('\0'));
         static bool DecimalInput(string? text) => string.IsNullOrWhiteSpace(text) ||
             decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _);

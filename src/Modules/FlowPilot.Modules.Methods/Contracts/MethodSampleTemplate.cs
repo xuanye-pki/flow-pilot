@@ -15,7 +15,8 @@ public sealed record MethodSampleTemplate(
     [property: JsonRequired] IReadOnlyList<MethodSampleTemplateRow> Rows,
     [property: JsonRequired] IReadOnlyList<MethodSampleTemplateColumn> Columns,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodSampleTableDisplay? Display = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PreparationMode = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PreparationMode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ReplicatesPerSample = null)
 {
     // Once opted in, even manual mode can hold dormant data that old clients must not drop.
     [JsonIgnore]
