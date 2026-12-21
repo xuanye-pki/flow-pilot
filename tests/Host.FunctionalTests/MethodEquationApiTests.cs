@@ -6,6 +6,36 @@ namespace FlowPilot.Tests.Host;
 
 public sealed partial class MethodApiTests
 {
+    [FolderDeleteAcceptanceFact]
+    public async Task SharedEquationPreviewVectorsUseActualServerEvaluation()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = fixture.CreateClient();
+        var vectors = JsonNode.Parse(await File.ReadAllTextAsync(
+            Path.Combine(AppContext.BaseDirectory, "equation-preview-vectors.json")))!;
+        foreach (var (group, route) in new[] { ("numeric", $"{MethodsUrl}/equation-preview"), ("spectrum", ScratchSpectrumUrl) })
+        foreach (var vector in vectors[group]!.AsArray())
+        {
+            using var response = await client.PostAsJsonAsync(route, vector!["request"]);
+            Assert.True(response.StatusCode == HttpStatusCode.OK, $"{vector["name"]}: {(int)response.StatusCode}");
+            if (group == "spectrum") Assert.True(response.Headers.CacheControl?.NoStore);
+            var actual = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+            foreach (var (field, value) in vector["expected"]!.AsObject())
+            {
+                if (field == "diagnostic")
+                {
+                    foreach (var (key, detail) in value!.AsObject())
+                        Assert.True(JsonNode.DeepEquals(detail, actual[field]?[key]),
+                            $"{vector["name"]}: {field}.{key}: expected {detail}, actual {actual[field]?[key]}");
+                }
+                else if (field == "scalar" && value is not null)
+                    Assert.Equal(value.GetValue<double>(), actual[field]!.GetValue<double>(), 12);
+                else
+                    Assert.True(JsonNode.DeepEquals(value, actual[field]), $"{vector["name"]}: {field}: expected {value}, actual {actual[field]}");
+            }
+        }
+    }
+
     [Fact]
     public async Task EquationPreviewAndExactRawDraftReopenWithoutPersistingPreviewValuesOrAllowingPublication()
     {

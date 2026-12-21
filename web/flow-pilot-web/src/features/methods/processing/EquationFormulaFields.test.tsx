@@ -1,3 +1,4 @@
+import vectors from '../../../../../../tests/fixtures/equation-preview-vectors.json';
 import { Activity, useState } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -382,5 +383,61 @@ describe('Method Equation temporary spectrum preview', () => {
     await user.click(screen.getByRole('button', { name: 'Preview a CSV spectrum' }));
     expect(screen.getByRole('textbox', { name: 'Preview formula' })).toHaveValue('Yval([Spectrum], 520)');
     expect(screen.getByRole('button', { name: 'Calculate Spectrum Preview' })).toBeDisabled();
+  });
+});
+
+describe('shared Equation preview vectors', () => {
+  type Expected = (typeof vectors.numeric)[number]['expected'] | (typeof vectors.spectrum)[number]['expected'];
+
+  async function expectRendered(expected: Expected, input: HTMLTextAreaElement) {
+    if (expected.diagnostic) {
+      await userEvent.click(await screen.findByRole('button', { name: 'Go to formula' }));
+      expect(input).toHaveFocus();
+      expect([input.selectionStart, input.selectionEnd]).toEqual([
+        expected.diagnostic.start, expected.diagnostic.start + expected.diagnostic.length,
+      ]);
+    } else {
+      const label = expected.unit ? expected.target + ' · ' + expected.unit : expected.target!;
+      expect(await screen.findByText(label)).toBeInTheDocument();
+      expect(await screen.findByText(String(expected.scalar), { selector: 'output' })).toBeInTheDocument();
+    }
+  }
+
+  const previewResponse = (expected: Expected) => ({ data: { ...expected,
+    ...(expected.diagnostic ? { diagnostic: { ...expected.diagnostic, message: expected.diagnostic.code } } : {}),
+  } });
+
+  it.each(vectors.numeric)('serializes and renders $name', async ({ request, expected }) => {
+    const onChange = vi.fn();
+    render(<EquationFormulaFields formula={request.equation} onChange={onChange} />);
+    for (const { name, rows, scalar } of request.values) {
+      const raw = rows ? rows.map(row => row.sampleId + ',' + (row.value ?? '')).join('\n') : String(scalar);
+      fireEvent.change(screen.getByRole('textbox', { name: 'Preview value: ' + name }), { target: { value: raw } });
+    }
+    post.mockResolvedValueOnce(previewResponse(expected));
+    await userEvent.click(screen.getByRole('button', { name: 'Calculate Equation Preview' }));
+    const [route, options] = post.mock.lastCall!;
+    expect(route).toBe('/api/methods/equation-preview');
+    expect(options.body).toEqual(request);
+    await expectRendered(expected, screen.getByRole('textbox', { name: 'Formula' }) as HTMLTextAreaElement);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it.each(vectors.spectrum)('parses and renders $name without persisting a trace', async ({ request, expected }) => {
+    const onChange = vi.fn();
+    const { container } = editor(onChange);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Preview a CSV spectrum' }));
+    const formula = screen.getByRole('textbox', { name: 'Preview formula' }) as HTMLTextAreaElement;
+    fireEvent.change(formula, { target: { value: request.formula } });
+    selectCsv(container, 'wavelength_nm,percent_transmittance\n' + request.points.map(({ x, y }) => x + ',' + y).join('\n'));
+    await screen.findByText('temporary.csv · 4 points · nm / %T');
+    post.mockResolvedValueOnce(previewResponse(expected));
+    await user.click(screen.getByRole('button', { name: 'Calculate Spectrum Preview' }));
+    const [route, options] = post.mock.lastCall!;
+    expect(route).toBe('/api/methods/equation-spectrum-preview');
+    expect(JSON.parse(options.bodySerializer(options.body))).toEqual(request);
+    await expectRendered(expected, formula);
+    expect(onChange).not.toHaveBeenCalled();
   });
 });
