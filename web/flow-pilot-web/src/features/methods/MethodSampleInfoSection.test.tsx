@@ -621,6 +621,25 @@ describe('Method Sample Info', () => {
     expect(moveSampleGroup(EMPTY_SAMPLE_TEMPLATE, 'missing', 'also missing')).toBe(EMPTY_SAMPLE_TEMPLATE);
   });
 
+  it('keeps add/import, row ordering and table configuration in separate keyboard groups', async () => {
+    const user = userEvent.setup();
+    const format = vi.fn();
+    render(<MethodSampleInfoSection methodType="Scan" onChange={vi.fn()} onOpenFormat={format} />);
+    const add = within(screen.getByRole('group', { name: '添加与导入样品' }));
+    expect(add.getByRole('button', { name: '新增样品行' })).toBeEnabled();
+    expect(add.getByRole('button', { name: /粘贴 Excel/ })).toBeEnabled();
+    const order = within(screen.getByRole('group', { name: '排列与移除样品' }));
+    expect(order.getByRole('button', { name: '上移样品组' })).toBeDisabled();
+    expect(order.getByRole('button', { name: '移除样品行' })).toBeDisabled();
+    const settings = within(screen.getByRole('group', { name: '样品表设置' }));
+    const formatButton = settings.getByRole('button', { name: 'Format Table' });
+    formatButton.focus();
+    await user.keyboard('{Enter}');
+    expect(format).toHaveBeenCalledOnce();
+    await user.tab();
+    expect(settings.getByRole('button', { name: '新增自定义列' })).toHaveFocus();
+  });
+
   it('selects the copied or neighboring row in the inspector after a toolbar mutation', async () => {
     const user = userEvent.setup();
     render(<Fixture />);

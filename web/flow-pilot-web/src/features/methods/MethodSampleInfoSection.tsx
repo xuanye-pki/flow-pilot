@@ -1,5 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
+import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
+import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import ViewSidebarOutlinedIcon from '@mui/icons-material/ViewSidebarOutlined';
 import Alert from '@mui/material/Alert';
 import Dialog from '@mui/material/Dialog';
@@ -439,55 +441,63 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
         ...(!inspectorDock && { '@media (min-width: 1120px)': { gridTemplateColumns: 'minmax(0, 1fr) minmax(250px, 310px)' } }),
       }}>
         <Stack spacing={1.25} sx={{ minWidth: 0 }}>
-          {!readOnly && <Stack direction="row" sx={{ gap: 0.75, flexWrap: 'wrap' }}>
-            {resize && <TextField
-              inputRef={sampleCountInput} type="number" label="样品组数量" size="small"
-              value={countDraft ?? count} disabled={!canResize} error={!!countError}
-              helperText={countError ?? resize.blockedReason ?? (countDraft !== undefined ? 'Enter 确认，Esc 取消。' : undefined)}
-              onChange={(event) => { setCountDraft(event.target.value); setCountError(undefined); }}
-              onBlur={(event) => {
-                if (countDraft === undefined) return;
-                const pane = event.currentTarget.closest('[role="tabpanel"]');
-                if (pane && event.relatedTarget && !pane.contains(event.relatedTarget)) {
-                  setCountDraft(undefined); // Moving to another document does not apply a quantity.
-                  return;
-                }
-                commitSampleCount(countDraft);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') { event.preventDefault(); sampleCountInput.current?.blur(); }
-                if (event.key === 'Escape') { event.preventDefault(); setCountDraft(undefined); setCountError(undefined); }
-              }}
-              slotProps={{ htmlInput: {
-                min: 1, max: MAX_SAMPLE_GROUP_COUNT, step: 1,
-                // Do not run document Save/Save As/Undo while this text still needs Enter or Escape.
-                ...(countDraft !== undefined ? { 'data-document-shortcuts': 'local' } : {}),
-              } }}
-              sx={{ width: countError || resize.blockedReason ? 200 : 105 }} />}
-            <Button size="small" variant="outlined" onClick={addRow}>新增样品行</Button>
-            {groupAppend && <Button size="small" variant="outlined"
-              title={groupAppend.blockedReason ?? '只在当前方法草稿追加空白行，不会触发采集。'}
-              disabled={!active || selectedIndex < 0 || row?.type !== 'Sample' || !!groupAppend.blockedReason}
-              onClick={() => {
-                const selected = rows[selectedIndex];
-                if (!active || !selected || selected.type !== 'Sample' || groupAppend.blockedReason) return;
-                const added = groupAppend.apply(template, selected);
-                if (added) selectRow(added.id);
-                else setAppendError(true);
-              }}>新增组内样品行</Button>}
-            <Button size="small" variant="outlined" disabled={!row} onClick={duplicate}>复制</Button>
-            <Button size="small" variant="outlined" aria-label="上移样品组" disabled={!row || selectedGroupIndex < 1}
-              onClick={() => { if (row) move(row, groupIds[selectedGroupIndex - 1]!); }}>上移</Button>
-            <Button size="small" variant="outlined" aria-label="下移样品组" disabled={!row || selectedGroupIndex >= groupIds.length - 1}
-              onClick={() => { if (row) move(row, groupIds[selectedGroupIndex + 1]!); }}>下移</Button>
-            <Button size="small" variant="outlined" color="error" disabled={!row} onClick={remove}>
-              {groupMembers.length > 1 ? `移除重复组（${groupMembers.length} 行）` : '移除样品行'}
-            </Button>
-            <Button size="small" variant="outlined" disabled={dissolved} onClick={() => void pasteFromClipboard()}>粘贴 Excel / CSV</Button>
-            <Button size="small" variant="outlined" onClick={addColumn}>新增自定义列</Button>
-            {inspectorDock && <Button size="small" variant="outlined" color="inherit"
-              startIcon={<ViewSidebarOutlinedIcon />} onClick={inspectorDock.open}>检查器</Button>}
-            {onOpenFormat && <Button data-sample-preparation-format ref={formatButtonRef} size="small" variant="outlined" onClick={() => onOpenFormat()}>Format Table</Button>}
+          {!readOnly && <Stack sx={{ gap: 0.75 }}>
+            <Stack direction="row" role="group" aria-label="添加与导入样品" sx={{ gap: 0.75, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+              {resize && <TextField
+                inputRef={sampleCountInput} type="number" label="样品组数量" size="small"
+                value={countDraft ?? count} disabled={!canResize} error={!!countError}
+                helperText={countError ?? resize.blockedReason ?? (countDraft !== undefined ? 'Enter 确认，Esc 取消。' : undefined)}
+                onChange={(event) => { setCountDraft(event.target.value); setCountError(undefined); }}
+                onBlur={(event) => {
+                  if (countDraft === undefined) return;
+                  const pane = event.currentTarget.closest('[role="tabpanel"]');
+                  if (pane && event.relatedTarget && !pane.contains(event.relatedTarget)) {
+                    setCountDraft(undefined); // Moving to another document does not apply a quantity.
+                    return;
+                  }
+                  commitSampleCount(countDraft);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') { event.preventDefault(); sampleCountInput.current?.blur(); }
+                  if (event.key === 'Escape') { event.preventDefault(); setCountDraft(undefined); setCountError(undefined); }
+                }}
+                slotProps={{ htmlInput: {
+                  min: 1, max: MAX_SAMPLE_GROUP_COUNT, step: 1,
+                  // Do not run document Save/Save As/Undo while this text still needs Enter or Escape.
+                  ...(countDraft !== undefined ? { 'data-document-shortcuts': 'local' } : {}),
+                } }}
+                sx={{ width: countError || resize.blockedReason ? 200 : 105 }} />}
+              <Button size="small" variant="contained" onClick={addRow}>新增样品行</Button>
+              {groupAppend && <Button size="small" variant="outlined"
+                title={groupAppend.blockedReason ?? '只在当前方法草稿追加空白行，不会触发采集。'}
+                disabled={!active || selectedIndex < 0 || row?.type !== 'Sample' || !!groupAppend.blockedReason}
+                onClick={() => {
+                  const selected = rows[selectedIndex];
+                  if (!active || !selected || selected.type !== 'Sample' || groupAppend.blockedReason) return;
+                  const added = groupAppend.apply(template, selected);
+                  if (added) selectRow(added.id);
+                  else setAppendError(true);
+                }}>新增组内样品行</Button>}
+              <Button size="small" variant="outlined" disabled={!row} onClick={duplicate}>复制</Button>
+              <Button size="small" variant="outlined" disabled={dissolved} onClick={() => void pasteFromClipboard()}>粘贴 Excel / CSV</Button>
+            </Stack>
+            <Stack direction="row" role="group" aria-label="排列与移除样品" sx={{ gap: 0.75, flexWrap: 'wrap' }}>
+              <Button size="small" variant="outlined" aria-label="上移样品组" title="上移样品组" sx={{ minWidth: 34 }}
+                disabled={!row || selectedGroupIndex < 1}
+                onClick={() => { if (row) move(row, groupIds[selectedGroupIndex - 1]!); }}><ArrowUpwardIcon fontSize="small" /></Button>
+              <Button size="small" variant="outlined" aria-label="下移样品组" title="下移样品组" sx={{ minWidth: 34 }}
+                disabled={!row || selectedGroupIndex >= groupIds.length - 1}
+                onClick={() => { if (row) move(row, groupIds[selectedGroupIndex + 1]!); }}><ArrowDownwardIcon fontSize="small" /></Button>
+              <Button size="small" variant="outlined" color="error" disabled={!row} onClick={remove}>
+                {groupMembers.length > 1 ? `移除重复组（${groupMembers.length} 行）` : '移除样品行'}
+              </Button>
+            </Stack>
+            <Stack direction="row" role="group" aria-label="样品表设置" sx={{ gap: 0.75, flexWrap: 'wrap' }}>
+              {inspectorDock && <Button size="small" variant="outlined" color="inherit"
+                startIcon={<ViewSidebarOutlinedIcon />} onClick={inspectorDock.open}>检查器</Button>}
+              {onOpenFormat && <Button data-sample-preparation-format ref={formatButtonRef} size="small" variant="outlined" onClick={() => onOpenFormat()}>Format Table</Button>}
+              <Button size="small" variant="outlined" onClick={addColumn}>新增自定义列</Button>
+            </Stack>
           </Stack>}
           {appendError && <Alert severity="warning">未新增组内样品行。请检查分组或重新选择当前样品。</Alert>}
           {dissolved && <Typography variant="caption" color="text.secondary">
