@@ -25,7 +25,7 @@ import TableRow from '@mui/material/TableRow';
 import TextField, { type TextFieldProps } from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import {
-  addSampleRow, exceedsReplicateCapacity, changeSampleGroup, COLUMN_KINDS, duplicateSampleGroup, editSampleRow, EMPTY_SAMPLE_TEMPLATE, isQuant, isRepeatable,
+  addSampleRow, exceedsReplicateCapacity, changeSampleGroup, changeSampleRole, COLUMN_KINDS, duplicateSampleGroup, editSampleRow, EMPTY_SAMPLE_TEMPLATE, isQuant, isRepeatable,
   countSampleGroups, MAX_SAMPLE_GROUP_COUNT, moveSampleGroup, planSampleGroupResize, removeSampleColumn, removeSampleGroup,
   SAMPLE_PATH, SAMPLE_TYPES, sampleConcentrationMissing, sampleGroupId, sampleRoleRequiresConcentration, usesPreparedConcentration,
   type EffectiveSampleConcentrations,
@@ -94,6 +94,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   const [countDraft, setCountDraft] = useState<string>();
   const [countError, setCountError] = useState<string>();
   const [appendError, setAppendError] = useState(false);
+  const [roleChangeError, setRoleChangeError] = useState(false);
   const [resizePending, setResizePending] = useState<{
     base: SampleInfoProps['value'];
     editSeq: number;
@@ -105,6 +106,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   useLayoutEffect(() => {
     setCountDraft(undefined);
     setCountError(undefined);
+    setRoleChangeError(false);
     setResizePending(undefined);
   }, [active, value, resize?.editSeq, resize?.blockedReason]);
   useLayoutEffect(() => { setAppendError(false); }, [active, value, rowId, groupAppend?.blockedReason]);
@@ -313,6 +315,13 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
     selectRow(next.row?.id);
   }
 
+  function editRole(row: SampleRow, type: string) {
+    const next = changeSampleRole(template, row, type,
+      !cellSlots && targetTemperature === undefined && !autoSampler && !sipper ? methodType : undefined);
+    setRoleChangeError(next === null);
+    if (next && next !== template) onChange?.(next);
+  }
+
   function editGridCell(selected: SampleRow, field: string, value: string) {
     const current = rows.find((item) => item.id === selected.id);
     if (!current) return;
@@ -331,7 +340,8 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
       return;
     }
     switch (field) {
-      case 'sampleId': case 'type': case 'description': case 'comments': patch = { [field]: value }; break;
+      case 'type': editRole(current, value); return;
+      case 'sampleId': case 'description': case 'comments': patch = { [field]: value }; break;
       case 'cell':
         if (!cellSlots?.includes(Number(value))) return;
         patch = { cell: Number(value) }; break;
@@ -509,6 +519,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
               <Button size="small" variant="outlined" onClick={addColumn}>新增自定义列</Button>
             </Stack>
           </Stack>}
+          {roleChangeError && <Alert severity="warning">无法生成重复样品行，样品类型未更改。</Alert>}
           {appendError && <Alert severity="warning">未新增组内样品行。请检查分组或重新选择当前样品。</Alert>}
           {dissolved && <Typography variant="caption" color="text.secondary">
             溶解固体 · 在检查器输入重量与制备体积。浓度由服务器计算，本模式暂不支持批量粘贴。
@@ -626,7 +637,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             {input('样品名称', `${activeRowPath}.sampleId`, { required: true, value: row.sampleId,
               onChange: (e) => onChange?.(editSampleRow(template, row, { sampleId: e.target.value })) })}
             {input('样品类型', `${activeRowPath}.type`, { select: true, value: row.type,
-              onChange: (e) => onChange?.(editSampleRow(template, row, { type: e.target.value })),
+              onChange: (e) => editRole(row, e.target.value),
               children: SAMPLE_TYPES.map((type) => <MenuItem key={type} value={type}>{type}</MenuItem>) })}
             {isRepeatable(row.type) && input('重复样品组', `${activeRowPath}.groupId`, {
               select: true, value: groupMembers.length > 1 ? sampleGroupId(row) : '',

@@ -298,6 +298,24 @@ export function editSampleRow(template: SampleTemplate, selected: SampleRow, upd
   };
 }
 
+export function changeSampleRole(template: SampleTemplate, selected: SampleRow, type: string, methodType?: string) {
+  if (!template.rows.includes(selected) || selected.type === type) return template;
+  const next = editSampleRow(template, selected, { type });
+  const count = methodType ? defaultReplicateSize(template, methodType) : 1;
+  if (count === 1 || isRepeatable(selected.type) || !isRepeatable(type)) return next;
+
+  const group = sampleGroupId(selected);
+  if (template.rows.length + count - 1 > MAX_REPLICATE_TEMPLATE_ROWS ||
+      template.rows.some(row => row !== selected && sampleGroupId(row).toLowerCase() === group.toLowerCase())) return null;
+  const occupied = new Set(template.rows.flatMap(row => [row.id.toLowerCase(), sampleGroupId(row).toLowerCase()]));
+  const created = newReplicateRows({ ...selected, type }, count);
+  for (const { id } of created.slice(1)) {
+    if (!validTemplateUuid(id) || occupied.has(id.toLowerCase())) return null;
+    occupied.add(id.toLowerCase());
+  }
+  return { ...template, rows: template.rows.flatMap(row => row === selected ? created : [row]) };
+}
+
 export function changeSampleGroup(template: SampleTemplate, selected: SampleRow, anchor?: SampleRow) {
   if (!isRepeatable(selected.type) || anchor && (anchor.id === selected.id || anchor.type !== selected.type)) return template;
   if (!anchor && !template.rows.some((row) => row.id !== selected.id && sampleGroupId(row) === sampleGroupId(selected)))

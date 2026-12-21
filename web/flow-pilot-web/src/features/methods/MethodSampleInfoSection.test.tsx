@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { MethodSampleInfoSection } from './MethodSampleInfoSection';
 import {
-  addSampleRow, appendOrdinarySampleMember, changeSampleGroup, countSampleGroups, duplicateSampleGroup, editSampleRow, EMPTY_SAMPLE_TEMPLATE, planSampleGroupResize, SAMPLE_PATH,
+  addSampleRow, appendOrdinarySampleMember, changeSampleGroup, changeSampleRole, countSampleGroups, duplicateSampleGroup, editSampleRow, EMPTY_SAMPLE_TEMPLATE, planSampleGroupResize, SAMPLE_PATH,
   moveSampleGroup, removeSampleColumn, removeSampleGroup, sampleGroupId, type SampleTemplate,
 } from './methodSampleTemplate';
 
@@ -272,6 +272,45 @@ describe('Method sample group count', () => {
 });
 
 describe('Method Sample Info', () => {
+  it('promotes a configured singleton through the Inspector without replacing its identity or touching other rows', async () => {
+    const user = userEvent.setup();
+    const base = countFixture();
+    const [first, ...other] = base.rows;
+    const selected = { ...first!, factor: '1.000000000000000000001', values: { opaque: null } };
+    const template = { ...base, replicatesPerSample: 2, rows: [selected, ...other] };
+    const change = vi.fn();
+    render(<MethodSampleInfoSection value={template} methodType="Scan" onChange={change}
+      locate={{ path: `${SAMPLE_PATH}.rows[0].type`, target: { kind: 'row', field: 'type', id: selected.id } }} />);
+    await user.click(screen.getByRole('combobox', { name: '样品类型' }));
+    await user.click(screen.getByRole('option', { name: 'Sample' }));
+    expect(change).toHaveBeenCalledTimes(1);
+    const changed = change.mock.calls[0]![0] as SampleTemplate;
+    const [anchor, replica, ...remaining] = changed.rows;
+    expect(anchor).toEqual({ ...selected, type: 'Sample' });
+    expect(replica?.id).not.toBe(anchor?.id);
+    expect(replica).toEqual({ ...anchor, id: replica?.id, groupId: selected.id, cell: undefined });
+    expect(replica?.values).not.toBe(anchor?.values);
+    expect(remaining.every((row, i) => row === other[i])).toBe(true);
+    const detached = changeSampleRole(changed, replica!, 'Control', 'Scan')!;
+    expect(detached.rows).toHaveLength(changed.rows.length);
+    expect(detached.rows.map(row => row.id)).toEqual(changed.rows.map(row => row.id));
+    expect(detached.rows[0]).toBe(anchor);
+  });
+
+  it('never partially promotes on a generated UUID collision, or expands ordinary unsupported and legacy roles', () => {
+    const base = countFixture();
+    const selected = base.rows[0]!;
+    const template = { ...base, replicatesPerSample: 2 };
+    const random = vi.spyOn(crypto, 'randomUUID').mockReturnValue(selected.id as ReturnType<Crypto['randomUUID']>);
+    try {
+      expect(changeSampleRole(template, selected, 'Sample', 'Scan')).toBeNull();
+      expect(template.rows[0]?.type).toBe('Blank');
+      expect(changeSampleRole(base, selected, 'Sample', 'Scan')?.rows).toHaveLength(base.rows.length);
+      expect(changeSampleRole(template, selected, 'Sample', 'WavelengthQuant')?.rows).toHaveLength(base.rows.length);
+      expect(changeSampleRole(template, selected, 'Sample')?.rows).toHaveLength(base.rows.length);
+    } finally { random.mockRestore(); }
+  });
+
   it('defaults to empty method rows, adds a standard row, and adapts concentration to the role', async () => {
     const user = userEvent.setup();
     render(<Fixture methodType="WavelengthQuant" />);
