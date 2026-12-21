@@ -332,21 +332,26 @@ export function methodLibraryCloneUnavailableReason(type?: string, detail?: Wave
   const noProcessing = processing == null ||
     (Array.isArray(processing.preProcessChain) && processing.preProcessChain.length === 0 &&
       Array.isArray(processing.postProcessChain) && processing.postProcessChain.length === 0);
-  const sipperDefaults = [sipper?.fillSeconds, sipper?.purgeSeconds, sipper?.delaySeconds, sipper?.pumpSpeedRpm];
+  const sipperTimings = [sipper?.fillSeconds, sipper?.purgeSeconds, sipper?.delaySeconds];
+  const withPump = configuration?.instrumentModel === 'Lambda 365+';
   const activeProgramSipper = type === 'WavelengthProgram' && sipper?.enabled === true;
-  // The verified discrete profile has only Sipper and, optionally, the empty disabled Stirrer record.
+  // Lambda 45 has no active RPM control. Any stored dormant RPM still needs exact precision.
+  const programStirrer = stirrer == null || (Object.keys(stirrer).every(key =>
+    key === 'enabled' || key === 'speed' || key === 'description') &&
+    (stirrer.enabled === false ? stirrer.speed == null && stirrer.description == null
+      : withPump && stirrer.enabled === true && ['Stop', 'Low', 'Medium', 'High'].includes(stirrer.speed ?? '')));
   const exactProgramSipperShape = activeProgramSipper && configuration?.methodType === 'WavelengthProgram'
+    && (withPump || configuration.instrumentModel === 'Lambda 45')
     && configuration.schemaVersion === 1 && detail?.acquisitionType === null
-    && sipperDefaults.every(value => value != null)
+    && sipperTimings.every(value => value != null) && (!withPump || sipper.pumpSpeedRpm != null)
     && Object.keys(accessories ?? {}).every(key => key === 'sipper' || key === 'stirrer')
     && Object.keys(sipper).every(key => ['enabled', 'flush', 'promptBeforeFlushing', 'description',
       'fillSeconds', 'purgeSeconds', 'delaySeconds', 'pumpSpeedRpm'].includes(key))
-    && (stirrer == null || (stirrer.enabled === false && stirrer.speed == null && stirrer.description == null &&
-      Object.keys(stirrer).every(key => key === 'enabled' || key === 'speed' || key === 'description')))
+    && programStirrer
     && (configuration.sampleTemplate?.rows.every(row => row.autoSampler == null &&
       row.targetTemperatureCOverride == null && row.cell == null) ?? true);
-  const exactSipperClone = (type === 'ScanningQuant' || exactProgramSipperShape)
-    && detail?.configuration.instrumentModel === 'Lambda 365+' && noProcessing && hasSipperPrecision(detail);
+  const exactSipperClone = detail && ((type === 'ScanningQuant' && withPump) || exactProgramSipperShape)
+    && noProcessing && hasSipperPrecision(detail);
   const samplerDefaults = [sampler?.probeDepthMm, sampler?.fillSeconds, sampler?.purgeSeconds, sampler?.delaySeconds];
   const s23CloneLane = type === 'WavelengthProgram' && detail?.configuration.instrumentModel === 'Lambda 365+'
     && sampler?.enabled === true && sampler.model === 'S23';
@@ -354,15 +359,17 @@ export function methodLibraryCloneUnavailableReason(type?: string, detail?: Wave
     && sipper == null && peltier == null && linearCellChanger == null && stirrer == null
     && samplerDefaults.every(value => value != null)
     && consistentAutoSamplerProjection(sampler, detail.autoSamplerDecimalText);
-  const peltierDefaults = [peltier?.targetTemperatureC, peltier?.ptck?.errorRangeC, correction?.startC, correction?.endC,
-    correction?.intervalC, correction?.errorRangeC, correction?.rateCPerMin, correction?.holdMinutes, correction?.waitMinutes];
+  const ptckBaseDefaults = [peltier?.targetTemperatureC, peltier?.ptck?.errorRangeC, correction?.startC, correction?.endC,
+    correction?.intervalC, correction?.errorRangeC];
+  const ptckPreciseDefaults = [correction?.rateCPerMin, correction?.holdMinutes, correction?.waitMinutes];
   const ptckCloneLane = type === 'WavelengthProgram' && detail?.configuration.instrumentModel === 'Lambda 365+'
     && peltier?.enabled === true && peltier.kind === 'PTCK';
   const exactPtckClone = ptckCloneLane && noProcessing
     && sampler == null && sipper == null && stirrer == null && peltier.routine == null
-    && peltier.ptck?.predicted === true && correction?.precise === true
+    && peltier.ptck?.predicted === true && typeof correction?.precise === 'boolean'
     && linearCellChanger?.enabled === true && linearCellChanger.slotCount === 6
-    && peltierDefaults.every(value => value != null)
+    && ptckBaseDefaults.every(value => value != null)
+    && (!correction.precise || ptckPreciseDefaults.every(value => value != null))
     && consistentPeltierProjection(peltier, detail.peltierDecimalText);
   const routineCloneLane = type === 'WavelengthProgram' && detail?.configuration.instrumentModel === 'Lambda 45'
     && peltier?.enabled === true && peltier.kind === 'Routine';
@@ -371,8 +378,9 @@ export function methodLibraryCloneUnavailableReason(type?: string, detail?: Wave
     && peltier.routine?.temperatureControl === true && peltier.routine.externalProbe === false
     && peltier.targetTemperatureC != null && consistentPeltierProjection(peltier, detail.peltierDecimalText);
   if ((!exactSamplerClone && (s23CloneLane || samplerDefaults.some(value => value != null)))
-    || (!exactPtckClone && !exactRoutineClone && (ptckCloneLane || routineCloneLane || peltierDefaults.some(value => value != null)))
-    || (!exactSipperClone && (activeProgramSipper || sipperDefaults.some(value => value != null))))
+    || (!exactPtckClone && !exactRoutineClone && (ptckCloneLane || routineCloneLane ||
+      [...ptckBaseDefaults, ...ptckPreciseDefaults].some(value => value != null)))
+    || (!exactSipperClone && (activeProgramSipper || sipper?.pumpSpeedRpm != null || sipperTimings.some(value => value != null))))
     return '来源草稿包含尚未开放克隆或无法确认精度的附件数值，暂不能克隆。';
   return undefined;
 }
@@ -548,6 +556,17 @@ function regularFieldsFromDetail(detail: EditableMethodDetail): MethodFormFields
       ? ''
       : String(p.lampSwitchWavelengthNm),
   };
+}
+
+// A copy of untouched manual inputs retains the recorded level and ordered response entries.
+function preserveManualCopyCalibration(configuration: EditableMethodConfiguration,
+  base: EditableMethodConfiguration, fields: MethodFormFields): EditableMethodConfiguration {
+  if ((base.methodType === 'ScanningQuant' || base.methodType === 'WavelengthQuant') && base.calibration &&
+      (configuration.methodType === 'ScanningQuant' || configuration.methodType === 'WavelengthQuant') &&
+      fields.sampleTemplate === base.sampleTemplate &&
+      JSON.stringify(fields.calibration) === JSON.stringify(calibrationFields(base.calibration)))
+    return { ...configuration, calibration: base.calibration };
+  return configuration;
 }
 
 function parseStrictFiniteNumber(raw: string): number | null {
@@ -1223,6 +1242,8 @@ export function createMethodEditorController(
       // Never retry an uncertain first save with changed content. Reconcile the exact original
       // request first, keeping any subsequent input edits in the working copy.
       if (!pendingFirstSave && isUnsavedMethod(submittedDetail) && parsed.configuration) {
+        const configuration = !preparedClone && submittedDetail.origin?.operation === 'Clone'
+          ? preserveManualCopyCalibration(parsed.configuration, submittedDetail.configuration, state.fields) : parsed.configuration;
         pendingFirstSave = {
           editSeq: state.editSeq,
           payload: {
@@ -1232,7 +1253,7 @@ export function createMethodEditorController(
             ...(typeof target !== 'string' && target.origin ? { origin: target.origin } : {}),
             name: parsed.name,
             description: parsed.description,
-            configuration: parsed.configuration,
+            configuration,
             ...(parsed.scanningQuantDecimalText ? { scanningQuantDecimalText: parsed.scanningQuantDecimalText } : {}),
             ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
             ...(parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
@@ -1725,14 +1746,8 @@ export function createMethodEditorController(
         return null;
       }
 
-      let configuration = parsed.configuration;
-      // Keep authored calibration when copying a manual method without edits to its inputs.
-      if (!prepared && (base.methodType === 'ScanningQuant' || base.methodType === 'WavelengthQuant') && base.calibration &&
-          (configuration.methodType === 'ScanningQuant' || configuration.methodType === 'WavelengthQuant') &&
-          state.fields.sampleTemplate === base.sampleTemplate &&
-          JSON.stringify(state.fields.calibration) === JSON.stringify(calibrationFields(base.calibration))) {
-        configuration = { ...configuration, calibration: base.calibration };
-      }
+      const configuration = prepared ? parsed.configuration
+        : preserveManualCopyCalibration(parsed.configuration, base, state.fields);
       // After uncertain transport, only repeat the original request; never use later edits.
       const copy: CreateMethodPayload = {
         requestId: crypto.randomUUID(), name: parsed.name, description: parsed.description,

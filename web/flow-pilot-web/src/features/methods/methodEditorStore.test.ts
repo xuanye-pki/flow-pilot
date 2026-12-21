@@ -493,6 +493,37 @@ describe('methodEditorStore', () => {
       expect(source.configuration.sampleTemplate?.rows[0].sipper?.fillSecondsOverride).toBe('1.23000');
     });
 
+    it.each([
+      ['Lambda 45', false], ['Lambda 45', true], ['Lambda 365+', true],
+    ] as const)('copies the saved %s Sipper profile (with RPM: %s) without changing its companion', async (instrumentModel, hasRpm) => {
+      const { source, configuration, sipper, wavelengthDecimalText, sipperDecimalText } = fixture();
+      const { pumpSpeedRpm, ...timedSipper } = sipper;
+      const { pumpSpeedRpm: exactRpm, ...timings } = sipperDecimalText;
+      const exact = { ...timings, ...(hasRpm ? { pumpSpeedRpm: exactRpm } : {}) };
+      const settings = { ...timedSipper, ...(hasRpm ? { pumpSpeedRpm } : {}) };
+      const accessories = { sipper: settings,
+        ...(instrumentModel === 'Lambda 365+' ? { stirrer: { enabled: true, speed: 'Low', description: 'Saved profile' } } : {}) };
+      const config = { ...configuration, instrumentModel, accessories };
+      const detail = { ...source, configuration: config, sipperDecimalText: exact };
+      const draft = readMethodLibraryClone(detail);
+      expect(draft?.configuration).toEqual(config);
+      expect(readMethodLibraryClone({ ...detail, sipperDecimalText: hasRpm ? timings : { ...exact, delaySeconds: undefined } })).toBeUndefined();
+      expect(readMethodLibraryClone({ ...detail, configuration: { ...config, accessories: { ...accessories,
+        stirrer: { enabled: true, speed: instrumentModel === 'Lambda 45' ? 'Low' : 'Turbo' },
+      } } })).toBeUndefined();
+      const origin = { operation: 'Clone', sourceMethodId: detail.methodId, sourceDraftVersion: detail.draftVersion } as const;
+      const create = vi.fn<MethodApiClient['create']>().mockResolvedValue({ ...detail, methodId: 'new', draftVersion: 1, origin });
+      const controller = createMethodEditorController({ ...draft!, name: 'Offline Sipper copy', origin }, {
+        getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create, list: vi.fn(),
+        saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+      });
+      await controller.load();
+      expect(create).not.toHaveBeenCalled();
+      expect(await controller.saveDraft()).toBe(true);
+      expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ origin, configuration: config,
+        sipperDecimalText: exact, wavelengthDecimalText }));
+    });
+
     it('does not broaden clone admission to incomplete, native, archived, mixed or unsupported profiles', () => {
       const { source, sipper, accessories, sampleTemplate, configuration, sipperDecimalText } = fixture();
       const withConfig = (patch: Partial<typeof configuration>): WavelengthScanMethodDetail =>
@@ -512,7 +543,7 @@ describe('methodEditorStore', () => {
         withAccessories({ ...accessories, sipper: { ...sipper, enabled: false } }),
         withAccessories({ ...accessories, sipper: { ...sipper, fillSeconds: undefined } }),
         { ...withAccessories({ sipper: { enabled: true } }), sipperDecimalText: undefined },
-        withAccessories({ ...accessories, stirrer: { enabled: true, speed: 'High' } }),
+        withAccessories({ ...accessories, stirrer: { enabled: true, speed: 'Turbo' } }),
         withAccessories({ ...accessories, stirrer: { enabled: false, speed: 'High' } }),
         withAccessories({ ...accessories, stirrer: { enabled: false, description: 'dormant authored text' } }),
         withAccessories({ ...accessories, stirrer: { enabled: false, ...{ future: true } } }),
@@ -694,7 +725,7 @@ describe('methodEditorStore', () => {
       withConfig({ ...config, processing: { preProcessChain: [{ ...newProcessingStep('Equation', []), enabled: false }], postProcessChain: [] } }),
       withAccessories({ peltier: { ...peltier, enabled: false }, linearCellChanger: holder }),
       withAccessories({ peltier: { ...peltier, ptck: { ...peltier.ptck, predicted: false } }, linearCellChanger: holder }),
-      withAccessories({ peltier: { ...peltier, ptck: { ...peltier.ptck, correction: { ...peltier.ptck.correction, precise: false } } }, linearCellChanger: holder }),
+      withAccessories({ peltier: { ...peltier, ptck: { ...peltier.ptck, correction: { ...peltier.ptck.correction, errorRangeC: undefined } } }, linearCellChanger: holder }),
       withAccessories({ peltier, linearCellChanger: { ...holder, enabled: false } }),
       withAccessories({ peltier, linearCellChanger: { ...holder, slotCount: 1 } }),
       withAccessories({ ...config.accessories, sipper: { enabled: false } }),
@@ -735,6 +766,39 @@ describe('methodEditorStore', () => {
     expect(existing.session.closeState()).toBe('dirty');
     expect(existing.store.getState().methodId).toBe(source.methodId);
     expect(source.peltierDecimalText?.ptck?.correction?.errorRangeC).toBe(exact.ptck.correction.errorRangeC);
+  });
+
+  it.each([false, true])('copies linked nonprecise PTCK without fabricating dormant settings (present: %s)', async withDormant => {
+    const waveId = crypto.randomUUID();
+    const wavelengthDecimalText = [{ id: waveId, text: '270.00000000000000000000000001' }];
+    const correction = { precise: false, probe: 'Probe 2', startC: 30, endC: 90, intervalC: 5, errorRangeC: 0.25,
+      ...(withDormant ? { holdMinutes: 3, waitMinutes: 0 } : {}) };
+    const exactCorrection = { startC: '30.0000000000000000000000001', endC: '90', intervalC: '5', errorRangeC: '0.25',
+      ...(withDormant ? { holdMinutes: '3.000000000000000000000000001', waitMinutes: '0' } : {}) };
+    const peltier = { kind: 'PTCK', enabled: true, targetTemperatureC: 55,
+      ptck: { predicted: true, errorRangeC: 0.5, correction } };
+    const exact = { targetTemperatureC: '55', ptck: { errorRangeC: '0.5', correction: exactCorrection } };
+    const holder = { enabled: true, slotCount: 6, enabledSlots: [1, 3, 6], autozeroEveryCell: true };
+    const configuration = { methodType: 'WavelengthProgram' as const, schemaVersion: 1, instrumentModel: 'Lambda 365+',
+      wavelengths: [{ id: waveId, wavelengthNm: 270 }], accessories: { peltier, linearCellChanger: holder } };
+    const source: WavelengthScanMethodDetail = { ...makeMethodDetail(), methodType: 'WavelengthProgram', acquisitionType: null,
+      draftVersion: 2, configuration, peltierDecimalText: exact, wavelengthDecimalText };
+    const draft = readMethodLibraryClone(source);
+    expect(draft?.configuration).toEqual(configuration);
+    expect(readMethodLibraryClone({ ...source, peltierDecimalText: { ...exact, ptck: { ...exact.ptck,
+      correction: withDormant ? { ...exactCorrection, holdMinutes: undefined } : { ...exactCorrection, startC: undefined },
+    } } })).toBeUndefined();
+    const origin = { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: source.draftVersion } as const;
+    const create = vi.fn<MethodApiClient['create']>().mockResolvedValue({ ...source, methodId: 'new', draftVersion: 1, origin });
+    const controller = createMethodEditorController({ ...draft!, name: 'Nonprecise PTCK copy', origin }, {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create, list: vi.fn(),
+      saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    });
+    await controller.load();
+    expect(create).not.toHaveBeenCalled();
+    expect(await controller.saveDraft()).toBe(true);
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ origin, configuration,
+      peltierDecimalText: exact, wavelengthDecimalText }));
   });
 
   it.each([
@@ -985,6 +1049,41 @@ describe('methodEditorStore', () => {
       expect(create).toHaveBeenCalledTimes(3);
       expect(saveDraft).not.toHaveBeenCalled();
       expect(source.configuration).toMatchObject({ calibration });
+
+      create.mockClear();
+      const origin = { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: source.draftVersion } as const;
+      const draft = readMethodLibraryClone(source);
+      expect(draft).toBeDefined();
+      const stageClone = async () => {
+        const clone = createMethodEditorController({ ...draft!, name: 'Staged manual clone', origin }, {
+          getMethod: vi.fn(), getCapabilities: vi.fn(async () => capabilitiesFixture), create, saveDraft,
+          list: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+        });
+        await clone.load();
+        return clone;
+      };
+      const pristine = await stageClone();
+      expect(create).not.toHaveBeenCalled();
+      pristine.setField('name', 'Renamed independent clone');
+      expect(await pristine.saveDraft()).toBe(true);
+      expect(create).toHaveBeenNthCalledWith(1, expect.objectContaining({ origin,
+        configuration: expect.objectContaining({ calibration, sampleTemplate: template }) }));
+
+      const edited = await stageClone();
+      edited.setField('calibration', { ...edited.store.getState().fields.calibration!, standardLevel: '2.0000' });
+      expect(await edited.saveDraft()).toBe(true);
+      expect(create).toHaveBeenNthCalledWith(2, expect.objectContaining({ origin,
+        configuration: expect.objectContaining({ calibration: { ...calibration, standardLevel: '2.0000',
+          standards: [{ rowId: a, response: '4.0000', excluded: false }] } }) }));
+
+      const editedSamples = await stageClone();
+      editedSamples.setField('sampleTemplate', changedTemplate);
+      expect(await editedSamples.saveDraft()).toBe(true);
+      expect(create).toHaveBeenNthCalledWith(3, expect.objectContaining({ origin,
+        configuration: expect.objectContaining({ sampleTemplate: changedTemplate,
+          calibration: { ...calibration, standardLevel: '4', standards: [{ rowId: a, response: '4.0000', excluded: false }] } }) }));
+      expect(saveDraft).not.toHaveBeenCalled();
+      expect(source.configuration).toMatchObject({ calibration, sampleTemplate: template });
     });
 
   describe('ordinary prepared Sample Save As', () => {
