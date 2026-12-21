@@ -72,17 +72,22 @@ export function preparedScanSettingsPatch(base: ScanningQuantConfiguration, pars
   };
 }
 
-export function preparedWaveAnalysisPatch(saved: WavelengthQuantSettings, working: WavelengthQuantSettings):
+export function preparedWaveAnalysisPatch(saved: WavelengthQuantSettings, working: WavelengthQuantSettings, allowTransitions: boolean):
     { settings: WavelengthQuantSettings; intent?: components['schemas']['MethodPreparedWaveAnalysisEdits'] } | { reason: string } {
   const editBaselineMode = saved.baselineMode !== working.baselineMode;
   const editBasePoint1 = saved.basePoint1WavelengthId !== working.basePoint1WavelengthId;
   const editBasePoint2 = saved.basePoint2WavelengthId !== working.basePoint2WavelengthId;
   const editOrdinateMode = saved.ordinateMode !== working.ordinateMode;
   const editSignalEnd = saved.signalEndWavelengthId !== working.signalEndWavelengthId;
-  if (((editBaselineMode || editBasePoint1) && !firstBaseline(working.baselineMode)) ||
+  const peak = working.ordinateMode === 'PeakHeight' || (allowTransitions && working.ordinateMode === 'PeakArea');
+  if ((editBaselineMode && !firstBaseline(working.baselineMode) && !(allowTransitions && working.baselineMode === 'None')) ||
+      (editBasePoint1 && !firstBaseline(working.baselineMode)) ||
       (editBasePoint2 && working.baselineMode !== 'TwoPoint') ||
-      ((editOrdinateMode || editSignalEnd) && working.ordinateMode !== 'PeakHeight'))
-    return { reason: '另存只接受启用的单点或两点基线、峰高及其现有波长引用，不能更改停用的参数。' };
+      (editOrdinateMode && !peak && !(allowTransitions && working.ordinateMode === 'Wavelength')) ||
+      (editSignalEnd && !peak))
+    return { reason: allowTransitions
+      ? '另存可切换基线和信号类型，但不能更改停用的波长引用。'
+      : '另存只接受启用的单点或两点基线、峰高及其现有波长引用，不能更改停用的参数。' };
   const intent = { editBaselineMode, editBasePoint1, editBasePoint2, editOrdinateMode, editSignalEnd };
   if (!Object.values(intent).some(Boolean)) return { settings: saved };
   return { settings: { ...saved,

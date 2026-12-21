@@ -100,7 +100,7 @@ public sealed partial class MethodApiTests
             if (peak)
             {
                 var otherPeak = working.DeepClone();
-                otherPeak["quant"]!["ordinateMode"] = "PeakArea";
+                otherPeak["quant"]!["ordinateMode"] = "Wavelength"; // The same command still selects an edit to the now inactive end.
                 await Reject(Command(Guid.NewGuid(), otherPeak, analysis), "MethodPreparedWorkingCopySettingsEditsInvalid");
             }
             Assert.Equal(before, await Counts());
@@ -140,5 +140,120 @@ public sealed partial class MethodApiTests
         EnableDilution(fresh);
         foreach (var (id, expected) in persisted)
             Assert.True(JsonNode.DeepEquals(expected, await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{id}")));
+    }
+
+    [FolderDeleteAcceptanceFact]
+    public async Task PreparedWaveTransitionsRetainInactiveReferencesAndRequireExistingActivePeakEnds()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = ReceiptClient(fixture, "tenant-a");
+        EnableDilution(client);
+        var capabilities = (await client.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/capabilities/lambda35-peak"))!;
+        Assert.Equal(1, (int?)capabilities["quantPreparedWaveAnalysisVersion"]);
+        Assert.Equal(1, (int?)capabilities["quantPreparedWaveAnalysisTransitionsVersion"]);
+        var persisted = new List<JsonObject>();
+        foreach (var scenario in new[] { "OnePoint", "TwoPoint", "HeightToWavelength", "HeightToArea", "AreaEnd", "WaveToArea", "AreaToWavelength" })
+        {
+            var configuration = DilutedConfiguration(true, out _, out _);
+            var waves = configuration["wavelengths"]!.AsArray();
+            var first = (Guid)waves[0]!["id"]!;
+            var end = (Guid)waves[1]!["id"]!;
+            var neighbor = Guid.NewGuid();
+            waves.Add(new JsonObject { ["id"] = neighbor, ["wavelengthNm"] = JsonNode.Parse("620.000000000000000000001") });
+            var workingBaseline = scenario is "OnePoint" or "TwoPoint";
+            var disablePeak = scenario is "HeightToWavelength" or "AreaToWavelength";
+            var activatePeak = scenario == "WaveToArea";
+            var q = configuration["quant"]!;
+            q["baselineMode"] = workingBaseline ? scenario : "None";
+            q["ordinateMode"] = workingBaseline || activatePeak ? "Wavelength" :
+                scenario is "AreaEnd" or "AreaToWavelength" ? "PeakArea" : "PeakHeight";
+            q["basePoint1WavelengthId"] = first;
+            q["basePoint2WavelengthId"] = neighbor;
+            q["signalEndWavelengthId"] = activatePeak ? null : JsonValue.Create(end);
+            if (scenario == "HeightToArea")
+            {
+                var sample = configuration["sampleTemplate"]!["rows"]![0]!.DeepClone();
+                sample["id"] = Guid.NewGuid();
+                sample["sampleId"] = "Ordinary prepared sample";
+                sample["type"] = "Sample";
+                configuration["sampleTemplate"]!["rows"]!.AsArray().Add(sample);
+            }
+            using var seeded = await client.PostAsJsonAsync(MethodsUrl,
+                new { requestId = Guid.NewGuid(), name = "Transitions source " + scenario, configuration });
+            Assert.Equal(HttpStatusCode.Created, seeded.StatusCode);
+            var source = (await seeded.Content.ReadFromJsonAsync<JsonObject>())!;
+            var sourceId = (Guid)source["methodId"]!;
+            var target = source["configuration"]!.DeepClone();
+            if (workingBaseline) target["quant"]!["baselineMode"] = "None";
+            else if (disablePeak) target["quant"]!["ordinateMode"] = "Wavelength";
+            else if (scenario == "HeightToArea")
+            {
+                target["quant"]!["ordinateMode"] = "PeakArea";
+                target["sampleTemplate"]!["rows"]![2]!["dissolvedSolid"]!["weightMg"] = "0017.2500";
+            }
+            else if (activatePeak)
+            {
+                target["quant"]!["ordinateMode"] = "PeakArea";
+                target["quant"]!["signalEndWavelengthId"] = end;
+            }
+            else target["quant"]!["signalEndWavelengthId"] = neighbor;
+            await ReadPreparationAsync(client, target);
+            var intent = new JsonObject { ["editBaselineMode"] = workingBaseline, ["editBasePoint1"] = false,
+                ["editBasePoint2"] = false, ["editOrdinateMode"] = !workingBaseline && scenario != "AreaEnd",
+                ["editSignalEnd"] = scenario == "AreaEnd" || activatePeak };
+            JsonObject Command(Guid requestId, JsonNode config, JsonObject selected) => new()
+            {
+                ["requestId"] = requestId, ["name"] = "Transitions copy " + scenario, ["configuration"] = config.DeepClone(),
+                ["origin"] = new JsonObject { ["operation"] = "SaveAs", ["sourceMethodId"] = sourceId, ["sourceDraftVersion"] = 1 },
+                ["wavelengthDecimalText"] = source["wavelengthDecimalText"]!.DeepClone(),
+                ["newFolder"] = new JsonObject { ["name"] = "Transitions folder " + scenario },
+                ["preparedWorkingCopySettingsEdits"] = new JsonObject { ["wavelength"] = new JsonObject
+                    { ["editAnalyticalWavelengthId"] = false, ["analysis"] = selected.DeepClone() } },
+            };
+            Task<HttpResponseMessage> Send(JsonObject given) => client.SendAsync(new HttpRequestMessage(HttpMethod.Post, MethodsUrl)
+                { Content = JsonContent.Create(given), Headers = { { PreparedSampleSaveAsHeader, "6" } } });
+            async Task<(int Methods, int Folders)> Counts() => ((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!.Count,
+                (await client.GetFromJsonAsync<JsonArray>($"{MethodsUrl}/folders"))!.Count);
+            var before = await Counts();
+            var tampered = target.DeepClone();
+            var tamperedIntent = intent.DeepClone().AsObject();
+            var deniedField = workingBaseline ? "basePoint1WavelengthId" : disablePeak
+                ? "signalEndWavelengthId" : "basePoint2WavelengthId";
+            tampered["quant"]![deniedField] = null;
+            if (workingBaseline) tamperedIntent["editBasePoint1"] = true;
+            if (disablePeak) tamperedIntent["editSignalEnd"] = true;
+            using var denied = await Send(Command(Guid.NewGuid(), tampered, tamperedIntent));
+            Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
+            AssertIssue((await denied.Content.ReadFromJsonAsync<JsonObject>())!, workingBaseline || disablePeak
+                ? "MethodPreparedWorkingCopySettingsEditsInvalid" : "MethodPreparedWorkingCopyMismatch",
+                workingBaseline || disablePeak ? "preparedWorkingCopySettingsEdits" : "configuration");
+            if (activatePeak || scenario == "AreaEnd")
+            {
+                var foreign = target.DeepClone();
+                foreign["quant"]!["signalEndWavelengthId"] = Guid.NewGuid();
+                using var badEnd = await Send(Command(Guid.NewGuid(), foreign, intent));
+                Assert.Equal(HttpStatusCode.BadRequest, badEnd.StatusCode);
+                AssertIssue((await badEnd.Content.ReadFromJsonAsync<JsonObject>())!, "InvalidWavelengthQuantField", "configuration.quant.signalEndWavelengthId");
+            }
+            Assert.Equal(before, await Counts());
+            var valid = Command(Guid.NewGuid(), target, intent);
+            using var created = await Send(valid);
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            var copy = (await created.Content.ReadFromJsonAsync<JsonObject>())!;
+            Assert.True(JsonNode.DeepEquals(target, copy["configuration"]));
+            Assert.True(JsonNode.DeepEquals(source["wavelengthDecimalText"], copy["wavelengthDecimalText"]));
+            using var replay = await Send(valid);
+            Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
+            Assert.True(JsonNode.DeepEquals(copy, await replay.Content.ReadFromJsonAsync<JsonObject>()));
+            Assert.Equal((before.Methods + 1, before.Folders + 1), await Counts());
+            Assert.True(JsonNode.DeepEquals(source, await client.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{sourceId}")));
+            persisted.Add(source);
+            persisted.Add(copy);
+        }
+        await using var reopened = await fixture.ReopenAsync();
+        using var fresh = ReceiptClient(reopened, "tenant-a");
+        EnableDilution(fresh);
+        foreach (var expected in persisted)
+            Assert.True(JsonNode.DeepEquals(expected, await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{(Guid)expected["methodId"]!}")));
     }
 }
