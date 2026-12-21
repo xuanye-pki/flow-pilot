@@ -52,6 +52,46 @@ describe('reconstructed TimeDrive validation', () => {
     expect(issues(raw(manual, { 'rate.endpointSeconds': '123.000000000000000000000001' }))).toEqual(['configuration.rate.endpointSeconds']);
   });
 
+  const rateWindows = [
+    { model: 'Lambda 35 Peak', mode: 'Slope', endpoint: undefined, start: 'rate.startSeconds', end: 'rate.endSeconds' },
+    { model: 'Lambda 365+', mode: 'Endpoint', endpoint: 'BaselineCorrected', start: 'rate.baselineStartSeconds', end: 'rate.baselineEndSeconds' },
+  ] as const;
+  function draftWindow(window: typeof rateWindows[number], start: string, end: string, duration = '120') {
+    const base = defaultTimeDrive(window.model);
+    const working = { ...timeDriveFieldsFromConfiguration(base), rateMode: window.mode, endpointMode: window.endpoint };
+    return readTimeDriveDraft(raw(working, {
+      durationSeconds: duration, intervalSeconds: '10', [window.start]: start, [window.end]: end,
+    }), base);
+  }
+
+  it.each(rateWindows.flatMap(window => [
+    { window, start: '40.00000000000000000001', end: '20' },
+    { window, start: '40.01230000000000000001', end: '40.01230000000000000001' },
+    { window, start: '120', end: '0' },
+  ]))('locates the $window.mode reversal $start → $end at Start without changing raw values', ({ window, start, end }) => {
+    const draft = draftWindow(window, start, end);
+    expect(draft.issues).toEqual([{ field: 'configuration.' + window.start, code: 'InvalidTimeDriveSetting',
+      severity: 'error', message: '起点必须早于终点。' }]);
+    expect(draft.decimalText).toEqual(expect.arrayContaining([{ field: window.start, text: start }, { field: window.end, text: end }]));
+    expect(draft.configuration.rate).toMatchObject({ [window.start.slice(5)]: Number(start), [window.end.slice(5)]: Number(end) });
+  });
+
+  it.each(rateWindows)('keeps end, outside-start, missing-duration and valid $mode diagnostics unchanged', window => {
+    for (const [start, end, duration, field] of [
+      ['40', '', '120', window.end],
+      ['40', '-1', '120', window.end],
+      ['40', '120.00000000000000000001', '120', window.end],
+      ['20.001', '29', '120', window.end],
+      ['120.00000000000000000001', '40', '120', window.start],
+      ['40', '20', '', window.end],
+      ['0', '60', '120', undefined],
+    ] as const) {
+      const result = draftWindow(window, start, end, duration);
+      expect([...new Set(result.issues.filter(issue => issue.field.startsWith('configuration.rate.')).map(issue => issue.field))])
+        .toEqual(field === undefined ? [] : ['configuration.' + field]);
+    }
+  });
+
   it('distinguishes the requested span from the actual planned sample times', () => {
     const schedule = readTimeSchedule(raw(fields(), { durationSeconds: '33', intervalSeconds: '10' }), false);
     expect(readRateWindow('0.001', '33', schedule, 2)).toMatchObject({ status: 'valid', first: 1, last: 3, count: 3 });

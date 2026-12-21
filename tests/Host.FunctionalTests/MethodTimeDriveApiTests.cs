@@ -33,8 +33,14 @@ public sealed partial class MethodApiTests
     [Theory]
     [InlineData("""{"mode":"Slope","startSeconds":59.123456789012345678901234561,"endSeconds":118.24691357802469135780246912}""", "configuration.rate.endSeconds")]
     [InlineData("""{"mode":"Slope","startSeconds":59.123456789012345678901234561,"endSeconds":118.24691357802469135780246913}""", null)]
+    [InlineData("""{"mode":"Slope","startSeconds":40.00000000000000000001,"endSeconds":20}""", "configuration.rate.startSeconds")]
+    [InlineData("""{"mode":"Slope","startSeconds":200,"endSeconds":0}""", "configuration.rate.startSeconds")]
+    [InlineData("""{"mode":"Slope","startSeconds":40,"endSeconds":-1}""", "configuration.rate.endSeconds")]
+    [InlineData("""{"mode":"Slope","startSeconds":40,"endSeconds":200.00000000000000000001}""", "configuration.rate.endSeconds")]
     [InlineData("""{"mode":"Slope","startSeconds":0,"endSeconds":60,"useBaseline":true,"baselineStartSeconds":118.24691357802469135780246911,"baselineEndSeconds":118.24691357802469135780246912}""", "configuration.rate.baselineEndSeconds")]
     [InlineData("""{"mode":"Slope","startSeconds":0,"endSeconds":60,"useBaseline":true,"baselineStartSeconds":118.24691357802469135780246912,"baselineEndSeconds":118.24691357802469135780246913}""", null)]
+    [InlineData("""{"mode":"Endpoint","endpointMode":"BaselineCorrected","baselineStartSeconds":40.01230000000000000001,"baselineEndSeconds":40.01230000000000000001}""", "configuration.rate.baselineStartSeconds")]
+    [InlineData("""{"mode":"Endpoint","endpointMode":"BaselineCorrected","baselineStartSeconds":40,"baselineEndSeconds":20}""", "configuration.rate.baselineStartSeconds")]
     [InlineData("""{"mode":"Endpoint","endpointMode":"Manual","endpointSeconds":200}""", null)]
     [InlineData("""{"mode":"Endpoint","endpointMode":"Manual","endpointSeconds":200.001}""", "configuration.rate.endpointSeconds")]
     [InlineData("""{"mode":"None","startSeconds":20,"endSeconds":-5,"endpointMode":"Automatic","calculateEnzyme":true,"calculateSubstrate":true}""", null)]
@@ -59,6 +65,7 @@ public sealed partial class MethodApiTests
         if (expected is not null)
         {
             Assert.Equal(HttpStatusCode.BadRequest, save.StatusCode);
+            Assert.Equal(expected, Assert.Single(result["issues"]!.AsArray())!["field"]!.GetValue<string>());
             Assert.Equal(expected, Assert.Single(response["issues"]!.AsArray())!["field"]!.GetValue<string>());
             Assert.Empty((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
             return;

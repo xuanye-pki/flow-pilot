@@ -38,6 +38,8 @@ internal static class TimeDriveRules
         {
             if (start is null or < 0 || time.DurationSeconds > 0 && start > time.DurationSeconds)
                 Error(startField, "起点必须位于本次采集时长内。");
+            else if (time.DurationSeconds > 0 && end is >= 0 && end <= start)
+                Error(startField, "起点必须早于终点。");
             else if (end is null || end <= start || time.DurationSeconds > 0 && end > time.DurationSeconds)
                 Error(endField, "终点必须大于起点且不超过采集时长。");
             else if (count is not null)

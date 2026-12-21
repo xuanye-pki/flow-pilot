@@ -219,7 +219,12 @@ export function readTimeDriveDraft(fields: TimeDriveFields, base: TimeDriveConfi
     function window(start: TimeField, end: TimeField, minimum: number) {
       const { status } = readRateWindow(fields.values[start], fields.values[end], schedule, minimum);
       if (status === 'start-outside') error(start, '起点必须位于本次采集时长内。');
-      else if (status === 'invalid-end') error(end, '终点必须大于起点且不超过采集时长。');
+      else if (status === 'invalid-end') {
+        const startBoundary = scaled(start), endBoundary = scaled(end), duration = scaled('durationSeconds');
+        const reversed = startBoundary !== null && endBoundary !== null && duration !== null && duration > 0n &&
+          endBoundary >= 0n && endBoundary <= startBoundary && startBoundary <= duration;
+        error(reversed ? start : end, reversed ? '起点必须早于终点。' : '终点必须大于起点且不超过采集时长。');
+      }
       else if (status === 'too-few')
         error(end, minimum === 2 ? '斜率区间必须包含至少两个采样点。' : '基线区间内没有采样点。');
     }
