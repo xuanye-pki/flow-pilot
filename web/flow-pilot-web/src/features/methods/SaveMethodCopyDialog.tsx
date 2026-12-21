@@ -27,6 +27,7 @@ interface Props {
   includePreparedSampleDisplay?: boolean;
   retryOriginal?: boolean;
   allowOmitCalibrationResponses?: boolean;
+  allowOmitScanBaselines?: boolean;
   workingName: string;
   workingDescription: string;
   busy: boolean;
@@ -35,11 +36,13 @@ interface Props {
   onSave: (input: SaveMethodCopyInput) => void;
 }
 
-export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, preparedSampleOnly, manualDormantCopy, includeManualDormantAnalyte, includeManualDormantSampleOptics, includeManualDormantScanSample, includePreparedCalibration, includePreparedQuant, includePreparedComposition, includePreparedStandardControl, includePreparedWorkingCopy, includePreparedSampleText, includePreparedSampleDisplay, retryOriginal, allowOmitCalibrationResponses, workingName, workingDescription, busy, error, onClose, onSave }: Props) {
+export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, preparedSampleOnly, manualDormantCopy, includeManualDormantAnalyte, includeManualDormantSampleOptics, includeManualDormantScanSample, includePreparedCalibration, includePreparedQuant, includePreparedComposition, includePreparedStandardControl, includePreparedWorkingCopy, includePreparedSampleText, includePreparedSampleDisplay, retryOriginal, allowOmitCalibrationResponses, allowOmitScanBaselines, workingName, workingDescription, busy, error, onClose, onSave }: Props) {
   const retarget = firstSaveDestination !== undefined;
   const recovering = !retarget && retryOriginal;
   const canOmitCalibrationResponses = !retarget && !recovering && allowOmitCalibrationResponses;
   const [copyCalibrationResponses, setCopyCalibrationResponses] = useState(true);
+  const canOmitScanBaselines = !retarget && !recovering && allowOmitScanBaselines;
+  const [copyScanBaselines, setCopyScanBaselines] = useState(true);
   const [name, setName] = useState(`${workingName.trim().slice(0, 195)}_Copy`);
   const [description, setDescription] = useState(workingDescription);
   const [source] = useState(() => ({ methodId: detail.methodId, version: detail.draftVersion }));
@@ -94,6 +97,7 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
       onSave({
         name: name.trim(), description: description.trim(),
         ...(canOmitCalibrationResponses && !copyCalibrationResponses ? { omitCalibrationResponses: true } : {}),
+        ...(canOmitScanBaselines && !copyScanBaselines ? { omitScanBaselines: true } : {}),
         ...(stageFolder ? { newFolder: { name: newFolderName.trim(), parentFolderId: destination } } : { folderId: destination }),
       });
     }}
@@ -135,6 +139,9 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
         {canOmitCalibrationResponses && <FormControlLabel label="复制标准响应"
           control={<Checkbox checked={copyCalibrationResponses} disabled={busy}
             onChange={event => setCopyCalibrationResponses(event.target.checked)} />} />}
+        {canOmitScanBaselines && <FormControlLabel label="保留扫描基线设置"
+          control={<Checkbox checked={copyScanBaselines} disabled={busy}
+            onChange={event => setCopyScanBaselines(event.target.checked)} />} />}
         {manualDormantCopy && <Typography variant="body2" color="text.secondary">
           {includeManualDormantScanSample
             ? '保留停用制备数据；可带入普通样品手工浓度及当前启用的校准系数。'

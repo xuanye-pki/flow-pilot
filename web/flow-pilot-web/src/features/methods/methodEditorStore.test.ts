@@ -1077,7 +1077,7 @@ describe('methodEditorStore', () => {
       expect(omitted.configuration).toEqual({ ...normal, calibration: { ...normal.calibration,
         standards: normal.calibration!.standards.map(row => ({ ...row, response: null })),
       } });
-      expect(controller.hasPendingOrdinaryQuantCopy()).toBe(true);
+      expect(controller.hasPendingOrdinaryCopyOptions()).toBe(true);
       controller.setField('calibration', original);
       expect(await controller.saveMethodCopy({ ...copyInput, omitCalibrationResponses: false })).not.toBeNull();
       expect(create.mock.calls[5]![0]).toEqual(omitted);
@@ -2315,6 +2315,35 @@ describe('methodEditorStore', () => {
       expect(controller.store.getState().fields.calibration?.factor).toBe('2e');
       expect(controller.hasPendingPreparedSampleCopy()).toBe(false);
     });
+  });
+
+  it('optionally closes baseline switches in a Scan copy and freezes only the submitted configuration', async () => {
+    const initial = makeMethodDetail();
+    const source = { ...initial, configuration: { ...initial.configuration, use100Baseline: true, use0Baseline: true } };
+    const create = vi.fn<MethodApiClient['create']>().mockResolvedValue(source);
+    const api: MethodApiClient = {
+      getMethod: vi.fn(async () => source), getCapabilities: vi.fn(async () => capabilitiesFixture), create,
+      list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    };
+    const controller = createMethodEditorController(source.methodId, api);
+    await controller.load();
+    const input = { name: 'Scan copy', description: '' };
+    controller.setField('startWavelengthInput', '701.25');
+    expect(await controller.saveMethodCopy(input)).toEqual(source);
+    const configuration = create.mock.calls[0]![0].configuration;
+    expect(configuration).toMatchObject({ use100Baseline: true, use0Baseline: true, acquisition: { startWavelengthNm: 701.25 } });
+    create.mockRejectedValueOnce(new Error('response interrupted'));
+    expect(await controller.saveMethodCopy({ ...input, omitScanBaselines: true })).toBeNull();
+    const pending = create.mock.calls[1]![0];
+    expect(pending.configuration).toEqual({ ...configuration, use100Baseline: false, use0Baseline: false });
+    expect(pending).not.toHaveProperty('omitScanBaselines');
+    expect(controller.hasPendingOrdinaryCopyOptions()).toBe(true);
+    controller.setField('startWavelengthInput', '712.25');
+    expect(await controller.saveMethodCopy(input)).toEqual(source);
+    expect(create.mock.calls[2]![0]).toBe(pending);
+    expect(source.configuration).toMatchObject({ use100Baseline: true, use0Baseline: true });
+    expect(controller.store.getState().fields).toMatchObject({ startWavelengthInput: '712.25', use100Baseline: true, use0Baseline: true });
+    expect(api.saveDraft).not.toHaveBeenCalled();
   });
 
   it('saves an independent copy and reconciles an uncertain response without dropping source edits', async () => {

@@ -243,7 +243,7 @@ export function MethodEditorWorkspace({
       current.conflictDialogOpen || current.formatTable || current.equationText || current.busy !== null ||
       current.loadState !== 'ready' || !current.detail || !current.capabilities || isUnsavedMethod(current.detail)) return;
     controller.session.commitPendingEdit();
-    if (!controller.hasPendingPreparedSampleCopy() && !controller.hasPendingOrdinaryQuantCopy() &&
+    if (!controller.hasPendingPreparedSampleCopy() && !controller.hasPendingOrdinaryCopyOptions() &&
         ordinaryPreparedSaveAsUnavailableReason(controller.store.getState())) return;
     setCopyOpen(true);
   }, [controller, copyOpen, confirmPublishOpen, methodFolderApi, pendingSampler, visible]);
@@ -434,7 +434,7 @@ export function MethodEditorWorkspace({
     usesPreparedConcentration(copySource.sampleTemplate) &&
     (copySource.methodType === 'ScanningQuant' || copySource.methodType === 'WavelengthQuant')
     ? new Set(copySource.calibration?.standards.map(({ rowId }) => rowId)) : undefined;
-  const pendingCopyRecovery = controller.hasPendingPreparedSampleCopy() || controller.hasPendingOrdinaryQuantCopy();
+  const pendingCopyRecovery = controller.hasPendingPreparedSampleCopy() || controller.hasPendingOrdinaryCopyOptions();
   const preparedCopyUnavailable = copyPreparation && !pendingCopyRecovery
     ? ordinaryPreparedSaveAsUnavailableReason(state) : undefined;
   const preparedCopyReasonId = `prepared-copy-reason-${detail.methodId}`;
@@ -1355,6 +1355,7 @@ export function MethodEditorWorkspace({
         includePreparedSampleText={capabilities.quantPreparedSampleTextEditsVersion === 1}
         allowOmitCalibrationResponses={!unsaved && isQuant(copySource.methodType) &&
           !hasSamplePreparation(copySource.sampleTemplate) && !hasSamplePreparation(fields.sampleTemplate)}
+        allowOmitScanBaselines={!unsaved && copySource.methodType === 'Scan' && (fields.use100Baseline || fields.use0Baseline)}
         retryOriginal={pendingCopyRecovery}
         workingName={fields.name} workingDescription={fields.description} busy={busy === 'saveAsNew'} error={state.actionError}
         onClose={() => setCopyOpen(false)} onSave={input => {

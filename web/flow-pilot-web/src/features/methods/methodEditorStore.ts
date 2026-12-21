@@ -757,6 +757,7 @@ export interface SaveMethodCopyInput extends DraftDestination {
   name: string;
   description: string;
   omitCalibrationResponses?: boolean;
+  omitScanBaselines?: boolean;
 }
 
 // Mirrors the server's MpWavelengthScanMethodRules.DefaultParameters for drafts not yet persisted.
@@ -2130,6 +2131,13 @@ export function createMethodEditorController(
         configuration = { ...configuration, calibration: { ...configuration.calibration,
           standards: configuration.calibration.standards.map(standard => ({ ...standard, response: null })) } };
       }
+      if (input.omitScanBaselines) {
+        if (configuration.methodType !== 'Scan') {
+          store.setState({ actionError: '仅普通扫描方法可在另存时关闭基线设置。' });
+          return null;
+        }
+        configuration = { ...configuration, use100Baseline: false, use0Baseline: false };
+      }
       // After uncertain transport, only repeat the original request; never use later edits.
       const copy: CreateMethodPayload = {
         requestId: crypto.randomUUID(), name: parsed.name, description: parsed.description,
@@ -2321,9 +2329,10 @@ export function createMethodEditorController(
     saveAsNewDraft,
     saveMethodCopy,
     hasPendingPreparedSampleCopy: () => hasSamplePreparation(pendingOrdinaryCopy?.payload.configuration.sampleTemplate),
-    hasPendingOrdinaryQuantCopy: () => {
+    hasPendingOrdinaryCopyOptions: () => {
       const configuration = pendingOrdinaryCopy?.payload.configuration;
-      return !!configuration && isQuant(configuration.methodType) && !hasSamplePreparation(configuration.sampleTemplate);
+      return !!configuration && (configuration.methodType === 'Scan' || isQuant(configuration.methodType)) &&
+        !hasSamplePreparation(configuration.sampleTemplate);
     },
   };
 }

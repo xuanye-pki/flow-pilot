@@ -24,6 +24,74 @@ public sealed partial class MethodApiTests
     private const string RevisionsUrl = "/api/methods/revisions";
     private const string CapabilitiesUrl = "/api/methods/capabilities/lambda35-peak";
 
+    [FolderDeleteAcceptanceFact]
+    public async Task ScanCopyCanKeepOrOmitBaselineSwitchesWithoutChangingSourceOrEnablingCorrectionExecution()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = fixture.CreateClient();
+        var configured = JsonSerializer.SerializeToNode(MethodTestBody.Scan(ValidParameters()),
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))!.AsObject();
+        configured["use100Baseline"] = true;
+        configured["use0Baseline"] = true;
+        using var seed = await client.PostAsJsonAsync(MethodsUrl, new {
+            requestId = Guid.NewGuid(), name = "Scan with saved baseline switches", configuration = configured
+        });
+        Assert.Equal(HttpStatusCode.Created, seed.StatusCode);
+        var source = (await seed.Content.ReadFromJsonAsync<JsonObject>())!;
+        var sourceId = source["methodId"]!.GetValue<Guid>();
+        var original = source["configuration"]!.AsObject();
+        Assert.True(original["use100Baseline"]!.GetValue<bool>());
+        Assert.True(original["use0Baseline"]!.GetValue<bool>());
+
+        var copies = new List<JsonObject>();
+        foreach (var omit in new[] { false, true })
+        {
+            var working = original.DeepClone().AsObject();
+            if (omit)
+            {
+                working["use100Baseline"] = false;
+                working["use0Baseline"] = false;
+            }
+            var request = new {
+                requestId = Guid.NewGuid(), name = omit ? "No baseline switches" : "Retained baseline switches",
+                configuration = working,
+                origin = new { operation = "SaveAs", sourceMethodId = sourceId, sourceDraftVersion = 1L }
+            };
+            using var response = await client.PostAsJsonAsync(MethodsUrl, request);
+            Assert.True(response.StatusCode == HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+            var copy = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+            var copyId = copy["methodId"]!.GetValue<Guid>();
+            Assert.NotEqual(sourceId, copyId);
+            Assert.Equal(sourceId, copy["origin"]!["sourceMethodId"]!.GetValue<Guid>());
+            if (omit)
+            {
+                working.Remove("use100Baseline");
+                working.Remove("use0Baseline");
+            }
+            Assert.True(JsonNode.DeepEquals(working, copy["configuration"]));
+            copies.Add(copy);
+
+            if (!omit)
+            {
+                using var publish = await client.PostAsJsonAsync($"{MethodsUrl}/{copyId}/revisions", new {
+                    requestId = Guid.NewGuid(), expectedDraftVersion = 1L
+                });
+                Assert.Equal(HttpStatusCode.BadRequest, publish.StatusCode);
+                var rejected = (await publish.Content.ReadFromJsonAsync<JsonObject>())!;
+                Assert.Equal("MethodExecutionUnavailable", rejected["issues"]![0]!["code"]!.GetValue<string>());
+            }
+        }
+        await using var restarted = await fixture.ReopenAsync();
+        using var fresh = restarted.CreateClient();
+        foreach (var draft in copies.Append(source))
+        {
+            var id = draft["methodId"]!.GetValue<Guid>();
+            var reopened = (await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{id}"))!;
+            Assert.True(JsonNode.DeepEquals(draft["configuration"], reopened["configuration"]));
+            Assert.Single(await fixture.ReadDraftVersionsAsync(id));
+        }
+    }
+
     [Fact]
     public async Task FirstSaveKeepsAnInvalidScanDraftEditableButDoesNotMakeItPublishable()
     {

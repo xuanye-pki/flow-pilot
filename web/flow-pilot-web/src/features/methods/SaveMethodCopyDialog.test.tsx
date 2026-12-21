@@ -45,6 +45,25 @@ describe('ordinary Save As source folder', () => {
       expect(onSave).not.toHaveBeenCalled();
     }
   });
+  it.each([true, false])('gives an existing Scan a default-on baseline choice (confirm: %s)', async confirm => {
+    const { user, onSave, props } = fixture(vi.fn(async () => current), { allowOmitScanBaselines: true });
+    await screen.findByRole('button', { name: /方法库 \/ 新目录/u });
+    const choice = screen.getByRole('checkbox', { name: '保留扫描基线设置' });
+    expect(choice).toBeChecked();
+    expect(screen.queryByRole('checkbox', { name: '复制标准响应' })).not.toBeInTheDocument();
+    await user.click(choice);
+    expect(choice).not.toBeChecked();
+    expect(onSave).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: confirm ? '保存独立副本' : '取消' }));
+    if (confirm) expect(onSave).toHaveBeenCalledExactlyOnceWith({
+      name: '本地名称_Copy', description: '本地说明', folderId: 'new', omitScanBaselines: true,
+    });
+    else {
+      expect(props.onClose).toHaveBeenCalledOnce();
+      expect(onSave).not.toHaveBeenCalled();
+    }
+  });
+
   it('waits for the authoritative folder, but still shows and submits the local working copy', async () => {
     let resolve!: (value: WavelengthScanMethodDetail) => void;
     const getMethod = vi.fn(() => new Promise<WavelengthScanMethodDetail>(done => { resolve = done; }));
@@ -125,8 +144,9 @@ describe('ordinary Save As source folder', () => {
 
   it('can retry the frozen prepared request without looking up the source or destination', async () => {
     const getMethod = vi.fn<MethodApiClient['getMethod']>().mockRejectedValue(new Error('Source unavailable'));
-    const { user, api, onSave } = fixture(getMethod, { preparedSampleOnly: true, retryOriginal: true, allowOmitCalibrationResponses: true });
+    const { user, api, onSave } = fixture(getMethod, { preparedSampleOnly: true, retryOriginal: true, allowOmitCalibrationResponses: true, allowOmitScanBaselines: true });
     expect(screen.queryByRole('checkbox', { name: '复制标准响应' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: '保留扫描基线设置' })).not.toBeInTheDocument();
     const retry = await screen.findByRole('button', { name: '重试原另存请求' });
     expect(screen.queryByRole('textbox', { name: '新方法名称' })).not.toBeInTheDocument();
     expect(retry).toBeEnabled();
@@ -138,7 +158,7 @@ describe('ordinary Save As source folder', () => {
 
   it('keeps a terminal retry refusal visible when a reopened dialog returns to fresh entry', async () => {
     const getMethod = vi.fn<MethodApiClient['getMethod']>().mockResolvedValue(detail);
-    const { user, onSave, api, rerender, props, client } = fixture(getMethod, { preparedSampleOnly: true, retryOriginal: true, allowOmitCalibrationResponses: true });
+    const { user, onSave, api, rerender, props, client } = fixture(getMethod, { preparedSampleOnly: true, retryOriginal: true, allowOmitCalibrationResponses: true, allowOmitScanBaselines: true });
     expect(screen.queryByRole('checkbox', { name: '复制标准响应' })).not.toBeInTheDocument();
     expect(screen.getByText(/若尚未保存，重试会按原请求保存/u)).toBeVisible();
     await user.click(screen.getByRole('button', { name: '重试原另存请求' }));
