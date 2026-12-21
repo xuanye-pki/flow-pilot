@@ -72,27 +72,37 @@ export function TimeDriveSection({ fields, native, errors, setFieldRef, onChange
   const enzyme = [resultText('enzymeName', '酶活性名称', active.enzyme), resultText('enzymeUnit', '酶活性单位', active.enzyme)];
   const substrate = [resultText('substrateName', '底物名称', active.substrate), resultText('substrateUnit', '底物单位', active.substrate)];
   return <FormSection title="速率分析 (Rate)">
-    <Stack spacing={1.5}>
-      <FormGrid>
-        <SearchSelect<string> label="分析模式" value={fields.rateMode ?? 'None'} options={analysisModes} clearable={false} {...feedback('rate.mode')}
-          onChange={value => { if (value) onChange({ ...fields, rateMode: value }); }} />
-        {(active.endpoint || fields.endpointMode !== undefined && !supportedEndpoint(fields.endpointMode)) &&
-          <SearchSelect<string> label="终点模式" value={fields.endpointMode ?? 'Automatic'} options={endpointModes}
-            clearable={false} {...feedback('rate.endpointMode')}
-            onChange={value => { if (value) onChange({ ...fields, endpointMode: value }); }} />}
-        {active.slope && <>{numeric('rate.startSeconds', '斜率起点 (s)')}{numeric('rate.endSeconds', '斜率终点 (s)')}</>}
-        {active.manual && numeric('rate.endpointSeconds', '手动终点 (s)')}
-      </FormGrid>
-      {active.slope && toggle('useBaseline', '使用基线校正')}
-      {active.baseline && <FormGrid>{numeric('rate.baselineStartSeconds', '基线起点 (s)')}
-        {numeric('rate.baselineEndSeconds', '基线终点 (s)')}</FormGrid>}
-      {active.slope && toggle('calculateEnzyme', '设置酶活性参数')}
-      {enzyme.some(Boolean) && <FormGrid>{active.enzyme && numeric('rate.enzymeFactor', '酶活性系数')}{enzyme}</FormGrid>}
-      {active.endpoint && toggle('calculateSubstrate', '设置底物浓度参数')}
-      {substrate.some(Boolean) && <FormGrid>{substrate}{active.substrate && <>
-        {numeric('rate.substrateMolarMass', '摩尔质量 (g/mol)')}{numeric('rate.substratePathLengthCm', '光程 (cm)')}
-        {numeric('rate.substrateExtinction', '消光系数 (L/(mmol·cm))')}</>}</FormGrid>}
-    </Stack>
+    <Box sx={{ display: 'grid', gap: 2, alignItems: 'start',
+      gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))' }}>
+      <FormSection title="分析">
+        <Stack spacing={1.5}>
+          <FormGrid>
+            <SearchSelect<string> label="分析模式" value={fields.rateMode ?? 'None'} options={analysisModes} clearable={false} {...feedback('rate.mode')}
+              onChange={value => { if (value) onChange({ ...fields, rateMode: value }); }} />
+            {(active.endpoint || fields.endpointMode !== undefined && !supportedEndpoint(fields.endpointMode)) &&
+              <SearchSelect<string> label="终点模式" value={fields.endpointMode ?? 'Automatic'} options={endpointModes}
+                clearable={false} {...feedback('rate.endpointMode')}
+                onChange={value => { if (value) onChange({ ...fields, endpointMode: value }); }} />}
+            {active.slope && <>{numeric('rate.startSeconds', '斜率起点 (s)')}{numeric('rate.endSeconds', '斜率终点 (s)')}</>}
+            {active.manual && numeric('rate.endpointSeconds', '手动终点 (s)')}
+          </FormGrid>
+          {active.slope && toggle('useBaseline', '使用基线校正')}
+          {active.baseline && <FormGrid>{numeric('rate.baselineStartSeconds', '基线起点 (s)')}
+            {numeric('rate.baselineEndSeconds', '基线终点 (s)')}</FormGrid>}
+        </Stack>
+      </FormSection>
+      {(active.slope || active.endpoint || enzyme.some(Boolean) || substrate.some(Boolean)) &&
+        <FormSection title="计算">
+          <Stack spacing={1.5}>
+            {active.slope && toggle('calculateEnzyme', '设置酶活性参数')}
+            {enzyme.some(Boolean) && <FormGrid>{active.enzyme && numeric('rate.enzymeFactor', '酶活性系数')}{enzyme}</FormGrid>}
+            {active.endpoint && toggle('calculateSubstrate', '设置底物浓度参数')}
+            {substrate.some(Boolean) && <FormGrid>{substrate}{active.substrate && <>
+              {numeric('rate.substrateMolarMass', '摩尔质量 (g/mol)')}{numeric('rate.substratePathLengthCm', '光程 (cm)')}
+              {numeric('rate.substrateExtinction', '消光系数 (L/(mmol·cm))')}</>}</FormGrid>}
+          </Stack>
+        </FormSection>}
+    </Box>
   </FormSection>;
 }
 

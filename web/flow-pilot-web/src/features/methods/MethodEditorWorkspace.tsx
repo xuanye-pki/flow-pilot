@@ -322,6 +322,10 @@ export function MethodEditorWorkspace({
     { key: 'quant' as const, label: '比尔定律定量' },
     { key: 'calibration' as const, label: '校准' },
     ...chains.filter(({ key }) => key === 'postProcessChain'),
+  ] : detail.configuration.methodType === 'TimeDrive' ? [
+    ...chains.filter(({ key }) => key === 'preProcessChain'),
+    { key: 'rate' as const, label: '速率分析' },
+    ...chains.filter(({ key }) => key === 'postProcessChain'),
   ] : chains;
   const currentChain = chains.find(({ key }) => section === key);
   const seenIssues = new Set<string>();
@@ -794,14 +798,6 @@ export function MethodEditorWorkspace({
           >
             采集{issueBadge('acquisition')}
           </Button>
-          {timeDrive && <Button
-            variant={section === 'rate' ? 'outlined' : 'text'}
-            aria-current={section === 'rate' ? 'true' : undefined}
-            aria-description={issueDescription('rate')}
-            color={section === 'rate' ? 'primary' : 'inherit'}
-            sx={{ justifyContent: 'flex-start' }}
-            onClick={() => setSection('rate')}
-          >速率分析{issueBadge('rate')}</Button>}
           {thermal && <Button variant={section === 'ramp' ? 'outlined' : 'text'}
             aria-current={section === 'ramp' ? 'true' : undefined}
             aria-description={issueDescription('ramp')}

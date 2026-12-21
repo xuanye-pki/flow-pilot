@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { TimeDriveSchedulePreview } from './TimeDriveSection';
-import { defaultTimeDrive, timeDriveFieldsFromConfiguration } from './timeDriveDraft';
+import { TimeDriveSchedulePreview, TimeDriveSection } from './TimeDriveSection';
+import { defaultTimeDrive, timeDriveFieldsFromConfiguration, timePath } from './timeDriveDraft';
 
 const method = { ...defaultTimeDrive('Lambda 365+'), durationSeconds: 33 };
 
@@ -99,5 +99,46 @@ describe('Time Drive plan and Rate ranges', () => {
     expect(screen.getByText('采样间隔 10 s · 末点 30 s')).toBeVisible();
     expect(screen.getByText('仅显示时间安排，未采集数据，不计算分析结果。')).toBeVisible();
     expect(change).not.toHaveBeenCalled();
+  });
+});
+
+describe('Rate form groups', () => {
+  it('separates analysis and calculations for Slope and Endpoint', () => {
+    const onChange = vi.fn();
+    const props = { group: 'rate' as const, native: false, errors: {}, setFieldRef: () => () => {}, onChange };
+    const slope = timeDriveFieldsFromConfiguration({ ...method, rate: { mode: 'Slope', useBaseline: true, calculateEnzyme: true } });
+    const { rerender } = render(<TimeDriveSection {...props} fields={slope} />);
+    const analysis = () => within(screen.getByRole('region', { name: /^分析$/ }));
+    const calculations = () => within(screen.getByRole('region', { name: /^计算$/ }));
+    expect(analysis().getByLabelText('斜率起点 (s)', { exact: false })).toBeVisible();
+    expect(analysis().getByLabelText('基线起点 (s)', { exact: false })).toBeVisible();
+    expect(calculations().getByRole('checkbox', { name: '设置酶活性参数' })).toBeChecked();
+    const endpoint = timeDriveFieldsFromConfiguration({ ...method, rate: { mode: 'Endpoint', endpointMode: 'BaselineCorrected', calculateSubstrate: true } });
+    rerender(<TimeDriveSection {...props} fields={endpoint} />);
+    expect(analysis().getByRole('combobox', { name: '终点模式' })).toBeVisible();
+    expect(analysis().getByLabelText('基线起点 (s)', { exact: false })).toBeVisible();
+    expect(calculations().getByRole('checkbox', { name: '设置底物浓度参数' })).toBeChecked();
+    expect(calculations().queryByRole('checkbox', { name: '设置酶活性参数' })).not.toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('keeps invalid dormant calculation text in a focusable recovery section', () => {
+    const onChange = vi.fn();
+    const invalid = 'a'.repeat(256);
+    const fields = timeDriveFieldsFromConfiguration({ ...method, rate: { mode: 'None', enzymeName: invalid } });
+    const target = timePath('rate.enzymeName');
+    let input: HTMLElement | null = null;
+    const props = { group: 'rate' as const, native: false, errors: {}, onChange,
+      setFieldRef: (key: string) => (node: HTMLElement | null) => { if (key === target) input = node; } };
+    const { rerender } = render(<TimeDriveSection {...props} fields={fields} />);
+    const repair = within(screen.getByRole('region', { name: /^计算$/ })).getByRole('textbox', { name: '酶活性名称' });
+    expect(repair).toHaveValue(invalid);
+    expect(repair).toHaveAttribute('aria-invalid', 'true');
+    expect(input).toBe(repair);
+    repair.focus();
+    expect(repair).toHaveFocus();
+    rerender(<TimeDriveSection {...props} fields={{ ...fields, enzymeName: '' }} />);
+    expect(screen.queryByRole('region', { name: /^计算$/ })).not.toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
   });
 });
