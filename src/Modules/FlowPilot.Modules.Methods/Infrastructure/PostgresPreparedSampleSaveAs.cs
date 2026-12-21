@@ -10,7 +10,7 @@ internal sealed partial class PostgresWavelengthScanMethods
         MethodRow? current, MethodConfiguration saved, MethodConfiguration submitted, MethodPreparationSupport clientSupport,
         bool hasExactOptics, IReadOnlyList<MethodPreparedCalibrationEdit>? calibrationEdits, MethodPreparedQuantEdits? quantEdits,
         MethodPreparedCalibrationModelEdits? modelEdits, MethodPreparedWorkingCopySettingsEdits? settingsEdits,
-        IReadOnlyList<MethodPreparedCalibrationEdit>? calibrationAppends, int copyVersion)
+        IReadOnlyList<MethodPreparedCalibrationEdit>? calibrationAppends, int copyVersion, bool allowSampleTextEdits)
     {
         if (current is null || current.ArchivedAtUtc is not null || current.LatestPublishedRevisionId is not null)
             return new(null, new(Conflict: new("MethodPreparedSaveAsSourceUnavailable",
@@ -58,6 +58,10 @@ internal sealed partial class PostgresWavelengthScanMethods
             else changedSample = true;
         }
 
+        if (allowSampleTextEdits && !ApplyPreparedSampleText(rows, working.Rows))
+            return InvalidDestination("preparedSampleTextEditsVersion", "MethodPreparedSampleTextChangeRequired",
+                "请至少修改一个现有普通样品的名称、说明或备注。");
+
         // Reconstruct only the explicitly supported edits. Whole-config equality
         // rejects all other authored changes; storing the reconstruction preserves
         // original decimal scales, response order and explicit nulls.
@@ -68,7 +72,7 @@ internal sealed partial class PostgresWavelengthScanMethods
         if (copyVersion == 4 && !changedSample && calibrationEdits is null)
             return InvalidDestination("configuration", "MethodPreparedCompositionRequired",
                 "合并另存至少需要一项定量修改和一项普通样品制备或已有标准响应/排除状态的修改。");
-        if (copyVersion == 6 && !changedSample && !changedStandardControl &&
+        if (copyVersion == 6 && !changedSample && !changedStandardControl && !allowSampleTextEdits &&
             calibrationEdits is null && quantEdits is null && modelEdits is null && settingsEdits is null && calibrationAppends is null)
             return InvalidDestination("configuration", "MethodPreparedWorkingCopyChangeRequired",
                 "请至少提交一项实际修改，或直接另存已保存的配置。");

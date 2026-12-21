@@ -105,9 +105,10 @@ public sealed partial class MethodApiTests
 
         var editedWaveText = waveText?.DeepClone();
         const string newExactWave = "562.000000000000000000008";
+        if (operation == "SaveAs")
+            expected["sampleTemplate"]!["rows"]![2]!["concentration"] = "0003.125000000000000000";
         if (discrete && operation == "SaveAs")
         {
-            expected["sampleTemplate"]!["rows"]![2]!["concentration"] = "0003.125000000000000000";
             expected["wavelengths"]![0]!["wavelengthNm"] = JsonNode.Parse(newExactWave);
             editedWaveText![0]!["text"] = newExactWave;
             // A JS client sends the rounded numeric projection along with the changed exact companion.
@@ -189,7 +190,7 @@ public sealed partial class MethodApiTests
             using var forbidden = await Send(aware, Copy(Guid.NewGuid(), editedClone));
             Assert.Equal(HttpStatusCode.BadRequest, forbidden.StatusCode);
         }
-        if (operation == "Clone" || !discrete)
+        if (operation == "Clone")
         {
             var onlySample = expected.DeepClone();
             onlySample["sampleTemplate"]!["rows"]![2]!["concentration"] = "003.7500";

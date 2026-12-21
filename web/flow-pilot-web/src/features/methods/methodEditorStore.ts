@@ -14,7 +14,7 @@ import { consistentPeltierProjection, peltierProjectionInputs, peltierTextForSet
 import { changeSamplerRows, consistentAutoSamplerProjection, samplerDraftIssues, samplerLayout, samplerTextForSettings, type AutoSamplerDecimalText, type SamplerDraftInputs } from './methodAutoSampler';
 import { consistentSipperProjection, sipperDraftIssues, sipperTextForSettings, type SipperDecimalText, type SipperDrafts } from './methodFluidics';
 import { assignSampleCells, type MethodAccessories } from './methodAccessories';
-import { dissolvedSolidUnit, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isCleanManualConcentration, isDerivedPreparation, isManualDormantConcentration, isQuant, requiresDilutionPreparation, samplePreparationCopyUnavailable, supportsDilutionPreparation, type EffectiveSampleConcentrations, type SamplePreparationMode, type SampleTemplate } from './methodSampleTemplate';
+import { dissolvedSolidUnit, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isCleanManualConcentration, isDerivedPreparation, isManualDormantConcentration, isQuant, requiresDilutionPreparation, samplePreparationCopyUnavailable, supportsDilutionPreparation, type EffectiveSampleConcentrations, type SamplePreparationMode, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
 import type { SampleTableDisplay } from './sampleTableDisplay';
 import { createStore } from 'zustand/vanilla';
 import { ApiError } from '../../infrastructure/http/apiError';
@@ -259,8 +259,13 @@ export const preparedSampleSaveAsRetryNotice =
 const preparedSampleSaveAsScope = '当前仅支持另存普通样品的制备输入。其他未保存的配置更改不能带入副本。';
 
 type PreparedSampleSaveAs = Pick<CreateMethodPayload, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText' |
-  'preparedCalibrationEdits' | 'preparedQuantEdits' | 'preparedCalibrationModelEdits' | 'preparedWorkingCopySettingsEdits' | 'preparedCalibrationAppends'>
+  'preparedCalibrationEdits' | 'preparedQuantEdits' | 'preparedCalibrationModelEdits' | 'preparedWorkingCopySettingsEdits' | 'preparedCalibrationAppends' | 'preparedSampleTextEditsVersion'>
   & { preparedCopyVersion?: 4 | 5 | 6 };
+const sampleText = ({ sampleId, description, comments }: SampleRow) => ({ sampleId, description, comments });
+const sameSampleText = (left: SampleRow, right: SampleRow) =>
+  left.sampleId === right.sampleId && left.description === right.description && left.comments === right.comments;
+const matchesOrdinarySample = (saved: SampleRow, edited: SampleRow | undefined): edited is SampleRow =>
+  saved.type === 'Sample' && edited?.type === 'Sample' && saved.id === edited.id;
 type PreparedQuantPatch = Pick<PreparedSampleSaveAs, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText' |
   'preparedQuantEdits' | 'preparedWorkingCopySettingsEdits'>;
 
@@ -351,10 +356,14 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     const unchanged = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
     const canEditAnalyte = base.methodType === 'WavelengthQuant' && capabilities?.quantManualDormantAnalyteSaveAsVersion === 1;
     const canEditSampleOptics = canEditAnalyte && capabilities?.quantManualDormantSampleOpticsSaveAsVersion === 1;
+    const canEditScanSample = base.methodType === 'ScanningQuant' && capabilities?.quantManualDormantScanSampleSaveAsVersion === 1;
+    const canEditSampleText = capabilities?.quantPreparedSampleTextEditsVersion === 1;
     const copyScope = canEditSampleOptics
       ? '另存可修改普通样品手工浓度、已有波长数值、分析物名称或启用的校准系数；停用制备和其他配置不变。'
       : canEditAnalyte
       ? '另存会原样保留停用制备和其他配置，仅可修改分析物名称及当前校准类型启用的系数。'
+      : canEditScanSample
+      ? '另存可修改普通样品手工浓度及启用的校准系数；停用制备和其他配置不变。'
       : '另存会原样保留已保存的停用制备和其他配置，仅可修改当前校准类型启用的因子或斜率和截距。';
     const withoutCopyFields = (raw: typeof saved) => ({
       ...raw,
@@ -363,8 +372,13 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
       } : {}),
       ...(canEditSampleOptics ? {
         wavelengthRows: raw.wavelengthRows?.map(row => ({ ...row, input: '' })),
+      } : {}),
+      ...(canEditSampleOptics || canEditScanSample || canEditSampleText ? {
         sampleTemplate: raw.sampleTemplate && { ...raw.sampleTemplate, rows: raw.sampleTemplate.rows.map(row =>
-          row.type === 'Sample' ? { ...row, concentration: null } : row) },
+          row.type === 'Sample' ? { ...row,
+            ...(canEditSampleOptics || canEditScanSample ? { concentration: null } : {}),
+            ...(canEditSampleText ? { sampleId: '', description: null, comments: null } : {}),
+          } : row) },
       } : {}),
     });
     if (!unchanged(withoutCopyFields(saved), withoutCopyFields(current))) return { reason: copyScope };
@@ -385,6 +399,22 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
       if (!parsed.quant || parsed.issues.length) return { reason: parsed.issues[0]?.message ?? copyScope };
       configuration = { ...configuration, quant: { ...configuration.quant, componentName: parsed.quant.componentName } };
     }
+    if (canEditScanSample && configuration.methodType === 'ScanningQuant' && template && working && !unchanged(template, working)) {
+      configuration = { ...configuration, sampleTemplate: { ...template, rows: template.rows.map((row, index) =>
+        row.type === 'Sample' && row.id === working.rows[index]?.id && row.concentration !== working.rows[index].concentration
+          ? { ...row, concentration: working.rows[index].concentration } : row) } };
+    }
+    let changedSampleText = false;
+    if (canEditSampleText && configuration.sampleTemplate && working) {
+      const copy = configuration.sampleTemplate;
+      const rows = copy.rows.map((row, index) => {
+        const edited = working.rows[index];
+        if (!matchesOrdinarySample(row, edited) || sameSampleText(row, edited)) return row;
+        changedSampleText = true;
+        return { ...row, ...sampleText(edited) };
+      });
+      if (changedSampleText) configuration = { ...configuration, sampleTemplate: { ...copy, rows } };
+    }
     if (!unchanged(oldCalibration, newCalibration)) {
       if (!base.calibration || !oldCalibration || !newCalibration ||
           !unchanged(oldCalibration.standards, newCalibration.standards) ||
@@ -395,7 +425,7 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
       configuration = { ...configuration, calibration: edited.settings };
     }
     return { configuration, scanningQuantDecimalText: detail.scanningQuantDecimalText,
-      wavelengthDecimalText };
+      wavelengthDecimalText, ...(changedSampleText ? { preparedSampleTextEditsVersion: 1 } : {}) };
   }
   if (template?.preparationMode === 'Concentration' || working?.preparationMode === 'Concentration') {
     if (detail?.methodId && base && detail.draftVersion >= 1 && !detail.archivedAtUtc && !state.conflict &&
@@ -521,6 +551,8 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
   }
 
   const rows = savedRows.slice();
+  const canEditSampleText = canCopyWorking && capabilities.quantPreparedSampleTextEditsVersion === 1;
+  let changedSampleText = false;
   let changedSample = false;
   let changedStandardControl = false;
   for (let index = 0; index < rows.length; index++) {
@@ -528,7 +560,12 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     const edited = workingRows[index]!;
     const { dissolvedSolid: oldPrep, ...savedFields } = saved;
     const { dissolvedSolid: newPrep, ...editedFields } = edited;
-    if (!unchanged(savedFields, editedFields)) return { reason: scope };
+    const withText = canEditSampleText && matchesOrdinarySample(saved, edited) && !sameSampleText(saved, edited);
+    if (!unchanged(withText ? { ...savedFields, ...sampleText(edited) } : savedFields, editedFields)) return { reason: scope };
+    if (withText) {
+      rows[index] = { ...saved, ...sampleText(edited) };
+      changedSampleText = true;
+    }
     if (unchanged(oldPrep, newPrep)) continue;
     const standardControl = saved.type === 'Standard' || saved.type === 'Control';
     if ((!standardControl && saved.type !== 'Sample') || (template.preparationMode === 'DissolvedSolid' && newPrep?.dilution != null))
@@ -540,7 +577,7 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
          (!newPrep.dilution?.aliquotVolumeMl?.trim() || !newPrep.dilution.finalVolumeMl?.trim())))
       return { reason: standardControl ? '请补全已编辑标准或质控样品的制备输入后再另存。'
         : '请补全已编辑的普通样品制备输入后再另存。' };
-    rows[index] = { ...saved, dissolvedSolid: newPrep };
+    rows[index] = { ...rows[index]!, dissolvedSolid: newPrep };
     if (standardControl) changedStandardControl = true;
     else changedSample = true;
   }
@@ -552,7 +589,7 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
   const settingsEdits = preparationCalibrationSettings
     ? { ...quantPatch?.preparedWorkingCopySettingsEdits, calibration: preparationCalibrationSettings }
     : quantPatch?.preparedWorkingCopySettingsEdits;
-  const useWorkingVersion = canCopyWorking && (changedSample || changedStandardControl ||
+  const useWorkingVersion = canCopyWorking && (changedSampleText || changedSample || changedStandardControl ||
     quantPatch?.preparedQuantEdits || calibrationEdits || calibrationModelEdits || settingsEdits || calibrationAppends);
   return { ...quantPatch, configuration: { ...(quantPatch?.configuration ?? base), sampleTemplate: { ...template, rows },
     ...(calibrationEdits || calibrationModelEdits || preparationCalibrationSettings || calibrationAppends ? { calibration } : {}) },
@@ -560,6 +597,7 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     ...(calibrationAppends ? { preparedCalibrationAppends: calibrationAppends } : {}),
     ...(calibrationModelEdits ? { preparedCalibrationModelEdits: calibrationModelEdits } : {}),
     ...(settingsEdits ? { preparedWorkingCopySettingsEdits: settingsEdits } : {}),
+    ...(changedSampleText ? { preparedSampleTextEditsVersion: 1 } : {}),
     ...(useWorkingVersion ? { preparedCopyVersion: 6 as const } : changedStandardControl ? { preparedCopyVersion: 5 as const }
       : composition ? { preparedCopyVersion: 4 as const } : {}),
     ...(quantPatch ? {} : base.methodType === 'ScanningQuant' ? { scanningQuantDecimalText: detail.scanningQuantDecimalText }
@@ -2038,6 +2076,7 @@ export function createMethodEditorController(
         configuration, folderId: input.folderId, newFolder: input.newFolder,
         ...(parsed.scanningQuantDecimalText ? { scanningQuantDecimalText: parsed.scanningQuantDecimalText } : {}),
         ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
+        ...(prepared?.preparedSampleTextEditsVersion ? { preparedSampleTextEditsVersion: prepared.preparedSampleTextEditsVersion } : {}),
         ...(prepared?.preparedCalibrationEdits ? { preparedCalibrationEdits: prepared.preparedCalibrationEdits } : {}),
         ...(prepared?.preparedCalibrationAppends ? { preparedCalibrationAppends: prepared.preparedCalibrationAppends } : {}),
         ...(prepared?.preparedQuantEdits ? { preparedQuantEdits: prepared.preparedQuantEdits } : {}),

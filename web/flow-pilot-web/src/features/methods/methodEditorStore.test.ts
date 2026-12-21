@@ -1931,6 +1931,75 @@ describe('methodEditorStore', () => {
       expect(controller.store.getState().fields.sampleTemplate).toEqual(later);
     });
 
+    it.each([false, true])('copies ordinary Sample text without widening old-server behavior (dormant=%s)', async (dormant) => {
+      const { source, template, api, controller, create } = fixture('ScanningQuant', 'DissolvedSolid');
+      if (dormant) source.configuration = {
+        ...source.configuration, sampleTemplate: { ...template, preparationMode: 'Concentration' },
+      };
+      const legacy = { ...await api.getCapabilities(), quantPreparedWorkingCopySaveAsVersion: 6, quantManualDormantCopyVersion: 1 };
+      api.getCapabilities = vi.fn(async () => ({ ...legacy, quantPreparedSampleTextEditsVersion: 1 }));
+      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      const change = (doc: typeof controller, index: number) => {
+        const current = doc.store.getState().fields.sampleTemplate!;
+        doc.setField('sampleTemplate', { ...current, rows: current.rows.map((row, i) => i === index
+          ? { ...row, sampleId: 'Retest sample', description: null, comments: '  Keep the authored spaces  ' } : row) });
+      };
+      await old.load();
+      change(old, 2);
+      expect(await old.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+      await controller.load();
+      const original = controller.store.getState().fields.sampleTemplate!;
+      change(controller, 0);
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+      controller.setField('sampleTemplate', original);
+      change(controller, 2);
+      const edited = controller.store.getState().fields.sampleTemplate!;
+      create.mockRejectedValueOnce(new Error('response lost'));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const command = create.mock.calls[0]![0];
+      expect(command).toMatchObject({ preparedSampleTextEditsVersion: 1,
+        configuration: { ...source.configuration, sampleTemplate: edited } });
+      expect(create.mock.calls[0]![2]).toBe(dormant ? undefined : 6);
+      expect(await controller.saveMethodCopy({ ...input, name: 'Do not replace issued command' })).not.toBeNull();
+      expect(create.mock.calls[1]![0]).toBe(command);
+      expect(api.saveDraft).not.toHaveBeenCalled();
+    });
+
+    it('copies the opted-in dormant Scan ordinary Sample concentration without widening other edits', async () => {
+      const { source, template, api, create, controller } = fixture('ScanningQuant', 'DissolvedSolid');
+      source.configuration = { ...source.configuration, sampleTemplate: { ...template, preparationMode: 'Concentration' } };
+      const legacy = { ...await api.getCapabilities(), quantManualDormantCopyVersion: 1 };
+      api.getCapabilities = vi.fn(async () => ({ ...legacy, quantManualDormantScanSampleSaveAsVersion: 1 }));
+      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      const change = (doc: typeof controller, index: number) => {
+        const { sampleTemplate } = doc.store.getState().fields;
+        doc.setField('sampleTemplate', { ...sampleTemplate!, rows: sampleTemplate!.rows.map((row, i) =>
+          i === index ? { ...row, concentration: '0003.125000000000000000' } : row) });
+      };
+      await old.load();
+      change(old, 2);
+      expect(await old.saveMethodCopy(input)).toBeNull();
+      await controller.load();
+      const original = controller.store.getState().fields.sampleTemplate!;
+      change(controller, 0);
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+      controller.setField('sampleTemplate', original);
+      change(controller, 2);
+      const edited = controller.store.getState().fields.sampleTemplate!;
+      create.mockRejectedValueOnce(new Error('response lost'));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const command = create.mock.calls[0]![0];
+      expect(command.configuration).toEqual({ ...source.configuration, sampleTemplate: edited });
+      expect(command.scanningQuantDecimalText).toEqual(source.scanningQuantDecimalText);
+      expect(source.configuration.sampleTemplate!.rows[2]!.concentration).toBe(original.rows[2]!.concentration);
+      expect(await controller.saveMethodCopy({ ...input, name: 'Do not replace issued command' })).not.toBeNull();
+      expect(create.mock.calls[1]![0]).toBe(command);
+      expect(api.saveDraft).not.toHaveBeenCalled();
+    });
+
     it('copies just the authored Wave analyte and active coefficient of the same dormant manual snapshot', async () => {
       const { source, template, calibration, api, create, controller } = fixture('WavelengthQuant', 'DissolvedAndDilution');
       if (source.configuration.methodType !== 'WavelengthQuant') throw new Error('expected Wave Quant');

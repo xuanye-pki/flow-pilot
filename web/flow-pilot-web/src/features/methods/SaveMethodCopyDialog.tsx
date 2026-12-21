@@ -17,11 +17,13 @@ interface Props {
   manualDormantCopy?: boolean;
   includeManualDormantAnalyte?: boolean;
   includeManualDormantSampleOptics?: boolean;
+  includeManualDormantScanSample?: boolean;
   includePreparedCalibration?: boolean;
   includePreparedQuant?: boolean;
   includePreparedComposition?: boolean;
   includePreparedStandardControl?: boolean;
   includePreparedWorkingCopy?: boolean;
+  includePreparedSampleText?: boolean;
   retryOriginal?: boolean;
   workingName: string;
   workingDescription: string;
@@ -31,7 +33,7 @@ interface Props {
   onSave: (input: SaveMethodCopyInput) => void;
 }
 
-export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, preparedSampleOnly, manualDormantCopy, includeManualDormantAnalyte, includeManualDormantSampleOptics, includePreparedCalibration, includePreparedQuant, includePreparedComposition, includePreparedStandardControl, includePreparedWorkingCopy, retryOriginal, workingName, workingDescription, busy, error, onClose, onSave }: Props) {
+export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, preparedSampleOnly, manualDormantCopy, includeManualDormantAnalyte, includeManualDormantSampleOptics, includeManualDormantScanSample, includePreparedCalibration, includePreparedQuant, includePreparedComposition, includePreparedStandardControl, includePreparedWorkingCopy, includePreparedSampleText, retryOriginal, workingName, workingDescription, busy, error, onClose, onSave }: Props) {
   const retarget = firstSaveDestination !== undefined;
   const recovering = !retarget && retryOriginal;
   const [name, setName] = useState(`${workingName.trim().slice(0, 195)}_Copy`);
@@ -126,7 +128,9 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
           来源：{detail.methodCode}（草稿 r{detail.draftVersion}）。原方法、工作副本和已发布修订不变。
         </Typography>
         {manualDormantCopy && <Typography variant="body2" color="text.secondary">
-          {includeManualDormantAnalyte && includeManualDormantSampleOptics
+          {includeManualDormantScanSample
+            ? '保留停用制备数据；可带入普通样品手工浓度及当前启用的校准系数。'
+            : includeManualDormantAnalyte && includeManualDormantSampleOptics
             ? '保留停用制备数据；可带入普通样品手工浓度、已有波长数值、分析物名称及当前启用的校准系数。'
             : includeManualDormantAnalyte
             ? '保留已保存的手工浓度及停用制备数据；仅带入分析物名称和当前校准类型启用的系数修改。'
@@ -141,6 +145,8 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
             : ' 分析物名称、扫描端点或已有离散波长的修改也可以单独另存，不能与样品制备或校准修改合并。')}
           {includePreparedStandardControl && ' 现有标准和质控的制备输入可与普通样品一起另存，但不能同时更改校准或定量字段。'}
         </Typography>)}
+        {includePreparedSampleText && (manualDormantCopy || (preparedSampleOnly && includePreparedWorkingCopy)) &&
+          <Typography variant="body2" color="text.secondary">另存也可带入已有普通样品的名称、说明和备注。</Typography>}
         {attempted && error && <Alert severity="error">{error}</Alert>}
       </Stack>}
       </>}

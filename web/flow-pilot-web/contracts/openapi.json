@@ -5376,6 +5376,13 @@
             "items": {
               "$ref": "#/components/schemas/MethodPreparedCalibrationEdit"
             }
+          },
+          "preparedSampleTextEditsVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         },
         "additionalProperties": false
@@ -6634,6 +6641,20 @@
             "format": "int32"
           },
           "quantManualDormantSampleOpticsSaveAsVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "quantManualDormantScanSampleSaveAsVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "quantPreparedSampleTextEditsVersion": {
             "type": [
               "null",
               "integer"

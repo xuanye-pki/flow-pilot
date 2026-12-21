@@ -1340,6 +1340,7 @@ export function MethodEditorWorkspace({
         firstSaveDestination={unsaved ? firstSaveDestination : undefined}
         manualDormantCopy={!unsaved && isManualDormantConcentration(copySource.sampleTemplate)}
         includeManualDormantAnalyte={copySource.methodType === 'WavelengthQuant' && capabilities.quantManualDormantAnalyteSaveAsVersion === 1}
+        includeManualDormantScanSample={copySource.methodType === 'ScanningQuant' && capabilities.quantManualDormantScanSampleSaveAsVersion === 1}
         includeManualDormantSampleOptics={copySource.methodType === 'WavelengthQuant' && capabilities.quantManualDormantSampleOpticsSaveAsVersion === 1}
         preparedSampleOnly={copyPreparation && !unsaved && !isCleanManualConcentration(copySource.sampleTemplate) &&
           !isManualDormantConcentration(copySource.sampleTemplate)}
@@ -1348,6 +1349,7 @@ export function MethodEditorWorkspace({
         includePreparedComposition={capabilities.quantPreparedCompositionSaveAsVersion === 4}
         includePreparedStandardControl={capabilities.quantPreparedStandardControlSaveAsVersion === 5}
         includePreparedWorkingCopy={capabilities.quantPreparedWorkingCopySaveAsVersion === 6}
+        includePreparedSampleText={capabilities.quantPreparedSampleTextEditsVersion === 1}
         retryOriginal={controller.hasPendingPreparedSampleCopy()}
         workingName={fields.name} workingDescription={fields.description} busy={busy === 'saveAsNew'} error={state.actionError}
         onClose={() => setCopyOpen(false)} onSave={input => {

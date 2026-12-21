@@ -52,7 +52,7 @@ internal sealed partial class PostgresWavelengthScanMethods
     private static bool IsManualDormantCopy(MethodConfiguration configuration) =>
         IsManualConcentrationCopy(configuration) && configuration.SampleTemplate!.Rows.Any(row => row.DissolvedSolid is not null);
 
-    private static MethodConfiguration? RebuildManualDormantCopy(MethodConfiguration saved, MethodConfiguration submitted, bool saveAs)
+    private static MethodConfiguration? RebuildManualDormantCopy(MethodConfiguration saved, MethodConfiguration submitted, bool saveAs, bool allowSampleTextEdits)
     {
         var rebuilt = saved;
         // Ordinary draft validation checked these working-copy fields, before this locked comparison.
@@ -74,12 +74,7 @@ internal sealed partial class PostgresWavelengthScanMethods
             rebuilt = wave with
             {
                 Quant = quant with { ComponentName = editedQuant.ComponentName },
-                SampleTemplate = template with
-                {
-                    Rows = template.Rows.Zip(editedTemplate.Rows, (savedRow, editedRow) =>
-                        savedRow.Type == "Sample" && editedRow.Type == "Sample" && savedRow.Id == editedRow.Id
-                            ? savedRow with { Concentration = editedRow.Concentration } : savedRow).ToArray(),
-                },
+                SampleTemplate = ManualDormantSampleConcentrations(template, editedTemplate),
                 // The companion is canonical; an equal value must keep the saved decimal scale.
                 Wavelengths = wave.Wavelengths.Zip(workingWave.Wavelengths, (savedRow, editedRow) =>
                     savedRow.Id == editedRow.Id && savedRow.WavelengthNm != editedRow.WavelengthNm
@@ -87,9 +82,52 @@ internal sealed partial class PostgresWavelengthScanMethods
             };
         }
 
+        if (saveAs && rebuilt is ScanningQuantMethodConfiguration { SampleTemplate: { } scanTemplate } scan &&
+            submitted is ScanningQuantMethodConfiguration { SampleTemplate: { } editedScanTemplate })
+        {
+            if (scanTemplate.Rows.Count != editedScanTemplate.Rows.Count)
+                return null;
+            rebuilt = scan with { SampleTemplate = ManualDormantSampleConcentrations(scanTemplate, editedScanTemplate) };
+        }
+
+        if (allowSampleTextEdits)
+        {
+            if (rebuilt.SampleTemplate is not { } copy || submitted.SampleTemplate is not { } working ||
+                copy.Rows.Count != working.Rows.Count)
+                return null;
+            var rows = copy.Rows.ToArray();
+            if (!ApplyPreparedSampleText(rows, working.Rows))
+                return null;
+            rebuilt = rebuilt with { SampleTemplate = copy with { Rows = rows } };
+        }
+
         return JsonElement.DeepEquals(JsonSerializer.SerializeToElement(rebuilt, JsonOptions),
             JsonSerializer.SerializeToElement(submitted, JsonOptions)) ? rebuilt : null;
     }
+
+    private static bool ApplyPreparedSampleText(MethodSampleTemplateRow[] rows, IReadOnlyList<MethodSampleTemplateRow> working)
+    {
+        var changed = false;
+        for (var i = 0; i < rows.Length; i++)
+        {
+            var original = rows[i];
+            var edited = working[i];
+            if (original.Type != "Sample" || edited.Type != "Sample" || original.Id != edited.Id ||
+                (original.SampleId == edited.SampleId && original.Description == edited.Description && original.Comments == edited.Comments))
+                continue;
+            rows[i] = original with { SampleId = edited.SampleId, Description = edited.Description, Comments = edited.Comments };
+            changed = true;
+        }
+        return changed;
+    }
+
+    private static MethodSampleTemplate ManualDormantSampleConcentrations(MethodSampleTemplate saved, MethodSampleTemplate submitted) =>
+        saved with
+        {
+            Rows = saved.Rows.Zip(submitted.Rows, (original, edited) =>
+                original.Type == "Sample" && edited.Type == "Sample" && original.Id == edited.Id
+                    ? original with { Concentration = edited.Concentration } : original).ToArray(),
+        };
 
     private static async Task<CreationDestination> PrepareCreationAsync(
         NpgsqlConnection connection, NpgsqlTransaction transaction, Guid? folderId, CreateMethodFolderRequest? newFolder,
@@ -97,7 +135,7 @@ internal sealed partial class PostgresWavelengthScanMethods
         bool allowPeakThresholdPair, int preparedCopyVersion, bool preparedCopyPrecision,
         IReadOnlyList<MethodPreparedCalibrationEdit>? preparedCalibrationEdits, MethodPreparedQuantEdits? preparedQuantEdits,
         MethodPreparedCalibrationModelEdits? preparedCalibrationModelEdits, MethodPreparedWorkingCopySettingsEdits? preparedSettingsEdits,
-        IReadOnlyList<MethodPreparedCalibrationEdit>? preparedCalibrationAppends, bool manualDormantCopy, CancellationToken ct)
+        IReadOnlyList<MethodPreparedCalibrationEdit>? preparedCalibrationAppends, bool manualDormantCopy, bool allowSampleTextEdits, CancellationToken ct)
     {
         if (newFolder is not null && folderId is not null)
             return InvalidDestination("folderId", "AmbiguousMethodDestination", "请选择现有文件夹或新建文件夹，不能同时指定。");
@@ -167,12 +205,12 @@ internal sealed partial class PostgresWavelengthScanMethods
                     if (!preparedCopyPrecision)
                         return InvalidDestination("configuration", "MethodManualConcentrationCopyPrecisionUnavailable",
                             "复制手工浓度草稿需要完整且一致的精确波长和采集数值。");
-                    exactSource = RebuildManualDormantCopy(saved, configuration, origin.Operation == "SaveAs");
+                    exactSource = RebuildManualDormantCopy(saved, configuration, origin.Operation == "SaveAs", allowSampleTextEdits);
                     if (exactSource is null)
                         return InvalidDestination("configuration", "MethodManualDormantCopySnapshotMismatch",
                             saved is WavelengthQuantMethodConfiguration
                                 ? "复制须保留已保存的停用制备和配置；离散波长定量另存可修改启用的系数、分析物名称、普通样品手工浓度或已有波长数值。"
-                                : "复制须保留已保存的停用制备和配置；扫描定量另存只允许修改当前校准类型启用的系数。");
+                                : "复制须保留已保存的停用制备和配置；扫描定量另存只允许修改普通样品的手工浓度及当前校准类型启用的系数。");
                 }
                 else if (configuration.SampleTemplate?.PreparationMode == "Concentration" ||
                     saved.SampleTemplate?.PreparationMode == "Concentration")
@@ -219,7 +257,7 @@ internal sealed partial class PostgresWavelengthScanMethods
                             return InvalidDestination("origin", "MethodPreparedCopyUnavailable", "此客户端暂不支持另存包含样品制备的定量方法。");
                         var prepared = PrepareDerivedSaveAs(origin, snapshot, current, saved, configuration, preparationSupport,
                             preparedCopyPrecision, preparedCalibrationEdits, preparedQuantEdits, preparedCalibrationModelEdits,
-                            preparedSettingsEdits, preparedCalibrationAppends, preparedCopyVersion);
+                            preparedSettingsEdits, preparedCalibrationAppends, preparedCopyVersion, allowSampleTextEdits);
                         if (prepared.Error is not null) return prepared;
                         exactSource = prepared.ExactSource;
                     }
