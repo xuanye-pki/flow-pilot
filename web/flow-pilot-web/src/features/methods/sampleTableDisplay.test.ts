@@ -36,6 +36,62 @@ describe('sample table presentation', () => {
     expect(JSON.stringify(template)).toBe(before);
   });
 
+  it.each([
+    { preferences: [{ columnId: 'concentration', precisionMode: 'DecimalPlaces', digits: 1 }] },
+    { preferences: [{ columnId: 'type' }, { columnId: 'concentration' }] },
+    { preferences: [{ columnId: 'sampleId' }, { columnId: 'concentration' }] },
+  ] satisfies { preferences: NonNullable<SampleTemplate['display']>['columns'] }[])(
+    'retains both identity anchors when saved preferences list only part of the layout: %j', ({ preferences }) => {
+      const template = { ...makeTable(), display: { columns: preferences } };
+      const definitions = samplePasteColumns(template, true, false, [1, 2], 25);
+      const original = JSON.stringify(template);
+      const displayed = projectSampleColumns(definitions, template.display);
+      expect(displayed.map(({ id }) => id).slice(0, 5)).toEqual([
+        'sampleId', 'cell', 'targetTemperatureCOverride', 'type', 'concentration',
+      ]);
+      expect(JSON.stringify(template)).toBe(original);
+    },
+  );
+
+  it.each([
+    ['9007199254740993.125', 3],
+    ['-9007199254740993.125', 3],
+    ['9007199254740993.125', 2],
+    ['9007199254740993', 0],
+    ['-9007199254740993', 0],
+    ['1000000000000000100', 0],
+    ['-1000000000000000100', 0],
+    ['79228162514264337593543950335', 9],
+    ['-79228162514264337593543950335', 9],
+    ['+0009007199254740993.1250', 3],
+  ] as const)('preserves raw %s when decimal places %d would misstate its value', (raw, digits) => {
+    expect(displaySampleNumber(raw, { columnId: numericId, precisionMode: 'DecimalPlaces', digits })).toBe(raw);
+  });
+
+  it.each([
+    ['1.005', 2, '1.00'],
+    ['-1.005', 2, '-1.00'],
+    ['2.6', 0, '3'],
+    ['1.e2', 2, '100.00'],
+    ['.125', 3, '0.125'],
+    ['-0.0000', 3, '0.000'],
+    ['1e-28', 9, '0.000000000'],
+    ['1000000000000000128', 3, '1000000000000000128.000'],
+  ] as const)('keeps ordinary decimal rendering of %s at %d places', (raw, digits, displayed) => {
+    expect(displaySampleNumber(raw, { columnId: numericId, precisionMode: 'DecimalPlaces', digits })).toBe(displayed);
+  });
+
+  it('keeps automatic, significant figures, missing and invalid display settings unchanged', () => {
+    const raw = '+0009007199254740993.1250';
+    expect(displaySampleNumber(raw)).toBe(raw);
+    expect(displaySampleNumber(raw, { columnId: numericId })).toBe(raw);
+    for (const digits of [-1, 10, null, undefined])
+      expect(displaySampleNumber(raw, { columnId: numericId, precisionMode: 'DecimalPlaces', digits })).toBe(raw);
+    expect(displaySampleNumber('', { columnId: numericId, precisionMode: 'DecimalPlaces', digits: 2 })).toBe('');
+    expect(displaySampleNumber('—', { columnId: numericId, precisionMode: 'DecimalPlaces', digits: 2 })).toBe('—');
+    expect(displaySampleNumber('123.456', { columnId: numericId, precisionMode: 'SignificantFigures', digits: 3 })).toBe('123');
+  });
+
   it('uses visible order for a positional paste and fails instead of reinterpreting a hidden header', () => {
     const template = makeTable();
     const definitions = samplePasteColumns(template, false, true);
