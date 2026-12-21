@@ -9,7 +9,7 @@ internal sealed partial class PostgresWavelengthScanMethods
     private static CreationDestination PrepareDerivedSaveAs(MethodDraftOrigin origin, MethodOriginSnapshot snapshot,
         MethodRow? current, MethodConfiguration saved, MethodConfiguration submitted, MethodPreparationSupport clientSupport,
         bool hasExactOptics, IReadOnlyList<MethodPreparedCalibrationEdit>? calibrationEdits, MethodPreparedQuantEdits? quantEdits,
-        MethodPreparedCalibrationModelEdits? modelEdits, int copyVersion)
+        MethodPreparedCalibrationModelEdits? modelEdits, MethodPreparedWorkingCopySettingsEdits? settingsEdits, int copyVersion)
     {
         if (current is null || current.ArchivedAtUtc is not null || current.LatestPublishedRevisionId is not null)
             return new(null, new(Conflict: new("MethodPreparedSaveAsSourceUnavailable",
@@ -68,7 +68,7 @@ internal sealed partial class PostgresWavelengthScanMethods
             return InvalidDestination("configuration", "MethodPreparedCompositionRequired",
                 "合并另存至少需要一项定量修改和一项普通样品制备或已有标准响应/排除状态的修改。");
         if (copyVersion == 6 && !changedSample && !changedStandardControl &&
-            calibrationEdits is null && quantEdits is null && modelEdits is null)
+            calibrationEdits is null && quantEdits is null && modelEdits is null && settingsEdits is null)
             return InvalidDestination("configuration", "MethodPreparedWorkingCopyChangeRequired",
                 "请至少提交一项实际修改，或直接另存已保存的配置。");
         if (calibrationEdits is not null)
@@ -78,6 +78,14 @@ internal sealed partial class PostgresWavelengthScanMethods
                 return InvalidDestination("preparedCalibrationEdits", "MethodPreparedCalibrationEditsInvalid",
                     "校准修改必须明确引用不同的已有标准响应，并至少改变响应或排除状态。");
             exact = withCalibration;
+        }
+        if (settingsEdits is not null)
+        {
+            var withSettings = ApplyPreparedWorkingCopySettings(exact, submitted, settingsEdits);
+            if (withSettings is null)
+                return InvalidDestination("preparedWorkingCopySettingsEdits", "MethodPreparedWorkingCopySettingsEditsInvalid",
+                    "请选择确有更改且适用于当前配置的设置；信号起点必须与精确定量波长一致。");
+            exact = withSettings;
         }
         if (quantEdits is not null)
         {
@@ -94,10 +102,12 @@ internal sealed partial class PostgresWavelengthScanMethods
                 return InvalidDestination("preparedCalibrationModelEdits", "MethodPreparedCalibrationModelEditsInvalid",
                     "请选择适用于当前校准类型且确实更改的校准字段。");
             exact = withModel;
-            if (modelEdits.EditStandardLevel && !HasEffectivePreparedStandardLevel(exact))
-                return InvalidDestination("configuration.calibration.standardLevel", "MethodPreparedStandardLevelUnavailable",
-                    "请选择修改后仍参与单标准校准的有效正浓度水平。");
         }
+        if ((modelEdits?.EditStandardLevel == true ||
+             (settingsEdits?.Calibration?.EditType == true && CalibrationOf(exact)?.Type == "SingleStandard")) &&
+            !HasEffectivePreparedStandardLevel(exact))
+            return InvalidDestination("configuration.calibration.standardLevel", "MethodPreparedStandardLevelUnavailable",
+                "请选择修改后仍参与单标准校准的有效正浓度水平。");
         if (JsonElement.DeepEquals(JsonSerializer.SerializeToElement(exact, JsonOptions),
             JsonSerializer.SerializeToElement(submitted, JsonOptions)))
             return new(null, ExactSource: exact);

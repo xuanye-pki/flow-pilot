@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { calibrationFields } from './calibrationDraft';
-import { CalibrationModel } from './MethodCalibrationSection';
+import { CalibrationModel, MethodCalibrationSection } from './MethodCalibrationSection';
 
 function WorkingCalibration() {
   const [value, onChange] = useState(calibrationFields);
@@ -52,5 +52,28 @@ describe('Calibration method settings', () => {
     await user.tab();
     expect(input).not.toHaveFocus();
     expect(input).toBeDisabled();
+  });
+
+  it('can explicitly select the only effective standard when activating prepared Single', async () => {
+    const user = userEvent.setup();
+    const id = '988ad641-d8cf-46f9-967d-bfbd07e26153';
+    function ActivatedSingle() {
+      const [value, onChange] = useState(() => ({ ...calibrationFields(), type: 'SingleStandard', standardLevel: '' }));
+      return <><MethodCalibrationSection value={value} onChange={onChange} inputRef={() => () => {}} feedback={() => ({ error: false })}
+        units="mg/mL" effective={{ [id]: '1.25' }} previewReady={false} explicitPreparedLevel
+        template={{ preparationMode: 'DissolvedSolid', columns: [], rows: [{ id, type: 'Standard', sampleId: 'Only Standard',
+          groupId: null, description: null, comments: null, concentration: '50', factor: null, values: {},
+          dissolvedSolid: { weightMg: '6.25', preparationVolumeMl: '5' } }] }} />
+      <output aria-label="Authored level">{value.standardLevel}</output></>;
+    }
+    render(<ActivatedSingle />);
+    const level = screen.getByRole('combobox', { name: /标准水平/ });
+    expect(level).toHaveValue('');
+    expect(screen.getByRole('status', { name: 'Authored level' })).toBeEmptyDOMElement();
+    await user.click(level);
+    await user.keyboard('{ArrowDown}');
+    await user.click(await screen.findByRole('option', { name: '1.25' }));
+    expect(level).toHaveValue('1.25');
+    expect(screen.getByRole('status', { name: 'Authored level' })).toHaveTextContent('1.25');
   });
 });

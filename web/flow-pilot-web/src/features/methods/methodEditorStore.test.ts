@@ -1529,6 +1529,128 @@ describe('methodEditorStore', () => {
       expect(controller.store.getState().fields.calibration?.standardLevel).toBe('01.00000');
     });
 
+    it('preserves the exact edited scan pair and active settings in V6 without expanding the older capability or retry scope', async () => {
+      const { source, template, calibration, controller, api, create } = fixture('ScanningQuant', 'DissolvedAndDilution', true, 2);
+      const model = { ...calibration, type: 'MultiStandard', factor: '000.40000' };
+      source.configuration = { ...source.configuration, calibration: model } as typeof source.configuration;
+      const legacy = { ...await api.getCapabilities(), quantPreparedWorkingCopySaveAsVersion: 6 };
+      api.getCapabilities = vi.fn(async () => ({ ...legacy, quantPreparedWorkingCopySettingsVersion: 1 }));
+      const change = (doc: typeof controller) => {
+        const fields = doc.store.getState().fields;
+        doc.applyFields({ intervalInput: '0.500000000000000000001',
+          scanningQuant: { ...fields.scanningQuant!, speedInput: '720.000000000000000000001',
+            signalStartNm: '260.000000000000000000002', ordinateMode: 'PeakHeight', signalEndNm: '315.123400',
+            baselineMode: 'TwoPoint', basePoint1Nm: '250.10000', basePoint2Nm: '340.20000' },
+          calibration: { ...fields.calibration!, type: 'Factor', r2Limit: '0.925000' } });
+      };
+      const previous = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      await previous.load();
+      change(previous);
+      expect(await previous.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+
+      await controller.load();
+      change(controller);
+      create.mockRejectedValueOnce(new Error('reply lost'));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const wire = create.mock.calls[0]?.[0];
+      expect(create.mock.calls[0]?.slice(1)).toEqual([undefined, 6]);
+      expect(wire).toMatchObject({
+        preparedWorkingCopySettingsEdits: { scan: { editInterval: true, editSpeed: true, editOrdinateMode: true,
+          editSignalStart: true, editSignalEnd: true, editBaselineMode: true, editBasePoint1: true, editBasePoint2: true },
+          calibration: { editType: true, editR2Limit: true, editStandardTolerance: false, editControlTolerance: false } },
+        configuration: { analyticalWavelengthNm: 260, sampleTemplate: template,
+          quant: { signalStartNm: '260.000000000000000000002', signalEndNm: '315.123400', basePoint1Nm: '250.10000', basePoint2Nm: '340.20000' },
+          calibration: { ...model, type: 'Factor', r2Limit: '0.925000' } },
+        scanningQuantDecimalText: { ...source.scanningQuantDecimalText, analyticalWavelengthNm: '260.000000000000000000002',
+          intervalNm: '0.500000000000000000001', speedNmPerMin: '720.000000000000000000001' },
+      });
+      expect(wire).not.toHaveProperty('preparedCalibrationModelEdits');
+      expect(wire).not.toHaveProperty('preparedCalibrationEdits');
+      const current = controller.store.getState().fields;
+      const late = { ...current.calibration!, checkR2: false };
+      controller.setField('calibration', late);
+      expect(await controller.saveMethodCopy({ name: 'Not the issued copy', description: '' })).not.toBeNull();
+      expect(create.mock.calls[1]?.[0]).toBe(wire);
+      expect(create.mock.calls[1]?.slice(1)).toEqual([undefined, 6]);
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      expect(controller.store.getState().fields.calibration).toBe(late);
+      expect(create).toHaveBeenCalledTimes(2);
+    });
+
+    it('requires an authored level for a new Single model and only rebinds to an existing wavelength UUID', async () => {
+      const { source, api, create, controller } = fixture('WavelengthQuant', 'DissolvedAndDilution', true, 2);
+      if (source.configuration.methodType !== 'WavelengthQuant') throw new Error('expected a discrete fixture');
+      const neighbor = crypto.randomUUID();
+      source.configuration.wavelengths = [...source.configuration.wavelengths, { id: neighbor, wavelengthNm: 650 }];
+      source.wavelengthDecimalText = [...source.wavelengthDecimalText!, { id: neighbor, text: '650.000000000000000000001' }];
+      source.configuration.calibration = { ...source.configuration.calibration!, type: 'MultiStandard', standardLevel: null };
+      const legacy = await api.getCapabilities();
+      api.getCapabilities = vi.fn(async () => ({ ...legacy, quantPreparedWorkingCopySaveAsVersion: 6, quantPreparedWorkingCopySettingsVersion: 1 }));
+      await controller.load();
+      const fields = controller.store.getState().fields;
+      controller.setField('calibration', { ...fields.calibration!, type: 'SingleStandard' });
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      expect(controller.store.getState().actionError).toContain('请在校准页选择一个非零正浓度标准水平');
+      controller.setField('calibration', { ...fields.calibration!, type: 'SingleStandard', standardLevel: '01.2500' });
+      controller.setField('wavelengthQuant', { ...fields.wavelengthQuant!, analyticalWavelengthId: crypto.randomUUID() });
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+      controller.setField('wavelengthQuant', { ...fields.wavelengthQuant!, analyticalWavelengthId: neighbor });
+      expect(await controller.saveMethodCopy(input)).not.toBeNull();
+      expect(create.mock.calls[0]?.[0]).toMatchObject({
+        preparedWorkingCopySettingsEdits: { calibration: { editType: true }, wavelength: { editAnalyticalWavelengthId: true } },
+        preparedCalibrationModelEdits: { editStandardLevel: true },
+        configuration: { analyticalWavelengthId: neighbor, wavelengths: source.configuration.wavelengths,
+          calibration: { ...source.configuration.calibration, type: 'SingleStandard', standardLevel: '01.2500' } },
+        wavelengthDecimalText: source.wavelengthDecimalText,
+      });
+    });
+
+    it('explains invalid active calibration parameters without denying supported type changes or creating a copy', async () => {
+      const { source, api, create, controller } = fixture('ScanningQuant', 'DissolvedSolid', true, 2);
+      const legacy = { ...await api.getCapabilities(), quantPreparedWorkingCopySaveAsVersion: 6 };
+      api.getCapabilities = vi.fn(async () => ({ ...legacy, quantPreparedWorkingCopySettingsVersion: 1 }));
+      await controller.load();
+      const change = (doc: typeof controller) => doc.setField('calibration', {
+        ...doc.store.getState().fields.calibration!, type: 'Factor', factor: '0',
+      });
+      change(controller);
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const reason = controller.store.getState().actionError;
+      expect(reason).toContain('请检查所选校准类型的参数');
+      expect(reason).toContain('因子');
+      expect(reason).not.toContain('不接受更改校准类型');
+      expect(controller.store.getState().fields.calibration).toMatchObject({ type: 'Factor', factor: '0' });
+
+      const previous = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      await previous.load();
+      change(previous);
+      expect(await previous.saveMethodCopy(input)).toBeNull();
+      expect(previous.store.getState().actionError).toContain('不接受更改校准类型');
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('explains that Wavelength Quant can rebind the analytical wavelength but cannot change its baseline', async () => {
+      const { source, api, create, controller } = fixture('WavelengthQuant', 'DissolvedAndDilution', true, 2);
+      if (source.configuration.methodType !== 'WavelengthQuant') throw new Error('expected a discrete fixture');
+      const neighbor = crypto.randomUUID();
+      source.configuration.wavelengths = [...source.configuration.wavelengths, { id: neighbor, wavelengthNm: 650 }];
+      source.wavelengthDecimalText = [...source.wavelengthDecimalText!, { id: neighbor, text: '650' }];
+      const legacy = { ...await api.getCapabilities(), quantPreparedWorkingCopySaveAsVersion: 6 };
+      api.getCapabilities = vi.fn(async () => ({ ...legacy, quantPreparedWorkingCopySettingsVersion: 1 }));
+      await controller.load();
+      const fields = controller.store.getState().fields.wavelengthQuant!;
+      controller.setField('wavelengthQuant', { ...fields, analyticalWavelengthId: neighbor,
+        quant: { ...fields.quant!, baselineMode: 'OnePoint', basePoint1WavelengthId: neighbor } });
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const reason = controller.store.getState().actionError;
+      expect(reason).toContain('可重新选择已有波长点作为定量波长');
+      expect(reason).toContain('不支持更改基线');
+      expect(controller.store.getState().fields.wavelengthQuant?.analyticalWavelengthId).toBe(neighbor);
+      expect(create).not.toHaveBeenCalled();
+    });
+
     it.each([
       ['ScanningQuant', 'DissolvedSolid'], ['WavelengthQuant', 'DissolvedSolid'],
       ['ScanningQuant', 'DissolvedAndDilution'], ['WavelengthQuant', 'DissolvedAndDilution'],

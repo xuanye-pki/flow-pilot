@@ -1,6 +1,7 @@
 import { consistentTimeDriveProjection, defaultTimeDrive, readTimeDriveDraft, timeDriveFieldsFromConfiguration, type TimeDriveConfiguration, type TimeDriveDecimalText, type TimeDriveFields } from './timeDriveDraft';
 import { defaultWavelengthQuant, fieldsFromWavelengthQuant, parseWavelengthQuant, type WavelengthQuantConfiguration, type WavelengthQuantFields } from './wavelengthQuantDraft';
 import { calibrationFields, copyEditedCalibrationStandards, copyPreparedCalibrationModel, defaultCalibration, parseCalibration, preparedInactiveResponsePaths, preserveInactiveCalibration, type CalibrationFields } from './calibrationDraft';
+import { preparedCalibrationSettingsPatch, preparedScanSettingsPatch } from './preparedCopySettings';
 import { defaultScanningQuant, fieldsFromQuant, hasConsistentQuantProjection, parseScanningQuant, quantAfterSave, type ScanningQuantConfiguration, type ScanningQuantDecimalText, type ScanningQuantFields } from './scanningQuantDraft';
 import { consistentThermalProjection, defaultThermalStage, readThermalDraft, readThermalWavelength, supportsOfflineThermal, thermalDraftFrom, type ThermalConfiguration, type ThermalDecimalText, type ThermalDraftRow } from './thermalRamp';
 import { cycleFieldsFromSettings, defaultCycleFields, parseCycleDraft, type ScanCycleDraftFields } from './scanCycleDraft';
@@ -242,11 +243,13 @@ export const preparedSampleSaveAsRetryNotice =
 const preparedSampleSaveAsScope = '当前仅支持另存普通样品的制备输入。其他未保存的配置更改不能带入副本。';
 
 type PreparedSampleSaveAs = Pick<CreateMethodPayload, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText' |
-  'preparedCalibrationEdits' | 'preparedQuantEdits' | 'preparedCalibrationModelEdits'> & { preparedCopyVersion?: 4 | 5 | 6 };
-type PreparedQuantPatch = Pick<PreparedSampleSaveAs, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText' | 'preparedQuantEdits'>;
+  'preparedCalibrationEdits' | 'preparedQuantEdits' | 'preparedCalibrationModelEdits' | 'preparedWorkingCopySettingsEdits'>
+  & { preparedCopyVersion?: 4 | 5 | 6 };
+type PreparedQuantPatch = Pick<PreparedSampleSaveAs, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText' |
+  'preparedQuantEdits' | 'preparedWorkingCopySettingsEdits'>;
 
 function preparedQuantPatch(base: ScanningQuantConfiguration | WavelengthQuantConfiguration, detail: EditableMethodDetail,
-  fields: MethodFormFields, saved: MethodFormFields): PreparedQuantPatch | { reason: string } {
+  fields: MethodFormFields, saved: MethodFormFields, canCopySettings: boolean): PreparedQuantPatch | { reason: string } {
   if (base.methodType === 'ScanningQuant') {
     const input = fields.scanningQuant, exact = detail.scanningQuantDecimalText;
     if (!input || !exact || !base.quant) return { reason: preparedSampleSaveAsScope };
@@ -257,13 +260,19 @@ function preparedQuantPatch(base: ScanningQuantConfiguration | WavelengthQuantCo
       configuration.quant.componentName !== base.quant.componentName;
     const editScanStart = decimalText.startWavelengthNm !== exact.startWavelengthNm;
     const editScanEnd = decimalText.endWavelengthNm !== exact.endWavelengthNm;
+    const baseline = { ...base, acquisition: { ...base.acquisition,
+      ...(editScanStart ? { startWavelengthNm: configuration.acquisition.startWavelengthNm } : {}),
+      ...(editScanEnd ? { endWavelengthNm: configuration.acquisition.endWavelengthNm } : {}) },
+    quant: editComponentName ? { ...base.quant, componentName: configuration.quant.componentName } : base.quant };
+    const optical = { ...exact, ...(editScanStart ? { startWavelengthNm: decimalText.startWavelengthNm } : {}),
+      ...(editScanEnd ? { endWavelengthNm: decimalText.endWavelengthNm } : {}) };
+    const extra = canCopySettings && saved.scanningQuant
+      ? preparedScanSettingsPatch(baseline, configuration, optical, decimalText, saved.scanningQuant, input) : undefined;
+    if (extra && 'reason' in extra) return extra;
     return {
-      configuration: { ...base, acquisition: { ...base.acquisition,
-        ...(editScanStart ? { startWavelengthNm: configuration.acquisition.startWavelengthNm } : {}),
-        ...(editScanEnd ? { endWavelengthNm: configuration.acquisition.endWavelengthNm } : {}) },
-      quant: editComponentName ? { ...base.quant, componentName: configuration.quant.componentName } : base.quant },
-      scanningQuantDecimalText: { ...exact, ...(editScanStart ? { startWavelengthNm: decimalText.startWavelengthNm } : {}),
-        ...(editScanEnd ? { endWavelengthNm: decimalText.endWavelengthNm } : {}) },
+      configuration: extra?.configuration ?? baseline,
+      scanningQuantDecimalText: extra?.decimalText ?? optical,
+      ...(extra?.intent ? { preparedWorkingCopySettingsEdits: { scan: extra.intent } } : {}),
       ...(editComponentName || editScanStart || editScanEnd
         ? { preparedQuantEdits: { editComponentName, editScanStart, editScanEnd, wavelengthIds: [] } } : {}),
     };
@@ -286,10 +295,13 @@ function preparedQuantPatch(base: ScanningQuantConfiguration | WavelengthQuantCo
     if (text !== projected.get(id)) wavelengthIds.push(id);
     return { id, text };
   });
+  const editAnalyticalWavelengthId = canCopySettings && bound.analyticalWavelengthId !== base.analyticalWavelengthId;
   return {
     configuration: { ...base, wavelengths: wavelengths.values,
+      ...(editAnalyticalWavelengthId ? { analyticalWavelengthId: bound.analyticalWavelengthId! } : {}),
       quant: editComponentName ? { ...base.quant, componentName: bound.quant.componentName } : base.quant },
     wavelengthDecimalText,
+    ...(editAnalyticalWavelengthId ? { preparedWorkingCopySettingsEdits: { wavelength: { editAnalyticalWavelengthId } } } : {}),
     ...(editComponentName || wavelengthIds.length
       ? { preparedQuantEdits: { editComponentName, editScanStart: false, editScanEnd: false, wavelengthIds } } : {}),
   };
@@ -313,6 +325,7 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
   if (capabilities?.quantPreparedSampleSaveAsVersion !== 1)
     return { reason: '当前服务器不支持另存普通样品的制备输入。' };
   const canCopyWorking = capabilities.quantPreparedWorkingCopySaveAsVersion === 6;
+  const canCopySettings = canCopyWorking && capabilities.quantPreparedWorkingCopySettingsVersion === 1;
   const scope = canCopyWorking ? '另存只带入已支持的制备、标准响应、校准模型及指定定量字段。'
     : capabilities.quantPreparedCalibrationSaveAsVersion === 2
     ? '当前仅支持另存普通样品制备输入和已有标准响应或排除状态。其他未保存的配置更改不能带入副本。'
@@ -342,18 +355,24 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     if (!canCopyWorking && capabilities.quantPreparedQuantFieldsSaveAsVersion !== 3) return { reason: scope };
     const otherFields = (raw: ReturnType<typeof rawConfigFields>) => {
       if (base.methodType === 'ScanningQuant') {
-        const { startWavelengthInput: _, endWavelengthInput: __, scanningQuant, ...rest } = raw;
-        return { ...rest, scanningQuant: scanningQuant && { ...scanningQuant, componentName: '' } };
+        const { startWavelengthInput: _, endWavelengthInput: __, intervalInput, scanningQuant, ...rest } = raw;
+        return { ...rest, ...(canCopySettings ? {} : { intervalInput }),
+          scanningQuant: scanningQuant && { ...scanningQuant, componentName: '',
+            ...(canCopySettings ? { speedInput: '', ordinateMode: '', baselineMode: '', signalStartNm: '',
+              signalEndNm: '', basePoint1Nm: '', basePoint2Nm: '' } : {}) } };
       }
       const { wavelengthRows, wavelengthQuant, ...rest } = raw;
       return { ...rest, wavelengthRows: wavelengthRows?.map(row => ({ ...row, input: '' })),
-        wavelengthQuant: wavelengthQuant && { ...wavelengthQuant,
+        wavelengthQuant: wavelengthQuant && { ...wavelengthQuant, ...(canCopySettings ? { analyticalWavelengthId: '' } : {}),
           quant: wavelengthQuant.quant && { ...wavelengthQuant.quant, componentName: '' } } };
     };
     if (!unchanged(otherFields(rawConfigFields(fields)), otherFields(rawConfigFields(savedFields))))
-      return { reason: canCopyWorking ? '定量字段仅支持另存分析物名称、扫描端点或已有离散波长数值的修改。'
+      return { reason: canCopySettings ? (base.methodType === 'WavelengthQuant'
+        ? '另存可重新选择已有波长点作为定量波长，也可修改分析物名称和已有波长数值；不支持更改基线、信号类型或其他定量设置。'
+        : '另存支持分析物名称、扫描端点、间隔、速度及已启用的信号和基线设置；其他配置更改不能带入副本。')
+        : canCopyWorking ? '定量字段仅支持另存分析物名称、扫描端点或已有离散波长数值的修改。'
         : '另存只能单独带入分析物名称、扫描端点或已有离散波长数值的修改。' };
-    const patch = preparedQuantPatch(base, detail, fields, savedFields);
+    const patch = preparedQuantPatch(base, detail, fields, savedFields, canCopySettings);
     if ('reason' in patch) return patch;
     quantPatch = patch;
   }
@@ -362,17 +381,25 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
   let calibration = baseCalibration;
   let calibrationEdits: NonNullable<CreateMethodPayload['preparedCalibrationEdits']> | undefined;
   let calibrationModelEdits: NonNullable<CreateMethodPayload['preparedCalibrationModelEdits']> | undefined;
+  let preparationCalibrationSettings: NonNullable<CreateMethodPayload['preparedWorkingCopySettingsEdits']>['calibration'];
   if (!unchanged(savedFields.calibration, fields.calibration)) {
     if ((!canCopyWorking && capabilities.quantPreparedCalibrationSaveAsVersion !== 2) || !baseCalibration || !fields.calibration)
       return { reason: scope };
-    const model = canCopyWorking ? copyPreparedCalibrationModel(baseCalibration, fields.calibration) : undefined;
+    const extra = canCopySettings ? preparedCalibrationSettingsPatch(baseCalibration, fields.calibration) : undefined;
+    if (extra && 'reason' in extra) return extra;
+    preparationCalibrationSettings = extra?.intent;
+    const model = canCopyWorking ? copyPreparedCalibrationModel(extra?.settings ?? baseCalibration, fields.calibration) : undefined;
     if (model === null)
-      return { reason: '请修正当前校准模型的修改；另存不接受更改校准类型、重校准或接受条件。' };
+      return { reason: canCopySettings
+        ? '请检查所选校准类型的参数（拟合、标准水平、因子或斜率与截距）；另存不能带入重校准、校准开关或未启用参数的改动。'
+        : '请修正当前校准模型的修改；另存不接受更改校准类型、重校准或接受条件。' };
     // Reuse the response rewriter with the original controls; it alone owns
     // existing response identity, order, explicit clearing and exclusion.
     const responseFields = model ? { ...calibrationFields(baseCalibration), standards: fields.calibration.standards } : fields.calibration;
     const edited = copyEditedCalibrationStandards(baseCalibration, responseFields);
-    if (!edited) return { reason: '另存仅支持完整修改已有标准响应或排除状态，不能添加或移除标准条目或更改校准设置。' };
+    if (!edited) return { reason: canCopySettings
+      ? '请检查已有标准的响应值和排除状态；另存不能增删标准响应条目。'
+      : '另存仅支持完整修改已有标准响应或排除状态，不能添加或移除标准条目或更改校准设置。' };
     if (edited !== baseCalibration) {
       calibrationEdits = edited.standards.filter((entry, index) => entry !== baseCalibration.standards[index])
         .map(({ rowId, response, excluded }) => ({ rowId, response, excluded }));
@@ -410,12 +437,16 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
   const composition = !!quantPatch?.preparedQuantEdits && (changedSample || calibrationEdits !== undefined);
   if (!canCopyWorking && composition && capabilities.quantPreparedCompositionSaveAsVersion !== 4)
     return { reason: '当前服务器不支持同时另存定量修改与普通样品制备或标准响应修改。' };
+  const settingsEdits = preparationCalibrationSettings
+    ? { ...quantPatch?.preparedWorkingCopySettingsEdits, calibration: preparationCalibrationSettings }
+    : quantPatch?.preparedWorkingCopySettingsEdits;
   const useWorkingVersion = canCopyWorking && (changedSample || changedStandardControl ||
-    quantPatch?.preparedQuantEdits || calibrationEdits || calibrationModelEdits);
+    quantPatch?.preparedQuantEdits || calibrationEdits || calibrationModelEdits || settingsEdits);
   return { ...quantPatch, configuration: { ...(quantPatch?.configuration ?? base), sampleTemplate: { ...template, rows },
-    ...(calibrationEdits || calibrationModelEdits ? { calibration } : {}) },
+    ...(calibrationEdits || calibrationModelEdits || preparationCalibrationSettings ? { calibration } : {}) },
     ...(calibrationEdits ? { preparedCalibrationEdits: calibrationEdits } : {}),
     ...(calibrationModelEdits ? { preparedCalibrationModelEdits: calibrationModelEdits } : {}),
+    ...(settingsEdits ? { preparedWorkingCopySettingsEdits: settingsEdits } : {}),
     ...(useWorkingVersion ? { preparedCopyVersion: 6 as const } : changedStandardControl ? { preparedCopyVersion: 5 as const }
       : composition ? { preparedCopyVersion: 4 as const } : {}),
     ...(quantPatch ? {} : base.methodType === 'ScanningQuant' ? { scanningQuantDecimalText: detail.scanningQuantDecimalText }
@@ -1890,6 +1921,7 @@ export function createMethodEditorController(
         ...(prepared?.preparedCalibrationEdits ? { preparedCalibrationEdits: prepared.preparedCalibrationEdits } : {}),
         ...(prepared?.preparedQuantEdits ? { preparedQuantEdits: prepared.preparedQuantEdits } : {}),
         ...(prepared?.preparedCalibrationModelEdits ? { preparedCalibrationModelEdits: prepared.preparedCalibrationModelEdits } : {}),
+        ...(prepared?.preparedWorkingCopySettingsEdits ? { preparedWorkingCopySettingsEdits: prepared.preparedWorkingCopySettingsEdits } : {}),
         ...('timeDriveDecimalText' in parsed && parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
         ...('thermalDecimalText' in parsed && parsed.thermalDecimalText ? { thermalDecimalText: parsed.thermalDecimalText } : {}),
         ...accessoryCommandText(state.fields),

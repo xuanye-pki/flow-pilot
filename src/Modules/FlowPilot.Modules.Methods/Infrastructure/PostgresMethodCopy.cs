@@ -52,7 +52,8 @@ internal sealed partial class PostgresWavelengthScanMethods
         MethodDraftOrigin? origin, MethodConfiguration configuration, MethodPreparationSupport preparationSupport,
         bool allowPeakThresholdPair, int preparedCopyVersion, bool preparedCopyPrecision,
         IReadOnlyList<MethodPreparedCalibrationEdit>? preparedCalibrationEdits, MethodPreparedQuantEdits? preparedQuantEdits,
-        MethodPreparedCalibrationModelEdits? preparedCalibrationModelEdits, CancellationToken ct)
+        MethodPreparedCalibrationModelEdits? preparedCalibrationModelEdits, MethodPreparedWorkingCopySettingsEdits? preparedSettingsEdits,
+        CancellationToken ct)
     {
         if (newFolder is not null && folderId is not null)
             return InvalidDestination("folderId", "AmbiguousMethodDestination", "请选择现有文件夹或新建文件夹，不能同时指定。");
@@ -154,7 +155,8 @@ internal sealed partial class PostgresWavelengthScanMethods
                         if (preparedCopyVersion is < 1 or > 6)
                             return InvalidDestination("origin", "MethodPreparedCopyUnavailable", "此客户端暂不支持另存包含样品制备的定量方法。");
                         var prepared = PrepareDerivedSaveAs(origin, snapshot, current, saved, configuration, preparationSupport,
-                            preparedCopyPrecision, preparedCalibrationEdits, preparedQuantEdits, preparedCalibrationModelEdits, preparedCopyVersion);
+                            preparedCopyPrecision, preparedCalibrationEdits, preparedQuantEdits, preparedCalibrationModelEdits,
+                            preparedSettingsEdits, preparedCopyVersion);
                         if (prepared.Error is not null) return prepared;
                         exactSource = prepared.ExactSource;
                     }

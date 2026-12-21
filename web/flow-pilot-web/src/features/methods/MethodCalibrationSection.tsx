@@ -19,7 +19,7 @@ import { FormGrid, FormSection } from '../../shared/ui/forms/FormLayout';
 import { NumberInput } from '../../shared/ui/inputs/NumberInput';
 import { SearchSelect } from '../../shared/ui/inputs/SearchSelect';
 import {
-  calibrationField, responseField, setStandard, standardLevels, standardRows, validCalibrationLimit,
+  calibrationField, exactCalibrationNumber, responseField, setStandard, standardLevels, standardRows, validCalibrationLimit,
   type CalibrationFields, type CalibrationLimitInput, type CalibrationPreview,
 } from './calibrationDraft';
 import { usesPreparedConcentration, type EffectiveSampleConcentrations, type SampleTemplate } from './methodSampleTemplate';
@@ -132,19 +132,22 @@ function CalibrationPlot({ preview, units }: { preview: CalibrationPreview; unit
 }
 
 export function MethodCalibrationSection({ value, onChange, inputRef, feedback, template, units, preview, previewReady, effective,
-  preserveEmptyResponseIds }: FieldsProps & {
+  preserveEmptyResponseIds, explicitPreparedLevel }: FieldsProps & {
   template: SampleTemplate | null | undefined;
   units: string;
   preview?: CalibrationPreview | null;
   previewReady: boolean;
   effective?: EffectiveSampleConcentrations;
   preserveEmptyResponseIds?: ReadonlySet<string>;
+  explicitPreparedLevel?: boolean;
 }) {
   const dissolved = usesPreparedConcentration(template);
   const rows = standardRows(template, value, effective);
   const { levels, selected } = standardLevels(rows, value);
   const single = value.type === 'SingleStandard';
-  const shown = single && selected ? rows.filter(row => row.excluded || row.concentration === selected ||
+  const authored = exactCalibrationNumber(value.standardLevel);
+  const selectedLevel = explicitPreparedLevel && single ? (authored && levels.includes(authored) ? authored : null) : selected || null;
+  const shown = single && selectedLevel ? rows.filter(row => row.excluded || row.concentration === selectedLevel ||
     (dissolved && feedback(responseField(row.row.id)).error)) : rows;
   const factor = value.type === 'Factor';
   const manual = value.type === 'SlopeIntercept';
@@ -168,7 +171,8 @@ export function MethodCalibrationSection({ value, onChange, inputRef, feedback, 
       <FormGrid>{factor ? numeric('factor', '校准因子') : <>{numeric('slope', '斜率')}{numeric('intercept', '截距')}</>}</FormGrid>
     </FormSection>}
     <FormSection title="标准">
-      {single && levels.length > 0 && <SearchSelect label={`标准水平 (${units})`} clearable={false} value={selected}
+      {single && levels.length > 0 && <SearchSelect label={`标准水平 (${units})`} clearable={false} value={selectedLevel}
+        warning={explicitPreparedLevel && !selectedLevel ? '切换为单标准后，请明确选择用于另存的标准水平。' : undefined}
         options={levels.map(value => ({ value, label: value }))} inputRef={inputRef(calibrationField('standardLevel'))}
         {...feedback(calibrationField('standardLevel'))} onChange={standardLevel => {
           if (standardLevel !== null) onChange({ ...value, standardLevel });

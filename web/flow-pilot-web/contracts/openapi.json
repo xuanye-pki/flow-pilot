@@ -5350,6 +5350,16 @@
                 "$ref": "#/components/schemas/MethodPreparedCalibrationModelEdits"
               }
             ]
+          },
+          "preparedWorkingCopySettingsEdits": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodPreparedWorkingCopySettingsEdits"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -6559,6 +6569,13 @@
             "format": "int32"
           },
           "quantPreparedWorkingCopySaveAsVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "quantPreparedWorkingCopySettingsVersion": {
             "type": [
               "null",
               "integer"
@@ -8157,6 +8174,30 @@
         },
         "additionalProperties": false
       },
+      "MethodPreparedCalibrationSettingsEdits": {
+        "required": [
+          "editType",
+          "editR2Limit",
+          "editStandardTolerance",
+          "editControlTolerance"
+        ],
+        "type": "object",
+        "properties": {
+          "editType": {
+            "type": "boolean"
+          },
+          "editR2Limit": {
+            "type": "boolean"
+          },
+          "editStandardTolerance": {
+            "type": "boolean"
+          },
+          "editControlTolerance": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "MethodPreparedQuantEdits": {
         "required": [
           "editComponentName",
@@ -8181,6 +8222,94 @@
               "type": "string",
               "format": "uuid"
             }
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodPreparedScanSettingsEdits": {
+        "required": [
+          "editInterval",
+          "editSpeed",
+          "editOrdinateMode",
+          "editSignalStart",
+          "editSignalEnd",
+          "editBaselineMode",
+          "editBasePoint1",
+          "editBasePoint2"
+        ],
+        "type": "object",
+        "properties": {
+          "editInterval": {
+            "type": "boolean"
+          },
+          "editSpeed": {
+            "type": "boolean"
+          },
+          "editOrdinateMode": {
+            "type": "boolean"
+          },
+          "editSignalStart": {
+            "type": "boolean"
+          },
+          "editSignalEnd": {
+            "type": "boolean"
+          },
+          "editBaselineMode": {
+            "type": "boolean"
+          },
+          "editBasePoint1": {
+            "type": "boolean"
+          },
+          "editBasePoint2": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodPreparedWavelengthSettingsEdits": {
+        "required": [
+          "editAnalyticalWavelengthId"
+        ],
+        "type": "object",
+        "properties": {
+          "editAnalyticalWavelengthId": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodPreparedWorkingCopySettingsEdits": {
+        "type": "object",
+        "properties": {
+          "calibration": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodPreparedCalibrationSettingsEdits"
+              }
+            ]
+          },
+          "scan": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodPreparedScanSettingsEdits"
+              }
+            ]
+          },
+          "wavelength": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodPreparedWavelengthSettingsEdits"
+              }
+            ]
           }
         },
         "additionalProperties": false

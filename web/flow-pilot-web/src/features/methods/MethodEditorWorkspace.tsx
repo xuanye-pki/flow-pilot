@@ -423,6 +423,10 @@ export function MethodEditorWorkspace({
   const preparationPresent = hasSamplePreparation(fields.sampleTemplate);
   const copyPreparation = preparationPresent || hasSamplePreparation(detail.configuration.sampleTemplate);
   const copySource = detail.configuration;
+  const explicitPreparedLevel = !unsaved && capabilities.quantPreparedWorkingCopySaveAsVersion === 6 &&
+    capabilities.quantPreparedWorkingCopySettingsVersion === 1 && usesPreparedConcentration(copySource.sampleTemplate) &&
+    (copySource.methodType === 'ScanningQuant' || copySource.methodType === 'WavelengthQuant') &&
+    !!copySource.calibration && copySource.calibration.type !== 'SingleStandard';
   const preparedResponseCopyIds = !unsaved && capabilities.quantPreparedCalibrationSaveAsVersion === 2 &&
     usesPreparedConcentration(copySource.sampleTemplate) &&
     (copySource.methodType === 'ScanningQuant' || copySource.methodType === 'WavelengthQuant')
@@ -932,7 +936,8 @@ export function MethodEditorWorkspace({
             {section === 'calibration' && calibration && <MethodCalibrationSection value={calibration}
               inputRef={setFieldRef} feedback={fieldFeedback} onChange={next => controller.setField('calibration', next)}
               template={fields.sampleTemplate} units={concentrationUnit} preview={calibrationResult?.calibrationPreview} previewReady={!!currentCalibration}
-              effective={calibrationResult?.effectiveSampleConcentrations ?? undefined} preserveEmptyResponseIds={preparedResponseCopyIds} />}
+              effective={calibrationResult?.effectiveSampleConcentrations ?? undefined} preserveEmptyResponseIds={preparedResponseCopyIds}
+              explicitPreparedLevel={explicitPreparedLevel} />}
             {thermal && section === 'acquisition' && (
               <FormSection title="热变性 · 采集参数">
                 <FormGrid>

@@ -304,6 +304,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             QuantPreparedCompositionSaveAsVersion = 4,
             QuantPreparedStandardControlSaveAsVersion = 5,
             QuantPreparedWorkingCopySaveAsVersion = 6,
+            QuantPreparedWorkingCopySettingsVersion = 1,
         };
 
     public ReferenceScanProfile? GetReferenceScanProfile(string instrumentModel) =>
@@ -420,9 +421,10 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         var origin = request.Origin;
         var quantEdits = request.PreparedQuantEdits;
         var modelEdits = request.PreparedCalibrationModelEdits;
+        var settingsEdits = request.PreparedWorkingCopySettingsEdits;
         bool EligiblePreparedCopy() => origin?.Operation == "SaveAs" && configuration is not null &&
             ClonePreparation(configuration) != MethodPreparationSupport.None;
-        if ((preparedCopyVersion == 6 || modelEdits is not null) &&
+        if ((preparedCopyVersion == 6 || modelEdits is not null || settingsEdits is not null) &&
             (preparedCopyVersion != 6 || !EligiblePreparedCopy()))
             return new(Issues: [new("configuration", "MethodPreparedWorkingCopyUnavailable",
                 "仅支持通过兼容客户端另存当前已启用制备的定量工作副本。")]);
@@ -455,6 +457,8 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             requestContent = new { Draft = requestContent, PreparedQuantEdits = quantEdits };
         if (modelEdits is not null)
             requestContent = new { Draft = requestContent, PreparedCalibrationModelEdits = modelEdits };
+        if (settingsEdits is not null)
+            requestContent = new { Draft = requestContent, PreparedWorkingCopySettingsEdits = settingsEdits };
         // Later opt-ins must not match an older receipt with one intent removed.
         if (preparedCopyVersion is 4 or 5 or 6)
             requestContent = new { Draft = requestContent, PreparedSaveAsVersion = preparedCopyVersion };
@@ -508,7 +512,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         };
         var destination = await PrepareCreationAsync(connection, transaction, request.FolderId, newFolder, origin,
             configuration, preparationSupport, allowPeakThresholdPair, preparedCopyVersion, preparedCopyPrecision,
-            request.PreparedCalibrationEdits, quantEdits, modelEdits, ct);
+            request.PreparedCalibrationEdits, quantEdits, modelEdits, settingsEdits, ct);
         if (destination.Error is { } error) return error;
         configuration = destination.ExactSource ?? configuration;
 

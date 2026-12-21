@@ -864,6 +864,7 @@ export interface components {
       preparedCalibrationEdits?: null | components["schemas"]["MethodPreparedCalibrationEdit"][];
       preparedQuantEdits?: null | components["schemas"]["MethodPreparedQuantEdits"];
       preparedCalibrationModelEdits?: null | components["schemas"]["MethodPreparedCalibrationModelEdits"];
+      preparedWorkingCopySettingsEdits?: null | components["schemas"]["MethodPreparedWorkingCopySettingsEdits"];
     };
     CreateMethodFolderRequest: {
       name: null | string;
@@ -1105,6 +1106,7 @@ export interface components {
       quantPreparedCompositionSaveAsVersion?: null | number;
       quantPreparedStandardControlSaveAsVersion?: null | number;
       quantPreparedWorkingCopySaveAsVersion?: null | number;
+      quantPreparedWorkingCopySettingsVersion?: null | number;
     };
     Lambda35PeakMeasurementModeCapability: {
       value: string;
@@ -1394,11 +1396,35 @@ export interface components {
       editSlope: boolean;
       editIntercept: boolean;
     };
+    MethodPreparedCalibrationSettingsEdits: {
+      editType: boolean;
+      editR2Limit: boolean;
+      editStandardTolerance: boolean;
+      editControlTolerance: boolean;
+    };
     MethodPreparedQuantEdits: {
       editComponentName: boolean;
       editScanStart: boolean;
       editScanEnd: boolean;
       wavelengthIds: string[];
+    };
+    MethodPreparedScanSettingsEdits: {
+      editInterval: boolean;
+      editSpeed: boolean;
+      editOrdinateMode: boolean;
+      editSignalStart: boolean;
+      editSignalEnd: boolean;
+      editBaselineMode: boolean;
+      editBasePoint1: boolean;
+      editBasePoint2: boolean;
+    };
+    MethodPreparedWavelengthSettingsEdits: {
+      editAnalyticalWavelengthId: boolean;
+    };
+    MethodPreparedWorkingCopySettingsEdits: {
+      calibration?: null | components["schemas"]["MethodPreparedCalibrationSettingsEdits"];
+      scan?: null | components["schemas"]["MethodPreparedScanSettingsEdits"];
+      wavelength?: null | components["schemas"]["MethodPreparedWavelengthSettingsEdits"];
     };
     MethodProcessingConfiguration: {
       preProcessChain: components["schemas"]["MethodProcessingStep"][];
