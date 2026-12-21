@@ -709,6 +709,41 @@ describe('Method Sample Info', () => {
     expect(screen.getByRole('textbox', { name: '因子' })).toHaveValue('-0.0000');
   });
 
+  it('shows replicate ordinals only in the required Type column without altering editor or paste values', async () => {
+    const user = userEvent.setup();
+    const { row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const rows = [
+      { ...row, groupId: row.id },
+      { ...row, id: crypto.randomUUID(), groupId: row.id },
+      { ...row, id: crypto.randomUUID(), sampleId: 'Singleton' },
+    ];
+    const onChange = vi.fn();
+    const { container } = render(<MethodSampleInfoSection methodType="Scan" value={{
+      ...EMPTY_SAMPLE_TEMPLATE, rows, display: { columns: [{ columnId: 'type', hidden: true }, { columnId: 'sampleId' }] },
+    }} onChange={onChange} />);
+    const cell = (id: string, column: string) =>
+      container.querySelector<HTMLElement>(`[row-id="${id}"] [col-id="${column}"]`)!;
+
+    await waitFor(() => expect(cell(rows[2]!.id, 'type')).toBeInTheDocument());
+    for (const [index, member] of rows.slice(0, 2).entries()) {
+      const type = cell(member.id, 'type');
+      expect(type.querySelector('[aria-hidden="true"]')).toHaveTextContent(`${index + 1}/2`);
+      expect(type).toHaveTextContent(`第 ${index + 1} 次，共 2 次`);
+    }
+    const singleton = cell(rows[2]!.id, 'type');
+    expect(singleton.textContent).toBe('Sample');
+
+    const first = cell(rows[0]!.id, 'type');
+    await user.dblClick(first);
+    await waitFor(() => expect(first).toHaveClass('ag-cell-inline-editing'));
+    expect(first.textContent?.trim()).toBe('Sample');
+    await user.keyboard('{Escape}');
+    await user.click(singleton);
+    fireEvent.paste(singleton, { clipboardData: { getData: () => 'Type\nBlank' } });
+    expect(onChange).toHaveBeenCalledOnce();
+    expect(onChange.mock.calls[0]?.[0].rows.map((entry: SampleTemplate['rows'][number]) => entry.type)).toEqual(['Sample', 'Sample', 'Blank']);
+  });
+
   it('keeps the inspected sample on keyboard focus changes but selects a clicked row', async () => {
     const user = userEvent.setup();
     const first = addSampleRow(EMPTY_SAMPLE_TEMPLATE);

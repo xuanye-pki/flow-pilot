@@ -227,14 +227,22 @@ export function MethodSampleGrid({
       if (definition.sipper) return { ...col, minWidth: 132 };
       if (definition.sampler) return { ...col, minWidth: definition.id.endsWith('Override') ? 120 : 112 };
       if (definition.id === SAMPLE_TEMPERATURE) return { ...col, minWidth: 136 };
-      if (definition.id === 'sampleId') return {
-        ...col, flex: 1.3, minWidth: 138,
+      if (definition.id === 'sampleId') return { ...col, flex: 1.3, minWidth: 138 };
+      if (definition.id === 'type') return {
+        ...col, minWidth: 116,
         cellRenderer: ({ data, valueFormatted }: ICellRendererParams<SampleRow>) => {
           const members = data && groups.get(sampleGroupId(data));
-          return <>{valueFormatted}{members && members.length > 1 &&
-            <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 0.75 }}>
-              {members.indexOf(data!.id) + 1}/{members.length}
-            </Typography>}</>;
+          const ordinal = data && members ? members.indexOf(data.id) + 1 : 0;
+          if (!members || members.length < 2 || ordinal < 1) return valueFormatted;
+          return <>{valueFormatted}
+            <Typography component="span" variant="caption" color="text.secondary" aria-hidden sx={{ ml: 0.75 }}>
+              {ordinal}/{members.length}
+            </Typography>
+            <Box component="span" sx={{
+              position: 'absolute', width: '1px', height: '1px', overflow: 'hidden',
+              clipPath: 'inset(50%)', whiteSpace: 'nowrap',
+            }}>，第 {ordinal} 次，共 {members.length} 次</Box>
+          </>;
         },
       };
       if (template.columns.find(({ id }) => id === definition.id)?.kind === 'SampleTag') return {
