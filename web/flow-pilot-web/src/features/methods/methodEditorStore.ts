@@ -265,7 +265,8 @@ type PreparedQuantPatch = Pick<PreparedSampleSaveAs, 'configuration' | 'scanning
   'preparedQuantEdits' | 'preparedWorkingCopySettingsEdits'>;
 
 function preparedQuantPatch(base: ScanningQuantConfiguration | WavelengthQuantConfiguration, detail: EditableMethodDetail,
-  fields: MethodFormFields, saved: MethodFormFields, canCopySettings: boolean, canCopyWaveAnalysis: boolean): PreparedQuantPatch | { reason: string } {
+  fields: MethodFormFields, saved: MethodFormFields, canCopySettings: boolean, canCopyWaveAnalysis: boolean,
+  canCopyWaveTransitions: boolean): PreparedQuantPatch | { reason: string } {
   if (base.methodType === 'ScanningQuant') {
     const input = fields.scanningQuant, exact = detail.scanningQuantDecimalText;
     if (!input || !exact || !base.quant) return { reason: preparedSampleSaveAsScope };
@@ -312,7 +313,7 @@ function preparedQuantPatch(base: ScanningQuantConfiguration | WavelengthQuantCo
     return { id, text };
   });
   const editAnalyticalWavelengthId = canCopySettings && bound.analyticalWavelengthId !== base.analyticalWavelengthId;
-  const extra = canCopyWaveAnalysis ? preparedWaveAnalysisPatch(base.quant, bound.quant) : undefined;
+  const extra = canCopyWaveAnalysis ? preparedWaveAnalysisPatch(base.quant, bound.quant, canCopyWaveTransitions) : undefined;
   if (extra && 'reason' in extra) return extra;
   const settings = extra?.settings ?? base.quant;
   return {
@@ -344,18 +345,41 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
       : detail.wavelengthDecimalText?.length !== base.wavelengths.length)
       return { reason: '另存需要完整的精确波长和采集数值。请重新打开来源。' };
 
-    const { name: _, description: __, calibration: oldCalibration, ...saved } = fieldsFromDetail(detail);
+    const savedFields = fieldsFromDetail(detail);
+    const { name: _, description: __, calibration: oldCalibration, ...saved } = savedFields;
     const { name: ___, description: ____, calibration: newCalibration, ...current } = fields;
     const unchanged = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
     const canEditAnalyte = base.methodType === 'WavelengthQuant' && capabilities?.quantManualDormantAnalyteSaveAsVersion === 1;
-    const copyScope = canEditAnalyte
+    const canEditSampleOptics = canEditAnalyte && capabilities?.quantManualDormantSampleOpticsSaveAsVersion === 1;
+    const copyScope = canEditSampleOptics
+      ? '另存可修改普通样品手工浓度、已有波长数值、分析物名称或启用的校准系数；停用制备和其他配置不变。'
+      : canEditAnalyte
       ? '另存会原样保留停用制备和其他配置，仅可修改分析物名称及当前校准类型启用的系数。'
       : '另存会原样保留已保存的停用制备和其他配置，仅可修改当前校准类型启用的因子或斜率和截距。';
-    const withoutAnalyte = (raw: typeof saved) => canEditAnalyte && raw.wavelengthQuant?.quant
-      ? { ...raw, wavelengthQuant: { ...raw.wavelengthQuant, quant: { ...raw.wavelengthQuant.quant, componentName: '' } } } : raw;
-    if (!unchanged(withoutAnalyte(saved), withoutAnalyte(current))) return { reason: copyScope };
+    const withoutCopyFields = (raw: typeof saved) => ({
+      ...raw,
+      ...(canEditAnalyte && raw.wavelengthQuant?.quant ? {
+        wavelengthQuant: { ...raw.wavelengthQuant, quant: { ...raw.wavelengthQuant.quant, componentName: '' } },
+      } : {}),
+      ...(canEditSampleOptics ? {
+        wavelengthRows: raw.wavelengthRows?.map(row => ({ ...row, input: '' })),
+        sampleTemplate: raw.sampleTemplate && { ...raw.sampleTemplate, rows: raw.sampleTemplate.rows.map(row =>
+          row.type === 'Sample' ? { ...row, concentration: null } : row) },
+      } : {}),
+    });
+    if (!unchanged(withoutCopyFields(saved), withoutCopyFields(current))) return { reason: copyScope };
     let configuration = base;
-    if (canEditAnalyte && configuration.methodType === 'WavelengthQuant' && configuration.quant && current.wavelengthQuant?.quant &&
+    let wavelengthDecimalText = detail.wavelengthDecimalText;
+    if (canEditSampleOptics && base.methodType === 'WavelengthQuant' && template && working &&
+        (!unchanged(template, working) || !unchanged(saved.wavelengthRows, current.wavelengthRows))) {
+      const patch = preparedQuantPatch(base, detail, fields, savedFields, false, false, false);
+      if ('reason' in patch) return patch;
+      if (patch.configuration.methodType !== 'WavelengthQuant') return { reason: copyScope };
+      configuration = { ...patch.configuration, sampleTemplate: { ...template, rows: template.rows.map((row, index) =>
+        row.type === 'Sample' && row.id === working.rows[index]?.id && row.concentration !== working.rows[index].concentration
+          ? { ...row, concentration: working.rows[index].concentration } : row) } };
+      wavelengthDecimalText = patch.wavelengthDecimalText;
+    } else if (canEditAnalyte && configuration.methodType === 'WavelengthQuant' && configuration.quant && current.wavelengthQuant?.quant &&
         current.wavelengthQuant.quant.componentName !== saved.wavelengthQuant?.quant?.componentName) {
       const parsed = parseWavelengthQuant(current.wavelengthQuant, current.wavelengthRows ?? []);
       if (!parsed.quant || parsed.issues.length) return { reason: parsed.issues[0]?.message ?? copyScope };
@@ -371,7 +395,7 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
       configuration = { ...configuration, calibration: edited.settings };
     }
     return { configuration, scanningQuantDecimalText: detail.scanningQuantDecimalText,
-      wavelengthDecimalText: detail.wavelengthDecimalText };
+      wavelengthDecimalText };
   }
   if (template?.preparationMode === 'Concentration' || working?.preparationMode === 'Concentration') {
     if (detail?.methodId && base && detail.draftVersion >= 1 && !detail.archivedAtUtc && !state.conflict &&
@@ -387,6 +411,7 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
   const canCopyWorking = capabilities.quantPreparedWorkingCopySaveAsVersion === 6;
   const canCopySettings = canCopyWorking && capabilities.quantPreparedWorkingCopySettingsVersion === 1;
   const canCopyWaveAnalysis = canCopySettings && capabilities.quantPreparedWaveAnalysisVersion === 1;
+  const canCopyWaveTransitions = canCopyWaveAnalysis && capabilities.quantPreparedWaveAnalysisTransitionsVersion === 1;
   const canAppendResponses = canCopyWorking && capabilities.quantPreparedCalibrationAppendVersion === 1;
   const scope = canCopyWorking ? '另存只带入已支持的制备、标准响应、校准模型及指定定量字段。'
     : capabilities.quantPreparedCalibrationSaveAsVersion === 2
@@ -432,12 +457,13 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     };
     if (!unchanged(otherFields(rawConfigFields(fields)), otherFields(rawConfigFields(savedFields))))
       return { reason: canCopySettings ? (base.methodType === 'WavelengthQuant'
-        ? (canCopyWaveAnalysis ? '另存可修改分析物名称及已支持的定量、基线和峰高设置；其他配置更改不能带入副本。'
+        ? (canCopyWaveTransitions ? '另存可修改分析物名称及已支持的定量、基线和信号设置；其他配置更改不能带入副本。'
+          : canCopyWaveAnalysis ? '另存可修改分析物名称及已支持的定量、基线和峰高设置；其他配置更改不能带入副本。'
           : '另存可重新选择已有波长点作为定量波长，也可修改分析物名称和已有波长数值；不支持更改基线、信号类型或其他定量设置。')
         : '另存支持分析物名称、扫描端点、间隔、速度及已启用的信号和基线设置；其他配置更改不能带入副本。')
         : canCopyWorking ? '定量字段仅支持另存分析物名称、扫描端点或已有离散波长数值的修改。'
         : '另存只能单独带入分析物名称、扫描端点或已有离散波长数值的修改。' };
-    const patch = preparedQuantPatch(base, detail, fields, savedFields, canCopySettings, canCopyWaveAnalysis);
+    const patch = preparedQuantPatch(base, detail, fields, savedFields, canCopySettings, canCopyWaveAnalysis, canCopyWaveTransitions);
     if ('reason' in patch) return patch;
     quantPatch = patch;
   }

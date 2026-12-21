@@ -1816,6 +1816,121 @@ describe('methodEditorStore', () => {
       expect(controller.store.getState().fields.wavelengthQuant).toBe(oldFields);
     });
 
+    it.each(['OnePoint', 'TwoPoint', 'HeightToWavelength', 'HeightToArea', 'AreaEnd', 'WaveToArea', 'AreaToWavelength'] as const)(
+      'includes only the current-capability Wave transition %s, preserves hidden references, and freezes retry', async scenario => {
+      const { source, api, create, controller, editSample } = fixture('WavelengthQuant', 'DissolvedAndDilution', true, 2);
+      if (source.configuration.methodType !== 'WavelengthQuant') throw new Error('expected Wave Quant');
+      const first = crypto.randomUUID(), end = crypto.randomUUID(), other = crypto.randomUUID();
+      source.configuration.wavelengths = [...source.configuration.wavelengths,
+        { id: first, wavelengthNm: 500 }, { id: end, wavelengthNm: 650 }, { id: other, wavelengthNm: 620 }];
+      source.wavelengthDecimalText = [...source.wavelengthDecimalText!,
+        { id: first, text: '500' }, { id: end, text: '650.000000000000000000001' }, { id: other, text: '620' }];
+      const baseline = scenario === 'OnePoint' || scenario === 'TwoPoint';
+      const disablePeak = scenario === 'HeightToWavelength' || scenario === 'AreaToWavelength';
+      const activatePeak = scenario === 'WaveToArea';
+      source.configuration.quant = { ...source.configuration.quant!, baselineMode: baseline ? scenario : 'None',
+        ordinateMode: baseline || activatePeak ? 'Wavelength'
+          : scenario === 'AreaEnd' || scenario === 'AreaToWavelength' ? 'PeakArea' : 'PeakHeight',
+        basePoint1WavelengthId: first, basePoint2WavelengthId: other, signalEndWavelengthId: activatePeak ? null : end };
+      const change = baseline ? { baselineMode: 'None' as const }
+        : disablePeak ? { ordinateMode: 'Wavelength' as const }
+        : scenario === 'HeightToArea' ? { ordinateMode: 'PeakArea' as const }
+        : activatePeak ? { ordinateMode: 'PeakArea' as const, signalEndWavelengthId: end } : { signalEndWavelengthId: other };
+      const legacy = { ...await api.getCapabilities(), quantPreparedWorkingCopySaveAsVersion: 6,
+        quantPreparedWorkingCopySettingsVersion: 1, quantPreparedWaveAnalysisVersion: 1 };
+      api.getCapabilities = vi.fn(async () => ({ ...legacy, quantPreparedWaveAnalysisTransitionsVersion: 1 }));
+      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      await old.load();
+      const oldQuant = old.store.getState().fields.wavelengthQuant!;
+      old.setField('wavelengthQuant', { ...oldQuant, quant: { ...oldQuant.quant!, ...change } });
+      expect(await old.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+
+      await controller.load();
+      const initial = controller.store.getState().fields.wavelengthQuant!;
+      const expected = { ...initial.quant!, ...change };
+      const forbidden = baseline ? { basePoint1WavelengthId: other }
+        : disablePeak ? { signalEndWavelengthId: other } : { signalEndWavelengthId: crypto.randomUUID() };
+      controller.setField('wavelengthQuant', { ...initial, quant: { ...expected, ...forbidden } });
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+      controller.setField('wavelengthQuant', { ...initial, quant: expected });
+      if (scenario === 'HeightToArea') editSample('0017.2500');
+      create.mockRejectedValueOnce(new Error('response lost'));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const submitted = create.mock.calls[0]![0];
+      expect(create.mock.calls[0]?.slice(1)).toEqual([undefined, 6]);
+      expect(submitted).toMatchObject({
+        configuration: { ...source.configuration, quant: { ...source.configuration.quant, ...change },
+          sampleTemplate: controller.store.getState().fields.sampleTemplate },
+        wavelengthDecimalText: source.wavelengthDecimalText,
+        preparedWorkingCopySettingsEdits: { wavelength: { editAnalyticalWavelengthId: false, analysis: {
+          editBaselineMode: baseline, editBasePoint1: false, editBasePoint2: false,
+          editOrdinateMode: !baseline && scenario !== 'AreaEnd', editSignalEnd: scenario === 'AreaEnd' || activatePeak,
+        } } },
+      });
+      controller.setField('wavelengthQuant', initial);
+      expect(await controller.saveMethodCopy({ ...input, name: 'Do not replace issued command' })).not.toBeNull();
+      expect(create.mock.calls[1]?.[0]).toBe(submitted);
+      expect(controller.store.getState().fields.wavelengthQuant).toBe(initial);
+    });
+
+    it('copies only the opted-in dormant Wave ordinary Sample concentration and existing exact wavelength values', async () => {
+      const { source, template, calibration, api, create, controller } = fixture('WavelengthQuant', 'DissolvedAndDilution');
+      if (source.configuration.methodType !== 'WavelengthQuant') throw new Error('expected Wave Quant');
+      const rowId = crypto.randomUUID();
+      source.configuration = { ...source.configuration,
+        wavelengths: [...source.configuration.wavelengths, { id: rowId, wavelengthNm: 650 }],
+        sampleTemplate: { ...template, preparationMode: 'Concentration' } };
+      source.wavelengthDecimalText = [...source.wavelengthDecimalText!, { id: rowId, text: '650.000000000000000000001' }];
+      const legacy = { ...await api.getCapabilities(), quantManualDormantCopyVersion: 1, quantManualDormantAnalyteSaveAsVersion: 1 };
+      api.getCapabilities = vi.fn(async () => ({ ...legacy, quantManualDormantSampleOpticsSaveAsVersion: 1 }));
+      const change = (doc: typeof controller) => {
+        const fields = doc.store.getState().fields;
+        const rows = fields.sampleTemplate!.rows;
+        const exact = fields.wavelengthRows!;
+        expect(Number(exact[1]!.input)).toBe(Number('650.000000000000000000002'));
+        doc.applyFields({
+          sampleTemplate: { ...fields.sampleTemplate!, rows: rows.map((row, i) => i === 2
+            ? { ...row, concentration: '0003.125000000000000000' } : row) },
+          wavelengthRows: [exact[0]!, { ...exact[1]!, input: '650.000000000000000000002' }],
+        });
+      };
+      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      await old.load();
+      change(old);
+      expect(await old.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+      await controller.load();
+      change(controller);
+      const working = controller.store.getState().fields;
+      const expected = { ...source.configuration, sampleTemplate: working.sampleTemplate };
+      controller.setField('sampleTemplate', { ...working.sampleTemplate!, rows: working.sampleTemplate!.rows.map((row, index) =>
+        index === 0 ? { ...row, concentration: '9.0000' } : row) });
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      controller.setField('sampleTemplate', { ...working.sampleTemplate!, rows: working.sampleTemplate!.rows.map((row, index) =>
+        index === 2 ? { ...row, dissolvedSolid: { ...row.dissolvedSolid, weightMg: '0009.0000', preparationVolumeMl: '5.00' } } : row) });
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      controller.setField('sampleTemplate', working.sampleTemplate);
+      controller.setField('wavelengthRows', [...working.wavelengthRows!].reverse());
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+      controller.setField('wavelengthRows', working.wavelengthRows);
+      create.mockRejectedValueOnce(new Error('response lost'));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const submitted = create.mock.calls[0]![0];
+      expect(submitted.configuration).toEqual(expected);
+      expect(submitted.configuration).toMatchObject({ calibration });
+      expect(submitted.preparedQuantEdits).toBeUndefined();
+      expect(submitted.wavelengthDecimalText).toEqual([source.wavelengthDecimalText[0], { id: rowId, text: '650.000000000000000000002' }]);
+      const later = { ...working.sampleTemplate!, rows: working.sampleTemplate!.rows.map((row, index) => index === 2
+        ? { ...row, concentration: '4.0000' } : row) };
+      controller.setField('sampleTemplate', later);
+      expect(await controller.saveMethodCopy({ ...input, name: 'Do not replace issued command' })).not.toBeNull();
+      expect(create.mock.calls[1]![0]).toBe(submitted);
+      expect(controller.store.getState().fields.sampleTemplate).toEqual(later);
+    });
+
     it('copies just the authored Wave analyte and active coefficient of the same dormant manual snapshot', async () => {
       const { source, template, calibration, api, create, controller } = fixture('WavelengthQuant', 'DissolvedAndDilution');
       if (source.configuration.methodType !== 'WavelengthQuant') throw new Error('expected Wave Quant');

@@ -66,9 +66,26 @@ internal sealed partial class PostgresWavelengthScanMethods
             };
             rebuilt = WithCalibration(saved, calibration)!;
         }
-        if (saveAs && rebuilt is WavelengthQuantMethodConfiguration { Quant: { } quant } wave &&
-            submitted is WavelengthQuantMethodConfiguration { Quant: { } editedQuant })
-            rebuilt = wave with { Quant = quant with { ComponentName = editedQuant.ComponentName } };
+        if (saveAs && rebuilt is WavelengthQuantMethodConfiguration { Quant: { } quant, SampleTemplate: { } template } wave &&
+            submitted is WavelengthQuantMethodConfiguration { Quant: { } editedQuant, SampleTemplate: { } editedTemplate } workingWave)
+        {
+            if (template.Rows.Count != editedTemplate.Rows.Count || wave.Wavelengths.Count != workingWave.Wavelengths.Count)
+                return null;
+            rebuilt = wave with
+            {
+                Quant = quant with { ComponentName = editedQuant.ComponentName },
+                SampleTemplate = template with
+                {
+                    Rows = template.Rows.Zip(editedTemplate.Rows, (savedRow, editedRow) =>
+                        savedRow.Type == "Sample" && editedRow.Type == "Sample" && savedRow.Id == editedRow.Id
+                            ? savedRow with { Concentration = editedRow.Concentration } : savedRow).ToArray(),
+                },
+                // The companion is canonical; an equal value must keep the saved decimal scale.
+                Wavelengths = wave.Wavelengths.Zip(workingWave.Wavelengths, (savedRow, editedRow) =>
+                    savedRow.Id == editedRow.Id && savedRow.WavelengthNm != editedRow.WavelengthNm
+                    ? savedRow with { WavelengthNm = editedRow.WavelengthNm } : savedRow).ToArray(),
+            };
+        }
 
         return JsonElement.DeepEquals(JsonSerializer.SerializeToElement(rebuilt, JsonOptions),
             JsonSerializer.SerializeToElement(submitted, JsonOptions)) ? rebuilt : null;
@@ -153,7 +170,9 @@ internal sealed partial class PostgresWavelengthScanMethods
                     exactSource = RebuildManualDormantCopy(saved, configuration, origin.Operation == "SaveAs");
                     if (exactSource is null)
                         return InvalidDestination("configuration", "MethodManualDormantCopySnapshotMismatch",
-                            "复制须保留已保存的停用制备和配置；另存只允许修改当前校准类型启用的系数，以及离散波长定量的分析物名称。");
+                            saved is WavelengthQuantMethodConfiguration
+                                ? "复制须保留已保存的停用制备和配置；离散波长定量另存可修改启用的系数、分析物名称、普通样品手工浓度或已有波长数值。"
+                                : "复制须保留已保存的停用制备和配置；扫描定量另存只允许修改当前校准类型启用的系数。");
                 }
                 else if (configuration.SampleTemplate?.PreparationMode == "Concentration" ||
                     saved.SampleTemplate?.PreparationMode == "Concentration")

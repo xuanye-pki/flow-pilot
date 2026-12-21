@@ -88,11 +88,11 @@ internal sealed partial class PostgresWavelengthScanMethods
         var mode = edits.EditBaselineMode ? p.BaselineMode : q.BaselineMode;
         var ordinate = edits.EditOrdinateMode ? p.OrdinateMode : q.OrdinateMode;
         bool Existing(Guid? id) => id is not null && baseline.Wavelengths.Any(row => row.Id == id);
-        if ((edits.EditBaselineMode && (!QuantAnalysisRules.UsesFirstBaseline(mode) || mode == q.BaselineMode)) ||
+        if ((edits.EditBaselineMode && (mode is not ("None" or "OnePoint" or "TwoPoint") || mode == q.BaselineMode)) ||
             (edits.EditBasePoint1 && (!QuantAnalysisRules.UsesFirstBaseline(mode) || !Existing(p.BasePoint1WavelengthId) || p.BasePoint1WavelengthId == q.BasePoint1WavelengthId)) ||
             (edits.EditBasePoint2 && (mode != "TwoPoint" || !Existing(p.BasePoint2WavelengthId) || p.BasePoint2WavelengthId == q.BasePoint2WavelengthId)) ||
-            (edits.EditOrdinateMode && (ordinate != "PeakHeight" || ordinate == q.OrdinateMode)) ||
-            (edits.EditSignalEnd && (ordinate != "PeakHeight" || !Existing(p.SignalEndWavelengthId) || p.SignalEndWavelengthId == q.SignalEndWavelengthId)))
+            (edits.EditOrdinateMode && (ordinate is not ("Wavelength" or "PeakHeight" or "PeakArea") || ordinate == q.OrdinateMode)) ||
+            (edits.EditSignalEnd && (!QuantAnalysisRules.IsPeak(ordinate) || !Existing(p.SignalEndWavelengthId) || p.SignalEndWavelengthId == q.SignalEndWavelengthId)))
             return null;
         return baseline with { Quant = q with {
             BaselineMode = mode,

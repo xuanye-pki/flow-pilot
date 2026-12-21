@@ -6625,6 +6625,20 @@
               "integer"
             ],
             "format": "int32"
+          },
+          "quantPreparedWaveAnalysisTransitionsVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "quantManualDormantSampleOpticsSaveAsVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         }
       },

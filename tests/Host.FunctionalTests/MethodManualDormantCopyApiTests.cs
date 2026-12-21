@@ -50,10 +50,11 @@ public sealed partial class MethodApiTests
         calibration["standards"] = new JsonArray(new JsonObject { ["rowId"] = row0, ["response"] = null, ["excluded"] = false });
         const string exactScan = "400.000000000000000000001";
         const string exactWave = "562.000000000000000000007";
+        const string untouchedScaledWave = "650.00000";
         if (discrete)
         {
             active["wavelengths"]![0]!["wavelengthNm"] = JsonNode.Parse(exactWave);
-            active["wavelengths"]![1]!["wavelengthNm"] = JsonNode.Parse("650.000000000000000000001");
+            active["wavelengths"]![1]!["wavelengthNm"] = JsonNode.Parse(untouchedScaledWave);
         }
         else
         {
@@ -72,7 +73,9 @@ public sealed partial class MethodApiTests
         using var transition = await aware.PutAsJsonAsync($"{MethodsUrl}/{sourceId}/draft", new
         {
             expectedDraftVersion = 1, name = "Manual source", configuration = manual,
-            scanningQuantDecimalText = scanText, wavelengthDecimalText = waveText,
+            // A lossless legacy numeric Wave caller can save a decimal with trailing scale.
+            // Its GET companion is canonical; it must not rewrite the saved neighboring value on copy.
+            scanningQuantDecimalText = scanText,
         });
         Assert.Equal(HttpStatusCode.OK, transition.StatusCode);
         var source = (await transition.Content.ReadFromJsonAsync<JsonObject>())!;
@@ -82,6 +85,11 @@ public sealed partial class MethodApiTests
         Assert.True(JsonNode.DeepEquals(waveText, source["wavelengthDecimalText"]));
         var originalHistory = await fixture.ReadDraftVersionsAsync(sourceId);
         Assert.Equal(new long[] { 1, 2 }, originalHistory.Select(item => item.Version));
+        if (discrete)
+        {
+            Assert.Equal("650", (string?)waveText![1]!["text"]);
+            Assert.Equal(untouchedScaledWave, ReadRawSecondWavelength(originalHistory[1].Configuration));
+        }
 
         var expected = manual.DeepClone();
         if (operation == "SaveAs")
@@ -95,11 +103,22 @@ public sealed partial class MethodApiTests
             else expected["calibration"]!["factor"] = "000.50000";
         }
 
+        var editedWaveText = waveText?.DeepClone();
+        const string newExactWave = "562.000000000000000000008";
+        if (discrete && operation == "SaveAs")
+        {
+            expected["sampleTemplate"]!["rows"]![2]!["concentration"] = "0003.125000000000000000";
+            expected["wavelengths"]![0]!["wavelengthNm"] = JsonNode.Parse(newExactWave);
+            editedWaveText![0]!["text"] = newExactWave;
+            // A JS client sends the rounded numeric projection along with the changed exact companion.
+            Assert.Equal((double)manual["wavelengths"]![0]!["wavelengthNm"]!, (double)expected["wavelengths"]![0]!["wavelengthNm"]!);
+        }
+
         object Copy(Guid requestId, JsonNode config, long sourceVersion = 2, bool sidecars = true) => new
         {
             requestId, name = "Detached " + operation, description = "Independent copy metadata",
             configuration = config,
-            scanningQuantDecimalText = sidecars ? scanText : null, wavelengthDecimalText = sidecars ? waveText : null,
+            scanningQuantDecimalText = sidecars ? scanText : null, wavelengthDecimalText = sidecars ? editedWaveText : null,
             newFolder = new { name = "Only on confirmed save" },
             origin = new { operation, sourceMethodId = sourceId, sourceDraftVersion = sourceVersion },
         };
@@ -115,7 +134,10 @@ public sealed partial class MethodApiTests
             (await aware.GetFromJsonAsync<JsonArray>(MethodsUrl))!.Count, (await aware.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!.Count);
 
         var initialCounts = await Counts();
-        var command = Copy(Guid.NewGuid(), expected);
+        var submitted = expected.DeepClone();
+        if (discrete && operation == "SaveAs")
+            submitted["wavelengths"]![0]!["wavelengthNm"] = 562; // Same rounded number, new exact text above.
+        var command = Copy(Guid.NewGuid(), submitted);
         using (var unaware = await Send(aware, command, optedIn: false))
         {
             Assert.Equal(HttpStatusCode.BadRequest, unaware.StatusCode);
@@ -145,6 +167,14 @@ public sealed partial class MethodApiTests
                 sampleRows[2]!.AsObject().Remove("dissolvedSolid"); // Changing the owning row is not a coefficient edit.
             },
             cfg => cfg["calibration"]![discrete ? "factor" : "slope"] = "7.5000", // Inactive authored coefficient.
+            cfg => cfg["sampleTemplate"]!["rows"]![0]!["concentration"] = "003.7500", // Not an ordinary Sample.
+            cfg => cfg["sampleTemplate"]!["rows"]![1]!["concentration"] = "003.7500", // Control remains untouched.
+            cfg => {
+                var sampleRows = cfg["sampleTemplate"]!["rows"]!.AsArray();
+                var sample = sampleRows[2]!.DeepClone();
+                sampleRows.RemoveAt(2);
+                sampleRows.Add(sample); // Preserve each stable physical position.
+            },
         })
         {
             var changed = expected.DeepClone();
@@ -158,6 +188,22 @@ public sealed partial class MethodApiTests
             editedClone["calibration"]![discrete ? "slope" : "factor"] = "7.5000";
             using var forbidden = await Send(aware, Copy(Guid.NewGuid(), editedClone));
             Assert.Equal(HttpStatusCode.BadRequest, forbidden.StatusCode);
+        }
+        if (operation == "Clone" || !discrete)
+        {
+            var onlySample = expected.DeepClone();
+            onlySample["sampleTemplate"]!["rows"]![2]!["concentration"] = "003.7500";
+            using var forbidden = await Send(aware, Copy(Guid.NewGuid(), onlySample));
+            Assert.Equal(HttpStatusCode.BadRequest, forbidden.StatusCode);
+            AssertIssue((await forbidden.Content.ReadFromJsonAsync<JsonObject>())!, "MethodManualDormantCopySnapshotMismatch", "configuration");
+        }
+        if (discrete)
+        {
+            var rebound = expected.DeepClone();
+            rebound["analyticalWavelengthId"] = rebound["wavelengths"]![1]!["id"]!.DeepClone();
+            using var forbidden = await Send(aware, Copy(Guid.NewGuid(), rebound));
+            Assert.Equal(HttpStatusCode.BadRequest, forbidden.StatusCode);
+            AssertIssue((await forbidden.Content.ReadFromJsonAsync<JsonObject>())!, "MethodManualDormantCopySnapshotMismatch", "configuration");
         }
         if (!discrete || operation == "Clone")
         {
@@ -187,8 +233,10 @@ public sealed partial class MethodApiTests
         Assert.Equal("Independent copy metadata", (string?)copy["description"]);
         Assert.True(JsonNode.DeepEquals(expected, copy["configuration"]));
         Assert.True(JsonNode.DeepEquals(scanText, copy["scanningQuantDecimalText"]));
-        Assert.True(JsonNode.DeepEquals(waveText, copy["wavelengthDecimalText"]));
-        Assert.Contains(discrete ? exactWave : exactScan, Assert.Single(await fixture.ReadDraftVersionsAsync(copyId)).Configuration);
+        Assert.True(JsonNode.DeepEquals(editedWaveText, copy["wavelengthDecimalText"]));
+        var storedCopy = Assert.Single(await fixture.ReadDraftVersionsAsync(copyId)).Configuration;
+        Assert.Contains(discrete ? operation == "SaveAs" ? newExactWave : exactWave : exactScan, storedCopy);
+        if (discrete) Assert.Equal(untouchedScaledWave, ReadRawSecondWavelength(storedCopy));
         Assert.Equal((0, 0), await fixture.CountPublicationRowsAsync(copyId));
         using var replay = await Send(aware, command);
         Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
@@ -206,6 +254,14 @@ public sealed partial class MethodApiTests
         Assert.True(JsonNode.DeepEquals(copy, await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{copyId}")));
         Assert.True(JsonNode.DeepEquals(source, await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{sourceId}")));
         Assert.Equal(originalHistory, await reopened.ReadDraftVersionsAsync(sourceId));
+        if (discrete)
+            Assert.Equal(untouchedScaledWave, ReadRawSecondWavelength(Assert.Single(await reopened.ReadDraftVersionsAsync(copyId)).Configuration));
+
+        static string ReadRawSecondWavelength(string json)
+        {
+            using var record = System.Text.Json.JsonDocument.Parse(json);
+            return record.RootElement.GetProperty("wavelengths")[1].GetProperty("wavelengthNm").GetRawText();
+        }
 
         static JsonObject OrdinarySample(string label, JsonObject? dormant = null)
         {

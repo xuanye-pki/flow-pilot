@@ -98,6 +98,14 @@ describe('ordinary Save As source folder', () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
+  it('names existing wavelengths and ordinary Sample manual concentrations only for a supporting dormant Wave scope', async () => {
+    const { onSave } = fixture(vi.fn(async () => detail), { manualDormantCopy: true, includeManualDormantAnalyte: true,
+      includeManualDormantSampleOptics: true });
+    await screen.findByRole('button', { name: /方法库 \/ 旧目录/u });
+    expect(screen.getByText(/保留停用制备数据/u)).toHaveTextContent('普通样品手工浓度、已有波长数值');
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
   it('can retry the frozen prepared request without looking up the source or destination', async () => {
     const getMethod = vi.fn<MethodApiClient['getMethod']>().mockRejectedValue(new Error('Source unavailable'));
     const { user, api, onSave } = fixture(getMethod, { preparedSampleOnly: true, retryOriginal: true });

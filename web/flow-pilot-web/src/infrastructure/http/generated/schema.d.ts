@@ -1112,6 +1112,8 @@ export interface components {
       quantPreparedCalibrationAppendVersion?: null | number;
       quantPreparedWaveAnalysisVersion?: null | number;
       quantManualDormantAnalyteSaveAsVersion?: null | number;
+      quantPreparedWaveAnalysisTransitionsVersion?: null | number;
+      quantManualDormantSampleOpticsSaveAsVersion?: null | number;
     };
     Lambda35PeakMeasurementModeCapability: {
       value: string;
