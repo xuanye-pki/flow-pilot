@@ -1104,6 +1104,31 @@ describe('methodEditorStore', () => {
       expect(create).not.toHaveBeenCalled();
     });
 
+    it('does not show frozen prepared copy field errors on the edited working draft', async () => {
+      const { controller, editSample, create } = fixture('WavelengthQuant', 'DissolvedAndDilution');
+      const oldMessage = '原提交的样品制备体积已无效。';
+      await controller.load();
+      create.mockRejectedValueOnce(new Error('interrupted response')).mockRejectedValueOnce(new MethodCommandError(
+        400, 'InvalidMethodDraft', oldMessage,
+        [{ field: 'configuration.sampleTemplate.rows[2].dissolvedSolid', code: 'InvalidPreparation', message: oldMessage, severity: 'error' }],
+      ));
+      editSample('0015.0010');
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const submitted = create.mock.calls[0]![0];
+      editSample('0020.1000');
+      const { fields } = controller.store.getState();
+      const workingErrors = { 'configuration.calibration.standardLevel': '当前工作副本的校准问题' };
+      controller.store.setState({ fieldErrors: workingErrors });
+      expect(await controller.saveMethodCopy({ name: 'Later metadata', description: 'Ignored' })).toBeNull();
+      expect(create.mock.calls[1]![0]).toBe(submitted);
+      expect(controller.hasPendingPreparedSampleCopy()).toBe(false);
+      const current = controller.store.getState();
+      expect(current.actionError).toContain('原样品制备另存请求未成功');
+      expect(current.actionError).not.toContain(oldMessage);
+      expect(current.fields).toBe(fields);
+      expect(current.fieldErrors).toBe(workingErrors);
+    });
+
     it('reconciles only the frozen prepared request after uncertainty and later incompatible edits', async () => {
       const { controller, editSample, create } = fixture('WavelengthQuant', 'DissolvedAndDilution');
       await controller.load();

@@ -1689,6 +1689,7 @@ export function createMethodEditorController(
     commitPendingEdit();
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || isUnsavedMethod(state.detail) || state.busy !== null) return null;
+    const retryingPreparedCopy = hasSamplePreparation(pendingOrdinaryCopy?.configuration.sampleTemplate);
     if (!pendingOrdinaryCopy) {
       const prepared = preparedSampleSaveAs(state);
       if (prepared && 'reason' in prepared) {
@@ -1725,9 +1726,10 @@ export function createMethodEditorController(
       };
       pendingOrdinaryCopy = prepared ? structuredClone(copy) : copy;
     }
+    const submitted = pendingOrdinaryCopy;
     store.setState({ busy: 'saveAsNew', actionError: '', actionNotice: '' });
     try {
-      const created = await api.create(pendingOrdinaryCopy);
+      const created = await api.create(submitted);
       pendingOrdinaryCopy = undefined;
       rememberFolder(created.folderId ?? null);
       store.setState({ actionNotice: `已另存为「${created.name}」。原方法与未保存的工作副本未改变。` });
@@ -1741,7 +1743,9 @@ export function createMethodEditorController(
         actionError: pendingOrdinaryCopy
           ? hasSamplePreparation(pendingOrdinaryCopy.configuration.sampleTemplate) ? preparedSampleSaveAsRetryNotice
             : '尚未确认另存结果。再次确认只会核对原提交，不会使用后来修改的内容。'
-          : error instanceof MethodCommandError || error instanceof ApiError ? error.message : '另存失败，原工作副本已保留。',
+          : hasSamplePreparation(submitted.configuration.sampleTemplate) && (retryingPreparedCopy || store.getState().editSeq !== state.editSeq)
+            ? '原样品制备另存请求未成功。当前工作副本未改动，请核对后重新发起另存。'
+            : error instanceof MethodCommandError || error instanceof ApiError ? error.message : '另存失败，原工作副本已保留。',
       });
       return null;
     } finally {
