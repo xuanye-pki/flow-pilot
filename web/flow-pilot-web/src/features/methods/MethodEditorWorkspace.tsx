@@ -48,7 +48,7 @@ import { MethodPeltierSection } from './MethodPeltierSection';
 import { MethodAccessoriesSection } from './MethodAccessoriesSection';
 import { MethodSampleInfoSection } from './MethodSampleInfoSection';
 import { MethodSampleDisplayWorkspace } from './MethodSampleDisplayWorkspace';
-import { appendOrdinarySampleMember, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isCleanManualConcentration, isManualDormantConcentration, SAMPLE_PATH, samplePreparationCopyUnavailable, supportsDilutionPreparation, usesPreparedConcentration } from './methodSampleTemplate';
+import { appendOrdinarySampleMember, canResizeCleanManualSampleGroups, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isCleanManualConcentration, isManualDormantConcentration, manualSampleResizeUnavailable, SAMPLE_PATH, samplePreparationCopyUnavailable, supportsDilutionPreparation, usesPreparedConcentration } from './methodSampleTemplate';
 import { WavelengthProgramPreview, WavelengthProgramSection, type WavelengthBatchDraft } from './WavelengthProgramSection';
 import { wavelengthPath } from './wavelengthProgram';
 import { TimeDriveSchedulePreview, TimeDriveSection } from './TimeDriveSection';
@@ -154,7 +154,7 @@ export function MethodEditorWorkspace({
   const stagedPreparedClone = isStagedPreparedClone(state.detail);
   const section = stagedPreparedClone ? 'general' : requestedSection;
   const [accessoryPane, setAccessoryPane] = useState<AccessoryPane>();
-  const [sampleDockTab, setSampleDockTab] = useState<SampleDockTab>('issues');
+  const [sampleDockTab, setSampleDockTab] = useState<SampleDockTab>('preview');
   const [sampleInspectorTarget, setSampleInspectorTarget] = useState<HTMLDivElement | null>(null);
   const [sampleGridEditing, setSampleGridEditing] = useState(false);
   const [wavelengthBatch, setWavelengthBatch] = useState<WavelengthBatchDraft>({ input: '', error: '', notice: '' });
@@ -307,7 +307,9 @@ export function MethodEditorWorkspace({
   const chains = processingSections(detail.configuration.methodType);
   const scan = detail.configuration.methodType === 'Scan';
   const quant = detail.configuration.methodType === 'ScanningQuant' ? fields.scanningQuant : undefined;
-  const quantPlan = section === 'acquisition' && quant ? estimateScanningQuantAcquisition(fields, quant.speedInput) : null;
+  const samplePreviewSelected = visible && section === 'samples' && sampleDockTab === 'preview';
+  const quantPlan = (section === 'acquisition' || samplePreviewSelected) && quant
+    ? estimateScanningQuantAcquisition(fields, quant.speedInput) : null;
   const discreteQuant = detail.configuration.methodType === 'WavelengthQuant' ? fields.wavelengthQuant : undefined;
   const calibration = quant || discreteQuant ? fields.calibration ?? calibrationFields() : undefined;
   const concentrationUnit = quant?.concentrationUnit ?? discreteQuant?.quant?.concentrationUnit ?? defaultWavelengthQuantSettings.concentrationUnit;
@@ -434,7 +436,11 @@ export function MethodEditorWorkspace({
   const preparedCopyUnavailable = copyPreparation && !controller.hasPendingPreparedSampleCopy()
     ? ordinaryPreparedSaveAsUnavailableReason(state) : undefined;
   const preparedCopyReasonId = `prepared-copy-reason-${detail.methodId}`;
-  const sampleResizeBlock = preparationPresent ? '样品制备模板暂不支持批量调整样品组。' : busy !== null ? '请等待当前操作完成。'
+  const manualResizeAllowed = canResizeCleanManualSampleGroups(fields.sampleTemplate, detail.configuration.methodType)
+    && Object.values(fields.accessories ?? {}).every(value => value == null);
+  const sampleResizeBlock = preparationPresent && !manualResizeAllowed
+    ? fields.sampleTemplate?.preparationMode === 'Concentration' ? manualSampleResizeUnavailable : '样品制备模板暂不支持批量调整样品组。'
+    : busy !== null ? '请等待当前操作完成。'
     : invalidResizeHolder || invalidResizeSampler ? '请先修正当前样品附件或位置配置。' : undefined;
   const sampleAppendBlock = preparationPresent ? '样品制备模板暂不支持新增组内样品行。'
     : cellChanger?.enabled || legacyAutoSampler?.enabled ? '启用池架或 AutoSampler 时不能新增组内样品行。'
@@ -509,6 +515,35 @@ export function MethodEditorWorkspace({
       : alreadyPublishedUnchanged ? `当前草稿已发布为 V${latestPublishedRevNumber}`
         : processingHasPeakThresholdPair(fields.processing) ? '独立的吸光度和透射率峰阈值只支持草稿和预览，不能发布。'
         : processingExecutionUnavailable ? '已启用的处理步骤仅支持编辑，暂不能发布。' : '';
+
+  function renderScanningQuantPreview() {
+    return quant && <ScanningQuantAcquisitionPreview plan={quantPlan}
+      analyte={fieldFeedback(quantPaths.componentName).error ? '' : quant.componentName.trim()}
+      concentrationUnit={fieldFeedback(quantPaths.concentrationUnit).error ? undefined : quant.concentrationUnit} />;
+  }
+
+  // Sample Preview reads only configured draft inputs. The acquisition chart also shows
+  // an illustrative curve, which is not a measurement and does not belong in this dock.
+  function renderSamplePreview() {
+    if (quant) return renderScanningQuantPreview();
+    if (wavelengthProgram) return <WavelengthProgramPreview rows={fields.wavelengthRows ?? []} />;
+    if (timeDrive) return <TimeDriveSchedulePreview fields={timeDrive} native={model === nativeScanModel} />;
+    if (!scan) return undefined;
+
+    const order = compareNumberDrafts(fields.startWavelengthInput, fields.endWavelengthInput, {
+      min: capabilities.minWavelengthNm, max: capabilities.maxWavelengthNm, allowScientificNotation: true,
+    });
+    if (!order || (offline && order > 0)) return (
+      <Typography variant="body2" color="text.secondary">请输入有效的起始和结束波长后预览。</Typography>
+    );
+    return <Stack component="section" aria-label="扫描范围预览" spacing={0.75}>
+      <Typography component="h2" variant="body2" sx={{ fontWeight: 600 }}>扫描范围</Typography>
+      <Typography variant="body2">
+        {fields.startWavelengthInput.trim()} nm → {fields.endWavelengthInput.trim()} nm
+      </Typography>
+      <Typography variant="caption" color="text.secondary">仅显示草稿设置，不是测量数据。</Typography>
+    </Stack>;
+  }
 
   function focusIssue(issue: MethodEditorIssue) {
     const field = issue.path === legacyAnalyticalPath ? quantPaths.signalStartNm
@@ -778,7 +813,11 @@ export function MethodEditorWorkspace({
             aria-description={issueDescription('samples')}
             color={section === 'samples' ? 'primary' : 'inherit'}
             sx={{ justifyContent: 'flex-start' }}
-            onClick={() => { setEntityLocate(undefined); setSection('samples'); }}
+            onClick={() => {
+              setEntityLocate(undefined);
+              if (section !== 'samples') setSampleDockTab('preview');
+              setSection('samples');
+            }}
           >
             样品信息{issueBadge('samples')}
           </Button>
@@ -1206,14 +1245,13 @@ export function MethodEditorWorkspace({
         <MethodIssuesInspector issues={issues} onLocate={focusIssue}
           samples={section === 'samples'
             ? { tab: sampleDockTab, onTabChange: setSampleDockTab, inspectorRef: setSampleInspectorTarget } : undefined}
-          preview={timeDrive && (section === 'acquisition' || section === 'rate')
+          preview={section === 'samples' ? (samplePreviewSelected ? renderSamplePreview() : undefined)
+            : timeDrive && (section === 'acquisition' || section === 'rate')
             ? <TimeDriveSchedulePreview fields={timeDrive} native={model === nativeScanModel}
               onChange={section === 'rate' ? (value => controller.setField('timeDrive', value)) : undefined} />
             : section === 'acquisition' ? (wavelengthProgram ? <WavelengthProgramPreview rows={fields.wavelengthRows ?? []} />
               : scan ? <MethodScanPreviewCard preview={scanPreview} multiple={multipleCycles} />
-              : quant ? <ScanningQuantAcquisitionPreview plan={quantPlan}
-                analyte={fieldFeedback(quantPaths.componentName).error ? '' : quant.componentName.trim()}
-                concentrationUnit={fieldFeedback(quantPaths.concentrationUnit).error ? undefined : quant.concentrationUnit} /> : undefined) : undefined}
+              : renderScanningQuantPreview()) : undefined}
           canLocate={({ sectionId }) => stagedPreparedClone ? sectionId === 'general' : sectionId !== 'global'} />
       </Box>
 

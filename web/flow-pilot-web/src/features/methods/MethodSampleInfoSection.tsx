@@ -266,7 +266,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
     if (!canResize) return;
     // Reject browser spellings such as a fractional or exponent count instead of interpreting them as a resize.
     const desired = /^[0-9]+$/u.test(raw) ? Number(raw) : NaN;
-    const plan = planSampleGroupResize(template, desired);
+    const plan = planSampleGroupResize(template, desired, methodType);
     if (plan.kind === 'invalid') setCountError(plan.message);
     else if (plan.kind === 'shrink') setResizePending({ base: value, editSeq: resize.editSeq, plan });
     else if (plan.kind === 'grow' && resize.apply(plan.template, value, resize.editSeq)) selectRow(plan.lastId);
