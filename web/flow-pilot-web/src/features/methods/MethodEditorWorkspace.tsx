@@ -48,7 +48,7 @@ import { MethodPeltierSection } from './MethodPeltierSection';
 import { MethodAccessoriesSection } from './MethodAccessoriesSection';
 import { MethodSampleInfoSection } from './MethodSampleInfoSection';
 import { MethodSampleDisplayWorkspace } from './MethodSampleDisplayWorkspace';
-import { appendOrdinarySampleMember, canResizeCleanManualSampleGroups, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isCleanManualConcentration, isManualDormantConcentration, manualSampleResizeUnavailable, SAMPLE_PATH, samplePreparationCopyUnavailable, supportsDilutionPreparation, usesPreparedConcentration } from './methodSampleTemplate';
+import { appendOrdinarySampleMember, canResizeCleanManualSampleGroups, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isCleanManualConcentration, isManualDormantConcentration, isQuant, manualSampleResizeUnavailable, SAMPLE_PATH, samplePreparationCopyUnavailable, supportsDilutionPreparation, usesPreparedConcentration } from './methodSampleTemplate';
 import { WavelengthProgramPreview, WavelengthProgramSection, type WavelengthBatchDraft } from './WavelengthProgramSection';
 import { wavelengthPath } from './wavelengthProgram';
 import { TimeDriveSchedulePreview, TimeDriveSection } from './TimeDriveSection';
@@ -243,7 +243,8 @@ export function MethodEditorWorkspace({
       current.conflictDialogOpen || current.formatTable || current.equationText || current.busy !== null ||
       current.loadState !== 'ready' || !current.detail || !current.capabilities || isUnsavedMethod(current.detail)) return;
     controller.session.commitPendingEdit();
-    if (!controller.hasPendingPreparedSampleCopy() && ordinaryPreparedSaveAsUnavailableReason(controller.store.getState())) return;
+    if (!controller.hasPendingPreparedSampleCopy() && !controller.hasPendingOrdinaryQuantCopy() &&
+        ordinaryPreparedSaveAsUnavailableReason(controller.store.getState())) return;
     setCopyOpen(true);
   }, [controller, copyOpen, confirmPublishOpen, methodFolderApi, pendingSampler, visible]);
 
@@ -433,7 +434,8 @@ export function MethodEditorWorkspace({
     usesPreparedConcentration(copySource.sampleTemplate) &&
     (copySource.methodType === 'ScanningQuant' || copySource.methodType === 'WavelengthQuant')
     ? new Set(copySource.calibration?.standards.map(({ rowId }) => rowId)) : undefined;
-  const preparedCopyUnavailable = copyPreparation && !controller.hasPendingPreparedSampleCopy()
+  const pendingCopyRecovery = controller.hasPendingPreparedSampleCopy() || controller.hasPendingOrdinaryQuantCopy();
+  const preparedCopyUnavailable = copyPreparation && !pendingCopyRecovery
     ? ordinaryPreparedSaveAsUnavailableReason(state) : undefined;
   const preparedCopyReasonId = `prepared-copy-reason-${detail.methodId}`;
   const manualResizeAllowed = canResizeCleanManualSampleGroups(fields.sampleTemplate, detail.configuration.methodType)
@@ -1351,7 +1353,9 @@ export function MethodEditorWorkspace({
         includePreparedWorkingCopy={capabilities.quantPreparedWorkingCopySaveAsVersion === 6}
         includePreparedSampleDisplay={capabilities.quantPreparedSampleDisplayEditsVersion === 1}
         includePreparedSampleText={capabilities.quantPreparedSampleTextEditsVersion === 1}
-        retryOriginal={controller.hasPendingPreparedSampleCopy()}
+        allowOmitCalibrationResponses={!unsaved && isQuant(copySource.methodType) &&
+          !hasSamplePreparation(copySource.sampleTemplate) && !hasSamplePreparation(fields.sampleTemplate)}
+        retryOriginal={pendingCopyRecovery}
         workingName={fields.name} workingDescription={fields.description} busy={busy === 'saveAsNew'} error={state.actionError}
         onClose={() => setCopyOpen(false)} onSave={input => {
           if (unsaved) {

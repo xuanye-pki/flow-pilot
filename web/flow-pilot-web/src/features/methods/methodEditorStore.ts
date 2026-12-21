@@ -756,6 +756,7 @@ export function readMethodLibraryClone(detail: WavelengthScanMethodDetail, capab
 export interface SaveMethodCopyInput extends DraftDestination {
   name: string;
   description: string;
+  omitCalibrationResponses?: boolean;
 }
 
 // Mirrors the server's MpWavelengthScanMethodRules.DefaultParameters for drafts not yet persisted.
@@ -2118,8 +2119,17 @@ export function createMethodEditorController(
         return null;
       }
 
-      const configuration = prepared ? parsed.configuration
+      let configuration = prepared ? parsed.configuration
         : preserveManualCopyCalibration(parsed.configuration, base, state.fields);
+      if (input.omitCalibrationResponses) {
+        if (prepared || hasSamplePreparation(base.sampleTemplate) || hasSamplePreparation(configuration.sampleTemplate) ||
+          (configuration.methodType !== 'ScanningQuant' && configuration.methodType !== 'WavelengthQuant') || !configuration.calibration) {
+          store.setState({ actionError: '此方法不能在另存时清除标准响应。请保留标准响应后重试。' });
+          return null;
+        }
+        configuration = { ...configuration, calibration: { ...configuration.calibration,
+          standards: configuration.calibration.standards.map(standard => ({ ...standard, response: null })) } };
+      }
       // After uncertain transport, only repeat the original request; never use later edits.
       const copy: CreateMethodPayload = {
         requestId: crypto.randomUUID(), name: parsed.name, description: parsed.description,
@@ -2311,6 +2321,10 @@ export function createMethodEditorController(
     saveAsNewDraft,
     saveMethodCopy,
     hasPendingPreparedSampleCopy: () => hasSamplePreparation(pendingOrdinaryCopy?.payload.configuration.sampleTemplate),
+    hasPendingOrdinaryQuantCopy: () => {
+      const configuration = pendingOrdinaryCopy?.payload.configuration;
+      return !!configuration && isQuant(configuration.methodType) && !hasSamplePreparation(configuration.sampleTemplate);
+    },
   };
 }
 

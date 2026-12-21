@@ -177,4 +177,62 @@ public sealed partial class MethodApiTests
         Assert.Equal(HttpStatusCode.BadRequest, publication.StatusCode);
         Assert.Equal((0, 0), await fixture.CountPublicationRowsAsync(id));
     }
+
+    [FolderDeleteAcceptanceFact]
+    public async Task OrdinaryQuantCopyMayOmitResponsesAndPreserveStandardState()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = fixture.CreateClient();
+        var pairs = new List<(Guid SourceId, JsonObject Source, Guid CopyId, JsonObject Copy)>();
+        foreach (var discrete in new[] { false, true })
+        {
+            var kind = discrete ? "WavelengthQuant" : "ScanningQuant";
+            var standards = new[] { Std("1.000", "4.000000000000000000000000001"), Std("2", "8.00"), Std("3", "9.00", true) };
+            object config = CalibrationConfig(standards);
+            if (discrete)
+            {
+                var wave = new[] { new DiscreteQuantRow(Guid.NewGuid(), 562), new DiscreteQuantRow(Guid.NewGuid(), 650) };
+                config = DiscreteQuantConfig(wave, wave[0].Id, Bindings(baseline1: wave[1].Id, baseline: "OnePoint"), config);
+            }
+            using var seed = await client.PostAsJsonAsync(MethodsUrl,
+                new { requestId = Guid.NewGuid(), name = "Source " + kind, configuration = config });
+            Assert.Equal(HttpStatusCode.Created, seed.StatusCode);
+            var source = (await seed.Content.ReadFromJsonAsync<JsonObject>())!;
+            var sourceId = source["methodId"]!.GetValue<Guid>();
+            var projected = source["configuration"]!.DeepClone();
+            foreach (var entry in projected["calibration"]!["standards"]!.AsArray()) entry!["response"] = null;
+            var request = new {
+                requestId = Guid.NewGuid(), name = "Copy " + kind, configuration = projected,
+                scanningQuantDecimalText = source["scanningQuantDecimalText"], wavelengthDecimalText = source["wavelengthDecimalText"],
+                origin = new { operation = "SaveAs", sourceMethodId = sourceId, sourceDraftVersion = 1L },
+            };
+            using var post = await client.PostAsJsonAsync(MethodsUrl, request);
+            Assert.True(post.StatusCode == HttpStatusCode.Created, kind + ": " + await post.Content.ReadAsStringAsync());
+            var copy = (await post.Content.ReadFromJsonAsync<JsonObject>())!;
+            var copyId = copy["methodId"]!.GetValue<Guid>();
+            Assert.NotEqual(sourceId, copyId);
+            var expected = projected.DeepClone();
+            var actual = copy["configuration"]!.DeepClone();
+            foreach (var entry in expected["calibration"]!["standards"]!.AsArray()) entry!.AsObject().Remove("response");
+            Assert.All(actual["calibration"]!["standards"]!.AsArray(), entry => {
+                Assert.Null(entry!["response"]);
+                entry!.AsObject().Remove("response");
+            });
+            Assert.True(JsonNode.DeepEquals(expected, actual), kind);
+            Assert.True(copy["configuration"]!["calibration"]!["standards"]![2]!["excluded"]!.GetValue<bool>());
+            using var replay = await client.PostAsJsonAsync(MethodsUrl, request);
+            Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
+            Assert.True(JsonNode.DeepEquals(copy, await replay.Content.ReadFromJsonAsync<JsonObject>()));
+            pairs.Add((sourceId, source, copyId, copy));
+        }
+        await using var reopened = await fixture.ReopenAsync();
+        using var fresh = reopened.CreateClient();
+        foreach (var (sourceId, source, copyId, copy) in pairs)
+        {
+            Assert.True(JsonNode.DeepEquals(source["configuration"], (await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{sourceId}"))!["configuration"]));
+            Assert.True(JsonNode.DeepEquals(copy["configuration"], (await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{copyId}"))!["configuration"]));
+            Assert.Single(await fixture.ReadDraftVersionsAsync(sourceId));
+            Assert.Single(await fixture.ReadDraftVersionsAsync(copyId));
+        }
+    }
 }

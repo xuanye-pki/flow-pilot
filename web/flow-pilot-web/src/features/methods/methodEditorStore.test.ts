@@ -1060,6 +1060,30 @@ describe('methodEditorStore', () => {
       expect(saveDraft).not.toHaveBeenCalled();
       expect(source.configuration).toMatchObject({ calibration });
 
+      controller.setField('sampleTemplate', template);
+      const responses = [{ rowId: b, response: '8.1000', excluded: true }, { rowId: a, response: '4.0000', excluded: false }];
+      controller.setField('calibration', { ...original, type: 'MultiStandard', standards: responses, controlTolerance: 'not valid' });
+      expect(await controller.saveMethodCopy({ ...copyInput, omitCalibrationResponses: true })).toBeNull();
+      expect(create).toHaveBeenCalledTimes(3);
+      controller.setField('calibration', { ...original, type: 'MultiStandard', standards: responses });
+      expect(await controller.saveMethodCopy({ ...copyInput, omitCalibrationResponses: false })).not.toBeNull();
+      const normal = create.mock.calls[3]![0].configuration;
+      if (normal.methodType !== 'ScanningQuant' && normal.methodType !== 'WavelengthQuant') throw new Error('Expected Quant');
+      expect(normal.calibration?.standards).toEqual(expect.arrayContaining(responses));
+      create.mockRejectedValueOnce(new Error('response interrupted'));
+      expect(await controller.saveMethodCopy({ ...copyInput, omitCalibrationResponses: true })).toBeNull();
+      const omitted = create.mock.calls[4]![0];
+      expect(omitted).not.toHaveProperty('omitCalibrationResponses');
+      expect(omitted.configuration).toEqual({ ...normal, calibration: { ...normal.calibration,
+        standards: normal.calibration!.standards.map(row => ({ ...row, response: null })),
+      } });
+      expect(controller.hasPendingOrdinaryQuantCopy()).toBe(true);
+      controller.setField('calibration', original);
+      expect(await controller.saveMethodCopy({ ...copyInput, omitCalibrationResponses: false })).not.toBeNull();
+      expect(create.mock.calls[5]![0]).toEqual(omitted);
+      expect(source.configuration).toMatchObject({ calibration });
+      expect(saveDraft).not.toHaveBeenCalled();
+
       create.mockClear();
       const origin = { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: source.draftVersion } as const;
       const draft = readMethodLibraryClone(source);
