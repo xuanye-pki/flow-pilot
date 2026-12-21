@@ -494,6 +494,70 @@ describe('C1 method-library navigation and inspection', () => {
     expect(api.create).not.toHaveBeenCalled();
   }, 15_000);
 
+  it('reaches the 26th clone source without search and holds its identity and staged destination across filtering', async () => {
+    const user = userEvent.setup();
+    const methods = Array.from({ length: 26 }, (_, i) => ({
+      ...scan, name: `Clone source ${String(i + 1).padStart(2, '0')}`, methodId: `source-${i + 1}`, methodCode: `M-${i + 1}`,
+    }));
+    const { api, newMethod } = setup(details, true, methods);
+    await screen.findByRole('button', { name: '打开 Clone source 01' });
+    await user.click(screen.getByRole('button', { name: '新建方法' }));
+    const d = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    await user.click(d.getByRole('button', { name: '克隆现有方法' }));
+    const list = within(d.getByRole('list', { name: '克隆来源' }));
+    expect(await list.findByRole('button', { name: /Clone source 25/u })).toBeVisible();
+    expect(list.queryByRole('button', { name: /Clone source 26/u })).not.toBeInTheDocument();
+    const detailsRead = vi.mocked(api.getMethod).mock.calls.length;
+    const next = d.getByRole('button', { name: '下一页克隆来源' });
+    next.focus();
+    await user.keyboard('{Enter}');
+    const last = await list.findByRole('button', { name: /Clone source 26/u });
+    expect(api.getMethod).toHaveBeenCalledTimes(detailsRead);
+    await waitFor(() => expect(last).toHaveFocus());
+    await user.keyboard('{Enter}');
+    const name = d.getByRole('textbox', { name: '方法名称' });
+    await user.clear(name);
+    await user.type(name, 'New clone outside the filter');
+    await user.click(d.getByRole('checkbox', { name: '在所选目录下新建文件夹' }));
+    await user.type(d.getByRole('textbox', { name: '新文件夹名称' }), 'Staged clone folder');
+    await user.type(d.getByRole('textbox', { name: '搜索来源方法' }), 'Clone source 01');
+    expect(await list.findByRole('button', { name: /Clone source 01/u })).not.toHaveAttribute('aria-pressed', 'true');
+    expect(d.getByText(/来源：Clone source 26/u)).toBeVisible();
+    expect(name).toHaveValue('New clone outside the filter');
+    expect(d.getByRole('textbox', { name: '新文件夹名称' })).toHaveValue('Staged clone folder');
+    await user.click(d.getByRole('button', { name: '克隆并打开编辑器' }));
+    expect(newMethod).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      name: 'New clone outside the filter',
+      origin: { operation: 'Clone', sourceMethodId: 'source-26', sourceDraftVersion: 1 },
+      newFolder: { name: 'Staged clone folder', parentFolderId: null },
+    }));
+    expect(api.create).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it('returns to the last available clone page after the result set shrinks', async () => {
+    const user = userEvent.setup();
+    const methods = Array.from({ length: 26 }, (_, i) => ({
+      ...scan, name: `Clone source ${String(i + 1).padStart(2, '0')}`, methodId: `source-${i + 1}`, methodCode: `M-${i + 1}`,
+    }));
+    const { api, client } = setup(details, true, methods);
+    await screen.findByRole('button', { name: '打开 Clone source 01' });
+    await user.click(screen.getByRole('button', { name: '新建方法' }));
+    const d = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    await user.click(d.getByRole('button', { name: '克隆现有方法' }));
+    const sources = within(d.getByRole('list', { name: '克隆来源' }));
+    await sources.findByRole('button', { name: /Clone source 25/u });
+    await user.click(d.getByRole('button', { name: '下一页克隆来源' }));
+    expect(await sources.findByRole('button', { name: /Clone source 26/u })).toBeVisible();
+    const lastRead = vi.mocked(api.getMethod).mock.calls.length;
+    methods.pop();
+    await act(async () => { await client.invalidateQueries({ queryKey: ['methods', 'list', 'clone-sources'] }); });
+    expect(await sources.findByRole('button', { name: /Clone source 01/u })).toBeVisible();
+    expect(sources.queryByRole('button', { name: /Clone source 26/u })).not.toBeInTheDocument();
+    expect(vi.mocked(api.getMethod)).toHaveBeenCalledTimes(lastRead);
+    expect(d.getByRole('button', { name: '克隆并打开编辑器' })).toBeDisabled();
+    expect(api.create).not.toHaveBeenCalled();
+  }, 15_000);
+
   it('moves focus within enabled clone sources without selecting or fetching until keyboard activation', async () => {
     const user = userEvent.setup();
     const first = { ...scan, methodId: 'first', name: 'A Scan', methodCode: 'M-010' };

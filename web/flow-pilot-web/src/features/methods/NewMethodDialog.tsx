@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, FormControlLabel,
   FormLabel, IconButton, List, ListItemButton, Radio, RadioGroup, Stack, TextField, ToggleButton,
@@ -26,6 +26,8 @@ interface NewMethodDialogProps {
   hasFolders: boolean;
 }
 
+const cloneSourcePageSize = 25;
+
 // Nothing is persisted here; a new method and any requested folder are created on the first draft save.
 export function NewMethodDialog({
   api, initialSource, onClose, onCreate, folders, currentFolder: openingFolder, hasFolders,
@@ -35,6 +37,11 @@ export function NewMethodDialog({
   const [model, setModel] = useState<typeof scanModels[number]>(nativeScanModel);
   const [source, setSource] = useState<WavelengthScanMethodSummary | undefined>(initialSource);
   const [sourceSearch, setSourceSearch] = useState('');
+  const [sourcePage, setSourcePage] = useState(0);
+  const [hasPagedSources, setHasPagedSources] = useState(false);
+  const cloneSourcesRef = useRef<HTMLUListElement>(null);
+  const clonePageFocus = useRef<HTMLButtonElement | null>(null);
+  const queryText = sourceSearch.trim();
   const [blankName, setBlankName] = useState<string>();
   const [blankDescription, setBlankDescription] = useState('');
   const [cloneName, setCloneName] = useState(initialSource ? copyName(initialSource.name) : '');
@@ -48,10 +55,26 @@ export function NewMethodDialog({
   const [newFolderName, setNewFolderName] = useState('');
 
   const cloneList = useQuery({
-    queryKey: ['methods', 'list', 'clone-sources', sourceSearch.trim()],
-    queryFn: () => api.browseLibrary!({ Query: sourceSearch.trim() || undefined, PageSize: 25 }),
+    queryKey: ['methods', 'list', 'clone-sources', queryText, sourcePage],
+    queryFn: () => api.browseLibrary!({ Query: queryText || undefined, Page: sourcePage, PageSize: cloneSourcePageSize }),
     enabled: mode === 'clone' && !!api.browseLibrary,
   });
+  const sourceTotal = cloneList.isSuccess ? cloneList.data.totalCount : undefined;
+  const lastSourcePage = sourceTotal === undefined ? undefined : Math.max(0, Math.ceil(sourceTotal / cloneSourcePageSize) - 1);
+  useEffect(() => {
+    if (mode === 'clone' && lastSourcePage !== undefined && sourcePage > lastSourcePage)
+      setSourcePage(lastSourcePage);
+  }, [mode, sourcePage, lastSourcePage]);
+  useEffect(() => {
+    if (cloneSourcesRef.current) cloneSourcesRef.current.scrollTop = 0;
+  }, [sourcePage, queryText]);
+  useEffect(() => {
+    if (mode !== 'clone' || cloneList.isFetching || !cloneList.isSuccess || sourcePage > (lastSourcePage ?? 0)) return;
+    const from = clonePageFocus.current;
+    clonePageFocus.current = null;
+    if (from && document.activeElement === from)
+      cloneSourcesRef.current?.querySelector<HTMLElement>('[data-clone-source]:not([aria-disabled="true"]):not(:disabled)')?.focus();
+  }, [mode, sourcePage, lastSourcePage, cloneList.isFetching, cloneList.isSuccess]);
   const persisted = useQuery({
     queryKey: ['methods', 'clone-source', source?.methodId, source?.draftVersion],
     queryFn: () => api.getMethod(source!.methodId), enabled: mode === 'clone' && !!source,
@@ -173,10 +196,16 @@ export function NewMethodDialog({
             </Typography>}
           </> : <>
             <TextField label="搜索来源方法" size="small" value={sourceSearch}
-              onChange={event => setSourceSearch(event.target.value)}
+              onChange={event => {
+                if (event.target.value.trim() !== queryText) {
+                  clonePageFocus.current = null;
+                  setSourcePage(0);
+                }
+                setSourceSearch(event.target.value);
+              }}
               onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }} />
             {cloneList.isError && <Alert severity="error" action={<Button onClick={() => void cloneList.refetch()}>重试</Button>}>加载克隆来源失败。</Alert>}
-            <List dense disablePadding aria-label="克隆来源" onKeyDown={moveCloneSourceFocus}
+            <List ref={cloneSourcesRef} dense disablePadding aria-label="克隆来源" onKeyDown={moveCloneSourceFocus}
               sx={{ flex: 1, minHeight: 0, overflow: 'auto', border: 1, borderColor: 'divider' }}>
               {cloneList.data?.items.map(({ method, instrumentModel }) => {
                 const unavailableReason = methodLibraryCloneUnavailableReason(method.methodType);
@@ -198,7 +227,28 @@ export function NewMethodDialog({
               {cloneList.isSuccess && cloneList.data.items.length === 0 &&
                 <Typography component="li" variant="body2" sx={{ p: 1 }}>没有匹配的方法。</Typography>}
             </List>
-            {(cloneList.data?.totalCount ?? 0) > 25 && <Typography variant="caption">显示前 25 项，可按名称或编号缩小范围。</Typography>}
+            {(hasPagedSources || (lastSourcePage ?? 0) > 0 || cloneList.isFetching) &&
+              <Stack component="nav" aria-label="克隆来源分页" direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                <Button size="small" type="button" aria-label="上一页克隆来源" aria-disabled={sourcePage === 0 || cloneList.isFetching}
+                  onClick={event => {
+                    if (sourcePage === 0 || cloneList.isFetching) return;
+                    clonePageFocus.current = event.detail === 0 ? event.currentTarget : null;
+                    setSourcePage(sourcePage - 1);
+                  }}>上一页</Button>
+                <Typography variant="caption" aria-live="polite">
+                  {sourceTotal === undefined || sourcePage > (lastSourcePage ?? 0) ? `第 ${sourcePage + 1} 页`
+                    : sourceTotal === 0 ? "0 / 0"
+                    : `${sourcePage * cloneSourcePageSize + 1}–${Math.min((sourcePage + 1) * cloneSourcePageSize, sourceTotal)} / ${sourceTotal}`}
+                </Typography>
+                <Button size="small" type="button" aria-label="下一页克隆来源"
+                  aria-disabled={lastSourcePage === undefined || sourcePage >= lastSourcePage || cloneList.isFetching}
+                  onClick={event => {
+                    if (lastSourcePage === undefined || sourcePage >= lastSourcePage || cloneList.isFetching) return;
+                    clonePageFocus.current = event.detail === 0 ? event.currentTarget : null;
+                    setHasPagedSources(true);
+                    setSourcePage(sourcePage + 1);
+                  }}>下一页</Button>
+              </Stack>}
             {source && !cloneList.data?.items.some(({ method }) => method.methodId === source.methodId) &&
               <Typography variant="caption" sx={{ overflowWrap: 'anywhere' }}>来源：{source.name} · 草稿 r{source.draftVersion}</Typography>}
             {needsThermalFields && <Alert severity="warning">旧版方法缺少部分阶段参数，请在新草稿补齐空白项后再保存。</Alert>}
