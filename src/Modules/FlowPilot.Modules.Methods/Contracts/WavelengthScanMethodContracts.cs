@@ -189,7 +189,20 @@ public sealed record CreateMethodDraftRequest(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThermalDecimalText? ThermalDecimalText = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SipperDecimalText? SipperDecimalText = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AutoSamplerDecimalText? AutoSamplerDecimalText = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PeltierDecimalText? PeltierDecimalText = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PeltierDecimalText? PeltierDecimalText = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodPreparedCalibrationEdit>? PreparedCalibrationEdits = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodPreparedQuantEdits? PreparedQuantEdits = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodPreparedCalibrationModelEdits? PreparedCalibrationModelEdits = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodPreparedWorkingCopySettingsEdits? PreparedWorkingCopySettingsEdits = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodPreparedCalibrationEdit>? PreparedCalibrationAppends = null);
+
+// Copy intent only. Values come from the ordinary typed, validated configuration and exact optical companions.
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record MethodPreparedQuantEdits(
+    [property: JsonRequired] bool EditComponentName,
+    [property: JsonRequired] bool EditScanStart,
+    [property: JsonRequired] bool EditScanEnd,
+    [property: JsonRequired] IReadOnlyList<Guid> WavelengthIds);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MethodDraftOrigin(
@@ -295,7 +308,18 @@ public sealed record Lambda35PeakCapabilities(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ScanPeakThresholdPairVersion = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantDissolvedSolidCloneVersion = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantDissolvedAndDilutionCloneVersion = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantPreparedSampleSaveAsVersion = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantPreparedSampleSaveAsVersion = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantPreparedCalibrationSaveAsVersion = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantManualConcentrationCopyVersion = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantManualDormantCopyVersion = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantPreparedQuantFieldsSaveAsVersion = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantPreparedCompositionSaveAsVersion = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantPreparedStandardControlSaveAsVersion = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantPreparedWorkingCopySaveAsVersion = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantPreparedWorkingCopySettingsVersion = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantPreparedCalibrationAppendVersion = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantPreparedWaveAnalysisVersion = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantManualDormantAnalyteSaveAsVersion = null);
 
 public sealed record ReferenceScanSpeed(
     decimal SpeedNmPerMin,
@@ -324,7 +348,7 @@ public interface IWavelengthScanMethods
     Task<IReadOnlyList<WavelengthScanMethodSummary>> ListAsync(string? query = null, CancellationToken ct = default);
     Task<MethodLibraryPage> BrowseLibraryAsync(MethodLibraryQuery query, MethodVerifiedPrincipal? owner, CancellationToken ct = default);
     Task<bool> SetFavoriteAsync(Guid methodId, MethodVerifiedPrincipal owner, bool isFavorite, CancellationToken ct = default);
-    Task<CreateWavelengthScanMethodResult> CreateAsync(CreateMethodDraftRequest request, CancellationToken ct = default, string? updatedBy = null, MethodVerifiedPrincipal? principal = null, MethodPreparationSupport preparationSupport = MethodPreparationSupport.None, bool allowPeakThresholdPair = false, bool allowPreparedSampleSaveAs = false);
+    Task<CreateWavelengthScanMethodResult> CreateAsync(CreateMethodDraftRequest request, CancellationToken ct = default, string? updatedBy = null, MethodVerifiedPrincipal? principal = null, MethodPreparationSupport preparationSupport = MethodPreparationSupport.None, bool allowPeakThresholdPair = false, int preparedCopyVersion = 0, bool manualDormantCopy = false);
     Task<WavelengthScanMethodDetail?> ReadCreateReceiptAsync(Guid requestId, MethodVerifiedPrincipal principal, CancellationToken ct = default);
     Task<WavelengthScanMethodDetail?> GetMethodAsync(Guid methodId, CancellationToken ct = default);
     Task<SaveWavelengthScanMethodDraftResult> SaveDraftAsync(Guid methodId, SaveMethodDraftRequest request, CancellationToken ct = default, string? updatedBy = null, MethodPreparationSupport preparationSupport = MethodPreparationSupport.None, bool allowPeakThresholdPair = false);

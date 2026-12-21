@@ -86,6 +86,18 @@ describe('ordinary Save As source folder', () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])('shows only the dormant fields supported by the current copy scope (analyte: %s)', async includeManualDormantAnalyte => {
+    const { onSave } = fixture(vi.fn(async () => detail), { manualDormantCopy: true, includeManualDormantAnalyte });
+    await screen.findByRole('button', { name: /方法库 \/ 旧目录/u });
+    const helper = screen.getByText(/保留已保存的手工浓度及停用制备数据/u);
+    if (includeManualDormantAnalyte) expect(helper).toHaveTextContent('分析物名称和当前校准类型启用的系数');
+    else {
+      expect(helper).not.toHaveTextContent('分析物名称');
+      expect(helper).toHaveTextContent('当前校准类型启用的因子，或斜率和截距');
+    }
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
   it('can retry the frozen prepared request without looking up the source or destination', async () => {
     const getMethod = vi.fn<MethodApiClient['getMethod']>().mockRejectedValue(new Error('Source unavailable'));
     const { user, api, onSave } = fixture(getMethod, { preparedSampleOnly: true, retryOriginal: true });

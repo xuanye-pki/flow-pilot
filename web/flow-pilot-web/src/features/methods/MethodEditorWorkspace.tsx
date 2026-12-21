@@ -48,7 +48,7 @@ import { MethodPeltierSection } from './MethodPeltierSection';
 import { MethodAccessoriesSection } from './MethodAccessoriesSection';
 import { MethodSampleInfoSection } from './MethodSampleInfoSection';
 import { MethodSampleDisplayWorkspace } from './MethodSampleDisplayWorkspace';
-import { appendOrdinarySampleMember, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, SAMPLE_PATH, samplePreparationCopyUnavailable, supportsDilutionPreparation, usesPreparedConcentration } from './methodSampleTemplate';
+import { appendOrdinarySampleMember, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isCleanManualConcentration, isManualDormantConcentration, SAMPLE_PATH, samplePreparationCopyUnavailable, supportsDilutionPreparation, usesPreparedConcentration } from './methodSampleTemplate';
 import { WavelengthProgramPreview, WavelengthProgramSection, type WavelengthBatchDraft } from './WavelengthProgramSection';
 import { wavelengthPath } from './wavelengthProgram';
 import { TimeDriveSchedulePreview, TimeDriveSection } from './TimeDriveSection';
@@ -422,6 +422,15 @@ export function MethodEditorWorkspace({
   const invalidResizeSampler = legacyAutoSampler?.enabled && !activeSamplerLayout?.positions.length;
   const preparationPresent = hasSamplePreparation(fields.sampleTemplate);
   const copyPreparation = preparationPresent || hasSamplePreparation(detail.configuration.sampleTemplate);
+  const copySource = detail.configuration;
+  const explicitPreparedLevel = !unsaved && capabilities.quantPreparedWorkingCopySaveAsVersion === 6 &&
+    capabilities.quantPreparedWorkingCopySettingsVersion === 1 && usesPreparedConcentration(copySource.sampleTemplate) &&
+    (copySource.methodType === 'ScanningQuant' || copySource.methodType === 'WavelengthQuant') &&
+    !!copySource.calibration && copySource.calibration.type !== 'SingleStandard';
+  const preparedResponseCopyIds = !unsaved && capabilities.quantPreparedCalibrationSaveAsVersion === 2 &&
+    usesPreparedConcentration(copySource.sampleTemplate) &&
+    (copySource.methodType === 'ScanningQuant' || copySource.methodType === 'WavelengthQuant')
+    ? new Set(copySource.calibration?.standards.map(({ rowId }) => rowId)) : undefined;
   const preparedCopyUnavailable = copyPreparation && !controller.hasPendingPreparedSampleCopy()
     ? ordinaryPreparedSaveAsUnavailableReason(state) : undefined;
   const preparedCopyReasonId = `prepared-copy-reason-${detail.methodId}`;
@@ -927,7 +936,8 @@ export function MethodEditorWorkspace({
             {section === 'calibration' && calibration && <MethodCalibrationSection value={calibration}
               inputRef={setFieldRef} feedback={fieldFeedback} onChange={next => controller.setField('calibration', next)}
               template={fields.sampleTemplate} units={concentrationUnit} preview={calibrationResult?.calibrationPreview} previewReady={!!currentCalibration}
-              effective={calibrationResult?.effectiveSampleConcentrations ?? undefined} />}
+              effective={calibrationResult?.effectiveSampleConcentrations ?? undefined} preserveEmptyResponseIds={preparedResponseCopyIds}
+              explicitPreparedLevel={explicitPreparedLevel} />}
             {thermal && section === 'acquisition' && (
               <FormSection title="热变性 · 采集参数">
                 <FormGrid>
@@ -1290,7 +1300,16 @@ export function MethodEditorWorkspace({
       </Dialog>
       {copyOpen && methodFolderApi && <SaveMethodCopyDialog api={methodFolderApi} detail={detail} open={visible}
         firstSaveDestination={unsaved ? firstSaveDestination : undefined}
-        preparedSampleOnly={copyPreparation && !unsaved} retryOriginal={controller.hasPendingPreparedSampleCopy()}
+        manualDormantCopy={!unsaved && isManualDormantConcentration(copySource.sampleTemplate)}
+        includeManualDormantAnalyte={copySource.methodType === 'WavelengthQuant' && capabilities.quantManualDormantAnalyteSaveAsVersion === 1}
+        preparedSampleOnly={copyPreparation && !unsaved && !isCleanManualConcentration(copySource.sampleTemplate) &&
+          !isManualDormantConcentration(copySource.sampleTemplate)}
+        includePreparedCalibration={Boolean(preparedResponseCopyIds?.size)}
+        includePreparedQuant={capabilities.quantPreparedQuantFieldsSaveAsVersion === 3}
+        includePreparedComposition={capabilities.quantPreparedCompositionSaveAsVersion === 4}
+        includePreparedStandardControl={capabilities.quantPreparedStandardControlSaveAsVersion === 5}
+        includePreparedWorkingCopy={capabilities.quantPreparedWorkingCopySaveAsVersion === 6}
+        retryOriginal={controller.hasPendingPreparedSampleCopy()}
         workingName={fields.name} workingDescription={fields.description} busy={busy === 'saveAsNew'} error={state.actionError}
         onClose={() => setCopyOpen(false)} onSave={input => {
           if (unsaved) {

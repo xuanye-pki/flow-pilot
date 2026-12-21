@@ -861,6 +861,11 @@ export interface components {
       sipperDecimalText?: null | components["schemas"]["SipperDecimalText"];
       autoSamplerDecimalText?: null | components["schemas"]["AutoSamplerDecimalText"];
       peltierDecimalText?: null | components["schemas"]["PeltierDecimalText"];
+      preparedCalibrationEdits?: null | components["schemas"]["MethodPreparedCalibrationEdit"][];
+      preparedQuantEdits?: null | components["schemas"]["MethodPreparedQuantEdits"];
+      preparedCalibrationModelEdits?: null | components["schemas"]["MethodPreparedCalibrationModelEdits"];
+      preparedWorkingCopySettingsEdits?: null | components["schemas"]["MethodPreparedWorkingCopySettingsEdits"];
+      preparedCalibrationAppends?: null | components["schemas"]["MethodPreparedCalibrationEdit"][];
     };
     CreateMethodFolderRequest: {
       name: null | string;
@@ -1096,6 +1101,17 @@ export interface components {
       quantDissolvedSolidCloneVersion?: null | number;
       quantDissolvedAndDilutionCloneVersion?: null | number;
       quantPreparedSampleSaveAsVersion?: null | number;
+      quantPreparedCalibrationSaveAsVersion?: null | number;
+      quantManualConcentrationCopyVersion?: null | number;
+      quantManualDormantCopyVersion?: null | number;
+      quantPreparedQuantFieldsSaveAsVersion?: null | number;
+      quantPreparedCompositionSaveAsVersion?: null | number;
+      quantPreparedStandardControlSaveAsVersion?: null | number;
+      quantPreparedWorkingCopySaveAsVersion?: null | number;
+      quantPreparedWorkingCopySettingsVersion?: null | number;
+      quantPreparedCalibrationAppendVersion?: null | number;
+      quantPreparedWaveAnalysisVersion?: null | number;
+      quantManualDormantAnalyteSaveAsVersion?: null | number;
     };
     Lambda35PeakMeasurementModeCapability: {
       value: string;
@@ -1371,6 +1387,57 @@ export interface components {
       description?: null | string;
       routine?: null | components["schemas"]["RoutinePeltierSettings"];
       ptck?: null | components["schemas"]["PtckPeltierSettings"];
+    };
+    MethodPreparedCalibrationEdit: {
+      rowId: string;
+      response: null | string;
+      excluded: boolean;
+    };
+    MethodPreparedCalibrationModelEdits: {
+      editCurveType: boolean;
+      editForceZero: boolean;
+      editStandardLevel: boolean;
+      editFactor: boolean;
+      editSlope: boolean;
+      editIntercept: boolean;
+    };
+    MethodPreparedCalibrationSettingsEdits: {
+      editType: boolean;
+      editR2Limit: boolean;
+      editStandardTolerance: boolean;
+      editControlTolerance: boolean;
+    };
+    MethodPreparedQuantEdits: {
+      editComponentName: boolean;
+      editScanStart: boolean;
+      editScanEnd: boolean;
+      wavelengthIds: string[];
+    };
+    MethodPreparedScanSettingsEdits: {
+      editInterval: boolean;
+      editSpeed: boolean;
+      editOrdinateMode: boolean;
+      editSignalStart: boolean;
+      editSignalEnd: boolean;
+      editBaselineMode: boolean;
+      editBasePoint1: boolean;
+      editBasePoint2: boolean;
+    };
+    MethodPreparedWaveAnalysisEdits: {
+      editBaselineMode: boolean;
+      editBasePoint1: boolean;
+      editBasePoint2: boolean;
+      editOrdinateMode: boolean;
+      editSignalEnd: boolean;
+    };
+    MethodPreparedWavelengthSettingsEdits: {
+      editAnalyticalWavelengthId: boolean;
+      analysis?: null | components["schemas"]["MethodPreparedWaveAnalysisEdits"];
+    };
+    MethodPreparedWorkingCopySettingsEdits: {
+      calibration?: null | components["schemas"]["MethodPreparedCalibrationSettingsEdits"];
+      scan?: null | components["schemas"]["MethodPreparedScanSettingsEdits"];
+      wavelength?: null | components["schemas"]["MethodPreparedWavelengthSettingsEdits"];
     };
     MethodProcessingConfiguration: {
       preProcessChain: components["schemas"]["MethodProcessingStep"][];
@@ -4498,6 +4565,7 @@ export interface operations {
         "X-FlowPilot-Quant-Preparation"?: string;
         "X-FlowPilot-Quant-Dilution"?: string;
         "X-FlowPilot-Prepared-Sample-Save-As"?: string;
+        "X-FlowPilot-Manual-Dormant-Copy"?: string;
       };
       path?: never;
       cookie?: never;

@@ -298,6 +298,17 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             QuantDissolvedSolidCloneVersion = 1,
             QuantDissolvedAndDilutionCloneVersion = 1,
             QuantPreparedSampleSaveAsVersion = 1,
+            QuantPreparedCalibrationSaveAsVersion = 2,
+            QuantManualConcentrationCopyVersion = 1,
+            QuantManualDormantCopyVersion = 1,
+            QuantPreparedQuantFieldsSaveAsVersion = 3,
+            QuantPreparedCompositionSaveAsVersion = 4,
+            QuantPreparedStandardControlSaveAsVersion = 5,
+            QuantPreparedWorkingCopySaveAsVersion = 6,
+            QuantPreparedWorkingCopySettingsVersion = 1,
+            QuantPreparedCalibrationAppendVersion = 1,
+            QuantPreparedWaveAnalysisVersion = 1,
+            QuantManualDormantAnalyteSaveAsVersion = 1,
         };
 
     public ReferenceScanProfile? GetReferenceScanProfile(string instrumentModel) =>
@@ -397,7 +408,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
 
     public async Task<CreateWavelengthScanMethodResult> CreateAsync(CreateMethodDraftRequest request, CancellationToken ct = default, string? updatedBy = null,
         MethodVerifiedPrincipal? principal = null, MethodPreparationSupport preparationSupport = MethodPreparationSupport.None,
-        bool allowPeakThresholdPair = false, bool allowPreparedSampleSaveAs = false)
+        bool allowPeakThresholdPair = false, int preparedCopyVersion = 0, bool manualDormantCopy = false)
     {
         if (request.Configuration is { SampleTemplate: { } template } &&
             MethodSamplePreparationRules.ClientIssue(template, preparationSupport) is { } unsupported)
@@ -412,6 +423,37 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         if (!allowPeakThresholdPair && configuration is { } submitted && MethodPeakThresholdPair.HasAny(submitted.Processing))
             return new(Issues: [PeakThresholdPairClientIssue]);
         var origin = request.Origin;
+        var quantEdits = request.PreparedQuantEdits;
+        var modelEdits = request.PreparedCalibrationModelEdits;
+        var settingsEdits = request.PreparedWorkingCopySettingsEdits;
+        var calibrationAppends = request.PreparedCalibrationAppends;
+        if (manualDormantCopy && (origin?.Operation is not ("Clone" or "SaveAs") || configuration is null ||
+            !IsManualDormantCopy(configuration) || preparedCopyVersion != 0 || request.PreparedCalibrationEdits is not null ||
+            quantEdits is not null || modelEdits is not null || settingsEdits is not null || calibrationAppends is not null))
+            return new(Issues: [new("origin", "MethodManualDormantCopyUnavailable",
+                "仅可使用独立的手工浓度复制请求保留已保存的停用制备数据。")]);
+        bool EligiblePreparedCopy() => origin?.Operation == "SaveAs" && configuration is not null &&
+            ClonePreparation(configuration) != MethodPreparationSupport.None;
+        if ((preparedCopyVersion == 6 || modelEdits is not null || settingsEdits is not null || calibrationAppends is not null) &&
+            (preparedCopyVersion != 6 || !EligiblePreparedCopy()))
+            return new(Issues: [new("configuration", "MethodPreparedWorkingCopyUnavailable",
+                "仅支持通过兼容客户端另存当前已启用制备的定量工作副本。")]);
+        if (preparedCopyVersion == 5 &&
+            (!EligiblePreparedCopy() || quantEdits is not null || request.PreparedCalibrationEdits is not null))
+            return new(Issues: [new("configuration", "MethodPreparedStandardControlCopyUnavailable",
+                "此另存仅带入样品制备输入，不能同时更改校准设置、响应或定量字段。")]);
+        if ((preparedCopyVersion != 6 && (preparedCopyVersion is 3 or 4) != (quantEdits is not null)) ||
+            (quantEdits is not null && !EligiblePreparedCopy()))
+            return new(Issues: [new("preparedQuantEdits", "MethodPreparedQuantCopyUnavailable",
+                "仅支持通过兼容客户端另存已启用制备的指定定量编辑，且必须明确提交修改范围。")]);
+        if (preparedCopyVersion is not (4 or 6) && quantEdits is not null && request.PreparedCalibrationEdits is not null)
+            return new(Issues: [new("preparedQuantEdits", "MethodPreparedQuantEditsCombinationUnavailable",
+                "暂不支持在同一次另存中同时提交定量和校准修改。")]);
+        if (request.PreparedCalibrationEdits is not null &&
+            (preparedCopyVersion is not (2 or 4 or 6) || !EligiblePreparedCopy()))
+            return new(Issues: [new("preparedCalibrationEdits", "MethodPreparedCalibrationCopyUnavailable",
+                "仅支持通过当前客户端另存已有的样品制备校准响应。")]);
+
         var newFolder = request.NewFolder is { } proposed ? proposed with { Name = proposed.Name?.Trim() } : null;
         // Legacy first-save receipt comparison requires the original JSON shape when no C5 options were supplied.
         object requestContent = principal is not null
@@ -419,6 +461,21 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             : origin is null && newFolder is null
             ? new { Name = name, Description = description, Configuration = configuration, request.FolderId, Actor = (string?)null }
             : new { Name = name, Description = description, Configuration = configuration, request.FolderId, Actor = (string?)null, Origin = origin, NewFolder = newFolder };
+        if (request.PreparedCalibrationEdits is { } explicitEdits)
+            requestContent = new { Draft = requestContent, PreparedCalibrationEdits = explicitEdits };
+        if (quantEdits is not null)
+            requestContent = new { Draft = requestContent, PreparedQuantEdits = quantEdits };
+        if (modelEdits is not null)
+            requestContent = new { Draft = requestContent, PreparedCalibrationModelEdits = modelEdits };
+        if (settingsEdits is not null)
+            requestContent = new { Draft = requestContent, PreparedWorkingCopySettingsEdits = settingsEdits };
+        if (calibrationAppends is not null)
+            requestContent = new { Draft = requestContent, PreparedCalibrationAppends = calibrationAppends };
+        // Later opt-ins must not match an older receipt with one intent removed.
+        if (preparedCopyVersion is 4 or 5 or 6)
+            requestContent = new { Draft = requestContent, PreparedSaveAsVersion = preparedCopyVersion };
+        if (manualDormantCopy)
+            requestContent = new { Draft = requestContent, ManualDormantCopyVersion = 1 };
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
@@ -460,7 +517,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             return new(Issues: validation.Issues);
 
         // Legacy producers may omit exact numeric companions on ordinary saves. This
-        // new copy operation requires all of the same typed optical values to be proven.
+        // protected copy operations require all of the same typed optical values to be proven.
         var preparedCopyPrecision = configuration switch
         {
             ScanningQuantMethodConfiguration => request.ScanningQuantDecimalText is not null,
@@ -468,7 +525,8 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             _ => false,
         };
         var destination = await PrepareCreationAsync(connection, transaction, request.FolderId, newFolder, origin,
-            configuration, preparationSupport, allowPeakThresholdPair, allowPreparedSampleSaveAs, preparedCopyPrecision, ct);
+            configuration, preparationSupport, allowPeakThresholdPair, preparedCopyVersion, preparedCopyPrecision,
+            request.PreparedCalibrationEdits, quantEdits, modelEdits, settingsEdits, calibrationAppends, manualDormantCopy, ct);
         if (destination.Error is { } error) return error;
         configuration = destination.ExactSource ?? configuration;
 

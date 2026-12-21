@@ -326,6 +326,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(screen.getByRole('button', { name: '打开 方法库' }));
     await user.click(await screen.findByRole('button', { name: '新建方法' }));
     const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    await user.clear(dialog.getByRole('textbox', { name: '方法名称' }));
     await user.type(dialog.getByRole('textbox', { name: '方法名称' }), '样品组草稿');
     await user.click(dialog.getByRole('button', { name: '创建并打开编辑器' }));
     const panel = await screen.findByRole('tabpanel', { name: /样品组草稿/u });
@@ -371,6 +372,7 @@ describe('Method Library and Editor Workspaces', () => {
       await user.click(screen.getByRole('button', { name: '打开 方法库' }));
       await user.click(await screen.findByRole('button', { name: '新建方法' }));
       const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
+      await user.clear(dialog.getByRole('textbox', { name: '方法名称' }));
       await user.type(dialog.getByRole('textbox', { name: '方法名称' }), name);
       await user.click(dialog.getByRole('button', { name: '创建并打开编辑器' }));
       const editor = within(await screen.findByRole('tabpanel', { name: new RegExp(name, 'u') }));
@@ -541,6 +543,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(within(screen.getByRole('navigation', { name: '工作台活动栏' })).getByRole('button', { name: '打开 方法库' }));
     await user.click(await screen.findByRole('button', { name: '新建方法' }));
     const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    await user.clear(dialog.getByRole('textbox', { name: '方法名称' }));
     await user.type(dialog.getByRole('textbox', { name: '方法名称' }), '池架方法');
     await user.click(dialog.getByRole('button', { name: '创建并打开编辑器' }));
     const editor = () => within(screen.getByRole('tabpanel', { name: /池架方法/u }));
@@ -597,6 +600,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(screen.getByRole('button', { name: '新建方法' }));
     const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
     expect(dialog.getByRole('status')).toHaveTextContent('方法库 / 区域 / 质控');
+    await user.clear(dialog.getByRole('textbox', { name: '方法名称' }));
     await user.type(dialog.getByRole('textbox', { name: '方法名称' }), '嵌套目录方法');
     await user.type(dialog.getByRole('textbox', { name: '筛选文件夹路径' }), '不存在');
     expect(dialog.getByText('没有匹配的文件夹。')).toBeInTheDocument();
@@ -655,7 +659,8 @@ describe('Method Library and Editor Workspaces', () => {
     let dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
     expect(dialog.getAllByRole('radio')).toHaveLength(6);
     expect(dialog.queryByLabelText('仪器型号')).not.toBeInTheDocument();
-    expect(dialog.getByRole('button', { name: '创建并打开编辑器' })).toBeDisabled();
+    expect(dialog.getByRole('textbox', { name: '方法名称' })).toHaveValue('New_Scan');
+    expect(dialog.getByRole('button', { name: '创建并打开编辑器' })).toBeEnabled();
     await user.click(dialog.getByRole('button', { name: '取消' }));
     expect(api.create).not.toHaveBeenCalled();
 
@@ -663,6 +668,7 @@ describe('Method Library and Editor Workspaces', () => {
     dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
     expect(dialog.getByRole('radio', { name: 'Scanning quant' })).toBeEnabled();
     expect(dialog.getByRole('radio', { name: 'Time Drive' })).toBeEnabled();
+    await user.clear(dialog.getByRole('textbox', { name: '方法名称' }));
     await user.type(dialog.getByRole('textbox', { name: '方法名称' }), '首个扫描');
     await user.click(dialog.getByRole('button', { name: '创建并打开编辑器' }));
 
@@ -703,6 +709,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(screen.getByRole('button', { name: '新建方法' }));
     dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
     expect(dialog.getByRole('radio', { name: 'Scan' })).toBeChecked();
+    await user.clear(dialog.getByRole('textbox', { name: '方法名称' }));
     await user.type(dialog.getByRole('textbox', { name: '方法名称' }), '波长扫描');
     await user.click(dialog.getByRole('button', { name: '创建并打开编辑器' }));
     await user.click(within(screen.getByRole('tabpanel')).getByRole('button', { name: '保存草稿' }));
@@ -1060,6 +1067,7 @@ describe('Method Library and Editor Workspaces', () => {
     expect(f5()).toBe(true);
     await user.click(await active().findByRole('button', { name: '新建方法' }));
     const create = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    await user.clear(create.getByRole('textbox', { name: '方法名称' }));
     await user.type(create.getByRole('textbox', { name: '方法名称' }), 'F5 草稿');
     await user.click(create.getByRole('button', { name: '创建并打开编辑器' }));
     await user.click(await active().findByRole('button', { name: '保存草稿' }));
@@ -1091,6 +1099,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(screen.getByRole('button', { name: '打开 方法库' }));
     await user.click(await active().findByRole('button', { name: '新建方法' }));
     const create = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    await user.clear(create.getByRole('textbox', { name: '方法名称' }));
     await user.type(create.getByRole('textbox', { name: '方法名称' }), '校验路径');
     await user.click(create.getByRole('button', { name: '创建并打开编辑器' }));
     await user.click(await active().findByRole('button', { name: '采集' }));
@@ -1596,6 +1605,7 @@ describe('Method Library and Editor Workspaces', () => {
     expect(thermal()).toBeDisabled();
     expect(dialog.getByRole('radio', { name: 'Wavelength program' })).toBeChecked();
     expect(dialog.getByText(`Wavelength program：${offlineMessage}`)).toBeInTheDocument();
+    await user.clear(dialog.getByRole('textbox', { name: '方法名称' }));
     await user.type(dialog.getByRole('textbox', { name: '方法名称' }), '离线波长程序');
     await user.click(dialog.getByRole('button', { name: '创建并打开编辑器' }));
 
@@ -1621,6 +1631,7 @@ describe('Method Library and Editor Workspaces', () => {
     const createDialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
     expect(createDialog.getByRole('radio', { name: 'Wavelength program' })).toBeEnabled();
     expect(createDialog.getByRole('radio', { name: 'Time Drive' })).toBeEnabled();
+    await user.clear(createDialog.getByRole('textbox', { name: '方法名称' }));
     await user.type(createDialog.getByRole('textbox', { name: '方法名称' }), '透射率方法');
     await user.click(createDialog.getByRole('button', { name: '创建并打开编辑器' }));
 

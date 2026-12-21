@@ -1,9 +1,10 @@
 import { mockPagedMethodLibrary } from './methodLibraryTestFixture';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { MethodLibraryWorkspace } from './MethodLibraryWorkspace';
+import { methodFoldersKey } from './methodFolderUi';
 import type { MethodApiClient, MethodFolder, WavelengthScanMethodDetail, WavelengthScanMethodSummary } from './methodApi';
 
 const version = {
@@ -62,7 +63,7 @@ function setup(readDetails = details, canFavorite = true, methods = [dna, scan],
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   mockPagedMethodLibrary(api, row => readDetails(row).configuration.instrumentModel, canFavorite);
   render(<QueryClientProvider client={client}><MethodLibraryWorkspace api={api} onOpenMethod={open} onNewMethod={newMethod} /></QueryClientProvider>);
-  return { api, open, newMethod };
+  return { api, client, open, newMethod };
 }
 
 const inspector = () => within(screen.getByLabelText('方法详情'));
@@ -72,6 +73,178 @@ const findRow = async (button: string) =>
   (await screen.findByRole('button', { name: button })).closest<HTMLElement>('[role="row"]')!;
 const cell = (row: HTMLElement) => within(row).getByText(row.textContent?.includes('Visible scan') ? 'Scan' : 'Scanning quant').closest<HTMLElement>('[role="gridcell"]')!;
 
+
+describe('C5 local Blank and Clone dialog defaults', () => {
+  const deep: MethodFolder = { folderId: 'deep', parentFolderId: 'nested', name: 'Third level', libraryVersion: 1 };
+  const savedDeepScan = { ...scan, methodId: 'deep-scan', methodCode: 'M-003', name: 'Deep Scan', folderId: deep.folderId };
+  const begin = async () => {
+    await screen.findByRole('button', { name: '打开 Visible scan' });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: '新建方法' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    return { user, dialog };
+  };
+  const destination = (dialog: ReturnType<typeof within>) => dialog.getByRole('status');
+  const cloneSource = (dialog: ReturnType<typeof within>, name: RegExp) =>
+    within(dialog.getByRole('list', { name: '克隆来源' })).findByRole('button', { name });
+  const openClone = (dialog: ReturnType<typeof within>) => dialog.getByRole('button', { name: '克隆并打开编辑器' });
+
+  it('opens an unsaved Blank without a preset and keeps a custom name separate from Clone', async () => {
+    const { newMethod, api } = setup();
+    const { user, dialog } = await begin();
+    expect(dialog.getByRole('button', { name: 'Lambda 35 Peak' })).toHaveAttribute('aria-pressed', 'true');
+    expect(dialog.getByRole('radio', { name: 'Scan' })).toBeChecked();
+    expect(dialog.getByRole('radio', { name: 'Thermal denaturation' })).toBeDisabled();
+    const getName = () => dialog.getByRole('textbox', { name: '方法名称' });
+    expect(getName()).toHaveValue('New_Scan');
+    await user.click(dialog.getByRole('radio', { name: 'Wavelength program' }));
+    expect(getName()).toHaveValue('New_WavelengthProgram');
+    await user.clear(getName());
+    await user.type(getName(), 'My working name');
+    await user.click(dialog.getByRole('radio', { name: 'Time Drive' }));
+    expect(getName()).toHaveValue('My working name');
+    await user.click(dialog.getByRole('button', { name: '克隆现有方法' }));
+    expect(openClone(dialog)).toBeDisabled();
+    await user.click(await cloneSource(dialog, /Visible scan/u));
+    expect(getName()).toHaveValue('Visible scan_Copy');
+    await user.click(dialog.getByRole('button', { name: '空白方法' }));
+    expect(getName()).toHaveValue('My working name');
+    await user.clear(getName());
+    await user.keyboard('{Enter}');
+    expect(newMethod).toHaveBeenCalledExactlyOnceWith({ name: 'New_TimeDrive', methodType: 'TimeDrive', folderId: null });
+    expect(api.create).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it('does not silently retarget an open Blank when its original folder disappears', async () => {
+    const { newMethod, api, client } = setup();
+    const user = userEvent.setup();
+    await screen.findByRole('button', { name: '打开 Visible scan' });
+    await user.click(tree().getByText('DNA / Purity', { exact: true }));
+    await screen.findByRole('button', { name: '打开 DNA Purity' });
+    await user.click(screen.getByRole('button', { name: '新建方法' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    const openBlank = dialog.getByRole('button', { name: '创建并打开编辑器' });
+    expect(destination(dialog)).toHaveTextContent('DNA / Purity');
+    await act(() => { client.setQueryData(methodFoldersKey, folders.filter((folder) => folder.folderId !== 'nested')); });
+    await waitFor(() => expect(destination(dialog)).toHaveTextContent('未选择文件夹'));
+    expect(openBlank).toBeDisabled();
+    await user.click(within(dialog.getByRole('list', { name: '目标文件夹' })).getByRole('button', { name: /^方法库(?: 当前| 最近)?$/u }));
+    await user.click(openBlank);
+    expect(newMethod).toHaveBeenCalledExactlyOnceWith({ name: 'New_Scan', methodType: 'Scan', folderId: null });
+    expect(api.create).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it('suggests the explicit current Clone source folder even when filters hide the source and path', async () => {
+    const { newMethod, api } = setup(details, true, [savedDeepScan, scan], [...folders, deep]);
+    const { user, dialog } = await begin();
+    await user.click(dialog.getByRole('button', { name: '克隆现有方法' }));
+    const deepRow = await cloneSource(dialog, /Deep Scan/u);
+    expect(deepRow).toHaveAttribute('aria-pressed', 'false');
+    expect(openClone(dialog)).toBeDisabled();
+    await user.click(deepRow);
+    await waitFor(() => expect(destination(dialog)).toHaveTextContent('Third level'));
+    await user.type(dialog.getByRole('textbox', { name: '搜索来源方法' }), 'Visible scan');
+    await user.type(dialog.getByRole('textbox', { name: '筛选文件夹路径' }), 'Empty');
+    expect(await cloneSource(dialog, /Visible scan/u)).toHaveAttribute('aria-pressed', 'false');
+    expect(destination(dialog)).toHaveTextContent('Third level');
+    await user.click(openClone(dialog));
+    expect(newMethod).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      folderId: 'deep', origin: { operation: 'Clone', sourceMethodId: 'deep-scan', sourceDraftVersion: 1 },
+    }));
+    expect(api.create).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it.each([false, true])('keeps explicit root or staged root fixed through a late eligible Clone read (staged: %s)', async (stageFolder) => {
+    const { newMethod, api } = setup(details, true, [savedDeepScan, scan], [...folders, deep]);
+    let finish!: (detail: WavelengthScanMethodDetail) => void;
+    vi.mocked(api.getMethod).mockImplementation((id) => id === savedDeepScan.methodId
+      ? new Promise(resolve => { finish = resolve; }) : Promise.resolve(details(scan)));
+    const { user, dialog } = await begin();
+    await user.click(dialog.getByRole('button', { name: '克隆现有方法' }));
+    await user.click(await cloneSource(dialog, /Deep Scan/u));
+    await waitFor(() => expect(api.getMethod).toHaveBeenCalledWith(savedDeepScan.methodId));
+    expect(openClone(dialog)).toBeDisabled();
+    await user.click(within(dialog.getByRole('list', { name: '目标文件夹' })).getByRole('button', { name: /^方法库 当前$/u }));
+    if (stageFolder) {
+      await user.click(dialog.getByRole('checkbox', { name: '在所选目录下新建文件夹' }));
+      await user.type(dialog.getByRole('textbox', { name: '新文件夹名称' }), 'Nested QA');
+    }
+    finish(details(savedDeepScan));
+    await waitFor(() => expect(openClone(dialog)).toBeEnabled());
+    expect(destination(dialog)).not.toHaveTextContent('Third level');
+    await user.click(openClone(dialog));
+    expect(newMethod).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      ...(stageFolder ? { newFolder: { name: 'Nested QA', parentFolderId: null } } : { folderId: null }),
+      origin: { operation: 'Clone', sourceMethodId: 'deep-scan', sourceDraftVersion: 1 },
+    }));
+    expect(api.create).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it.each([false, true])('waits for a fresh same-version moved source before suggesting its folder (explicit root: %s)', async (chooseRoot) => {
+    const { newMethod, api, client } = setup(details, true, [savedDeepScan, scan], [...folders, deep]);
+    client.setDefaultOptions({ queries: { retry: false, staleTime: 15_000 } });
+    const sourceKey = ['methods', 'clone-source', savedDeepScan.methodId, savedDeepScan.draftVersion];
+    client.setQueryData(sourceKey, details(savedDeepScan));
+    let finish!: (detail: WavelengthScanMethodDetail) => void;
+    vi.mocked(api.getMethod).mockImplementation((id) => id === savedDeepScan.methodId
+      ? new Promise(resolve => { finish = resolve; }) : Promise.resolve(details(scan)));
+    const { user, dialog } = await begin();
+    await user.click(dialog.getByRole('button', { name: '克隆现有方法' }));
+    await user.click(await cloneSource(dialog, /Deep Scan/u));
+    await waitFor(() => expect(client.getQueryState(sourceKey)?.fetchStatus).toBe('fetching'));
+    expect(api.getMethod).toHaveBeenCalledWith(savedDeepScan.methodId);
+    expect(destination(dialog)).toHaveTextContent('未选择文件夹');
+    const stage = dialog.getByRole('checkbox', { name: '在所选目录下新建文件夹' });
+    expect(stage).toBeDisabled();
+    expect(openClone(dialog)).toBeDisabled();
+    if (chooseRoot) {
+      await user.click(within(dialog.getByRole('list', { name: '目标文件夹' })).getByRole('button', { name: /^方法库 当前$/u }));
+      expect(stage).toBeEnabled();
+    }
+    finish({ ...details(savedDeepScan), folderId: 'empty' });
+    await waitFor(() => expect(openClone(dialog)).toBeEnabled());
+    expect(destination(dialog)).toHaveTextContent(chooseRoot ? '方法库' : 'Empty folder');
+    if (chooseRoot) expect(destination(dialog)).not.toHaveTextContent('Empty folder');
+    await user.click(openClone(dialog));
+    expect(newMethod).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      folderId: chooseRoot ? null : 'empty',
+      origin: { operation: 'Clone', sourceMethodId: 'deep-scan', sourceDraftVersion: 1 },
+    }));
+    expect(api.create).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it('does not let a late previous source selection re-route a completed different selection', async () => {
+    const { newMethod, api } = setup(details, true, [savedDeepScan, scan], [...folders, deep]);
+    let finish!: (detail: WavelengthScanMethodDetail) => void;
+    vi.mocked(api.getMethod).mockImplementation((id) => id === savedDeepScan.methodId
+      ? new Promise(resolve => { finish = resolve; }) : Promise.resolve(details(scan)));
+    const { user, dialog } = await begin();
+    await user.click(dialog.getByRole('button', { name: '克隆现有方法' }));
+    await user.click(await cloneSource(dialog, /Deep Scan/u));
+    await waitFor(() => expect(api.getMethod).toHaveBeenCalledWith(savedDeepScan.methodId));
+    await user.click(await cloneSource(dialog, /Visible scan/u));
+    await waitFor(() => expect(openClone(dialog)).toBeEnabled());
+    finish(details(savedDeepScan));
+    expect(destination(dialog)).not.toHaveTextContent('Third level');
+    await user.click(dialog.getByRole('button', { name: '取消' }));
+    expect(newMethod).not.toHaveBeenCalled();
+    expect(api.create).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it('blocks an unavailable source path rather than silently opening a Clone at root', async () => {
+    const { newMethod, api } = setup(details, true, [savedDeepScan, scan], folders);
+    const { user, dialog } = await begin();
+    await user.click(dialog.getByRole('button', { name: '克隆现有方法' }));
+    await user.click(await cloneSource(dialog, /Deep Scan/u));
+    await waitFor(() => expect(destination(dialog)).toHaveTextContent('未选择文件夹'));
+    expect(openClone(dialog)).toBeDisabled();
+    await user.click(within(dialog.getByRole('list', { name: '目标文件夹' })).getByRole('button', { name: /^方法库 当前$/u }));
+    await waitFor(() => expect(openClone(dialog)).toBeEnabled());
+    await user.click(openClone(dialog));
+    expect(newMethod).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ folderId: null }));
+    expect(api.create).not.toHaveBeenCalled();
+  }, 15_000);
+});
 
 describe('C1 method-library navigation and inspection', () => {
   it('preselects a drop destination but does not move until confirmation, using the original library version', async () => {
@@ -230,7 +403,9 @@ describe('C1 method-library navigation and inspection', () => {
     const blank = dialog.getByRole('button', { name: '空白方法' });
     const destination = () => dialog.getByText(/保存到：.*DNA \/ Purity \/ Staged QA/u);
     expect(blank).toHaveAttribute('aria-pressed', 'true');
-    await user.type(dialog.getByRole('textbox', { name: '方法名称' }), 'Unsaved blank');
+    const blankName = dialog.getByRole('textbox', { name: '方法名称' });
+    await user.clear(blankName);
+    await user.type(blankName, 'Unsaved blank');
     await user.type(dialog.getByRole('textbox', { name: '方法说明（可选）' }), 'Keep this description');
     await user.click(dialog.getByRole('checkbox', { name: '在所选目录下新建文件夹' }));
     await user.type(dialog.getByRole('textbox', { name: '新文件夹名称' }), 'Staged QA');

@@ -493,6 +493,37 @@ describe('methodEditorStore', () => {
       expect(source.configuration.sampleTemplate?.rows[0].sipper?.fillSecondsOverride).toBe('1.23000');
     });
 
+    it.each([
+      ['Lambda 45', false], ['Lambda 45', true], ['Lambda 365+', true],
+    ] as const)('copies the saved %s Sipper profile (with RPM: %s) without changing its companion', async (instrumentModel, hasRpm) => {
+      const { source, configuration, sipper, wavelengthDecimalText, sipperDecimalText } = fixture();
+      const { pumpSpeedRpm, ...timedSipper } = sipper;
+      const { pumpSpeedRpm: exactRpm, ...timings } = sipperDecimalText;
+      const exact = { ...timings, ...(hasRpm ? { pumpSpeedRpm: exactRpm } : {}) };
+      const settings = { ...timedSipper, ...(hasRpm ? { pumpSpeedRpm } : {}) };
+      const accessories = { sipper: settings,
+        ...(instrumentModel === 'Lambda 365+' ? { stirrer: { enabled: true, speed: 'Low', description: 'Saved profile' } } : {}) };
+      const config = { ...configuration, instrumentModel, accessories };
+      const detail = { ...source, configuration: config, sipperDecimalText: exact };
+      const draft = readMethodLibraryClone(detail);
+      expect(draft?.configuration).toEqual(config);
+      expect(readMethodLibraryClone({ ...detail, sipperDecimalText: hasRpm ? timings : { ...exact, delaySeconds: undefined } })).toBeUndefined();
+      expect(readMethodLibraryClone({ ...detail, configuration: { ...config, accessories: { ...accessories,
+        stirrer: { enabled: true, speed: instrumentModel === 'Lambda 45' ? 'Low' : 'Turbo' },
+      } } })).toBeUndefined();
+      const origin = { operation: 'Clone', sourceMethodId: detail.methodId, sourceDraftVersion: detail.draftVersion } as const;
+      const create = vi.fn<MethodApiClient['create']>().mockResolvedValue({ ...detail, methodId: 'new', draftVersion: 1, origin });
+      const controller = createMethodEditorController({ ...draft!, name: 'Offline Sipper copy', origin }, {
+        getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create, list: vi.fn(),
+        saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+      });
+      await controller.load();
+      expect(create).not.toHaveBeenCalled();
+      expect(await controller.saveDraft()).toBe(true);
+      expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ origin, configuration: config,
+        sipperDecimalText: exact, wavelengthDecimalText }));
+    });
+
     it('does not broaden clone admission to incomplete, native, archived, mixed or unsupported profiles', () => {
       const { source, sipper, accessories, sampleTemplate, configuration, sipperDecimalText } = fixture();
       const withConfig = (patch: Partial<typeof configuration>): WavelengthScanMethodDetail =>
@@ -512,7 +543,7 @@ describe('methodEditorStore', () => {
         withAccessories({ ...accessories, sipper: { ...sipper, enabled: false } }),
         withAccessories({ ...accessories, sipper: { ...sipper, fillSeconds: undefined } }),
         { ...withAccessories({ sipper: { enabled: true } }), sipperDecimalText: undefined },
-        withAccessories({ ...accessories, stirrer: { enabled: true, speed: 'High' } }),
+        withAccessories({ ...accessories, stirrer: { enabled: true, speed: 'Turbo' } }),
         withAccessories({ ...accessories, stirrer: { enabled: false, speed: 'High' } }),
         withAccessories({ ...accessories, stirrer: { enabled: false, description: 'dormant authored text' } }),
         withAccessories({ ...accessories, stirrer: { enabled: false, ...{ future: true } } }),
@@ -694,7 +725,7 @@ describe('methodEditorStore', () => {
       withConfig({ ...config, processing: { preProcessChain: [{ ...newProcessingStep('Equation', []), enabled: false }], postProcessChain: [] } }),
       withAccessories({ peltier: { ...peltier, enabled: false }, linearCellChanger: holder }),
       withAccessories({ peltier: { ...peltier, ptck: { ...peltier.ptck, predicted: false } }, linearCellChanger: holder }),
-      withAccessories({ peltier: { ...peltier, ptck: { ...peltier.ptck, correction: { ...peltier.ptck.correction, precise: false } } }, linearCellChanger: holder }),
+      withAccessories({ peltier: { ...peltier, ptck: { ...peltier.ptck, correction: { ...peltier.ptck.correction, errorRangeC: undefined } } }, linearCellChanger: holder }),
       withAccessories({ peltier, linearCellChanger: { ...holder, enabled: false } }),
       withAccessories({ peltier, linearCellChanger: { ...holder, slotCount: 1 } }),
       withAccessories({ ...config.accessories, sipper: { enabled: false } }),
@@ -735,6 +766,39 @@ describe('methodEditorStore', () => {
     expect(existing.session.closeState()).toBe('dirty');
     expect(existing.store.getState().methodId).toBe(source.methodId);
     expect(source.peltierDecimalText?.ptck?.correction?.errorRangeC).toBe(exact.ptck.correction.errorRangeC);
+  });
+
+  it.each([false, true])('copies linked nonprecise PTCK without fabricating dormant settings (present: %s)', async withDormant => {
+    const waveId = crypto.randomUUID();
+    const wavelengthDecimalText = [{ id: waveId, text: '270.00000000000000000000000001' }];
+    const correction = { precise: false, probe: 'Probe 2', startC: 30, endC: 90, intervalC: 5, errorRangeC: 0.25,
+      ...(withDormant ? { holdMinutes: 3, waitMinutes: 0 } : {}) };
+    const exactCorrection = { startC: '30.0000000000000000000000001', endC: '90', intervalC: '5', errorRangeC: '0.25',
+      ...(withDormant ? { holdMinutes: '3.000000000000000000000000001', waitMinutes: '0' } : {}) };
+    const peltier = { kind: 'PTCK', enabled: true, targetTemperatureC: 55,
+      ptck: { predicted: true, errorRangeC: 0.5, correction } };
+    const exact = { targetTemperatureC: '55', ptck: { errorRangeC: '0.5', correction: exactCorrection } };
+    const holder = { enabled: true, slotCount: 6, enabledSlots: [1, 3, 6], autozeroEveryCell: true };
+    const configuration = { methodType: 'WavelengthProgram' as const, schemaVersion: 1, instrumentModel: 'Lambda 365+',
+      wavelengths: [{ id: waveId, wavelengthNm: 270 }], accessories: { peltier, linearCellChanger: holder } };
+    const source: WavelengthScanMethodDetail = { ...makeMethodDetail(), methodType: 'WavelengthProgram', acquisitionType: null,
+      draftVersion: 2, configuration, peltierDecimalText: exact, wavelengthDecimalText };
+    const draft = readMethodLibraryClone(source);
+    expect(draft?.configuration).toEqual(configuration);
+    expect(readMethodLibraryClone({ ...source, peltierDecimalText: { ...exact, ptck: { ...exact.ptck,
+      correction: withDormant ? { ...exactCorrection, holdMinutes: undefined } : { ...exactCorrection, startC: undefined },
+    } } })).toBeUndefined();
+    const origin = { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: source.draftVersion } as const;
+    const create = vi.fn<MethodApiClient['create']>().mockResolvedValue({ ...source, methodId: 'new', draftVersion: 1, origin });
+    const controller = createMethodEditorController({ ...draft!, name: 'Nonprecise PTCK copy', origin }, {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create, list: vi.fn(),
+      saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    });
+    await controller.load();
+    expect(create).not.toHaveBeenCalled();
+    expect(await controller.saveDraft()).toBe(true);
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ origin, configuration,
+      peltierDecimalText: exact, wavelengthDecimalText }));
   });
 
   it.each([
@@ -985,11 +1049,237 @@ describe('methodEditorStore', () => {
       expect(create).toHaveBeenCalledTimes(3);
       expect(saveDraft).not.toHaveBeenCalled();
       expect(source.configuration).toMatchObject({ calibration });
+
+      create.mockClear();
+      const origin = { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: source.draftVersion } as const;
+      const draft = readMethodLibraryClone(source);
+      expect(draft).toBeDefined();
+      const stageClone = async () => {
+        const clone = createMethodEditorController({ ...draft!, name: 'Staged manual clone', origin }, {
+          getMethod: vi.fn(), getCapabilities: vi.fn(async () => capabilitiesFixture), create, saveDraft,
+          list: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+        });
+        await clone.load();
+        return clone;
+      };
+      const pristine = await stageClone();
+      expect(create).not.toHaveBeenCalled();
+      pristine.setField('name', 'Renamed independent clone');
+      expect(await pristine.saveDraft()).toBe(true);
+      expect(create).toHaveBeenNthCalledWith(1, expect.objectContaining({ origin,
+        configuration: expect.objectContaining({ calibration, sampleTemplate: template }) }));
+
+      const edited = await stageClone();
+      edited.setField('calibration', { ...edited.store.getState().fields.calibration!, standardLevel: '2.0000' });
+      expect(await edited.saveDraft()).toBe(true);
+      expect(create).toHaveBeenNthCalledWith(2, expect.objectContaining({ origin,
+        configuration: expect.objectContaining({ calibration: { ...calibration, standardLevel: '2.0000',
+          standards: [{ rowId: a, response: '4.0000', excluded: false }] } }) }));
+
+      const editedSamples = await stageClone();
+      editedSamples.setField('sampleTemplate', changedTemplate);
+      expect(await editedSamples.saveDraft()).toBe(true);
+      expect(create).toHaveBeenNthCalledWith(3, expect.objectContaining({ origin,
+        configuration: expect.objectContaining({ sampleTemplate: changedTemplate,
+          calibration: { ...calibration, standardLevel: '4', standards: [{ rowId: a, response: '4.0000', excluded: false }] } }) }));
+      expect(saveDraft).not.toHaveBeenCalled();
+      expect(source.configuration).toMatchObject({ calibration, sampleTemplate: template });
     });
+
+  it('keeps the saved manual-dormant snapshot exact across Clone and guarded active-coefficient Save As', async () => {
+    const rowId = crypto.randomUUID();
+    const sampleTemplate: SampleTemplate = { preparationMode: 'Concentration', columns: [], rows: [{
+      id: rowId, sampleId: 'Standard', type: 'Standard', groupId: null, description: null, comments: null,
+      values: {}, concentration: '1.00', factor: null,
+      dissolvedSolid: { weightMg: ' 0005.00000 ', preparationVolumeMl: null,
+        dilution: { aliquotVolumeMl: null, finalVolumeMl: null } },
+    }] };
+    const calibration = { ...defaultCalibration, type: 'Factor', factor: '000.40000',
+      standards: [{ rowId, response: null, excluded: false }] };
+    const config = defaultScanningQuant('Lambda 365+');
+    const source: WavelengthScanMethodDetail = {
+      ...makeMethodDetail(), acquisitionType: null, methodType: 'ScanningQuant', draftVersion: 2,
+      configuration: { ...config, sampleTemplate, calibration },
+      scanningQuantDecimalText: { startWavelengthNm: String(config.acquisition.startWavelengthNm),
+        endWavelengthNm: String(config.acquisition.endWavelengthNm), intervalNm: String(config.acquisition.intervalNm),
+        speedNmPerMin: String(config.acquisition.speedNmPerMin), analyticalWavelengthNm: String(config.analyticalWavelengthNm) },
+    };
+    const legacy = { ...capabilitiesFixture, quantManualConcentrationCopyVersion: 1, quantDissolvedSolidPreparationVersion: 1,
+      quantDissolvedAndDilutionPreparationVersion: 1 };
+    const current = { ...legacy, quantManualDormantCopyVersion: 1 };
+    const create = vi.fn<MethodApiClient['create']>().mockImplementation(async payload => ({
+      ...source, ...payload, methodId: 'new-copy', draftVersion: 1, description: payload.description ?? null,
+    }));
+    const api: MethodApiClient = { getMethod: vi.fn(async () => source), getCapabilities: vi.fn(async () => current),
+      create, saveDraft: vi.fn(), list: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn() };
+    const input = { name: 'Independent manual', description: 'Copy note', folderId: null };
+    expect(readMethodLibraryClone(source, legacy)).toBeUndefined();
+    expect(readMethodLibraryClone(source, { ...current, quantDissolvedAndDilutionPreparationVersion: undefined })).toBeUndefined();
+    expect(readMethodLibraryClone({ ...source, archivedAtUtc: '2026-12-20T01:00:00Z' }, current)).toBeUndefined();
+    const draft = readMethodLibraryClone(source, current);
+    expect(draft).toBeDefined();
+    const clone = createMethodEditorController({ ...draft!, ...input,
+      origin: { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: 2 } }, api);
+    await clone.load();
+    expect(clone.store.getState().loadState).toBe('ready');
+    clone.setField('calibration', { ...clone.store.getState().fields.calibration!, factor: '000.90000' });
+    expect(await clone.saveDraft()).toBe(true);
+    expect(create.mock.calls[0]?.[0].configuration).toEqual(source.configuration);
+
+    create.mockClear();
+    const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+    await old.load();
+    expect(await old.saveMethodCopy(input)).toBeNull();
+    const editor = createMethodEditorController(source.methodId, api);
+    await editor.load();
+    const baseline = editor.store.getState().fields;
+    editor.setField('calibration', { ...baseline.calibration!, slope: '05.00' });
+    expect(await editor.saveMethodCopy(input)).toBeNull();
+    editor.setField('calibration', { ...baseline.calibration!, factor: '000.50000' });
+    editor.setField('sampleTemplate', { ...sampleTemplate, rows: [{ ...sampleTemplate.rows[0]!, dissolvedSolid: {
+      ...sampleTemplate.rows[0]!.dissolvedSolid!, weightMg: '5',
+    } }] });
+    expect(await editor.saveMethodCopy(input)).toBeNull();
+    expect(create).not.toHaveBeenCalled();
+    editor.setField('sampleTemplate', baseline.sampleTemplate);
+
+    create.mockRejectedValueOnce(new Error('Unconfirmed response'));
+    expect(await editor.saveMethodCopy(input)).toBeNull();
+    const issued = create.mock.calls[0]![0];
+    expect(issued).toMatchObject({ ...input, origin: { operation: 'SaveAs', sourceMethodId: source.methodId, sourceDraftVersion: 2 },
+      configuration: { ...source.configuration, calibration: { ...calibration, factor: '000.50000' } },
+      scanningQuantDecimalText: source.scanningQuantDecimalText });
+    editor.setField('calibration', { ...baseline.calibration!, factor: '000.90000' });
+    expect(await editor.saveMethodCopy({ ...input, name: 'Not in the frozen retry' })).not.toBeNull();
+    expect(create.mock.calls[1]?.[0]).toBe(issued);
+    expect(editor.store.getState().fields.calibration?.factor).toBe('000.90000');
+    expect(source.configuration).toMatchObject({ calibration, sampleTemplate });
+    expect(api.saveDraft).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['ScanningQuant', 'Clone'], ['WavelengthQuant', 'Clone'],
+    ['ScanningQuant', 'SaveAs'], ['WavelengthQuant', 'SaveAs'],
+  ] as const)('copies explicit clean manual concentration for %s through %s', async (type, operation) => {
+    const [a, b, wave] = Array.from({ length: 3 }, () => crypto.randomUUID());
+    const sampleTemplate: SampleTemplate = { preparationMode: 'Concentration', columns: [], rows: [a!, b!].map((id, index) => ({
+      id, sampleId: 'Manual standard ' + index, type: 'Standard', groupId: null, description: null, comments: null,
+      concentration: index ? '2.00' : '1.00', factor: null, values: {},
+    })) };
+    const calibration = { ...defaultCalibration, type: 'SingleStandard', standardLevel: '3.0000',
+      standards: [{ rowId: b!, response: null, excluded: false }, { rowId: a!, response: '4.0000', excluded: false }] };
+    const common = { schemaVersion: 1, instrumentModel: 'Lambda 365+', sampleTemplate, calibration };
+    const source: WavelengthScanMethodDetail = type === 'ScanningQuant' ? {
+      ...makeMethodDetail(), acquisitionType: null, methodType: type, draftVersion: 2,
+      configuration: { ...defaultScanningQuant('Lambda 365+'), ...common,
+        quant: { componentName: 'Manual', concentrationUnit: 'ppm', ordinateMode: 'Wavelength', baselineMode: 'None',
+          signalStartNm: '260', signalEndNm: null, basePoint1Nm: null, basePoint2Nm: null },
+        acquisition: { startWavelengthNm: 200, endWavelengthNm: 400, intervalNm: 1, speedNmPerMin: 480 }, analyticalWavelengthNm: 260 },
+      scanningQuantDecimalText: { startWavelengthNm: '200', endWavelengthNm: '400.000000000000000000001',
+        intervalNm: '1', speedNmPerMin: '480', analyticalWavelengthNm: '260' },
+    } : {
+      ...makeMethodDetail(), acquisitionType: null, methodType: type, draftVersion: 2,
+      configuration: { methodType: type, ...common, wavelengths: [{ id: wave!, wavelengthNm: 562 }], analyticalWavelengthId: wave!,
+        quant: { componentName: 'Manual', concentrationUnit: 'ppm', ordinateMode: 'Wavelength', baselineMode: 'None',
+          signalEndWavelengthId: null, basePoint1WavelengthId: null, basePoint2WavelengthId: null } },
+      wavelengthDecimalText: [{ id: wave!, text: '562.000000000000000000001' }],
+    };
+    const legacy = { ...capabilitiesFixture, quantDissolvedSolidPreparationVersion: 1 };
+    const current = { ...legacy, quantManualConcentrationCopyVersion: 1 };
+    const create = vi.fn<MethodApiClient['create']>().mockImplementation(async payload => ({
+      ...source, ...payload, methodId: 'new-copy', draftVersion: 1, description: payload.description ?? null,
+    }));
+    const api: MethodApiClient = { getMethod: vi.fn(async () => source), getCapabilities: vi.fn(async () => current),
+      create, saveDraft: vi.fn(), list: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn() };
+    const origin = { operation, sourceMethodId: source.methodId, sourceDraftVersion: source.draftVersion } as const;
+    const input = { name: 'Tagged manual copy', description: '', newFolder: { name: 'Copy destination' } };
+    const withDormant: SampleTemplate = { ...sampleTemplate, rows: [{ ...sampleTemplate.rows[0]!,
+      dissolvedSolid: { weightMg: null, preparationVolumeMl: null } }, sampleTemplate.rows[1]!] };
+    const draft = readMethodLibraryClone(source, current);
+    if (operation === 'Clone') {
+      expect(readMethodLibraryClone(source, legacy)).toBeUndefined();
+      expect(draft).toBeDefined();
+      expect(readMethodLibraryClone({ ...source, configuration: { ...source.configuration, sampleTemplate: withDormant } }, current)).toBeUndefined();
+      const target = { ...draft!, ...input, origin };
+      const old = createMethodEditorController(target, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      await old.load();
+      expect(old.store.getState().loadState).toBe('error');
+      expect(await old.saveDraft()).toBe(false);
+      const staged = createMethodEditorController(target, api);
+      await staged.load();
+      expect(staged.store.getState().loadState).toBe('ready');
+      const originalTable = staged.store.getState().fields.sampleTemplate;
+      staged.setField('sampleTemplate', withDormant);
+      expect(await staged.saveDraft()).toBe(false);
+      staged.setField('sampleTemplate', originalTable);
+      expect(create).not.toHaveBeenCalled();
+      expect(await staged.saveDraft()).toBe(true);
+    } else {
+      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      await old.load();
+      expect(await old.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+      const editor = createMethodEditorController(source.methodId, api);
+      await editor.load();
+      const originalTable = editor.store.getState().fields.sampleTemplate;
+      editor.setField('sampleTemplate', withDormant);
+      expect(await editor.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+      editor.setField('sampleTemplate', originalTable);
+      expect(await editor.saveMethodCopy(input)).not.toBeNull();
+    }
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ origin, configuration: expect.objectContaining({
+      sampleTemplate, calibration, quant: expect.objectContaining({ concentrationUnit: 'ppm' }),
+    }), ...(type === 'ScanningQuant' ? { scanningQuantDecimalText: source.scanningQuantDecimalText }
+      : { wavelengthDecimalText: source.wavelengthDecimalText }) }));
+    const edited = createMethodEditorController(operation === 'Clone' ? { ...draft!, ...input, origin } : source.methodId, api);
+    await edited.load();
+    edited.setField('calibration', { ...edited.store.getState().fields.calibration!, standardLevel: '2.000' });
+    if (operation === 'Clone') expect(await edited.saveDraft()).toBe(true);
+    else expect(await edited.saveMethodCopy(input)).not.toBeNull();
+    expect(create).toHaveBeenNthCalledWith(2, expect.objectContaining({ origin, configuration: expect.objectContaining({
+      sampleTemplate, calibration: { ...calibration, standardLevel: '2.000', standards: [{ rowId: a!, response: '4.0000', excluded: false }] },
+    }) }));
+    expect(api.saveDraft).not.toHaveBeenCalled();
+
+    if (operation === 'Clone') {
+      create.mockClear();
+      const receipts = new Map<string, WavelengthScanMethodDetail>();
+      create.mockImplementation(async payload => {
+        const prior = receipts.get(payload.requestId);
+        if (prior) return prior;
+        receipts.set(payload.requestId, { ...source, ...payload, methodId: 'reconciled-copy',
+          draftVersion: 1, description: payload.description ?? null });
+        throw new Error('Response lost after the synthetic Server committed');
+      });
+      const target = { ...draft!, ...input, origin };
+      const processing = { preProcessChain: [newProcessingStep('Equation', [])], postProcessChain: [] };
+      const fresh = createMethodEditorController(target, api);
+      await fresh.load();
+      fresh.setField('processing', processing);
+      expect(await fresh.saveDraft()).toBe(false);
+      expect(create).not.toHaveBeenCalled();
+
+      const pending = createMethodEditorController(target, api);
+      await pending.load();
+      expect(await pending.saveDraft()).toBe(false);
+      expect(receipts.size).toBe(1);
+      const original = create.mock.calls[0]![0];
+      expect(original).toMatchObject({ origin, newFolder: input.newFolder });
+      pending.setField('processing', processing);
+      expect(pending.setFirstSaveDestination({ folderId: 'late-destination' })).toBe(false);
+      expect(await pending.saveDraft()).toBe(true);
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(create.mock.calls[1]![0]).toBe(original);
+      expect(receipts.size).toBe(1);
+      expect(pending.store.getState()).toMatchObject({ methodId: 'reconciled-copy', fields: { processing } });
+      expect(pending.session.closeState()).toBe('dirty');
+    }
+  });
 
   describe('ordinary prepared Sample Save As', () => {
     function fixture(methodType: 'ScanningQuant' | 'WavelengthQuant',
-      preparationMode: 'DissolvedSolid' | 'DissolvedAndDilution', advertised = true) {
+      preparationMode: 'DissolvedSolid' | 'DissolvedAndDilution', advertised = true, calibrationVersion?: number) {
       const [standard, noResponse, sample, wave] = Array.from({ length: 4 }, () => crypto.randomUUID());
       const dilution = preparationMode === 'DissolvedAndDilution' ? { dilution: { aliquotVolumeMl: '2.5000', finalVolumeMl: '5.00' } } : {};
       const template: SampleTemplate = { preparationMode, columns: [], rows: [standard, noResponse, sample].map((id, index) => ({
@@ -1019,7 +1309,8 @@ describe('methodEditorStore', () => {
       }));
       const api: MethodApiClient = {
         getMethod: vi.fn(async () => source), getCapabilities: vi.fn(async () => ({ ...capabilitiesFixture,
-          quantDissolvedSolidPreparationVersion: 1, quantDissolvedAndDilutionPreparationVersion: 1, quantPreparedSampleSaveAsVersion: advertised ? 1 : undefined })),
+          quantDissolvedSolidPreparationVersion: 1, quantDissolvedAndDilutionPreparationVersion: 1,
+          quantPreparedSampleSaveAsVersion: advertised ? 1 : undefined, quantPreparedCalibrationSaveAsVersion: calibrationVersion })),
         create, saveDraft: vi.fn(), list: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
       };
       const controller = createMethodEditorController(source.methodId, api);
@@ -1034,6 +1325,527 @@ describe('methodEditorStore', () => {
 
     const input = { name: 'Prepared sample copy', description: 'Keep exact',
       newFolder: { name: 'Staged', parentFolderId: null } };
+
+    it.each([
+      ['ScanningQuant', 'DissolvedSolid'], ['WavelengthQuant', 'DissolvedSolid'],
+      ['ScanningQuant', 'DissolvedAndDilution'], ['WavelengthQuant', 'DissolvedAndDilution'],
+    ] as const)('copies only explicit %s optics and component in %s, including a same-Number decimal', async (type, mode) => {
+      const { source, api, create, controller, calibration, template, editSample } = fixture(type, mode, true, 2);
+      const legacy = await api.getCapabilities();
+      const current = { ...legacy, quantPreparedQuantFieldsSaveAsVersion: 3 };
+      api.getCapabilities = vi.fn(async () => current);
+      const otherId = crypto.randomUUID();
+      if (source.configuration.methodType === 'WavelengthQuant') {
+        source.configuration.wavelengths = [...source.configuration.wavelengths, { id: otherId, wavelengthNm: 650 }];
+        source.wavelengthDecimalText = [...source.wavelengthDecimalText!, { id: otherId, text: '650.000000000000000000001' }];
+      } else if (source.scanningQuantDecimalText) {
+        source.scanningQuantDecimalText.startWavelengthNm = '200.000000000000000000007';
+      }
+      const change = (doc: typeof controller) => {
+        const fields = doc.store.getState().fields;
+        if (type === 'ScanningQuant') {
+          expect(Number(fields.endWavelengthInput)).toBe(Number('400.000000000000000000002'));
+          doc.applyFields({ endWavelengthInput: '400.000000000000000000002',
+            scanningQuant: { ...fields.scanningQuant!, componentName: '  Edited analyte  ' } });
+        } else {
+          const rows = fields.wavelengthRows!;
+          expect(Number(rows[1]!.input)).toBe(Number('650.000000000000000000002'));
+          doc.applyFields({ wavelengthRows: [rows[0]!, { ...rows[1]!, input: '650.000000000000000000002' }],
+            wavelengthQuant: { ...fields.wavelengthQuant!, quant: { ...fields.wavelengthQuant!.quant!, componentName: '  Edited analyte  ' } } });
+        }
+      };
+      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      await old.load();
+      change(old);
+      expect(await old.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+      await controller.load();
+      change(controller);
+      create.mockRejectedValueOnce(new Error('response lost'));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const pending = create.mock.calls[0]![0];
+      const later = controller.store.getState().fields.calibration!;
+      controller.setField('calibration', setStandard(later, later.standards[1]!.rowId, { response: '7.000' }, true));
+      expect(await controller.saveMethodCopy(input)).not.toBeNull();
+      expect(create.mock.calls[1]![0]).toBe(pending);
+      expect(controller.store.getState().fields.calibration?.standards.find(entry => entry.rowId === later.standards[1]!.rowId)?.response).toBe('7.000');
+      controller.setField('calibration', later);
+      const submitted = create.mock.calls[0]![0];
+      expect(submitted).toMatchObject({ preparedQuantEdits: { editComponentName: true, editScanStart: false,
+        editScanEnd: type === 'ScanningQuant', wavelengthIds: type === 'WavelengthQuant' ? [otherId] : [] },
+        configuration: { quant: { componentName: 'Edited analyte' }, calibration },
+      });
+      expect(submitted.configuration.sampleTemplate).toEqual(template);
+      if (type === 'ScanningQuant') {
+        expect(submitted.scanningQuantDecimalText).toEqual({ ...source.scanningQuantDecimalText,
+          endWavelengthNm: '400.000000000000000000002' });
+      } else {
+        expect(submitted.wavelengthDecimalText).toEqual([source.wavelengthDecimalText![0],
+          { id: otherId, text: '650.000000000000000000002' }]);
+        expect(submitted.configuration).toMatchObject({ wavelengths:
+          (source.configuration as { wavelengths: { id: string; wavelengthNm: number }[] }).wavelengths });
+      }
+      const savedCalibration = controller.store.getState().fields.calibration!;
+      controller.setField('calibration', setStandard(savedCalibration, savedCalibration.standards[1]!.rowId, { response: '6.000' }, true));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      controller.setField('calibration', savedCalibration);
+      editSample('0016.0000');
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(api.saveDraft).not.toHaveBeenCalled();
+      expect(controller.session.closeState()).toBe('dirty');
+    });
+
+    it.each([
+      ['ScanningQuant', 'DissolvedSolid', true, true], ['WavelengthQuant', 'DissolvedAndDilution', true, true],
+      ['WavelengthQuant', 'DissolvedSolid', false, true], ['ScanningQuant', 'DissolvedAndDilution', true, false],
+    ] as const)('composes a scoped %s/%s copy (sample=%s calibration=%s) only on V4 and freezes its retry', async (type, mode, sample, response) => {
+      const { source, template, calibration, controller, api, create } = fixture(type, mode, true, 2);
+      const previous = { ...await api.getCapabilities(), quantPreparedQuantFieldsSaveAsVersion: 3 };
+      const current = { ...previous, quantPreparedCompositionSaveAsVersion: 4 };
+      api.getCapabilities = vi.fn(async () => current);
+      const apply = (doc: typeof controller) => {
+        const working = doc.store.getState().fields;
+        if (type === 'ScanningQuant') {
+          expect(Number(working.endWavelengthInput)).toBe(Number('400.000000000000000000002'));
+          doc.applyFields({ endWavelengthInput: '400.000000000000000000002',
+            scanningQuant: { ...working.scanningQuant!, componentName: 'V4 analyte' } });
+        } else {
+          const row = working.wavelengthRows![0]!;
+          expect(Number(row.input)).toBe(Number('562.000000000000000000002'));
+          doc.applyFields({ wavelengthRows: [{ ...row, input: '562.000000000000000000002' }],
+            wavelengthQuant: { ...working.wavelengthQuant!, quant: { ...working.wavelengthQuant!.quant!, componentName: 'V4 analyte' } } });
+        }
+        if (sample) doc.setField('sampleTemplate', { ...template, rows: template.rows.map((row, i) => i !== 2 ? row : {
+          ...row, dissolvedSolid: { ...row.dissolvedSolid, weightMg: '0016.00100', preparationVolumeMl: '5.000' },
+        }) });
+        const standards = doc.store.getState().fields.calibration!;
+        if (response) doc.setField('calibration', setStandard(standards, standards.standards[1]!.rowId, { response: '4.12500' }, true));
+      };
+
+      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => previous) });
+      await old.load();
+      apply(old);
+      expect(await old.saveMethodCopy(input)).toBeNull();
+      expect(old.store.getState().actionError).toContain('当前服务器不支持同时另存');
+      expect(create).not.toHaveBeenCalled();
+
+      await controller.load();
+      apply(controller);
+      const submittedFields = controller.store.getState().fields;
+      // Valid stage-one request, followed by an ambiguous response and an
+      // unrelated local edit that the original copy does not support.
+      create.mockRejectedValueOnce(new Error('response lost'));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const pending = create.mock.calls[0]?.[0];
+      expect(create.mock.calls[0]?.slice(1)).toEqual([undefined, 4]);
+      expect(pending).toMatchObject({
+        ...input, origin: { operation: 'SaveAs', sourceMethodId: source.methodId, sourceDraftVersion: 2 },
+        configuration: { quant: { componentName: 'V4 analyte' }, sampleTemplate: submittedFields.sampleTemplate,
+          calibration: { ...calibration, standards: [calibration.standards[0], response
+            ? { ...calibration.standards[1], response: '4.12500' } : calibration.standards[1]] } },
+        preparedQuantEdits: { editComponentName: true, editScanStart: false, editScanEnd: type === 'ScanningQuant',
+          wavelengthIds: type === 'WavelengthQuant' ? [(submittedFields.wavelengthRows ?? [])[0]?.id] : [] },
+      });
+      expect(pending?.preparedCalibrationEdits).toEqual(response
+        ? [{ rowId: calibration.standards[1]!.rowId, response: '4.12500', excluded: false }] : undefined);
+      expect(pending?.scanningQuantDecimalText?.endWavelengthNm ?? pending?.wavelengthDecimalText?.[0]?.text)
+        .toBe(type === 'ScanningQuant' ? '400.000000000000000000002' : '562.000000000000000000002');
+      const late = { ...submittedFields.calibration!, standardLevel: '14.000' };
+      controller.setField('calibration', late);
+      expect(await controller.saveMethodCopy({ name: 'A different retry name', description: '', folderId: 'late' })).not.toBeNull();
+      expect(create.mock.calls[1]?.[0]).toBe(pending);
+      expect(create.mock.calls[1]?.slice(1)).toEqual([undefined, 4]);
+      expect(controller.store.getState().fields.calibration).toBe(late);
+      expect(controller.session.closeState()).toBe('dirty');
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(api.saveDraft).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['ScanningQuant', 'DissolvedSolid', 'Standard', true], ['WavelengthQuant', 'DissolvedAndDilution', 'Control', true],
+      ['WavelengthQuant', 'DissolvedSolid', 'Control', false], ['ScanningQuant', 'DissolvedAndDilution', 'Standard', false],
+    ] as const)('copies active %s/%s %s preparation (with Sample=%s) without changing calibration', async (type, mode, role, includeSample) => {
+      const { source, template, calibration, controller, api, create } = fixture(type, mode, true, 2);
+      const baseline = { ...await api.getCapabilities(), quantPreparedQuantFieldsSaveAsVersion: 3, quantPreparedCompositionSaveAsVersion: 4 };
+      const current = { ...baseline, quantPreparedStandardControlSaveAsVersion: 5 };
+      api.getCapabilities = vi.fn(async () => current);
+      const qc = { ...template.rows[0]!, id: crypto.randomUUID(), type: 'Control' as const, sampleId: 'Existing QC' };
+      const blank = { ...qc, id: crypto.randomUUID(), type: 'Blank' as const, sampleId: 'Existing Blank', dissolvedSolid: null };
+      template.rows = [...template.rows, qc, blank];
+      const select = role === 'Standard' ? template.rows[0]!.id : qc.id;
+      const replace = (table: SampleTemplate, addRole: boolean, sample: boolean): SampleTemplate => ({
+        ...table, rows: table.rows.map((row) => (addRole && row.id === select) || (sample && row.type === 'Sample') ? {
+          ...row, dissolvedSolid: { weightMg: '0019.25000', preparationVolumeMl: '05.00100',
+            ...(mode === 'DissolvedAndDilution' ? { dilution: { aliquotVolumeMl: '001.20000', finalVolumeMl: '07.25000' } } : {}) },
+        } : row),
+      });
+      const working = replace(template, true, includeSample);
+      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => baseline) });
+      await old.load();
+      old.setField('sampleTemplate', working);
+      expect(await old.saveMethodCopy(input)).toBeNull();
+      expect(old.store.getState().actionError).toContain('服务器不支持另存标准或质控');
+      expect(create).not.toHaveBeenCalled();
+
+      await controller.load();
+      const baseFields = controller.store.getState().fields;
+      controller.setField('sampleTemplate', working);
+      const existing = baseFields.calibration!;
+      controller.setField('calibration', setStandard(existing, existing.standards[1]!.rowId, { response: '5' }, true));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      controller.setField('calibration', { ...existing, standardLevel: '3.5' });
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      controller.setField('calibration', existing);
+      if (type === 'ScanningQuant') controller.setField('endWavelengthInput', '399');
+      else controller.setField('wavelengthRows', [{ ...baseFields.wavelengthRows![0]!, input: '575' }]);
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      controller.setField('endWavelengthInput', baseFields.endWavelengthInput);
+      controller.setField('wavelengthRows', baseFields.wavelengthRows);
+      controller.setField('sampleTemplate', { ...working, rows: working.rows.map(row => row.id === select
+        ? { ...row, dissolvedSolid: { ...row.dissolvedSolid!, preparationVolumeMl: '' } } : row) });
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      controller.setField('sampleTemplate', { ...working, rows: working.rows.map(row => row.id === blank.id
+        ? { ...row, dissolvedSolid: working.rows[0]!.dissolvedSolid } : row) });
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+
+      controller.setField('sampleTemplate', working);
+      create.mockRejectedValueOnce(new Error('response lost'));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const submitted = create.mock.calls[0]?.[0];
+      expect(create.mock.calls[0]?.slice(1)).toEqual([undefined, 5]);
+      expect(submitted).toMatchObject({ configuration: { ...source.configuration, sampleTemplate: working, calibration } });
+      expect(submitted).not.toHaveProperty('preparedCalibrationEdits');
+      expect(submitted).not.toHaveProperty('preparedQuantEdits');
+      const late = replace(template, false, true);
+      controller.setField('sampleTemplate', late);
+      expect(await controller.saveMethodCopy({ name: 'Do not use the later request', description: '', folderId: 'late' })).not.toBeNull();
+      expect(create.mock.calls[1]?.[0]).toBe(submitted);
+      expect(create.mock.calls[1]?.slice(1)).toEqual([undefined, 5]);
+      expect(controller.store.getState().fields.sampleTemplate).toBe(late);
+      expect(controller.session.closeState()).toBe('dirty');
+      expect(await controller.saveMethodCopy(input)).not.toBeNull();
+      expect(create.mock.calls[2]).toHaveLength(1); // Sample only retains V1.
+      expect(api.saveDraft).not.toHaveBeenCalled();
+    });
+
+    it('composes V6 model, Standard and Sample prep, existing response and exact optics with a frozen detached retry', async () => {
+      const { source, template, calibration, controller, api, create } = fixture('ScanningQuant', 'DissolvedSolid', true, 2);
+      const model = { ...calibration, type: 'MultiStandard', curveType: 'Linear', forceZero: false, factor: '052.0000' };
+      source.configuration = { ...source.configuration, calibration: model } as typeof source.configuration;
+      const older = { ...await api.getCapabilities(), quantPreparedQuantFieldsSaveAsVersion: 3, quantPreparedCompositionSaveAsVersion: 4,
+        quantPreparedStandardControlSaveAsVersion: 5 };
+      api.getCapabilities = vi.fn(async () => ({ ...older, quantPreparedWorkingCopySaveAsVersion: 6 }));
+      const prep = { ...template, rows: template.rows.map((row, i) => i === 1 ? row : {
+        ...row, dissolvedSolid: { ...row.dissolvedSolid!, weightMg: i === 0 ? '0019.25000' : '0018.00100' },
+      }) };
+      const edit = (doc: typeof controller) => {
+        const fields = doc.store.getState().fields;
+        doc.applyFields({ endWavelengthInput: '400.000000000000000000002', sampleTemplate: prep,
+          scanningQuant: { ...fields.scanningQuant!, componentName: 'V6 analyte' },
+          calibration: setStandard({ ...fields.calibration!, curveType: 'Quadratic', forceZero: true },
+            model.standards[1]!.rowId, { response: '4.25000' }, true) });
+      };
+      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => older) });
+      await old.load();
+      edit(old);
+      expect(await old.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+
+      await controller.load();
+      edit(controller);
+      const before = controller.store.getState().fields;
+      create.mockRejectedValueOnce(new Error('first response lost'));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const submitted = create.mock.calls[0]?.[0];
+      expect(create.mock.calls[0]?.slice(1)).toEqual([undefined, 6]);
+      expect(submitted).toMatchObject({
+        scanningQuantDecimalText: { ...source.scanningQuantDecimalText, endWavelengthNm: '400.000000000000000000002' },
+        preparedQuantEdits: { editComponentName: true, editScanEnd: true, editScanStart: false, wavelengthIds: [] },
+        preparedCalibrationModelEdits: { editCurveType: true, editForceZero: true, editStandardLevel: false,
+          editFactor: false, editSlope: false, editIntercept: false },
+        preparedCalibrationEdits: [{ rowId: model.standards[1]!.rowId, response: '4.25000', excluded: false }],
+        configuration: { sampleTemplate: prep, quant: { componentName: 'V6 analyte' },
+          calibration: { ...model, curveType: 'Quadratic', forceZero: true,
+            standards: [model.standards[0], { ...model.standards[1], response: '4.25000' }] } },
+      });
+      const late = { ...before.calibration!, forceRecalibration: !model.forceRecalibration };
+      controller.setField('calibration', late);
+      expect(await controller.saveMethodCopy({ name: 'Not the frozen copy', description: '' })).not.toBeNull();
+      expect(create.mock.calls[1]).toEqual([submitted, undefined, 6]);
+      expect(create.mock.calls[1]?.[0]).toBe(submitted);
+      expect(controller.store.getState().fields.calibration).toBe(late);
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(api.saveDraft).not.toHaveBeenCalled();
+      expect(controller.session.closeState()).toBe('dirty');
+    });
+
+    it('does not rewrite the selected prepared level to a stale projection or a dormant raw concentration', async () => {
+      const { controller, source, calibration, api, create } = fixture('WavelengthQuant','DissolvedAndDilution', true, 2);
+      const base = await api.getCapabilities();
+      api.getCapabilities = vi.fn(async () => ({ ...base, quantPreparedWorkingCopySaveAsVersion: 6 }));
+      await controller.load();
+      const fields = controller.store.getState().fields;
+      controller.setField('calibration', { ...fields.calibration!, standardLevel: '01.00000' });
+      expect(await controller.saveMethodCopy(input)).not.toBeNull();
+      expect(create.mock.calls[0]?.slice(1)).toEqual([undefined, 6]);
+      expect(create.mock.calls[0]?.[0]).toMatchObject({ preparedCalibrationModelEdits: { editStandardLevel: true },
+        wavelengthDecimalText: source.wavelengthDecimalText,
+        configuration: { calibration: { ...calibration, standardLevel: '01.00000' } },
+      });
+      expect(api.validate).not.toHaveBeenCalled();
+      expect(controller.store.getState().fields.calibration?.standardLevel).toBe('01.00000');
+    });
+
+    it.each([
+      ['ScanningQuant', 'DissolvedSolid'], ['WavelengthQuant', 'DissolvedAndDilution'],
+    ] as const)('stages first prepared responses in explicit order without changing the saved prefix: %s', async (type, mode) => {
+      const { source, template, calibration, api, create, controller } = fixture(type, mode, true, 2);
+      const a = crypto.randomUUID(), b = crypto.randomUUID();
+      source.configuration.sampleTemplate = { ...template, rows: [...template.rows,
+        { ...template.rows[0]!, id: a, sampleId: 'First response' }, { ...template.rows[0]!, id: b, sampleId: 'Explicit exclusion' }] };
+      const old = { ...await api.getCapabilities(), quantPreparedWorkingCopySaveAsVersion: 6, quantPreparedWorkingCopySettingsVersion: 1 };
+      api.getCapabilities = vi.fn(async () => ({ ...old, quantPreparedCalibrationAppendVersion: 1 }));
+      const change = (doc: typeof controller) => {
+        const fields = doc.store.getState().fields.calibration!;
+        const editedExisting = setStandard({ ...fields, type: 'MultiStandard', curveType: 'Quadratic' },
+          calibration.standards[1]!.rowId, { response: '4.5000' }, true);
+        doc.setField('calibration', setStandard(setStandard(editedExisting, b, { excluded: true }), a, { response: '009.00000' }));
+      };
+      const previous = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => old) });
+      await previous.load();
+      change(previous);
+      expect(await previous.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+
+      await controller.load();
+      change(controller);
+      const working = controller.store.getState().fields.calibration!;
+      controller.setField('calibration', setStandard(working, calibration.standards[1]!.rowId, { response: '4.' }, true));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      expect(controller.store.getState().actionError).toContain('请检查已有标准的响应值和排除状态；另存不能移除已有响应条目。');
+      expect(create).not.toHaveBeenCalled();
+      controller.setField('calibration', working);
+      create.mockRejectedValueOnce(new Error('reply lost'));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const original = create.mock.calls[0]?.[0];
+      expect(create.mock.calls[0]?.slice(1)).toEqual([undefined, 6]);
+      const appended = [{ rowId: b, response: null, excluded: true }, { rowId: a, response: '009.00000', excluded: false }];
+      const updated = { ...calibration.standards[1]!, response: '4.5000' };
+      expect(original).toMatchObject({ preparedCalibrationAppends: appended, preparedCalibrationEdits: [updated],
+        preparedWorkingCopySettingsEdits: { calibration: { editType: true } },
+        preparedCalibrationModelEdits: { editCurveType: true },
+        configuration: { calibration: { standards: [calibration.standards[0], updated, ...appended] } },
+      });
+      const later = setStandard(controller.store.getState().fields.calibration!, a, { response: '009.00100' });
+      controller.setField('calibration', later);
+      expect(await controller.saveMethodCopy({ name: 'Do not overwrite the issued copy', description: '' })).not.toBeNull();
+      expect(create.mock.calls[1]?.[0]).toBe(original);
+      expect(controller.store.getState().fields.calibration).toBe(later);
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(api.saveDraft).not.toHaveBeenCalled();
+    });
+
+    it('preserves the exact edited scan pair and active settings in V6 without expanding the older capability or retry scope', async () => {
+      const { source, template, calibration, controller, api, create } = fixture('ScanningQuant', 'DissolvedAndDilution', true, 2);
+      const model = { ...calibration, type: 'MultiStandard', factor: '000.40000' };
+      source.configuration = { ...source.configuration, calibration: model } as typeof source.configuration;
+      const legacy = { ...await api.getCapabilities(), quantPreparedWorkingCopySaveAsVersion: 6 };
+      api.getCapabilities = vi.fn(async () => ({ ...legacy, quantPreparedWorkingCopySettingsVersion: 1 }));
+      const change = (doc: typeof controller) => {
+        const fields = doc.store.getState().fields;
+        doc.applyFields({ intervalInput: '0.500000000000000000001',
+          scanningQuant: { ...fields.scanningQuant!, speedInput: '720.000000000000000000001',
+            signalStartNm: '260.000000000000000000002', ordinateMode: 'PeakHeight', signalEndNm: '315.123400',
+            baselineMode: 'TwoPoint', basePoint1Nm: '250.10000', basePoint2Nm: '340.20000' },
+          calibration: { ...fields.calibration!, type: 'Factor', r2Limit: '0.925000' } });
+      };
+      const previous = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      await previous.load();
+      change(previous);
+      expect(await previous.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+
+      await controller.load();
+      change(controller);
+      create.mockRejectedValueOnce(new Error('reply lost'));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const wire = create.mock.calls[0]?.[0];
+      expect(create.mock.calls[0]?.slice(1)).toEqual([undefined, 6]);
+      expect(wire).toMatchObject({
+        preparedWorkingCopySettingsEdits: { scan: { editInterval: true, editSpeed: true, editOrdinateMode: true,
+          editSignalStart: true, editSignalEnd: true, editBaselineMode: true, editBasePoint1: true, editBasePoint2: true },
+          calibration: { editType: true, editR2Limit: true, editStandardTolerance: false, editControlTolerance: false } },
+        configuration: { analyticalWavelengthNm: 260, sampleTemplate: template,
+          quant: { signalStartNm: '260.000000000000000000002', signalEndNm: '315.123400', basePoint1Nm: '250.10000', basePoint2Nm: '340.20000' },
+          calibration: { ...model, type: 'Factor', r2Limit: '0.925000' } },
+        scanningQuantDecimalText: { ...source.scanningQuantDecimalText, analyticalWavelengthNm: '260.000000000000000000002',
+          intervalNm: '0.500000000000000000001', speedNmPerMin: '720.000000000000000000001' },
+      });
+      expect(wire).not.toHaveProperty('preparedCalibrationModelEdits');
+      expect(wire).not.toHaveProperty('preparedCalibrationEdits');
+      const current = controller.store.getState().fields;
+      const late = { ...current.calibration!, checkR2: false };
+      controller.setField('calibration', late);
+      expect(await controller.saveMethodCopy({ name: 'Not the issued copy', description: '' })).not.toBeNull();
+      expect(create.mock.calls[1]?.[0]).toBe(wire);
+      expect(create.mock.calls[1]?.slice(1)).toEqual([undefined, 6]);
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      expect(controller.store.getState().fields.calibration).toBe(late);
+      expect(create).toHaveBeenCalledTimes(2);
+    });
+
+    it('requires an authored level for a new Single model and only rebinds to an existing wavelength UUID', async () => {
+      const { source, api, create, controller } = fixture('WavelengthQuant', 'DissolvedAndDilution', true, 2);
+      if (source.configuration.methodType !== 'WavelengthQuant') throw new Error('expected a discrete fixture');
+      const neighbor = crypto.randomUUID();
+      source.configuration.wavelengths = [...source.configuration.wavelengths, { id: neighbor, wavelengthNm: 650 }];
+      source.wavelengthDecimalText = [...source.wavelengthDecimalText!, { id: neighbor, text: '650.000000000000000000001' }];
+      source.configuration.calibration = { ...source.configuration.calibration!, type: 'MultiStandard', standardLevel: null };
+      const legacy = await api.getCapabilities();
+      api.getCapabilities = vi.fn(async () => ({ ...legacy, quantPreparedWorkingCopySaveAsVersion: 6, quantPreparedWorkingCopySettingsVersion: 1 }));
+      await controller.load();
+      const fields = controller.store.getState().fields;
+      controller.setField('calibration', { ...fields.calibration!, type: 'SingleStandard' });
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      expect(controller.store.getState().actionError).toContain('请在校准页选择一个非零正浓度标准水平');
+      controller.setField('calibration', { ...fields.calibration!, type: 'SingleStandard', standardLevel: '01.2500' });
+      controller.setField('wavelengthQuant', { ...fields.wavelengthQuant!, analyticalWavelengthId: crypto.randomUUID() });
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+      controller.setField('wavelengthQuant', { ...fields.wavelengthQuant!, analyticalWavelengthId: neighbor });
+      expect(await controller.saveMethodCopy(input)).not.toBeNull();
+      expect(create.mock.calls[0]?.[0]).toMatchObject({
+        preparedWorkingCopySettingsEdits: { calibration: { editType: true }, wavelength: { editAnalyticalWavelengthId: true } },
+        preparedCalibrationModelEdits: { editStandardLevel: true },
+        configuration: { analyticalWavelengthId: neighbor, wavelengths: source.configuration.wavelengths,
+          calibration: { ...source.configuration.calibration, type: 'SingleStandard', standardLevel: '01.2500' } },
+        wavelengthDecimalText: source.wavelengthDecimalText,
+      });
+    });
+
+    it('explains invalid active calibration parameters without denying supported type changes or creating a copy', async () => {
+      const { source, api, create, controller } = fixture('ScanningQuant', 'DissolvedSolid', true, 2);
+      const legacy = { ...await api.getCapabilities(), quantPreparedWorkingCopySaveAsVersion: 6 };
+      api.getCapabilities = vi.fn(async () => ({ ...legacy, quantPreparedWorkingCopySettingsVersion: 1 }));
+      await controller.load();
+      const change = (doc: typeof controller) => doc.setField('calibration', {
+        ...doc.store.getState().fields.calibration!, type: 'Factor', factor: '0',
+      });
+      change(controller);
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const reason = controller.store.getState().actionError;
+      expect(reason).toContain('请检查所选校准类型的参数');
+      expect(reason).toContain('因子');
+      expect(reason).not.toContain('不接受更改校准类型');
+      expect(controller.store.getState().fields.calibration).toMatchObject({ type: 'Factor', factor: '0' });
+
+      const previous = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      await previous.load();
+      change(previous);
+      expect(await previous.saveMethodCopy(input)).toBeNull();
+      expect(previous.store.getState().actionError).toContain('不接受更改校准类型');
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('explains that Wavelength Quant can rebind the analytical wavelength but cannot change its baseline', async () => {
+      const { source, api, create, controller } = fixture('WavelengthQuant', 'DissolvedAndDilution', true, 2);
+      if (source.configuration.methodType !== 'WavelengthQuant') throw new Error('expected a discrete fixture');
+      const neighbor = crypto.randomUUID();
+      source.configuration.wavelengths = [...source.configuration.wavelengths, { id: neighbor, wavelengthNm: 650 }];
+      source.wavelengthDecimalText = [...source.wavelengthDecimalText!, { id: neighbor, text: '650' }];
+      const legacy = { ...await api.getCapabilities(), quantPreparedWorkingCopySaveAsVersion: 6 };
+      api.getCapabilities = vi.fn(async () => ({ ...legacy, quantPreparedWorkingCopySettingsVersion: 1 }));
+      await controller.load();
+      const fields = controller.store.getState().fields.wavelengthQuant!;
+      controller.setField('wavelengthQuant', { ...fields, analyticalWavelengthId: neighbor,
+        quant: { ...fields.quant!, baselineMode: 'OnePoint', basePoint1WavelengthId: neighbor } });
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const reason = controller.store.getState().actionError;
+      expect(reason).toContain('可重新选择已有波长点作为定量波长');
+      expect(reason).toContain('不支持更改基线');
+      expect(controller.store.getState().fields.wavelengthQuant?.analyticalWavelengthId).toBe(neighbor);
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it.each(['OnePoint', 'TwoPoint', 'PeakHeight'] as const)('copies opted-in Wave %s on saved UUIDs only', async mode => {
+      const { source, api, create, controller, editSample } = fixture('WavelengthQuant', 'DissolvedAndDilution', true, 2);
+      if (source.configuration.methodType !== 'WavelengthQuant') throw new Error('expected a discrete fixture');
+      const [a, b, c] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+      source.configuration.wavelengths = [...source.configuration.wavelengths,
+        { id: a, wavelengthNm: 500 }, { id: b, wavelengthNm: 620 }, { id: c, wavelengthNm: 650 }];
+      source.wavelengthDecimalText = [...source.wavelengthDecimalText!, { id: a, text: '500' },
+        { id: b, text: '620.000000000000000000001' }, { id: c, text: '650.000000000000000000001' }];
+      source.configuration.quant = { ...source.configuration.quant!, basePoint2WavelengthId: c, signalEndWavelengthId: b };
+      const changed = mode === 'PeakHeight' ? { ordinateMode: mode, signalEndWavelengthId: c }
+        : { baselineMode: mode, basePoint1WavelengthId: a, ...(mode === 'TwoPoint' ? { basePoint2WavelengthId: b } : {}) };
+      const legacy = { ...await api.getCapabilities(), quantPreparedWorkingCopySaveAsVersion: 6, quantPreparedWorkingCopySettingsVersion: 1 };
+      api.getCapabilities = vi.fn(async () => ({ ...legacy, quantPreparedWaveAnalysisVersion: 1 }));
+      const previous = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      await previous.load();
+      const previousFields = previous.store.getState().fields.wavelengthQuant!;
+      previous.setField('wavelengthQuant', { ...previousFields, quant: { ...previousFields.quant!, ...changed } });
+      expect(await previous.saveMethodCopy(input)).toBeNull();
+
+      await controller.load();
+      const oldFields = controller.store.getState().fields.wavelengthQuant!;
+      const good = { ...oldFields, quant: { ...oldFields.quant!, ...changed } };
+      controller.setField('wavelengthQuant', { ...good, quant: { ...good.quant!,
+        ...(mode === 'PeakHeight' ? { signalEndWavelengthId: crypto.randomUUID() } : { basePoint1WavelengthId: crypto.randomUUID() }) } });
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      controller.setField('wavelengthQuant', good);
+      if (mode === 'TwoPoint') editSample('0017.2500');
+      expect(create).not.toHaveBeenCalled();
+      create.mockRejectedValueOnce(new Error('reply lost'));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const original = create.mock.calls[0]?.[0];
+      expect(create.mock.calls[0]?.slice(1)).toEqual([undefined, 6]);
+      expect(original).toMatchObject({ wavelengthDecimalText: source.wavelengthDecimalText,
+        preparedWorkingCopySettingsEdits: { wavelength: { editAnalyticalWavelengthId: false, analysis: {
+          editBaselineMode: mode !== 'PeakHeight', editBasePoint1: mode !== 'PeakHeight', editBasePoint2: mode === 'TwoPoint',
+          editOrdinateMode: mode === 'PeakHeight', editSignalEnd: mode === 'PeakHeight',
+        } } }, configuration: { ...source.configuration, quant: { ...source.configuration.quant, ...changed },
+          sampleTemplate: controller.store.getState().fields.sampleTemplate },
+      });
+      controller.setField('wavelengthQuant', oldFields);
+      expect(await controller.saveMethodCopy({ ...input, name: 'Do not replace issued command' })).not.toBeNull();
+      expect(create.mock.calls[1]?.[0]).toBe(original);
+      expect(controller.store.getState().fields.wavelengthQuant).toBe(oldFields);
+    });
+
+    it('copies just the authored Wave analyte and active coefficient of the same dormant manual snapshot', async () => {
+      const { source, template, calibration, api, create, controller } = fixture('WavelengthQuant', 'DissolvedAndDilution');
+      if (source.configuration.methodType !== 'WavelengthQuant') throw new Error('expected Wave Quant');
+      const baseCalibration = { ...calibration, type: 'Factor', factor: '000.40000' };
+      source.configuration = { ...source.configuration, calibration: baseCalibration,
+        sampleTemplate: { ...template, preparationMode: 'Concentration' } };
+      const saved = source.configuration;
+      const legacy = { ...await api.getCapabilities(), quantManualDormantCopyVersion: 1 };
+      api.getCapabilities = vi.fn(async () => ({ ...legacy, quantManualDormantAnalyteSaveAsVersion: 1 }));
+      const previous = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      const change = (doc: typeof controller, name: string) => {
+        const fields = doc.store.getState().fields.wavelengthQuant!;
+        doc.setField('wavelengthQuant', { ...fields, quant: { ...fields.quant!, componentName: name } });
+      };
+      await previous.load();
+      change(previous, 'Authored analyte');
+      expect(await previous.saveMethodCopy(input)).toBeNull();
+      await controller.load();
+      change(controller, '   ');
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+      change(controller, ' Authored analyte  ');
+      controller.setField('calibration', { ...controller.store.getState().fields.calibration!, factor: '000.50000' });
+      expect(await controller.saveMethodCopy(input)).not.toBeNull();
+      expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        configuration: { ...saved, quant: { ...saved.quant, componentName: 'Authored analyte' },
+          calibration: { ...baseCalibration, factor: '000.50000' } }, wavelengthDecimalText: source.wavelengthDecimalText,
+      }));
+      expect(source.configuration).toBe(saved);
+    });
 
     it.each([
       ['ScanningQuant', 'DissolvedSolid'], ['WavelengthQuant', 'DissolvedSolid'],
@@ -1102,6 +1914,69 @@ describe('methodEditorStore', () => {
       expect(await controller.saveMethodCopy(input)).toBeNull();
       expect(await controller.saveAsNewDraft()).toBeNull();
       expect(create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['ScanningQuant', 'DissolvedSolid'], ['WavelengthQuant', 'DissolvedSolid'],
+      ['ScanningQuant', 'DissolvedAndDilution'], ['WavelengthQuant', 'DissolvedAndDilution'],
+    ] as const)('writes only an explicitly cleared existing response through V2 for %s / %s', async (type, mode) => {
+      const { source, controller, create, api } = fixture(type, mode, true, 2);
+      await controller.load();
+      const { fields } = controller.store.getState();
+      const original = fields.calibration!;
+      const [untouched, cleared] = original.standards;
+      controller.setField('calibration', setStandard(original, cleared!.rowId, { response: '', excluded: true }, true));
+      expect(await controller.saveMethodCopy(input)).toMatchObject({ methodId: 'separate-copy' });
+      const submitted = create.mock.calls[0]![0];
+      expect(submitted.preparedCalibrationEdits).toEqual([{ rowId: cleared!.rowId, response: null, excluded: true }]);
+      expect(submitted.configuration).toEqual({
+        ...source.configuration,
+        calibration: { ...calibrationFieldsToSaved(source), standards: [untouched, { ...cleared, response: null, excluded: true }] },
+      });
+      expect(original.standards[1]?.response).toBe('4.0000');
+      expect(controller.store.getState().fields.calibration?.standards.find(x => x.rowId === cleared!.rowId)?.response).toBe('');
+      expect(api.saveDraft).not.toHaveBeenCalled();
+    });
+
+    function calibrationFieldsToSaved(source: WavelengthScanMethodDetail) {
+      const config = source.configuration;
+      return config.methodType === 'ScanningQuant' || config.methodType === 'WavelengthQuant' ? config.calibration : undefined;
+    }
+
+    it('keeps V1 unchanged and does not treat an absent working response entry as an explicit clear', async () => {
+      for (const calibrationVersion of [undefined, 2]) {
+        const { controller, create } = fixture('WavelengthQuant', 'DissolvedAndDilution', true, calibrationVersion);
+        await controller.load();
+        const original = controller.store.getState().fields.calibration!;
+        controller.setField('calibration', setStandard(original, original.standards[1]!.rowId, { response: '' }, false));
+        expect(await controller.saveMethodCopy(input)).toBeNull();
+        expect(create).not.toHaveBeenCalled();
+      }
+    });
+
+    it('does not show frozen prepared copy field errors on the edited working draft', async () => {
+      const { controller, editSample, create } = fixture('WavelengthQuant', 'DissolvedAndDilution');
+      const oldMessage = '原提交的样品制备体积已无效。';
+      await controller.load();
+      create.mockRejectedValueOnce(new Error('interrupted response')).mockRejectedValueOnce(new MethodCommandError(
+        400, 'InvalidMethodDraft', oldMessage,
+        [{ field: 'configuration.sampleTemplate.rows[2].dissolvedSolid', code: 'InvalidPreparation', message: oldMessage, severity: 'error' }],
+      ));
+      editSample('0015.0010');
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const submitted = create.mock.calls[0]![0];
+      editSample('0020.1000');
+      const { fields } = controller.store.getState();
+      const workingErrors = { 'configuration.calibration.standardLevel': '当前工作副本的校准问题' };
+      controller.store.setState({ fieldErrors: workingErrors });
+      expect(await controller.saveMethodCopy({ name: 'Later metadata', description: 'Ignored' })).toBeNull();
+      expect(create.mock.calls[1]![0]).toBe(submitted);
+      expect(controller.hasPendingPreparedSampleCopy()).toBe(false);
+      const current = controller.store.getState();
+      expect(current.actionError).toContain('原样品制备另存请求未成功');
+      expect(current.actionError).not.toContain(oldMessage);
+      expect(current.fields).toBe(fields);
+      expect(current.fieldErrors).toBe(workingErrors);
     });
 
     it('reconciles only the frozen prepared request after uncertainty and later incompatible edits', async () => {

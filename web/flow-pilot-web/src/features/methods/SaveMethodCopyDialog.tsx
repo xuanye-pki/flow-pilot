@@ -14,6 +14,13 @@ interface Props {
   open: boolean;
   firstSaveDestination?: DraftDestination;
   preparedSampleOnly?: boolean;
+  manualDormantCopy?: boolean;
+  includeManualDormantAnalyte?: boolean;
+  includePreparedCalibration?: boolean;
+  includePreparedQuant?: boolean;
+  includePreparedComposition?: boolean;
+  includePreparedStandardControl?: boolean;
+  includePreparedWorkingCopy?: boolean;
   retryOriginal?: boolean;
   workingName: string;
   workingDescription: string;
@@ -23,7 +30,7 @@ interface Props {
   onSave: (input: SaveMethodCopyInput) => void;
 }
 
-export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, preparedSampleOnly, retryOriginal, workingName, workingDescription, busy, error, onClose, onSave }: Props) {
+export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, preparedSampleOnly, manualDormantCopy, includeManualDormantAnalyte, includePreparedCalibration, includePreparedQuant, includePreparedComposition, includePreparedStandardControl, includePreparedWorkingCopy, retryOriginal, workingName, workingDescription, busy, error, onClose, onSave }: Props) {
   const retarget = firstSaveDestination !== undefined;
   const recovering = !retarget && retryOriginal;
   const [name, setName] = useState(`${workingName.trim().slice(0, 195)}_Copy`);
@@ -43,7 +50,7 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
     },
     retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false, gcTime: 0,
   });
-  const preparedSourceChanged = preparedSampleOnly && !recovering && sourceFolder.data &&
+  const preparedSourceChanged = (preparedSampleOnly || manualDormantCopy) && !recovering && sourceFolder.data &&
     (sourceFolder.data.version !== source.version || sourceFolder.data.unavailable);
   const sourceReady = retarget || (sourceCurrent && sourceFolder.isSuccess && !sourceFolder.isFetching && !preparedSourceChanged);
   const initialFolder = retarget
@@ -117,9 +124,20 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
         <Typography variant="body2" color="text.secondary">
           来源：{detail.methodCode}（草稿 r{detail.draftVersion}）。原方法、工作副本和已发布修订不变。
         </Typography>
-        {preparedSampleOnly && <Typography variant="body2" color="text.secondary">
-          仅带入已应用到编辑器中的普通样品制备输入，以及此处填写的名称、说明和目标位置。
+        {manualDormantCopy && <Typography variant="body2" color="text.secondary">
+          {includeManualDormantAnalyte
+            ? '保留已保存的手工浓度及停用制备数据；仅带入分析物名称和当前校准类型启用的系数修改。'
+            : '保留已保存的手工浓度及停用制备数据；仅带入当前校准类型启用的因子，或斜率和截距修改。'}
         </Typography>}
+        {preparedSampleOnly && (includePreparedWorkingCopy ? <Typography variant="body2" color="text.secondary">
+          可一起另存现有样品制备输入、已有标准响应和排除状态、当前校准类型启用的拟合或系数设置，以及分析物名称、扫描端点或已有离散波长。
+        </Typography> : <Typography variant="body2" color="text.secondary">
+          仅带入已应用到编辑器中的普通样品制备输入{includePreparedCalibration ? '、已有标准的响应和排除状态' : ''}，以及此处填写的名称、说明和目标位置。
+          {includePreparedQuant && (includePreparedComposition
+            ? ' 分析物名称、扫描端点或已有离散波长的修改也可与上述修改一起另存。'
+            : ' 分析物名称、扫描端点或已有离散波长的修改也可以单独另存，不能与样品制备或校准修改合并。')}
+          {includePreparedStandardControl && ' 现有标准和质控的制备输入可与普通样品一起另存，但不能同时更改校准或定量字段。'}
+        </Typography>)}
         {attempted && error && <Alert severity="error">{error}</Alert>}
       </Stack>}
       </>}

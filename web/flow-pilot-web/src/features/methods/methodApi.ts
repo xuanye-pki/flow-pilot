@@ -1,7 +1,7 @@
 import { ApiError, ProtocolError, requireData, TransportError } from '../../infrastructure/http/apiError';
 import { createApiClient, type ApiHttpClient } from '../../infrastructure/http/client';
 import type { components, operations } from '../../infrastructure/http/generated/schema';
-import { hasSamplePreparation } from './methodSampleTemplate';
+import { hasSamplePreparation, isManualDormantConcentration } from './methodSampleTemplate';
 import { serializeScanningQuantDraft } from './scanningQuantDraft';
 import { peakThresholdHeaders, peakThresholdVersionHeader, processingHasPeakThresholdPair } from './processing/peakThresholdPair';
 
@@ -196,11 +196,18 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
       runMethodCommand(http.DELETE('/api/methods/{methodId}', { params: { path: { methodId } }, body })),
     moveMethod: async (methodId: string, folderId: string | null, expectedLibraryVersion: number): Promise<WavelengthScanMethodSummary> =>
       runMethodCommand(http.PUT('/api/methods/{methodId}/folder', { params: { path: { methodId } }, body: { folderId, expectedLibraryVersion } })),
-    create: async (payload: CreateMethodPayload, onDirectPost?: (detail: WavelengthScanMethodDetail) => void): Promise<WavelengthScanMethodDetail> => {
+    create: async (payload: CreateMethodPayload, onDirectPost?: (detail: WavelengthScanMethodDetail) => void,
+      preparedCopyVersion?: 4 | 5 | 6): Promise<WavelengthScanMethodDetail> => {
       const requiresPair = processingHasPeakThresholdPair(payload.configuration?.processing);
       if (requiresPair) await requirePeakThresholdCapability();
-      const headers = payload.origin?.operation === 'SaveAs' && hasSamplePreparation(payload.configuration.sampleTemplate)
-        ? { ...methodEditorHeaders, 'X-FlowPilot-Prepared-Sample-Save-As': '1' } : methodEditorHeaders;
+      const template = payload.configuration.sampleTemplate;
+      const copyOperation = payload.origin?.operation;
+      const headers = preparedCopyVersion ? { ...methodEditorHeaders, 'X-FlowPilot-Prepared-Sample-Save-As': String(preparedCopyVersion) }
+        : (copyOperation === 'Clone' || copyOperation === 'SaveAs') && isManualDormantConcentration(template)
+        ? { ...methodEditorHeaders, 'X-FlowPilot-Manual-Dormant-Copy': '1' }
+        : copyOperation === 'SaveAs' && hasSamplePreparation(template) && template?.preparationMode !== 'Concentration'
+        ? { ...methodEditorHeaders, 'X-FlowPilot-Prepared-Sample-Save-As': payload.preparedQuantEdits ? '3' : payload.preparedCalibrationEdits ? '2' : '1' }
+        : methodEditorHeaders;
       return withReceipt(
         () => runMethodCommand(http.POST('/api/methods', { headers, body: payload, bodySerializer: () => serializeScanningQuantDraft(payload) }),
           (result) => {
