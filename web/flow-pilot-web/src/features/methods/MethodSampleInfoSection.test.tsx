@@ -875,3 +875,47 @@ it.each([
   if (existing) expect(after.columns[0]).toBe(other);
   if (collision) expect(inspector.getByText('Sample Tag 已用于另一列，请输入其他列名称。')).toBeVisible();
 });
+
+it('rejects manual paste if row targets change while the dialog is open', async () => {
+  const user = userEvent.setup();
+  const onChange = vi.fn();
+  const {row} = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+  const rows = ['A', 'B', 'C'].map(sampleId => ({ ...row, id: crypto.randomUUID(), sampleId }));
+  const base = { ...EMPTY_SAMPLE_TEMPLATE, rows };
+  const clipboard = vi.spyOn(navigator.clipboard, 'readText').mockRejectedValueOnce(new DOMException('Denied', 'NotAllowedError'));
+  const view = render(<MethodSampleInfoSection value={base} methodType="Scan" onChange={onChange} />);
+  const focusFirstRow = async () => {
+    const cell = await waitFor(() => {
+      const el = view.container.querySelector<HTMLElement>(`[row-id="${rows[0]!.id}"] [col-id="sequence"]`);
+      expect(el).toBeInTheDocument();
+      return el!;
+    });
+    await user.click(cell);
+    expect(cell).toHaveFocus();
+  };
+  try {
+    await focusFirstRow();
+    await user.click(screen.getByRole('button', { name: '粘贴 Excel / CSV' }));
+    const modal = within(await screen.findByRole('dialog', { name: '从 Excel / CSV 粘贴' }));
+    const input = modal.getByRole('textbox', { name: /表格数据/ });
+    const raw = 'Factor\n2.0000\n3.0000';
+    fireEvent.change(input, { target: { value: raw } });
+    view.rerender(<MethodSampleInfoSection value={{...base, rows:[rows[0]!,rows[2]!,rows[1]!]}} methodType="Scan" onChange={onChange} />);
+    await user.click(modal.getByRole('button', {name:/^粘贴$/}));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(input).toHaveValue(raw);
+    expect(modal.getByRole('alert')).toHaveTextContent('样品表已变化');
+    await user.click(modal.getByRole('button', {name:'取消'}));
+    clipboard.mockRejectedValueOnce(new DOMException('Denied', 'NotAllowedError'));
+    const pasteButton = await screen.findByRole('button', { name: '粘贴 Excel / CSV' });
+    await focusFirstRow();
+    await user.click(pasteButton);
+    const fresh = within(await screen.findByRole('dialog', { name: '从 Excel / CSV 粘贴' }));
+    fireEvent.change(fresh.getByRole('textbox', { name: /表格数据/ }), { target: { value: raw } });
+    await user.click(fresh.getByRole('button', {name:/^粘贴$/}));
+    expect(onChange).toHaveBeenCalledOnce();
+    expect(onChange.mock.calls[0]?.[0].rows.map(({id, factor}: SampleTemplate['rows'][number]) => [id, factor])).toEqual([
+      [rows[0]!.id, '2.0000'], [rows[2]!.id, '3.0000'], [rows[1]!.id, '1'],
+    ]);
+  } finally { clipboard.mockRestore(); }
+});
