@@ -19,6 +19,11 @@ export function isCleanManualConcentration(template: SampleTemplate | null | und
   return template?.preparationMode === 'Concentration' && Array.isArray(template.rows) &&
     template.rows.every(row => row != null && row.dissolvedSolid == null);
 }
+export function isManualDormantConcentration(template: SampleTemplate | null | undefined):
+    template is SampleTemplate & { preparationMode: 'Concentration' } {
+  return template?.preparationMode === 'Concentration' && Array.isArray(template.rows) &&
+    template.rows.every(row => row != null) && template.rows.some(row => row.dissolvedSolid != null);
+}
 export const isDerivedPreparation = (mode: string | null | undefined) => mode === 'DissolvedSolid' || mode === 'DissolvedAndDilution';
 export const usesPreparedConcentration = (template: SampleTemplate | null | undefined) => isDerivedPreparation(template?.preparationMode);
 export const requiresDilutionPreparation = (template: SampleTemplate | null | undefined) =>

@@ -2743,6 +2743,13 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-FlowPilot-Manual-Dormant-Copy",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -6550,6 +6557,13 @@
             "format": "int32"
           },
           "quantManualConcentrationCopyVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "quantManualDormantCopyVersion": {
             "type": [
               "null",
               "integer"

@@ -16,6 +16,7 @@ public static class MethodEndpoints
     private const string QuantPreparationHeader = "X-FlowPilot-Quant-Preparation";
     private const string QuantDilutionHeader = "X-FlowPilot-Quant-Dilution";
     private const string PreparedSampleSaveAsHeader = "X-FlowPilot-Prepared-Sample-Save-As";
+    private const string ManualDormantCopyHeader = "X-FlowPilot-Manual-Dormant-Copy";
 
     public static IEndpointRouteBuilder MapMethodApi(this IEndpointRouteBuilder app)
     {
@@ -57,6 +58,7 @@ public static class MethodEndpoints
             [FromHeader(Name = QuantPreparationHeader)] string? preparationVersion,
             [FromHeader(Name = QuantDilutionHeader)] string? dilutionVersion,
             [FromHeader(Name = PreparedSampleSaveAsHeader)] string? preparedSampleSaveAsVersion,
+            [FromHeader(Name = ManualDormantCopyHeader)] string? manualDormantCopyVersion,
             HttpContext context,
             [FromServices] IWavelengthScanMethods methods,
             CancellationToken ct) =>
@@ -66,7 +68,8 @@ public static class MethodEndpoints
             var attribution = principal is null ? null : AuthenticatedActor(context) ?? principal.Subject;
             var result = await methods.CreateAsync(request, ct, attribution, principal,
                 ReadPreparationSupport(preparationVersion, dilutionVersion), IsPeakThresholdVersion(peakThresholdVersion),
-                preparedSampleSaveAsVersion switch { "1" => 1, "2" => 2, "3" => 3, "4" => 4, "5" => 5, "6" => 6, _ => 0 });
+                preparedSampleSaveAsVersion switch { "1" => 1, "2" => 2, "3" => 3, "4" => 4, "5" => 5, "6" => 6, _ => 0 },
+                manualDormantCopyVersion == "1");
             if (result.RequestConflict)
                 return Results.Conflict(new ApiErrorResponse("MethodCreateRequestConflict", "此保存请求已用于不同的内容。"));
             if (result.Conflict is { } conflict)

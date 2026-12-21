@@ -1103,6 +1103,7 @@ export interface components {
       quantPreparedSampleSaveAsVersion?: null | number;
       quantPreparedCalibrationSaveAsVersion?: null | number;
       quantManualConcentrationCopyVersion?: null | number;
+      quantManualDormantCopyVersion?: null | number;
       quantPreparedQuantFieldsSaveAsVersion?: null | number;
       quantPreparedCompositionSaveAsVersion?: null | number;
       quantPreparedStandardControlSaveAsVersion?: null | number;
@@ -4554,6 +4555,7 @@ export interface operations {
         "X-FlowPilot-Quant-Preparation"?: string;
         "X-FlowPilot-Quant-Dilution"?: string;
         "X-FlowPilot-Prepared-Sample-Save-As"?: string;
+        "X-FlowPilot-Manual-Dormant-Copy"?: string;
       };
       path?: never;
       cookie?: never;

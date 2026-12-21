@@ -9,7 +9,7 @@ internal sealed partial class PostgresWavelengthScanMethods
 {
     private sealed record CreationDestination(Guid? FolderId, CreateWavelengthScanMethodResult? Error = null, MethodConfiguration? ExactSource = null);
 
-    private sealed record MethodSourceDraft(long DraftVersion, bool IsArchived);
+    private sealed record MethodSourceDraft(long DraftVersion, bool IsArchived, bool IsPublished);
 
     private sealed record MethodOriginSnapshot(string MethodType, string InstrumentModel, string DraftConfigurationJson);
 
@@ -40,12 +40,36 @@ internal sealed partial class PostgresWavelengthScanMethods
         };
     }
 
-    private static bool IsCleanManualConcentrationCopy(MethodConfiguration configuration) =>
+    private static bool IsManualConcentrationCopy(MethodConfiguration configuration) =>
         configuration is ScanningQuantMethodConfiguration or WavelengthQuantMethodConfiguration &&
         configuration.InstrumentModel == "Lambda 365+" && configuration.Accessories is null &&
         configuration.Processing is (null or { PreProcessChain.Count: 0, PostProcessChain.Count: 0 }) &&
-        configuration.SampleTemplate is { PreparationMode: "Concentration", Rows: { } rows } &&
-        rows.All(row => row is { DissolvedSolid: null, Cell: null, TargetTemperatureCOverride: null, AutoSampler: null, Sipper: null });
+        configuration.SampleTemplate is { PreparationMode: "Concentration" } template && !HasRowAccessories(template);
+
+    private static bool IsCleanManualConcentrationCopy(MethodConfiguration configuration) =>
+        IsManualConcentrationCopy(configuration) && configuration.SampleTemplate!.Rows.All(row => row.DissolvedSolid is null);
+
+    private static bool IsManualDormantCopy(MethodConfiguration configuration) =>
+        IsManualConcentrationCopy(configuration) && configuration.SampleTemplate!.Rows.Any(row => row.DissolvedSolid is not null);
+
+    private static MethodConfiguration? RebuildManualDormantCopy(MethodConfiguration saved, MethodConfiguration submitted, bool saveAs)
+    {
+        var rebuilt = saved;
+        // Only existing, active coefficients can differ. Ordinary draft validation checked the submitted inputs.
+        if (saveAs && CalibrationOf(saved) is { } original && CalibrationOf(submitted) is { } edited && original.Type == edited.Type)
+        {
+            var calibration = original.Type switch
+            {
+                "Factor" => original with { Factor = edited.Factor },
+                "SlopeIntercept" => original with { Slope = edited.Slope, Intercept = edited.Intercept },
+                _ => original,
+            };
+            rebuilt = WithCalibration(saved, calibration)!;
+        }
+
+        return JsonElement.DeepEquals(JsonSerializer.SerializeToElement(rebuilt, JsonOptions),
+            JsonSerializer.SerializeToElement(submitted, JsonOptions)) ? rebuilt : null;
+    }
 
     private static async Task<CreationDestination> PrepareCreationAsync(
         NpgsqlConnection connection, NpgsqlTransaction transaction, Guid? folderId, CreateMethodFolderRequest? newFolder,
@@ -53,7 +77,7 @@ internal sealed partial class PostgresWavelengthScanMethods
         bool allowPeakThresholdPair, int preparedCopyVersion, bool preparedCopyPrecision,
         IReadOnlyList<MethodPreparedCalibrationEdit>? preparedCalibrationEdits, MethodPreparedQuantEdits? preparedQuantEdits,
         MethodPreparedCalibrationModelEdits? preparedCalibrationModelEdits, MethodPreparedWorkingCopySettingsEdits? preparedSettingsEdits,
-        IReadOnlyList<MethodPreparedCalibrationEdit>? preparedCalibrationAppends, CancellationToken ct)
+        IReadOnlyList<MethodPreparedCalibrationEdit>? preparedCalibrationAppends, bool manualDormantCopy, CancellationToken ct)
     {
         if (newFolder is not null && folderId is not null)
             return InvalidDestination("folderId", "AmbiguousMethodDestination", "请选择现有文件夹或新建文件夹，不能同时指定。");
@@ -79,7 +103,8 @@ internal sealed partial class PostgresWavelengthScanMethods
             if (origin.Operation is not ("Clone" or "SaveAs") || origin.SourceMethodId == Guid.Empty || origin.SourceDraftVersion <= 0)
                 return InvalidDestination("origin", "InvalidMethodOrigin", "复制来源或来源草稿版本无效。");
             var source = await connection.QuerySingleOrDefaultAsync<MethodSourceDraft>(new CommandDefinition("""
-                SELECT draft_version AS DraftVersion, archived_at_utc IS NOT NULL AS IsArchived
+                SELECT draft_version AS DraftVersion, archived_at_utc IS NOT NULL AS IsArchived,
+                       latest_published_revision_id IS NOT NULL AS IsPublished
                 FROM wavelength_scan_methods WHERE method_id = @SourceMethodId FOR SHARE;
                 """, origin, transaction, cancellationToken: ct));
             if (source is null)
@@ -111,7 +136,23 @@ internal sealed partial class PostgresWavelengthScanMethods
             if (configuration is ScanningQuantMethodConfiguration or WavelengthQuantMethodConfiguration)
             {
                 var saved = Deserialize<MethodConfiguration>(snapshot.DraftConfigurationJson);
-                if (configuration.SampleTemplate?.PreparationMode == "Concentration" ||
+                if (manualDormantCopy)
+                {
+                    if (source.IsArchived || source.IsPublished || source.DraftVersion != origin.SourceDraftVersion)
+                        return new(null, new(Conflict: new("MethodManualDormantCopySourceUnavailable",
+                            "只能复制当前未发布、未归档的手工浓度草稿。请重新打开来源。")));
+                    if (!IsManualDormantCopy(saved) || preparationSupport < saved.SampleTemplate!.RequiredPreparationSupport)
+                        return InvalidDestination("origin", "MethodManualDormantCopyUnavailable",
+                            "当前来源或客户端不支持保留停用的制备数据。");
+                    if (!preparedCopyPrecision)
+                        return InvalidDestination("configuration", "MethodManualConcentrationCopyPrecisionUnavailable",
+                            "复制手工浓度草稿需要完整且一致的精确波长和采集数值。");
+                    exactSource = RebuildManualDormantCopy(saved, configuration, origin.Operation == "SaveAs");
+                    if (exactSource is null)
+                        return InvalidDestination("configuration", "MethodManualDormantCopySnapshotMismatch",
+                            "复制须保留已保存的停用制备和配置；另存只允许修改当前校准类型启用的因子或斜率和截距。");
+                }
+                else if (configuration.SampleTemplate?.PreparationMode == "Concentration" ||
                     saved.SampleTemplate?.PreparationMode == "Concentration")
                 {
                     if (preparationSupport < MethodPreparationSupport.DissolvedSolid ||

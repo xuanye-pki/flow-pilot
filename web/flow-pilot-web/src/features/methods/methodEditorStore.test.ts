@@ -1086,6 +1086,77 @@ describe('methodEditorStore', () => {
       expect(source.configuration).toMatchObject({ calibration, sampleTemplate: template });
     });
 
+  it('keeps the saved manual-dormant snapshot exact across Clone and guarded active-coefficient Save As', async () => {
+    const rowId = crypto.randomUUID();
+    const sampleTemplate: SampleTemplate = { preparationMode: 'Concentration', columns: [], rows: [{
+      id: rowId, sampleId: 'Standard', type: 'Standard', groupId: null, description: null, comments: null,
+      values: {}, concentration: '1.00', factor: null,
+      dissolvedSolid: { weightMg: ' 0005.00000 ', preparationVolumeMl: null,
+        dilution: { aliquotVolumeMl: null, finalVolumeMl: null } },
+    }] };
+    const calibration = { ...defaultCalibration, type: 'Factor', factor: '000.40000',
+      standards: [{ rowId, response: null, excluded: false }] };
+    const config = defaultScanningQuant('Lambda 365+');
+    const source: WavelengthScanMethodDetail = {
+      ...makeMethodDetail(), acquisitionType: null, methodType: 'ScanningQuant', draftVersion: 2,
+      configuration: { ...config, sampleTemplate, calibration },
+      scanningQuantDecimalText: { startWavelengthNm: String(config.acquisition.startWavelengthNm),
+        endWavelengthNm: String(config.acquisition.endWavelengthNm), intervalNm: String(config.acquisition.intervalNm),
+        speedNmPerMin: String(config.acquisition.speedNmPerMin), analyticalWavelengthNm: String(config.analyticalWavelengthNm) },
+    };
+    const legacy = { ...capabilitiesFixture, quantManualConcentrationCopyVersion: 1, quantDissolvedSolidPreparationVersion: 1,
+      quantDissolvedAndDilutionPreparationVersion: 1 };
+    const current = { ...legacy, quantManualDormantCopyVersion: 1 };
+    const create = vi.fn<MethodApiClient['create']>().mockImplementation(async payload => ({
+      ...source, ...payload, methodId: 'new-copy', draftVersion: 1, description: payload.description ?? null,
+    }));
+    const api: MethodApiClient = { getMethod: vi.fn(async () => source), getCapabilities: vi.fn(async () => current),
+      create, saveDraft: vi.fn(), list: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn() };
+    const input = { name: 'Independent manual', description: 'Copy note', folderId: null };
+    expect(readMethodLibraryClone(source, legacy)).toBeUndefined();
+    expect(readMethodLibraryClone(source, { ...current, quantDissolvedAndDilutionPreparationVersion: undefined })).toBeUndefined();
+    expect(readMethodLibraryClone({ ...source, archivedAtUtc: '2026-12-20T01:00:00Z' }, current)).toBeUndefined();
+    const draft = readMethodLibraryClone(source, current);
+    expect(draft).toBeDefined();
+    const clone = createMethodEditorController({ ...draft!, ...input,
+      origin: { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: 2 } }, api);
+    await clone.load();
+    expect(clone.store.getState().loadState).toBe('ready');
+    clone.setField('calibration', { ...clone.store.getState().fields.calibration!, factor: '000.90000' });
+    expect(await clone.saveDraft()).toBe(true);
+    expect(create.mock.calls[0]?.[0].configuration).toEqual(source.configuration);
+
+    create.mockClear();
+    const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+    await old.load();
+    expect(await old.saveMethodCopy(input)).toBeNull();
+    const editor = createMethodEditorController(source.methodId, api);
+    await editor.load();
+    const baseline = editor.store.getState().fields;
+    editor.setField('calibration', { ...baseline.calibration!, slope: '05.00' });
+    expect(await editor.saveMethodCopy(input)).toBeNull();
+    editor.setField('calibration', { ...baseline.calibration!, factor: '000.50000' });
+    editor.setField('sampleTemplate', { ...sampleTemplate, rows: [{ ...sampleTemplate.rows[0]!, dissolvedSolid: {
+      ...sampleTemplate.rows[0]!.dissolvedSolid!, weightMg: '5',
+    } }] });
+    expect(await editor.saveMethodCopy(input)).toBeNull();
+    expect(create).not.toHaveBeenCalled();
+    editor.setField('sampleTemplate', baseline.sampleTemplate);
+
+    create.mockRejectedValueOnce(new Error('Unconfirmed response'));
+    expect(await editor.saveMethodCopy(input)).toBeNull();
+    const issued = create.mock.calls[0]![0];
+    expect(issued).toMatchObject({ ...input, origin: { operation: 'SaveAs', sourceMethodId: source.methodId, sourceDraftVersion: 2 },
+      configuration: { ...source.configuration, calibration: { ...calibration, factor: '000.50000' } },
+      scanningQuantDecimalText: source.scanningQuantDecimalText });
+    editor.setField('calibration', { ...baseline.calibration!, factor: '000.90000' });
+    expect(await editor.saveMethodCopy({ ...input, name: 'Not in the frozen retry' })).not.toBeNull();
+    expect(create.mock.calls[1]?.[0]).toBe(issued);
+    expect(editor.store.getState().fields.calibration?.factor).toBe('000.90000');
+    expect(source.configuration).toMatchObject({ calibration, sampleTemplate });
+    expect(api.saveDraft).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['ScanningQuant', 'Clone'], ['WavelengthQuant', 'Clone'],
     ['ScanningQuant', 'SaveAs'], ['WavelengthQuant', 'SaveAs'],

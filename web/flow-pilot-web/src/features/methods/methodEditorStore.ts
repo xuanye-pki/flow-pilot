@@ -14,7 +14,7 @@ import { consistentPeltierProjection, peltierProjectionInputs, peltierTextForSet
 import { changeSamplerRows, consistentAutoSamplerProjection, samplerDraftIssues, samplerLayout, samplerTextForSettings, type AutoSamplerDecimalText, type SamplerDraftInputs } from './methodAutoSampler';
 import { consistentSipperProjection, sipperDraftIssues, sipperTextForSettings, type SipperDecimalText, type SipperDrafts } from './methodFluidics';
 import { assignSampleCells, type MethodAccessories } from './methodAccessories';
-import { dissolvedSolidUnit, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isCleanManualConcentration, isDerivedPreparation, isQuant, requiresDilutionPreparation, samplePreparationCopyUnavailable, supportsDilutionPreparation, type EffectiveSampleConcentrations, type SamplePreparationMode, type SampleTemplate } from './methodSampleTemplate';
+import { dissolvedSolidUnit, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isCleanManualConcentration, isDerivedPreparation, isManualDormantConcentration, isQuant, requiresDilutionPreparation, samplePreparationCopyUnavailable, supportsDilutionPreparation, type EffectiveSampleConcentrations, type SamplePreparationMode, type SampleTemplate } from './methodSampleTemplate';
 import type { SampleTableDisplay } from './sampleTableDisplay';
 import { createStore } from 'zustand/vanilla';
 import { ApiError } from '../../infrastructure/http/apiError';
@@ -214,14 +214,30 @@ export interface NewMethodDraft extends DraftDestination {
   origin?: CreateMethodPayload['origin'];
 }
 
-function canCopyManualConcentration(configuration: EditableMethodConfiguration, capabilities: Lambda35PeakCapabilities | null | undefined) {
+function manualConcentrationCopyTemplate(configuration: EditableMethodConfiguration) {
   const { sampleTemplate, processing, accessories } = configuration;
-  return capabilities?.quantManualConcentrationCopyVersion === 1 && capabilities.quantDissolvedSolidPreparationVersion === 1 &&
-    (configuration.methodType === 'ScanningQuant' || configuration.methodType === 'WavelengthQuant') &&
-    configuration.instrumentModel === 'Lambda 365+' && isCleanManualConcentration(sampleTemplate) &&
+  return (configuration.methodType === 'ScanningQuant' || configuration.methodType === 'WavelengthQuant') &&
+    configuration.instrumentModel === 'Lambda 365+' && sampleTemplate?.preparationMode === 'Concentration' &&
     accessories == null && (processing == null || (Array.isArray(processing.preProcessChain) &&
       !processing.preProcessChain.length && Array.isArray(processing.postProcessChain) && !processing.postProcessChain.length)) &&
-    sampleTemplate.rows.every(row => row.cell == null && row.targetTemperatureCOverride == null && row.autoSampler == null && row.sipper == null);
+    Array.isArray(sampleTemplate.rows) &&
+    sampleTemplate.rows.every(row => row != null && row.cell == null && row.targetTemperatureCOverride == null &&
+      row.autoSampler == null && row.sipper == null) ? sampleTemplate : undefined;
+}
+
+function canCopyManualConcentration(configuration: EditableMethodConfiguration, capabilities: Lambda35PeakCapabilities | null | undefined) {
+  return capabilities?.quantManualConcentrationCopyVersion === 1 && capabilities.quantDissolvedSolidPreparationVersion === 1 &&
+    isCleanManualConcentration(manualConcentrationCopyTemplate(configuration));
+}
+
+function canCopyManualDormantConcentration(configuration: EditableMethodConfiguration, capabilities: Lambda35PeakCapabilities | null | undefined) {
+  const template = manualConcentrationCopyTemplate(configuration);
+  return capabilities?.quantManualDormantCopyVersion === 1 && capabilities.quantDissolvedSolidPreparationVersion === 1 &&
+    isManualDormantConcentration(template) && (!requiresDilutionPreparation(template) || supportsDilutionPreparation(capabilities));
+}
+
+function canCloneStagedQuant(configuration: EditableMethodConfiguration, capabilities: Lambda35PeakCapabilities | null | undefined) {
+  return canClonePreparedQuant(configuration, capabilities) || canCopyManualDormantConcentration(configuration, capabilities);
 }
 
 function canClonePreparedQuant(configuration: EditableMethodConfiguration, capabilities: Lambda35PeakCapabilities | null | undefined) {
@@ -313,6 +329,34 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
   const template = base?.sampleTemplate;
   const working = fields.sampleTemplate;
   if (!hasSamplePreparation(template) && !hasSamplePreparation(working)) return;
+  if (isManualDormantConcentration(template) || isManualDormantConcentration(working)) {
+    if (!detail?.methodId || !base || detail.draftVersion < 1 || detail.archivedAtUtc || detail.latestPublishedRevision ||
+        detail.revisions.length || state.conflict ||
+        !canCopyManualDormantConcentration(base, capabilities))
+      return { reason: '仅可使用兼容服务器另存当前未发布、未归档且无冲突的手工浓度草稿。' };
+    if (base.methodType !== 'ScanningQuant' && base.methodType !== 'WavelengthQuant') return { reason: samplePreparationCopyUnavailable };
+    if (base.methodType === 'ScanningQuant' ? !detail.scanningQuantDecimalText
+      : detail.wavelengthDecimalText?.length !== base.wavelengths.length)
+      return { reason: '另存需要完整的精确波长和采集数值。请重新打开来源。' };
+
+    const { name: _, description: __, calibration: oldCalibration, ...saved } = fieldsFromDetail(detail);
+    const { name: ___, description: ____, calibration: newCalibration, ...current } = fields;
+    const unchanged = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+    const copyScope = '另存会原样保留已保存的停用制备和其他配置，仅可修改当前校准类型启用的因子或斜率和截距。';
+    if (!unchanged(saved, current)) return { reason: copyScope };
+    let configuration = base;
+    if (!unchanged(oldCalibration, newCalibration)) {
+      if (!base.calibration || !oldCalibration || !newCalibration ||
+          !unchanged(oldCalibration.standards, newCalibration.standards) ||
+          (base.calibration.type !== 'Factor' && base.calibration.type !== 'SlopeIntercept'))
+        return { reason: copyScope };
+      const edited = copyPreparedCalibrationModel(base.calibration, newCalibration);
+      if (!edited?.edits) return { reason: copyScope };
+      configuration = { ...base, calibration: edited.settings };
+    }
+    return { configuration, scanningQuantDecimalText: detail.scanningQuantDecimalText,
+      wavelengthDecimalText: detail.wavelengthDecimalText };
+  }
   if (template?.preparationMode === 'Concentration' || working?.preparationMode === 'Concentration') {
     if (detail?.methodId && base && detail.draftVersion >= 1 && !detail.archivedAtUtc && !state.conflict &&
         canCopyManualConcentration(base, capabilities) && canCopyManualConcentration({ ...base, sampleTemplate: working,
@@ -488,9 +532,12 @@ export function isStagedPreparedClone(detail: WavelengthScanMethodDetail | null)
 }
 
 export function methodLibraryCloneUnavailableReason(type?: string, detail?: WavelengthScanMethodDetail, capabilities?: Lambda35PeakCapabilities) {
+  if (detail && isManualDormantConcentration(detail.configuration.sampleTemplate) &&
+      (detail.latestPublishedRevision || detail.revisions.length))
+    return '只能克隆当前未发布的手工浓度草稿。';
   if (detail && hasSamplePreparation(detail.configuration.sampleTemplate) &&
       !canCopyManualConcentration(detail.configuration, capabilities) &&
-      !canClonePreparedQuant(detail.configuration, capabilities)) return samplePreparationCopyUnavailable;
+      !canCloneStagedQuant(detail.configuration, capabilities)) return samplePreparationCopyUnavailable;
   if (type === 'Scan') return undefined;
   if (type !== 'ScanningQuant' && type !== 'WavelengthProgram' && type !== 'WavelengthQuant' &&
       type !== 'TimeDrive' && type !== 'ThermalDenaturation')
@@ -1077,7 +1124,7 @@ export function createMethodEditorController(
       if (methodType === 'Scan' && model !== nativeScanModel && !referenceProfile) throw new UnsupportedMethodEditorError();
       const detail = loaded ? readEditableDetail(loaded) : unsavedDetail(target as NewMethodDraft, capabilities, referenceProfile);
       if (isStagedPreparedClone(detail)) {
-        if (!canClonePreparedQuant(detail.configuration, capabilities))
+        if (!canCloneStagedQuant(detail.configuration, capabilities))
           throw new UnsupportedMethodEditorError(samplePreparationCopyUnavailable);
         readEditableDetail(detail, true);
       } else if (isUnsavedMethod(detail) && detail.origin?.operation === 'Clone' &&
@@ -1373,13 +1420,13 @@ export function createMethodEditorController(
       return false;
     }
     const preparedClone = isStagedPreparedClone(state.detail);
-    if (preparedClone && !canClonePreparedQuant(state.detail.configuration, state.capabilities)) {
+    if (preparedClone && !pendingFirstSave && !canCloneStagedQuant(state.detail.configuration, state.capabilities)) {
       store.setState({ actionError: samplePreparationCopyUnavailable });
       return false;
     }
     const base = state.detail.configuration;
     // Only a fresh command uses the live fields. A receipt retry must replay its frozen body.
-    if (!pendingFirstSave && isUnsavedMethod(state.detail) && state.detail.origin?.operation === 'Clone' &&
+    if (!pendingFirstSave && !preparedClone && isUnsavedMethod(state.detail) && state.detail.origin?.operation === 'Clone' &&
         (base.sampleTemplate?.preparationMode === 'Concentration' || state.fields.sampleTemplate?.preparationMode === 'Concentration') &&
         (!canCopyManualConcentration(base, state.capabilities) || !canCopyManualConcentration({ ...base,
           sampleTemplate: state.fields.sampleTemplate, accessories: state.fields.accessories, processing: state.fields.processing }, state.capabilities))) {
@@ -1533,7 +1580,8 @@ export function createMethodEditorController(
     } catch (error) {
       if (pendingFirstSave && (error instanceof MethodCommandError || error instanceof ApiError)) {
         const codes = [error.code, ...(error instanceof MethodCommandError ? error.issues.map(issue => issue.code) : [])];
-        const recovery = codes.some(code => ['MethodCloneSourceChanged', 'MethodOriginNotFound', 'MethodCloneSourceArchived', 'MethodPreparedCloneSnapshotMismatch'].includes(code))
+        const recovery = codes.some(code => ['MethodCloneSourceChanged', 'MethodOriginNotFound', 'MethodCloneSourceArchived', 'MethodPreparedCloneSnapshotMismatch',
+          'MethodManualDormantCopySourceUnavailable', 'MethodManualDormantCopySnapshotMismatch'].includes(code))
           ? 'clone-source'
           : codes.some(code => ['MethodDestinationFolderConflict', 'DestinationFolderNotFound', 'InvalidFolderName', 'AmbiguousMethodDestination'].includes(code))
             ? 'destination' : null;

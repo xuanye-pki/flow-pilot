@@ -48,7 +48,7 @@ import { MethodPeltierSection } from './MethodPeltierSection';
 import { MethodAccessoriesSection } from './MethodAccessoriesSection';
 import { MethodSampleInfoSection } from './MethodSampleInfoSection';
 import { MethodSampleDisplayWorkspace } from './MethodSampleDisplayWorkspace';
-import { appendOrdinarySampleMember, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isCleanManualConcentration, SAMPLE_PATH, samplePreparationCopyUnavailable, supportsDilutionPreparation, usesPreparedConcentration } from './methodSampleTemplate';
+import { appendOrdinarySampleMember, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isCleanManualConcentration, isManualDormantConcentration, SAMPLE_PATH, samplePreparationCopyUnavailable, supportsDilutionPreparation, usesPreparedConcentration } from './methodSampleTemplate';
 import { WavelengthProgramPreview, WavelengthProgramSection, type WavelengthBatchDraft } from './WavelengthProgramSection';
 import { wavelengthPath } from './wavelengthProgram';
 import { TimeDriveSchedulePreview, TimeDriveSection } from './TimeDriveSection';
@@ -1300,7 +1300,9 @@ export function MethodEditorWorkspace({
       </Dialog>
       {copyOpen && methodFolderApi && <SaveMethodCopyDialog api={methodFolderApi} detail={detail} open={visible}
         firstSaveDestination={unsaved ? firstSaveDestination : undefined}
-        preparedSampleOnly={copyPreparation && !unsaved && !isCleanManualConcentration(copySource.sampleTemplate)}
+        manualDormantCopy={!unsaved && isManualDormantConcentration(copySource.sampleTemplate)}
+        preparedSampleOnly={copyPreparation && !unsaved && !isCleanManualConcentration(copySource.sampleTemplate) &&
+          !isManualDormantConcentration(copySource.sampleTemplate)}
         includePreparedCalibration={Boolean(preparedResponseCopyIds?.size)}
         includePreparedQuant={capabilities.quantPreparedQuantFieldsSaveAsVersion === 3}
         includePreparedComposition={capabilities.quantPreparedCompositionSaveAsVersion === 4}

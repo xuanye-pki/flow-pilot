@@ -300,6 +300,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             QuantPreparedSampleSaveAsVersion = 1,
             QuantPreparedCalibrationSaveAsVersion = 2,
             QuantManualConcentrationCopyVersion = 1,
+            QuantManualDormantCopyVersion = 1,
             QuantPreparedQuantFieldsSaveAsVersion = 3,
             QuantPreparedCompositionSaveAsVersion = 4,
             QuantPreparedStandardControlSaveAsVersion = 5,
@@ -405,7 +406,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
 
     public async Task<CreateWavelengthScanMethodResult> CreateAsync(CreateMethodDraftRequest request, CancellationToken ct = default, string? updatedBy = null,
         MethodVerifiedPrincipal? principal = null, MethodPreparationSupport preparationSupport = MethodPreparationSupport.None,
-        bool allowPeakThresholdPair = false, int preparedCopyVersion = 0)
+        bool allowPeakThresholdPair = false, int preparedCopyVersion = 0, bool manualDormantCopy = false)
     {
         if (request.Configuration is { SampleTemplate: { } template } &&
             MethodSamplePreparationRules.ClientIssue(template, preparationSupport) is { } unsupported)
@@ -424,6 +425,11 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         var modelEdits = request.PreparedCalibrationModelEdits;
         var settingsEdits = request.PreparedWorkingCopySettingsEdits;
         var calibrationAppends = request.PreparedCalibrationAppends;
+        if (manualDormantCopy && (origin?.Operation is not ("Clone" or "SaveAs") || configuration is null ||
+            !IsManualDormantCopy(configuration) || preparedCopyVersion != 0 || request.PreparedCalibrationEdits is not null ||
+            quantEdits is not null || modelEdits is not null || settingsEdits is not null || calibrationAppends is not null))
+            return new(Issues: [new("origin", "MethodManualDormantCopyUnavailable",
+                "仅可使用独立的手工浓度复制请求保留已保存的停用制备数据。")]);
         bool EligiblePreparedCopy() => origin?.Operation == "SaveAs" && configuration is not null &&
             ClonePreparation(configuration) != MethodPreparationSupport.None;
         if ((preparedCopyVersion == 6 || modelEdits is not null || settingsEdits is not null || calibrationAppends is not null) &&
@@ -466,6 +472,8 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         // Later opt-ins must not match an older receipt with one intent removed.
         if (preparedCopyVersion is 4 or 5 or 6)
             requestContent = new { Draft = requestContent, PreparedSaveAsVersion = preparedCopyVersion };
+        if (manualDormantCopy)
+            requestContent = new { Draft = requestContent, ManualDormantCopyVersion = 1 };
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
@@ -516,7 +524,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         };
         var destination = await PrepareCreationAsync(connection, transaction, request.FolderId, newFolder, origin,
             configuration, preparationSupport, allowPeakThresholdPair, preparedCopyVersion, preparedCopyPrecision,
-            request.PreparedCalibrationEdits, quantEdits, modelEdits, settingsEdits, calibrationAppends, ct);
+            request.PreparedCalibrationEdits, quantEdits, modelEdits, settingsEdits, calibrationAppends, manualDormantCopy, ct);
         if (destination.Error is { } error) return error;
         configuration = destination.ExactSource ?? configuration;
 

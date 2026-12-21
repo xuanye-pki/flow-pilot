@@ -1,7 +1,7 @@
 import { ApiError, ProtocolError, requireData, TransportError } from '../../infrastructure/http/apiError';
 import { createApiClient, type ApiHttpClient } from '../../infrastructure/http/client';
 import type { components, operations } from '../../infrastructure/http/generated/schema';
-import { hasSamplePreparation, isCleanManualConcentration } from './methodSampleTemplate';
+import { hasSamplePreparation, isManualDormantConcentration } from './methodSampleTemplate';
 import { serializeScanningQuantDraft } from './scanningQuantDraft';
 import { peakThresholdHeaders, peakThresholdVersionHeader, processingHasPeakThresholdPair } from './processing/peakThresholdPair';
 
@@ -201,8 +201,11 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
       const requiresPair = processingHasPeakThresholdPair(payload.configuration?.processing);
       if (requiresPair) await requirePeakThresholdCapability();
       const template = payload.configuration.sampleTemplate;
+      const copyOperation = payload.origin?.operation;
       const headers = preparedCopyVersion ? { ...methodEditorHeaders, 'X-FlowPilot-Prepared-Sample-Save-As': String(preparedCopyVersion) }
-        : payload.origin?.operation === 'SaveAs' && hasSamplePreparation(template) && !isCleanManualConcentration(template)
+        : (copyOperation === 'Clone' || copyOperation === 'SaveAs') && isManualDormantConcentration(template)
+        ? { ...methodEditorHeaders, 'X-FlowPilot-Manual-Dormant-Copy': '1' }
+        : copyOperation === 'SaveAs' && hasSamplePreparation(template) && template?.preparationMode !== 'Concentration'
         ? { ...methodEditorHeaders, 'X-FlowPilot-Prepared-Sample-Save-As': payload.preparedQuantEdits ? '3' : payload.preparedCalibrationEdits ? '2' : '1' }
         : methodEditorHeaders;
       return withReceipt(

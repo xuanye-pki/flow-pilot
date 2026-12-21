@@ -75,6 +75,28 @@ describe('prepared calibration Save As negotiation', () => {
     expect(await submitted.json()).toEqual(payload);
   });
 
+  it.each(['Clone', 'SaveAs'] as const)('negotiates dormant manual %s without the active-preparation copy header', async operation => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(json(201, { methodId: 'dormant-copy' }));
+    const api = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl }));
+    const payload: CreateMethodPayload = {
+      ...prepared, origin: { operation, sourceMethodId: requestId, sourceDraftVersion: 2 },
+      configuration: { ...prepared.configuration, sampleTemplate: { preparationMode: 'Concentration', columns: [], rows: [{
+        id: requestId, sampleId: 'Sample', type: 'Sample', groupId: null, description: null, comments: null,
+        concentration: null, factor: null, values: {},
+        dissolvedSolid: { weightMg: '0005.00000', preparationVolumeMl: null,
+          dilution: { aliquotVolumeMl: null, finalVolumeMl: null } },
+      }] } },
+    };
+    await expect(api.create(payload)).resolves.toMatchObject({ methodId: 'dormant-copy' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const request = fetchImpl.mock.calls[0]![0] as Request;
+    expect(request.headers.get('X-FlowPilot-Manual-Dormant-Copy')).toBe('1');
+    expect(request.headers.get('X-FlowPilot-Quant-Preparation')).toBe('1');
+    expect(request.headers.get('X-FlowPilot-Quant-Dilution')).toBe('1');
+    expect(request.headers.has(header)).toBe(false);
+    expect(await request.json()).toEqual(payload);
+  });
+
   it('keeps V1 default, requests V2 only for the exact prepared edit payload, and does not retry a rejected old Server', async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(json(201, { methodId: 'legacy' }))
       .mockResolvedValueOnce(json(400, { code: 'MethodPreparedCopyUnavailable' }))
