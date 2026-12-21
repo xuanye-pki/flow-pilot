@@ -5321,6 +5321,15 @@
                 "$ref": "#/components/schemas/PeltierDecimalText"
               }
             ]
+          },
+          "preparedCalibrationEdits": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/MethodPreparedCalibrationEdit"
+            }
           }
         },
         "additionalProperties": false
@@ -6488,6 +6497,13 @@
             "format": "int32"
           },
           "quantPreparedSampleSaveAsVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "quantPreparedCalibrationSaveAsVersion": {
             "type": [
               "null",
               "integer"
@@ -8026,6 +8042,30 @@
                 "$ref": "#/components/schemas/PtckPeltierSettings"
               }
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodPreparedCalibrationEdit": {
+        "required": [
+          "rowId",
+          "response",
+          "excluded"
+        ],
+        "type": "object",
+        "properties": {
+          "rowId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "response": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "excluded": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false

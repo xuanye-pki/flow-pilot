@@ -1,6 +1,6 @@
 import { consistentTimeDriveProjection, defaultTimeDrive, readTimeDriveDraft, timeDriveFieldsFromConfiguration, type TimeDriveConfiguration, type TimeDriveDecimalText, type TimeDriveFields } from './timeDriveDraft';
 import { defaultWavelengthQuant, fieldsFromWavelengthQuant, parseWavelengthQuant, type WavelengthQuantConfiguration, type WavelengthQuantFields } from './wavelengthQuantDraft';
-import { calibrationFields, defaultCalibration, parseCalibration, preparedInactiveResponsePaths, preserveInactiveCalibration, type CalibrationFields } from './calibrationDraft';
+import { calibrationFields, copyEditedCalibrationStandards, defaultCalibration, parseCalibration, preparedInactiveResponsePaths, preserveInactiveCalibration, type CalibrationFields } from './calibrationDraft';
 import { defaultScanningQuant, fieldsFromQuant, hasConsistentQuantProjection, parseScanningQuant, quantAfterSave, type ScanningQuantConfiguration, type ScanningQuantDecimalText, type ScanningQuantFields } from './scanningQuantDraft';
 import { consistentThermalProjection, defaultThermalStage, readThermalDraft, readThermalWavelength, supportsOfflineThermal, thermalDraftFrom, type ThermalConfiguration, type ThermalDecimalText, type ThermalDraftRow } from './thermalRamp';
 import { cycleFieldsFromSettings, defaultCycleFields, parseCycleDraft, type ScanCycleDraftFields } from './scanCycleDraft';
@@ -231,7 +231,7 @@ export const preparedSampleSaveAsRetryNotice =
 
 const preparedSampleSaveAsScope = '当前仅支持另存普通样品的制备输入。其他未保存的配置更改不能带入副本。';
 
-type PreparedSampleSaveAs = Pick<CreateMethodPayload, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText'>;
+type PreparedSampleSaveAs = Pick<CreateMethodPayload, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText' | 'preparedCalibrationEdits'>;
 
 function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | { reason: string } | undefined {
   const { detail, fields, capabilities } = state;
@@ -244,6 +244,9 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     return { reason: '仅可另存当前未发布、未归档且无版本冲突的样品制备草稿。' };
   if (capabilities?.quantPreparedSampleSaveAsVersion !== 1)
     return { reason: '当前服务器不支持另存普通样品的制备输入。' };
+  const scope = capabilities.quantPreparedCalibrationSaveAsVersion === 2
+    ? '当前仅支持另存普通样品制备输入和已有标准响应或排除状态。其他未保存的配置更改不能带入副本。'
+    : preparedSampleSaveAsScope;
   if ((base.methodType !== 'ScanningQuant' && base.methodType !== 'WavelengthQuant') ||
       base.instrumentModel !== 'Lambda 365+' || base.quant?.concentrationUnit !== dissolvedSolidUnit ||
       !template || !working || base.accessories != null ||
@@ -257,13 +260,29 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     : detail.wavelengthDecimalText?.length !== base.wavelengths.length)
     return { reason: '另存样品制备草稿需要完整的精确波长和采集数值。请重新打开来源后重试。' };
 
-  const rawConfigFields = ({ sampleTemplate: _, name: __, description: ___, ...raw }: MethodFormFields) => raw;
+  const rawConfigFields = ({ sampleTemplate: _, name: __, description: ___, calibration: ____, ...raw }: MethodFormFields) => raw;
   const unchanged = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
   const { rows: savedRows, ...savedTable } = template;
   const { rows: workingRows, ...workingTable } = working;
-  if (!unchanged(rawConfigFields(fields), rawConfigFields(fieldsFromDetail(detail))) ||
+  const savedFields = fieldsFromDetail(detail);
+  if (!unchanged(rawConfigFields(fields), rawConfigFields(savedFields)) ||
       !unchanged(savedTable, workingTable) || savedRows.length !== workingRows.length)
-    return { reason: preparedSampleSaveAsScope };
+    return { reason: scope };
+
+  const baseCalibration = base.calibration;
+  let calibration = baseCalibration;
+  let calibrationEdits: NonNullable<CreateMethodPayload['preparedCalibrationEdits']> | undefined;
+  if (!unchanged(savedFields.calibration, fields.calibration)) {
+    if (capabilities.quantPreparedCalibrationSaveAsVersion !== 2 || !baseCalibration || !fields.calibration)
+      return { reason: scope };
+    const edited = copyEditedCalibrationStandards(baseCalibration, fields.calibration);
+    if (!edited) return { reason: '另存仅支持完整修改已有标准响应或排除状态，不能添加或移除标准条目或更改校准设置。' };
+    if (edited !== baseCalibration) {
+      calibration = edited;
+      calibrationEdits = edited.standards.filter((entry, index) => entry !== baseCalibration.standards[index])
+        .map(({ rowId, response, excluded }) => ({ rowId, response, excluded }));
+    }
+  }
 
   const rows = savedRows.slice();
   for (let index = 0; index < rows.length; index++) {
@@ -271,17 +290,18 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     const edited = workingRows[index]!;
     const { dissolvedSolid: oldPrep, ...savedFields } = saved;
     const { dissolvedSolid: newPrep, ...editedFields } = edited;
-    if (!unchanged(savedFields, editedFields)) return { reason: preparedSampleSaveAsScope };
+    if (!unchanged(savedFields, editedFields)) return { reason: scope };
     if (unchanged(oldPrep, newPrep)) continue;
     if (saved.type !== 'Sample' || (template.preparationMode === 'DissolvedSolid' && newPrep?.dilution != null))
-      return { reason: preparedSampleSaveAsScope };
+      return { reason: scope };
     if (!newPrep?.weightMg?.trim() || !newPrep.preparationVolumeMl?.trim() ||
         (template.preparationMode === 'DissolvedAndDilution' &&
          (!newPrep.dilution?.aliquotVolumeMl?.trim() || !newPrep.dilution.finalVolumeMl?.trim())))
       return { reason: '请补全已编辑的普通样品制备输入后再另存。' };
     rows[index] = { ...saved, dissolvedSolid: newPrep };
   }
-  return { configuration: { ...base, sampleTemplate: { ...template, rows } },
+  return { configuration: { ...base, sampleTemplate: { ...template, rows }, ...(calibrationEdits ? { calibration } : {}) },
+    ...(calibrationEdits ? { preparedCalibrationEdits: calibrationEdits } : {}),
     ...(base.methodType === 'ScanningQuant' ? { scanningQuantDecimalText: detail.scanningQuantDecimalText }
       : { wavelengthDecimalText: detail.wavelengthDecimalText }) };
 }
@@ -1719,6 +1739,7 @@ export function createMethodEditorController(
         configuration, folderId: input.folderId, newFolder: input.newFolder,
         ...(parsed.scanningQuantDecimalText ? { scanningQuantDecimalText: parsed.scanningQuantDecimalText } : {}),
         ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
+        ...(prepared?.preparedCalibrationEdits ? { preparedCalibrationEdits: prepared.preparedCalibrationEdits } : {}),
         ...('timeDriveDecimalText' in parsed && parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
         ...('thermalDecimalText' in parsed && parsed.thermalDecimalText ? { thermalDecimalText: parsed.thermalDecimalText } : {}),
         ...accessoryCommandText(state.fields),

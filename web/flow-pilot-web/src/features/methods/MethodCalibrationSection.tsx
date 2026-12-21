@@ -131,12 +131,14 @@ function CalibrationPlot({ preview, units }: { preview: CalibrationPreview; unit
     sx={{ height: 248, minWidth: 0 }} />;
 }
 
-export function MethodCalibrationSection({ value, onChange, inputRef, feedback, template, units, preview, previewReady, effective }: FieldsProps & {
+export function MethodCalibrationSection({ value, onChange, inputRef, feedback, template, units, preview, previewReady, effective,
+  preserveEmptyResponseIds }: FieldsProps & {
   template: SampleTemplate | null | undefined;
   units: string;
   preview?: CalibrationPreview | null;
   previewReady: boolean;
   effective?: EffectiveSampleConcentrations;
+  preserveEmptyResponseIds?: ReadonlySet<string>;
 }) {
   const dissolved = usesPreparedConcentration(template);
   const rows = standardRows(template, value, effective);
@@ -182,6 +184,7 @@ export function MethodCalibrationSection({ value, onChange, inputRef, feedback, 
               const field = responseField(row.id);
               const sample = labels.get(row.id)!;
               const residual = measurementById.get(row.id)?.residual;
+              const preserveEmpty = preserveEmptyResponseIds?.has(row.id);
               return <TableRow key={row.id}>
                 <TableCell component="th" scope="row">{sample}</TableCell>
                 <TableCell align="right" sx={typography.scientificNumber}>{(dissolved ? concentration : row.concentration) || '—'}</TableCell>
@@ -190,12 +193,12 @@ export function MethodCalibrationSection({ value, onChange, inputRef, feedback, 
                 } }}>
                   <NumberInput label={`响应 · ${sample}`} value={response} disabled={excluded} allowScientificNotation
                     inputRef={inputRef(field)} {...feedback(field)}
-                    onChange={response => onChange(setStandard(value, row.id, { response }))} />
+                    onChange={response => onChange(setStandard(value, row.id, { response }, preserveEmpty))} />
                 </TableCell>
                 <TableCell align="right" sx={typography.scientificNumber}>{residual == null ? '—' : readable(residual)}</TableCell>
                 <TableCell align="center"><Checkbox checked={excluded}
                   slotProps={{ input: { 'aria-label': `排除 ${sample}` } }}
-                  onChange={(_, excluded) => onChange(setStandard(value, row.id, { excluded }))} /></TableCell>
+                  onChange={(_, excluded) => onChange(setStandard(value, row.id, { excluded }, preserveEmpty))} /></TableCell>
               </TableRow>;
             })}</TableBody>
           </Table>

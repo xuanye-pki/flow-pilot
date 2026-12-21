@@ -55,6 +55,34 @@ describe('method command receipt reconciliation', () => {
 });
 
 
+describe('prepared calibration Save As negotiation', () => {
+  const header = 'X-FlowPilot-Prepared-Sample-Save-As';
+  const prepared: CreateMethodPayload = { ...create, configuration: { methodType: 'WavelengthQuant', schemaVersion: 1,
+    instrumentModel: 'Lambda 365+', wavelengths: [{ id: requestId, wavelengthNm: 562 }], analyticalWavelengthId: requestId,
+    sampleTemplate: { preparationMode: 'DissolvedAndDilution', rows: [], columns: [] } },
+    origin: { operation: 'SaveAs', sourceMethodId: requestId, sourceDraftVersion: 2 } };
+
+  it('keeps V1 default, requests V2 only for the exact prepared edit payload, and does not retry a rejected old Server', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(json(201, { methodId: 'legacy' }))
+      .mockResolvedValueOnce(json(400, { code: 'MethodPreparedCopyUnavailable' }))
+      .mockResolvedValueOnce(json(201, { methodId: 'calibration-copy' }));
+    const api = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl }));
+    const payload: CreateMethodPayload = { ...prepared,
+      preparedCalibrationEdits: [{ rowId: requestId, response: null, excluded: false }] };
+
+    await expect(api.create(prepared)).resolves.toMatchObject({ methodId: 'legacy' });
+    await expect(api.create(payload)).rejects.toMatchObject({ status: 400, code: 'MethodPreparedCopyUnavailable' });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    await expect(api.create(payload)).resolves.toMatchObject({ methodId: 'calibration-copy' });
+
+    const requests = fetchImpl.mock.calls.map(([input]) => input as Request);
+    expect(requests.map(({ method }) => method)).toEqual(['POST', 'POST', 'POST']);
+    expect(requests.map(request => request.headers.get(header))).toEqual(['1', '2', '2']);
+    expect(await requests[0]!.json()).not.toHaveProperty('preparedCalibrationEdits');
+    expect(await requests[1]!.json()).toEqual(await requests[2]!.json());
+  });
+});
+
 describe('Peak Table threshold compatibility', () => {
   const header = 'X-FlowPilot-Peak-Thresholds';
   const pairConfiguration = { ...create.configuration, processing: { preProcessChain: [{

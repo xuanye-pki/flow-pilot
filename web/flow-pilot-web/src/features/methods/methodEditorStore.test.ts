@@ -989,7 +989,7 @@ describe('methodEditorStore', () => {
 
   describe('ordinary prepared Sample Save As', () => {
     function fixture(methodType: 'ScanningQuant' | 'WavelengthQuant',
-      preparationMode: 'DissolvedSolid' | 'DissolvedAndDilution', advertised = true) {
+      preparationMode: 'DissolvedSolid' | 'DissolvedAndDilution', advertised = true, calibrationVersion?: number) {
       const [standard, noResponse, sample, wave] = Array.from({ length: 4 }, () => crypto.randomUUID());
       const dilution = preparationMode === 'DissolvedAndDilution' ? { dilution: { aliquotVolumeMl: '2.5000', finalVolumeMl: '5.00' } } : {};
       const template: SampleTemplate = { preparationMode, columns: [], rows: [standard, noResponse, sample].map((id, index) => ({
@@ -1019,7 +1019,8 @@ describe('methodEditorStore', () => {
       }));
       const api: MethodApiClient = {
         getMethod: vi.fn(async () => source), getCapabilities: vi.fn(async () => ({ ...capabilitiesFixture,
-          quantDissolvedSolidPreparationVersion: 1, quantDissolvedAndDilutionPreparationVersion: 1, quantPreparedSampleSaveAsVersion: advertised ? 1 : undefined })),
+          quantDissolvedSolidPreparationVersion: 1, quantDissolvedAndDilutionPreparationVersion: 1,
+          quantPreparedSampleSaveAsVersion: advertised ? 1 : undefined, quantPreparedCalibrationSaveAsVersion: calibrationVersion })),
         create, saveDraft: vi.fn(), list: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
       };
       const controller = createMethodEditorController(source.methodId, api);
@@ -1102,6 +1103,44 @@ describe('methodEditorStore', () => {
       expect(await controller.saveMethodCopy(input)).toBeNull();
       expect(await controller.saveAsNewDraft()).toBeNull();
       expect(create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['ScanningQuant', 'DissolvedSolid'], ['WavelengthQuant', 'DissolvedSolid'],
+      ['ScanningQuant', 'DissolvedAndDilution'], ['WavelengthQuant', 'DissolvedAndDilution'],
+    ] as const)('writes only an explicitly cleared existing response through V2 for %s / %s', async (type, mode) => {
+      const { source, controller, create, api } = fixture(type, mode, true, 2);
+      await controller.load();
+      const { fields } = controller.store.getState();
+      const original = fields.calibration!;
+      const [untouched, cleared] = original.standards;
+      controller.setField('calibration', setStandard(original, cleared!.rowId, { response: '', excluded: true }, true));
+      expect(await controller.saveMethodCopy(input)).toMatchObject({ methodId: 'separate-copy' });
+      const submitted = create.mock.calls[0]![0];
+      expect(submitted.preparedCalibrationEdits).toEqual([{ rowId: cleared!.rowId, response: null, excluded: true }]);
+      expect(submitted.configuration).toEqual({
+        ...source.configuration,
+        calibration: { ...calibrationFieldsToSaved(source), standards: [untouched, { ...cleared, response: null, excluded: true }] },
+      });
+      expect(original.standards[1]?.response).toBe('4.0000');
+      expect(controller.store.getState().fields.calibration?.standards.find(x => x.rowId === cleared!.rowId)?.response).toBe('');
+      expect(api.saveDraft).not.toHaveBeenCalled();
+    });
+
+    function calibrationFieldsToSaved(source: WavelengthScanMethodDetail) {
+      const config = source.configuration;
+      return config.methodType === 'ScanningQuant' || config.methodType === 'WavelengthQuant' ? config.calibration : undefined;
+    }
+
+    it('keeps V1 unchanged and does not treat an absent working response entry as an explicit clear', async () => {
+      for (const calibrationVersion of [undefined, 2]) {
+        const { controller, create } = fixture('WavelengthQuant', 'DissolvedAndDilution', true, calibrationVersion);
+        await controller.load();
+        const original = controller.store.getState().fields.calibration!;
+        controller.setField('calibration', setStandard(original, original.standards[1]!.rowId, { response: '' }, false));
+        expect(await controller.saveMethodCopy(input)).toBeNull();
+        expect(create).not.toHaveBeenCalled();
+      }
     });
 
     it('does not show frozen prepared copy field errors on the edited working draft', async () => {

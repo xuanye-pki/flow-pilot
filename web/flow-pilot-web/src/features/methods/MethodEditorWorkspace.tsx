@@ -422,6 +422,11 @@ export function MethodEditorWorkspace({
   const invalidResizeSampler = legacyAutoSampler?.enabled && !activeSamplerLayout?.positions.length;
   const preparationPresent = hasSamplePreparation(fields.sampleTemplate);
   const copyPreparation = preparationPresent || hasSamplePreparation(detail.configuration.sampleTemplate);
+  const copySource = detail.configuration;
+  const preparedResponseCopyIds = !unsaved && capabilities.quantPreparedCalibrationSaveAsVersion === 2 &&
+    usesPreparedConcentration(copySource.sampleTemplate) &&
+    (copySource.methodType === 'ScanningQuant' || copySource.methodType === 'WavelengthQuant')
+    ? new Set(copySource.calibration?.standards.map(({ rowId }) => rowId)) : undefined;
   const preparedCopyUnavailable = copyPreparation && !controller.hasPendingPreparedSampleCopy()
     ? ordinaryPreparedSaveAsUnavailableReason(state) : undefined;
   const preparedCopyReasonId = `prepared-copy-reason-${detail.methodId}`;
@@ -927,7 +932,7 @@ export function MethodEditorWorkspace({
             {section === 'calibration' && calibration && <MethodCalibrationSection value={calibration}
               inputRef={setFieldRef} feedback={fieldFeedback} onChange={next => controller.setField('calibration', next)}
               template={fields.sampleTemplate} units={concentrationUnit} preview={calibrationResult?.calibrationPreview} previewReady={!!currentCalibration}
-              effective={calibrationResult?.effectiveSampleConcentrations ?? undefined} />}
+              effective={calibrationResult?.effectiveSampleConcentrations ?? undefined} preserveEmptyResponseIds={preparedResponseCopyIds} />}
             {thermal && section === 'acquisition' && (
               <FormSection title="热变性 · 采集参数">
                 <FormGrid>
@@ -1290,7 +1295,8 @@ export function MethodEditorWorkspace({
       </Dialog>
       {copyOpen && methodFolderApi && <SaveMethodCopyDialog api={methodFolderApi} detail={detail} open={visible}
         firstSaveDestination={unsaved ? firstSaveDestination : undefined}
-        preparedSampleOnly={copyPreparation && !unsaved} retryOriginal={controller.hasPendingPreparedSampleCopy()}
+        preparedSampleOnly={copyPreparation && !unsaved} includePreparedCalibration={Boolean(preparedResponseCopyIds?.size)}
+        retryOriginal={controller.hasPendingPreparedSampleCopy()}
         workingName={fields.name} workingDescription={fields.description} busy={busy === 'saveAsNew'} error={state.actionError}
         onClose={() => setCopyOpen(false)} onSave={input => {
           if (unsaved) {

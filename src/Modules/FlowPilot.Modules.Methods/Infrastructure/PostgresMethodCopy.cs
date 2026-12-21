@@ -43,7 +43,8 @@ internal sealed partial class PostgresWavelengthScanMethods
     private static async Task<CreationDestination> PrepareCreationAsync(
         NpgsqlConnection connection, NpgsqlTransaction transaction, Guid? folderId, CreateMethodFolderRequest? newFolder,
         MethodDraftOrigin? origin, MethodConfiguration configuration, MethodPreparationSupport preparationSupport,
-        bool allowPeakThresholdPair, bool allowPreparedSampleSaveAs, bool preparedCopyPrecision, CancellationToken ct)
+        bool allowPeakThresholdPair, bool allowPreparedSampleSaveAs, bool preparedCopyPrecision,
+        IReadOnlyList<MethodPreparedCalibrationEdit>? preparedCalibrationEdits, CancellationToken ct)
     {
         if (newFolder is not null && folderId is not null)
             return InvalidDestination("folderId", "AmbiguousMethodDestination", "请选择现有文件夹或新建文件夹，不能同时指定。");
@@ -130,7 +131,7 @@ internal sealed partial class PostgresWavelengthScanMethods
                         if (!allowPreparedSampleSaveAs)
                             return InvalidDestination("origin", "MethodPreparedCopyUnavailable", "此客户端暂不支持另存包含样品制备的定量方法。");
                         var prepared = PrepareSampleOnlySaveAs(origin, snapshot, current, saved, configuration,
-                            preparationSupport, preparedCopyPrecision);
+                            preparationSupport, preparedCopyPrecision, preparedCalibrationEdits);
                         if (prepared.Error is not null) return prepared;
                         exactSource = prepared.ExactSource;
                     }

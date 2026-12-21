@@ -63,12 +63,38 @@ export function standardLevels(rows: ReturnType<typeof standardRows>, fields: Ca
   return { levels, selected: wanted !== null && levels.includes(wanted) ? wanted : levels[0] ?? '' };
 }
 
-export function setStandard(fields: CalibrationFields, rowId: string, patch: Partial<Pick<CalibrationStandard, 'response' | 'excluded'>>): CalibrationFields {
+export function setStandard(fields: CalibrationFields, rowId: string, patch: Partial<Pick<CalibrationStandard, 'response' | 'excluded'>>,
+  keepEmpty = false): CalibrationFields {
   const current = fields.standards.find(entry => entry.rowId === rowId) ?? { rowId, response: null, excluded: false };
   const updated = { ...current, ...patch };
   const standards = fields.standards.filter(entry => entry.rowId !== rowId);
-  if (updated.response || updated.excluded) standards.push(updated);
+  if (updated.response || updated.excluded || keepEmpty) standards.push(updated);
   return { ...fields, standards };
+}
+
+export function copyEditedCalibrationStandards(saved: CalibrationSettings, working: CalibrationFields): CalibrationSettings | null {
+  const { standards: savedEntries, ...savedControls } = calibrationFields(saved);
+  const { standards: editedEntries, ...editedControls } = working;
+  const keys = Object.keys(savedControls) as (keyof typeof savedControls)[];
+  if (keys.length !== Object.keys(editedControls).length || keys.some(key => savedControls[key] !== editedControls[key])) return null;
+
+  const edited = new Map(editedEntries.map(entry => [entry.rowId, entry]));
+  if (editedEntries.length !== savedEntries.length || edited.size !== savedEntries.length ||
+      new Set(savedEntries.map(entry => entry.rowId)).size !== savedEntries.length) return null;
+  const standards: CalibrationStandard[] = [];
+  let changed = false;
+  for (const original of savedEntries) {
+    const next = edited.get(original.rowId);
+    if (!next || typeof next.excluded !== 'boolean') return null;
+    // The editor keeps an expressly cleared entry so omission cannot be mistaken for clearing.
+    const response = next.response === '' ? null : next.response;
+    const responseChanged = response !== original.response;
+    if (responseChanged && response !== null && (typeof response !== 'string' || exactCalibrationNumber(response) === null)) return null;
+    const differs = responseChanged || next.excluded !== original.excluded;
+    changed ||= differs;
+    standards.push(differs ? { ...original, response, excluded: next.excluded } : original);
+  }
+  return changed ? { ...saved, standards } : saved;
 }
 
 export function parseCalibration(fields: CalibrationFields, template: SampleTemplate | null | undefined,

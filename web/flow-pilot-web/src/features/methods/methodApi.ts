@@ -200,7 +200,7 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
       const requiresPair = processingHasPeakThresholdPair(payload.configuration?.processing);
       if (requiresPair) await requirePeakThresholdCapability();
       const headers = payload.origin?.operation === 'SaveAs' && hasSamplePreparation(payload.configuration.sampleTemplate)
-        ? { ...methodEditorHeaders, 'X-FlowPilot-Prepared-Sample-Save-As': '1' } : methodEditorHeaders;
+        ? { ...methodEditorHeaders, 'X-FlowPilot-Prepared-Sample-Save-As': payload.preparedCalibrationEdits ? '2' : '1' } : methodEditorHeaders;
       return withReceipt(
         () => runMethodCommand(http.POST('/api/methods', { headers, body: payload, bodySerializer: () => serializeScanningQuantDraft(payload) }),
           (result) => {

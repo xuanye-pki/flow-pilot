@@ -66,7 +66,7 @@ public static class MethodEndpoints
             var attribution = principal is null ? null : AuthenticatedActor(context) ?? principal.Subject;
             var result = await methods.CreateAsync(request, ct, attribution, principal,
                 ReadPreparationSupport(preparationVersion, dilutionVersion), IsPeakThresholdVersion(peakThresholdVersion),
-                preparedSampleSaveAsVersion == "1");
+                preparedSampleSaveAsVersion is "1" or "2", preparedSampleSaveAsVersion == "2");
             if (result.RequestConflict)
                 return Results.Conflict(new ApiErrorResponse("MethodCreateRequestConflict", "此保存请求已用于不同的内容。"));
             if (result.Conflict is { } conflict)

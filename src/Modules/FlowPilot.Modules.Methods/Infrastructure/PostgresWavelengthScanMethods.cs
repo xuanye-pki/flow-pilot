@@ -298,6 +298,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             QuantDissolvedSolidCloneVersion = 1,
             QuantDissolvedAndDilutionCloneVersion = 1,
             QuantPreparedSampleSaveAsVersion = 1,
+            QuantPreparedCalibrationSaveAsVersion = 2,
         };
 
     public ReferenceScanProfile? GetReferenceScanProfile(string instrumentModel) =>
@@ -397,7 +398,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
 
     public async Task<CreateWavelengthScanMethodResult> CreateAsync(CreateMethodDraftRequest request, CancellationToken ct = default, string? updatedBy = null,
         MethodVerifiedPrincipal? principal = null, MethodPreparationSupport preparationSupport = MethodPreparationSupport.None,
-        bool allowPeakThresholdPair = false, bool allowPreparedSampleSaveAs = false)
+        bool allowPeakThresholdPair = false, bool allowPreparedSampleSaveAs = false, bool allowPreparedCalibrationSaveAs = false)
     {
         if (request.Configuration is { SampleTemplate: { } template } &&
             MethodSamplePreparationRules.ClientIssue(template, preparationSupport) is { } unsupported)
@@ -412,6 +413,12 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         if (!allowPeakThresholdPair && configuration is { } submitted && MethodPeakThresholdPair.HasAny(submitted.Processing))
             return new(Issues: [PeakThresholdPairClientIssue]);
         var origin = request.Origin;
+        if (request.PreparedCalibrationEdits is not null &&
+            (!allowPreparedCalibrationSaveAs || origin?.Operation != "SaveAs" || configuration is null ||
+             ClonePreparation(configuration) == MethodPreparationSupport.None))
+            return new(Issues: [new("preparedCalibrationEdits", "MethodPreparedCalibrationCopyUnavailable",
+                "仅支持通过当前客户端另存已有的样品制备校准响应。")]);
+
         var newFolder = request.NewFolder is { } proposed ? proposed with { Name = proposed.Name?.Trim() } : null;
         // Legacy first-save receipt comparison requires the original JSON shape when no C5 options were supplied.
         object requestContent = principal is not null
@@ -419,6 +426,8 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             : origin is null && newFolder is null
             ? new { Name = name, Description = description, Configuration = configuration, request.FolderId, Actor = (string?)null }
             : new { Name = name, Description = description, Configuration = configuration, request.FolderId, Actor = (string?)null, Origin = origin, NewFolder = newFolder };
+        if (request.PreparedCalibrationEdits is { } explicitEdits)
+            requestContent = new { Draft = requestContent, PreparedCalibrationEdits = explicitEdits };
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
@@ -468,7 +477,8 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             _ => false,
         };
         var destination = await PrepareCreationAsync(connection, transaction, request.FolderId, newFolder, origin,
-            configuration, preparationSupport, allowPeakThresholdPair, allowPreparedSampleSaveAs, preparedCopyPrecision, ct);
+            configuration, preparationSupport, allowPeakThresholdPair, allowPreparedSampleSaveAs, preparedCopyPrecision,
+            request.PreparedCalibrationEdits, ct);
         if (destination.Error is { } error) return error;
         configuration = destination.ExactSource ?? configuration;
 

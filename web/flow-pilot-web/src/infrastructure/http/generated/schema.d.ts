@@ -861,6 +861,7 @@ export interface components {
       sipperDecimalText?: null | components["schemas"]["SipperDecimalText"];
       autoSamplerDecimalText?: null | components["schemas"]["AutoSamplerDecimalText"];
       peltierDecimalText?: null | components["schemas"]["PeltierDecimalText"];
+      preparedCalibrationEdits?: null | components["schemas"]["MethodPreparedCalibrationEdit"][];
     };
     CreateMethodFolderRequest: {
       name: null | string;
@@ -1096,6 +1097,7 @@ export interface components {
       quantDissolvedSolidCloneVersion?: null | number;
       quantDissolvedAndDilutionCloneVersion?: null | number;
       quantPreparedSampleSaveAsVersion?: null | number;
+      quantPreparedCalibrationSaveAsVersion?: null | number;
     };
     Lambda35PeakMeasurementModeCapability: {
       value: string;
@@ -1371,6 +1373,11 @@ export interface components {
       description?: null | string;
       routine?: null | components["schemas"]["RoutinePeltierSettings"];
       ptck?: null | components["schemas"]["PtckPeltierSettings"];
+    };
+    MethodPreparedCalibrationEdit: {
+      rowId: string;
+      response: null | string;
+      excluded: boolean;
     };
     MethodProcessingConfiguration: {
       preProcessChain: components["schemas"]["MethodProcessingStep"][];

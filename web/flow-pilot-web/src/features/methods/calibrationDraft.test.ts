@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  calibrationFields, calibrationSection, exactCalibrationNumber, parseCalibration,
+  calibrationFields, calibrationSection, copyEditedCalibrationStandards, defaultCalibration, exactCalibrationNumber, parseCalibration,
   preserveInactiveCalibration, responseField, setStandard, standardLevels, standardRows,
 } from './calibrationDraft';
 import type { SampleRow, SampleTemplate } from './methodSampleTemplate';
@@ -34,6 +34,31 @@ describe('scanning quant calibration working copies', () => {
     });
     expect(parseCalibration(fields, prepared).settings?.standardLevel).toBe('8.000');
     expect(parseCalibration(fields, { ...prepared, preparationMode: 'Concentration' }).settings?.standardLevel).toBe('2');
+  });
+
+  it('copies only existing responses by stable ID and keeps authored order, raw precision and explicit nulls', () => {
+    const saved = { ...defaultCalibration, standardLevel: '9.0000', standards: [
+      { rowId: 'b', response: '4.0000', excluded: false },
+      { rowId: 'c', response: null, excluded: false },
+      { rowId: 'a', response: null, excluded: false },
+    ] };
+    const original = calibrationFields(saved);
+    const markedClear = setStandard(original, 'b', { response: '' }, true);
+    const edited = setStandard(markedClear, 'a', { response: '+2.0000000000000000000000010', excluded: true });
+    expect(copyEditedCalibrationStandards(saved, edited)?.standards).toEqual([
+      { rowId: 'b', response: null, excluded: false },
+      { rowId: 'c', response: null, excluded: false },
+      { rowId: 'a', response: '+2.0000000000000000000000010', excluded: true },
+    ]);
+    expect(copyEditedCalibrationStandards(saved, edited)?.standards[1]).toBe(saved.standards[1]);
+    expect(copyEditedCalibrationStandards(saved, original)).toBe(saved);
+    expect(saved.standards[0]?.response).toBe('4.0000');
+
+    expect(copyEditedCalibrationStandards(saved, setStandard(original, 'b', { response: '' }))).toBeNull();
+    expect(copyEditedCalibrationStandards(saved, setStandard(markedClear, 'a', { response: '2e' }))).toBeNull();
+    expect(copyEditedCalibrationStandards(saved, setStandard(markedClear, 'new', { response: '4' }))).toBeNull();
+    expect(copyEditedCalibrationStandards(saved, { ...edited, standards: [edited.standards[0]!, edited.standards[0]!, edited.standards[2]!] })).toBeNull();
+    expect(copyEditedCalibrationStandards(saved, { ...edited, standardLevel: '9' })).toBeNull();
   });
 
   it('keeps rows tied to UUID through reorder, removes orphaned response writes, and leaves original input untouched', () => {

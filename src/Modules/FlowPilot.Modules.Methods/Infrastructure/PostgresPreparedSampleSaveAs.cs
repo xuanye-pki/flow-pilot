@@ -7,7 +7,7 @@ internal sealed partial class PostgresWavelengthScanMethods
 {
     private static CreationDestination PrepareSampleOnlySaveAs(MethodDraftOrigin origin, MethodOriginSnapshot snapshot,
         MethodRow? current, MethodConfiguration saved, MethodConfiguration submitted, MethodPreparationSupport clientSupport,
-        bool hasExactOptics)
+        bool hasExactOptics, IReadOnlyList<MethodPreparedCalibrationEdit>? calibrationEdits)
     {
         if (current is null || current.ArchivedAtUtc is not null || current.LatestPublishedRevisionId is not null)
             return new(null, new(Conflict: new("MethodPreparedSaveAsSourceUnavailable",
@@ -48,9 +48,56 @@ internal sealed partial class PostgresWavelengthScanMethods
         // rejects all other authored changes; storing the reconstruction preserves
         // original decimal scales, response order and explicit nulls.
         var exact = saved with { SampleTemplate = template with { Rows = rows } };
+        if (calibrationEdits is not null)
+        {
+            var withCalibration = ApplyPreparedCalibrationEdits(exact, calibrationEdits);
+            if (withCalibration is null)
+                return InvalidDestination("preparedCalibrationEdits", "MethodPreparedCalibrationEditsInvalid",
+                    "校准修改必须明确引用不同的已有标准响应，并至少改变响应或排除状态。");
+            exact = withCalibration;
+        }
         return JsonElement.DeepEquals(JsonSerializer.SerializeToElement(exact, JsonOptions),
                 JsonSerializer.SerializeToElement(submitted, JsonOptions))
-            ? new(null, ExactSource: exact) : SampleOnlyChangeRequired();
+            ? new(null, ExactSource: exact) : calibrationEdits is null ? SampleOnlyChangeRequired()
+            : InvalidDestination("configuration", "MethodPreparedCalibrationEditsMismatch",
+                "另存配置必须与来源及明确提交的标准响应修改一致。");
+    }
+
+    private static MethodConfiguration? ApplyPreparedCalibrationEdits(MethodConfiguration exact,
+        IReadOnlyList<MethodPreparedCalibrationEdit> edits)
+    {
+        var settings = exact switch
+        {
+            ScanningQuantMethodConfiguration scan => scan.Calibration,
+            WavelengthQuantMethodConfiguration discrete => discrete.Calibration,
+            _ => null,
+        };
+        if (settings is not { Standards: { } saved } || edits.Count == 0 || edits.Count > saved.Count)
+            return null;
+
+        var byId = new Dictionary<Guid, MethodPreparedCalibrationEdit>();
+        foreach (var edit in edits)
+            if (edit is null || !byId.TryAdd(edit.RowId, edit))
+                return null;
+
+        var exactStandards = saved.ToArray();
+        for (var i = 0; i < saved.Count; i++)
+        {
+            var row = saved[i];
+            if (row is null) return null;
+            if (!byId.Remove(row.RowId, out var change)) continue;
+            if (row.Response == change.Response && row.Excluded == change.Excluded) return null;
+            exactStandards[i] = row with { Response = change.Response, Excluded = change.Excluded };
+        }
+        if (byId.Count != 0) return null;
+
+        var updated = settings with { Standards = exactStandards };
+        return exact switch
+        {
+            ScanningQuantMethodConfiguration scan => scan with { Calibration = updated },
+            WavelengthQuantMethodConfiguration discrete => discrete with { Calibration = updated },
+            _ => null,
+        };
     }
 
     private static bool HasRowAccessories(MethodSampleTemplate template) => template.Rows is null || template.Rows.Any(row =>

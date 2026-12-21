@@ -29,6 +29,13 @@ public sealed record MethodCalibrationStandard(
     string? Response,
     bool Excluded);
 
+// An explicit prepared-copy command edit. Null clears a response, but omitted fields do not.
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record MethodPreparedCalibrationEdit(
+    [property: JsonRequired] Guid RowId,
+    [property: JsonRequired] string? Response,
+    [property: JsonRequired] bool Excluded);
+
 public sealed record MethodCalibrationPreview(
     string Status,
     IReadOnlyList<double>? Coefficients,

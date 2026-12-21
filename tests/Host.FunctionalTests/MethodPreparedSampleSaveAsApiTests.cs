@@ -175,4 +175,121 @@ public sealed partial class MethodApiTests
                 (await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{copy}"))!["configuration"]));
         }
     }
+
+    [FolderDeleteAcceptanceFact]
+    public async Task PreparedCalibrationSaveAsRequiresExplicitResponsesAndKeepsTheOriginalEntryOrder()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = ReceiptClient(fixture, "tenant-a");
+        EnableDilution(client);
+        var capabilities = (await client.GetFromJsonAsync<JsonObject>(MethodsUrl + "/capabilities/lambda35-peak"))!;
+        Assert.Equal(1, (int?)capabilities["quantPreparedSampleSaveAsVersion"]);
+        Assert.Equal(2, (int?)capabilities["quantPreparedCalibrationSaveAsVersion"]);
+        var copies = new List<(Guid Id, JsonNode Expected)>();
+
+        foreach (var (discrete, diluted) in new[] { (false, false), (true, false), (false, true), (true, true) })
+        {
+            var configuration = diluted ? DilutedConfiguration(discrete, out _, out _) : DissolvedConfiguration(discrete, out _, out _);
+            var rows = configuration["sampleTemplate"]!["rows"]!.AsArray();
+            var untouchedId = Guid.NewGuid();
+            var additional = rows[0]!.DeepClone();
+            additional["id"] = untouchedId;
+            additional["sampleId"] = "Untouched standard";
+            rows.Add(additional);
+            var savedStandards = configuration["calibration"]!["standards"]!.AsArray();
+            var clearId = (Guid)savedStandards[1]!["rowId"]!;
+            configuration["calibration"]!["standards"] = new JsonArray(
+                savedStandards[1]!.DeepClone(),
+                new JsonObject { ["rowId"] = untouchedId, ["response"] = null, ["excluded"] = false },
+                savedStandards[0]!.DeepClone());
+
+            using var saved = await client.PostAsJsonAsync(MethodsUrl, new
+            {
+                requestId = Guid.NewGuid(), name = $"Prepared calibration source {discrete}-{diluted}", configuration,
+            });
+            Assert.Equal(HttpStatusCode.Created, saved.StatusCode);
+            var source = (await saved.Content.ReadFromJsonAsync<JsonObject>())!;
+            var sourceId = (Guid)source["methodId"]!;
+            var original = source["configuration"]!;
+            var expected = original.DeepClone();
+            expected["calibration"]!["standards"]![0]!["response"] = null;
+            expected["calibration"]!["standards"]![0]!["excluded"] = true;
+            var explicitEdits = new JsonArray(new JsonObject { ["rowId"] = clearId, ["response"] = null, ["excluded"] = true });
+
+            async Task<HttpResponseMessage> PostCopy(Guid requestId, JsonNode submitted, JsonArray? edits, string version = "2")
+            {
+                var body = new JsonObject
+                {
+                    ["requestId"] = requestId,
+                    ["name"] = $"Prepared calibration copy {discrete}-{diluted}",
+                    ["configuration"] = submitted.DeepClone(),
+                    ["origin"] = new JsonObject { ["operation"] = "SaveAs", ["sourceMethodId"] = sourceId, ["sourceDraftVersion"] = 1 },
+                    ["newFolder"] = new JsonObject { ["name"] = $"Calibration destination {discrete}-{diluted}" },
+                    ["scanningQuantDecimalText"] = source["scanningQuantDecimalText"]?.DeepClone(),
+                    ["wavelengthDecimalText"] = source["wavelengthDecimalText"]?.DeepClone(),
+                };
+                if (edits is not null) body["preparedCalibrationEdits"] = edits.DeepClone();
+                using var command = new HttpRequestMessage(HttpMethod.Post, MethodsUrl) { Content = JsonContent.Create(body) };
+                command.Headers.Add(PreparedSampleSaveAsHeader, version);
+                return await client.SendAsync(command);
+            }
+
+            async Task Reject(JsonNode submitted, JsonArray? edits, string? code = null, string? path = null, string version = "2")
+            {
+                using var rejected = await PostCopy(Guid.NewGuid(), submitted, edits, version);
+                Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+                if (code is not null)
+                    AssertIssue((await rejected.Content.ReadFromJsonAsync<JsonObject>())!, code, path!);
+            }
+
+            var folderCount = (await client.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!.Count;
+            var methodCount = (await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!.Count;
+            foreach (var mandatory in new[] { "response", "excluded" })
+            {
+                var missing = explicitEdits.DeepClone().AsArray();
+                Assert.True(missing[0]!.AsObject().Remove(mandatory));
+                await Reject(expected, missing);
+            }
+            await Reject(expected, explicitEdits, "MethodPreparedCalibrationCopyUnavailable", "preparedCalibrationEdits", version: "1");
+            await Reject(expected, null, "MethodPreparedSaveAsSampleInputsOnly", "configuration");
+            var reordered = expected.DeepClone();
+            var entries = reordered["calibration"]!["standards"]!.AsArray();
+            reordered["calibration"]!["standards"] = new JsonArray(entries[1]!.DeepClone(), entries[0]!.DeepClone(), entries[2]!.DeepClone());
+            await Reject(reordered, explicitEdits, "MethodPreparedCalibrationEditsMismatch", "configuration");
+            var dropped = expected.DeepClone();
+            dropped["calibration"]!["standards"]!.AsArray().RemoveAt(1);
+            await Reject(dropped, explicitEdits, "MethodPreparedCalibrationEditsMismatch", "configuration");
+            var duplicate = new JsonArray(explicitEdits[0]!.DeepClone(), explicitEdits[0]!.DeepClone());
+            await Reject(expected, duplicate, "MethodPreparedCalibrationEditsInvalid", "preparedCalibrationEdits");
+            Assert.Equal(folderCount, (await client.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!.Count);
+            Assert.Equal(methodCount, (await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!.Count);
+
+            var requestId = Guid.NewGuid();
+            using var created = await PostCopy(requestId, expected, explicitEdits);
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            var copy = (await created.Content.ReadFromJsonAsync<JsonObject>())!;
+            var copyId = (Guid)copy["methodId"]!;
+            Assert.NotEqual(sourceId, copyId);
+            Assert.True(JsonNode.DeepEquals(expected, copy["configuration"]));
+            Assert.True(copy["configuration"]!["calibration"]!["standards"]![1]!.AsObject().ContainsKey("response"));
+            Assert.Null(copy["configuration"]!["calibration"]!["standards"]![1]!["response"]);
+            Assert.True(JsonNode.DeepEquals(source, await client.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{sourceId}")));
+            Assert.Single(await fixture.ReadDraftVersionsAsync(sourceId));
+            Assert.Single(await fixture.ReadDraftVersionsAsync(copyId));
+            using var replay = await PostCopy(requestId, expected, explicitEdits);
+            Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
+            Assert.True(JsonNode.DeepEquals(copy, await replay.Content.ReadFromJsonAsync<JsonObject>()));
+            Assert.True(JsonNode.DeepEquals(copy, await client.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/commands/create/{requestId}")));
+            await AssertCode(HttpStatusCode.Conflict, "MethodCreateRequestConflict", PostCopy(requestId, expected, null));
+            Assert.Equal(folderCount + 1, (await client.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!.Count);
+            Assert.Equal(methodCount + 1, (await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!.Count);
+            copies.Add((copyId, expected));
+        }
+
+        await using var restarted = await fixture.ReopenAsync();
+        using var fresh = ReceiptClient(restarted, "tenant-a");
+        EnableDilution(fresh);
+        foreach (var (copy, expected) in copies)
+            Assert.True(JsonNode.DeepEquals(expected, (await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{copy}"))!["configuration"]));
+    }
 }
