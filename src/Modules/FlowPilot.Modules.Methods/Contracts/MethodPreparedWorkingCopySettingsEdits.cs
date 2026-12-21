@@ -28,4 +28,14 @@ public sealed record MethodPreparedScanSettingsEdits(
     [property: JsonRequired] bool EditBasePoint2);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record MethodPreparedWavelengthSettingsEdits([property: JsonRequired] bool EditAnalyticalWavelengthId);
+public sealed record MethodPreparedWavelengthSettingsEdits(
+    [property: JsonRequired] bool EditAnalyticalWavelengthId,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodPreparedWaveAnalysisEdits? Analysis = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record MethodPreparedWaveAnalysisEdits(
+    [property: JsonRequired] bool EditBaselineMode,
+    [property: JsonRequired] bool EditBasePoint1,
+    [property: JsonRequired] bool EditBasePoint2,
+    [property: JsonRequired] bool EditOrdinateMode,
+    [property: JsonRequired] bool EditSignalEnd);

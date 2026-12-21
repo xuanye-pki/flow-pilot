@@ -15,6 +15,7 @@ interface Props {
   firstSaveDestination?: DraftDestination;
   preparedSampleOnly?: boolean;
   manualDormantCopy?: boolean;
+  includeManualDormantAnalyte?: boolean;
   includePreparedCalibration?: boolean;
   includePreparedQuant?: boolean;
   includePreparedComposition?: boolean;
@@ -29,7 +30,7 @@ interface Props {
   onSave: (input: SaveMethodCopyInput) => void;
 }
 
-export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, preparedSampleOnly, manualDormantCopy, includePreparedCalibration, includePreparedQuant, includePreparedComposition, includePreparedStandardControl, includePreparedWorkingCopy, retryOriginal, workingName, workingDescription, busy, error, onClose, onSave }: Props) {
+export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, preparedSampleOnly, manualDormantCopy, includeManualDormantAnalyte, includePreparedCalibration, includePreparedQuant, includePreparedComposition, includePreparedStandardControl, includePreparedWorkingCopy, retryOriginal, workingName, workingDescription, busy, error, onClose, onSave }: Props) {
   const retarget = firstSaveDestination !== undefined;
   const recovering = !retarget && retryOriginal;
   const [name, setName] = useState(`${workingName.trim().slice(0, 195)}_Copy`);
@@ -124,7 +125,9 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
           来源：{detail.methodCode}（草稿 r{detail.draftVersion}）。原方法、工作副本和已发布修订不变。
         </Typography>
         {manualDormantCopy && <Typography variant="body2" color="text.secondary">
-          保留已保存的手工浓度及停用制备数据；仅带入当前校准类型启用的因子，或斜率和截距修改。
+          {includeManualDormantAnalyte
+            ? '保留已保存的手工浓度及停用制备数据；仅带入分析物名称和当前校准类型启用的系数修改。'
+            : '保留已保存的手工浓度及停用制备数据；仅带入当前校准类型启用的因子，或斜率和截距修改。'}
         </Typography>}
         {preparedSampleOnly && (includePreparedWorkingCopy ? <Typography variant="body2" color="text.secondary">
           可一起另存现有样品制备输入、已有标准响应和排除状态、当前校准类型启用的拟合或系数设置，以及分析物名称、扫描端点或已有离散波长。

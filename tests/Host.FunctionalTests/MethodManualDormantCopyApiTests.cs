@@ -14,7 +14,7 @@ public sealed partial class MethodApiTests
     [InlineData(false, "SaveAs")]
     [InlineData(true, "Clone")]
     [InlineData(true, "SaveAs")]
-    public async Task ManualDormantCopyPreservesTheOrdinarySnapshotAndOnlyActiveCoefficients(bool discrete, string operation)
+    public async Task ManualDormantCopyPreservesTheSnapshotAndAllowsOnlyActiveCoefficientsAndWaveAnalyteInSaveAs(bool discrete, string operation)
     {
         await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
         using var aware = fixture.CreateClient();
@@ -90,6 +90,7 @@ public sealed partial class MethodApiTests
             {
                 expected["calibration"]!["slope"] = "02.125000";
                 expected["calibration"]!["intercept"] = "-000.062500";
+                expected["quant"]!["componentName"] = "Authored Wave analyte";
             }
             else expected["calibration"]!["factor"] = "000.50000";
         }
@@ -157,6 +158,14 @@ public sealed partial class MethodApiTests
             editedClone["calibration"]![discrete ? "slope" : "factor"] = "7.5000";
             using var forbidden = await Send(aware, Copy(Guid.NewGuid(), editedClone));
             Assert.Equal(HttpStatusCode.BadRequest, forbidden.StatusCode);
+        }
+        if (!discrete || operation == "Clone")
+        {
+            var editedName = expected.DeepClone();
+            editedName["quant"]!["componentName"] = "Outside this copy scope";
+            using var forbidden = await Send(aware, Copy(Guid.NewGuid(), editedName));
+            Assert.Equal(HttpStatusCode.BadRequest, forbidden.StatusCode);
+            AssertIssue((await forbidden.Content.ReadFromJsonAsync<JsonObject>())!, "MethodManualDormantCopySnapshotMismatch", "configuration");
         }
         using (var imprecise = await Send(aware, Copy(Guid.NewGuid(), expected, sidecars: false)))
             Assert.Equal(HttpStatusCode.BadRequest, imprecise.StatusCode);

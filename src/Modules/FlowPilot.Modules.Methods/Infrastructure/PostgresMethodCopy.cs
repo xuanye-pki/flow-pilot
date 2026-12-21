@@ -55,7 +55,7 @@ internal sealed partial class PostgresWavelengthScanMethods
     private static MethodConfiguration? RebuildManualDormantCopy(MethodConfiguration saved, MethodConfiguration submitted, bool saveAs)
     {
         var rebuilt = saved;
-        // Only existing, active coefficients can differ. Ordinary draft validation checked the submitted inputs.
+        // Ordinary draft validation checked these working-copy fields, before this locked comparison.
         if (saveAs && CalibrationOf(saved) is { } original && CalibrationOf(submitted) is { } edited && original.Type == edited.Type)
         {
             var calibration = original.Type switch
@@ -66,6 +66,9 @@ internal sealed partial class PostgresWavelengthScanMethods
             };
             rebuilt = WithCalibration(saved, calibration)!;
         }
+        if (saveAs && rebuilt is WavelengthQuantMethodConfiguration { Quant: { } quant } wave &&
+            submitted is WavelengthQuantMethodConfiguration { Quant: { } editedQuant })
+            rebuilt = wave with { Quant = quant with { ComponentName = editedQuant.ComponentName } };
 
         return JsonElement.DeepEquals(JsonSerializer.SerializeToElement(rebuilt, JsonOptions),
             JsonSerializer.SerializeToElement(submitted, JsonOptions)) ? rebuilt : null;
@@ -150,7 +153,7 @@ internal sealed partial class PostgresWavelengthScanMethods
                     exactSource = RebuildManualDormantCopy(saved, configuration, origin.Operation == "SaveAs");
                     if (exactSource is null)
                         return InvalidDestination("configuration", "MethodManualDormantCopySnapshotMismatch",
-                            "复制须保留已保存的停用制备和配置；另存只允许修改当前校准类型启用的因子或斜率和截距。");
+                            "复制须保留已保存的停用制备和配置；另存只允许修改当前校准类型启用的系数，以及离散波长定量的分析物名称。");
                 }
                 else if (configuration.SampleTemplate?.PreparationMode == "Concentration" ||
                     saved.SampleTemplate?.PreparationMode == "Concentration")

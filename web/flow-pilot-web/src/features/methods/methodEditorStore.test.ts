@@ -1771,6 +1771,82 @@ describe('methodEditorStore', () => {
       expect(create).not.toHaveBeenCalled();
     });
 
+    it.each(['OnePoint', 'TwoPoint', 'PeakHeight'] as const)('copies opted-in Wave %s on saved UUIDs only', async mode => {
+      const { source, api, create, controller, editSample } = fixture('WavelengthQuant', 'DissolvedAndDilution', true, 2);
+      if (source.configuration.methodType !== 'WavelengthQuant') throw new Error('expected a discrete fixture');
+      const [a, b, c] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+      source.configuration.wavelengths = [...source.configuration.wavelengths,
+        { id: a, wavelengthNm: 500 }, { id: b, wavelengthNm: 620 }, { id: c, wavelengthNm: 650 }];
+      source.wavelengthDecimalText = [...source.wavelengthDecimalText!, { id: a, text: '500' },
+        { id: b, text: '620.000000000000000000001' }, { id: c, text: '650.000000000000000000001' }];
+      source.configuration.quant = { ...source.configuration.quant!, basePoint2WavelengthId: c, signalEndWavelengthId: b };
+      const changed = mode === 'PeakHeight' ? { ordinateMode: mode, signalEndWavelengthId: c }
+        : { baselineMode: mode, basePoint1WavelengthId: a, ...(mode === 'TwoPoint' ? { basePoint2WavelengthId: b } : {}) };
+      const legacy = { ...await api.getCapabilities(), quantPreparedWorkingCopySaveAsVersion: 6, quantPreparedWorkingCopySettingsVersion: 1 };
+      api.getCapabilities = vi.fn(async () => ({ ...legacy, quantPreparedWaveAnalysisVersion: 1 }));
+      const previous = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      await previous.load();
+      const previousFields = previous.store.getState().fields.wavelengthQuant!;
+      previous.setField('wavelengthQuant', { ...previousFields, quant: { ...previousFields.quant!, ...changed } });
+      expect(await previous.saveMethodCopy(input)).toBeNull();
+
+      await controller.load();
+      const oldFields = controller.store.getState().fields.wavelengthQuant!;
+      const good = { ...oldFields, quant: { ...oldFields.quant!, ...changed } };
+      controller.setField('wavelengthQuant', { ...good, quant: { ...good.quant!,
+        ...(mode === 'PeakHeight' ? { signalEndWavelengthId: crypto.randomUUID() } : { basePoint1WavelengthId: crypto.randomUUID() }) } });
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      controller.setField('wavelengthQuant', good);
+      if (mode === 'TwoPoint') editSample('0017.2500');
+      expect(create).not.toHaveBeenCalled();
+      create.mockRejectedValueOnce(new Error('reply lost'));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const original = create.mock.calls[0]?.[0];
+      expect(create.mock.calls[0]?.slice(1)).toEqual([undefined, 6]);
+      expect(original).toMatchObject({ wavelengthDecimalText: source.wavelengthDecimalText,
+        preparedWorkingCopySettingsEdits: { wavelength: { editAnalyticalWavelengthId: false, analysis: {
+          editBaselineMode: mode !== 'PeakHeight', editBasePoint1: mode !== 'PeakHeight', editBasePoint2: mode === 'TwoPoint',
+          editOrdinateMode: mode === 'PeakHeight', editSignalEnd: mode === 'PeakHeight',
+        } } }, configuration: { ...source.configuration, quant: { ...source.configuration.quant, ...changed },
+          sampleTemplate: controller.store.getState().fields.sampleTemplate },
+      });
+      controller.setField('wavelengthQuant', oldFields);
+      expect(await controller.saveMethodCopy({ ...input, name: 'Do not replace issued command' })).not.toBeNull();
+      expect(create.mock.calls[1]?.[0]).toBe(original);
+      expect(controller.store.getState().fields.wavelengthQuant).toBe(oldFields);
+    });
+
+    it('copies just the authored Wave analyte and active coefficient of the same dormant manual snapshot', async () => {
+      const { source, template, calibration, api, create, controller } = fixture('WavelengthQuant', 'DissolvedAndDilution');
+      if (source.configuration.methodType !== 'WavelengthQuant') throw new Error('expected Wave Quant');
+      const baseCalibration = { ...calibration, type: 'Factor', factor: '000.40000' };
+      source.configuration = { ...source.configuration, calibration: baseCalibration,
+        sampleTemplate: { ...template, preparationMode: 'Concentration' } };
+      const saved = source.configuration;
+      const legacy = { ...await api.getCapabilities(), quantManualDormantCopyVersion: 1 };
+      api.getCapabilities = vi.fn(async () => ({ ...legacy, quantManualDormantAnalyteSaveAsVersion: 1 }));
+      const previous = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      const change = (doc: typeof controller, name: string) => {
+        const fields = doc.store.getState().fields.wavelengthQuant!;
+        doc.setField('wavelengthQuant', { ...fields, quant: { ...fields.quant!, componentName: name } });
+      };
+      await previous.load();
+      change(previous, 'Authored analyte');
+      expect(await previous.saveMethodCopy(input)).toBeNull();
+      await controller.load();
+      change(controller, '   ');
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+      change(controller, ' Authored analyte  ');
+      controller.setField('calibration', { ...controller.store.getState().fields.calibration!, factor: '000.50000' });
+      expect(await controller.saveMethodCopy(input)).not.toBeNull();
+      expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        configuration: { ...saved, quant: { ...saved.quant, componentName: 'Authored analyte' },
+          calibration: { ...baseCalibration, factor: '000.50000' } }, wavelengthDecimalText: source.wavelengthDecimalText,
+      }));
+      expect(source.configuration).toBe(saved);
+    });
+
     it.each([
       ['ScanningQuant', 'DissolvedSolid'], ['WavelengthQuant', 'DissolvedSolid'],
       ['ScanningQuant', 'DissolvedAndDilution'], ['WavelengthQuant', 'DissolvedAndDilution'],

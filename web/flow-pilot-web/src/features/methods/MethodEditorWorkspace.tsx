@@ -1301,6 +1301,7 @@ export function MethodEditorWorkspace({
       {copyOpen && methodFolderApi && <SaveMethodCopyDialog api={methodFolderApi} detail={detail} open={visible}
         firstSaveDestination={unsaved ? firstSaveDestination : undefined}
         manualDormantCopy={!unsaved && isManualDormantConcentration(copySource.sampleTemplate)}
+        includeManualDormantAnalyte={copySource.methodType === 'WavelengthQuant' && capabilities.quantManualDormantAnalyteSaveAsVersion === 1}
         preparedSampleOnly={copyPreparation && !unsaved && !isCleanManualConcentration(copySource.sampleTemplate) &&
           !isManualDormantConcentration(copySource.sampleTemplate)}
         includePreparedCalibration={Boolean(preparedResponseCopyIds?.size)}

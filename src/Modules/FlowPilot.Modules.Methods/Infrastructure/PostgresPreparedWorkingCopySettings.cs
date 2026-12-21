@@ -65,13 +65,41 @@ internal sealed partial class PostgresWavelengthScanMethods
         }
         if (edits.Wavelength is { } wave)
         {
-            if (!wave.EditAnalyticalWavelengthId || exact is not WavelengthQuantMethodConfiguration baseline ||
-                submitted is not WavelengthQuantMethodConfiguration working ||
-                baseline.AnalyticalWavelengthId == working.AnalyticalWavelengthId ||
-                !baseline.Wavelengths.Any(row => row.Id == working.AnalyticalWavelengthId))
+            if (exact is not WavelengthQuantMethodConfiguration baseline || submitted is not WavelengthQuantMethodConfiguration working ||
+                (!wave.EditAnalyticalWavelengthId && wave.Analysis is null) ||
+                (wave.EditAnalyticalWavelengthId && (baseline.AnalyticalWavelengthId == working.AnalyticalWavelengthId ||
+                 !baseline.Wavelengths.Any(row => row.Id == working.AnalyticalWavelengthId))))
                 return null;
-            exact = baseline with { AnalyticalWavelengthId = working.AnalyticalWavelengthId };
+            if (wave.EditAnalyticalWavelengthId)
+                baseline = baseline with { AnalyticalWavelengthId = working.AnalyticalWavelengthId };
+            var withAnalysis = wave.Analysis is { } analysis ? ApplyPreparedWaveAnalysis(baseline, working, analysis) : baseline;
+            if (withAnalysis is null) return null;
+            exact = withAnalysis;
         }
         return exact;
+    }
+
+    private static WavelengthQuantMethodConfiguration? ApplyPreparedWaveAnalysis(WavelengthQuantMethodConfiguration baseline,
+        WavelengthQuantMethodConfiguration working, MethodPreparedWaveAnalysisEdits edits)
+    {
+        if (baseline.Quant is not { } q || working.Quant is not { } p ||
+            (!edits.EditBaselineMode && !edits.EditBasePoint1 && !edits.EditBasePoint2 && !edits.EditOrdinateMode && !edits.EditSignalEnd))
+            return null;
+        var mode = edits.EditBaselineMode ? p.BaselineMode : q.BaselineMode;
+        var ordinate = edits.EditOrdinateMode ? p.OrdinateMode : q.OrdinateMode;
+        bool Existing(Guid? id) => id is not null && baseline.Wavelengths.Any(row => row.Id == id);
+        if ((edits.EditBaselineMode && (!QuantAnalysisRules.UsesFirstBaseline(mode) || mode == q.BaselineMode)) ||
+            (edits.EditBasePoint1 && (!QuantAnalysisRules.UsesFirstBaseline(mode) || !Existing(p.BasePoint1WavelengthId) || p.BasePoint1WavelengthId == q.BasePoint1WavelengthId)) ||
+            (edits.EditBasePoint2 && (mode != "TwoPoint" || !Existing(p.BasePoint2WavelengthId) || p.BasePoint2WavelengthId == q.BasePoint2WavelengthId)) ||
+            (edits.EditOrdinateMode && (ordinate != "PeakHeight" || ordinate == q.OrdinateMode)) ||
+            (edits.EditSignalEnd && (ordinate != "PeakHeight" || !Existing(p.SignalEndWavelengthId) || p.SignalEndWavelengthId == q.SignalEndWavelengthId)))
+            return null;
+        return baseline with { Quant = q with {
+            BaselineMode = mode,
+            BasePoint1WavelengthId = edits.EditBasePoint1 ? p.BasePoint1WavelengthId : q.BasePoint1WavelengthId,
+            BasePoint2WavelengthId = edits.EditBasePoint2 ? p.BasePoint2WavelengthId : q.BasePoint2WavelengthId,
+            OrdinateMode = ordinate,
+            SignalEndWavelengthId = edits.EditSignalEnd ? p.SignalEndWavelengthId : q.SignalEndWavelengthId,
+        } };
     }
 }

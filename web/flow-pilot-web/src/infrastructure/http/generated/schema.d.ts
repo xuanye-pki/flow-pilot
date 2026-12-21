@@ -1110,6 +1110,8 @@ export interface components {
       quantPreparedWorkingCopySaveAsVersion?: null | number;
       quantPreparedWorkingCopySettingsVersion?: null | number;
       quantPreparedCalibrationAppendVersion?: null | number;
+      quantPreparedWaveAnalysisVersion?: null | number;
+      quantManualDormantAnalyteSaveAsVersion?: null | number;
     };
     Lambda35PeakMeasurementModeCapability: {
       value: string;
@@ -1421,8 +1423,16 @@ export interface components {
       editBasePoint1: boolean;
       editBasePoint2: boolean;
     };
+    MethodPreparedWaveAnalysisEdits: {
+      editBaselineMode: boolean;
+      editBasePoint1: boolean;
+      editBasePoint2: boolean;
+      editOrdinateMode: boolean;
+      editSignalEnd: boolean;
+    };
     MethodPreparedWavelengthSettingsEdits: {
       editAnalyticalWavelengthId: boolean;
+      analysis?: null | components["schemas"]["MethodPreparedWaveAnalysisEdits"];
     };
     MethodPreparedWorkingCopySettingsEdits: {
       calibration?: null | components["schemas"]["MethodPreparedCalibrationSettingsEdits"];

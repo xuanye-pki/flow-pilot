@@ -307,6 +307,8 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             QuantPreparedWorkingCopySaveAsVersion = 6,
             QuantPreparedWorkingCopySettingsVersion = 1,
             QuantPreparedCalibrationAppendVersion = 1,
+            QuantPreparedWaveAnalysisVersion = 1,
+            QuantManualDormantAnalyteSaveAsVersion = 1,
         };
 
     public ReferenceScanProfile? GetReferenceScanProfile(string instrumentModel) =>

@@ -6611,6 +6611,20 @@
               "integer"
             ],
             "format": "int32"
+          },
+          "quantPreparedWaveAnalysisVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "quantManualDormantAnalyteSaveAsVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         }
       },
@@ -8296,6 +8310,34 @@
         },
         "additionalProperties": false
       },
+      "MethodPreparedWaveAnalysisEdits": {
+        "required": [
+          "editBaselineMode",
+          "editBasePoint1",
+          "editBasePoint2",
+          "editOrdinateMode",
+          "editSignalEnd"
+        ],
+        "type": "object",
+        "properties": {
+          "editBaselineMode": {
+            "type": "boolean"
+          },
+          "editBasePoint1": {
+            "type": "boolean"
+          },
+          "editBasePoint2": {
+            "type": "boolean"
+          },
+          "editOrdinateMode": {
+            "type": "boolean"
+          },
+          "editSignalEnd": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "MethodPreparedWavelengthSettingsEdits": {
         "required": [
           "editAnalyticalWavelengthId"
@@ -8304,6 +8346,16 @@
         "properties": {
           "editAnalyticalWavelengthId": {
             "type": "boolean"
+          },
+          "analysis": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodPreparedWaveAnalysisEdits"
+              }
+            ]
           }
         },
         "additionalProperties": false

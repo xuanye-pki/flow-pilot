@@ -2,6 +2,7 @@ import { compareNumberDrafts } from '../../shared/ui/inputs/numberDraft';
 import type { components } from '../../infrastructure/http/generated/schema';
 import { exactCalibrationNumber, validCalibrationLimit, type CalibrationFields, type CalibrationSettings } from './calibrationDraft';
 import { activeQuantWavelengths, type ScanningQuantConfiguration, type ScanningQuantDecimalText, type ScanningQuantFields } from './scanningQuantDraft';
+import { firstBaseline, type WavelengthQuantSettings } from './wavelengthQuantDraft';
 
 export function preparedCalibrationSettingsPatch(saved: CalibrationSettings, working: CalibrationFields):
     { settings: CalibrationSettings; intent?: components['schemas']['MethodPreparedCalibrationSettingsEdits'] } | { reason: string } {
@@ -69,4 +70,26 @@ export function preparedScanSettingsPatch(base: ScanningQuantConfiguration, pars
       ...(editSignalStart ? { analyticalWavelengthNm: exact.analyticalWavelengthNm } : {}) },
     intent,
   };
+}
+
+export function preparedWaveAnalysisPatch(saved: WavelengthQuantSettings, working: WavelengthQuantSettings):
+    { settings: WavelengthQuantSettings; intent?: components['schemas']['MethodPreparedWaveAnalysisEdits'] } | { reason: string } {
+  const editBaselineMode = saved.baselineMode !== working.baselineMode;
+  const editBasePoint1 = saved.basePoint1WavelengthId !== working.basePoint1WavelengthId;
+  const editBasePoint2 = saved.basePoint2WavelengthId !== working.basePoint2WavelengthId;
+  const editOrdinateMode = saved.ordinateMode !== working.ordinateMode;
+  const editSignalEnd = saved.signalEndWavelengthId !== working.signalEndWavelengthId;
+  if (((editBaselineMode || editBasePoint1) && !firstBaseline(working.baselineMode)) ||
+      (editBasePoint2 && working.baselineMode !== 'TwoPoint') ||
+      ((editOrdinateMode || editSignalEnd) && working.ordinateMode !== 'PeakHeight'))
+    return { reason: '另存只接受启用的单点或两点基线、峰高及其现有波长引用，不能更改停用的参数。' };
+  const intent = { editBaselineMode, editBasePoint1, editBasePoint2, editOrdinateMode, editSignalEnd };
+  if (!Object.values(intent).some(Boolean)) return { settings: saved };
+  return { settings: { ...saved,
+    ...(editBaselineMode ? { baselineMode: working.baselineMode } : {}),
+    ...(editBasePoint1 ? { basePoint1WavelengthId: working.basePoint1WavelengthId } : {}),
+    ...(editBasePoint2 ? { basePoint2WavelengthId: working.basePoint2WavelengthId } : {}),
+    ...(editOrdinateMode ? { ordinateMode: working.ordinateMode } : {}),
+    ...(editSignalEnd ? { signalEndWavelengthId: working.signalEndWavelengthId } : {}),
+  }, intent };
 }
