@@ -1349,6 +1349,7 @@ export function MethodEditorWorkspace({
         includePreparedComposition={capabilities.quantPreparedCompositionSaveAsVersion === 4}
         includePreparedStandardControl={capabilities.quantPreparedStandardControlSaveAsVersion === 5}
         includePreparedWorkingCopy={capabilities.quantPreparedWorkingCopySaveAsVersion === 6}
+        includePreparedSampleDisplay={capabilities.quantPreparedSampleDisplayEditsVersion === 1}
         includePreparedSampleText={capabilities.quantPreparedSampleTextEditsVersion === 1}
         retryOriginal={controller.hasPendingPreparedSampleCopy()}
         workingName={fields.name} workingDescription={fields.description} busy={busy === 'saveAsNew'} error={state.actionError}

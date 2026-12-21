@@ -24,6 +24,7 @@ interface Props {
   includePreparedStandardControl?: boolean;
   includePreparedWorkingCopy?: boolean;
   includePreparedSampleText?: boolean;
+  includePreparedSampleDisplay?: boolean;
   retryOriginal?: boolean;
   workingName: string;
   workingDescription: string;
@@ -33,7 +34,7 @@ interface Props {
   onSave: (input: SaveMethodCopyInput) => void;
 }
 
-export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, preparedSampleOnly, manualDormantCopy, includeManualDormantAnalyte, includeManualDormantSampleOptics, includeManualDormantScanSample, includePreparedCalibration, includePreparedQuant, includePreparedComposition, includePreparedStandardControl, includePreparedWorkingCopy, includePreparedSampleText, retryOriginal, workingName, workingDescription, busy, error, onClose, onSave }: Props) {
+export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, preparedSampleOnly, manualDormantCopy, includeManualDormantAnalyte, includeManualDormantSampleOptics, includeManualDormantScanSample, includePreparedCalibration, includePreparedQuant, includePreparedComposition, includePreparedStandardControl, includePreparedWorkingCopy, includePreparedSampleText, includePreparedSampleDisplay, retryOriginal, workingName, workingDescription, busy, error, onClose, onSave }: Props) {
   const retarget = firstSaveDestination !== undefined;
   const recovering = !retarget && retryOriginal;
   const [name, setName] = useState(`${workingName.trim().slice(0, 195)}_Copy`);
@@ -147,6 +148,8 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
         </Typography>)}
         {includePreparedSampleText && (manualDormantCopy || (preparedSampleOnly && includePreparedWorkingCopy)) &&
           <Typography variant="body2" color="text.secondary">另存也可带入已有普通样品的名称、说明和备注。</Typography>}
+        {includePreparedSampleDisplay && (manualDormantCopy || (preparedSampleOnly && includePreparedWorkingCopy)) &&
+          <Typography variant="body2" color="text.secondary">另存也可带入已应用的样品表列顺序、可见性和显示精度。</Typography>}
         {attempted && error && <Alert severity="error">{error}</Alert>}
       </Stack>}
       </>}

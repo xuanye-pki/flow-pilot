@@ -10,7 +10,7 @@ internal sealed partial class PostgresWavelengthScanMethods
         MethodRow? current, MethodConfiguration saved, MethodConfiguration submitted, MethodPreparationSupport clientSupport,
         bool hasExactOptics, IReadOnlyList<MethodPreparedCalibrationEdit>? calibrationEdits, MethodPreparedQuantEdits? quantEdits,
         MethodPreparedCalibrationModelEdits? modelEdits, MethodPreparedWorkingCopySettingsEdits? settingsEdits,
-        IReadOnlyList<MethodPreparedCalibrationEdit>? calibrationAppends, int copyVersion, bool allowSampleTextEdits)
+        IReadOnlyList<MethodPreparedCalibrationEdit>? calibrationAppends, int copyVersion, bool allowSampleTextEdits, bool allowSampleDisplayEdits)
     {
         if (current is null || current.ArchivedAtUtc is not null || current.LatestPublishedRevisionId is not null)
             return new(null, new(Conflict: new("MethodPreparedSaveAsSourceUnavailable",
@@ -65,14 +65,18 @@ internal sealed partial class PostgresWavelengthScanMethods
         // Reconstruct only the explicitly supported edits. Whole-config equality
         // rejects all other authored changes; storing the reconstruction preserves
         // original decimal scales, response order and explicit nulls.
-        var exact = saved with { SampleTemplate = template with { Rows = rows } };
+        if (allowSampleDisplayEdits && !SampleDisplayChanged(template, working))
+            return InvalidDestination("preparedSampleDisplayEditsVersion", "MethodPreparedSampleDisplayChangeRequired",
+                "请先应用一项实际改动的样品表显示设置。");
+        var resultTable = template with { Rows = rows, Display = allowSampleDisplayEdits ? working.Display : template.Display };
+        var exact = saved with { SampleTemplate = resultTable };
         if (copyVersion == 5 && !changedStandardControl)
             return InvalidDestination("configuration.sampleTemplate", "MethodPreparedStandardControlChangeRequired",
                 "至少修改一个现有标准或质控样品的当前制备输入后才能使用此另存。");
         if (copyVersion == 4 && !changedSample && calibrationEdits is null)
             return InvalidDestination("configuration", "MethodPreparedCompositionRequired",
                 "合并另存至少需要一项定量修改和一项普通样品制备或已有标准响应/排除状态的修改。");
-        if (copyVersion == 6 && !changedSample && !changedStandardControl && !allowSampleTextEdits &&
+        if (copyVersion == 6 && !changedSample && !changedStandardControl && !allowSampleTextEdits && !allowSampleDisplayEdits &&
             calibrationEdits is null && quantEdits is null && modelEdits is null && settingsEdits is null && calibrationAppends is null)
             return InvalidDestination("configuration", "MethodPreparedWorkingCopyChangeRequired",
                 "请至少提交一项实际修改，或直接另存已保存的配置。");

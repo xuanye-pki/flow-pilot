@@ -1931,6 +1931,46 @@ describe('methodEditorStore', () => {
       expect(controller.store.getState().fields.sampleTemplate).toEqual(later);
     });
 
+    it.each([false, true])('copies only applied table display changes when negotiated (dormant=%s)', async (dormant) => {
+      const { source, template, api, controller, create } = fixture('ScanningQuant', 'DissolvedSolid');
+      if (dormant) source.configuration = {
+        ...source.configuration, sampleTemplate: { display: { columns: [{ columnId: 'comments', hidden: true }] }, ...template, preparationMode: 'Concentration' },
+      };
+      const legacy = { ...await api.getCapabilities(), quantPreparedWorkingCopySaveAsVersion: 6, quantManualDormantCopyVersion: 1 };
+      api.getCapabilities = vi.fn(async () => ({ ...legacy, quantPreparedSampleDisplayEditsVersion: 1 }));
+      const previous = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      const display = { columns: [{ columnId: 'description', hidden: true }] };
+      const apply = (doc: typeof controller) => {
+        const saved = doc.store.getState().fields.sampleTemplate!;
+        doc.setField('sampleTemplate', { ...saved, display });
+        return saved;
+      };
+      await previous.load();
+      apply(previous);
+      expect(await previous.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+
+      await controller.load();
+      const original = apply(controller);
+      controller.setField('sampleTemplate', { ...original, columns: [...original.columns, {
+        id: 'added', name: 'Not part of formatting', kind: 'DataEntry', fieldType: 'Text', unit: null, required: false, choices: [],
+      }], display });
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+      controller.setField('sampleTemplate', { ...original, display });
+      create.mockRejectedValueOnce(new Error('response lost'));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const sent = create.mock.calls[0]![0];
+      expect(sent).toMatchObject({ preparedSampleDisplayEditsVersion: 1,
+        configuration: { ...source.configuration, sampleTemplate: { ...original, display } } });
+      expect(sent.preparedSampleTextEditsVersion).toBeUndefined();
+      expect(create.mock.calls[0]![2]).toBe(dormant ? undefined : 6);
+      expect(await controller.saveMethodCopy({ ...input, name: 'Do not replace issued command' })).not.toBeNull();
+      expect(create.mock.calls[1]![0]).toBe(sent);
+      expect(source.configuration.sampleTemplate?.display).toEqual(original.display);
+      expect(api.saveDraft).not.toHaveBeenCalled();
+    });
+
     it.each([false, true])('copies ordinary Sample text without widening old-server behavior (dormant=%s)', async (dormant) => {
       const { source, template, api, controller, create } = fixture('ScanningQuant', 'DissolvedSolid');
       if (dormant) source.configuration = {

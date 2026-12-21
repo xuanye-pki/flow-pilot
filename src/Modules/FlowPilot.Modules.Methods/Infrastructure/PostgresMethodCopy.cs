@@ -52,7 +52,7 @@ internal sealed partial class PostgresWavelengthScanMethods
     private static bool IsManualDormantCopy(MethodConfiguration configuration) =>
         IsManualConcentrationCopy(configuration) && configuration.SampleTemplate!.Rows.Any(row => row.DissolvedSolid is not null);
 
-    private static MethodConfiguration? RebuildManualDormantCopy(MethodConfiguration saved, MethodConfiguration submitted, bool saveAs, bool allowSampleTextEdits)
+    private static MethodConfiguration? RebuildManualDormantCopy(MethodConfiguration saved, MethodConfiguration submitted, bool saveAs, bool allowSampleTextEdits, bool allowSampleDisplayEdits)
     {
         var rebuilt = saved;
         // Ordinary draft validation checked these working-copy fields, before this locked comparison.
@@ -101,9 +101,21 @@ internal sealed partial class PostgresWavelengthScanMethods
             rebuilt = rebuilt with { SampleTemplate = copy with { Rows = rows } };
         }
 
+        if (allowSampleDisplayEdits)
+        {
+            if (rebuilt.SampleTemplate is not { } savedTable || submitted.SampleTemplate is not { } workingTable ||
+                !SampleDisplayChanged(savedTable, workingTable))
+                return null;
+            rebuilt = rebuilt with { SampleTemplate = savedTable with { Display = workingTable.Display } };
+        }
+
         return JsonElement.DeepEquals(JsonSerializer.SerializeToElement(rebuilt, JsonOptions),
             JsonSerializer.SerializeToElement(submitted, JsonOptions)) ? rebuilt : null;
     }
+
+    private static bool SampleDisplayChanged(MethodSampleTemplate saved, MethodSampleTemplate working) =>
+        !JsonElement.DeepEquals(JsonSerializer.SerializeToElement(saved.Display, JsonOptions),
+            JsonSerializer.SerializeToElement(working.Display, JsonOptions));
 
     private static bool ApplyPreparedSampleText(MethodSampleTemplateRow[] rows, IReadOnlyList<MethodSampleTemplateRow> working)
     {
@@ -135,7 +147,7 @@ internal sealed partial class PostgresWavelengthScanMethods
         bool allowPeakThresholdPair, int preparedCopyVersion, bool preparedCopyPrecision,
         IReadOnlyList<MethodPreparedCalibrationEdit>? preparedCalibrationEdits, MethodPreparedQuantEdits? preparedQuantEdits,
         MethodPreparedCalibrationModelEdits? preparedCalibrationModelEdits, MethodPreparedWorkingCopySettingsEdits? preparedSettingsEdits,
-        IReadOnlyList<MethodPreparedCalibrationEdit>? preparedCalibrationAppends, bool manualDormantCopy, bool allowSampleTextEdits, CancellationToken ct)
+        IReadOnlyList<MethodPreparedCalibrationEdit>? preparedCalibrationAppends, bool manualDormantCopy, bool allowSampleTextEdits, bool allowSampleDisplayEdits, CancellationToken ct)
     {
         if (newFolder is not null && folderId is not null)
             return InvalidDestination("folderId", "AmbiguousMethodDestination", "请选择现有文件夹或新建文件夹，不能同时指定。");
@@ -205,7 +217,7 @@ internal sealed partial class PostgresWavelengthScanMethods
                     if (!preparedCopyPrecision)
                         return InvalidDestination("configuration", "MethodManualConcentrationCopyPrecisionUnavailable",
                             "复制手工浓度草稿需要完整且一致的精确波长和采集数值。");
-                    exactSource = RebuildManualDormantCopy(saved, configuration, origin.Operation == "SaveAs", allowSampleTextEdits);
+                    exactSource = RebuildManualDormantCopy(saved, configuration, origin.Operation == "SaveAs", allowSampleTextEdits, allowSampleDisplayEdits);
                     if (exactSource is null)
                         return InvalidDestination("configuration", "MethodManualDormantCopySnapshotMismatch",
                             saved is WavelengthQuantMethodConfiguration
@@ -257,7 +269,7 @@ internal sealed partial class PostgresWavelengthScanMethods
                             return InvalidDestination("origin", "MethodPreparedCopyUnavailable", "此客户端暂不支持另存包含样品制备的定量方法。");
                         var prepared = PrepareDerivedSaveAs(origin, snapshot, current, saved, configuration, preparationSupport,
                             preparedCopyPrecision, preparedCalibrationEdits, preparedQuantEdits, preparedCalibrationModelEdits,
-                            preparedSettingsEdits, preparedCalibrationAppends, preparedCopyVersion, allowSampleTextEdits);
+                            preparedSettingsEdits, preparedCalibrationAppends, preparedCopyVersion, allowSampleTextEdits, allowSampleDisplayEdits);
                         if (prepared.Error is not null) return prepared;
                         exactSource = prepared.ExactSource;
                     }

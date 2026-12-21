@@ -259,7 +259,7 @@ export const preparedSampleSaveAsRetryNotice =
 const preparedSampleSaveAsScope = '当前仅支持另存普通样品的制备输入。其他未保存的配置更改不能带入副本。';
 
 type PreparedSampleSaveAs = Pick<CreateMethodPayload, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText' |
-  'preparedCalibrationEdits' | 'preparedQuantEdits' | 'preparedCalibrationModelEdits' | 'preparedWorkingCopySettingsEdits' | 'preparedCalibrationAppends' | 'preparedSampleTextEditsVersion'>
+  'preparedCalibrationEdits' | 'preparedQuantEdits' | 'preparedCalibrationModelEdits' | 'preparedWorkingCopySettingsEdits' | 'preparedCalibrationAppends' | 'preparedSampleTextEditsVersion' | 'preparedSampleDisplayEditsVersion'>
   & { preparedCopyVersion?: 4 | 5 | 6 };
 const sampleText = ({ sampleId, description, comments }: SampleRow) => ({ sampleId, description, comments });
 const sameSampleText = (left: SampleRow, right: SampleRow) =>
@@ -358,6 +358,9 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     const canEditSampleOptics = canEditAnalyte && capabilities?.quantManualDormantSampleOpticsSaveAsVersion === 1;
     const canEditScanSample = base.methodType === 'ScanningQuant' && capabilities?.quantManualDormantScanSampleSaveAsVersion === 1;
     const canEditSampleText = capabilities?.quantPreparedSampleTextEditsVersion === 1;
+    const changedDisplay = !unchanged(template?.display ?? null, working?.display ?? null);
+    if (changedDisplay && capabilities?.quantPreparedSampleDisplayEditsVersion !== 1)
+      return { reason: '当前服务器不支持另存已应用的样品表显示设置。' };
     const copyScope = canEditSampleOptics
       ? '另存可修改普通样品手工浓度、已有波长数值、分析物名称或启用的校准系数；停用制备和其他配置不变。'
       : canEditAnalyte
@@ -365,6 +368,15 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
       : canEditScanSample
       ? '另存可修改普通样品手工浓度及启用的校准系数；停用制备和其他配置不变。'
       : '另存会原样保留已保存的停用制备和其他配置，仅可修改当前校准类型启用的因子或斜率和截距。';
+    function maskTemplate(raw: SampleTemplate | null | undefined) {
+      if (!raw) return raw;
+      const { display: _display, ...withoutDisplay } = raw;
+      return { ...(changedDisplay ? withoutDisplay : raw), rows: raw.rows.map(row =>
+        row.type === 'Sample' ? { ...row,
+          ...(canEditSampleOptics || canEditScanSample ? { concentration: null } : {}),
+          ...(canEditSampleText ? { sampleId: '', description: null, comments: null } : {}),
+        } : row) };
+    }
     const withoutCopyFields = (raw: typeof saved) => ({
       ...raw,
       ...(canEditAnalyte && raw.wavelengthQuant?.quant ? {
@@ -373,12 +385,8 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
       ...(canEditSampleOptics ? {
         wavelengthRows: raw.wavelengthRows?.map(row => ({ ...row, input: '' })),
       } : {}),
-      ...(canEditSampleOptics || canEditScanSample || canEditSampleText ? {
-        sampleTemplate: raw.sampleTemplate && { ...raw.sampleTemplate, rows: raw.sampleTemplate.rows.map(row =>
-          row.type === 'Sample' ? { ...row,
-            ...(canEditSampleOptics || canEditScanSample ? { concentration: null } : {}),
-            ...(canEditSampleText ? { sampleId: '', description: null, comments: null } : {}),
-          } : row) },
+      ...(canEditSampleOptics || canEditScanSample || canEditSampleText || changedDisplay ? {
+        sampleTemplate: maskTemplate(raw.sampleTemplate),
       } : {}),
     });
     if (!unchanged(withoutCopyFields(saved), withoutCopyFields(current))) return { reason: copyScope };
@@ -415,6 +423,8 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
       });
       if (changedSampleText) configuration = { ...configuration, sampleTemplate: { ...copy, rows } };
     }
+    if (changedDisplay && configuration.sampleTemplate)
+      configuration = { ...configuration, sampleTemplate: { ...configuration.sampleTemplate, display: working?.display } };
     if (!unchanged(oldCalibration, newCalibration)) {
       if (!base.calibration || !oldCalibration || !newCalibration ||
           !unchanged(oldCalibration.standards, newCalibration.standards) ||
@@ -425,7 +435,8 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
       configuration = { ...configuration, calibration: edited.settings };
     }
     return { configuration, scanningQuantDecimalText: detail.scanningQuantDecimalText,
-      wavelengthDecimalText, ...(changedSampleText ? { preparedSampleTextEditsVersion: 1 } : {}) };
+      wavelengthDecimalText, ...(changedSampleText ? { preparedSampleTextEditsVersion: 1 } : {}),
+      ...(changedDisplay ? { preparedSampleDisplayEditsVersion: 1 } : {}) };
   }
   if (template?.preparationMode === 'Concentration' || working?.preparationMode === 'Concentration') {
     if (detail?.methodId && base && detail.draftVersion >= 1 && !detail.archivedAtUtc && !state.conflict &&
@@ -462,8 +473,11 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
 
   const rawConfigFields = ({ sampleTemplate: _, name: __, description: ___, calibration: ____, ...raw }: MethodFormFields) => raw;
   const unchanged = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
-  const { rows: savedRows, ...savedTable } = template;
-  const { rows: workingRows, ...workingTable } = working;
+  const { rows: savedRows, display: savedDisplay, ...savedTable } = template;
+  const { rows: workingRows, display: workingDisplay, ...workingTable } = working;
+  const changedDisplay = !unchanged(savedDisplay ?? null, workingDisplay ?? null);
+  if (changedDisplay && (!canCopyWorking || capabilities.quantPreparedSampleDisplayEditsVersion !== 1))
+    return { reason: '当前服务器不支持另存已应用的样品表显示设置。' };
   const savedFields = fieldsFromDetail(detail);
   if (!unchanged(savedTable, workingTable) || savedRows.length !== workingRows.length)
     return { reason: scope };
@@ -589,15 +603,16 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
   const settingsEdits = preparationCalibrationSettings
     ? { ...quantPatch?.preparedWorkingCopySettingsEdits, calibration: preparationCalibrationSettings }
     : quantPatch?.preparedWorkingCopySettingsEdits;
-  const useWorkingVersion = canCopyWorking && (changedSampleText || changedSample || changedStandardControl ||
+  const useWorkingVersion = canCopyWorking && (changedDisplay || changedSampleText || changedSample || changedStandardControl ||
     quantPatch?.preparedQuantEdits || calibrationEdits || calibrationModelEdits || settingsEdits || calibrationAppends);
-  return { ...quantPatch, configuration: { ...(quantPatch?.configuration ?? base), sampleTemplate: { ...template, rows },
+  return { ...quantPatch, configuration: { ...(quantPatch?.configuration ?? base), sampleTemplate: { ...template, rows, ...(changedDisplay ? { display: workingDisplay } : {}) },
     ...(calibrationEdits || calibrationModelEdits || preparationCalibrationSettings || calibrationAppends ? { calibration } : {}) },
     ...(calibrationEdits ? { preparedCalibrationEdits: calibrationEdits } : {}),
     ...(calibrationAppends ? { preparedCalibrationAppends: calibrationAppends } : {}),
     ...(calibrationModelEdits ? { preparedCalibrationModelEdits: calibrationModelEdits } : {}),
     ...(settingsEdits ? { preparedWorkingCopySettingsEdits: settingsEdits } : {}),
     ...(changedSampleText ? { preparedSampleTextEditsVersion: 1 } : {}),
+    ...(changedDisplay ? { preparedSampleDisplayEditsVersion: 1 } : {}),
     ...(useWorkingVersion ? { preparedCopyVersion: 6 as const } : changedStandardControl ? { preparedCopyVersion: 5 as const }
       : composition ? { preparedCopyVersion: 4 as const } : {}),
     ...(quantPatch ? {} : base.methodType === 'ScanningQuant' ? { scanningQuantDecimalText: detail.scanningQuantDecimalText }
@@ -2076,6 +2091,7 @@ export function createMethodEditorController(
         configuration, folderId: input.folderId, newFolder: input.newFolder,
         ...(parsed.scanningQuantDecimalText ? { scanningQuantDecimalText: parsed.scanningQuantDecimalText } : {}),
         ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
+        ...(prepared?.preparedSampleDisplayEditsVersion ? { preparedSampleDisplayEditsVersion: prepared.preparedSampleDisplayEditsVersion } : {}),
         ...(prepared?.preparedSampleTextEditsVersion ? { preparedSampleTextEditsVersion: prepared.preparedSampleTextEditsVersion } : {}),
         ...(prepared?.preparedCalibrationEdits ? { preparedCalibrationEdits: prepared.preparedCalibrationEdits } : {}),
         ...(prepared?.preparedCalibrationAppends ? { preparedCalibrationAppends: prepared.preparedCalibrationAppends } : {}),
