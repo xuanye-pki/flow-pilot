@@ -9,7 +9,8 @@ internal sealed partial class PostgresWavelengthScanMethods
     private static CreationDestination PrepareDerivedSaveAs(MethodDraftOrigin origin, MethodOriginSnapshot snapshot,
         MethodRow? current, MethodConfiguration saved, MethodConfiguration submitted, MethodPreparationSupport clientSupport,
         bool hasExactOptics, IReadOnlyList<MethodPreparedCalibrationEdit>? calibrationEdits, MethodPreparedQuantEdits? quantEdits,
-        MethodPreparedCalibrationModelEdits? modelEdits, MethodPreparedWorkingCopySettingsEdits? settingsEdits, int copyVersion)
+        MethodPreparedCalibrationModelEdits? modelEdits, MethodPreparedWorkingCopySettingsEdits? settingsEdits,
+        IReadOnlyList<MethodPreparedCalibrationEdit>? calibrationAppends, int copyVersion)
     {
         if (current is null || current.ArchivedAtUtc is not null || current.LatestPublishedRevisionId is not null)
             return new(null, new(Conflict: new("MethodPreparedSaveAsSourceUnavailable",
@@ -68,7 +69,7 @@ internal sealed partial class PostgresWavelengthScanMethods
             return InvalidDestination("configuration", "MethodPreparedCompositionRequired",
                 "合并另存至少需要一项定量修改和一项普通样品制备或已有标准响应/排除状态的修改。");
         if (copyVersion == 6 && !changedSample && !changedStandardControl &&
-            calibrationEdits is null && quantEdits is null && modelEdits is null && settingsEdits is null)
+            calibrationEdits is null && quantEdits is null && modelEdits is null && settingsEdits is null && calibrationAppends is null)
             return InvalidDestination("configuration", "MethodPreparedWorkingCopyChangeRequired",
                 "请至少提交一项实际修改，或直接另存已保存的配置。");
         if (calibrationEdits is not null)
@@ -78,6 +79,14 @@ internal sealed partial class PostgresWavelengthScanMethods
                 return InvalidDestination("preparedCalibrationEdits", "MethodPreparedCalibrationEditsInvalid",
                     "校准修改必须明确引用不同的已有标准响应，并至少改变响应或排除状态。");
             exact = withCalibration;
+        }
+        if (calibrationAppends is not null)
+        {
+            var withAppends = AppendPreparedCalibrationEntries(exact, calibrationAppends);
+            if (withAppends is null)
+                return InvalidDestination("preparedCalibrationAppends", "MethodPreparedCalibrationAppendsInvalid",
+                    "每项新增响应必须引用不同的现有标准样品，且不能引用已有响应条目。请输入响应值或明确排除此行。");
+            exact = withAppends;
         }
         if (settingsEdits is not null)
         {
@@ -199,6 +208,26 @@ internal sealed partial class PostgresWavelengthScanMethods
         if (byId.Count != 0) return null;
 
         return WithCalibration(exact, settings with { Standards = exactStandards });
+    }
+
+    private static MethodConfiguration? AppendPreparedCalibrationEntries(MethodConfiguration exact,
+        IReadOnlyList<MethodPreparedCalibrationEdit> additions)
+    {
+        if (CalibrationOf(exact) is not { Standards: { } saved } settings || exact.SampleTemplate is not { Rows: { } rows } ||
+            additions.Count == 0 || additions.Count > rows.Count)
+            return null;
+
+        var available = rows.Where(row => row.Type == "Standard").Select(row => row.Id).ToHashSet();
+        available.ExceptWith(saved.Select(entry => entry.RowId));
+        var appended = new List<MethodCalibrationStandard>(additions.Count);
+        foreach (var entry in additions)
+        {
+            if (entry is null || !available.Remove(entry.RowId) ||
+                (entry.Response is null ? !entry.Excluded : !MethodCalibrationRules.ReadDecimal(entry.Response, out _)))
+                return null;
+            appended.Add(new(entry.RowId, entry.Response, entry.Excluded));
+        }
+        return WithCalibration(exact, settings with { Standards = [.. saved, .. appended] });
     }
 
     private static MethodConfiguration? ApplyPreparedCalibrationModel(MethodConfiguration exact, MethodConfiguration submitted,

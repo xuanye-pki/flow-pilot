@@ -1,6 +1,6 @@
 import { consistentTimeDriveProjection, defaultTimeDrive, readTimeDriveDraft, timeDriveFieldsFromConfiguration, type TimeDriveConfiguration, type TimeDriveDecimalText, type TimeDriveFields } from './timeDriveDraft';
 import { defaultWavelengthQuant, fieldsFromWavelengthQuant, parseWavelengthQuant, type WavelengthQuantConfiguration, type WavelengthQuantFields } from './wavelengthQuantDraft';
-import { calibrationFields, copyEditedCalibrationStandards, copyPreparedCalibrationModel, defaultCalibration, parseCalibration, preparedInactiveResponsePaths, preserveInactiveCalibration, type CalibrationFields } from './calibrationDraft';
+import { calibrationFields, copyEditedCalibrationStandards, copyPreparedCalibrationModel, defaultCalibration, exactCalibrationNumber, parseCalibration, preparedInactiveResponsePaths, preserveInactiveCalibration, type CalibrationFields } from './calibrationDraft';
 import { preparedCalibrationSettingsPatch, preparedScanSettingsPatch } from './preparedCopySettings';
 import { defaultScanningQuant, fieldsFromQuant, hasConsistentQuantProjection, parseScanningQuant, quantAfterSave, type ScanningQuantConfiguration, type ScanningQuantDecimalText, type ScanningQuantFields } from './scanningQuantDraft';
 import { consistentThermalProjection, defaultThermalStage, readThermalDraft, readThermalWavelength, supportsOfflineThermal, thermalDraftFrom, type ThermalConfiguration, type ThermalDecimalText, type ThermalDraftRow } from './thermalRamp';
@@ -243,7 +243,7 @@ export const preparedSampleSaveAsRetryNotice =
 const preparedSampleSaveAsScope = '当前仅支持另存普通样品的制备输入。其他未保存的配置更改不能带入副本。';
 
 type PreparedSampleSaveAs = Pick<CreateMethodPayload, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText' |
-  'preparedCalibrationEdits' | 'preparedQuantEdits' | 'preparedCalibrationModelEdits' | 'preparedWorkingCopySettingsEdits'>
+  'preparedCalibrationEdits' | 'preparedQuantEdits' | 'preparedCalibrationModelEdits' | 'preparedWorkingCopySettingsEdits' | 'preparedCalibrationAppends'>
   & { preparedCopyVersion?: 4 | 5 | 6 };
 type PreparedQuantPatch = Pick<PreparedSampleSaveAs, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText' |
   'preparedQuantEdits' | 'preparedWorkingCopySettingsEdits'>;
@@ -326,6 +326,7 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     return { reason: '当前服务器不支持另存普通样品的制备输入。' };
   const canCopyWorking = capabilities.quantPreparedWorkingCopySaveAsVersion === 6;
   const canCopySettings = canCopyWorking && capabilities.quantPreparedWorkingCopySettingsVersion === 1;
+  const canAppendResponses = canCopyWorking && capabilities.quantPreparedCalibrationAppendVersion === 1;
   const scope = canCopyWorking ? '另存只带入已支持的制备、标准响应、校准模型及指定定量字段。'
     : capabilities.quantPreparedCalibrationSaveAsVersion === 2
     ? '当前仅支持另存普通样品制备输入和已有标准响应或排除状态。其他未保存的配置更改不能带入副本。'
@@ -380,6 +381,7 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
   const baseCalibration = base.calibration;
   let calibration = baseCalibration;
   let calibrationEdits: NonNullable<CreateMethodPayload['preparedCalibrationEdits']> | undefined;
+  let calibrationAppends: NonNullable<CreateMethodPayload['preparedCalibrationAppends']> | undefined;
   let calibrationModelEdits: NonNullable<CreateMethodPayload['preparedCalibrationModelEdits']> | undefined;
   let preparationCalibrationSettings: NonNullable<CreateMethodPayload['preparedWorkingCopySettingsEdits']>['calibration'];
   if (!unchanged(savedFields.calibration, fields.calibration)) {
@@ -393,11 +395,30 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
       return { reason: canCopySettings
         ? '请检查所选校准类型的参数（拟合、标准水平、因子或斜率与截距）；另存不能带入重校准、校准开关或未启用参数的改动。'
         : '请修正当前校准模型的修改；另存不接受更改校准类型、重校准或接受条件。' };
-    // Reuse the response rewriter with the original controls; it alone owns
-    // existing response identity, order, explicit clearing and exclusion.
+    // Existing IDs retain their saved order even when the editor moves one to
+    // the end on edit. Only newly authored records produce the append intent.
     const responseFields = model ? { ...calibrationFields(baseCalibration), standards: fields.calibration.standards } : fields.calibration;
-    const edited = copyEditedCalibrationStandards(baseCalibration, responseFields);
-    if (!edited) return { reason: canCopySettings
+    const savedResponseIds = new Set(baseCalibration.standards.map(entry => entry.rowId));
+    const additions = responseFields.standards.filter(entry => !savedResponseIds.has(entry.rowId));
+    if (additions.length) {
+      if (!canAppendResponses)
+        return { reason: '当前服务器不支持另存新录入的标准响应。' };
+      const available = new Set(savedRows.filter(row => row.type === 'Standard').map(row => row.id));
+      calibrationAppends = [];
+      for (const { rowId, response: raw, excluded } of additions) {
+        const response = raw === '' ? null : raw;
+        if (!available.delete(rowId) || typeof excluded !== 'boolean' || (response === null ? !excluded :
+          typeof response !== 'string' || exactCalibrationNumber(response) === null))
+          return { reason: '每项新增响应须引用不同的现有标准样品，并填写有效响应或明确排除此行。' };
+        calibrationAppends.push({ rowId, response, excluded });
+      }
+    }
+    const edited = copyEditedCalibrationStandards(baseCalibration, additions.length
+      ? { ...responseFields, standards: responseFields.standards.filter(entry => savedResponseIds.has(entry.rowId)) }
+      : responseFields);
+    if (!edited) return { reason: canAppendResponses
+      ? '请检查已有标准的响应值和排除状态；另存不能移除已有响应条目。'
+      : canCopySettings
       ? '请检查已有标准的响应值和排除状态；另存不能增删标准响应条目。'
       : '另存仅支持完整修改已有标准响应或排除状态，不能添加或移除标准条目或更改校准设置。' };
     if (edited !== baseCalibration) {
@@ -406,6 +427,7 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     }
     calibrationModelEdits = model?.edits;
     calibration = model ? { ...model.settings, standards: edited.standards } : edited;
+    if (calibrationAppends) calibration = { ...calibration, standards: [...calibration.standards, ...calibrationAppends] };
   }
 
   const rows = savedRows.slice();
@@ -441,10 +463,11 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     ? { ...quantPatch?.preparedWorkingCopySettingsEdits, calibration: preparationCalibrationSettings }
     : quantPatch?.preparedWorkingCopySettingsEdits;
   const useWorkingVersion = canCopyWorking && (changedSample || changedStandardControl ||
-    quantPatch?.preparedQuantEdits || calibrationEdits || calibrationModelEdits || settingsEdits);
+    quantPatch?.preparedQuantEdits || calibrationEdits || calibrationModelEdits || settingsEdits || calibrationAppends);
   return { ...quantPatch, configuration: { ...(quantPatch?.configuration ?? base), sampleTemplate: { ...template, rows },
-    ...(calibrationEdits || calibrationModelEdits || preparationCalibrationSettings ? { calibration } : {}) },
+    ...(calibrationEdits || calibrationModelEdits || preparationCalibrationSettings || calibrationAppends ? { calibration } : {}) },
     ...(calibrationEdits ? { preparedCalibrationEdits: calibrationEdits } : {}),
+    ...(calibrationAppends ? { preparedCalibrationAppends: calibrationAppends } : {}),
     ...(calibrationModelEdits ? { preparedCalibrationModelEdits: calibrationModelEdits } : {}),
     ...(settingsEdits ? { preparedWorkingCopySettingsEdits: settingsEdits } : {}),
     ...(useWorkingVersion ? { preparedCopyVersion: 6 as const } : changedStandardControl ? { preparedCopyVersion: 5 as const }
@@ -1919,6 +1942,7 @@ export function createMethodEditorController(
         ...(parsed.scanningQuantDecimalText ? { scanningQuantDecimalText: parsed.scanningQuantDecimalText } : {}),
         ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
         ...(prepared?.preparedCalibrationEdits ? { preparedCalibrationEdits: prepared.preparedCalibrationEdits } : {}),
+        ...(prepared?.preparedCalibrationAppends ? { preparedCalibrationAppends: prepared.preparedCalibrationAppends } : {}),
         ...(prepared?.preparedQuantEdits ? { preparedQuantEdits: prepared.preparedQuantEdits } : {}),
         ...(prepared?.preparedCalibrationModelEdits ? { preparedCalibrationModelEdits: prepared.preparedCalibrationModelEdits } : {}),
         ...(prepared?.preparedWorkingCopySettingsEdits ? { preparedWorkingCopySettingsEdits: prepared.preparedWorkingCopySettingsEdits } : {}),

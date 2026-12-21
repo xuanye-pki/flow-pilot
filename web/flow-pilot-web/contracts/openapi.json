@@ -5360,6 +5360,15 @@
                 "$ref": "#/components/schemas/MethodPreparedWorkingCopySettingsEdits"
               }
             ]
+          },
+          "preparedCalibrationAppends": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/MethodPreparedCalibrationEdit"
+            }
           }
         },
         "additionalProperties": false
@@ -6576,6 +6585,13 @@
             "format": "int32"
           },
           "quantPreparedWorkingCopySettingsVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "quantPreparedCalibrationAppendVersion": {
             "type": [
               "null",
               "integer"

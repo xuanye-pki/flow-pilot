@@ -1529,6 +1529,55 @@ describe('methodEditorStore', () => {
       expect(controller.store.getState().fields.calibration?.standardLevel).toBe('01.00000');
     });
 
+    it.each([
+      ['ScanningQuant', 'DissolvedSolid'], ['WavelengthQuant', 'DissolvedAndDilution'],
+    ] as const)('stages first prepared responses in explicit order without changing the saved prefix: %s', async (type, mode) => {
+      const { source, template, calibration, api, create, controller } = fixture(type, mode, true, 2);
+      const a = crypto.randomUUID(), b = crypto.randomUUID();
+      source.configuration.sampleTemplate = { ...template, rows: [...template.rows,
+        { ...template.rows[0]!, id: a, sampleId: 'First response' }, { ...template.rows[0]!, id: b, sampleId: 'Explicit exclusion' }] };
+      const old = { ...await api.getCapabilities(), quantPreparedWorkingCopySaveAsVersion: 6, quantPreparedWorkingCopySettingsVersion: 1 };
+      api.getCapabilities = vi.fn(async () => ({ ...old, quantPreparedCalibrationAppendVersion: 1 }));
+      const change = (doc: typeof controller) => {
+        const fields = doc.store.getState().fields.calibration!;
+        const editedExisting = setStandard({ ...fields, type: 'MultiStandard', curveType: 'Quadratic' },
+          calibration.standards[1]!.rowId, { response: '4.5000' }, true);
+        doc.setField('calibration', setStandard(setStandard(editedExisting, b, { excluded: true }), a, { response: '009.00000' }));
+      };
+      const previous = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => old) });
+      await previous.load();
+      change(previous);
+      expect(await previous.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+
+      await controller.load();
+      change(controller);
+      const working = controller.store.getState().fields.calibration!;
+      controller.setField('calibration', setStandard(working, calibration.standards[1]!.rowId, { response: '4.' }, true));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      expect(controller.store.getState().actionError).toContain('请检查已有标准的响应值和排除状态；另存不能移除已有响应条目。');
+      expect(create).not.toHaveBeenCalled();
+      controller.setField('calibration', working);
+      create.mockRejectedValueOnce(new Error('reply lost'));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const original = create.mock.calls[0]?.[0];
+      expect(create.mock.calls[0]?.slice(1)).toEqual([undefined, 6]);
+      const appended = [{ rowId: b, response: null, excluded: true }, { rowId: a, response: '009.00000', excluded: false }];
+      const updated = { ...calibration.standards[1]!, response: '4.5000' };
+      expect(original).toMatchObject({ preparedCalibrationAppends: appended, preparedCalibrationEdits: [updated],
+        preparedWorkingCopySettingsEdits: { calibration: { editType: true } },
+        preparedCalibrationModelEdits: { editCurveType: true },
+        configuration: { calibration: { standards: [calibration.standards[0], updated, ...appended] } },
+      });
+      const later = setStandard(controller.store.getState().fields.calibration!, a, { response: '009.00100' });
+      controller.setField('calibration', later);
+      expect(await controller.saveMethodCopy({ name: 'Do not overwrite the issued copy', description: '' })).not.toBeNull();
+      expect(create.mock.calls[1]?.[0]).toBe(original);
+      expect(controller.store.getState().fields.calibration).toBe(later);
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(api.saveDraft).not.toHaveBeenCalled();
+    });
+
     it('preserves the exact edited scan pair and active settings in V6 without expanding the older capability or retry scope', async () => {
       const { source, template, calibration, controller, api, create } = fixture('ScanningQuant', 'DissolvedAndDilution', true, 2);
       const model = { ...calibration, type: 'MultiStandard', factor: '000.40000' };

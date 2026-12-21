@@ -865,6 +865,7 @@ export interface components {
       preparedQuantEdits?: null | components["schemas"]["MethodPreparedQuantEdits"];
       preparedCalibrationModelEdits?: null | components["schemas"]["MethodPreparedCalibrationModelEdits"];
       preparedWorkingCopySettingsEdits?: null | components["schemas"]["MethodPreparedWorkingCopySettingsEdits"];
+      preparedCalibrationAppends?: null | components["schemas"]["MethodPreparedCalibrationEdit"][];
     };
     CreateMethodFolderRequest: {
       name: null | string;
@@ -1107,6 +1108,7 @@ export interface components {
       quantPreparedStandardControlSaveAsVersion?: null | number;
       quantPreparedWorkingCopySaveAsVersion?: null | number;
       quantPreparedWorkingCopySettingsVersion?: null | number;
+      quantPreparedCalibrationAppendVersion?: null | number;
     };
     Lambda35PeakMeasurementModeCapability: {
       value: string;

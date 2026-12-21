@@ -193,7 +193,8 @@ public sealed record CreateMethodDraftRequest(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodPreparedCalibrationEdit>? PreparedCalibrationEdits = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodPreparedQuantEdits? PreparedQuantEdits = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodPreparedCalibrationModelEdits? PreparedCalibrationModelEdits = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodPreparedWorkingCopySettingsEdits? PreparedWorkingCopySettingsEdits = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodPreparedWorkingCopySettingsEdits? PreparedWorkingCopySettingsEdits = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodPreparedCalibrationEdit>? PreparedCalibrationAppends = null);
 
 // Copy intent only. Values come from the ordinary typed, validated configuration and exact optical companions.
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -314,7 +315,8 @@ public sealed record Lambda35PeakCapabilities(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantPreparedCompositionSaveAsVersion = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantPreparedStandardControlSaveAsVersion = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantPreparedWorkingCopySaveAsVersion = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantPreparedWorkingCopySettingsVersion = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantPreparedWorkingCopySettingsVersion = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantPreparedCalibrationAppendVersion = null);
 
 public sealed record ReferenceScanSpeed(
     decimal SpeedNmPerMin,
