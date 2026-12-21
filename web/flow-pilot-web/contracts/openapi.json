@@ -5340,6 +5340,16 @@
                 "$ref": "#/components/schemas/MethodPreparedQuantEdits"
               }
             ]
+          },
+          "preparedCalibrationModelEdits": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodPreparedCalibrationModelEdits"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -6542,6 +6552,13 @@
             "format": "int32"
           },
           "quantPreparedStandardControlSaveAsVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "quantPreparedWorkingCopySaveAsVersion": {
             "type": [
               "null",
               "integer"
@@ -8103,6 +8120,38 @@
             ]
           },
           "excluded": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodPreparedCalibrationModelEdits": {
+        "required": [
+          "editCurveType",
+          "editForceZero",
+          "editStandardLevel",
+          "editFactor",
+          "editSlope",
+          "editIntercept"
+        ],
+        "type": "object",
+        "properties": {
+          "editCurveType": {
+            "type": "boolean"
+          },
+          "editForceZero": {
+            "type": "boolean"
+          },
+          "editStandardLevel": {
+            "type": "boolean"
+          },
+          "editFactor": {
+            "type": "boolean"
+          },
+          "editSlope": {
+            "type": "boolean"
+          },
+          "editIntercept": {
             "type": "boolean"
           }
         },

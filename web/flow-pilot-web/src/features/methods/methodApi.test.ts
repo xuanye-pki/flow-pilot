@@ -138,6 +138,19 @@ describe('prepared calibration Save As negotiation', () => {
     expect(await requests[0]?.json()).toEqual(prepared);
     expect(await requests[1]?.json()).toEqual(prepared);
   });
+
+  it('uses one V6 header with only the typed working-copy intent and no automatic downgrade', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(json(400, { code: 'InvalidMethodDraft' }));
+    const api = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl }));
+    const body: CreateMethodPayload = { ...prepared,
+      preparedCalibrationModelEdits: { editCurveType: false, editForceZero: false, editStandardLevel: true,
+        editFactor: false, editSlope: false, editIntercept: false } };
+    await expect(api.create(body, undefined, 6)).rejects.toMatchObject({ status: 400 });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const submitted = fetchImpl.mock.calls[0]![0] as Request;
+    expect(submitted.headers.get(header)).toBe('6');
+    expect(await submitted.json()).toEqual(body);
+  });
 });
 
 describe('Peak Table threshold compatibility', () => {

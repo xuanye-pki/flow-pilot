@@ -1,6 +1,6 @@
 import { consistentTimeDriveProjection, defaultTimeDrive, readTimeDriveDraft, timeDriveFieldsFromConfiguration, type TimeDriveConfiguration, type TimeDriveDecimalText, type TimeDriveFields } from './timeDriveDraft';
 import { defaultWavelengthQuant, fieldsFromWavelengthQuant, parseWavelengthQuant, type WavelengthQuantConfiguration, type WavelengthQuantFields } from './wavelengthQuantDraft';
-import { calibrationFields, copyEditedCalibrationStandards, defaultCalibration, parseCalibration, preparedInactiveResponsePaths, preserveInactiveCalibration, type CalibrationFields } from './calibrationDraft';
+import { calibrationFields, copyEditedCalibrationStandards, copyPreparedCalibrationModel, defaultCalibration, parseCalibration, preparedInactiveResponsePaths, preserveInactiveCalibration, type CalibrationFields } from './calibrationDraft';
 import { defaultScanningQuant, fieldsFromQuant, hasConsistentQuantProjection, parseScanningQuant, quantAfterSave, type ScanningQuantConfiguration, type ScanningQuantDecimalText, type ScanningQuantFields } from './scanningQuantDraft';
 import { consistentThermalProjection, defaultThermalStage, readThermalDraft, readThermalWavelength, supportsOfflineThermal, thermalDraftFrom, type ThermalConfiguration, type ThermalDecimalText, type ThermalDraftRow } from './thermalRamp';
 import { cycleFieldsFromSettings, defaultCycleFields, parseCycleDraft, type ScanCycleDraftFields } from './scanCycleDraft';
@@ -242,7 +242,7 @@ export const preparedSampleSaveAsRetryNotice =
 const preparedSampleSaveAsScope = '当前仅支持另存普通样品的制备输入。其他未保存的配置更改不能带入副本。';
 
 type PreparedSampleSaveAs = Pick<CreateMethodPayload, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText' |
-  'preparedCalibrationEdits' | 'preparedQuantEdits'> & { preparedCopyVersion?: 4 | 5 };
+  'preparedCalibrationEdits' | 'preparedQuantEdits' | 'preparedCalibrationModelEdits'> & { preparedCopyVersion?: 4 | 5 | 6 };
 type PreparedQuantPatch = Pick<PreparedSampleSaveAs, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText' | 'preparedQuantEdits'>;
 
 function preparedQuantPatch(base: ScanningQuantConfiguration | WavelengthQuantConfiguration, detail: EditableMethodDetail,
@@ -312,7 +312,9 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     return { reason: '仅可另存当前未发布、未归档且无版本冲突的样品制备草稿。' };
   if (capabilities?.quantPreparedSampleSaveAsVersion !== 1)
     return { reason: '当前服务器不支持另存普通样品的制备输入。' };
-  const scope = capabilities.quantPreparedCalibrationSaveAsVersion === 2
+  const canCopyWorking = capabilities.quantPreparedWorkingCopySaveAsVersion === 6;
+  const scope = canCopyWorking ? '另存只带入已支持的制备、标准响应、校准模型及指定定量字段。'
+    : capabilities.quantPreparedCalibrationSaveAsVersion === 2
     ? '当前仅支持另存普通样品制备输入和已有标准响应或排除状态。其他未保存的配置更改不能带入副本。'
     : preparedSampleSaveAsScope;
   if ((base.methodType !== 'ScanningQuant' && base.methodType !== 'WavelengthQuant') ||
@@ -337,7 +339,7 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     return { reason: scope };
   let quantPatch: PreparedQuantPatch | undefined;
   if (!unchanged(rawConfigFields(fields), rawConfigFields(savedFields))) {
-    if (capabilities.quantPreparedQuantFieldsSaveAsVersion !== 3) return { reason: scope };
+    if (!canCopyWorking && capabilities.quantPreparedQuantFieldsSaveAsVersion !== 3) return { reason: scope };
     const otherFields = (raw: ReturnType<typeof rawConfigFields>) => {
       if (base.methodType === 'ScanningQuant') {
         const { startWavelengthInput: _, endWavelengthInput: __, scanningQuant, ...rest } = raw;
@@ -349,7 +351,8 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
           quant: wavelengthQuant.quant && { ...wavelengthQuant.quant, componentName: '' } } };
     };
     if (!unchanged(otherFields(rawConfigFields(fields)), otherFields(rawConfigFields(savedFields))))
-      return { reason: '另存只能单独带入分析物名称、扫描端点或已有离散波长数值的修改。' };
+      return { reason: canCopyWorking ? '定量字段仅支持另存分析物名称、扫描端点或已有离散波长数值的修改。'
+        : '另存只能单独带入分析物名称、扫描端点或已有离散波长数值的修改。' };
     const patch = preparedQuantPatch(base, detail, fields, savedFields);
     if ('reason' in patch) return patch;
     quantPatch = patch;
@@ -358,16 +361,24 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
   const baseCalibration = base.calibration;
   let calibration = baseCalibration;
   let calibrationEdits: NonNullable<CreateMethodPayload['preparedCalibrationEdits']> | undefined;
+  let calibrationModelEdits: NonNullable<CreateMethodPayload['preparedCalibrationModelEdits']> | undefined;
   if (!unchanged(savedFields.calibration, fields.calibration)) {
-    if (capabilities.quantPreparedCalibrationSaveAsVersion !== 2 || !baseCalibration || !fields.calibration)
+    if ((!canCopyWorking && capabilities.quantPreparedCalibrationSaveAsVersion !== 2) || !baseCalibration || !fields.calibration)
       return { reason: scope };
-    const edited = copyEditedCalibrationStandards(baseCalibration, fields.calibration);
+    const model = canCopyWorking ? copyPreparedCalibrationModel(baseCalibration, fields.calibration) : undefined;
+    if (model === null)
+      return { reason: '请修正当前校准模型的修改；另存不接受更改校准类型、重校准或接受条件。' };
+    // Reuse the response rewriter with the original controls; it alone owns
+    // existing response identity, order, explicit clearing and exclusion.
+    const responseFields = model ? { ...calibrationFields(baseCalibration), standards: fields.calibration.standards } : fields.calibration;
+    const edited = copyEditedCalibrationStandards(baseCalibration, responseFields);
     if (!edited) return { reason: '另存仅支持完整修改已有标准响应或排除状态，不能添加或移除标准条目或更改校准设置。' };
     if (edited !== baseCalibration) {
-      calibration = edited;
       calibrationEdits = edited.standards.filter((entry, index) => entry !== baseCalibration.standards[index])
         .map(({ rowId, response, excluded }) => ({ rowId, response, excluded }));
     }
+    calibrationModelEdits = model?.edits;
+    calibration = model ? { ...model.settings, standards: edited.standards } : edited;
   }
 
   const rows = savedRows.slice();
@@ -383,7 +394,7 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     const standardControl = saved.type === 'Standard' || saved.type === 'Control';
     if ((!standardControl && saved.type !== 'Sample') || (template.preparationMode === 'DissolvedSolid' && newPrep?.dilution != null))
       return { reason: scope };
-    if (standardControl && capabilities.quantPreparedStandardControlSaveAsVersion !== 5)
+    if (standardControl && !canCopyWorking && capabilities.quantPreparedStandardControlSaveAsVersion !== 5)
       return { reason: '当前服务器不支持另存标准或质控样品的制备修改。' };
     if (!newPrep?.weightMg?.trim() || !newPrep.preparationVolumeMl?.trim() ||
         (template.preparationMode === 'DissolvedAndDilution' &&
@@ -394,15 +405,18 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     if (standardControl) changedStandardControl = true;
     else changedSample = true;
   }
-  if (changedStandardControl && (quantPatch?.preparedQuantEdits || calibrationEdits !== undefined))
+  if (!canCopyWorking && changedStandardControl && (quantPatch?.preparedQuantEdits || calibrationEdits !== undefined))
     return { reason: '标准或质控样品的制备修改可与普通样品一起另存，但不能同时更改校准或定量字段。' };
   const composition = !!quantPatch?.preparedQuantEdits && (changedSample || calibrationEdits !== undefined);
-  if (composition && capabilities.quantPreparedCompositionSaveAsVersion !== 4)
+  if (!canCopyWorking && composition && capabilities.quantPreparedCompositionSaveAsVersion !== 4)
     return { reason: '当前服务器不支持同时另存定量修改与普通样品制备或标准响应修改。' };
+  const useWorkingVersion = canCopyWorking && (changedSample || changedStandardControl ||
+    quantPatch?.preparedQuantEdits || calibrationEdits || calibrationModelEdits);
   return { ...quantPatch, configuration: { ...(quantPatch?.configuration ?? base), sampleTemplate: { ...template, rows },
-    ...(calibrationEdits ? { calibration } : {}) },
+    ...(calibrationEdits || calibrationModelEdits ? { calibration } : {}) },
     ...(calibrationEdits ? { preparedCalibrationEdits: calibrationEdits } : {}),
-    ...(changedStandardControl ? { preparedCopyVersion: 5 as const }
+    ...(calibrationModelEdits ? { preparedCalibrationModelEdits: calibrationModelEdits } : {}),
+    ...(useWorkingVersion ? { preparedCopyVersion: 6 as const } : changedStandardControl ? { preparedCopyVersion: 5 as const }
       : composition ? { preparedCopyVersion: 4 as const } : {}),
     ...(quantPatch ? {} : base.methodType === 'ScanningQuant' ? { scanningQuantDecimalText: detail.scanningQuantDecimalText }
       : { wavelengthDecimalText: detail.wavelengthDecimalText }) };
@@ -950,7 +964,7 @@ export function createMethodEditorController(
   let methodId = typeof target === 'string' ? target : '';
   let pendingPublication: { methodId: string; draftVersion: number; requestId: string } | undefined;
   let pendingFirstSave: { payload: CreateMethodPayload; editSeq: number } | undefined;
-  let pendingOrdinaryCopy: { payload: CreateMethodPayload; preparedCopyVersion?: 4 | 5 } | undefined;
+  let pendingOrdinaryCopy: { payload: CreateMethodPayload; preparedCopyVersion?: 4 | 5 | 6 } | undefined;
   let pendingSaveAs: { payload: CreateMethodPayload; editSeq: number; base: EditableMethodDetail } | undefined;
   let inlineEdit: { commit: () => void } | undefined;
   let blockedLocalSave: MethodValidationResult | undefined;
@@ -1875,6 +1889,7 @@ export function createMethodEditorController(
         ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
         ...(prepared?.preparedCalibrationEdits ? { preparedCalibrationEdits: prepared.preparedCalibrationEdits } : {}),
         ...(prepared?.preparedQuantEdits ? { preparedQuantEdits: prepared.preparedQuantEdits } : {}),
+        ...(prepared?.preparedCalibrationModelEdits ? { preparedCalibrationModelEdits: prepared.preparedCalibrationModelEdits } : {}),
         ...('timeDriveDecimalText' in parsed && parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
         ...('thermalDecimalText' in parsed && parsed.thermalDecimalText ? { thermalDecimalText: parsed.thermalDecimalText } : {}),
         ...accessoryCommandText(state.fields),

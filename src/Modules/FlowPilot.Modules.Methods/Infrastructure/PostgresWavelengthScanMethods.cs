@@ -303,6 +303,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             QuantPreparedQuantFieldsSaveAsVersion = 3,
             QuantPreparedCompositionSaveAsVersion = 4,
             QuantPreparedStandardControlSaveAsVersion = 5,
+            QuantPreparedWorkingCopySaveAsVersion = 6,
         };
 
     public ReferenceScanProfile? GetReferenceScanProfile(string instrumentModel) =>
@@ -402,8 +403,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
 
     public async Task<CreateWavelengthScanMethodResult> CreateAsync(CreateMethodDraftRequest request, CancellationToken ct = default, string? updatedBy = null,
         MethodVerifiedPrincipal? principal = null, MethodPreparationSupport preparationSupport = MethodPreparationSupport.None,
-        bool allowPeakThresholdPair = false, bool allowPreparedSampleSaveAs = false, bool allowPreparedCalibrationSaveAs = false,
-        bool allowPreparedQuantFieldsSaveAs = false, bool allowPreparedStandardControlSaveAs = false)
+        bool allowPeakThresholdPair = false, int preparedCopyVersion = 0)
     {
         if (request.Configuration is { SampleTemplate: { } template } &&
             MethodSamplePreparationRules.ClientIssue(template, preparationSupport) is { } unsupported)
@@ -419,23 +419,26 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             return new(Issues: [PeakThresholdPairClientIssue]);
         var origin = request.Origin;
         var quantEdits = request.PreparedQuantEdits;
-        var allowPreparedComposition = allowPreparedSampleSaveAs && allowPreparedCalibrationSaveAs && allowPreparedQuantFieldsSaveAs;
-        if (allowPreparedStandardControlSaveAs &&
-            (origin?.Operation != "SaveAs" || configuration is null || ClonePreparation(configuration) == MethodPreparationSupport.None ||
-             quantEdits is not null || request.PreparedCalibrationEdits is not null))
+        var modelEdits = request.PreparedCalibrationModelEdits;
+        bool EligiblePreparedCopy() => origin?.Operation == "SaveAs" && configuration is not null &&
+            ClonePreparation(configuration) != MethodPreparationSupport.None;
+        if ((preparedCopyVersion == 6 || modelEdits is not null) &&
+            (preparedCopyVersion != 6 || !EligiblePreparedCopy()))
+            return new(Issues: [new("configuration", "MethodPreparedWorkingCopyUnavailable",
+                "仅支持通过兼容客户端另存当前已启用制备的定量工作副本。")]);
+        if (preparedCopyVersion == 5 &&
+            (!EligiblePreparedCopy() || quantEdits is not null || request.PreparedCalibrationEdits is not null))
             return new(Issues: [new("configuration", "MethodPreparedStandardControlCopyUnavailable",
                 "此另存仅带入样品制备输入，不能同时更改校准设置、响应或定量字段。")]);
-        if (allowPreparedQuantFieldsSaveAs != (quantEdits is not null) ||
-            (quantEdits is not null && (origin?.Operation != "SaveAs" || configuration is null ||
-             ClonePreparation(configuration) == MethodPreparationSupport.None)))
+        if ((preparedCopyVersion != 6 && (preparedCopyVersion is 3 or 4) != (quantEdits is not null)) ||
+            (quantEdits is not null && !EligiblePreparedCopy()))
             return new(Issues: [new("preparedQuantEdits", "MethodPreparedQuantCopyUnavailable",
                 "仅支持通过兼容客户端另存已启用制备的指定定量编辑，且必须明确提交修改范围。")]);
-        if (!allowPreparedComposition && quantEdits is not null && request.PreparedCalibrationEdits is not null)
+        if (preparedCopyVersion is not (4 or 6) && quantEdits is not null && request.PreparedCalibrationEdits is not null)
             return new(Issues: [new("preparedQuantEdits", "MethodPreparedQuantEditsCombinationUnavailable",
                 "暂不支持在同一次另存中同时提交定量和校准修改。")]);
         if (request.PreparedCalibrationEdits is not null &&
-            (!allowPreparedCalibrationSaveAs || origin?.Operation != "SaveAs" || configuration is null ||
-             ClonePreparation(configuration) == MethodPreparationSupport.None))
+            (preparedCopyVersion is not (2 or 4 or 6) || !EligiblePreparedCopy()))
             return new(Issues: [new("preparedCalibrationEdits", "MethodPreparedCalibrationCopyUnavailable",
                 "仅支持通过当前客户端另存已有的样品制备校准响应。")]);
 
@@ -450,11 +453,11 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             requestContent = new { Draft = requestContent, PreparedCalibrationEdits = explicitEdits };
         if (quantEdits is not null)
             requestContent = new { Draft = requestContent, PreparedQuantEdits = quantEdits };
+        if (modelEdits is not null)
+            requestContent = new { Draft = requestContent, PreparedCalibrationModelEdits = modelEdits };
         // Later opt-ins must not match an older receipt with one intent removed.
-        if (allowPreparedComposition)
-            requestContent = new { Draft = requestContent, PreparedSaveAsVersion = 4 };
-        if (allowPreparedStandardControlSaveAs)
-            requestContent = new { Draft = requestContent, PreparedSaveAsVersion = 5 };
+        if (preparedCopyVersion is 4 or 5 or 6)
+            requestContent = new { Draft = requestContent, PreparedSaveAsVersion = preparedCopyVersion };
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
@@ -504,8 +507,8 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             _ => false,
         };
         var destination = await PrepareCreationAsync(connection, transaction, request.FolderId, newFolder, origin,
-            configuration, preparationSupport, allowPeakThresholdPair, allowPreparedSampleSaveAs, preparedCopyPrecision,
-            request.PreparedCalibrationEdits, quantEdits, allowPreparedComposition, allowPreparedStandardControlSaveAs, ct);
+            configuration, preparationSupport, allowPeakThresholdPair, preparedCopyVersion, preparedCopyPrecision,
+            request.PreparedCalibrationEdits, quantEdits, modelEdits, ct);
         if (destination.Error is { } error) return error;
         configuration = destination.ExactSource ?? configuration;
 

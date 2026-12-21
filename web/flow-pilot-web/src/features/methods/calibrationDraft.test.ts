@@ -1,8 +1,38 @@
 import { describe, expect, it } from 'vitest';
 import {
-  calibrationFields, calibrationSection, copyEditedCalibrationStandards, defaultCalibration, exactCalibrationNumber, parseCalibration,
+  calibrationFields, calibrationSection, copyEditedCalibrationStandards, copyPreparedCalibrationModel, defaultCalibration, exactCalibrationNumber, parseCalibration,
   preserveInactiveCalibration, responseField, setStandard, standardLevels, standardRows,
 } from './calibrationDraft';
+
+describe('prepared calibration model copy intent', () => {
+  it.each([
+    ['MultiStandard', { curveType: 'Quadratic', forceZero: true }, { editCurveType: true, editForceZero: true }],
+    ['SingleStandard', { standardLevel: '01.00000' }, { editStandardLevel: true }],
+    ['Factor', { factor: '1.000000000000000000002' }, { editFactor: true }],
+    ['SlopeIntercept', { slope: '+01.7500', intercept: '-00.12500' }, { editSlope: true, editIntercept: true }],
+  ] as const)('maps only active %s controls and preserves raw input and ordered calibration rows', (type, changed, expected) => {
+    const baseline = { ...defaultCalibration, type, factor: '1.000000000000000000001', standardLevel: '0.50000',
+      standards: [{ rowId: 'missing', response: null, excluded: false }, { rowId: 'first', response: '001.2500', excluded: false }] };
+    const fields = calibrationFields(baseline);
+    const copy = copyPreparedCalibrationModel(baseline, { ...fields, ...changed });
+    expect(copy).toMatchObject({ settings: { ...baseline, ...changed }, edits: expected });
+    expect(copy?.settings.standards).toBe(baseline.standards);
+    expect(copyPreparedCalibrationModel(baseline, fields)).toEqual({ settings: baseline });
+    expect(copyPreparedCalibrationModel(baseline, { ...fields, checkControlTolerance: !fields.checkControlTolerance })).toBeNull();
+    expect(copyPreparedCalibrationModel(baseline, { ...fields, type: type === 'Factor' ? 'MultiStandard' : 'Factor' })).toBeNull();
+  });
+
+  it('refuses zero/invalid active inputs, a duplicate Single level value, and dormant coefficient changes', () => {
+    const factor = { ...defaultCalibration, type: 'Factor' };
+    const slope = { ...defaultCalibration, type: 'SlopeIntercept' };
+    const single = { ...defaultCalibration, type: 'SingleStandard', standardLevel: '1.00' };
+    expect(copyPreparedCalibrationModel(factor, { ...calibrationFields(factor), factor: '-0.000' })).toBeNull();
+    expect(copyPreparedCalibrationModel(slope, { ...calibrationFields(slope), intercept: '2e' })).toBeNull();
+    expect(copyPreparedCalibrationModel(single, { ...calibrationFields(single), standardLevel: '001.0000' })).toBeNull();
+    expect(copyPreparedCalibrationModel(single, { ...calibrationFields(single), standardLevel: '-2' })).toBeNull();
+    expect(copyPreparedCalibrationModel(single, { ...calibrationFields(single), intercept: '-3' })).toBeNull();
+  });
+});
 import type { SampleRow, SampleTemplate } from './methodSampleTemplate';
 
 const standard = (id: string, concentration: string, type = 'Standard'): SampleRow =>

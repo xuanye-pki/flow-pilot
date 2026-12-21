@@ -863,6 +863,7 @@ export interface components {
       peltierDecimalText?: null | components["schemas"]["PeltierDecimalText"];
       preparedCalibrationEdits?: null | components["schemas"]["MethodPreparedCalibrationEdit"][];
       preparedQuantEdits?: null | components["schemas"]["MethodPreparedQuantEdits"];
+      preparedCalibrationModelEdits?: null | components["schemas"]["MethodPreparedCalibrationModelEdits"];
     };
     CreateMethodFolderRequest: {
       name: null | string;
@@ -1103,6 +1104,7 @@ export interface components {
       quantPreparedQuantFieldsSaveAsVersion?: null | number;
       quantPreparedCompositionSaveAsVersion?: null | number;
       quantPreparedStandardControlSaveAsVersion?: null | number;
+      quantPreparedWorkingCopySaveAsVersion?: null | number;
     };
     Lambda35PeakMeasurementModeCapability: {
       value: string;
@@ -1383,6 +1385,14 @@ export interface components {
       rowId: string;
       response: null | string;
       excluded: boolean;
+    };
+    MethodPreparedCalibrationModelEdits: {
+      editCurveType: boolean;
+      editForceZero: boolean;
+      editStandardLevel: boolean;
+      editFactor: boolean;
+      editSlope: boolean;
+      editIntercept: boolean;
     };
     MethodPreparedQuantEdits: {
       editComponentName: boolean;

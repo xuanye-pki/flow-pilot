@@ -1,14 +1,15 @@
 using System.Text.Json;
 using FlowPilot.Modules.Methods.Contracts;
+using FlowPilot.Modules.Methods.Domain;
 
 namespace FlowPilot.Modules.Methods.Infrastructure;
 
 internal sealed partial class PostgresWavelengthScanMethods
 {
-    private static CreationDestination PrepareSampleOnlySaveAs(MethodDraftOrigin origin, MethodOriginSnapshot snapshot,
+    private static CreationDestination PrepareDerivedSaveAs(MethodDraftOrigin origin, MethodOriginSnapshot snapshot,
         MethodRow? current, MethodConfiguration saved, MethodConfiguration submitted, MethodPreparationSupport clientSupport,
         bool hasExactOptics, IReadOnlyList<MethodPreparedCalibrationEdit>? calibrationEdits, MethodPreparedQuantEdits? quantEdits,
-        bool allowComposition, bool allowStandardControl)
+        MethodPreparedCalibrationModelEdits? modelEdits, int copyVersion)
     {
         if (current is null || current.ArchivedAtUtc is not null || current.LatestPublishedRevisionId is not null)
             return new(null, new(Conflict: new("MethodPreparedSaveAsSourceUnavailable",
@@ -29,6 +30,7 @@ internal sealed partial class PostgresWavelengthScanMethods
         if (working.Rows.Count != template.Rows.Count)
             return SampleOnlyChangeRequired();
 
+        var allowStandardControl = copyVersion is 5 or 6;
         var rows = template.Rows.ToArray();
         var changedSample = false;
         var changedStandardControl = false;
@@ -40,7 +42,7 @@ internal sealed partial class PostgresWavelengthScanMethods
                 Equals(row.DissolvedSolid, edited.DissolvedSolid)) continue;
             var isStandardControl = row.Type is "Standard" or "Control";
             if (row.Type != "Sample" && !(allowStandardControl && isStandardControl)) continue;
-            if (quantEdits is not null && !allowComposition)
+            if (quantEdits is not null && copyVersion is not (4 or 6))
                 return InvalidDestination("preparedQuantEdits", "MethodPreparedQuantEditsCombinationUnavailable",
                     "暂不支持在同一次另存中同时提交定量和普通样品制备修改。");
             if (edited.DissolvedSolid is not { } preparation || string.IsNullOrWhiteSpace(preparation.WeightMg) ||
@@ -59,12 +61,16 @@ internal sealed partial class PostgresWavelengthScanMethods
         // rejects all other authored changes; storing the reconstruction preserves
         // original decimal scales, response order and explicit nulls.
         var exact = saved with { SampleTemplate = template with { Rows = rows } };
-        if (allowStandardControl && !changedStandardControl)
+        if (copyVersion == 5 && !changedStandardControl)
             return InvalidDestination("configuration.sampleTemplate", "MethodPreparedStandardControlChangeRequired",
                 "至少修改一个现有标准或质控样品的当前制备输入后才能使用此另存。");
-        if (allowComposition && !changedSample && calibrationEdits is null)
+        if (copyVersion == 4 && !changedSample && calibrationEdits is null)
             return InvalidDestination("configuration", "MethodPreparedCompositionRequired",
                 "合并另存至少需要一项定量修改和一项普通样品制备或已有标准响应/排除状态的修改。");
+        if (copyVersion == 6 && !changedSample && !changedStandardControl &&
+            calibrationEdits is null && quantEdits is null && modelEdits is null)
+            return InvalidDestination("configuration", "MethodPreparedWorkingCopyChangeRequired",
+                "请至少提交一项实际修改，或直接另存已保存的配置。");
         if (calibrationEdits is not null)
         {
             var withCalibration = ApplyPreparedCalibrationEdits(exact, calibrationEdits);
@@ -81,13 +87,27 @@ internal sealed partial class PostgresWavelengthScanMethods
                     "定量修改必须明确选择已更改的分析物名称、扫描端点或已有离散波长。");
             exact = withQuant;
         }
+        if (modelEdits is not null)
+        {
+            var withModel = ApplyPreparedCalibrationModel(exact, submitted, modelEdits);
+            if (withModel is null)
+                return InvalidDestination("preparedCalibrationModelEdits", "MethodPreparedCalibrationModelEditsInvalid",
+                    "请选择适用于当前校准类型且确实更改的校准字段。");
+            exact = withModel;
+            if (modelEdits.EditStandardLevel && !HasEffectivePreparedStandardLevel(exact))
+                return InvalidDestination("configuration.calibration.standardLevel", "MethodPreparedStandardLevelUnavailable",
+                    "请选择修改后仍参与单标准校准的有效正浓度水平。");
+        }
         if (JsonElement.DeepEquals(JsonSerializer.SerializeToElement(exact, JsonOptions),
             JsonSerializer.SerializeToElement(submitted, JsonOptions)))
             return new(null, ExactSource: exact);
-        if (allowStandardControl)
+        if (copyVersion == 6)
+            return InvalidDestination("configuration", "MethodPreparedWorkingCopyMismatch",
+                "工作副本只能包含已确认的样品制备、标准响应、校准模型或定量字段修改。");
+        if (copyVersion == 5)
             return InvalidDestination("configuration", "MethodPreparedStandardControlMismatch",
                 "另存只接受现有标准、质控和普通样品的当前制备输入，不能更改其他设置。");
-        if (allowComposition)
+        if (copyVersion == 4)
             return InvalidDestination("configuration", "MethodPreparedCompositionMismatch",
                 "合并另存配置必须与来源及提交的普通样品、标准响应或定量修改一致。");
         if (quantEdits is not null)
@@ -148,12 +168,7 @@ internal sealed partial class PostgresWavelengthScanMethods
     private static MethodConfiguration? ApplyPreparedCalibrationEdits(MethodConfiguration exact,
         IReadOnlyList<MethodPreparedCalibrationEdit> edits)
     {
-        var settings = exact switch
-        {
-            ScanningQuantMethodConfiguration scan => scan.Calibration,
-            WavelengthQuantMethodConfiguration discrete => discrete.Calibration,
-            _ => null,
-        };
+        var settings = CalibrationOf(exact);
         if (settings is not { Standards: { } saved } || edits.Count == 0 || edits.Count > saved.Count)
             return null;
 
@@ -173,14 +188,68 @@ internal sealed partial class PostgresWavelengthScanMethods
         }
         if (byId.Count != 0) return null;
 
-        var updated = settings with { Standards = exactStandards };
-        return exact switch
+        return WithCalibration(exact, settings with { Standards = exactStandards });
+    }
+
+    private static MethodConfiguration? ApplyPreparedCalibrationModel(MethodConfiguration exact, MethodConfiguration submitted,
+        MethodPreparedCalibrationModelEdits edits)
+    {
+        if (CalibrationOf(exact) is not { } baseline || CalibrationOf(submitted) is not { } working ||
+            baseline.Type != working.Type ||
+            (!edits.EditCurveType && !edits.EditForceZero && !edits.EditStandardLevel &&
+             !edits.EditFactor && !edits.EditSlope && !edits.EditIntercept))
+            return null;
+        if ((edits.EditCurveType && (baseline.Type != "MultiStandard" || baseline.CurveType == working.CurveType)) ||
+            (edits.EditForceZero && (baseline.Type != "MultiStandard" || baseline.ForceZero == working.ForceZero)) ||
+            (edits.EditFactor && (baseline.Type != "Factor" || baseline.Factor == working.Factor)) ||
+            (edits.EditSlope && (baseline.Type != "SlopeIntercept" || baseline.Slope == working.Slope)) ||
+            (edits.EditIntercept && (baseline.Type != "SlopeIntercept" || baseline.Intercept == working.Intercept)) ||
+            (edits.EditStandardLevel && (baseline.Type != "SingleStandard" ||
+             !MethodCalibrationRules.ReadDecimal(working.StandardLevel, out var level) || level <= 0 ||
+             (MethodCalibrationRules.ReadDecimal(baseline.StandardLevel, out var prior) && prior == level))))
+            return null;
+        return WithCalibration(exact, baseline with
         {
-            ScanningQuantMethodConfiguration scan => scan with { Calibration = updated },
-            WavelengthQuantMethodConfiguration discrete => discrete with { Calibration = updated },
+            CurveType = edits.EditCurveType ? working.CurveType : baseline.CurveType,
+            ForceZero = edits.EditForceZero ? working.ForceZero : baseline.ForceZero,
+            StandardLevel = edits.EditStandardLevel ? working.StandardLevel : baseline.StandardLevel,
+            Factor = edits.EditFactor ? working.Factor : baseline.Factor,
+            Slope = edits.EditSlope ? working.Slope : baseline.Slope,
+            Intercept = edits.EditIntercept ? working.Intercept : baseline.Intercept,
+        });
+    }
+
+    private static bool HasEffectivePreparedStandardLevel(MethodConfiguration exact)
+    {
+        if (CalibrationOf(exact) is not { } calibration ||
+            !MethodCalibrationRules.ReadDecimal(calibration.StandardLevel, out var wanted) || wanted <= 0 ||
+            exact.SampleTemplate is not { Rows: { } rows })
+            return false;
+        // Use the same exact concentration evaluation as ordinary validation, on the
+        // verified resulting rows and response exclusions, never the preview's fallback selection.
+        var issues = new List<MethodValidationIssue>();
+        var levels = MethodSamplePreparationRules.EffectiveConcentrations(exact, issues);
+        if (levels is null || issues.Count != 0)
+            return false;
+        var excluded = calibration.Standards.Where(entry => entry.Excluded).Select(entry => entry.RowId).ToHashSet();
+        return rows.Any(row => row.Type == "Standard" && !excluded.Contains(row.Id) &&
+            levels.TryGetValue(row.Id, out var concentration) && concentration == wanted);
+    }
+
+    private static MethodCalibrationSettings? CalibrationOf(MethodConfiguration configuration) => configuration switch
+    {
+        ScanningQuantMethodConfiguration scan => scan.Calibration,
+        WavelengthQuantMethodConfiguration discrete => discrete.Calibration,
+        _ => null,
+    };
+
+    private static MethodConfiguration? WithCalibration(MethodConfiguration configuration, MethodCalibrationSettings calibration) =>
+        configuration switch
+        {
+            ScanningQuantMethodConfiguration scan => scan with { Calibration = calibration },
+            WavelengthQuantMethodConfiguration discrete => discrete with { Calibration = calibration },
             _ => null,
         };
-    }
 
     private static bool HasRowAccessories(MethodSampleTemplate template) => template.Rows is null || template.Rows.Any(row =>
         row is null || row.Cell is not null || row.TargetTemperatureCOverride is not null || row.AutoSampler is not null || row.Sipper is not null);

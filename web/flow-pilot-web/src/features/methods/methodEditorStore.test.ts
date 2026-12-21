@@ -1460,6 +1460,75 @@ describe('methodEditorStore', () => {
       expect(api.saveDraft).not.toHaveBeenCalled();
     });
 
+    it('composes V6 model, Standard and Sample prep, existing response and exact optics with a frozen detached retry', async () => {
+      const { source, template, calibration, controller, api, create } = fixture('ScanningQuant', 'DissolvedSolid', true, 2);
+      const model = { ...calibration, type: 'MultiStandard', curveType: 'Linear', forceZero: false, factor: '052.0000' };
+      source.configuration = { ...source.configuration, calibration: model } as typeof source.configuration;
+      const older = { ...await api.getCapabilities(), quantPreparedQuantFieldsSaveAsVersion: 3, quantPreparedCompositionSaveAsVersion: 4,
+        quantPreparedStandardControlSaveAsVersion: 5 };
+      api.getCapabilities = vi.fn(async () => ({ ...older, quantPreparedWorkingCopySaveAsVersion: 6 }));
+      const prep = { ...template, rows: template.rows.map((row, i) => i === 1 ? row : {
+        ...row, dissolvedSolid: { ...row.dissolvedSolid!, weightMg: i === 0 ? '0019.25000' : '0018.00100' },
+      }) };
+      const edit = (doc: typeof controller) => {
+        const fields = doc.store.getState().fields;
+        doc.applyFields({ endWavelengthInput: '400.000000000000000000002', sampleTemplate: prep,
+          scanningQuant: { ...fields.scanningQuant!, componentName: 'V6 analyte' },
+          calibration: setStandard({ ...fields.calibration!, curveType: 'Quadratic', forceZero: true },
+            model.standards[1]!.rowId, { response: '4.25000' }, true) });
+      };
+      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => older) });
+      await old.load();
+      edit(old);
+      expect(await old.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+
+      await controller.load();
+      edit(controller);
+      const before = controller.store.getState().fields;
+      create.mockRejectedValueOnce(new Error('first response lost'));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const submitted = create.mock.calls[0]?.[0];
+      expect(create.mock.calls[0]?.slice(1)).toEqual([undefined, 6]);
+      expect(submitted).toMatchObject({
+        scanningQuantDecimalText: { ...source.scanningQuantDecimalText, endWavelengthNm: '400.000000000000000000002' },
+        preparedQuantEdits: { editComponentName: true, editScanEnd: true, editScanStart: false, wavelengthIds: [] },
+        preparedCalibrationModelEdits: { editCurveType: true, editForceZero: true, editStandardLevel: false,
+          editFactor: false, editSlope: false, editIntercept: false },
+        preparedCalibrationEdits: [{ rowId: model.standards[1]!.rowId, response: '4.25000', excluded: false }],
+        configuration: { sampleTemplate: prep, quant: { componentName: 'V6 analyte' },
+          calibration: { ...model, curveType: 'Quadratic', forceZero: true,
+            standards: [model.standards[0], { ...model.standards[1], response: '4.25000' }] } },
+      });
+      const late = { ...before.calibration!, forceRecalibration: !model.forceRecalibration };
+      controller.setField('calibration', late);
+      expect(await controller.saveMethodCopy({ name: 'Not the frozen copy', description: '' })).not.toBeNull();
+      expect(create.mock.calls[1]).toEqual([submitted, undefined, 6]);
+      expect(create.mock.calls[1]?.[0]).toBe(submitted);
+      expect(controller.store.getState().fields.calibration).toBe(late);
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(api.saveDraft).not.toHaveBeenCalled();
+      expect(controller.session.closeState()).toBe('dirty');
+    });
+
+    it('does not rewrite the selected prepared level to a stale projection or a dormant raw concentration', async () => {
+      const { controller, source, calibration, api, create } = fixture('WavelengthQuant','DissolvedAndDilution', true, 2);
+      const base = await api.getCapabilities();
+      api.getCapabilities = vi.fn(async () => ({ ...base, quantPreparedWorkingCopySaveAsVersion: 6 }));
+      await controller.load();
+      const fields = controller.store.getState().fields;
+      controller.setField('calibration', { ...fields.calibration!, standardLevel: '01.00000' });
+      expect(await controller.saveMethodCopy(input)).not.toBeNull();
+      expect(create.mock.calls[0]?.slice(1)).toEqual([undefined, 6]);
+      expect(create.mock.calls[0]?.[0]).toMatchObject({ preparedCalibrationModelEdits: { editStandardLevel: true },
+        wavelengthDecimalText: source.wavelengthDecimalText,
+        configuration: { calibration: { ...calibration, standardLevel: '01.00000' } },
+      });
+      expect(api.validate).not.toHaveBeenCalled();
+      expect(controller.store.getState().fields.calibration?.standardLevel).toBe('01.00000');
+    });
+
     it.each([
       ['ScanningQuant', 'DissolvedSolid'], ['WavelengthQuant', 'DissolvedSolid'],
       ['ScanningQuant', 'DissolvedAndDilution'], ['WavelengthQuant', 'DissolvedAndDilution'],

@@ -197,7 +197,7 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
     moveMethod: async (methodId: string, folderId: string | null, expectedLibraryVersion: number): Promise<WavelengthScanMethodSummary> =>
       runMethodCommand(http.PUT('/api/methods/{methodId}/folder', { params: { path: { methodId } }, body: { folderId, expectedLibraryVersion } })),
     create: async (payload: CreateMethodPayload, onDirectPost?: (detail: WavelengthScanMethodDetail) => void,
-      preparedCopyVersion?: 4 | 5): Promise<WavelengthScanMethodDetail> => {
+      preparedCopyVersion?: 4 | 5 | 6): Promise<WavelengthScanMethodDetail> => {
       const requiresPair = processingHasPeakThresholdPair(payload.configuration?.processing);
       if (requiresPair) await requirePeakThresholdCapability();
       const template = payload.configuration.sampleTemplate;

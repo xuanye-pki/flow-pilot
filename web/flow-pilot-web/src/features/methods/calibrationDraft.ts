@@ -7,6 +7,7 @@ export type CalibrationSettings = components['schemas']['MethodCalibrationSettin
 export type CalibrationStandard = components['schemas']['MethodCalibrationStandard'];
 export type CalibrationPreview = components['schemas']['MethodCalibrationPreview'];
 export type CalibrationFields = Omit<CalibrationSettings, 'recalDays' | 'standardLevel'> & { recalDaysInput: string; standardLevel: string };
+type PreparedCalibrationModelEdits = components['schemas']['MethodPreparedCalibrationModelEdits'];
 
 const prefix = 'configuration.calibration.';
 export const calibrationField = (field: string) => prefix + field;
@@ -95,6 +96,47 @@ export function copyEditedCalibrationStandards(saved: CalibrationSettings, worki
     standards.push(differs ? { ...original, response, excluded: next.excluded } : original);
   }
   return changed ? { ...saved, standards } : saved;
+}
+
+export function copyPreparedCalibrationModel(saved: CalibrationSettings, working: CalibrationFields):
+    { settings: CalibrationSettings; edits?: PreparedCalibrationModelEdits } | null {
+  const { standards: _, ...baseline } = calibrationFields(saved);
+  const { standards: __, ...controls } = working;
+  const allowed: Array<keyof typeof baseline> = saved.type === 'MultiStandard' ? ['curveType', 'forceZero']
+    : saved.type === 'SingleStandard' ? ['standardLevel']
+    : saved.type === 'Factor' ? ['factor']
+    : saved.type === 'SlopeIntercept' ? ['slope', 'intercept'] : [];
+  const changed = (key: keyof typeof baseline) => baseline[key] !== working[key];
+  if (Object.keys(controls).length !== Object.keys(baseline).length ||
+      (Object.keys(baseline) as Array<keyof typeof baseline>).some(key => changed(key) && !allowed.includes(key)))
+    return null;
+  const edits = {
+    editCurveType: changed('curveType'), editForceZero: changed('forceZero'), editStandardLevel: changed('standardLevel'),
+    editFactor: changed('factor'), editSlope: changed('slope'), editIntercept: changed('intercept'),
+  };
+  if (!Object.values(edits).some(Boolean)) return { settings: saved };
+  if (edits.editCurveType && !['Linear', 'Quadratic', 'Cubic'].includes(working.curveType)) return null;
+  const nonzero = (raw: string) => {
+    const value = exactCalibrationNumber(raw);
+    return value !== null && (compareNumberDrafts(value, '0') ?? 0) !== 0;
+  };
+  if ((edits.editFactor && !nonzero(working.factor)) ||
+      (edits.editSlope && !nonzero(working.slope)) ||
+      (edits.editIntercept && exactCalibrationNumber(working.intercept) === null)) return null;
+  if (edits.editStandardLevel) {
+    const level = exactCalibrationNumber(working.standardLevel);
+    // The Server proves membership on the resulting template; never infer it from
+    // an older projected level or silently replace this explicit selection.
+    if (!level || compareNumberDrafts(level, '0') !== 1 || level === exactCalibrationNumber(baseline.standardLevel)) return null;
+  }
+  return { settings: { ...saved,
+    ...(edits.editCurveType ? { curveType: working.curveType } : {}),
+    ...(edits.editForceZero ? { forceZero: working.forceZero } : {}),
+    ...(edits.editStandardLevel ? { standardLevel: working.standardLevel } : {}),
+    ...(edits.editFactor ? { factor: working.factor } : {}),
+    ...(edits.editSlope ? { slope: working.slope } : {}),
+    ...(edits.editIntercept ? { intercept: working.intercept } : {}),
+  }, edits };
 }
 
 export function parseCalibration(fields: CalibrationFields, template: SampleTemplate | null | undefined,
