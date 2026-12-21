@@ -6533,6 +6533,13 @@
               "integer"
             ],
             "format": "int32"
+          },
+          "quantPreparedCompositionSaveAsVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         }
       },

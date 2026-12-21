@@ -308,7 +308,8 @@ public sealed record Lambda35PeakCapabilities(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantPreparedSampleSaveAsVersion = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantPreparedCalibrationSaveAsVersion = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantManualConcentrationCopyVersion = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantPreparedQuantFieldsSaveAsVersion = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantPreparedQuantFieldsSaveAsVersion = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantPreparedCompositionSaveAsVersion = null);
 
 public sealed record ReferenceScanSpeed(
     decimal SpeedNmPerMin,

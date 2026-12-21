@@ -106,6 +106,24 @@ describe('prepared calibration Save As negotiation', () => {
     expect(submitted.headers.get(header)).toBe('3');
     expect(await submitted.json()).toEqual(payload);
   });
+
+  it('sends negotiated V4 only in the header, without changing the existing typed body or receipt protocol', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockRejectedValueOnce(new TypeError('network error'))
+      .mockResolvedValueOnce(json(200, { methodId: 'composed-copy' }));
+    const api = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl }));
+    const body: CreateMethodPayload = { ...prepared,
+      preparedCalibrationEdits: [{ rowId: requestId, response: null, excluded: true }],
+      preparedQuantEdits: { editComponentName: true, editScanStart: false, editScanEnd: false, wavelengthIds: [] } };
+    await expect(api.create(body, undefined, 4)).resolves.toMatchObject({ methodId: 'composed-copy' });
+    const [post, receipt] = fetchImpl.mock.calls.map(([input]) => input as Request);
+    expect(post?.method).toBe('POST');
+    expect(post?.headers.get(header)).toBe('4');
+    expect(post?.headers.get('X-FlowPilot-Quant-Preparation')).toBe('1');
+    expect(await post?.json()).toEqual(body);
+    expect(receipt?.method).toBe('GET');
+    expect(receipt?.headers.has(header)).toBe(false);
+    expect(receipt?.url).toContain(`/api/methods/commands/create/${body.requestId}`);
+  });
 });
 
 describe('Peak Table threshold compatibility', () => {

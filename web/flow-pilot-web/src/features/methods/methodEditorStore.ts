@@ -242,7 +242,7 @@ export const preparedSampleSaveAsRetryNotice =
 const preparedSampleSaveAsScope = '当前仅支持另存普通样品的制备输入。其他未保存的配置更改不能带入副本。';
 
 type PreparedSampleSaveAs = Pick<CreateMethodPayload, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText' |
-  'preparedCalibrationEdits' | 'preparedQuantEdits'>;
+  'preparedCalibrationEdits' | 'preparedQuantEdits'> & { compositionVersion?: 4 };
 type PreparedQuantPatch = Pick<PreparedSampleSaveAs, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText' | 'preparedQuantEdits'>;
 
 function preparedQuantPatch(base: ScanningQuantConfiguration | WavelengthQuantConfiguration, detail: EditableMethodDetail,
@@ -359,8 +359,6 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
   let calibration = baseCalibration;
   let calibrationEdits: NonNullable<CreateMethodPayload['preparedCalibrationEdits']> | undefined;
   if (!unchanged(savedFields.calibration, fields.calibration)) {
-    if (quantPatch?.preparedQuantEdits)
-      return { reason: '暂不支持在同一次另存中同时提交定量和校准修改。' };
     if (capabilities.quantPreparedCalibrationSaveAsVersion !== 2 || !baseCalibration || !fields.calibration)
       return { reason: scope };
     const edited = copyEditedCalibrationStandards(baseCalibration, fields.calibration);
@@ -373,6 +371,7 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
   }
 
   const rows = savedRows.slice();
+  let changedSample = false;
   for (let index = 0; index < rows.length; index++) {
     const saved = rows[index]!;
     const edited = workingRows[index]!;
@@ -382,17 +381,20 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     if (unchanged(oldPrep, newPrep)) continue;
     if (saved.type !== 'Sample' || (template.preparationMode === 'DissolvedSolid' && newPrep?.dilution != null))
       return { reason: scope };
-    if (quantPatch?.preparedQuantEdits)
-      return { reason: '暂不支持在同一次另存中同时提交定量和普通样品制备修改。' };
     if (!newPrep?.weightMg?.trim() || !newPrep.preparationVolumeMl?.trim() ||
         (template.preparationMode === 'DissolvedAndDilution' &&
          (!newPrep.dilution?.aliquotVolumeMl?.trim() || !newPrep.dilution.finalVolumeMl?.trim())))
       return { reason: '请补全已编辑的普通样品制备输入后再另存。' };
     rows[index] = { ...saved, dissolvedSolid: newPrep };
+    changedSample = true;
   }
+  const composition = !!quantPatch?.preparedQuantEdits && (changedSample || calibrationEdits !== undefined);
+  if (composition && capabilities.quantPreparedCompositionSaveAsVersion !== 4)
+    return { reason: '当前服务器不支持同时另存定量修改与普通样品制备或标准响应修改。' };
   return { ...quantPatch, configuration: { ...(quantPatch?.configuration ?? base), sampleTemplate: { ...template, rows },
     ...(calibrationEdits ? { calibration } : {}) },
     ...(calibrationEdits ? { preparedCalibrationEdits: calibrationEdits } : {}),
+    ...(composition ? { compositionVersion: 4 as const } : {}),
     ...(quantPatch ? {} : base.methodType === 'ScanningQuant' ? { scanningQuantDecimalText: detail.scanningQuantDecimalText }
       : { wavelengthDecimalText: detail.wavelengthDecimalText }) };
 }
@@ -939,7 +941,7 @@ export function createMethodEditorController(
   let methodId = typeof target === 'string' ? target : '';
   let pendingPublication: { methodId: string; draftVersion: number; requestId: string } | undefined;
   let pendingFirstSave: { payload: CreateMethodPayload; editSeq: number } | undefined;
-  let pendingOrdinaryCopy: CreateMethodPayload | undefined;
+  let pendingOrdinaryCopy: { payload: CreateMethodPayload; compositionVersion?: 4 } | undefined;
   let pendingSaveAs: { payload: CreateMethodPayload; editSeq: number; base: EditableMethodDetail } | undefined;
   let inlineEdit: { commit: () => void } | undefined;
   let blockedLocalSave: MethodValidationResult | undefined;
@@ -1838,7 +1840,7 @@ export function createMethodEditorController(
     commitPendingEdit();
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || isUnsavedMethod(state.detail) || state.busy !== null) return null;
-    const retryingPreparedCopy = hasSamplePreparation(pendingOrdinaryCopy?.configuration.sampleTemplate);
+    const retryingPreparedCopy = hasSamplePreparation(pendingOrdinaryCopy?.payload.configuration.sampleTemplate);
     if (!pendingOrdinaryCopy) {
       const prepared = preparedSampleSaveAs(state);
       if (prepared && 'reason' in prepared) {
@@ -1869,12 +1871,15 @@ export function createMethodEditorController(
         ...accessoryCommandText(state.fields),
         origin: { operation: 'SaveAs', sourceMethodId: state.detail.methodId, sourceDraftVersion: state.detail.draftVersion },
       };
-      pendingOrdinaryCopy = prepared || isCleanManualConcentration(configuration.sampleTemplate) ? structuredClone(copy) : copy;
+      pendingOrdinaryCopy = {
+        payload: prepared || isCleanManualConcentration(configuration.sampleTemplate) ? structuredClone(copy) : copy,
+        compositionVersion: prepared?.compositionVersion,
+      };
     }
-    const submitted = pendingOrdinaryCopy;
+    const { payload: submitted, compositionVersion } = pendingOrdinaryCopy;
     store.setState({ busy: 'saveAsNew', actionError: '', actionNotice: '' });
     try {
-      const created = await api.create(submitted);
+      const created = await (compositionVersion === 4 ? api.create(submitted, undefined, compositionVersion) : api.create(submitted));
       pendingOrdinaryCopy = undefined;
       rememberFolder(created.folderId ?? null);
       store.setState({ actionNotice: `已另存为「${created.name}」。原方法与未保存的工作副本未改变。` });
@@ -1886,7 +1891,7 @@ export function createMethodEditorController(
         pendingOrdinaryCopy = undefined;
       store.setState({
         actionError: pendingOrdinaryCopy
-          ? hasSamplePreparation(pendingOrdinaryCopy.configuration.sampleTemplate) ? preparedSampleSaveAsRetryNotice
+          ? hasSamplePreparation(pendingOrdinaryCopy.payload.configuration.sampleTemplate) ? preparedSampleSaveAsRetryNotice
             : '尚未确认另存结果。再次确认只会核对原提交，不会使用后来修改的内容。'
           : hasSamplePreparation(submitted.configuration.sampleTemplate) && (retryingPreparedCopy || store.getState().editSeq !== state.editSeq)
             ? '原样品制备另存请求未成功。当前工作副本未改动，请核对后重新发起另存。'
@@ -2036,7 +2041,7 @@ export function createMethodEditorController(
     reloadFromServer,
     saveAsNewDraft,
     saveMethodCopy,
-    hasPendingPreparedSampleCopy: () => hasSamplePreparation(pendingOrdinaryCopy?.configuration.sampleTemplate),
+    hasPendingPreparedSampleCopy: () => hasSamplePreparation(pendingOrdinaryCopy?.payload.configuration.sampleTemplate),
   };
 }
 

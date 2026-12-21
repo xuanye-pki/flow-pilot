@@ -1326,6 +1326,73 @@ describe('methodEditorStore', () => {
     });
 
     it.each([
+      ['ScanningQuant', 'DissolvedSolid', true, true], ['WavelengthQuant', 'DissolvedAndDilution', true, true],
+      ['WavelengthQuant', 'DissolvedSolid', false, true], ['ScanningQuant', 'DissolvedAndDilution', true, false],
+    ] as const)('composes a scoped %s/%s copy (sample=%s calibration=%s) only on V4 and freezes its retry', async (type, mode, sample, response) => {
+      const { source, template, calibration, controller, api, create } = fixture(type, mode, true, 2);
+      const previous = { ...await api.getCapabilities(), quantPreparedQuantFieldsSaveAsVersion: 3 };
+      const current = { ...previous, quantPreparedCompositionSaveAsVersion: 4 };
+      api.getCapabilities = vi.fn(async () => current);
+      const apply = (doc: typeof controller) => {
+        const working = doc.store.getState().fields;
+        if (type === 'ScanningQuant') {
+          expect(Number(working.endWavelengthInput)).toBe(Number('400.000000000000000000002'));
+          doc.applyFields({ endWavelengthInput: '400.000000000000000000002',
+            scanningQuant: { ...working.scanningQuant!, componentName: 'V4 analyte' } });
+        } else {
+          const row = working.wavelengthRows![0]!;
+          expect(Number(row.input)).toBe(Number('562.000000000000000000002'));
+          doc.applyFields({ wavelengthRows: [{ ...row, input: '562.000000000000000000002' }],
+            wavelengthQuant: { ...working.wavelengthQuant!, quant: { ...working.wavelengthQuant!.quant!, componentName: 'V4 analyte' } } });
+        }
+        if (sample) doc.setField('sampleTemplate', { ...template, rows: template.rows.map((row, i) => i !== 2 ? row : {
+          ...row, dissolvedSolid: { ...row.dissolvedSolid, weightMg: '0016.00100', preparationVolumeMl: '5.000' },
+        }) });
+        const standards = doc.store.getState().fields.calibration!;
+        if (response) doc.setField('calibration', setStandard(standards, standards.standards[1]!.rowId, { response: '4.12500' }, true));
+      };
+
+      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => previous) });
+      await old.load();
+      apply(old);
+      expect(await old.saveMethodCopy(input)).toBeNull();
+      expect(old.store.getState().actionError).toContain('当前服务器不支持同时另存');
+      expect(create).not.toHaveBeenCalled();
+
+      await controller.load();
+      apply(controller);
+      const submittedFields = controller.store.getState().fields;
+      // Valid stage-one request, followed by an ambiguous response and an
+      // unrelated local edit that the original copy does not support.
+      create.mockRejectedValueOnce(new Error('response lost'));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const pending = create.mock.calls[0]?.[0];
+      expect(create.mock.calls[0]?.slice(1)).toEqual([undefined, 4]);
+      expect(pending).toMatchObject({
+        ...input, origin: { operation: 'SaveAs', sourceMethodId: source.methodId, sourceDraftVersion: 2 },
+        configuration: { quant: { componentName: 'V4 analyte' }, sampleTemplate: submittedFields.sampleTemplate,
+          calibration: { ...calibration, standards: [calibration.standards[0], response
+            ? { ...calibration.standards[1], response: '4.12500' } : calibration.standards[1]] } },
+        preparedQuantEdits: { editComponentName: true, editScanStart: false, editScanEnd: type === 'ScanningQuant',
+          wavelengthIds: type === 'WavelengthQuant' ? [(submittedFields.wavelengthRows ?? [])[0]?.id] : [] },
+      });
+      expect(pending?.preparedCalibrationEdits).toEqual(response
+        ? [{ rowId: calibration.standards[1]!.rowId, response: '4.12500', excluded: false }] : undefined);
+      expect(pending?.scanningQuantDecimalText?.endWavelengthNm ?? pending?.wavelengthDecimalText?.[0]?.text)
+        .toBe(type === 'ScanningQuant' ? '400.000000000000000000002' : '562.000000000000000000002');
+      const late = { ...submittedFields.calibration!, standardLevel: '14.000' };
+      controller.setField('calibration', late);
+      expect(await controller.saveMethodCopy({ name: 'A different retry name', description: '', folderId: 'late' })).not.toBeNull();
+      expect(create.mock.calls[1]?.[0]).toBe(pending);
+      expect(create.mock.calls[1]?.slice(1)).toEqual([undefined, 4]);
+      expect(controller.store.getState().fields.calibration).toBe(late);
+      expect(controller.session.closeState()).toBe('dirty');
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(api.saveDraft).not.toHaveBeenCalled();
+    });
+
+    it.each([
       ['ScanningQuant', 'DissolvedSolid'], ['WavelengthQuant', 'DissolvedSolid'],
       ['ScanningQuant', 'DissolvedAndDilution'], ['WavelengthQuant', 'DissolvedAndDilution'],
     ] as const)('copies the exact applied ordinary sample edit for %s / %s', async (type, mode) => {

@@ -301,6 +301,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             QuantPreparedCalibrationSaveAsVersion = 2,
             QuantManualConcentrationCopyVersion = 1,
             QuantPreparedQuantFieldsSaveAsVersion = 3,
+            QuantPreparedCompositionSaveAsVersion = 4,
         };
 
     public ReferenceScanProfile? GetReferenceScanProfile(string instrumentModel) =>
@@ -417,12 +418,13 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             return new(Issues: [PeakThresholdPairClientIssue]);
         var origin = request.Origin;
         var quantEdits = request.PreparedQuantEdits;
+        var allowPreparedComposition = allowPreparedSampleSaveAs && allowPreparedCalibrationSaveAs && allowPreparedQuantFieldsSaveAs;
         if (allowPreparedQuantFieldsSaveAs != (quantEdits is not null) ||
             (quantEdits is not null && (origin?.Operation != "SaveAs" || configuration is null ||
              ClonePreparation(configuration) == MethodPreparationSupport.None)))
             return new(Issues: [new("preparedQuantEdits", "MethodPreparedQuantCopyUnavailable",
                 "仅支持通过兼容客户端另存已启用制备的指定定量编辑，且必须明确提交修改范围。")]);
-        if (quantEdits is not null && request.PreparedCalibrationEdits is not null)
+        if (!allowPreparedComposition && quantEdits is not null && request.PreparedCalibrationEdits is not null)
             return new(Issues: [new("preparedQuantEdits", "MethodPreparedQuantEditsCombinationUnavailable",
                 "暂不支持在同一次另存中同时提交定量和校准修改。")]);
         if (request.PreparedCalibrationEdits is not null &&
@@ -442,6 +444,9 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             requestContent = new { Draft = requestContent, PreparedCalibrationEdits = explicitEdits };
         if (quantEdits is not null)
             requestContent = new { Draft = requestContent, PreparedQuantEdits = quantEdits };
+        // A V4 operation is not an older command with one intent removed.
+        if (allowPreparedComposition)
+            requestContent = new { Draft = requestContent, PreparedSaveAsVersion = 4 };
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
@@ -492,7 +497,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         };
         var destination = await PrepareCreationAsync(connection, transaction, request.FolderId, newFolder, origin,
             configuration, preparationSupport, allowPeakThresholdPair, allowPreparedSampleSaveAs, preparedCopyPrecision,
-            request.PreparedCalibrationEdits, quantEdits, ct);
+            request.PreparedCalibrationEdits, quantEdits, allowPreparedComposition, ct);
         if (destination.Error is { } error) return error;
         configuration = destination.ExactSource ?? configuration;
 

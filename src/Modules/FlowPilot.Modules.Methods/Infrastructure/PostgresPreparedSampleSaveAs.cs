@@ -7,7 +7,8 @@ internal sealed partial class PostgresWavelengthScanMethods
 {
     private static CreationDestination PrepareSampleOnlySaveAs(MethodDraftOrigin origin, MethodOriginSnapshot snapshot,
         MethodRow? current, MethodConfiguration saved, MethodConfiguration submitted, MethodPreparationSupport clientSupport,
-        bool hasExactOptics, IReadOnlyList<MethodPreparedCalibrationEdit>? calibrationEdits, MethodPreparedQuantEdits? quantEdits)
+        bool hasExactOptics, IReadOnlyList<MethodPreparedCalibrationEdit>? calibrationEdits, MethodPreparedQuantEdits? quantEdits,
+        bool allowComposition)
     {
         if (current is null || current.ArchivedAtUtc is not null || current.LatestPublishedRevisionId is not null)
             return new(null, new(Conflict: new("MethodPreparedSaveAsSourceUnavailable",
@@ -29,12 +30,13 @@ internal sealed partial class PostgresWavelengthScanMethods
             return SampleOnlyChangeRequired();
 
         var rows = template.Rows.ToArray();
+        var changedSample = false;
         for (var i = 0; i < rows.Length; i++)
         {
             var row = rows[i];
             var edited = working.Rows[i];
             if (row.Type != "Sample" || row.Id != edited.Id || Equals(row.DissolvedSolid, edited.DissolvedSolid)) continue;
-            if (quantEdits is not null)
+            if (quantEdits is not null && !allowComposition)
                 return InvalidDestination("preparedQuantEdits", "MethodPreparedQuantEditsCombinationUnavailable",
                     "暂不支持在同一次另存中同时提交定量和普通样品制备修改。");
             if (edited.DissolvedSolid is not { } preparation || string.IsNullOrWhiteSpace(preparation.WeightMg) ||
@@ -45,24 +47,16 @@ internal sealed partial class PostgresWavelengthScanMethods
                 return InvalidDestination($"configuration.sampleTemplate.rows[{i}].dissolvedSolid",
                     "MethodPreparedSaveAsIncompleteSample", "请补全已编辑的普通样品制备输入后再另存。");
             rows[i] = row with { DissolvedSolid = preparation };
+            changedSample = true;
         }
 
         // Reconstruct only the explicitly supported edits. Whole-config equality
         // rejects all other authored changes; storing the reconstruction preserves
         // original decimal scales, response order and explicit nulls.
         var exact = saved with { SampleTemplate = template with { Rows = rows } };
-        if (quantEdits is not null)
-        {
-            var withQuant = ApplyPreparedQuantEdits(exact, submitted, quantEdits);
-            if (withQuant is null)
-                return InvalidDestination("preparedQuantEdits", "MethodPreparedQuantEditsInvalid",
-                    "定量修改必须明确选择已更改的分析物名称、扫描端点或已有离散波长。");
-            if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(withQuant, JsonOptions),
-                JsonSerializer.SerializeToElement(submitted, JsonOptions)))
-                return InvalidDestination("configuration", "MethodPreparedQuantEditsMismatch",
-                    "另存配置必须与来源及明确提交的定量修改一致。");
-            return new(null, ExactSource: withQuant);
-        }
+        if (allowComposition && !changedSample && calibrationEdits is null)
+            return InvalidDestination("configuration", "MethodPreparedCompositionRequired",
+                "合并另存至少需要一项定量修改和一项普通样品制备或已有标准响应/排除状态的修改。");
         if (calibrationEdits is not null)
         {
             var withCalibration = ApplyPreparedCalibrationEdits(exact, calibrationEdits);
@@ -71,9 +65,24 @@ internal sealed partial class PostgresWavelengthScanMethods
                     "校准修改必须明确引用不同的已有标准响应，并至少改变响应或排除状态。");
             exact = withCalibration;
         }
-        return JsonElement.DeepEquals(JsonSerializer.SerializeToElement(exact, JsonOptions),
-                JsonSerializer.SerializeToElement(submitted, JsonOptions))
-            ? new(null, ExactSource: exact) : calibrationEdits is null ? SampleOnlyChangeRequired()
+        if (quantEdits is not null)
+        {
+            var withQuant = ApplyPreparedQuantEdits(exact, submitted, quantEdits);
+            if (withQuant is null)
+                return InvalidDestination("preparedQuantEdits", "MethodPreparedQuantEditsInvalid",
+                    "定量修改必须明确选择已更改的分析物名称、扫描端点或已有离散波长。");
+            exact = withQuant;
+        }
+        if (JsonElement.DeepEquals(JsonSerializer.SerializeToElement(exact, JsonOptions),
+            JsonSerializer.SerializeToElement(submitted, JsonOptions)))
+            return new(null, ExactSource: exact);
+        if (allowComposition)
+            return InvalidDestination("configuration", "MethodPreparedCompositionMismatch",
+                "合并另存配置必须与来源及提交的普通样品、标准响应或定量修改一致。");
+        if (quantEdits is not null)
+            return InvalidDestination("configuration", "MethodPreparedQuantEditsMismatch",
+                "另存配置必须与来源及明确提交的定量修改一致。");
+        return calibrationEdits is null ? SampleOnlyChangeRequired()
             : InvalidDestination("configuration", "MethodPreparedCalibrationEditsMismatch",
                 "另存配置必须与来源及明确提交的标准响应修改一致。");
     }
