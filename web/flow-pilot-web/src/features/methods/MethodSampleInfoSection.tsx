@@ -83,6 +83,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   const dissolved = quantified && usesPreparedConcentration(template);
   const dilution = quantified && template.preparationMode === 'DissolvedAndDilution';
   const factorVisible = !quantified && methodType !== 'TimeDrive';
+  const replicateRoleMethod = !cellSlots && targetTemperature === undefined && !autoSampler && !sipper ? methodType : undefined;
   const ref = useRef<HTMLDivElement>(null);
   const inspectorRef = useRef<HTMLDivElement>(null);
   const focusEditableCellRef = useRef<(cell: Required<SamplePasteAnchor>) => void>(null);
@@ -316,8 +317,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   }
 
   function editRole(row: SampleRow, type: string) {
-    const next = changeSampleRole(template, row, type,
-      !cellSlots && targetTemperature === undefined && !autoSampler && !sipper ? methodType : undefined);
+    const next = changeSampleRole(template, row, type, replicateRoleMethod);
     setRoleChangeError(next === null);
     if (next && next !== template) onChange?.(next);
   }
@@ -365,7 +365,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   function applyPaste(text: string, anchor: SamplePasteAnchor, retry?: (() => boolean) | 'confirmed') {
     if (!active || !onChange || dissolved) return { changed: false };
     const plan = planSamplePaste(template, text, sampleColumns, anchor, undefined,
-      { interpretSampleIdentityAsData: retry === 'confirmed' });
+      { interpretSampleIdentityAsData: retry === 'confirmed', methodType: replicateRoleMethod });
     if (plan.fatal) {
       const rowNumber = rows.findIndex(({ id }) => id === anchor.rowId) + 1;
       const retryAction = typeof retry === 'function' && canRetrySampleIdentity && !!rowNumber && plan.canRetrySampleIdentityAsData

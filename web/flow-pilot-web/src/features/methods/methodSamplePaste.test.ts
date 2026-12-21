@@ -268,3 +268,48 @@ describe('sample paste', () => {
     expect(plan.template.rows.at(-1)).toMatchObject({ sampleId: 'Batch_2000', factor: '1.0500' });
   });
 });
+
+describe('configured role promotion by paste', () => {
+  const A = '00000000-0000-4000-8000-000000000001';
+  const B = '00000000-0000-4000-8000-000000000002';
+  const C = '00000000-0000-4000-8000-000000000003';
+  const A2 = '00000000-0000-4000-8000-000000000011';
+  const B2 = '00000000-0000-4000-8000-000000000012';
+  function paste(makeId: () => string, methodType = 'Scan') {
+    const {template} = setup();
+    template.rows = [sample(A, 'Blank A', {type:'Blank', values:{batch:null}}), sample(B, 'Control B', {type:'Control'}), sample(C, 'Other C')];
+    template.replicatesPerSample = 2;
+    const result = planSamplePaste(template, 'Type\tFactor\tPath length\nSample\t1.000000000000000000001\t2.001\nStandard\t3.0500\t4.0200',
+      samplePasteColumns(template, false, true), {rowId:A, columnId:'type'}, makeId, {methodType});
+    return {template,result};
+  }
+  it('expands after all typed inputs are mapped and retains exact values, IDs, and unrelated rows', () => {
+    const ids = [A2,B2];
+    const {template,result} = paste(() => ids.shift()!);
+    expect(result.fatal).toBeUndefined();
+    expect(result.issues).toEqual([]);
+    expect(result.addedRows).toBe(2);
+    expect(result.editedCells).toBe(6);
+    expect(result.lastRowId).toBe(B);
+    expect(result.template.rows.map(({id,groupId,type,factor,values}) => [id,groupId,type,factor,values])).toEqual([
+      [A,null,'Sample','1.000000000000000000001',{batch:null,path:'2.001'}],
+      [A2,A,'Sample','1.000000000000000000001',{batch:null,path:'2.001'}],
+      [B,null,'Standard','3.0500',{path:'4.0200'}],
+      [B2,B,'Standard','3.0500',{path:'4.0200'}],
+      [C,null,'Sample','1',{}],
+    ]);
+    expect(result.template.rows.at(-1)).toBe(template.rows.at(-1));
+  });
+  it('rolls back the entire paste on a replica identity collision', () => {
+    const {template,result} = paste(() => A2);
+    expect(result.fatal).toBeDefined();
+    expect(result.template).toBe(template);
+    expect(result).toMatchObject({editedCells:0,addedRows:0,issues:[]});
+    expect(result.lastRowId).toBeUndefined();
+  });
+  it('does not expand unsupported method types', () => {
+    const {result} = paste(() => {throw new Error('unexpected UUID');}, 'WavelengthQuant');
+    expect(result.template.rows.map(({id}) => id)).toEqual([A,B,C]);
+    expect(result.addedRows).toBe(0);
+  });
+});
