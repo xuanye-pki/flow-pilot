@@ -13,7 +13,7 @@ import { consistentPeltierProjection, peltierProjectionInputs, peltierTextForSet
 import { changeSamplerRows, consistentAutoSamplerProjection, samplerDraftIssues, samplerLayout, samplerTextForSettings, type AutoSamplerDecimalText, type SamplerDraftInputs } from './methodAutoSampler';
 import { consistentSipperProjection, sipperDraftIssues, sipperTextForSettings, type SipperDecimalText, type SipperDrafts } from './methodFluidics';
 import { assignSampleCells, type MethodAccessories } from './methodAccessories';
-import { dissolvedSolidUnit, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isDerivedPreparation, isQuant, requiresDilutionPreparation, samplePreparationCopyUnavailable, supportsDilutionPreparation, type EffectiveSampleConcentrations, type SamplePreparationMode, type SampleTemplate } from './methodSampleTemplate';
+import { dissolvedSolidUnit, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isCleanManualConcentration, isDerivedPreparation, isQuant, requiresDilutionPreparation, samplePreparationCopyUnavailable, supportsDilutionPreparation, type EffectiveSampleConcentrations, type SamplePreparationMode, type SampleTemplate } from './methodSampleTemplate';
 import type { SampleTableDisplay } from './sampleTableDisplay';
 import { createStore } from 'zustand/vanilla';
 import { ApiError } from '../../infrastructure/http/apiError';
@@ -213,6 +213,16 @@ export interface NewMethodDraft extends DraftDestination {
   origin?: CreateMethodPayload['origin'];
 }
 
+function canCopyManualConcentration(configuration: EditableMethodConfiguration, capabilities: Lambda35PeakCapabilities | null | undefined) {
+  const { sampleTemplate, processing, accessories } = configuration;
+  return capabilities?.quantManualConcentrationCopyVersion === 1 && capabilities.quantDissolvedSolidPreparationVersion === 1 &&
+    (configuration.methodType === 'ScanningQuant' || configuration.methodType === 'WavelengthQuant') &&
+    configuration.instrumentModel === 'Lambda 365+' && isCleanManualConcentration(sampleTemplate) &&
+    accessories == null && (processing == null || (Array.isArray(processing.preProcessChain) &&
+      !processing.preProcessChain.length && Array.isArray(processing.postProcessChain) && !processing.postProcessChain.length)) &&
+    sampleTemplate.rows.every(row => row.cell == null && row.targetTemperatureCOverride == null && row.autoSampler == null && row.sipper == null);
+}
+
 function canClonePreparedQuant(configuration: EditableMethodConfiguration, capabilities: Lambda35PeakCapabilities | null | undefined) {
   const { sampleTemplate, processing, accessories } = configuration;
   if ((configuration.methodType !== 'ScanningQuant' && configuration.methodType !== 'WavelengthQuant') ||
@@ -239,6 +249,12 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
   const template = base?.sampleTemplate;
   const working = fields.sampleTemplate;
   if (!hasSamplePreparation(template) && !hasSamplePreparation(working)) return;
+  if (template?.preparationMode === 'Concentration' || working?.preparationMode === 'Concentration') {
+    if (detail?.methodId && base && detail.draftVersion >= 1 && !detail.archivedAtUtc && !state.conflict &&
+        canCopyManualConcentration(base, capabilities) && canCopyManualConcentration({ ...base, sampleTemplate: working,
+          accessories: fields.accessories, processing: fields.processing }, capabilities)) return;
+    return { reason: '仅支持复制未归档的 Lambda 365+ 手工浓度定量草稿，且不得更改制备模式或携带制备数据、附件和处理链。' };
+  }
   if (!detail?.methodId || !base || detail.draftVersion < 1 || detail.archivedAtUtc || detail.latestPublishedRevision ||
       detail.revisions.length || state.conflict)
     return { reason: '仅可另存当前未发布、未归档且无版本冲突的样品制备草稿。' };
@@ -312,11 +328,14 @@ export function ordinaryPreparedSaveAsUnavailableReason(state: MethodEditorState
 }
 
 export function isStagedPreparedClone(detail: WavelengthScanMethodDetail | null) {
-  return !!detail && !detail.methodId && detail.origin?.operation === 'Clone' && hasSamplePreparation(detail.configuration.sampleTemplate);
+  const template = detail?.configuration.sampleTemplate;
+  return !!detail && !detail.methodId && detail.origin?.operation === 'Clone' &&
+    hasSamplePreparation(template) && !isCleanManualConcentration(template);
 }
 
 export function methodLibraryCloneUnavailableReason(type?: string, detail?: WavelengthScanMethodDetail, capabilities?: Lambda35PeakCapabilities) {
   if (detail && hasSamplePreparation(detail.configuration.sampleTemplate) &&
+      !canCopyManualConcentration(detail.configuration, capabilities) &&
       !canClonePreparedQuant(detail.configuration, capabilities)) return samplePreparationCopyUnavailable;
   if (type === 'Scan') return undefined;
   if (type !== 'ScanningQuant' && type !== 'WavelengthProgram' && type !== 'WavelengthQuant' &&
@@ -907,6 +926,11 @@ export function createMethodEditorController(
         if (!canClonePreparedQuant(detail.configuration, capabilities))
           throw new UnsupportedMethodEditorError(samplePreparationCopyUnavailable);
         readEditableDetail(detail, true);
+      } else if (isUnsavedMethod(detail) && detail.origin?.operation === 'Clone' &&
+          isCleanManualConcentration(detail.configuration.sampleTemplate)) {
+        if (!canCopyManualConcentration(detail.configuration, capabilities))
+          throw new UnsupportedMethodEditorError(samplePreparationCopyUnavailable);
+        readEditableDetail(detail, true);
       }
       if (hasSamplePreparation(detail.configuration.sampleTemplate) && capabilities.quantDissolvedSolidPreparationVersion !== 1)
         throw new UnsupportedMethodEditorError('服务器暂不支持此方法的样品制备。请更新服务器后重新打开。');
@@ -1197,6 +1221,15 @@ export function createMethodEditorController(
     const preparedClone = isStagedPreparedClone(state.detail);
     if (preparedClone && !canClonePreparedQuant(state.detail.configuration, state.capabilities)) {
       store.setState({ actionError: samplePreparationCopyUnavailable });
+      return false;
+    }
+    const base = state.detail.configuration;
+    // Only a fresh command uses the live fields. A receipt retry must replay its frozen body.
+    if (!pendingFirstSave && isUnsavedMethod(state.detail) && state.detail.origin?.operation === 'Clone' &&
+        (base.sampleTemplate?.preparationMode === 'Concentration' || state.fields.sampleTemplate?.preparationMode === 'Concentration') &&
+        (!canCopyManualConcentration(base, state.capabilities) || !canCopyManualConcentration({ ...base,
+          sampleTemplate: state.fields.sampleTemplate, accessories: state.fields.accessories, processing: state.fields.processing }, state.capabilities))) {
+      store.setState({ actionError: '克隆须保留手工浓度模式，且不能添加制备数据、附件或处理链。' });
       return false;
     }
     const calibrationSnapshot = currentCalibrationSnapshot(state);
@@ -1760,7 +1793,7 @@ export function createMethodEditorController(
         ...accessoryCommandText(state.fields),
         origin: { operation: 'SaveAs', sourceMethodId: state.detail.methodId, sourceDraftVersion: state.detail.draftVersion },
       };
-      pendingOrdinaryCopy = prepared ? structuredClone(copy) : copy;
+      pendingOrdinaryCopy = prepared || isCleanManualConcentration(configuration.sampleTemplate) ? structuredClone(copy) : copy;
     }
     const submitted = pendingOrdinaryCopy;
     store.setState({ busy: 'saveAsNew', actionError: '', actionNotice: '' });

@@ -40,6 +40,13 @@ internal sealed partial class PostgresWavelengthScanMethods
         };
     }
 
+    private static bool IsCleanManualConcentrationCopy(MethodConfiguration configuration) =>
+        configuration is ScanningQuantMethodConfiguration or WavelengthQuantMethodConfiguration &&
+        configuration.InstrumentModel == "Lambda 365+" && configuration.Accessories is null &&
+        configuration.Processing is (null or { PreProcessChain.Count: 0, PostProcessChain.Count: 0 }) &&
+        configuration.SampleTemplate is { PreparationMode: "Concentration", Rows: { } rows } &&
+        rows.All(row => row is { DissolvedSolid: null, Cell: null, TargetTemperatureCOverride: null, AutoSampler: null, Sipper: null });
+
     private static async Task<CreationDestination> PrepareCreationAsync(
         NpgsqlConnection connection, NpgsqlTransaction transaction, Guid? folderId, CreateMethodFolderRequest? newFolder,
         MethodDraftOrigin? origin, MethodConfiguration configuration, MethodPreparationSupport preparationSupport,
@@ -101,9 +108,25 @@ internal sealed partial class PostgresWavelengthScanMethods
 
             if (configuration is ScanningQuantMethodConfiguration or WavelengthQuantMethodConfiguration)
             {
-                if (origin.Operation == "Clone")
+                var saved = Deserialize<MethodConfiguration>(snapshot.DraftConfigurationJson);
+                if (configuration.SampleTemplate?.PreparationMode == "Concentration" ||
+                    saved.SampleTemplate?.PreparationMode == "Concentration")
                 {
-                    var saved = Deserialize<MethodConfiguration>(snapshot.DraftConfigurationJson);
+                    if (preparationSupport < MethodPreparationSupport.DissolvedSolid ||
+                        !IsCleanManualConcentrationCopy(saved) || !IsCleanManualConcentrationCopy(configuration))
+                        return InvalidDestination("origin", "MethodPreparedCopyUnavailable",
+                            "仅支持复制未归档的 Lambda 365+ 手工浓度定量草稿，且不得更改制备模式或携带制备数据、附件和处理链。");
+                    if (source.IsArchived || source.DraftVersion != origin.SourceDraftVersion)
+                        return new(null, new(Conflict: new("MethodManualConcentrationCopySourceChanged",
+                            "手工浓度来源草稿已更新或归档。请重新打开来源后再复制。")));
+                    if (!preparedCopyPrecision)
+                        return InvalidDestination("configuration", "MethodManualConcentrationCopyPrecisionUnavailable",
+                            "复制手工浓度草稿需要完整且一致的精确波长和采集数值。");
+                    // The marker is preserved, but intentional ordinary edits use the normalized
+                    // and validated candidate rather than replacing it with the source snapshot.
+                }
+                else if (origin.Operation == "Clone")
+                {
                     if (configuration.SampleTemplate?.RequiresPreparationClient == true ||
                         saved.SampleTemplate?.RequiresPreparationClient == true)
                     {
@@ -124,7 +147,6 @@ internal sealed partial class PostgresWavelengthScanMethods
                 else
                 {
                     var current = await ReadMethodRowAsync(connection, origin.SourceMethodId, ct, transaction);
-                    var saved = Deserialize<MethodConfiguration>(snapshot.DraftConfigurationJson);
                     if (configuration.SampleTemplate?.RequiresPreparationClient == true || saved.SampleTemplate?.RequiresPreparationClient == true ||
                         current is not null && Deserialize<MethodConfiguration>(current.DraftConfigurationJson).SampleTemplate?.RequiresPreparationClient == true)
                     {

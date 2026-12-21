@@ -1086,6 +1086,126 @@ describe('methodEditorStore', () => {
       expect(source.configuration).toMatchObject({ calibration, sampleTemplate: template });
     });
 
+  it.each([
+    ['ScanningQuant', 'Clone'], ['WavelengthQuant', 'Clone'],
+    ['ScanningQuant', 'SaveAs'], ['WavelengthQuant', 'SaveAs'],
+  ] as const)('copies explicit clean manual concentration for %s through %s', async (type, operation) => {
+    const [a, b, wave] = Array.from({ length: 3 }, () => crypto.randomUUID());
+    const sampleTemplate: SampleTemplate = { preparationMode: 'Concentration', columns: [], rows: [a!, b!].map((id, index) => ({
+      id, sampleId: 'Manual standard ' + index, type: 'Standard', groupId: null, description: null, comments: null,
+      concentration: index ? '2.00' : '1.00', factor: null, values: {},
+    })) };
+    const calibration = { ...defaultCalibration, type: 'SingleStandard', standardLevel: '3.0000',
+      standards: [{ rowId: b!, response: null, excluded: false }, { rowId: a!, response: '4.0000', excluded: false }] };
+    const common = { schemaVersion: 1, instrumentModel: 'Lambda 365+', sampleTemplate, calibration };
+    const source: WavelengthScanMethodDetail = type === 'ScanningQuant' ? {
+      ...makeMethodDetail(), acquisitionType: null, methodType: type, draftVersion: 2,
+      configuration: { ...defaultScanningQuant('Lambda 365+'), ...common,
+        quant: { componentName: 'Manual', concentrationUnit: 'ppm', ordinateMode: 'Wavelength', baselineMode: 'None',
+          signalStartNm: '260', signalEndNm: null, basePoint1Nm: null, basePoint2Nm: null },
+        acquisition: { startWavelengthNm: 200, endWavelengthNm: 400, intervalNm: 1, speedNmPerMin: 480 }, analyticalWavelengthNm: 260 },
+      scanningQuantDecimalText: { startWavelengthNm: '200', endWavelengthNm: '400.000000000000000000001',
+        intervalNm: '1', speedNmPerMin: '480', analyticalWavelengthNm: '260' },
+    } : {
+      ...makeMethodDetail(), acquisitionType: null, methodType: type, draftVersion: 2,
+      configuration: { methodType: type, ...common, wavelengths: [{ id: wave!, wavelengthNm: 562 }], analyticalWavelengthId: wave!,
+        quant: { componentName: 'Manual', concentrationUnit: 'ppm', ordinateMode: 'Wavelength', baselineMode: 'None',
+          signalEndWavelengthId: null, basePoint1WavelengthId: null, basePoint2WavelengthId: null } },
+      wavelengthDecimalText: [{ id: wave!, text: '562.000000000000000000001' }],
+    };
+    const legacy = { ...capabilitiesFixture, quantDissolvedSolidPreparationVersion: 1 };
+    const current = { ...legacy, quantManualConcentrationCopyVersion: 1 };
+    const create = vi.fn<MethodApiClient['create']>().mockImplementation(async payload => ({
+      ...source, ...payload, methodId: 'new-copy', draftVersion: 1, description: payload.description ?? null,
+    }));
+    const api: MethodApiClient = { getMethod: vi.fn(async () => source), getCapabilities: vi.fn(async () => current),
+      create, saveDraft: vi.fn(), list: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn() };
+    const origin = { operation, sourceMethodId: source.methodId, sourceDraftVersion: source.draftVersion } as const;
+    const input = { name: 'Tagged manual copy', description: '', newFolder: { name: 'Copy destination' } };
+    const withDormant: SampleTemplate = { ...sampleTemplate, rows: [{ ...sampleTemplate.rows[0]!,
+      dissolvedSolid: { weightMg: null, preparationVolumeMl: null } }, sampleTemplate.rows[1]!] };
+    const draft = readMethodLibraryClone(source, current);
+    if (operation === 'Clone') {
+      expect(readMethodLibraryClone(source, legacy)).toBeUndefined();
+      expect(draft).toBeDefined();
+      expect(readMethodLibraryClone({ ...source, configuration: { ...source.configuration, sampleTemplate: withDormant } }, current)).toBeUndefined();
+      const target = { ...draft!, ...input, origin };
+      const old = createMethodEditorController(target, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      await old.load();
+      expect(old.store.getState().loadState).toBe('error');
+      expect(await old.saveDraft()).toBe(false);
+      const staged = createMethodEditorController(target, api);
+      await staged.load();
+      expect(staged.store.getState().loadState).toBe('ready');
+      const originalTable = staged.store.getState().fields.sampleTemplate;
+      staged.setField('sampleTemplate', withDormant);
+      expect(await staged.saveDraft()).toBe(false);
+      staged.setField('sampleTemplate', originalTable);
+      expect(create).not.toHaveBeenCalled();
+      expect(await staged.saveDraft()).toBe(true);
+    } else {
+      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      await old.load();
+      expect(await old.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+      const editor = createMethodEditorController(source.methodId, api);
+      await editor.load();
+      const originalTable = editor.store.getState().fields.sampleTemplate;
+      editor.setField('sampleTemplate', withDormant);
+      expect(await editor.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+      editor.setField('sampleTemplate', originalTable);
+      expect(await editor.saveMethodCopy(input)).not.toBeNull();
+    }
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ origin, configuration: expect.objectContaining({
+      sampleTemplate, calibration, quant: expect.objectContaining({ concentrationUnit: 'ppm' }),
+    }), ...(type === 'ScanningQuant' ? { scanningQuantDecimalText: source.scanningQuantDecimalText }
+      : { wavelengthDecimalText: source.wavelengthDecimalText }) }));
+    const edited = createMethodEditorController(operation === 'Clone' ? { ...draft!, ...input, origin } : source.methodId, api);
+    await edited.load();
+    edited.setField('calibration', { ...edited.store.getState().fields.calibration!, standardLevel: '2.000' });
+    if (operation === 'Clone') expect(await edited.saveDraft()).toBe(true);
+    else expect(await edited.saveMethodCopy(input)).not.toBeNull();
+    expect(create).toHaveBeenNthCalledWith(2, expect.objectContaining({ origin, configuration: expect.objectContaining({
+      sampleTemplate, calibration: { ...calibration, standardLevel: '2.000', standards: [{ rowId: a!, response: '4.0000', excluded: false }] },
+    }) }));
+    expect(api.saveDraft).not.toHaveBeenCalled();
+
+    if (operation === 'Clone') {
+      create.mockClear();
+      const receipts = new Map<string, WavelengthScanMethodDetail>();
+      create.mockImplementation(async payload => {
+        const prior = receipts.get(payload.requestId);
+        if (prior) return prior;
+        receipts.set(payload.requestId, { ...source, ...payload, methodId: 'reconciled-copy',
+          draftVersion: 1, description: payload.description ?? null });
+        throw new Error('Response lost after the synthetic Server committed');
+      });
+      const target = { ...draft!, ...input, origin };
+      const processing = { preProcessChain: [newProcessingStep('Equation', [])], postProcessChain: [] };
+      const fresh = createMethodEditorController(target, api);
+      await fresh.load();
+      fresh.setField('processing', processing);
+      expect(await fresh.saveDraft()).toBe(false);
+      expect(create).not.toHaveBeenCalled();
+
+      const pending = createMethodEditorController(target, api);
+      await pending.load();
+      expect(await pending.saveDraft()).toBe(false);
+      expect(receipts.size).toBe(1);
+      const original = create.mock.calls[0]![0];
+      expect(original).toMatchObject({ origin, newFolder: input.newFolder });
+      pending.setField('processing', processing);
+      expect(pending.setFirstSaveDestination({ folderId: 'late-destination' })).toBe(false);
+      expect(await pending.saveDraft()).toBe(true);
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(create.mock.calls[1]![0]).toBe(original);
+      expect(receipts.size).toBe(1);
+      expect(pending.store.getState()).toMatchObject({ methodId: 'reconciled-copy', fields: { processing } });
+      expect(pending.session.closeState()).toBe('dirty');
+    }
+  });
+
   describe('ordinary prepared Sample Save As', () => {
     function fixture(methodType: 'ScanningQuant' | 'WavelengthQuant',
       preparationMode: 'DissolvedSolid' | 'DissolvedAndDilution', advertised = true, calibrationVersion?: number) {

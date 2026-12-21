@@ -62,6 +62,19 @@ describe('prepared calibration Save As negotiation', () => {
     sampleTemplate: { preparationMode: 'DissolvedAndDilution', rows: [], columns: [] } },
     origin: { operation: 'SaveAs', sourceMethodId: requestId, sourceDraftVersion: 2 } };
 
+  it('copies a clean explicit manual marker with ordinary create and the existing preparation header', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(json(201, { methodId: 'manual-copy' }));
+    const api = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl }));
+    const payload = { ...prepared, configuration: { ...prepared.configuration,
+      sampleTemplate: { preparationMode: 'Concentration', rows: [], columns: [] } } };
+    await expect(api.create(payload)).resolves.toMatchObject({ methodId: 'manual-copy' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const submitted = fetchImpl.mock.calls[0]![0] as Request;
+    expect(submitted.headers.get('X-FlowPilot-Quant-Preparation')).toBe('1');
+    expect(submitted.headers.has(header)).toBe(false);
+    expect(await submitted.json()).toEqual(payload);
+  });
+
   it('keeps V1 default, requests V2 only for the exact prepared edit payload, and does not retry a rejected old Server', async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(json(201, { methodId: 'legacy' }))
       .mockResolvedValueOnce(json(400, { code: 'MethodPreparedCopyUnavailable' }))

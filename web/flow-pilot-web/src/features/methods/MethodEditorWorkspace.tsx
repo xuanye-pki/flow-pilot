@@ -48,7 +48,7 @@ import { MethodPeltierSection } from './MethodPeltierSection';
 import { MethodAccessoriesSection } from './MethodAccessoriesSection';
 import { MethodSampleInfoSection } from './MethodSampleInfoSection';
 import { MethodSampleDisplayWorkspace } from './MethodSampleDisplayWorkspace';
-import { appendOrdinarySampleMember, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, SAMPLE_PATH, samplePreparationCopyUnavailable, supportsDilutionPreparation, usesPreparedConcentration } from './methodSampleTemplate';
+import { appendOrdinarySampleMember, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isCleanManualConcentration, SAMPLE_PATH, samplePreparationCopyUnavailable, supportsDilutionPreparation, usesPreparedConcentration } from './methodSampleTemplate';
 import { WavelengthProgramPreview, WavelengthProgramSection, type WavelengthBatchDraft } from './WavelengthProgramSection';
 import { wavelengthPath } from './wavelengthProgram';
 import { TimeDriveSchedulePreview, TimeDriveSection } from './TimeDriveSection';
@@ -1295,7 +1295,8 @@ export function MethodEditorWorkspace({
       </Dialog>
       {copyOpen && methodFolderApi && <SaveMethodCopyDialog api={methodFolderApi} detail={detail} open={visible}
         firstSaveDestination={unsaved ? firstSaveDestination : undefined}
-        preparedSampleOnly={copyPreparation && !unsaved} includePreparedCalibration={Boolean(preparedResponseCopyIds?.size)}
+        preparedSampleOnly={copyPreparation && !unsaved && !isCleanManualConcentration(copySource.sampleTemplate)}
+        includePreparedCalibration={Boolean(preparedResponseCopyIds?.size)}
         retryOriginal={controller.hasPendingPreparedSampleCopy()}
         workingName={fields.name} workingDescription={fields.description} busy={busy === 'saveAsNew'} error={state.actionError}
         onClose={() => setCopyOpen(false)} onSave={input => {

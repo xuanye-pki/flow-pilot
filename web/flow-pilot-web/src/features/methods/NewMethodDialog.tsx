@@ -14,7 +14,7 @@ import { folderPath } from './methodFolderUi';
 import { methodTypeLabel, methodTypeLabels } from './methodTypes';
 import { supportsOfflineThermal, thermalColumns } from './thermalRamp';
 import { StagedMethodFolder } from './StagedMethodFolder';
-import { hasSamplePreparation } from './methodSampleTemplate';
+import { hasSamplePreparation, isCleanManualConcentration } from './methodSampleTemplate';
 
 interface NewMethodDialogProps {
   api: MethodApiClient;
@@ -183,7 +183,8 @@ export function NewMethodDialog({
             {source && !cloneList.data?.items.some(({ method }) => method.methodId === source.methodId) &&
               <Typography variant="caption" sx={{ overflowWrap: 'anywhere' }}>来源：{source.name} · 草稿 r{source.draftVersion}</Typography>}
             {needsThermalFields && <Alert severity="warning">旧版方法缺少部分阶段参数，请在新草稿补齐空白项后再保存。</Alert>}
-            {preparedSource && cloneDraft && <Alert severity="info">克隆会保留来源草稿的制备和校准输入。首存前可调整名称、说明和位置，首存后再编辑其他参数。</Alert>}
+            {preparedSource && cloneDraft && !isCleanManualConcentration(cloneConfig?.sampleTemplate) &&
+              <Alert severity="info">克隆会保留来源草稿的制备和校准输入。首存前可调整名称、说明和位置，首存后再编辑其他参数。</Alert>}
             {unavailableSource && <Alert severity="warning"
               action={<Button size="small" onClick={() => { setSource(undefined); void cloneList.refetch(); }}>刷新来源</Button>}>
               {savedSource && !savedSource.archivedAtUtc && !persisted.isError

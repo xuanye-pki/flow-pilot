@@ -299,6 +299,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             QuantDissolvedAndDilutionCloneVersion = 1,
             QuantPreparedSampleSaveAsVersion = 1,
             QuantPreparedCalibrationSaveAsVersion = 2,
+            QuantManualConcentrationCopyVersion = 1,
         };
 
     public ReferenceScanProfile? GetReferenceScanProfile(string instrumentModel) =>
@@ -469,7 +470,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             return new(Issues: validation.Issues);
 
         // Legacy producers may omit exact numeric companions on ordinary saves. This
-        // new copy operation requires all of the same typed optical values to be proven.
+        // protected copy operations require all of the same typed optical values to be proven.
         var preparedCopyPrecision = configuration switch
         {
             ScanningQuantMethodConfiguration => request.ScanningQuantDecimalText is not null,
