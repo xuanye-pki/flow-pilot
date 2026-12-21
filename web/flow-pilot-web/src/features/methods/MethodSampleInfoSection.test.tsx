@@ -709,6 +709,26 @@ describe('Method Sample Info', () => {
     expect(screen.getByRole('textbox', { name: '因子' })).toHaveValue('-0.0000');
   });
 
+  it('keeps the inspected sample on keyboard focus changes but selects a clicked row', async () => {
+    const user = userEvent.setup();
+    const first = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const second = addSampleRow(first.template);
+    const onChange = vi.fn();
+    const { container } = render(<MethodSampleInfoSection value={second.template} methodType="Scan" onChange={onChange} />);
+    const cell = (id: string) => container.querySelector<HTMLElement>(`[row-id="${id}"] [col-id="sequence"]`)!;
+    await waitFor(() => expect(cell(second.row.id)).toBeInTheDocument());
+    await user.click(cell(first.row.id));
+
+    expect(screen.getByRole('textbox', { name: '样品名称' })).toHaveValue(first.row.sampleId);
+    await user.keyboard('{ArrowDown}');
+    await act(() => new Promise<void>(resolve => setTimeout(resolve, 25)));
+    expect(cell(second.row.id)).toHaveFocus();
+    expect(screen.getByRole('textbox', { name: '样品名称' })).toHaveValue(first.row.sampleId);
+    await user.click(cell(second.row.id));
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '样品名称' })).toHaveValue(second.row.sampleId));
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it('ignores an in-flight clipboard read when the physical slot mask changes without a template change', async () => {
     const user = userEvent.setup();
     let deliver: (raw: string) => void = () => { throw new Error('Clipboard was not requested'); };

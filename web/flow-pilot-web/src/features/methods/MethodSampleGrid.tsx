@@ -272,9 +272,11 @@ export function MethodSampleGrid({
             const current = pasteContext.current;
             if (current.rowId !== row.id || current.columnId !== nextColumn)
               pasteContext.current = { generation: current.generation + 1, rowId: row.id, columnId: nextColumn };
-            onSelect?.(row.id);
             onAnchorChange?.({ rowId: row.id, columnId: nextColumn });
           }
+        }}
+        onRowClicked={({ data }) => {
+          if (!preview && data) onSelect?.(data.id);
         }}
         onColumnHeaderClicked={({ column }) => {
           if ('getColId' in column) onInspectColumn(column.getColId());
