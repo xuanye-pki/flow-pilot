@@ -1,4 +1,5 @@
 import { mockPagedMethodLibrary } from './methodLibraryTestFixture';
+import { defaultScanningQuant } from './scanningQuantDraft';
 import { scanConfiguration, type ScanMethodDetail } from './methodEditorStore';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -385,7 +386,20 @@ describe('Method Library and Editor Workspaces', () => {
     const issues = () => dock.getByRole('tab', { name: /^问题/u });
     const inspect = () => dock.getByRole('tab', { name: '检查器' });
     const sampleName = () => dock.getByRole('textbox', { name: '样品名称' });
-    expect(issues()).toHaveAttribute('aria-selected', 'true');
+    const preview = () => dock.getByRole('tab', { name: '预览' });
+    expect(preview()).toHaveAttribute('aria-selected', 'true');
+    expect(within(dock.getByRole('tabpanel', { name: '预览' })).getByText('600 nm → 400 nm')).toBeVisible();
+    expect(dock.queryByRole('textbox', { name: '样品名称' })).not.toBeInTheDocument();
+    expect(api.validate).not.toHaveBeenCalled();
+
+    await user.click(inspect());
+    expect(dock.getByText('选中样品或列标题查看详情。')).toBeVisible();
+    await user.click(editor.getByRole('button', { name: '样品信息' }));
+    expect(inspect()).toHaveAttribute('aria-selected', 'true');
+    await user.click(editor.getByRole('button', { name: '常规' }));
+    expect(dock.queryByRole('tab', { name: '预览' })).not.toBeInTheDocument();
+    await user.click(editor.getByRole('button', { name: '样品信息' }));
+    expect(preview()).toHaveAttribute('aria-selected', 'true');
 
     await user.click(editor.getByRole('button', { name: '新增样品行' }));
     expect(dock.queryByRole('textbox', { name: '样品名称' })).not.toBeInTheDocument();
@@ -427,6 +441,52 @@ describe('Method Library and Editor Workspaces', () => {
     expect(api.create).not.toHaveBeenCalled();
     expect(api.saveDraft).not.toHaveBeenCalled();
   }, 20000);
+
+  it('previews the current Scanning Quant draft settings in Samples without requesting a spectrum or changing data', async () => {
+    const user = userEvent.setup();
+    const { api } = createFakeMethodServer();
+    const name = 'Quant sample preview';
+    const listed = await api.create({
+      requestId: crypto.randomUUID(), name,
+      configuration: scanConfiguration({ startWavelengthNm: 600, endWavelengthNm: 400, intervalNm: 1, scanSpeedCode: 7,
+        measurementMode: 'Absorbance', slitBandwidthNm: 2, uvLampEnabled: true, visibleLampEnabled: true, lampSwitchWavelengthNm: 340 }),
+    });
+    const draft = defaultScanningQuant('Lambda 365+');
+    vi.mocked(api.getMethod).mockResolvedValue({
+      ...listed, methodType: 'ScanningQuant', acquisitionType: null,
+      configuration: { ...draft, acquisition: { ...draft.acquisition, startWavelengthNm: 200.125, endWavelengthNm: 470.75 } },
+      scanningQuantDecimalText: {
+        startWavelengthNm: '200.125', endWavelengthNm: '470.75', intervalNm: '1', speedNmPerMin: '480', analyticalWavelengthNm: '255',
+      },
+    });
+    const previewScan = vi.fn<NonNullable<MethodApiClient['previewScan']>>();
+    const previewCalibration = vi.fn<NonNullable<MethodApiClient['previewCalibration']>>();
+    api.previewScan = previewScan;
+    api.previewCalibration = previewCalibration;
+    vi.mocked(api.create).mockClear();
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+
+    await user.click(screen.getByRole('button', { name: '打开 方法库' }));
+    await user.click(await screen.findByRole('button', { name: '打开 Quant sample preview' }));
+    const editor = within(await screen.findByRole('tabpanel', { name }));
+    await user.click(editor.getByRole('button', { name: '样品信息' }));
+    const dock = within(editor.getByRole('complementary', { name: '方法检查器' }));
+    const preview = within(dock.getByRole('tabpanel', { name: '预览' }));
+    expect(preview.getByText('200.125 nm')).toBeVisible();
+    expect(preview.getByText('470.75 nm')).toBeVisible();
+    expect(preview.getByText('分析物：dsDNA (ng/µL)')).toBeVisible();
+    expect(preview.queryByRole('img')).not.toBeInTheDocument();
+    expect(preview.getByText(/不代表实测数据/)).toBeVisible();
+
+    await user.click(dock.getByRole('tab', { name: '检查器' }));
+    expect(dock.getByText('选中样品或列标题查看详情。')).toBeVisible();
+    await user.click(dock.getByRole('tab', { name: '预览' }));
+    expect(preview.getByText('200.125 nm')).toBeVisible();
+    expect(previewScan).not.toHaveBeenCalled();
+    expect(previewCalibration).not.toHaveBeenCalled();
+    expect(api.create).not.toHaveBeenCalled();
+    expect(api.saveDraft).not.toHaveBeenCalled();
+  });
 
   it('enables the native Sample cell Save affordance without dirtying a clean draft before one click', async () => {
     const user = userEvent.setup();

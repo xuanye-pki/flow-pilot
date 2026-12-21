@@ -50,7 +50,7 @@ export function methodIssueAnchor(issue: Pick<MethodEditorIssue, 'target' | 'pat
   return target ? JSON.stringify([target.kind, target.id, target.field]) : issue.path;
 }
 
-export type SampleDockTab = 'inspector' | 'issues';
+export type SampleDockTab = 'preview' | 'inspector' | 'issues';
 
 export function MethodIssuesInspector({
   issues,
@@ -82,11 +82,15 @@ export function MethodIssuesInspector({
         <Tabs aria-label="样品检查器选项" value={samples.tab} variant="fullWidth"
           onChange={(_, tab: SampleDockTab) => samples.onTabChange(tab)}
           sx={{ flexShrink: 0, minHeight: 36, borderBottom: '1px solid var(--wb-rule)',
-            '& .MuiTab-root': { minHeight: 36 } }}>
+            '& .MuiTab-root': { minHeight: 36, minWidth: 0, px: 1 } }}>
+          <Tab id={`${id}-preview-tab`} aria-controls={`${id}-preview`} value="preview" label="预览" />
           <Tab id={`${id}-inspect-tab`} aria-controls={`${id}-inspect`} value="inspector" label="检查器" />
           <Tab id={`${id}-issues-tab`} aria-controls={`${id}-issues`} value="issues" label={issuesLabel} />
         </Tabs>
         <Box sx={{ minHeight: 0, flex: '1 1 auto', overflow: 'auto', p: 'var(--wb-inset)' }}>
+          <div id={`${id}-preview`} role="tabpanel" aria-labelledby={`${id}-preview-tab`} hidden={samples.tab !== 'preview'} tabIndex={0}>
+            {samples.tab === 'preview' && (preview ?? <Typography variant="body2" color="text.secondary">此方法暂无采集预览。</Typography>)}
+          </div>
           <div id={`${id}-inspect`} role="tabpanel" aria-labelledby={`${id}-inspect-tab`}
             hidden={samples.tab !== 'inspector'} ref={samples.inspectorRef} />
           <div id={`${id}-issues`} role="tabpanel" aria-labelledby={`${id}-issues-tab`}

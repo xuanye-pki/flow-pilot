@@ -121,6 +121,75 @@ describe('Method sample group count', () => {
     }
   });
 
+  function manualCountFixture() {
+    const template = countFixture();
+    return { ...template, preparationMode: 'Concentration' as const, rows: template.rows.map((row, index) =>
+      ({ ...row, values: {}, ...(index === 1 ? { concentration: '+000.0123000', dissolvedSolid: null } : {}) })) };
+  }
+
+  it.each(['ScanningQuant', 'WavelengthQuant'])('resizes a clean explicit manual %s without rewriting surviving rows', (methodType) => {
+    const template = manualCountFixture();
+    expect(planSampleGroupResize(template, 2, methodType)).toEqual({ kind: 'noop' });
+    const grown = planSampleGroupResize(template, 3, methodType);
+    if (grown.kind !== 'grow') throw new Error('expected additive resize');
+    expect(grown.template.preparationMode).toBe('Concentration');
+    expect(grown.template.columns).toBe(template.columns);
+    expect(grown.template.rows.slice(0, 6).every((row, index) => row === template.rows[index])).toBe(true);
+    expect(grown.template.rows[6]).toEqual({ id: grown.lastId, groupId: null, sampleId: 'Sample_6',
+      type: 'Sample', description: '', comments: '', concentration: null, factor: '1', values: {} });
+    const shrink = planSampleGroupResize(template, 1, methodType);
+    if (shrink.kind !== 'shrink') throw new Error('expected explicit shrink');
+    expect(shrink).toMatchObject({ removedGroups: 1, removedRows: 2 });
+    expect(shrink.template.rows.every((row, index) => row === template.rows[[0, 1, 2, 4][index]!])).toBe(true);
+    expect(shrink.template.rows[1]).toMatchObject({ concentration: '+000.0123000', dissolvedSolid: null });
+    expect(template.rows[5]?.factor).toBe('1.0300');
+    expect(appendOrdinarySampleMember(template, template.rows[1]!)).toBeUndefined();
+  });
+
+  it('does not extend manual resize to derived, dormant, custom, unknown or nonordinary inputs', () => {
+    const template = manualCountFixture();
+    const id = crypto.randomUUID();
+    const alter = (change: Partial<SampleTemplate['rows'][number]>) => ({
+      ...template, rows: template.rows.map((row, index) => index === 1 ? { ...row, ...change } : row),
+    });
+    for (const blocked of [
+      { ...template, preparationMode: 'DissolvedSolid' },
+      { ...template, preparationMode: 'DissolvedAndDilution' },
+      { ...template, preparationMode: 'Unrecognized' },
+      { ...template, columns: [{ id, name: 'Custom', kind: 'DataEntry', fieldType: 'Text', unit: null, required: false, choices: [] }] },
+      { ...template, display: { columns: [{ columnId: 'description', hidden: true }] } },
+      { ...template, ...{ unknown: null } },
+      alter({ dissolvedSolid: { weightMg: null, preparationVolumeMl: null } }),
+      alter({ values: { [id]: null } }),
+      alter({ sipper: {} }),
+      alter({ ...({ unknown: null } as Partial<SampleTemplate['rows'][number]>) }),
+      alter({ id: template.rows[0]!.id }),
+    ] satisfies SampleTemplate[]) {
+      expect(planSampleGroupResize(blocked, 1, 'WavelengthQuant').kind).toBe('invalid');
+      expect(planSampleGroupResize(blocked, 3, 'ScanningQuant').kind).toBe('invalid');
+    }
+    expect(planSampleGroupResize(template, 3, 'Scan').kind).toBe('invalid');
+    const collision = vi.spyOn(crypto, 'randomUUID').mockReturnValue(template.rows[0]!.id as ReturnType<Crypto['randomUUID']>);
+    try { expect(planSampleGroupResize(template, 3, 'ScanningQuant').kind).toBe('invalid'); }
+    finally { collision.mockRestore(); }
+  });
+
+  it('uses the current manual Quant method type through the actual sample count input', async () => {
+    const user = userEvent.setup();
+    const template = manualCountFixture();
+    const apply = vi.fn().mockReturnValue(true);
+    render(<MethodSampleInfoSection value={template} methodType="WavelengthQuant" onChange={vi.fn()}
+      resize={{ editSeq: 4, apply }} />);
+    const count = screen.getByRole('spinbutton', { name: '样品组数量' });
+    expect(count).toHaveValue(2);
+    await user.clear(count);
+    await user.type(count, '3');
+    await user.keyboard('{Enter}');
+    expect(apply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      preparationMode: 'Concentration', rows: expect.arrayContaining(template.rows),
+    }), template, 4);
+  });
+
   it('scopes local keyboard commands to uncommitted count text and cancels it when focus leaves the document', async () => {
     const user = userEvent.setup();
     const apply = vi.fn();

@@ -119,22 +119,46 @@ const knownRowFields: ReadonlySet<string> = new Set([
   'cell', 'targetTemperatureCOverride', 'autoSampler', 'sipper',
 ] satisfies (keyof SampleRow)[]);
 
+function hasKnownResizeShape(template: SampleTemplate, manual: boolean) {
+  return Object.keys(template).every(key => key === 'rows' || key === 'columns' || key === 'display' ||
+    manual && key === 'preparationMode') &&
+    template.rows.every(row => Object.keys(row).every(key => knownRowFields.has(key) ||
+      manual && key === 'dissolvedSolid' && row.dissolvedSolid == null));
+}
+
+export const manualSampleResizeUnavailable = '手工浓度批量调整仅支持无制备输入、附件、自定义列或自定义格式的普通样品组。';
+
+export function canResizeCleanManualSampleGroups(template: SampleTemplate | null | undefined, methodType: string) {
+  if (!isQuant(methodType) || !isCleanManualConcentration(template) || !Array.isArray(template.columns) ||
+      template.columns.length || template.display != null || !hasKnownResizeShape(template, true)) return false;
+  // Saved ordinary rows use canonical UUIDs; do not treat a casing alias as a second group.
+  const canonicalUuid = (id: unknown) => validTemplateUuid(id) && id === id.toLowerCase();
+  return template.rows.every(row => canonicalUuid(row.id) && (row.groupId == null || canonicalUuid(row.groupId)) &&
+    SAMPLE_TYPES.some(type => row.type === type) && typeof row.sampleId === 'string' &&
+    row.sampleId.trim() !== '' && row.sampleId.length <= 160 && !row.sampleId.includes('\0') &&
+    row.values != null && typeof row.values === 'object' && !Array.isArray(row.values) && !Object.keys(row.values).length &&
+    row.cell == null && row.targetTemperatureCOverride == null && row.autoSampler == null && row.sipper == null);
+}
+
 type SampleGroupResizePlan =
   | { kind: 'invalid'; message: string }
   | { kind: 'noop' }
   | { kind: 'grow'; template: SampleTemplate; lastId: string }
   | { kind: 'shrink'; template: SampleTemplate; removedGroups: number; removedRows: number };
 
-export function planSampleGroupResize(template: SampleTemplate, desired: number): SampleGroupResizePlan {
+export function planSampleGroupResize(template: SampleTemplate, desired: number, methodType = ''): SampleGroupResizePlan {
   if (!Number.isInteger(desired) || desired < 1 || desired > MAX_SAMPLE_GROUP_COUNT)
     return { kind: 'invalid', message: '请输入 1–999 的整数样品组数量。' };
+
+  const manual = template.preparationMode === 'Concentration';
+  if (hasSamplePreparation(template) && !canResizeCleanManualSampleGroups(template, methodType))
+    return { kind: 'invalid', message: manual ? manualSampleResizeUnavailable : '样品制备模板暂不支持批量调整样品组。' };
 
   const groupIds = ordinarySampleGroups(template.rows);
   if (desired === groupIds.size) return { kind: 'noop' };
 
   // Methods owns editable templates only. Do not guess how unfamiliar runtime or protected row data should be rewritten.
-  if (Object.keys(template).some((key) => key !== 'rows' && key !== 'columns' && key !== 'display') ||
-      template.rows.some((row) => Object.keys(row).some((field) => !knownRowFields.has(field))))
+  if (!manual && !hasKnownResizeShape(template, false))
     return { kind: 'invalid', message: '样品模板包含不受支持的行或表属性，未调整数量。' };
 
   const names = new Map<string, string>();
@@ -154,6 +178,14 @@ export function planSampleGroupResize(template: SampleTemplate, desired: number)
   if (desired > groupIds.size) {
     const name = sampleNameSequence(template.rows);
     const added = Array.from({ length: desired - groupIds.size }, () => newSampleRow(name()));
+    if (manual) {
+      const used = new Set(template.rows.flatMap(row => [row.id, sampleGroupId(row)]));
+      for (const { id } of added) {
+        if (!validTemplateUuid(id) || id !== id.toLowerCase() || used.has(id))
+          return { kind: 'invalid', message: '未能生成唯一的样品行标识，未调整数量。' };
+        used.add(id);
+      }
+    }
     return { kind: 'grow', template: { ...template, rows: [...template.rows, ...added] }, lastId: added.at(-1)!.id };
   }
 
