@@ -305,6 +305,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             QuantPreparedSampleTextEditsVersion = 1,
             QuantPreparedSampleDisplayEditsVersion = 1,
             WaveDormantBaselineEditsVersion = 1,
+            WaveDormantAnalyticalEditsVersion = 1,
             QuantPreparedQuantFieldsSaveAsVersion = 3,
             QuantPreparedCompositionSaveAsVersion = 4,
             QuantPreparedStandardControlSaveAsVersion = 5,
@@ -452,6 +453,12 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
              configuration is not WavelengthQuantMethodConfiguration))
             return new(Issues: [new("preparedWaveDormantBaselineEditsVersion", "MethodPreparedWaveDormantBaselineEditsUnavailable",
                 "仅可在保留停用制备数据的离散波长定量工作副本另存中修改基线点引用。")]);
+        var allowWaveDormantAnalyticalEdits = request.PreparedWaveDormantAnalyticalEditsVersion == 1;
+        if (request.PreparedWaveDormantAnalyticalEditsVersion is not null &&
+            (!allowWaveDormantAnalyticalEdits || !manualDormantCopy || origin?.Operation != "SaveAs" ||
+             configuration is not WavelengthQuantMethodConfiguration))
+            return new(Issues: [new("preparedWaveDormantAnalyticalEditsVersion", "MethodPreparedWaveDormantAnalyticalEditsUnavailable",
+                "仅可在保留停用制备数据的离散波长定量工作副本另存中修改分析波长引用。")]);
         var allowSampleDisplayEdits = request.PreparedSampleDisplayEditsVersion == 1;
         if (request.PreparedSampleDisplayEditsVersion is not null &&
             (!allowSampleDisplayEdits || origin?.Operation != "SaveAs" ||
@@ -506,6 +513,8 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             requestContent = new { Draft = requestContent, PreparedSampleDisplayEditsVersion = 1 };
         if (allowWaveDormantBaselineEdits)
             requestContent = new { Draft = requestContent, PreparedWaveDormantBaselineEditsVersion = 1 };
+        if (allowWaveDormantAnalyticalEdits)
+            requestContent = new { Draft = requestContent, PreparedWaveDormantAnalyticalEditsVersion = 1 };
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
@@ -556,7 +565,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         };
         var destination = await PrepareCreationAsync(connection, transaction, request.FolderId, newFolder, origin,
             configuration, preparationSupport, allowPeakThresholdPair, preparedCopyVersion, preparedCopyPrecision,
-            request.PreparedCalibrationEdits, quantEdits, modelEdits, settingsEdits, calibrationAppends, manualDormantCopy, allowSampleTextEdits, allowSampleDisplayEdits, allowWaveDormantBaselineEdits, ct);
+            request.PreparedCalibrationEdits, quantEdits, modelEdits, settingsEdits, calibrationAppends, manualDormantCopy, allowSampleTextEdits, allowSampleDisplayEdits, allowWaveDormantBaselineEdits, allowWaveDormantAnalyticalEdits, ct);
         if (destination.Error is { } error) return error;
         configuration = destination.ExactSource ?? configuration;
 

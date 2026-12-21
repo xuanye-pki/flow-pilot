@@ -197,7 +197,8 @@ public sealed record CreateMethodDraftRequest(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodPreparedCalibrationEdit>? PreparedCalibrationAppends = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PreparedSampleTextEditsVersion = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PreparedSampleDisplayEditsVersion = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PreparedWaveDormantBaselineEditsVersion = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PreparedWaveDormantBaselineEditsVersion = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PreparedWaveDormantAnalyticalEditsVersion = null);
 
 // Copy intent only. Values come from the ordinary typed, validated configuration and exact optical companions.
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -328,7 +329,8 @@ public sealed record Lambda35PeakCapabilities(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantManualDormantScanSampleSaveAsVersion = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantPreparedSampleTextEditsVersion = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? QuantPreparedSampleDisplayEditsVersion = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? WaveDormantBaselineEditsVersion = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? WaveDormantBaselineEditsVersion = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? WaveDormantAnalyticalEditsVersion = null);
 
 public sealed record ReferenceScanSpeed(
     decimal SpeedNmPerMin,

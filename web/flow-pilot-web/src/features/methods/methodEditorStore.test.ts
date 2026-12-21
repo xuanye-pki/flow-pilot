@@ -1942,7 +1942,8 @@ describe('methodEditorStore', () => {
       expect(controller.store.getState().fields.sampleTemplate).toEqual(later);
     });
 
-    it.each(['OnePoint', 'TwoPoint'] as const)('copies only existing dormant Wave %s baseline bindings', async baselineMode => {
+    it.each([['OnePoint', false], ['TwoPoint', false], ['OnePoint', true], ['TwoPoint', true]] as const)(
+      'copies only existing dormant Wave %s bindings (analytical edit=%s)', async (baselineMode, analyticalEdit) => {
       const { source, template, api, create, controller } = fixture('WavelengthQuant', 'DissolvedAndDilution');
       if (source.configuration.methodType !== 'WavelengthQuant' || !source.configuration.quant) throw new Error('expected Wave Quant');
       const firstId = source.configuration.wavelengths[0]!.id;
@@ -1955,17 +1956,23 @@ describe('methodEditorStore', () => {
       source.wavelengthDecimalText = [...source.wavelengthDecimalText!, { id: secondId, text: '650.000000000000000000001' },
         { id: thirdId, text: '700' }];
       const legacy = { ...await api.getCapabilities(), quantManualDormantCopyVersion: 1 };
-      api.getCapabilities = vi.fn(async () => ({ ...legacy, waveDormantBaselineEditsVersion: 1 }));
-      const edit = (doc: typeof controller, patch: Partial<NonNullable<NonNullable<ReturnType<typeof controller.store.getState>['fields']['wavelengthQuant']>['quant']>>) => {
+      api.getCapabilities = vi.fn(async () => ({ ...legacy, waveDormantBaselineEditsVersion: 1, waveDormantAnalyticalEditsVersion: 1 }));
+      const edit = (doc: typeof controller, patch: Partial<NonNullable<NonNullable<ReturnType<typeof controller.store.getState>['fields']['wavelengthQuant']>['quant']>>, analyticalWavelengthId?: string) => {
         const fields = doc.store.getState().fields.wavelengthQuant!;
-        doc.setField('wavelengthQuant', { ...fields, quant: { ...fields.quant!, ...patch } });
+        doc.setField('wavelengthQuant', { ...fields, ...(analyticalWavelengthId === undefined ? {} : { analyticalWavelengthId }), quant: { ...fields.quant!, ...patch } });
       };
       const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: async () => legacy });
       await old.load();
+      edit(old, {}, secondId);
+      expect(await old.saveMethodCopy(input)).toBeNull();
+      edit(old, {}, firstId);
       edit(old, { basePoint1WavelengthId: thirdId });
       expect(await old.saveMethodCopy(input)).toBeNull();
 
       await controller.load();
+      edit(controller, {}, crypto.randomUUID());
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      edit(controller, {}, firstId);
       edit(controller, { basePoint1WavelengthId: crypto.randomUUID() });
       expect(await controller.saveMethodCopy(input)).toBeNull();
       edit(controller, { baselineMode: baselineMode === 'TwoPoint' ? 'OnePoint' : 'TwoPoint', basePoint1WavelengthId: thirdId });
@@ -1976,14 +1983,15 @@ describe('methodEditorStore', () => {
       }
       expect(create).not.toHaveBeenCalled();
       edit(controller, { baselineMode, basePoint1WavelengthId: thirdId,
-        basePoint2WavelengthId: baselineMode === 'TwoPoint' ? firstId : secondId });
+        basePoint2WavelengthId: baselineMode === 'TwoPoint' ? firstId : secondId }, analyticalEdit ? secondId : firstId);
       create.mockRejectedValueOnce(new Error('response lost'));
       expect(await controller.saveMethodCopy(input)).toBeNull();
       const submitted = create.mock.calls[0]![0];
-      expect(submitted.configuration).toEqual({ ...source.configuration, quant: { ...source.configuration.quant,
+      expect(submitted.configuration).toEqual({ ...source.configuration, analyticalWavelengthId: analyticalEdit ? secondId : firstId, quant: { ...source.configuration.quant,
         basePoint1WavelengthId: thirdId, basePoint2WavelengthId: baselineMode === 'TwoPoint' ? firstId : secondId } });
       expect(submitted.wavelengthDecimalText).toEqual(source.wavelengthDecimalText);
       expect(submitted.preparedWaveDormantBaselineEditsVersion).toBe(1);
+      expect(submitted.preparedWaveDormantAnalyticalEditsVersion).toBe(analyticalEdit ? 1 : undefined);
       expect(submitted.preparedWorkingCopySettingsEdits).toBeUndefined();
       expect(create.mock.calls[0]![2]).toBeUndefined();
       edit(controller, { basePoint1WavelengthId: firstId });

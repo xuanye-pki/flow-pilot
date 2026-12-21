@@ -248,6 +248,51 @@ public sealed partial class MethodApiTests
             Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
         Assert.Equal((initialCounts.Methods + 1, initialCounts.Folders + 1), await Counts());
 
+        JsonObject? analyticalCopy = null;
+        if (discrete && operation == "SaveAs")
+        {
+            var original = source["configuration"]!.DeepClone();
+            var rebound = original.DeepClone();
+            rebound["analyticalWavelengthId"] = original["wavelengths"]![1]!["id"]!.DeepClone();
+            JsonObject AnalyticalCopy(Guid requestId, JsonNode config, int version = 1) => new()
+            {
+                ["requestId"] = requestId, ["name"] = "Detached analytical wavelength",
+                ["configuration"] = config.DeepClone(), ["wavelengthDecimalText"] = source["wavelengthDecimalText"]!.DeepClone(),
+                ["newFolder"] = new JsonObject { ["name"] = "Analytical copy folder" },
+                ["origin"] = new JsonObject { ["operation"] = "SaveAs", ["sourceMethodId"] = sourceId, ["sourceDraftVersion"] = 2 },
+                ["preparedWaveDormantAnalyticalEditsVersion"] = version,
+            };
+            var unknown = rebound.DeepClone();
+            unknown["analyticalWavelengthId"] = Guid.NewGuid();
+            var clone = AnalyticalCopy(Guid.NewGuid(), rebound);
+            clone["origin"]!["operation"] = "Clone";
+            var baselineOnly = AnalyticalCopy(Guid.NewGuid(), rebound);
+            baselineOnly.Remove("preparedWaveDormantAnalyticalEditsVersion");
+            baselineOnly["preparedWaveDormantBaselineEditsVersion"] = 1;
+            var before = await Counts();
+            foreach (var bad in new[] { AnalyticalCopy(Guid.NewGuid(), original), AnalyticalCopy(Guid.NewGuid(), rebound, 2),
+                AnalyticalCopy(Guid.NewGuid(), unknown), clone, baselineOnly })
+            {
+                using var refused = await Send(aware, bad);
+                Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            }
+            Assert.Equal(before, await Counts());
+            var id = Guid.NewGuid();
+            var request = AnalyticalCopy(id, rebound);
+            using var response = await Send(aware, request);
+            Assert.True(response.StatusCode == HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+            analyticalCopy = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+            Assert.True(JsonNode.DeepEquals(rebound, analyticalCopy["configuration"]));
+            Assert.True(JsonNode.DeepEquals(source["wavelengthDecimalText"], analyticalCopy["wavelengthDecimalText"]));
+            using var repeat = await Send(aware, request);
+            Assert.Equal(HttpStatusCode.Created, repeat.StatusCode);
+            Assert.True(JsonNode.DeepEquals(analyticalCopy, await repeat.Content.ReadFromJsonAsync<JsonObject>()));
+            request.Remove("preparedWaveDormantAnalyticalEditsVersion");
+            using var stripped = await Send(aware, request);
+            Assert.Equal(HttpStatusCode.Conflict, stripped.StatusCode);
+            Assert.Equal((before.Methods + 1, before.Folders + 1), await Counts());
+        }
+
         await fixture.StopAsync();
         await using var reopened = await fixture.ReopenAsync();
         using var fresh = reopened.CreateClient();
@@ -255,6 +300,8 @@ public sealed partial class MethodApiTests
         Assert.True(JsonNode.DeepEquals(copy, await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{copyId}")));
         Assert.True(JsonNode.DeepEquals(source, await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{sourceId}")));
         Assert.Equal(originalHistory, await reopened.ReadDraftVersionsAsync(sourceId));
+        if (analyticalCopy is not null)
+            Assert.True(JsonNode.DeepEquals(analyticalCopy, await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{(Guid)analyticalCopy["methodId"]!}")));
         if (discrete)
             Assert.Equal(untouchedScaledWave, ReadRawSecondWavelength(Assert.Single(await reopened.ReadDraftVersionsAsync(copyId)).Configuration));
 

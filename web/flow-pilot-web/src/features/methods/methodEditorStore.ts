@@ -259,7 +259,7 @@ export const preparedSampleSaveAsRetryNotice =
 const preparedSampleSaveAsScope = '当前仅支持另存普通样品的制备输入。其他未保存的配置更改不能带入副本。';
 
 type PreparedSampleSaveAs = Pick<CreateMethodPayload, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText' |
-  'preparedCalibrationEdits' | 'preparedQuantEdits' | 'preparedCalibrationModelEdits' | 'preparedWorkingCopySettingsEdits' | 'preparedCalibrationAppends' | 'preparedSampleTextEditsVersion' | 'preparedSampleDisplayEditsVersion' | 'preparedWaveDormantBaselineEditsVersion'>
+  'preparedCalibrationEdits' | 'preparedQuantEdits' | 'preparedCalibrationModelEdits' | 'preparedWorkingCopySettingsEdits' | 'preparedCalibrationAppends' | 'preparedSampleTextEditsVersion' | 'preparedSampleDisplayEditsVersion' | 'preparedWaveDormantBaselineEditsVersion' | 'preparedWaveDormantAnalyticalEditsVersion'>
   & { preparedCopyVersion?: 4 | 5 | 6 };
 const sampleText = ({ sampleId, description, comments }: SampleRow) => ({ sampleId, description, comments });
 const sameSampleText = (left: SampleRow, right: SampleRow) =>
@@ -367,6 +367,10 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     const editPoint2 = sameBaselineMode && savedWave.baselineMode === 'TwoPoint' &&
       savedWave.basePoint2WavelengthId !== currentWave?.basePoint2WavelengthId;
     const changedBaseline = editPoint1 || editPoint2;
+    const changedAnalytical = base.methodType === 'WavelengthQuant' &&
+      saved.wavelengthQuant?.analyticalWavelengthId !== current.wavelengthQuant?.analyticalWavelengthId;
+    if (changedAnalytical && capabilities?.waveDormantAnalyticalEditsVersion !== 1)
+      return { reason: '当前服务器不支持另存已修改的分析波长绑定。' };
     if (changedBaseline && capabilities?.waveDormantBaselineEditsVersion !== 1)
       return { reason: '当前服务器不支持另存已修改的波长基线绑定。' };
     const changedDisplay = !unchanged(template?.display ?? null, working?.display ?? null);
@@ -390,8 +394,10 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     }
     const withoutCopyFields = (raw: typeof saved) => ({
       ...raw,
-      ...((canEditAnalyte || changedBaseline) && raw.wavelengthQuant?.quant ? {
-        wavelengthQuant: { ...raw.wavelengthQuant, quant: { ...raw.wavelengthQuant.quant,
+      ...((canEditAnalyte || changedBaseline || changedAnalytical) && raw.wavelengthQuant?.quant ? {
+        wavelengthQuant: { ...raw.wavelengthQuant,
+          ...(changedAnalytical ? { analyticalWavelengthId: '' } : {}),
+          quant: { ...raw.wavelengthQuant.quant,
           ...(canEditAnalyte ? { componentName: '' } : {}),
           ...(editPoint1 ? { basePoint1WavelengthId: null } : {}),
           ...(editPoint2 ? { basePoint2WavelengthId: null } : {}),
@@ -418,11 +424,16 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
       wavelengthDecimalText = patch.wavelengthDecimalText;
     }
     const editAnalyte = canEditAnalyte && currentWave && currentWave.componentName !== savedWave?.componentName;
-    if ((editAnalyte || changedBaseline) && configuration.methodType === 'WavelengthQuant' &&
+    if ((editAnalyte || changedBaseline || changedAnalytical) && configuration.methodType === 'WavelengthQuant' &&
         configuration.quant && current.wavelengthQuant) {
       const parsed = parseWavelengthQuant(current.wavelengthQuant, current.wavelengthRows ?? []);
       if (!parsed.quant || parsed.issues.length) return { reason: parsed.issues[0]?.message ?? copyScope };
-      configuration = { ...configuration, quant: { ...configuration.quant,
+      const analyticalWavelengthId = parsed.analyticalWavelengthId;
+      if (changedAnalytical && (!analyticalWavelengthId || !configuration.wavelengths.some(row => row.id === analyticalWavelengthId)))
+        return { reason: copyScope };
+      configuration = { ...configuration,
+        ...(changedAnalytical && analyticalWavelengthId ? { analyticalWavelengthId } : {}),
+        quant: { ...configuration.quant,
         ...(editAnalyte ? { componentName: parsed.quant.componentName } : {}),
         ...(editPoint1 ? { basePoint1WavelengthId: parsed.quant.basePoint1WavelengthId } : {}),
         ...(editPoint2 ? { basePoint2WavelengthId: parsed.quant.basePoint2WavelengthId } : {}),
@@ -458,7 +469,8 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     return { configuration, scanningQuantDecimalText: detail.scanningQuantDecimalText,
       wavelengthDecimalText, ...(changedSampleText ? { preparedSampleTextEditsVersion: 1 } : {}),
       ...(changedDisplay ? { preparedSampleDisplayEditsVersion: 1 } : {}),
-      ...(changedBaseline ? { preparedWaveDormantBaselineEditsVersion: 1 } : {}) };
+      ...(changedBaseline ? { preparedWaveDormantBaselineEditsVersion: 1 } : {}),
+      ...(changedAnalytical ? { preparedWaveDormantAnalyticalEditsVersion: 1 } : {}) };
   }
   if (template?.preparationMode === 'Concentration' || working?.preparationMode === 'Concentration') {
     if (detail?.methodId && base && detail.draftVersion >= 1 && !detail.archivedAtUtc && !state.conflict &&
@@ -2116,6 +2128,7 @@ export function createMethodEditorController(
         ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
         ...(prepared?.preparedSampleDisplayEditsVersion ? { preparedSampleDisplayEditsVersion: prepared.preparedSampleDisplayEditsVersion } : {}),
         ...(prepared?.preparedWaveDormantBaselineEditsVersion ? { preparedWaveDormantBaselineEditsVersion: prepared.preparedWaveDormantBaselineEditsVersion } : {}),
+        ...(prepared?.preparedWaveDormantAnalyticalEditsVersion ? { preparedWaveDormantAnalyticalEditsVersion: prepared.preparedWaveDormantAnalyticalEditsVersion } : {}),
         ...(prepared?.preparedSampleTextEditsVersion ? { preparedSampleTextEditsVersion: prepared.preparedSampleTextEditsVersion } : {}),
         ...(prepared?.preparedCalibrationEdits ? { preparedCalibrationEdits: prepared.preparedCalibrationEdits } : {}),
         ...(prepared?.preparedCalibrationAppends ? { preparedCalibrationAppends: prepared.preparedCalibrationAppends } : {}),

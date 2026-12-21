@@ -869,6 +869,7 @@ export interface components {
       preparedSampleTextEditsVersion?: null | number;
       preparedSampleDisplayEditsVersion?: null | number;
       preparedWaveDormantBaselineEditsVersion?: null | number;
+      preparedWaveDormantAnalyticalEditsVersion?: null | number;
     };
     CreateMethodFolderRequest: {
       name: null | string;
@@ -1121,6 +1122,7 @@ export interface components {
       quantPreparedSampleTextEditsVersion?: null | number;
       quantPreparedSampleDisplayEditsVersion?: null | number;
       waveDormantBaselineEditsVersion?: null | number;
+      waveDormantAnalyticalEditsVersion?: null | number;
     };
     Lambda35PeakMeasurementModeCapability: {
       value: string;
