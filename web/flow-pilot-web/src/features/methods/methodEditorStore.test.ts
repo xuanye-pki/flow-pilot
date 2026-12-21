@@ -1258,6 +1258,76 @@ describe('methodEditorStore', () => {
     it.each([
       ['ScanningQuant', 'DissolvedSolid'], ['WavelengthQuant', 'DissolvedSolid'],
       ['ScanningQuant', 'DissolvedAndDilution'], ['WavelengthQuant', 'DissolvedAndDilution'],
+    ] as const)('copies only explicit %s optics and component in %s, including a same-Number decimal', async (type, mode) => {
+      const { source, api, create, controller, calibration, template, editSample } = fixture(type, mode, true, 2);
+      const legacy = await api.getCapabilities();
+      const current = { ...legacy, quantPreparedQuantFieldsSaveAsVersion: 3 };
+      api.getCapabilities = vi.fn(async () => current);
+      const otherId = crypto.randomUUID();
+      if (source.configuration.methodType === 'WavelengthQuant') {
+        source.configuration.wavelengths = [...source.configuration.wavelengths, { id: otherId, wavelengthNm: 650 }];
+        source.wavelengthDecimalText = [...source.wavelengthDecimalText!, { id: otherId, text: '650.000000000000000000001' }];
+      } else if (source.scanningQuantDecimalText) {
+        source.scanningQuantDecimalText.startWavelengthNm = '200.000000000000000000007';
+      }
+      const change = (doc: typeof controller) => {
+        const fields = doc.store.getState().fields;
+        if (type === 'ScanningQuant') {
+          expect(Number(fields.endWavelengthInput)).toBe(Number('400.000000000000000000002'));
+          doc.applyFields({ endWavelengthInput: '400.000000000000000000002',
+            scanningQuant: { ...fields.scanningQuant!, componentName: '  Edited analyte  ' } });
+        } else {
+          const rows = fields.wavelengthRows!;
+          expect(Number(rows[1]!.input)).toBe(Number('650.000000000000000000002'));
+          doc.applyFields({ wavelengthRows: [rows[0]!, { ...rows[1]!, input: '650.000000000000000000002' }],
+            wavelengthQuant: { ...fields.wavelengthQuant!, quant: { ...fields.wavelengthQuant!.quant!, componentName: '  Edited analyte  ' } } });
+        }
+      };
+      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      await old.load();
+      change(old);
+      expect(await old.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+      await controller.load();
+      change(controller);
+      create.mockRejectedValueOnce(new Error('response lost'));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const pending = create.mock.calls[0]![0];
+      const later = controller.store.getState().fields.calibration!;
+      controller.setField('calibration', setStandard(later, later.standards[1]!.rowId, { response: '7.000' }, true));
+      expect(await controller.saveMethodCopy(input)).not.toBeNull();
+      expect(create.mock.calls[1]![0]).toBe(pending);
+      expect(controller.store.getState().fields.calibration?.standards.find(entry => entry.rowId === later.standards[1]!.rowId)?.response).toBe('7.000');
+      controller.setField('calibration', later);
+      const submitted = create.mock.calls[0]![0];
+      expect(submitted).toMatchObject({ preparedQuantEdits: { editComponentName: true, editScanStart: false,
+        editScanEnd: type === 'ScanningQuant', wavelengthIds: type === 'WavelengthQuant' ? [otherId] : [] },
+        configuration: { quant: { componentName: 'Edited analyte' }, calibration },
+      });
+      expect(submitted.configuration.sampleTemplate).toEqual(template);
+      if (type === 'ScanningQuant') {
+        expect(submitted.scanningQuantDecimalText).toEqual({ ...source.scanningQuantDecimalText,
+          endWavelengthNm: '400.000000000000000000002' });
+      } else {
+        expect(submitted.wavelengthDecimalText).toEqual([source.wavelengthDecimalText![0],
+          { id: otherId, text: '650.000000000000000000002' }]);
+        expect(submitted.configuration).toMatchObject({ wavelengths:
+          (source.configuration as { wavelengths: { id: string; wavelengthNm: number }[] }).wavelengths });
+      }
+      const savedCalibration = controller.store.getState().fields.calibration!;
+      controller.setField('calibration', setStandard(savedCalibration, savedCalibration.standards[1]!.rowId, { response: '6.000' }, true));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      controller.setField('calibration', savedCalibration);
+      editSample('0016.0000');
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(api.saveDraft).not.toHaveBeenCalled();
+      expect(controller.session.closeState()).toBe('dirty');
+    });
+
+    it.each([
+      ['ScanningQuant', 'DissolvedSolid'], ['WavelengthQuant', 'DissolvedSolid'],
+      ['ScanningQuant', 'DissolvedAndDilution'], ['WavelengthQuant', 'DissolvedAndDilution'],
     ] as const)('copies the exact applied ordinary sample edit for %s / %s', async (type, mode) => {
       const { source, template, calibration, controller, editSample, api, create } = fixture(type, mode);
       await controller.load();

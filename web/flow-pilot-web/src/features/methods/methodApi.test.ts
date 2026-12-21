@@ -94,6 +94,18 @@ describe('prepared calibration Save As negotiation', () => {
     expect(await requests[0]!.json()).not.toHaveProperty('preparedCalibrationEdits');
     expect(await requests[1]!.json()).toEqual(await requests[2]!.json());
   });
+
+  it('uses V3 only for declared quant fields and does not retry an old Server refusal', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(json(400, { code: 'MethodPreparedCopyUnavailable' }));
+    const api = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl }));
+    const payload: CreateMethodPayload = { ...prepared,
+      preparedQuantEdits: { editComponentName: false, editScanStart: false, editScanEnd: false, wavelengthIds: [requestId] } };
+    await expect(api.create(payload)).rejects.toMatchObject({ status: 400, code: 'MethodPreparedCopyUnavailable' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const submitted = fetchImpl.mock.calls[0]![0] as Request;
+    expect(submitted.headers.get(header)).toBe('3');
+    expect(await submitted.json()).toEqual(payload);
+  });
 });
 
 describe('Peak Table threshold compatibility', () => {

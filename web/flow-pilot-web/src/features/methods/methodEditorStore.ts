@@ -241,7 +241,59 @@ export const preparedSampleSaveAsRetryNotice =
 
 const preparedSampleSaveAsScope = '当前仅支持另存普通样品的制备输入。其他未保存的配置更改不能带入副本。';
 
-type PreparedSampleSaveAs = Pick<CreateMethodPayload, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText' | 'preparedCalibrationEdits'>;
+type PreparedSampleSaveAs = Pick<CreateMethodPayload, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText' |
+  'preparedCalibrationEdits' | 'preparedQuantEdits'>;
+type PreparedQuantPatch = Pick<PreparedSampleSaveAs, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText' | 'preparedQuantEdits'>;
+
+function preparedQuantPatch(base: ScanningQuantConfiguration | WavelengthQuantConfiguration, detail: EditableMethodDetail,
+  fields: MethodFormFields, saved: MethodFormFields): PreparedQuantPatch | { reason: string } {
+  if (base.methodType === 'ScanningQuant') {
+    const input = fields.scanningQuant, exact = detail.scanningQuantDecimalText;
+    if (!input || !exact || !base.quant) return { reason: preparedSampleSaveAsScope };
+    const parsed = parseScanningQuant(base, fields, input);
+    const { configuration, decimalText } = parsed;
+    if (!configuration?.quant || !decimalText) return { reason: parsed.issues[0]?.message ?? preparedSampleSaveAsScope };
+    const editComponentName = input.componentName !== saved.scanningQuant?.componentName &&
+      configuration.quant.componentName !== base.quant.componentName;
+    const editScanStart = decimalText.startWavelengthNm !== exact.startWavelengthNm;
+    const editScanEnd = decimalText.endWavelengthNm !== exact.endWavelengthNm;
+    return {
+      configuration: { ...base, acquisition: { ...base.acquisition,
+        ...(editScanStart ? { startWavelengthNm: configuration.acquisition.startWavelengthNm } : {}),
+        ...(editScanEnd ? { endWavelengthNm: configuration.acquisition.endWavelengthNm } : {}) },
+      quant: editComponentName ? { ...base.quant, componentName: configuration.quant.componentName } : base.quant },
+      scanningQuantDecimalText: { ...exact, ...(editScanStart ? { startWavelengthNm: decimalText.startWavelengthNm } : {}),
+        ...(editScanEnd ? { endWavelengthNm: decimalText.endWavelengthNm } : {}) },
+      ...(editComponentName || editScanStart || editScanEnd
+        ? { preparedQuantEdits: { editComponentName, editScanStart, editScanEnd, wavelengthIds: [] } } : {}),
+    };
+  }
+
+  const rows = fields.wavelengthRows, quant = fields.wavelengthQuant;
+  const projected = new Map(detail.wavelengthDecimalText?.map(row => [row.id, row.text]));
+  if (!rows || !quant || !base.quant || rows.length !== base.wavelengths.length ||
+      rows.some((row, index) => row.id !== base.wavelengths[index]?.id || !projected.has(row.id)))
+    return { reason: '另存只能更改已有波长数值，不能增删或重排波长。' };
+  const wavelengths = readWavelengthDraft(rows);
+  const bound = parseWavelengthQuant(quant, rows);
+  if (wavelengths.issues.length || bound.issues.length || !bound.quant)
+    return { reason: wavelengths.issues[0]?.message ?? bound.issues[0]?.message ?? preparedSampleSaveAsScope };
+  const editComponentName = quant.quant?.componentName !== saved.wavelengthQuant?.quant?.componentName &&
+    bound.quant.componentName !== base.quant.componentName;
+  const wavelengthIds: string[] = [];
+  const wavelengthDecimalText = rows.map(({ id, input }) => {
+    const text = normalizeWavelengthDecimal(input)!; // readWavelengthDraft validated every row above.
+    if (text !== projected.get(id)) wavelengthIds.push(id);
+    return { id, text };
+  });
+  return {
+    configuration: { ...base, wavelengths: wavelengths.values,
+      quant: editComponentName ? { ...base.quant, componentName: bound.quant.componentName } : base.quant },
+    wavelengthDecimalText,
+    ...(editComponentName || wavelengthIds.length
+      ? { preparedQuantEdits: { editComponentName, editScanStart: false, editScanEnd: false, wavelengthIds } } : {}),
+  };
+}
 
 function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | { reason: string } | undefined {
   const { detail, fields, capabilities } = state;
@@ -281,14 +333,34 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
   const { rows: savedRows, ...savedTable } = template;
   const { rows: workingRows, ...workingTable } = working;
   const savedFields = fieldsFromDetail(detail);
-  if (!unchanged(rawConfigFields(fields), rawConfigFields(savedFields)) ||
-      !unchanged(savedTable, workingTable) || savedRows.length !== workingRows.length)
+  if (!unchanged(savedTable, workingTable) || savedRows.length !== workingRows.length)
     return { reason: scope };
+  let quantPatch: PreparedQuantPatch | undefined;
+  if (!unchanged(rawConfigFields(fields), rawConfigFields(savedFields))) {
+    if (capabilities.quantPreparedQuantFieldsSaveAsVersion !== 3) return { reason: scope };
+    const otherFields = (raw: ReturnType<typeof rawConfigFields>) => {
+      if (base.methodType === 'ScanningQuant') {
+        const { startWavelengthInput: _, endWavelengthInput: __, scanningQuant, ...rest } = raw;
+        return { ...rest, scanningQuant: scanningQuant && { ...scanningQuant, componentName: '' } };
+      }
+      const { wavelengthRows, wavelengthQuant, ...rest } = raw;
+      return { ...rest, wavelengthRows: wavelengthRows?.map(row => ({ ...row, input: '' })),
+        wavelengthQuant: wavelengthQuant && { ...wavelengthQuant,
+          quant: wavelengthQuant.quant && { ...wavelengthQuant.quant, componentName: '' } } };
+    };
+    if (!unchanged(otherFields(rawConfigFields(fields)), otherFields(rawConfigFields(savedFields))))
+      return { reason: '另存只能单独带入分析物名称、扫描端点或已有离散波长数值的修改。' };
+    const patch = preparedQuantPatch(base, detail, fields, savedFields);
+    if ('reason' in patch) return patch;
+    quantPatch = patch;
+  }
 
   const baseCalibration = base.calibration;
   let calibration = baseCalibration;
   let calibrationEdits: NonNullable<CreateMethodPayload['preparedCalibrationEdits']> | undefined;
   if (!unchanged(savedFields.calibration, fields.calibration)) {
+    if (quantPatch?.preparedQuantEdits)
+      return { reason: '暂不支持在同一次另存中同时提交定量和校准修改。' };
     if (capabilities.quantPreparedCalibrationSaveAsVersion !== 2 || !baseCalibration || !fields.calibration)
       return { reason: scope };
     const edited = copyEditedCalibrationStandards(baseCalibration, fields.calibration);
@@ -310,15 +382,18 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     if (unchanged(oldPrep, newPrep)) continue;
     if (saved.type !== 'Sample' || (template.preparationMode === 'DissolvedSolid' && newPrep?.dilution != null))
       return { reason: scope };
+    if (quantPatch?.preparedQuantEdits)
+      return { reason: '暂不支持在同一次另存中同时提交定量和普通样品制备修改。' };
     if (!newPrep?.weightMg?.trim() || !newPrep.preparationVolumeMl?.trim() ||
         (template.preparationMode === 'DissolvedAndDilution' &&
          (!newPrep.dilution?.aliquotVolumeMl?.trim() || !newPrep.dilution.finalVolumeMl?.trim())))
       return { reason: '请补全已编辑的普通样品制备输入后再另存。' };
     rows[index] = { ...saved, dissolvedSolid: newPrep };
   }
-  return { configuration: { ...base, sampleTemplate: { ...template, rows }, ...(calibrationEdits ? { calibration } : {}) },
+  return { ...quantPatch, configuration: { ...(quantPatch?.configuration ?? base), sampleTemplate: { ...template, rows },
+    ...(calibrationEdits ? { calibration } : {}) },
     ...(calibrationEdits ? { preparedCalibrationEdits: calibrationEdits } : {}),
-    ...(base.methodType === 'ScanningQuant' ? { scanningQuantDecimalText: detail.scanningQuantDecimalText }
+    ...(quantPatch ? {} : base.methodType === 'ScanningQuant' ? { scanningQuantDecimalText: detail.scanningQuantDecimalText }
       : { wavelengthDecimalText: detail.wavelengthDecimalText }) };
 }
 
@@ -1788,6 +1863,7 @@ export function createMethodEditorController(
         ...(parsed.scanningQuantDecimalText ? { scanningQuantDecimalText: parsed.scanningQuantDecimalText } : {}),
         ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
         ...(prepared?.preparedCalibrationEdits ? { preparedCalibrationEdits: prepared.preparedCalibrationEdits } : {}),
+        ...(prepared?.preparedQuantEdits ? { preparedQuantEdits: prepared.preparedQuantEdits } : {}),
         ...('timeDriveDecimalText' in parsed && parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
         ...('thermalDecimalText' in parsed && parsed.thermalDecimalText ? { thermalDecimalText: parsed.thermalDecimalText } : {}),
         ...accessoryCommandText(state.fields),

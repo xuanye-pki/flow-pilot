@@ -862,6 +862,7 @@ export interface components {
       autoSamplerDecimalText?: null | components["schemas"]["AutoSamplerDecimalText"];
       peltierDecimalText?: null | components["schemas"]["PeltierDecimalText"];
       preparedCalibrationEdits?: null | components["schemas"]["MethodPreparedCalibrationEdit"][];
+      preparedQuantEdits?: null | components["schemas"]["MethodPreparedQuantEdits"];
     };
     CreateMethodFolderRequest: {
       name: null | string;
@@ -1099,6 +1100,7 @@ export interface components {
       quantPreparedSampleSaveAsVersion?: null | number;
       quantPreparedCalibrationSaveAsVersion?: null | number;
       quantManualConcentrationCopyVersion?: null | number;
+      quantPreparedQuantFieldsSaveAsVersion?: null | number;
     };
     Lambda35PeakMeasurementModeCapability: {
       value: string;
@@ -1379,6 +1381,12 @@ export interface components {
       rowId: string;
       response: null | string;
       excluded: boolean;
+    };
+    MethodPreparedQuantEdits: {
+      editComponentName: boolean;
+      editScanStart: boolean;
+      editScanEnd: boolean;
+      wavelengthIds: string[];
     };
     MethodProcessingConfiguration: {
       preProcessChain: components["schemas"]["MethodProcessingStep"][];

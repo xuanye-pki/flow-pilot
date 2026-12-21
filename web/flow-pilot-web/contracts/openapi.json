@@ -5330,6 +5330,16 @@
             "items": {
               "$ref": "#/components/schemas/MethodPreparedCalibrationEdit"
             }
+          },
+          "preparedQuantEdits": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodPreparedQuantEdits"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -6511,6 +6521,13 @@
             "format": "int32"
           },
           "quantManualConcentrationCopyVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "quantPreparedQuantFieldsSaveAsVersion": {
             "type": [
               "null",
               "integer"
@@ -8073,6 +8090,34 @@
           },
           "excluded": {
             "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodPreparedQuantEdits": {
+        "required": [
+          "editComponentName",
+          "editScanStart",
+          "editScanEnd",
+          "wavelengthIds"
+        ],
+        "type": "object",
+        "properties": {
+          "editComponentName": {
+            "type": "boolean"
+          },
+          "editScanStart": {
+            "type": "boolean"
+          },
+          "editScanEnd": {
+            "type": "boolean"
+          },
+          "wavelengthIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         },
         "additionalProperties": false

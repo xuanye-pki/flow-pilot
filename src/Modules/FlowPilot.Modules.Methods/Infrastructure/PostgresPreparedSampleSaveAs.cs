@@ -7,7 +7,7 @@ internal sealed partial class PostgresWavelengthScanMethods
 {
     private static CreationDestination PrepareSampleOnlySaveAs(MethodDraftOrigin origin, MethodOriginSnapshot snapshot,
         MethodRow? current, MethodConfiguration saved, MethodConfiguration submitted, MethodPreparationSupport clientSupport,
-        bool hasExactOptics, IReadOnlyList<MethodPreparedCalibrationEdit>? calibrationEdits)
+        bool hasExactOptics, IReadOnlyList<MethodPreparedCalibrationEdit>? calibrationEdits, MethodPreparedQuantEdits? quantEdits)
     {
         if (current is null || current.ArchivedAtUtc is not null || current.LatestPublishedRevisionId is not null)
             return new(null, new(Conflict: new("MethodPreparedSaveAsSourceUnavailable",
@@ -34,6 +34,9 @@ internal sealed partial class PostgresWavelengthScanMethods
             var row = rows[i];
             var edited = working.Rows[i];
             if (row.Type != "Sample" || row.Id != edited.Id || Equals(row.DissolvedSolid, edited.DissolvedSolid)) continue;
+            if (quantEdits is not null)
+                return InvalidDestination("preparedQuantEdits", "MethodPreparedQuantEditsCombinationUnavailable",
+                    "暂不支持在同一次另存中同时提交定量和普通样品制备修改。");
             if (edited.DissolvedSolid is not { } preparation || string.IsNullOrWhiteSpace(preparation.WeightMg) ||
                 string.IsNullOrWhiteSpace(preparation.PreparationVolumeMl) ||
                 (mode == MethodPreparationSupport.DissolvedAndDilution &&
@@ -48,6 +51,18 @@ internal sealed partial class PostgresWavelengthScanMethods
         // rejects all other authored changes; storing the reconstruction preserves
         // original decimal scales, response order and explicit nulls.
         var exact = saved with { SampleTemplate = template with { Rows = rows } };
+        if (quantEdits is not null)
+        {
+            var withQuant = ApplyPreparedQuantEdits(exact, submitted, quantEdits);
+            if (withQuant is null)
+                return InvalidDestination("preparedQuantEdits", "MethodPreparedQuantEditsInvalid",
+                    "定量修改必须明确选择已更改的分析物名称、扫描端点或已有离散波长。");
+            if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(withQuant, JsonOptions),
+                JsonSerializer.SerializeToElement(submitted, JsonOptions)))
+                return InvalidDestination("configuration", "MethodPreparedQuantEditsMismatch",
+                    "另存配置必须与来源及明确提交的定量修改一致。");
+            return new(null, ExactSource: withQuant);
+        }
         if (calibrationEdits is not null)
         {
             var withCalibration = ApplyPreparedCalibrationEdits(exact, calibrationEdits);
@@ -61,6 +76,53 @@ internal sealed partial class PostgresWavelengthScanMethods
             ? new(null, ExactSource: exact) : calibrationEdits is null ? SampleOnlyChangeRequired()
             : InvalidDestination("configuration", "MethodPreparedCalibrationEditsMismatch",
                 "另存配置必须与来源及明确提交的标准响应修改一致。");
+    }
+
+    private static MethodConfiguration? ApplyPreparedQuantEdits(MethodConfiguration saved,
+        MethodConfiguration submitted, MethodPreparedQuantEdits edits)
+    {
+        if (edits.WavelengthIds is not { } ids ||
+            (!edits.EditComponentName && !edits.EditScanStart && !edits.EditScanEnd && ids.Count == 0))
+            return null;
+        if (saved is ScanningQuantMethodConfiguration scan && submitted is ScanningQuantMethodConfiguration editedScan)
+        {
+            if (ids.Count != 0 || scan.Acquisition is not { } acquisition || editedScan.Acquisition is not { } working ||
+                scan.Quant is not { } quant || editedScan.Quant is not { } workingQuant ||
+                (edits.EditComponentName && quant.ComponentName == workingQuant.ComponentName) ||
+                (edits.EditScanStart && acquisition.StartWavelengthNm == working.StartWavelengthNm) ||
+                (edits.EditScanEnd && acquisition.EndWavelengthNm == working.EndWavelengthNm))
+                return null;
+            return scan with
+            {
+                Acquisition = acquisition with
+                {
+                    StartWavelengthNm = edits.EditScanStart ? working.StartWavelengthNm : acquisition.StartWavelengthNm,
+                    EndWavelengthNm = edits.EditScanEnd ? working.EndWavelengthNm : acquisition.EndWavelengthNm,
+                },
+                Quant = edits.EditComponentName ? quant with { ComponentName = workingQuant.ComponentName } : quant,
+            };
+        }
+        if (saved is not WavelengthQuantMethodConfiguration discrete || submitted is not WavelengthQuantMethodConfiguration editedDiscrete ||
+            edits.EditScanStart || edits.EditScanEnd || discrete.Quant is not { } discreteQuant || editedDiscrete.Quant is not { } editedQuant ||
+            discrete.Wavelengths is not { } waves || editedDiscrete.Wavelengths is not { } workingWaves ||
+            workingWaves.Count != waves.Count || ids.Count > waves.Count ||
+            (edits.EditComponentName && discreteQuant.ComponentName == editedQuant.ComponentName))
+            return null;
+        var pending = ids.ToHashSet();
+        if (pending.Count != ids.Count || pending.Contains(Guid.Empty)) return null;
+        var exact = waves.ToArray();
+        for (var i = 0; i < exact.Length; i++)
+        {
+            var row = exact[i];
+            var editedRow = workingWaves[i];
+            if (row is null || editedRow is null || row.Id != editedRow.Id) return null;
+            if (!pending.Remove(row.Id)) continue;
+            if (row.WavelengthNm == editedRow.WavelengthNm) return null;
+            exact[i] = row with { WavelengthNm = editedRow.WavelengthNm };
+        }
+        if (pending.Count != 0) return null;
+        return discrete with { Wavelengths = exact,
+            Quant = edits.EditComponentName ? discreteQuant with { ComponentName = editedQuant.ComponentName } : discreteQuant };
     }
 
     private static MethodConfiguration? ApplyPreparedCalibrationEdits(MethodConfiguration exact,

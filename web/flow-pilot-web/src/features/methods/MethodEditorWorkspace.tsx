@@ -1297,6 +1297,7 @@ export function MethodEditorWorkspace({
         firstSaveDestination={unsaved ? firstSaveDestination : undefined}
         preparedSampleOnly={copyPreparation && !unsaved && !isCleanManualConcentration(copySource.sampleTemplate)}
         includePreparedCalibration={Boolean(preparedResponseCopyIds?.size)}
+        includePreparedQuant={capabilities.quantPreparedQuantFieldsSaveAsVersion === 3}
         retryOriginal={controller.hasPendingPreparedSampleCopy()}
         workingName={fields.name} workingDescription={fields.description} busy={busy === 'saveAsNew'} error={state.actionError}
         onClose={() => setCopyOpen(false)} onSave={input => {
