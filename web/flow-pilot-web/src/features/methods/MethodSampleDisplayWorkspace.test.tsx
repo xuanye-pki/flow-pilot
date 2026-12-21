@@ -253,6 +253,49 @@ describe('Format Table workspace', () => {
     expect(props.onApply).toHaveBeenCalledExactlyOnceWith(undefined, 'DissolvedSolid');
   });
 
+  it('switches Quant panes and restores the invalid field without losing preparation', async () => {
+    const user = userEvent.setup();
+    const props = { ...fixture(), methodType: 'ScanningQuant' };
+    render(<MethodSampleDisplayWorkspace {...props} preparation={{ concentrationUnit: 'mg/mL' }} />);
+    const settings = screen.getByRole('tab', { name: '表格设置' });
+    const columns = screen.getByRole('tab', { name: '列' });
+    expect(settings).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('list', { name: '列顺序' })).toBeNull();
+    fireEvent.keyDown(screen.getByRole('combobox', { name: '制备方式' }), { key: 'ArrowDown' });
+    await user.click(await screen.findByRole('option', { name: '溶解固体' }));
+    await user.click(columns);
+    expect(columns).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('combobox', { name: '制备方式' })).toBeNull();
+    await user.click(within(screen.getByRole('list', { name: '列顺序' })).getByRole('button', { name: '浓度' }));
+    fireEvent.keyDown(screen.getByRole('combobox', { name: '数字格式' }), { key: 'ArrowDown' });
+    await user.click(await screen.findByRole('option', { name: '小数位数' }));
+    const digits = () => screen.getByRole('textbox', { name: '小数位数' });
+    fireEvent.change(digits(), { target: { value: '10' } });
+    await user.click(settings);
+    expect(screen.getByRole('combobox', { name: '制备方式' })).toHaveTextContent('溶解固体');
+    expect(screen.queryByRole('textbox', { name: '小数位数' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '定位位数' }));
+    expect(columns).toHaveAttribute('aria-selected', 'true');
+    expect(digits()).toHaveFocus();
+    expect(digits()).toHaveValue('10');
+    fireEvent.change(digits(), { target: { value: '2' } });
+    await user.click(screen.getByRole('button', { name: '应用格式' }));
+    expect(props.onApply).toHaveBeenCalledExactlyOnceWith(
+      { columns: expect.arrayContaining([{ columnId: 'concentration', precisionMode: 'DecimalPlaces', digits: 2 }]) },
+      'DissolvedSolid',
+    );
+  });
+
+  it('opens Quant Columns directly from an existing concentration column without changing the draft', () => {
+    const props = { ...fixture(), methodType: 'WavelengthQuant' };
+    render(<MethodSampleDisplayWorkspace {...props} initialColumnId="concentration"
+      preparation={{ concentrationUnit: 'mg/mL' }} />);
+    expect(screen.getByRole('tab', { name: '列' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('combobox', { name: '列' })).toHaveTextContent('浓度');
+    expect(screen.queryByRole('combobox', { name: '制备方式' })).toBeNull();
+    expect(props.onDirty).not.toHaveBeenCalled();
+  });
+
   it('keeps Solid available on V1 and exposes dilution only with the new capability', async () => {
     const user = userEvent.setup();
     const props = { ...fixture(), methodType: 'WavelengthQuant' };
@@ -280,6 +323,7 @@ describe('Format Table workspace', () => {
     render(<MethodSampleDisplayWorkspace {...props} />);
     expect(screen.getByRole('heading', { name: /Format Table/ })).toHaveFocus();
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('tablist')).toBeNull();
     expect(screen.getByRole('checkbox', { name: '显示此列' })).toBeDisabled();
     const select = async (name: string, option: string) => {
       fireEvent.keyDown(screen.getByRole('combobox', { name }), { key: 'ArrowDown' });

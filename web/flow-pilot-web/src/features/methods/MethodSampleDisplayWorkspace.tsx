@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import {
   Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogTitle, FormControlLabel,
-  MenuItem, Stack, TextField, Typography,
+  MenuItem, Stack, Tab, Tabs, TextField, Typography,
 } from '@mui/material';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import { Group, Panel, Separator } from 'react-resizable-panels';
@@ -73,6 +73,9 @@ export function MethodSampleDisplayWorkspace({
   const [draft, setDraft] = useState(initial);
   const [selected, setSelected] = useState(() => initial.find(({ columnId }) => columnId === initialColumnId)?.columnId
     ?? initial[0]?.columnId ?? '');
+  const [pane, setPane] = useState<'settings' | 'columns'>(() =>
+    preparation && !initial.some(({ columnId }) => columnId === initialColumnId) ? 'settings' : 'columns');
+  const activePane = preparation ? pane : 'columns';
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const draggedColumn = useRef<string>(undefined);
   const [dropColumn, setDropColumn] = useState<string>();
@@ -98,6 +101,7 @@ export function MethodSampleDisplayWorkspace({
   const firstMovableSlot = initial[0]?.columnId === 'sampleId' && initial[1]?.columnId === 'type' ? 2 : 0;
   const titleId = useId();
   const discardTitleId = useId();
+  const paneId = useId();
   const titleRef = useRef<HTMLElement>(null);
   const digitsRef = useRef<HTMLInputElement>(null);
   const focusDigits = useRef(false);
@@ -112,11 +116,16 @@ export function MethodSampleDisplayWorkspace({
     return () => { draggedColumn.current = undefined; };
   }, [active, stale, readOnly]);
   useLayoutEffect(() => {
-    if (focusDigits.current) {
+    if (focusDigits.current && active && activePane === 'columns' && digitsRef.current) {
       focusDigits.current = false;
-      digitsRef.current?.focus();
+      digitsRef.current.focus();
     }
-  }, [selected]);
+  }, [selected, active, activePane]);
+
+  function inspectColumn(id: string) {
+    if (preparation) setPane('columns');
+    setSelected(id);
+  }
 
   function stage(next: DraftColumn[]) {
     if (!onDirty || stale) return;
@@ -180,8 +189,8 @@ export function MethodSampleDisplayWorkspace({
       {stale && <Alert severity="warning">当前样品模板已变化。请取消并重新打开格式设置。</Alert>}
       {notice && <Alert severity="info">{notice}</Alert>}
       {invalid && <Alert severity="error" action={<Button size="small" color="inherit" onClick={() => {
-        if (selected === invalid.columnId) digitsRef.current?.focus();
-        else { focusDigits.current = true; setSelected(invalid.columnId); }
+        if (selected === invalid.columnId && activePane === 'columns') digitsRef.current?.focus();
+        else { focusDigits.current = true; inspectColumn(invalid.columnId); }
       }}>定位位数</Button>}>
         {definitions.get(invalid.columnId)?.title ?? '列'}的位数设置无效。
       </Alert>}
@@ -194,15 +203,25 @@ export function MethodSampleDisplayWorkspace({
               effectiveConcentrations={modeChanged ? undefined : preparation?.effective}
               quantified={quantified} factorVisible={factorVisible}
               autoSampler={autoSampler} targetTemperature={targetTemperature} cellSlots={cellSlots} sipper={sipper}
-              fieldErrors={{}} previewSelectedColumn={selected}
-              onInspectColumn={(id) => { if (draft.some((item) => item.columnId === id)) setSelected(id); }} />
+              fieldErrors={{}} previewSelectedColumn={activePane === 'columns' ? selected : ''}
+              onInspectColumn={(id) => { if (draft.some((item) => item.columnId === id)) inspectColumn(id); }} />
           </Box>
         </Panel>
         <Separator className="wb-splitter" aria-label="调整表格预览和列设置宽度" />
         <Panel defaultSize="320px" minSize="240px" maxSize="480px">
-          <Stack spacing={1.25} component="aside" aria-label="列显示设置"
+          <Stack spacing={1.25} component="aside" aria-label={preparation ? "样品表格式设置" : "列显示设置"}
             sx={{ p: 'var(--wb-inset)', height: '100%', overflow: 'auto', bgcolor: 'var(--wb-subtle)' }}>
-            {preparation && <>
+            {preparation && <Tabs value={activePane} variant="fullWidth" sx={{ minHeight: 38, '& .MuiTab-root': { minHeight: 38 } }}
+              onChange={(_, next: 'settings' | 'columns') => {
+              if (next === 'settings') endColumnDrag();
+              setPane(next);
+            }} aria-label="样品表格式">
+              <Tab value="settings" label="表格设置" id={paneId + '-settings-tab'} aria-controls={paneId + '-settings'} />
+              <Tab value="columns" label="列" id={paneId + '-columns-tab'} aria-controls={paneId + '-columns'} />
+            </Tabs>}
+            {preparation && <Box role="tabpanel" id={paneId + '-settings'} aria-labelledby={paneId + '-settings-tab'}
+              hidden={activePane !== 'settings'}>
+              <Stack spacing={1.25}>
               <Typography variant="h2">样品制备</Typography>
               <TextField select label="制备方式" size="small" value={draftMode} disabled={stale}
                 onChange={event => stagePreparation(event.target.value as SamplePreparationMode)}
@@ -219,7 +238,11 @@ export function MethodSampleDisplayWorkspace({
                   {samplePreparationLabels.DissolvedAndDilution}
                 </MenuItem>}
               </TextField>
-            </>}
+              </Stack>
+            </Box>}
+            <Box role={preparation ? 'tabpanel' : undefined} id={preparation ? paneId + '-columns' : undefined}
+              aria-labelledby={preparation ? paneId + '-columns-tab' : undefined} hidden={activePane !== 'columns'}>
+            <Stack spacing={1.25}>
             <Typography variant="h2">列显示设置</Typography>
             <TextField select label="列" size="small" value={selected} disabled={stale}
               onChange={(event) => setSelected(event.target.value)}>
@@ -303,6 +326,8 @@ export function MethodSampleDisplayWorkspace({
                   slotProps={{ input: { readOnly: true } }} />
               </>}
             </>}
+            </Stack>
+            </Box>
           </Stack>
         </Panel>
       </Group>
