@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { TimeDriveSchedulePreview, TimeDriveSection } from './TimeDriveSection';
 import { defaultTimeDrive, timeDriveFieldsFromConfiguration, timePath } from './timeDriveDraft';
@@ -103,6 +104,41 @@ describe('Time Drive plan and Rate ranges', () => {
 });
 
 describe('Rate form groups', () => {
+  it.each(['Legacy rate', ''])('keeps invalid mode %j visible and focuses a keyboard-repairable segment', async (raw) => {
+    const user = userEvent.setup();
+    const path = timePath('rate.mode');
+    const fields = timeDriveFieldsFromConfiguration(method);
+    const onChange = vi.fn();
+    let bound: HTMLElement | null = null;
+    function Harness() {
+      const [draft, update] = useState<typeof fields>({ ...fields, rateMode: raw });
+      return <TimeDriveSection group="rate" native={false} fields={draft}
+        errors={draft.rateMode === raw ? { [path]: '无效的分析模式' } : {}}
+        setFieldRef={key => node => { if (key === path) bound = node; }}
+        onChange={next => { onChange(next); update(next); }} />;
+    }
+    render(<Harness />);
+    const segments = within(screen.getByRole('group', { name: '分析模式' }));
+    const none = segments.getByRole('button', { name: '无' });
+    const slope = segments.getByRole('button', { name: '斜率 (Slope)' });
+    expect(none).toHaveAttribute('aria-invalid', 'true');
+    expect(none).toHaveAccessibleDescription(`无效的分析模式 当前值：${JSON.stringify(raw)}`);
+    segments.getAllByRole('button').forEach(button => expect(button).toHaveAttribute('aria-pressed', 'false'));
+    expect(bound).toBe(none);
+    expect(onChange).not.toHaveBeenCalled();
+    none.focus();
+    await user.keyboard('{ArrowRight}');
+    expect(slope).toHaveFocus();
+    await user.keyboard(' ');
+    expect(slope).toHaveAttribute('aria-pressed', 'true');
+    expect(slope).not.toHaveAttribute('aria-invalid');
+    expect(slope).toHaveFocus();
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ ...fields, rateMode: 'Slope' });
+    await user.keyboard('{Enter}');
+    expect(slope).toHaveAttribute('aria-pressed', 'true');
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
   it('separates analysis and calculations for Slope and Endpoint', () => {
     const onChange = vi.fn();
     const props = { group: 'rate' as const, native: false, errors: {}, setFieldRef: () => () => {}, onChange };

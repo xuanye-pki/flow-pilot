@@ -5,6 +5,8 @@ import FormControlLabel from '@mui/material/FormControlLabel';
 import OutlinedInput from '@mui/material/OutlinedInput';
 import Slider from '@mui/material/Slider';
 import Stack from '@mui/material/Stack';
+import ToggleButton from '@mui/material/ToggleButton';
+import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import { NumberInput } from '../../shared/ui/inputs/NumberInput';
 import { FormField, FormGrid, FormSection } from '../../shared/ui/forms/FormLayout';
@@ -68,6 +70,9 @@ export function TimeDriveSection({ fields, native, errors, setFieldRef, onChange
     </FormSection>;
   }
 
+  const mode = fields.rateMode ?? 'None';
+  const modeFeedback = feedback('rate.mode');
+  const unknownMode = !analysisModes.some(option => option.value === mode);
   const active = activeRateFields(fields);
   const enzyme = [resultText('enzymeName', '酶活性名称', active.enzyme), resultText('enzymeUnit', '酶活性单位', active.enzyme)];
   const substrate = [resultText('substrateName', '底物名称', active.substrate), resultText('substrateUnit', '底物单位', active.substrate)];
@@ -77,8 +82,16 @@ export function TimeDriveSection({ fields, native, errors, setFieldRef, onChange
       <FormSection title="分析">
         <Stack spacing={1.5}>
           <FormGrid>
-            <SearchSelect<string> label="分析模式" value={fields.rateMode ?? 'None'} options={analysisModes} clearable={false} {...feedback('rate.mode')}
-              onChange={value => { if (value) onChange({ ...fields, rateMode: value }); }} />
+            <FormField label="分析模式" error={modeFeedback.error || unknownMode}
+              helperText={unknownMode ? `${modeFeedback.helperText ?? '请选择有效的分析模式。'} 当前值：${JSON.stringify(mode)}` : modeFeedback.helperText}>
+              {({ id, ...attrs }) => <ToggleButtonGroup size="small" color="primary" exclusive fullWidth
+                aria-label="分析模式" value={mode} onChange={(_, next: unknown) => {
+                  if (next === 'None' || next === 'Slope' || next === 'Endpoint') onChange({ ...fields, rateMode: next });
+                }}>
+                {analysisModes.map(({ value, label }, index) => <ToggleButton key={value} value={value} aria-label={label} {...attrs}
+                  id={index === 0 ? id : undefined} ref={index === 0 ? modeFeedback.inputRef : undefined}>{label}</ToggleButton>)}
+              </ToggleButtonGroup>}
+            </FormField>
             {(active.endpoint || fields.endpointMode !== undefined && !supportedEndpoint(fields.endpointMode)) &&
               <SearchSelect<string> label="终点模式" value={fields.endpointMode ?? 'Automatic'} options={endpointModes}
                 clearable={false} {...feedback('rate.endpointMode')}
