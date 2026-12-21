@@ -517,6 +517,41 @@ describe('Method Sample Info', () => {
     expect(removed.row?.id).toBe(fourth.row.id);
   });
 
+  it.each([
+    { title: 'first down to interleaved middle', order: ['A1', 'B1', 'C1', 'B2'],
+      from: 'A', to: 'B', expected: ['B1', 'A1', 'C1', 'B2'] },
+    { title: 'middle down without crossing the next group', order: ['A1', 'B1', 'C1', 'B2', 'D1', 'C2'],
+      from: 'B', to: 'C', expected: ['A1', 'C1', 'B1', 'B2', 'D1', 'C2'] },
+    { title: 'last up to interleaved middle', order: ['A1', 'B1', 'C1', 'B2', 'D1', 'C2'],
+      from: 'D', to: 'B', expected: ['A1', 'D1', 'B1', 'C1', 'B2', 'C2'] },
+    { title: 'first down to the end', order: ['A1', 'B1', 'C1', 'B2', 'D1', 'C2'],
+      from: 'A', to: 'D', expected: ['B1', 'C1', 'B2', 'D1', 'C2', 'A1'] },
+  ])('moves the logical group $title without changing any row object or relative survivor order', ({ order, from, to, expected }) => {
+    const { row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const rows = order.map(id => {
+      const values: SampleTemplate['rows'][number]['values'] = {};
+      if (id.endsWith('2')) values.note = null;
+      return { ...row, id, sampleId: id[0]!, groupId: id[0]!, factor: '1.0300', values };
+    });
+    const template = { ...EMPTY_SAMPLE_TEMPLATE, rows };
+
+    const moved = moveSampleGroup(template, from, to);
+    expect(moved.rows.map(row => row.id)).toEqual(expected);
+    for (const [index, id] of expected.entries())
+      expect(moved.rows[index]).toBe(rows.find(row => row.id === id));
+    expect(moved.rows.filter(row => sampleGroupId(row) !== from))
+      .toEqual(rows.filter(row => sampleGroupId(row) !== from));
+    expect(moved.columns).toBe(template.columns);
+  });
+
+  it('keeps the same template for empty, stale and same-group moves', () => {
+    const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    expect(moveSampleGroup(template, 'missing', sampleGroupId(row))).toBe(template);
+    expect(moveSampleGroup(template, sampleGroupId(row), 'missing')).toBe(template);
+    expect(moveSampleGroup(template, sampleGroupId(row), sampleGroupId(row))).toBe(template);
+    expect(moveSampleGroup(EMPTY_SAMPLE_TEMPLATE, 'missing', 'also missing')).toBe(EMPTY_SAMPLE_TEMPLATE);
+  });
+
   it('selects the copied or neighboring row in the inspector after a toolbar mutation', async () => {
     const user = userEvent.setup();
     render(<Fixture />);
