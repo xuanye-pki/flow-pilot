@@ -589,12 +589,26 @@ public sealed class MethodEquationGeometryTests
         AssertScalar("Area([curve], 250, 250.0000005)", fine, .000002, "A·nm");
     }
 
+    [Theory]
+    [InlineData(false, 1, 425)]
+    [InlineData(true, 1, 425)]
+    [InlineData(false, 0, 405)]
+    [InlineData(true, 2, 405)]
+    public void XvalUsesPinnedBoundedCrossingDirection(bool descending, int direction, double expected)
+    {
+        SpectralPreviewPoint[] points = [new(400, 0), new(410, 2), new(420, 0), new(430, 2)];
+        if (descending) Array.Reverse(points);
+        var spectrum = new SpectralPreviewReference("nm", "A", points);
+        AssertScalar($"Xval([curve], 1, 430, 400, {direction})", spectrum, expected, "nm");
+    }
+
     [Fact]
     public void XvalUsesPinnedPlateauRuleAndDoesNotInventMissingOrAdjustedResults()
     {
         var plateau = new SpectralPreviewReference("nm", "%T", [new(270, 50), new(250, 50)]);
         AssertScalar("Xval([curve], 50)", plateau, 270, "nm");
         AssertScalar("Xval([curve], 50, 270, 250)", plateau, 250, "nm");
+        AssertScalar("Xval([curve], 50, 270, 250, 1)", plateau, 270, "nm");
         Refuses("Xval([curve], 51)", plateau, "Invalid", "SpectrumCrossingNotFound", 14, 2);
         Refuses("Xval([curve], 50, 250, 250)", plateau, "Invalid", "SpectrumCrossingNotFound", 14, 2);
         Refuses("Xval([curve], 50)", plateau with { Points = [new(250, 50)] },
@@ -612,7 +626,7 @@ public sealed class MethodEquationGeometryTests
         Refuses("Area([curve], [lo], 270)", normal, "Invalid", "SpectrumWindowLimitLiteralRequired", 14, 4);
         Refuses("Xval([curve], 0, 250)", normal, "Invalid", "WrongArgumentCount", 0, 4);
         Refuses("Xval([curve], [y])", normal, "Invalid", "SpectrumCrossingOrdinateLiteralRequired", 14, 3);
-        Refuses("Xval([curve], 0, 250, 270, 1)", normal, "Unsupported", "SpectrumCrossingDirectionUnavailable", 0, 4);
+        Refuses("Xval([curve], 0, 250, 270, [direction])", normal, "Invalid", "SpectrumCrossingDirectionLiteralRequired", 27, 11);
         Refuses("Xval([curve], 0, 250, 270, 1, 0)", normal, "Unsupported", "SpectrumCrossingDirectionUnavailable", 0, 4);
         Refuses("Xval([curve], 0, 250, 271)", normal, "Invalid", "SpectrumWindowOutsideRange", 22, 3);
         Refuses("Area([curve], 250, 270)", normal with { Points = [new(250, double.MaxValue), new(270, double.MaxValue)] },

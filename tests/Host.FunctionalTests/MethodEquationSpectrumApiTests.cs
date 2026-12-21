@@ -160,6 +160,23 @@ public sealed partial class MethodApiTests
             Assert.Equal(expected, result["scalar"]!.GetValue<double>());
         }
 
+        var crossings = new[] { new { x = 400, y = 0d }, new { x = 410, y = 2d },
+            new { x = 420, y = 0d }, new { x = 430, y = 2d } };
+        foreach (var (direction, expected) in new[] { (1, 425d), (2, 405d) })
+        {
+            using var response = await client.PostAsJsonAsync(ScratchSpectrumUrl, new
+            {
+                formula = $"Xval([Spectrum], 1, 430, 400, {direction})", operandName = "Spectrum", yUnit = "A",
+                points = crossings.Reverse(),
+            });
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            var result = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+            Assert.Equal("Ready", result["state"]!.GetValue<string>());
+            Assert.Equal(expected, result["scalar"]!.GetValue<double>());
+            Assert.Equal("nm", result["unit"]!.GetValue<string>());
+        }
+
         using var descending = await client.PostAsJsonAsync(ScratchSpectrumUrl,
             new { formula = "MetaD([Spectrum], 'start')", operandName = "Spectrum", yUnit = "A", points = spectrum.Reverse() });
         Assert.Equal(260d, (await descending.Content.ReadFromJsonAsync<JsonObject>())!["scalar"]!.GetValue<double>());

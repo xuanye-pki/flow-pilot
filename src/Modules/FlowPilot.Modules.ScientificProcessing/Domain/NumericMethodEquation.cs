@@ -88,9 +88,9 @@ internal static class NumericMethodEquation
             throw Error(tree.Span, "SpectrumGeometrySignatureUnavailable",
                 "Use one supported call with an explicit spectrum operand.", "Unsupported");
         var length = call.Arguments.Length;
-        if (function.Name == "Xval" && length is 5 or 6)
+        if (function.Name == "Xval" && length == 6)
             throw Error(call.Span, "SpectrumCrossingDirectionUnavailable",
-                "This preview supports only the default Xval direction and interpolation.", "Unsupported");
+                "The preview has no verified meaning for the sixth Xval argument.", "Unsupported");
         if (function.Name == "PeakX" && length is 6 or 7)
             throw Error(call.Span, "SpectrumPeakExtendedArgumentsUnavailable",
                 "The preview has no verified meaning for the sixth and seventh PeakX arguments.", "Unsupported");
@@ -103,7 +103,7 @@ internal static class NumericMethodEquation
             "YShift" => (length is 2 or 3, "a spectrum, a wavelength in nm and an optional window width in nm"),
             "MetaD" => (length == 2, "a spectrum and a quoted geometry key"),
             "Area" => (length is >= 3 and <= 5, "a spectrum, both wavelength limits and up to two baseline anchors"),
-            "Xval" => (length is 2 or 4, "a spectrum, an ordinate and either both wavelength limits or neither"),
+            "Xval" => (length is 2 or 4 or 5, "a spectrum and an ordinate, optionally both wavelength limits and a direction flag"),
             "Height" => (length is >= 2 and <= 4, "a spectrum, a wavelength and up to two baseline anchors"),
             "MaxHt" => (length is >= 3 and <= 5, "a spectrum, both wavelength limits and up to two baseline anchors"),
             _ => (length == 1, "one spectrum operand"),
@@ -445,10 +445,19 @@ internal static class NumericMethodEquation
         var ordinate = call.Arguments[1];
         var level = FiniteLiteral(ordinate) ??
             throw Error(ordinate.Span, "SpectrumCrossingOrdinateLiteralRequired", "Enter a numeric ordinate in the spectrum's native unit.");
-        var window = call.Arguments.Length == 4 ? ReadWindow(call.Arguments[2], call.Arguments[3], points) : ((double, double)?)null;
+        var reverse = false;
+        if (call.Arguments.Length == 5)
+        {
+            var direction = call.Arguments[4];
+            var flag = FiniteLiteral(direction) ??
+                throw Error(direction.Span, "SpectrumCrossingDirectionLiteralRequired", "Enter a numeric direction flag; 1 scans in reverse.");
+            reverse = flag == 1;
+        }
+        var window = call.Arguments.Length >= 4 ? ReadWindow(call.Arguments[2], call.Arguments[3], points) : ((double, double)?)null;
+        var available = StoredPoints(points, window);
 
         SpectralPreviewPoint? previous = null;
-        foreach (var point in StoredPoints(points, window))
+        foreach (var point in reverse ? available.Reverse() : available)
         {
             if (previous is { } a)
             {
