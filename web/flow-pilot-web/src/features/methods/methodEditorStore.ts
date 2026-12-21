@@ -800,7 +800,7 @@ function parseStrictInteger(raw: string): number | null {
 }
 
 function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfiguration, previewOnly = false,
-  effective?: EffectiveSampleConcentrations): {
+  effective?: EffectiveSampleConcentrations, options?: { preserveSavedNullResponses: boolean }): {
   name: string;
   description: string | null;
   configuration: EditableMethodConfiguration | null;
@@ -825,7 +825,8 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
 
   if (base.methodType === 'ScanningQuant') {
     const parsed = parseScanningQuant(base, fields, fields.scanningQuant ?? fieldsFromQuant(base));
-    const calibration = fields.calibration ? parseCalibration(fields.calibration, fields.sampleTemplate, base.calibration ?? undefined, { preview: previewOnly, effective }) : null;
+    const calibration = fields.calibration ? parseCalibration(fields.calibration, fields.sampleTemplate, base.calibration ?? undefined,
+      { preview: previewOnly, effective, ...options }) : null;
     issues.push(...parsed.issues, ...(calibration?.issues ?? []));
     return { name: trimmedName, description: fields.description.trim() || null, issues,
       scanningQuantDecimalText: parsed.decimalText,
@@ -865,7 +866,8 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
     let configuration: WavelengthProgramConfiguration | WavelengthQuantConfiguration | null = null;
     if (base.methodType === 'WavelengthQuant') {
       const bound = parseWavelengthQuant(fields.wavelengthQuant ?? fieldsFromWavelengthQuant(base), rows);
-      const calibration = fields.calibration ? parseCalibration(fields.calibration, fields.sampleTemplate, base.calibration ?? undefined, { preview: previewOnly, effective }) : null;
+      const calibration = fields.calibration ? parseCalibration(fields.calibration, fields.sampleTemplate, base.calibration ?? undefined,
+        { preview: previewOnly, effective, ...options }) : null;
       issues.push(...bound.issues, ...(calibration?.issues ?? []));
       if (!issues.length && bound.analyticalWavelengthId) configuration = { ...base, ...shared,
         analyticalWavelengthId: bound.analyticalWavelengthId, quant: bound.quant ?? undefined,
@@ -1444,7 +1446,8 @@ export function createMethodEditorController(
       scanningQuantDecimalText: state.detail.scanningQuantDecimalText ?? undefined,
       wavelengthDecimalText: state.detail.wavelengthDecimalText ?? undefined,
       issues: name ? [] : [{ severity: 'error', field: 'name', code: 'InvalidMethodName', message: '方法名称不能为空。' }],
-    } : parseDraftInputs(state.fields, state.detail.configuration, false, effective);
+    } : parseDraftInputs(state.fields, state.detail.configuration, false, effective,
+      { preserveSavedNullResponses: !isUnsavedMethod(state.detail) });
     if (!parsed.configuration && !pendingFirstSave) {
       const localValidation = diagnostics(parsed.issues);
       blockedLocalSave = localValidation;

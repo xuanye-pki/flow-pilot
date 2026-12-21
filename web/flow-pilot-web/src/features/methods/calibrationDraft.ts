@@ -140,7 +140,7 @@ export function copyPreparedCalibrationModel(saved: CalibrationSettings, working
 }
 
 export function parseCalibration(fields: CalibrationFields, template: SampleTemplate | null | undefined,
-  saved = defaultCalibration, options?: { effective?: EffectiveSampleConcentrations; preview?: boolean }):
+  saved = defaultCalibration, options?: { effective?: EffectiveSampleConcentrations; preview?: boolean; preserveSavedNullResponses?: boolean }):
     { settings: CalibrationSettings | null; issues: MethodValidationIssue[] } {
   const issues: MethodValidationIssue[] = [];
   const check = (key: string, valid: boolean, message: string) => {
@@ -172,17 +172,25 @@ export function parseCalibration(fields: CalibrationFields, template: SampleTemp
   const rows = standardRows(template, fields, options?.effective);
   const { selected } = standardLevels(rows, fields);
   const standards: CalibrationStandard[] = [];
-  const lastResponses = new Map(saved.standards.map(entry => [entry.rowId, entry.response]));
+  const savedResponses = new Map(saved.standards.map(entry => [entry.rowId, entry]));
+  const authoredNulls = options?.preserveSavedNullResponses && !options.preview ? new Set(workingStandards
+    .filter(entry => entry.response === null && entry.excluded === false).map(entry => entry.rowId)) : undefined;
   for (const rowState of rows) {
     const { row, response, excluded } = rowState;
-    if (!response && !excluded) continue;
+    const savedResponse = savedResponses.get(row.id);
+    if (!response && !excluded) {
+      // A blank input alone does not prove that a saved empty entry should be retained.
+      if (savedResponse?.response === null && savedResponse.excluded === false && authoredNulls?.has(row.id))
+        standards.push(savedResponse);
+      continue;
+    }
     const valid = !response || exactCalibrationNumber(response) !== null;
     const inactive = inactiveStandard(rowState, fields, selected, prepared);
     if (!inactive && !preparedSinglePreview)
       check(`standards.${row.id}.response`, valid, '请输入有效标准响应或留空。');
     // Read-only projection: the oracle must see missing, never an old response that can
     // manufacture a fit for an incomplete selected level. The working text is untouched.
-    const persisted = valid ? response || null : preparedSinglePreview && !excluded ? null : lastResponses.get(row.id) ?? null;
+    const persisted = valid ? response || null : preparedSinglePreview && !excluded ? null : savedResponse?.response ?? null;
     if (persisted !== null || excluded) standards.push({ rowId: row.id, response: persisted, excluded });
   }
   const selectedInput = exactCalibrationNumber(standardLevel);

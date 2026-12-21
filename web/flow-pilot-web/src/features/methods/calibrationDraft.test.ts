@@ -101,6 +101,34 @@ describe('scanning quant calibration working copies', () => {
     expect(original.standards).toEqual([]);
   });
 
+  it('keeps only an already saved and still authored literal-null response on ordinary Save, not on preview', () => {
+    const standards = [
+      { rowId: x.id, response: null, excluded: false },
+      { rowId: y.id, response: '004.25000', excluded: false },
+      { rowId: other.id, response: '002.50000', excluded: false },
+      { rowId: 'removed', response: null, excluded: false },
+      { rowId: 'retyped', response: null, excluded: false },
+      { rowId: 'no longer authored', response: null, excluded: false },
+      { rowId: 'was excluded', response: null, excluded: true },
+    ];
+    const saved = { ...defaultCalibration, standards };
+    const work = calibrationFields(saved);
+    const edited = setStandard({ ...work, standards: [...work.standards.filter(entry => entry.rowId !== 'no longer authored'),
+      { rowId: 'new empty', response: null, excluded: false }] }, y.id, { response: '' }, true);
+    const latest = setStandard(edited, 'was excluded', { excluded: false }, true);
+    const manual: SampleTemplate = { ...template, preparationMode: 'Concentration', rows: [...template.rows,
+      standard('retyped', '1', 'Control'), standard('no longer authored', '1'), standard('was excluded', '1'),
+      standard('new empty', '1'), standard('never entered', '1')] };
+    const result = parseCalibration(latest, manual, saved, { preserveSavedNullResponses: true });
+    expect(result.issues).toEqual([]);
+    expect(result.settings?.standards).toEqual([standards[0], standards[2]]);
+    expect(result.settings?.standards[0]).toBe(standards[0]);
+    expect(parseCalibration(latest, manual, saved, { preview: true, preserveSavedNullResponses: true }).settings?.standards)
+      .toEqual([standards[2]]);
+    expect(parseCalibration(latest, manual, saved).settings?.standards).toEqual([standards[2]]);
+    expect(standards[1]?.response).toBe('004.25000');
+  });
+
   it('blocks active invalid input, preserves it when inactive without replacing previously saved values', () => {
     const defaults = calibrationFields();
     const original = setStandard(defaults, x.id, { response: '2' });
