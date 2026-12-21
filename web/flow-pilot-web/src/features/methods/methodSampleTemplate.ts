@@ -213,14 +213,15 @@ export function duplicateSampleGroup(template: SampleTemplate, selected: SampleR
 }
 
 export function moveSampleGroup(template: SampleTemplate, fromId: string, toId: string): SampleTemplate {
-  const from = sampleGroupIndex(template, fromId);
-  const to = sampleGroupIndex(template, toId);
+  const groups = [...new Set(template.rows.map(sampleGroupId))];
+  const from = groups.indexOf(fromId);
+  const to = groups.indexOf(toId);
   if (from < 0 || to < 0 || from === to) return template;
   const moving = template.rows.filter((row) => sampleGroupId(row) === fromId);
   const remainder = template.rows.filter((row) => sampleGroupId(row) !== fromId);
-  const target = { ...template, rows: remainder };
-  const after = from < to;
-  const insertAt = sampleGroupIndex(target, toId, after) + Number(after);
+  // Anchor on the next logical group, not the target's last possibly interleaved row.
+  const before = groups[from < to ? to + 1 : to];
+  const insertAt = before === undefined ? remainder.length : remainder.findIndex((row) => sampleGroupId(row) === before);
   return { ...template, rows: [...remainder.slice(0, insertAt), ...moving, ...remainder.slice(insertAt)] };
 }
 
