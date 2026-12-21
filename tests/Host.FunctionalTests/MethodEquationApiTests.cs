@@ -61,6 +61,40 @@ public sealed partial class MethodApiTests
         Assert.Equal(27.5, result["scalar"]!.GetValue<double>());
         Assert.Equal("Abs", result["unit"]!.GetValue<string>());
 
+        var rms = equation.DeepClone().AsObject();
+        rms["text"] = "RMS([Abs A])";
+        rms["operands"]!.AsArray().RemoveAt(1);
+        foreach (var magnitude in new[] { 1e-200, 1e200 })
+        {
+            var rmsValues = new[] { new { name = "Abs A", rows = new[]
+            {
+                new { sampleId = "S1", value = (double?)magnitude },
+                new { sampleId = "S2", value = (double?)null },
+                new { sampleId = "S4", value = (double?)-magnitude },
+            } } };
+            using var rmsPreview = await secondClient.PostAsJsonAsync(
+                $"{MethodsUrl}/equation-preview", new { equation = rms, values = rmsValues });
+            Assert.Equal(HttpStatusCode.OK, rmsPreview.StatusCode);
+            var rmsResult = (await rmsPreview.Content.ReadFromJsonAsync<JsonObject>())!;
+            Assert.Equal("Ready", rmsResult["state"]!.GetValue<string>());
+            Assert.Equal("SampleCustom", rmsResult["target"]!.GetValue<string>());
+            Assert.Equal("Abs", rmsResult["unit"]!.GetValue<string>());
+            Assert.Equal(magnitude, rmsResult["scalar"]!.GetValue<double>());
+            Assert.Null(rmsResult["diagnostic"]);
+
+            var deviation = rms.DeepClone();
+            deviation["text"] = "SD([Abs A])";
+            using var deviationPreview = await secondClient.PostAsJsonAsync(
+                $"{MethodsUrl}/equation-preview", new { equation = deviation, values = rmsValues });
+            Assert.Equal(HttpStatusCode.OK, deviationPreview.StatusCode);
+            var deviationResult = (await deviationPreview.Content.ReadFromJsonAsync<JsonObject>())!;
+            Assert.Equal("Ready", deviationResult["state"]!.GetValue<string>());
+            Assert.Equal("SampleCustom", deviationResult["target"]!.GetValue<string>());
+            Assert.Equal("Abs", deviationResult["unit"]!.GetValue<string>());
+            Assert.InRange(deviationResult["scalar"]!.GetValue<double>() / (magnitude * Math.Sqrt(2)), 1 - 2e-15, 1 + 2e-15);
+            Assert.Null(deviationResult["diagnostic"]);
+        }
+
         var comparison = equation.DeepClone().AsObject();
         comparison["text"] = "  [Abs A] >= [Abs B]  ";
         var comparisonValues = values!.DeepClone();

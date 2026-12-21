@@ -6,6 +6,22 @@ namespace FlowPilot.Tests.ScientificProcessing;
 
 public sealed class MethodEquationGeometryTests
 {
+    [Theory]
+    [InlineData("PeakX([curve])", false, 410)]
+    [InlineData("PeakX([curve])", true, 420)]
+    [InlineData("PeakX([curve], 440, 410)", true, 410)]
+    [InlineData("PeakX([curve], 420, 440, 1.5)", false, 420)]
+    [InlineData("PeakX([curve], 400, 440, .8, 1)", false, 430)]
+    public void PeakXUsesPinnedStoredPointOrderFallbackAndBaselineFlag(string formula, bool descending, double x)
+    {
+        SpectralPreviewPoint[] points = [new(400, .2), new(410, .9), new(420, .9), new(430, .1), new(440, .8)];
+        if (descending) Array.Reverse(points);
+        var result = Evaluate(formula, new("nm", "A", points));
+        Assert.Equal("Ready", result.State);
+        Assert.Equal(x, result.Scalar);
+        Assert.Equal("nm", result.Unit);
+    }
+
     [Fact]
     public void SpectrumGeometryDoesNotAdmitNumericPowerSyntax()
     {
@@ -712,7 +728,8 @@ public sealed class MethodEquationGeometryTests
         Refuses("MaxHt([curve], 252, 255, 250, 271)", spectrum, "Invalid", "SpectrumBaselineAnchorOutsideRange", 30, 3);
         Refuses("MaxHt([curve], 252)", spectrum, "Invalid", "WrongArgumentCount", 0, 5);
         Refuses("Height([curve], 252, 250, 255, 260)", spectrum, "Invalid", "WrongArgumentCount", 0, 6);
-        Refuses("PeakX([curve])", spectrum, "Unsupported", "SpectrumGeometrySignatureUnavailable", 0, 5);
+        Refuses("PeakX([curve], 250, 255, 1, 0, 1, 2)", spectrum, "Unsupported", "SpectrumPeakExtendedArgumentsUnavailable", 0, 5);
+        Refuses("PeakX([curve], 250, 255, [threshold])", spectrum, "Invalid", "SpectrumPeakParameterLiteralRequired", 25, 11);
     }
 
     [Fact]

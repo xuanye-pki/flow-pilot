@@ -262,6 +262,63 @@ public sealed class MethodEquationPreviewTests
             MethodEquationPreview.Evaluate("RMS([A]+[B])", [a, b]).Scalar!.Value, 12);
     }
 
+    [Theory]
+    [InlineData(1e-200)]
+    [InlineData(1e200)]
+    [InlineData(double.MaxValue)]
+    [InlineData(0d)]
+    public void NumericRmsPreservesRepresentableMagnitudesAndSkipsMissingValues(double magnitude)
+    {
+        var input = Series("A", "Sample", "Abs", [("S1", magnitude), ("missing", null), ("S2", -magnitude)]);
+
+        var result = MethodEquationPreview.Evaluate("RMS([A])", [input]);
+
+        Assert.Equal("Ready", result.State);
+        Assert.Equal("SampleCustom", result.Target);
+        Assert.Equal("Abs", result.Unit);
+        Assert.Null(result.Diagnostic);
+        Assert.Equal(magnitude, result.Scalar);
+    }
+
+    [Theory]
+    [InlineData(-1e-200, 1e-200)]
+    [InlineData(-1e200, 1e200)]
+    [InlineData(double.MaxValue, double.MaxValue)]
+    [InlineData(-1e308, 1e308)]
+    public void NumericSdPreservesRepresentableSpreads(double first, double second)
+    {
+        var input = Series("A", "Sample", "Abs", [("S1", first), ("missing", null), ("S2", second)]);
+        var result = MethodEquationPreview.Evaluate("SD([A])", [input]);
+        Assert.Equal("Ready", result.State);
+        Assert.Equal("Abs", result.Unit);
+        Assert.Null(result.Diagnostic);
+        var expected = first == second ? 0d : second * Math.Sqrt(2);
+        if (expected == 0)
+            Assert.Equal(0d, result.Scalar);
+        else
+            Assert.InRange(result.Scalar!.Value / expected, 1 - 2e-15, 1 + 2e-15);
+    }
+
+    [Fact]
+    public void NumericSdRejectsAnUnrepresentableResult()
+    {
+        var input = Series("A", "Sample", "Abs", [("S1", -double.MaxValue), ("S2", double.MaxValue)]);
+        var result = MethodEquationPreview.Evaluate("SD([A])", [input]);
+        Assert.Equal("Invalid", result.State);
+        Assert.Null(result.Scalar);
+    }
+
+    [Fact]
+    public void NumericSdKeepsAdjacentLargeValuesDistinct()
+    {
+        const double higher = double.MaxValue;
+        var lower = Math.BitDecrement(higher);
+        var input = Series("A", "Sample", "Abs", [("S1", lower), ("S2", higher)]);
+        var result = MethodEquationPreview.Evaluate("SD([A])", [input]);
+        Assert.Equal("Ready", result.State);
+        Assert.InRange(result.Scalar!.Value / ((higher - lower) / Math.Sqrt(2)), 1 - 2e-15, 1 + 2e-15);
+    }
+
     [Fact]
     public void AllAndReferenceOperandsRetainThePrimaryDomainAndDoNotInventMeasurements()
     {

@@ -84,16 +84,20 @@ internal static class NumericMethodEquation
     {
         if (tree is not Call call || !NumericEquationCatalog.ByName.TryGetValue(call.Name, out var function) ||
             function.Name is not ("Npts" or "Start" or "End" or "Interval" or "Yval" or "Index" or "Ymax" or "Ymin" or "XYmax" or "XYmin" or
-                "Area" or "Xval" or "Height" or "MaxHt" or "MetaD" or "Trend" or "RCoeff" or "YShift" or "Mean" or "SD" or "RMS"))
+                "Area" or "Xval" or "Height" or "MaxHt" or "MetaD" or "Trend" or "RCoeff" or "YShift" or "Mean" or "SD" or "RMS" or "PeakX"))
             throw Error(tree.Span, "SpectrumGeometrySignatureUnavailable",
                 "Use one supported call with an explicit spectrum operand.", "Unsupported");
         var length = call.Arguments.Length;
         if (function.Name == "Xval" && length is 5 or 6)
             throw Error(call.Span, "SpectrumCrossingDirectionUnavailable",
                 "This preview supports only the default Xval direction and interpolation.", "Unsupported");
+        if (function.Name == "PeakX" && length is 6 or 7)
+            throw Error(call.Span, "SpectrumPeakExtendedArgumentsUnavailable",
+                "The preview has no verified meaning for the sixth and seventh PeakX arguments.", "Unsupported");
         var (validArity, hint) = function.Name switch
         {
             "Ymax" or "Ymin" or "XYmax" or "XYmin" or "Trend" or "RCoeff" or "Mean" => (length is 1 or 3, "a spectrum and either both wavelength limits or neither"),
+            "PeakX" => (length is 1 or 3 or 4 or 5, "a spectrum, optionally both wavelength limits, a threshold and a baseline flag"),
             "Yval" => (length == 2, "a spectrum and a wavelength in nm"),
             "Index" => (length == 2, "a spectrum and a unitless point position"),
             "YShift" => (length is 2 or 3, "a spectrum, a wavelength in nm and an optional window width in nm"),
@@ -135,6 +139,8 @@ internal static class NumericMethodEquation
         }
         if (function.Name is "Ymax" or "Ymin" or "XYmax" or "XYmin")
             return ReadExtremum(call, function.Name, input.XUnit, input.YUnit, points);
+        if (function.Name == "PeakX")
+            return ReadSpectrumPeakPosition(call, input.XUnit, points);
         if (function.Name is "Trend" or "RCoeff")
             return ReadSpectrumRegression(call, correlation: function.Name == "RCoeff", input.XUnit, input.YUnit, points);
         if (function.Name == "Mean")
@@ -303,6 +309,21 @@ internal static class NumericMethodEquation
         var best = SelectStoredExtremum(call.Span, StoredPoints(points, window), maximum: function is "Ymax" or "XYmax");
         var returnX = function is "XYmax" or "XYmin";
         return new(null, returnX ? xUnit : yUnit, false, Finite(returnX ? best.X : best.Y!.Value, call.Span));
+    }
+
+    private static Value ReadSpectrumPeakPosition(Call call, string xUnit, IReadOnlyList<SpectralPreviewPoint> points)
+    {
+        var args = call.Arguments;
+        var window = args.Length >= 3 ? ReadWindow(args[1], args[2], points) : ((double, double)?)null;
+        // The pin filters y >= threshold and falls back to the original pool if empty.
+        // Both cases pick the same maximum; baseline mode instead picks the minimum.
+        if (args.Length >= 4) _ = ReadParameter(args[3]);
+        var minimum = args.Length == 5 && ReadParameter(args[4]) == 1;
+        var best = SelectStoredExtremum(call.Span, StoredPoints(points, window), maximum: !minimum);
+        return new(null, xUnit, false, Finite(best.X, call.Span));
+
+        static double ReadParameter(Node arg) => FiniteLiteral(arg) ??
+            throw Error(arg.Span, "SpectrumPeakParameterLiteralRequired", "Enter a numeric PeakX threshold or baseline flag.");
     }
 
     private static Value ReadSpectrumRegression(Call call, bool correlation, string xUnit, string yUnit,
@@ -536,12 +557,11 @@ internal static class NumericMethodEquation
             if (numbers.Length < (function.Name == "SD" ? 2 : 1))
                 return new(first.Scope, first.Unit, true, new(null, at.Issue("InsufficientNumericValues",
                     $"{function.Name} has too few finite input values.")));
-            var mean = numbers.Average();
             var output = function.Name switch
             {
-                "Mean" => mean,
-                "SD" => Math.Sqrt(numbers.Sum(number => (number - mean) * (number - mean)) / (numbers.Length - 1)),
-                _ => Math.Sqrt(numbers.Sum(number => number * number) / numbers.Length),
+                "Mean" => numbers.Average(),
+                "SD" => NumericSampleDeviation(numbers),
+                _ => NumericRms(numbers),
             };
             return new(first.Scope, first.Unit, true, Finite(output, at));
         }
@@ -584,6 +604,44 @@ internal static class NumericMethodEquation
             "Atanh" => x is > -1 and < 1 ? Finite(Math.Atanh(x), at) : DomainFailure("Atanh requires a value strictly between -1 and 1."),
             _ => DomainFailure($"{function.Name} is undefined for this input."),
         });
+    }
+
+    private static double NumericSampleDeviation(double[] numbers)
+    {
+        // Center first to preserve small differences between large neighboring values.
+        var origin = numbers[0];
+        var offsets = Array.ConvertAll(numbers, value => value - origin);
+        var scale = offsets.Max(value => Math.Abs(value));
+        if (scale == 0) return 0;
+
+        if (double.IsInfinity(scale))
+        {
+            // Subtracting opposite near-limit values can overflow even when SD is representable.
+            scale = numbers.Max(value => Math.Abs(value));
+            for (var i = 0; i < offsets.Length; i++)
+                offsets[i] = numbers[i] / scale;
+        }
+        else
+        {
+            for (var i = 0; i < offsets.Length; i++)
+                offsets[i] /= scale;
+        }
+
+        var mean = offsets.Average();
+        return scale * Math.Sqrt(offsets.Sum(value => (value - mean) * (value - mean)) / (offsets.Length - 1));
+    }
+
+    private static double NumericRms(double[] numbers)
+    {
+        // Scale before squaring to keep representable tiny and large results finite.
+        var scale = numbers.Max(number => Math.Abs(number));
+        if (scale == 0) return 0;
+
+        return scale * Math.Sqrt(numbers.Average(number =>
+        {
+            var normalized = number / scale;
+            return normalized * normalized;
+        }));
     }
 
     private static Value SelectPosition(Call call, string function, Value series, Value position)

@@ -190,7 +190,7 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
         inventoryNote={spectrumOpen && <Alert severity="info" sx={{ mb: 1.25 }}>
           CSV preview supports one call with <code>[Spectrum]</code>: Npts, Start, End, Interval, Yval (wavelength),
           Index (one-based stored point position), Ymax, Ymin, XYmax, XYmin,
-          Area (zero, one or two baseline anchors), Xval (default mode), Height, MaxHt, Trend, RCoeff, YShift (local ordinate or mean), Mean (optional range), SD or RMS (whole trace). <code>MetaD([Spectrum], "npts")</code> also accepts
+          Area (zero, one or two baseline anchors), Xval (default mode), PeakX (whole spectrum or both limits, optional threshold; baseline flag 1 selects the minimum), Height, MaxHt, Trend, RCoeff, YShift (local ordinate or mean), Mean (optional range), SD or RMS (whole trace). <code>MetaD([Spectrum], "npts")</code> also accepts
           "start", "end" or "interval", from CSV points only. The list below describes numeric preview only.
         </Alert>} />
     </Stack>
