@@ -1932,6 +1932,7 @@ describe('methodEditorStore', () => {
       expect(submitted.configuration).toEqual(expected);
       expect(submitted.configuration).toMatchObject({ calibration });
       expect(submitted.preparedQuantEdits).toBeUndefined();
+      expect(submitted.preparedWaveDormantBaselineEditsVersion).toBeUndefined();
       expect(submitted.wavelengthDecimalText).toEqual([source.wavelengthDecimalText[0], { id: rowId, text: '650.000000000000000000002' }]);
       const later = { ...working.sampleTemplate!, rows: working.sampleTemplate!.rows.map((row, index) => index === 2
         ? { ...row, concentration: '4.0000' } : row) };
@@ -1939,6 +1940,56 @@ describe('methodEditorStore', () => {
       expect(await controller.saveMethodCopy({ ...input, name: 'Do not replace issued command' })).not.toBeNull();
       expect(create.mock.calls[1]![0]).toBe(submitted);
       expect(controller.store.getState().fields.sampleTemplate).toEqual(later);
+    });
+
+    it.each(['OnePoint', 'TwoPoint'] as const)('copies only existing dormant Wave %s baseline bindings', async baselineMode => {
+      const { source, template, api, create, controller } = fixture('WavelengthQuant', 'DissolvedAndDilution');
+      if (source.configuration.methodType !== 'WavelengthQuant' || !source.configuration.quant) throw new Error('expected Wave Quant');
+      const firstId = source.configuration.wavelengths[0]!.id;
+      const secondId = crypto.randomUUID();
+      const thirdId = crypto.randomUUID();
+      source.configuration = { ...source.configuration,
+        wavelengths: [...source.configuration.wavelengths, { id: secondId, wavelengthNm: 650 }, { id: thirdId, wavelengthNm: 700 }],
+        quant: { ...source.configuration.quant, baselineMode, basePoint1WavelengthId: firstId, basePoint2WavelengthId: secondId },
+        sampleTemplate: { ...template, preparationMode: 'Concentration' } };
+      source.wavelengthDecimalText = [...source.wavelengthDecimalText!, { id: secondId, text: '650.000000000000000000001' },
+        { id: thirdId, text: '700' }];
+      const legacy = { ...await api.getCapabilities(), quantManualDormantCopyVersion: 1 };
+      api.getCapabilities = vi.fn(async () => ({ ...legacy, waveDormantBaselineEditsVersion: 1 }));
+      const edit = (doc: typeof controller, patch: Partial<NonNullable<NonNullable<ReturnType<typeof controller.store.getState>['fields']['wavelengthQuant']>['quant']>>) => {
+        const fields = doc.store.getState().fields.wavelengthQuant!;
+        doc.setField('wavelengthQuant', { ...fields, quant: { ...fields.quant!, ...patch } });
+      };
+      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: async () => legacy });
+      await old.load();
+      edit(old, { basePoint1WavelengthId: thirdId });
+      expect(await old.saveMethodCopy(input)).toBeNull();
+
+      await controller.load();
+      edit(controller, { basePoint1WavelengthId: crypto.randomUUID() });
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      edit(controller, { baselineMode: baselineMode === 'TwoPoint' ? 'OnePoint' : 'TwoPoint', basePoint1WavelengthId: thirdId });
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      if (baselineMode === 'OnePoint') {
+        edit(controller, { baselineMode, basePoint2WavelengthId: firstId });
+        expect(await controller.saveMethodCopy(input)).toBeNull();
+      }
+      expect(create).not.toHaveBeenCalled();
+      edit(controller, { baselineMode, basePoint1WavelengthId: thirdId,
+        basePoint2WavelengthId: baselineMode === 'TwoPoint' ? firstId : secondId });
+      create.mockRejectedValueOnce(new Error('response lost'));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const submitted = create.mock.calls[0]![0];
+      expect(submitted.configuration).toEqual({ ...source.configuration, quant: { ...source.configuration.quant,
+        basePoint1WavelengthId: thirdId, basePoint2WavelengthId: baselineMode === 'TwoPoint' ? firstId : secondId } });
+      expect(submitted.wavelengthDecimalText).toEqual(source.wavelengthDecimalText);
+      expect(submitted.preparedWaveDormantBaselineEditsVersion).toBe(1);
+      expect(submitted.preparedWorkingCopySettingsEdits).toBeUndefined();
+      expect(create.mock.calls[0]![2]).toBeUndefined();
+      edit(controller, { basePoint1WavelengthId: firstId });
+      expect(await controller.saveMethodCopy(input)).not.toBeNull();
+      expect(create.mock.calls[1]![0]).toBe(submitted);
+      expect(api.saveDraft).not.toHaveBeenCalled();
     });
 
     it.each([false, true])('copies only applied table display changes when negotiated (dormant=%s)', async (dormant) => {

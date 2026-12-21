@@ -52,7 +52,7 @@ internal sealed partial class PostgresWavelengthScanMethods
     private static bool IsManualDormantCopy(MethodConfiguration configuration) =>
         IsManualConcentrationCopy(configuration) && configuration.SampleTemplate!.Rows.Any(row => row.DissolvedSolid is not null);
 
-    private static MethodConfiguration? RebuildManualDormantCopy(MethodConfiguration saved, MethodConfiguration submitted, bool saveAs, bool allowSampleTextEdits, bool allowSampleDisplayEdits)
+    private static MethodConfiguration? RebuildManualDormantCopy(MethodConfiguration saved, MethodConfiguration submitted, bool saveAs, bool allowSampleTextEdits, bool allowSampleDisplayEdits, bool allowWaveDormantBaselineEdits)
     {
         var rebuilt = saved;
         // Ordinary draft validation checked these working-copy fields, before this locked comparison.
@@ -88,6 +88,36 @@ internal sealed partial class PostgresWavelengthScanMethods
             if (scanTemplate.Rows.Count != editedScanTemplate.Rows.Count)
                 return null;
             rebuilt = scan with { SampleTemplate = ManualDormantSampleConcentrations(scanTemplate, editedScanTemplate) };
+        }
+
+        if (allowWaveDormantBaselineEdits)
+        {
+            if (rebuilt is not WavelengthQuantMethodConfiguration { Quant: { } baseline } waveCopy ||
+                submitted is not WavelengthQuantMethodConfiguration { Quant: { } editedBaseline } ||
+                baseline.BaselineMode != editedBaseline.BaselineMode ||
+                baseline.BaselineMode is not ("OnePoint" or "TwoPoint") ||
+                !waveCopy.Wavelengths.Any(row => row.Id == editedBaseline.BasePoint1WavelengthId))
+                return null;
+
+            var point2 = baseline.BasePoint2WavelengthId;
+            if (baseline.BaselineMode == "TwoPoint")
+            {
+                point2 = editedBaseline.BasePoint2WavelengthId;
+                if (!waveCopy.Wavelengths.Any(row => row.Id == point2))
+                    return null;
+            }
+            if (baseline.BasePoint1WavelengthId == editedBaseline.BasePoint1WavelengthId &&
+                baseline.BasePoint2WavelengthId == point2)
+                return null;
+
+            rebuilt = waveCopy with
+            {
+                Quant = baseline with
+                {
+                    BasePoint1WavelengthId = editedBaseline.BasePoint1WavelengthId,
+                    BasePoint2WavelengthId = point2,
+                },
+            };
         }
 
         if (allowSampleTextEdits)
@@ -147,7 +177,7 @@ internal sealed partial class PostgresWavelengthScanMethods
         bool allowPeakThresholdPair, int preparedCopyVersion, bool preparedCopyPrecision,
         IReadOnlyList<MethodPreparedCalibrationEdit>? preparedCalibrationEdits, MethodPreparedQuantEdits? preparedQuantEdits,
         MethodPreparedCalibrationModelEdits? preparedCalibrationModelEdits, MethodPreparedWorkingCopySettingsEdits? preparedSettingsEdits,
-        IReadOnlyList<MethodPreparedCalibrationEdit>? preparedCalibrationAppends, bool manualDormantCopy, bool allowSampleTextEdits, bool allowSampleDisplayEdits, CancellationToken ct)
+        IReadOnlyList<MethodPreparedCalibrationEdit>? preparedCalibrationAppends, bool manualDormantCopy, bool allowSampleTextEdits, bool allowSampleDisplayEdits, bool allowWaveDormantBaselineEdits, CancellationToken ct)
     {
         if (newFolder is not null && folderId is not null)
             return InvalidDestination("folderId", "AmbiguousMethodDestination", "请选择现有文件夹或新建文件夹，不能同时指定。");
@@ -217,11 +247,11 @@ internal sealed partial class PostgresWavelengthScanMethods
                     if (!preparedCopyPrecision)
                         return InvalidDestination("configuration", "MethodManualConcentrationCopyPrecisionUnavailable",
                             "复制手工浓度草稿需要完整且一致的精确波长和采集数值。");
-                    exactSource = RebuildManualDormantCopy(saved, configuration, origin.Operation == "SaveAs", allowSampleTextEdits, allowSampleDisplayEdits);
+                    exactSource = RebuildManualDormantCopy(saved, configuration, origin.Operation == "SaveAs", allowSampleTextEdits, allowSampleDisplayEdits, allowWaveDormantBaselineEdits);
                     if (exactSource is null)
                         return InvalidDestination("configuration", "MethodManualDormantCopySnapshotMismatch",
                             saved is WavelengthQuantMethodConfiguration
-                                ? "复制须保留已保存的停用制备和配置；离散波长定量另存可修改启用的系数、分析物名称、普通样品手工浓度或已有波长数值。"
+                                ? "复制须保留已保存的停用制备和配置；离散波长定量另存可修改启用的系数、分析物名称、普通样品手工浓度、已有波长数值，或在兼容客户端中重新选择当前基线模式启用的已有波长点。"
                                 : "复制须保留已保存的停用制备和配置；扫描定量另存只允许修改普通样品的手工浓度及当前校准类型启用的系数。");
                 }
                 else if (configuration.SampleTemplate?.PreparationMode == "Concentration" ||

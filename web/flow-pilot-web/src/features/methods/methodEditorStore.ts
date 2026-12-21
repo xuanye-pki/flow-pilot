@@ -259,7 +259,7 @@ export const preparedSampleSaveAsRetryNotice =
 const preparedSampleSaveAsScope = '当前仅支持另存普通样品的制备输入。其他未保存的配置更改不能带入副本。';
 
 type PreparedSampleSaveAs = Pick<CreateMethodPayload, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText' |
-  'preparedCalibrationEdits' | 'preparedQuantEdits' | 'preparedCalibrationModelEdits' | 'preparedWorkingCopySettingsEdits' | 'preparedCalibrationAppends' | 'preparedSampleTextEditsVersion' | 'preparedSampleDisplayEditsVersion'>
+  'preparedCalibrationEdits' | 'preparedQuantEdits' | 'preparedCalibrationModelEdits' | 'preparedWorkingCopySettingsEdits' | 'preparedCalibrationAppends' | 'preparedSampleTextEditsVersion' | 'preparedSampleDisplayEditsVersion' | 'preparedWaveDormantBaselineEditsVersion'>
   & { preparedCopyVersion?: 4 | 5 | 6 };
 const sampleText = ({ sampleId, description, comments }: SampleRow) => ({ sampleId, description, comments });
 const sameSampleText = (left: SampleRow, right: SampleRow) =>
@@ -358,6 +358,17 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     const canEditSampleOptics = canEditAnalyte && capabilities?.quantManualDormantSampleOpticsSaveAsVersion === 1;
     const canEditScanSample = base.methodType === 'ScanningQuant' && capabilities?.quantManualDormantScanSampleSaveAsVersion === 1;
     const canEditSampleText = capabilities?.quantPreparedSampleTextEditsVersion === 1;
+    const savedWave = saved.wavelengthQuant?.quant;
+    const currentWave = current.wavelengthQuant?.quant;
+    const sameBaselineMode = base.methodType === 'WavelengthQuant' && savedWave &&
+      savedWave.baselineMode === currentWave?.baselineMode;
+    const editPoint1 = sameBaselineMode && (savedWave.baselineMode === 'OnePoint' || savedWave.baselineMode === 'TwoPoint') &&
+      savedWave.basePoint1WavelengthId !== currentWave?.basePoint1WavelengthId;
+    const editPoint2 = sameBaselineMode && savedWave.baselineMode === 'TwoPoint' &&
+      savedWave.basePoint2WavelengthId !== currentWave?.basePoint2WavelengthId;
+    const changedBaseline = editPoint1 || editPoint2;
+    if (changedBaseline && capabilities?.waveDormantBaselineEditsVersion !== 1)
+      return { reason: '当前服务器不支持另存已修改的波长基线绑定。' };
     const changedDisplay = !unchanged(template?.display ?? null, working?.display ?? null);
     if (changedDisplay && capabilities?.quantPreparedSampleDisplayEditsVersion !== 1)
       return { reason: '当前服务器不支持另存已应用的样品表显示设置。' };
@@ -379,8 +390,12 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     }
     const withoutCopyFields = (raw: typeof saved) => ({
       ...raw,
-      ...(canEditAnalyte && raw.wavelengthQuant?.quant ? {
-        wavelengthQuant: { ...raw.wavelengthQuant, quant: { ...raw.wavelengthQuant.quant, componentName: '' } },
+      ...((canEditAnalyte || changedBaseline) && raw.wavelengthQuant?.quant ? {
+        wavelengthQuant: { ...raw.wavelengthQuant, quant: { ...raw.wavelengthQuant.quant,
+          ...(canEditAnalyte ? { componentName: '' } : {}),
+          ...(editPoint1 ? { basePoint1WavelengthId: null } : {}),
+          ...(editPoint2 ? { basePoint2WavelengthId: null } : {}),
+        } },
       } : {}),
       ...(canEditSampleOptics ? {
         wavelengthRows: raw.wavelengthRows?.map(row => ({ ...row, input: '' })),
@@ -401,11 +416,17 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
         row.type === 'Sample' && row.id === working.rows[index]?.id && row.concentration !== working.rows[index].concentration
           ? { ...row, concentration: working.rows[index].concentration } : row) } };
       wavelengthDecimalText = patch.wavelengthDecimalText;
-    } else if (canEditAnalyte && configuration.methodType === 'WavelengthQuant' && configuration.quant && current.wavelengthQuant?.quant &&
-        current.wavelengthQuant.quant.componentName !== saved.wavelengthQuant?.quant?.componentName) {
+    }
+    const editAnalyte = canEditAnalyte && currentWave && currentWave.componentName !== savedWave?.componentName;
+    if ((editAnalyte || changedBaseline) && configuration.methodType === 'WavelengthQuant' &&
+        configuration.quant && current.wavelengthQuant) {
       const parsed = parseWavelengthQuant(current.wavelengthQuant, current.wavelengthRows ?? []);
       if (!parsed.quant || parsed.issues.length) return { reason: parsed.issues[0]?.message ?? copyScope };
-      configuration = { ...configuration, quant: { ...configuration.quant, componentName: parsed.quant.componentName } };
+      configuration = { ...configuration, quant: { ...configuration.quant,
+        ...(editAnalyte ? { componentName: parsed.quant.componentName } : {}),
+        ...(editPoint1 ? { basePoint1WavelengthId: parsed.quant.basePoint1WavelengthId } : {}),
+        ...(editPoint2 ? { basePoint2WavelengthId: parsed.quant.basePoint2WavelengthId } : {}),
+      } };
     }
     if (canEditScanSample && configuration.methodType === 'ScanningQuant' && template && working && !unchanged(template, working)) {
       configuration = { ...configuration, sampleTemplate: { ...template, rows: template.rows.map((row, index) =>
@@ -436,7 +457,8 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     }
     return { configuration, scanningQuantDecimalText: detail.scanningQuantDecimalText,
       wavelengthDecimalText, ...(changedSampleText ? { preparedSampleTextEditsVersion: 1 } : {}),
-      ...(changedDisplay ? { preparedSampleDisplayEditsVersion: 1 } : {}) };
+      ...(changedDisplay ? { preparedSampleDisplayEditsVersion: 1 } : {}),
+      ...(changedBaseline ? { preparedWaveDormantBaselineEditsVersion: 1 } : {}) };
   }
   if (template?.preparationMode === 'Concentration' || working?.preparationMode === 'Concentration') {
     if (detail?.methodId && base && detail.draftVersion >= 1 && !detail.archivedAtUtc && !state.conflict &&
@@ -2093,6 +2115,7 @@ export function createMethodEditorController(
         ...(parsed.scanningQuantDecimalText ? { scanningQuantDecimalText: parsed.scanningQuantDecimalText } : {}),
         ...(parsed.wavelengthDecimalText ? { wavelengthDecimalText: parsed.wavelengthDecimalText } : {}),
         ...(prepared?.preparedSampleDisplayEditsVersion ? { preparedSampleDisplayEditsVersion: prepared.preparedSampleDisplayEditsVersion } : {}),
+        ...(prepared?.preparedWaveDormantBaselineEditsVersion ? { preparedWaveDormantBaselineEditsVersion: prepared.preparedWaveDormantBaselineEditsVersion } : {}),
         ...(prepared?.preparedSampleTextEditsVersion ? { preparedSampleTextEditsVersion: prepared.preparedSampleTextEditsVersion } : {}),
         ...(prepared?.preparedCalibrationEdits ? { preparedCalibrationEdits: prepared.preparedCalibrationEdits } : {}),
         ...(prepared?.preparedCalibrationAppends ? { preparedCalibrationAppends: prepared.preparedCalibrationAppends } : {}),

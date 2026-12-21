@@ -5390,6 +5390,13 @@
               "integer"
             ],
             "format": "int32"
+          },
+          "preparedWaveDormantBaselineEditsVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         },
         "additionalProperties": false
@@ -6669,6 +6676,13 @@
             "format": "int32"
           },
           "quantPreparedSampleDisplayEditsVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "waveDormantBaselineEditsVersion": {
             "type": [
               "null",
               "integer"

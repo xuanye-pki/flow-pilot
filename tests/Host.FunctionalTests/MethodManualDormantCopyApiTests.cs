@@ -271,4 +271,95 @@ public sealed partial class MethodApiTests
             return sample;
         }
     }
+
+    [FolderDeleteAcceptanceTheory]
+    [InlineData("OnePoint")]
+    [InlineData("TwoPoint")]
+    public async Task ManualDormantWaveSaveAsRebindsOnlyExistingActiveBaselinePoints(string mode)
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = fixture.CreateClient();
+        EnableDilution(client);
+        var active = DilutedConfiguration(true, out _, out _);
+        var point1 = active["wavelengths"]![0]!["id"]!;
+        var point2 = active["wavelengths"]![1]!["id"]!;
+        active["calibration"]!["type"] = "SlopeIntercept";
+        active["calibration"]!["slope"] = "01.75000";
+        active["calibration"]!["intercept"] = "-000.12500";
+        active["quant"]!["baselineMode"] = mode;
+        active["quant"]!["basePoint1WavelengthId"] = point1.DeepClone();
+        active["quant"]!["basePoint2WavelengthId"] = mode == "TwoPoint" ? point2.DeepClone() : null;
+        using var seed = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Baseline source", configuration = active });
+        Assert.True(seed.StatusCode == HttpStatusCode.Created, await seed.Content.ReadAsStringAsync());
+        var initial = (await seed.Content.ReadFromJsonAsync<JsonObject>())!;
+        var sourceId = (Guid)initial["methodId"]!;
+        var manual = initial["configuration"]!.DeepClone();
+        manual["sampleTemplate"]!["preparationMode"] = "Concentration";
+        using var transition = await client.PutAsJsonAsync($"{MethodsUrl}/{sourceId}/draft", new
+            { expectedDraftVersion = 1, name = "Manual source", configuration = manual });
+        Assert.True(transition.StatusCode == HttpStatusCode.OK, await transition.Content.ReadAsStringAsync());
+        var source = (await transition.Content.ReadFromJsonAsync<JsonObject>())!;
+        var history = await fixture.ReadDraftVersionsAsync(sourceId);
+        client.DefaultRequestHeaders.Add(ManualDormantCopyHeader, "1");
+        var working = source["configuration"]!.DeepClone();
+        working["quant"]!["basePoint1WavelengthId"] = point2.DeepClone();
+        if (mode == "TwoPoint") working["quant"]!["basePoint2WavelengthId"] = point1.DeepClone();
+
+        JsonObject Copy(JsonNode config, Guid id, int? marker = 1, string operation = "SaveAs")
+        {
+            var payload = new JsonObject
+            {
+                ["requestId"] = id, ["name"] = "Detached baseline",
+                ["configuration"] = config.DeepClone(), ["wavelengthDecimalText"] = source["wavelengthDecimalText"]!.DeepClone(),
+                ["newFolder"] = new JsonObject { ["name"] = "Only after validation" },
+                ["origin"] = new JsonObject { ["operation"] = operation, ["sourceMethodId"] = sourceId, ["sourceDraftVersion"] = 2 },
+            };
+            if (marker is not null) payload["preparedWaveDormantBaselineEditsVersion"] = marker.Value;
+            return payload;
+        }
+        async Task<(int, int)> Counts() => (
+            (await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!.Count,
+            (await client.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!.Count);
+        var before = await Counts();
+        var modeChange = working.DeepClone();
+        modeChange["quant"]!["baselineMode"] = mode == "TwoPoint" ? "OnePoint" : "TwoPoint";
+        modeChange["quant"]!["basePoint2WavelengthId"] = point1.DeepClone();
+        var outsideScope = working.DeepClone();
+        outsideScope["sampleTemplate"]!["rows"]![0]!["dissolvedSolid"]!["weightMg"] = "123";
+        var unknown = working.DeepClone();
+        unknown["quant"]!["basePoint1WavelengthId"] = Guid.NewGuid();
+        var wrongPoint2 = working.DeepClone();
+        wrongPoint2["quant"]!["basePoint2WavelengthId"] = mode == "TwoPoint" ? JsonValue.Create(Guid.NewGuid()) : point1.DeepClone();
+        foreach (var request in new[] { Copy(working, Guid.NewGuid(), null), Copy(working, Guid.NewGuid(), 2),
+            Copy(working, Guid.NewGuid(), operation: "Clone"), Copy(manual, Guid.NewGuid()), Copy(modeChange, Guid.NewGuid()),
+            Copy(outsideScope, Guid.NewGuid()), Copy(unknown, Guid.NewGuid()), Copy(wrongPoint2, Guid.NewGuid()) })
+        {
+            using var invalid = await client.PostAsJsonAsync(MethodsUrl, request);
+            Assert.True(invalid.StatusCode == HttpStatusCode.BadRequest, await invalid.Content.ReadAsStringAsync());
+        }
+        Assert.Equal(before, await Counts());
+
+        var id = Guid.NewGuid();
+        var command = Copy(working, id);
+        using var saved = await client.PostAsJsonAsync(MethodsUrl, command);
+        Assert.True(saved.StatusCode == HttpStatusCode.Created, await saved.Content.ReadAsStringAsync());
+        var copy = (await saved.Content.ReadFromJsonAsync<JsonObject>())!;
+        var copyId = (Guid)copy["methodId"]!;
+        Assert.NotEqual(sourceId, copyId);
+        Assert.True(JsonNode.DeepEquals(working, copy["configuration"]));
+        using var replay = await client.PostAsJsonAsync(MethodsUrl, command);
+        Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
+        Assert.True(JsonNode.DeepEquals(copy, await replay.Content.ReadFromJsonAsync<JsonObject>()));
+        using var downgrade = await client.PostAsJsonAsync(MethodsUrl, Copy(working, id, null));
+        Assert.Equal(HttpStatusCode.Conflict, downgrade.StatusCode);
+        Assert.Equal((before.Item1 + 1, before.Item2 + 1), await Counts());
+
+        await fixture.StopAsync();
+        await using var reopened = await fixture.ReopenAsync();
+        using var fresh = reopened.CreateClient();
+        EnableDilution(fresh);
+        Assert.True(JsonNode.DeepEquals(copy, await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{copyId}")));
+        Assert.True(JsonNode.DeepEquals(source, await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{sourceId}")));
+        Assert.Equal(history, await reopened.ReadDraftVersionsAsync(sourceId));
+    }
 }
