@@ -463,6 +463,16 @@ describe('methodEditorStore', () => {
       return { source, sipper, accessories, sampleTemplate, configuration, wavelengthDecimalText, sipperDecimalText };
     }
 
+    it.each(['Lambda 365+', 'Lambda 45'])('preserves the verified disabled %s Sipper without weakening the precision gate', instrumentModel => {
+      const { source, sipper, configuration, accessories, sipperDecimalText } = fixture();
+      const disabled = { ...sipper, enabled: false };
+      const config = { ...configuration, instrumentModel, accessories: { ...accessories, sipper: disabled } };
+      const dormant = { ...source, configuration: config };
+      expect(readMethodLibraryClone(dormant)).toMatchObject({ configuration: config, sipperDecimalText });
+      expect(readMethodLibraryClone({ ...dormant, sipperDecimalText: undefined })).toBeUndefined();
+      expect(readMethodLibraryClone({ ...dormant, sipperDecimalText: { ...sipperDecimalText, fillSeconds: '3' } })).toBeUndefined();
+    });
+
     it('stages an independent exact copy and forwards the saved wavelength and Sipper inputs only after explicit save', async () => {
       const { source, sipper, configuration, wavelengthDecimalText, sipperDecimalText } = fixture();
       expect(readMethodLibraryClone({ ...source, configuration: { ...configuration, accessories: { sipper } } })).toBeDefined();
@@ -540,7 +550,7 @@ describe('methodEditorStore', () => {
         { ...source, archivedAtUtc: source.updatedAtUtc },
         withConfig({ instrumentModel: 'Lambda 365' }),
         withConfig({ schemaVersion: 2 }),
-        withAccessories({ ...accessories, sipper: { ...sipper, enabled: false } }),
+        withAccessories({ ...accessories, sipper: { ...sipper, enabled: false, fillSeconds: undefined } }),
         withAccessories({ ...accessories, sipper: { ...sipper, fillSeconds: undefined } }),
         { ...withAccessories({ sipper: { enabled: true } }), sipperDecimalText: undefined },
         withAccessories({ ...accessories, stirrer: { enabled: true, speed: 'Turbo' } }),

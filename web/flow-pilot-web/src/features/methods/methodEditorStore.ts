@@ -659,7 +659,8 @@ export function methodLibraryCloneUnavailableReason(type?: string, detail?: Wave
     key === 'enabled' || key === 'speed' || key === 'description') &&
     (stirrer.enabled === false ? stirrer.speed == null && stirrer.description == null
       : withPump && stirrer.enabled === true && ['Stop', 'Low', 'Medium', 'High'].includes(stirrer.speed ?? '')));
-  const exactProgramSipperShape = activeProgramSipper && configuration?.methodType === 'WavelengthProgram'
+  const exactProgramSipperShape = type === 'WavelengthProgram' && sipper != null
+    && typeof sipper.enabled === 'boolean' && configuration?.methodType === 'WavelengthProgram'
     && (withPump || configuration.instrumentModel === 'Lambda 45')
     && configuration.schemaVersion === 1 && detail?.acquisitionType === null
     && sipperTimings.every(value => value != null) && (!withPump || sipper.pumpSpeedRpm != null)

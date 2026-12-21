@@ -181,6 +181,58 @@ public sealed partial class MethodApiTests
     }
 
     [FolderDeleteAcceptanceFact]
+    public async Task DisabledWavelengthProgramSipperPreservesExactValuesAndCloneOriginAcrossRestart()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = ReceiptClient(fixture, "tenant-a");
+        const string firstPump = "25.0000000000000000000000001";
+        var settings = new JsonObject { ["enabled"] = true, ["flush"] = false,
+            ["fillSeconds"] = 2m, ["purgeSeconds"] = 3m, ["delaySeconds"] = 4m, ["pumpSpeedRpm"] = 25m };
+        var configuration = FluidicsProgram("Lambda 365+", settings, new JsonObject { ["enabled"] = false },
+            FluidicsRow(new JsonObject { ["fillSecondsOverride"] = "1.23000" }));
+        var first = new JsonObject { ["fillSeconds"] = "2.000000000000000000000000001",
+            ["purgeSeconds"] = "3.000000000000000000000000001", ["delaySeconds"] = "4.000000000000000000000000001", ["pumpSpeedRpm"] = firstPump };
+        var requestId = Guid.NewGuid();
+        object Create(JsonObject text) => new { requestId, name = "Exact Sipper", configuration, sipperDecimalText = text };
+        using var created = await client.PostAsJsonAsync(MethodsUrl, Create(first));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var v1 = (await created.Content.ReadFromJsonAsync<JsonObject>())!;
+        var id = v1["methodId"]!.GetValue<Guid>();
+        var url = MethodsUrl + "/" + id;
+        Assert.True(JsonNode.DeepEquals(first, v1["sipperDecimalText"]));
+        Task<HttpResponseMessage> Save(int version, JsonObject text) =>
+            client.PutAsJsonAsync(url + "/draft", new { expectedDraftVersion = version,
+                name = "Only rename, then edit pump", configuration, sipperDecimalText = text });
+        settings["enabled"] = false;
+        using var disabled = await Save(1, first);
+        Assert.Equal(HttpStatusCode.OK, disabled.StatusCode);
+        var v2 = (await disabled.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.True(JsonNode.DeepEquals(first, v2["sipperDecimalText"]));
+        await using var restarted = await fixture.ReopenAsync();
+        using var fresh = ReceiptClient(restarted, "tenant-a");
+        var reopened = (await fresh.GetFromJsonAsync<JsonObject>(url))!;
+        Assert.False((bool)reopened["configuration"]!["accessories"]!["sipper"]!["enabled"]!);
+        Assert.True(JsonNode.DeepEquals(first, reopened["sipperDecimalText"]));
+        using var clone = await fresh.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Dormant Sipper copy", configuration,
+            sipperDecimalText = first, origin = new { operation = "Clone", sourceMethodId = id, sourceDraftVersion = 2 },
+            newFolder = new { name = "Copied Sipper" } });
+        Assert.True(clone.StatusCode == HttpStatusCode.Created, await clone.Content.ReadAsStringAsync());
+        var copy = (await clone.Content.ReadFromJsonAsync<JsonObject>())!;
+        var copyId = copy["methodId"]!.GetValue<Guid>();
+        Assert.NotEqual(id, copyId);
+        Assert.True(JsonNode.DeepEquals(first, copy["sipperDecimalText"]));
+        Assert.False(copy["configuration"]!["accessories"]!["sipper"]!["enabled"]!.GetValue<bool>());
+        Assert.True(JsonNode.DeepEquals(v2["configuration"], copy["configuration"]));
+        Assert.Equal("Clone", (string?)copy["origin"]!["operation"]);
+        Assert.Equal(id, copy["origin"]!["sourceMethodId"]!.GetValue<Guid>());
+        Assert.Equal(2L, copy["origin"]!["sourceDraftVersion"]!.GetValue<long>());
+        await using var afterCopy = await restarted.ReopenAsync();
+        using var reopenedClient = ReceiptClient(afterCopy, "tenant-a");
+        Assert.True(JsonNode.DeepEquals(copy, await reopenedClient.GetFromJsonAsync<JsonObject>(MethodsUrl + "/" + copyId)));
+        Assert.True(JsonNode.DeepEquals(v2, await reopenedClient.GetFromJsonAsync<JsonObject>(url)));
+    }
+
+    [FolderDeleteAcceptanceFact]
     public async Task SipperDecimalTextPreservesRenameExactHistoryStaleAndReceipt()
     {
         await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
