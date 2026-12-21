@@ -37,6 +37,23 @@ describe('sample table presentation', () => {
   });
 
   it.each([
+    { preferences: [{ columnId: 'concentration', precisionMode: 'DecimalPlaces', digits: 1 }] },
+    { preferences: [{ columnId: 'type' }, { columnId: 'concentration' }] },
+    { preferences: [{ columnId: 'sampleId' }, { columnId: 'concentration' }] },
+  ] satisfies { preferences: NonNullable<SampleTemplate['display']>['columns'] }[])(
+    'retains both identity anchors when saved preferences list only part of the layout: %j', ({ preferences }) => {
+      const template = { ...makeTable(), display: { columns: preferences } };
+      const definitions = samplePasteColumns(template, true, false, [1, 2], 25);
+      const original = JSON.stringify(template);
+      const displayed = projectSampleColumns(definitions, template.display);
+      expect(displayed.map(({ id }) => id).slice(0, 5)).toEqual([
+        'sampleId', 'cell', 'targetTemperatureCOverride', 'type', 'concentration',
+      ]);
+      expect(JSON.stringify(template)).toBe(original);
+    },
+  );
+
+  it.each([
     ['9007199254740993.125', 3],
     ['-9007199254740993.125', 3],
     ['9007199254740993.125', 2],

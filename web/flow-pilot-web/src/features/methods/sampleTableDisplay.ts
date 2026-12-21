@@ -25,6 +25,17 @@ export function projectSampleColumns<T extends DisplayColumn>(
   const available = new Map(configurable.map((column) => [column.id, column]));
   const ranked: T[] = [];
   const hidden = new Set<string>();
+  // A partial preference list may specify formatting without an explicit layout.
+  // Keep the identity anchors in that case, but honor explicit legacy layouts.
+  const identityIds = ['sampleId', 'type'];
+  if (identityIds.some((id) => !display.columns.some((preference) => preference.columnId === id))) {
+    for (const id of identityIds) {
+      const column = available.get(id);
+      if (!column) continue;
+      ranked.push(column);
+      available.delete(id);
+    }
+  }
   for (const preference of display.columns) {
     const column = available.get(preference.columnId);
     if (!column) continue;
