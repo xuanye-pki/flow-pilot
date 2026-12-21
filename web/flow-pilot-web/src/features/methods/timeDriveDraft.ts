@@ -133,11 +133,12 @@ export function rateTime(raw: string) {
   return exact === null ? null : scaleDecimal(exact);
 }
 
-export function readRateWindow(startText: string, endText: string, schedule: TimeSchedule | null, minimum: number) {
+export function readRateWindow(startText: string, endText: string, schedule: TimeSchedule | null, minimum: number,
+  duration = schedule?.end) {
   const start = rateTime(startText), end = rateTime(endText);
   if (start === null || end === null || start < 0n || end < 0n) return { status: 'invalid-input' } as const;
-  if (schedule && start > schedule.end) return { status: 'start-outside' } as const;
-  if (end <= start || schedule && end > schedule.end) return { status: 'invalid-end' } as const;
+  if (duration !== undefined && start > duration) return { status: 'start-outside' } as const;
+  if (end <= start || duration !== undefined && end > duration) return { status: 'invalid-end' } as const;
   if (!schedule) return { status: 'no-schedule' } as const;
   // Neither a rounded UI thumb nor a synthetic interpolation is a scheduled point.
   const first = Number((start + schedule.step - 1n) / schedule.step);
@@ -181,6 +182,8 @@ export function readTimeDriveDraft(fields: TimeDriveFields, base: TimeDriveConfi
   const intervalSeconds = numeric('intervalSeconds', true, native ? 0.05 : 1, native ? 60 : 100);
   const responseSeconds = numeric('responseSeconds', true);
   const schedule = readTimeSchedule(fields, native);
+  const duration = scaled('durationSeconds');
+  const durationBound = duration !== null && duration > 0n ? duration : undefined;
   if (durationSeconds !== undefined && (durationSeconds <= 0 || intervalSeconds !== undefined && !schedule))
     error('durationSeconds', '时间序列必须包含 3–59,990 个采样点（含 0 s）。');
   if (responseSeconds !== undefined && (responseSeconds <= 0 || intervalSeconds !== undefined &&
@@ -217,12 +220,12 @@ export function readTimeDriveDraft(fields: TimeDriveFields, base: TimeDriveConfi
     };
 
     function window(start: TimeField, end: TimeField, minimum: number) {
-      const { status } = readRateWindow(fields.values[start], fields.values[end], schedule, minimum);
+      const { status } = readRateWindow(fields.values[start], fields.values[end], schedule, minimum, durationBound);
       if (status === 'start-outside') error(start, '起点必须位于本次采集时长内。');
       else if (status === 'invalid-end') {
-        const startBoundary = scaled(start), endBoundary = scaled(end), duration = scaled('durationSeconds');
-        const reversed = startBoundary !== null && endBoundary !== null && duration !== null && duration > 0n &&
-          endBoundary >= 0n && endBoundary <= startBoundary && startBoundary <= duration;
+        const startBoundary = scaled(start), endBoundary = scaled(end);
+        const reversed = startBoundary !== null && endBoundary !== null && durationBound !== undefined &&
+          endBoundary >= 0n && endBoundary <= startBoundary && startBoundary <= durationBound;
         error(reversed ? start : end, reversed ? '起点必须早于终点。' : '终点必须大于起点且不超过采集时长。');
       }
       else if (status === 'too-few')
@@ -231,7 +234,7 @@ export function readTimeDriveDraft(fields: TimeDriveFields, base: TimeDriveConfi
     if (active.slope) window('rate.startSeconds', 'rate.endSeconds', 2);
     if (active.baseline) window('rate.baselineStartSeconds', 'rate.baselineEndSeconds', 1);
     const endpointSeconds = active.manual ? scaled('rate.endpointSeconds') : null;
-    if (endpointSeconds !== null && schedule && endpointSeconds > schedule.end)
+    if (endpointSeconds !== null && durationBound !== undefined && endpointSeconds > durationBound)
       error('rate.endpointSeconds', '手动终点必须位于本次采集时长内。');
     if (active.substrate && rate.substrateExtinction === 0) error('rate.substrateExtinction', '消光系数必须大于 0。');
   }

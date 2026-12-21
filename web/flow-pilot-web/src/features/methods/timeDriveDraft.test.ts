@@ -92,6 +92,27 @@ describe('reconstructed TimeDrive validation', () => {
     }
   });
 
+  it.each(['0', '100'])('checks exact Rate bounds even when interval %s has no usable schedule', intervalSeconds => {
+    const outside = '120.00000000000000000001';
+    const input = raw(fields(), { durationSeconds: '120', intervalSeconds });
+    const rateIssues = (value: TimeDriveFields) => issues(value).filter(issue => issue.startsWith('configuration.rate.'));
+    expect(rateIssues(raw(input, { 'rate.startSeconds': outside, 'rate.endSeconds': '126' })))
+      .toEqual(['configuration.rate.startSeconds']);
+    expect(rateIssues(raw(input, { 'rate.startSeconds': '40', 'rate.endSeconds': outside })))
+      .toEqual(['configuration.rate.endSeconds']);
+    expect(rateIssues(raw(input, { 'rate.startSeconds': '40', 'rate.endSeconds': '120' }))).toEqual([]);
+    const baseline = { ...input, rateMode: 'Endpoint', endpointMode: 'BaselineCorrected' };
+    expect(rateIssues(raw(baseline, { 'rate.baselineEndSeconds': outside })))
+      .toEqual(['configuration.rate.baselineEndSeconds']);
+    const manual = { ...input, rateMode: 'Endpoint', endpointMode: 'Manual' };
+    const invalid = raw(manual, { 'rate.endpointSeconds': outside });
+    expect(rateIssues(invalid)).toEqual(['configuration.rate.endpointSeconds']);
+    expect(readTimeDriveDraft(invalid, timeDrive).decimalText)
+      .toContainEqual({ field: 'rate.endpointSeconds', text: outside });
+    expect(rateIssues(raw(manual, { 'rate.endpointSeconds': '120' }))).toEqual([]);
+    expect(rateIssues(raw(manual, { durationSeconds: '0', 'rate.endpointSeconds': outside }))).toEqual([]);
+  });
+
   it('distinguishes the requested span from the actual planned sample times', () => {
     const schedule = readTimeSchedule(raw(fields(), { durationSeconds: '33', intervalSeconds: '10' }), false);
     expect(readRateWindow('0.001', '33', schedule, 2)).toMatchObject({ status: 'valid', first: 1, last: 3, count: 3 });
