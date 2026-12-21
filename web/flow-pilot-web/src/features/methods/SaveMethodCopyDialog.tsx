@@ -17,6 +17,7 @@ interface Props {
   includePreparedCalibration?: boolean;
   includePreparedQuant?: boolean;
   includePreparedComposition?: boolean;
+  includePreparedStandardControl?: boolean;
   retryOriginal?: boolean;
   workingName: string;
   workingDescription: string;
@@ -26,7 +27,7 @@ interface Props {
   onSave: (input: SaveMethodCopyInput) => void;
 }
 
-export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, preparedSampleOnly, includePreparedCalibration, includePreparedQuant, includePreparedComposition, retryOriginal, workingName, workingDescription, busy, error, onClose, onSave }: Props) {
+export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, preparedSampleOnly, includePreparedCalibration, includePreparedQuant, includePreparedComposition, includePreparedStandardControl, retryOriginal, workingName, workingDescription, busy, error, onClose, onSave }: Props) {
   const retarget = firstSaveDestination !== undefined;
   const recovering = !retarget && retryOriginal;
   const [name, setName] = useState(`${workingName.trim().slice(0, 195)}_Copy`);
@@ -125,6 +126,7 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
           {includePreparedQuant && (includePreparedComposition
             ? ' 分析物名称、扫描端点或已有离散波长的修改也可与上述修改一起另存。'
             : ' 分析物名称、扫描端点或已有离散波长的修改也可以单独另存，不能与样品制备或校准修改合并。')}
+          {includePreparedStandardControl && ' 现有标准和质控的制备输入可与普通样品一起另存，但不能同时更改校准或定量字段。'}
         </Typography>}
         {attempted && error && <Alert severity="error">{error}</Alert>}
       </Stack>}

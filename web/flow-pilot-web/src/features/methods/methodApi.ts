@@ -197,11 +197,11 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
     moveMethod: async (methodId: string, folderId: string | null, expectedLibraryVersion: number): Promise<WavelengthScanMethodSummary> =>
       runMethodCommand(http.PUT('/api/methods/{methodId}/folder', { params: { path: { methodId } }, body: { folderId, expectedLibraryVersion } })),
     create: async (payload: CreateMethodPayload, onDirectPost?: (detail: WavelengthScanMethodDetail) => void,
-      compositionVersion?: 4): Promise<WavelengthScanMethodDetail> => {
+      preparedCopyVersion?: 4 | 5): Promise<WavelengthScanMethodDetail> => {
       const requiresPair = processingHasPeakThresholdPair(payload.configuration?.processing);
       if (requiresPair) await requirePeakThresholdCapability();
       const template = payload.configuration.sampleTemplate;
-      const headers = compositionVersion === 4 ? { ...methodEditorHeaders, 'X-FlowPilot-Prepared-Sample-Save-As': '4' }
+      const headers = preparedCopyVersion ? { ...methodEditorHeaders, 'X-FlowPilot-Prepared-Sample-Save-As': String(preparedCopyVersion) }
         : payload.origin?.operation === 'SaveAs' && hasSamplePreparation(template) && !isCleanManualConcentration(template)
         ? { ...methodEditorHeaders, 'X-FlowPilot-Prepared-Sample-Save-As': payload.preparedQuantEdits ? '3' : payload.preparedCalibrationEdits ? '2' : '1' }
         : methodEditorHeaders;

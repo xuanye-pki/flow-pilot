@@ -1393,6 +1393,74 @@ describe('methodEditorStore', () => {
     });
 
     it.each([
+      ['ScanningQuant', 'DissolvedSolid', 'Standard', true], ['WavelengthQuant', 'DissolvedAndDilution', 'Control', true],
+      ['WavelengthQuant', 'DissolvedSolid', 'Control', false], ['ScanningQuant', 'DissolvedAndDilution', 'Standard', false],
+    ] as const)('copies active %s/%s %s preparation (with Sample=%s) without changing calibration', async (type, mode, role, includeSample) => {
+      const { source, template, calibration, controller, api, create } = fixture(type, mode, true, 2);
+      const baseline = { ...await api.getCapabilities(), quantPreparedQuantFieldsSaveAsVersion: 3, quantPreparedCompositionSaveAsVersion: 4 };
+      const current = { ...baseline, quantPreparedStandardControlSaveAsVersion: 5 };
+      api.getCapabilities = vi.fn(async () => current);
+      const qc = { ...template.rows[0]!, id: crypto.randomUUID(), type: 'Control' as const, sampleId: 'Existing QC' };
+      const blank = { ...qc, id: crypto.randomUUID(), type: 'Blank' as const, sampleId: 'Existing Blank', dissolvedSolid: null };
+      template.rows = [...template.rows, qc, blank];
+      const select = role === 'Standard' ? template.rows[0]!.id : qc.id;
+      const replace = (table: SampleTemplate, addRole: boolean, sample: boolean): SampleTemplate => ({
+        ...table, rows: table.rows.map((row) => (addRole && row.id === select) || (sample && row.type === 'Sample') ? {
+          ...row, dissolvedSolid: { weightMg: '0019.25000', preparationVolumeMl: '05.00100',
+            ...(mode === 'DissolvedAndDilution' ? { dilution: { aliquotVolumeMl: '001.20000', finalVolumeMl: '07.25000' } } : {}) },
+        } : row),
+      });
+      const working = replace(template, true, includeSample);
+      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => baseline) });
+      await old.load();
+      old.setField('sampleTemplate', working);
+      expect(await old.saveMethodCopy(input)).toBeNull();
+      expect(old.store.getState().actionError).toContain('服务器不支持另存标准或质控');
+      expect(create).not.toHaveBeenCalled();
+
+      await controller.load();
+      const baseFields = controller.store.getState().fields;
+      controller.setField('sampleTemplate', working);
+      const existing = baseFields.calibration!;
+      controller.setField('calibration', setStandard(existing, existing.standards[1]!.rowId, { response: '5' }, true));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      controller.setField('calibration', { ...existing, standardLevel: '3.5' });
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      controller.setField('calibration', existing);
+      if (type === 'ScanningQuant') controller.setField('endWavelengthInput', '399');
+      else controller.setField('wavelengthRows', [{ ...baseFields.wavelengthRows![0]!, input: '575' }]);
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      controller.setField('endWavelengthInput', baseFields.endWavelengthInput);
+      controller.setField('wavelengthRows', baseFields.wavelengthRows);
+      controller.setField('sampleTemplate', { ...working, rows: working.rows.map(row => row.id === select
+        ? { ...row, dissolvedSolid: { ...row.dissolvedSolid!, preparationVolumeMl: '' } } : row) });
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      controller.setField('sampleTemplate', { ...working, rows: working.rows.map(row => row.id === blank.id
+        ? { ...row, dissolvedSolid: working.rows[0]!.dissolvedSolid } : row) });
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+
+      controller.setField('sampleTemplate', working);
+      create.mockRejectedValueOnce(new Error('response lost'));
+      expect(await controller.saveMethodCopy(input)).toBeNull();
+      const submitted = create.mock.calls[0]?.[0];
+      expect(create.mock.calls[0]?.slice(1)).toEqual([undefined, 5]);
+      expect(submitted).toMatchObject({ configuration: { ...source.configuration, sampleTemplate: working, calibration } });
+      expect(submitted).not.toHaveProperty('preparedCalibrationEdits');
+      expect(submitted).not.toHaveProperty('preparedQuantEdits');
+      const late = replace(template, false, true);
+      controller.setField('sampleTemplate', late);
+      expect(await controller.saveMethodCopy({ name: 'Do not use the later request', description: '', folderId: 'late' })).not.toBeNull();
+      expect(create.mock.calls[1]?.[0]).toBe(submitted);
+      expect(create.mock.calls[1]?.slice(1)).toEqual([undefined, 5]);
+      expect(controller.store.getState().fields.sampleTemplate).toBe(late);
+      expect(controller.session.closeState()).toBe('dirty');
+      expect(await controller.saveMethodCopy(input)).not.toBeNull();
+      expect(create.mock.calls[2]).toHaveLength(1); // Sample only retains V1.
+      expect(api.saveDraft).not.toHaveBeenCalled();
+    });
+
+    it.each([
       ['ScanningQuant', 'DissolvedSolid'], ['WavelengthQuant', 'DissolvedSolid'],
       ['ScanningQuant', 'DissolvedAndDilution'], ['WavelengthQuant', 'DissolvedAndDilution'],
     ] as const)('copies the exact applied ordinary sample edit for %s / %s', async (type, mode) => {

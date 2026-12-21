@@ -8,7 +8,7 @@ internal sealed partial class PostgresWavelengthScanMethods
     private static CreationDestination PrepareSampleOnlySaveAs(MethodDraftOrigin origin, MethodOriginSnapshot snapshot,
         MethodRow? current, MethodConfiguration saved, MethodConfiguration submitted, MethodPreparationSupport clientSupport,
         bool hasExactOptics, IReadOnlyList<MethodPreparedCalibrationEdit>? calibrationEdits, MethodPreparedQuantEdits? quantEdits,
-        bool allowComposition)
+        bool allowComposition, bool allowStandardControl)
     {
         if (current is null || current.ArchivedAtUtc is not null || current.LatestPublishedRevisionId is not null)
             return new(null, new(Conflict: new("MethodPreparedSaveAsSourceUnavailable",
@@ -31,11 +31,15 @@ internal sealed partial class PostgresWavelengthScanMethods
 
         var rows = template.Rows.ToArray();
         var changedSample = false;
+        var changedStandardControl = false;
         for (var i = 0; i < rows.Length; i++)
         {
             var row = rows[i];
             var edited = working.Rows[i];
-            if (row.Type != "Sample" || row.Id != edited.Id || Equals(row.DissolvedSolid, edited.DissolvedSolid)) continue;
+            if (row.Id != edited.Id || (allowStandardControl && row.Type != edited.Type) ||
+                Equals(row.DissolvedSolid, edited.DissolvedSolid)) continue;
+            var isStandardControl = row.Type is "Standard" or "Control";
+            if (row.Type != "Sample" && !(allowStandardControl && isStandardControl)) continue;
             if (quantEdits is not null && !allowComposition)
                 return InvalidDestination("preparedQuantEdits", "MethodPreparedQuantEditsCombinationUnavailable",
                     "暂不支持在同一次另存中同时提交定量和普通样品制备修改。");
@@ -47,13 +51,17 @@ internal sealed partial class PostgresWavelengthScanMethods
                 return InvalidDestination($"configuration.sampleTemplate.rows[{i}].dissolvedSolid",
                     "MethodPreparedSaveAsIncompleteSample", "请补全已编辑的普通样品制备输入后再另存。");
             rows[i] = row with { DissolvedSolid = preparation };
-            changedSample = true;
+            if (isStandardControl) changedStandardControl = true;
+            else changedSample = true;
         }
 
         // Reconstruct only the explicitly supported edits. Whole-config equality
         // rejects all other authored changes; storing the reconstruction preserves
         // original decimal scales, response order and explicit nulls.
         var exact = saved with { SampleTemplate = template with { Rows = rows } };
+        if (allowStandardControl && !changedStandardControl)
+            return InvalidDestination("configuration.sampleTemplate", "MethodPreparedStandardControlChangeRequired",
+                "至少修改一个现有标准或质控样品的当前制备输入后才能使用此另存。");
         if (allowComposition && !changedSample && calibrationEdits is null)
             return InvalidDestination("configuration", "MethodPreparedCompositionRequired",
                 "合并另存至少需要一项定量修改和一项普通样品制备或已有标准响应/排除状态的修改。");
@@ -76,6 +84,9 @@ internal sealed partial class PostgresWavelengthScanMethods
         if (JsonElement.DeepEquals(JsonSerializer.SerializeToElement(exact, JsonOptions),
             JsonSerializer.SerializeToElement(submitted, JsonOptions)))
             return new(null, ExactSource: exact);
+        if (allowStandardControl)
+            return InvalidDestination("configuration", "MethodPreparedStandardControlMismatch",
+                "另存只接受现有标准、质控和普通样品的当前制备输入，不能更改其他设置。");
         if (allowComposition)
             return InvalidDestination("configuration", "MethodPreparedCompositionMismatch",
                 "合并另存配置必须与来源及提交的普通样品、标准响应或定量修改一致。");

@@ -1299,6 +1299,7 @@ export function MethodEditorWorkspace({
         includePreparedCalibration={Boolean(preparedResponseCopyIds?.size)}
         includePreparedQuant={capabilities.quantPreparedQuantFieldsSaveAsVersion === 3}
         includePreparedComposition={capabilities.quantPreparedCompositionSaveAsVersion === 4}
+        includePreparedStandardControl={capabilities.quantPreparedStandardControlSaveAsVersion === 5}
         retryOriginal={controller.hasPendingPreparedSampleCopy()}
         workingName={fields.name} workingDescription={fields.description} busy={busy === 'saveAsNew'} error={state.actionError}
         onClose={() => setCopyOpen(false)} onSave={input => {

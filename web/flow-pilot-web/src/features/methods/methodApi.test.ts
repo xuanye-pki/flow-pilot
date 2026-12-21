@@ -124,6 +124,20 @@ describe('prepared calibration Save As negotiation', () => {
     expect(receipt?.headers.has(header)).toBe(false);
     expect(receipt?.url).toContain(`/api/methods/commands/create/${body.requestId}`);
   });
+
+  it('uses exact V5 opt-in for preparation-role edits without new body members or fallback', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(json(400, { code: 'MethodPreparedCopyUnavailable' }))
+      .mockResolvedValueOnce(json(201, { methodId: 'prepared-copy' }));
+    const api = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl }));
+    await expect(api.create(prepared, undefined, 5)).rejects.toMatchObject({ status: 400, code: 'MethodPreparedCopyUnavailable' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    await expect(api.create(prepared, undefined, 5)).resolves.toMatchObject({ methodId: 'prepared-copy' });
+    const requests = fetchImpl.mock.calls.map(([request]) => request as Request);
+    expect(requests.map(request => request.headers.get(header))).toEqual(['5', '5']);
+    expect(await requests[0]?.json()).toEqual(prepared);
+    expect(await requests[1]?.json()).toEqual(prepared);
+  });
 });
 
 describe('Peak Table threshold compatibility', () => {

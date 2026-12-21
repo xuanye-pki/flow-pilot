@@ -6540,6 +6540,13 @@
               "integer"
             ],
             "format": "int32"
+          },
+          "quantPreparedStandardControlSaveAsVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         }
       },

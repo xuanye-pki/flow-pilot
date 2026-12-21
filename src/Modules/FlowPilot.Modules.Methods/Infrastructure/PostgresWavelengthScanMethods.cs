@@ -302,6 +302,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             QuantManualConcentrationCopyVersion = 1,
             QuantPreparedQuantFieldsSaveAsVersion = 3,
             QuantPreparedCompositionSaveAsVersion = 4,
+            QuantPreparedStandardControlSaveAsVersion = 5,
         };
 
     public ReferenceScanProfile? GetReferenceScanProfile(string instrumentModel) =>
@@ -402,7 +403,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
     public async Task<CreateWavelengthScanMethodResult> CreateAsync(CreateMethodDraftRequest request, CancellationToken ct = default, string? updatedBy = null,
         MethodVerifiedPrincipal? principal = null, MethodPreparationSupport preparationSupport = MethodPreparationSupport.None,
         bool allowPeakThresholdPair = false, bool allowPreparedSampleSaveAs = false, bool allowPreparedCalibrationSaveAs = false,
-        bool allowPreparedQuantFieldsSaveAs = false)
+        bool allowPreparedQuantFieldsSaveAs = false, bool allowPreparedStandardControlSaveAs = false)
     {
         if (request.Configuration is { SampleTemplate: { } template } &&
             MethodSamplePreparationRules.ClientIssue(template, preparationSupport) is { } unsupported)
@@ -419,6 +420,11 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         var origin = request.Origin;
         var quantEdits = request.PreparedQuantEdits;
         var allowPreparedComposition = allowPreparedSampleSaveAs && allowPreparedCalibrationSaveAs && allowPreparedQuantFieldsSaveAs;
+        if (allowPreparedStandardControlSaveAs &&
+            (origin?.Operation != "SaveAs" || configuration is null || ClonePreparation(configuration) == MethodPreparationSupport.None ||
+             quantEdits is not null || request.PreparedCalibrationEdits is not null))
+            return new(Issues: [new("configuration", "MethodPreparedStandardControlCopyUnavailable",
+                "此另存仅带入样品制备输入，不能同时更改校准设置、响应或定量字段。")]);
         if (allowPreparedQuantFieldsSaveAs != (quantEdits is not null) ||
             (quantEdits is not null && (origin?.Operation != "SaveAs" || configuration is null ||
              ClonePreparation(configuration) == MethodPreparationSupport.None)))
@@ -444,9 +450,11 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             requestContent = new { Draft = requestContent, PreparedCalibrationEdits = explicitEdits };
         if (quantEdits is not null)
             requestContent = new { Draft = requestContent, PreparedQuantEdits = quantEdits };
-        // A V4 operation is not an older command with one intent removed.
+        // Later opt-ins must not match an older receipt with one intent removed.
         if (allowPreparedComposition)
             requestContent = new { Draft = requestContent, PreparedSaveAsVersion = 4 };
+        if (allowPreparedStandardControlSaveAs)
+            requestContent = new { Draft = requestContent, PreparedSaveAsVersion = 5 };
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
@@ -497,7 +505,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         };
         var destination = await PrepareCreationAsync(connection, transaction, request.FolderId, newFolder, origin,
             configuration, preparationSupport, allowPeakThresholdPair, allowPreparedSampleSaveAs, preparedCopyPrecision,
-            request.PreparedCalibrationEdits, quantEdits, allowPreparedComposition, ct);
+            request.PreparedCalibrationEdits, quantEdits, allowPreparedComposition, allowPreparedStandardControlSaveAs, ct);
         if (destination.Error is { } error) return error;
         configuration = destination.ExactSource ?? configuration;
 

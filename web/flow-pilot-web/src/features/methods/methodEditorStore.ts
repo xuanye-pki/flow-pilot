@@ -242,7 +242,7 @@ export const preparedSampleSaveAsRetryNotice =
 const preparedSampleSaveAsScope = '当前仅支持另存普通样品的制备输入。其他未保存的配置更改不能带入副本。';
 
 type PreparedSampleSaveAs = Pick<CreateMethodPayload, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText' |
-  'preparedCalibrationEdits' | 'preparedQuantEdits'> & { compositionVersion?: 4 };
+  'preparedCalibrationEdits' | 'preparedQuantEdits'> & { preparedCopyVersion?: 4 | 5 };
 type PreparedQuantPatch = Pick<PreparedSampleSaveAs, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText' | 'preparedQuantEdits'>;
 
 function preparedQuantPatch(base: ScanningQuantConfiguration | WavelengthQuantConfiguration, detail: EditableMethodDetail,
@@ -372,6 +372,7 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
 
   const rows = savedRows.slice();
   let changedSample = false;
+  let changedStandardControl = false;
   for (let index = 0; index < rows.length; index++) {
     const saved = rows[index]!;
     const edited = workingRows[index]!;
@@ -379,22 +380,30 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     const { dissolvedSolid: newPrep, ...editedFields } = edited;
     if (!unchanged(savedFields, editedFields)) return { reason: scope };
     if (unchanged(oldPrep, newPrep)) continue;
-    if (saved.type !== 'Sample' || (template.preparationMode === 'DissolvedSolid' && newPrep?.dilution != null))
+    const standardControl = saved.type === 'Standard' || saved.type === 'Control';
+    if ((!standardControl && saved.type !== 'Sample') || (template.preparationMode === 'DissolvedSolid' && newPrep?.dilution != null))
       return { reason: scope };
+    if (standardControl && capabilities.quantPreparedStandardControlSaveAsVersion !== 5)
+      return { reason: '当前服务器不支持另存标准或质控样品的制备修改。' };
     if (!newPrep?.weightMg?.trim() || !newPrep.preparationVolumeMl?.trim() ||
         (template.preparationMode === 'DissolvedAndDilution' &&
          (!newPrep.dilution?.aliquotVolumeMl?.trim() || !newPrep.dilution.finalVolumeMl?.trim())))
-      return { reason: '请补全已编辑的普通样品制备输入后再另存。' };
+      return { reason: standardControl ? '请补全已编辑标准或质控样品的制备输入后再另存。'
+        : '请补全已编辑的普通样品制备输入后再另存。' };
     rows[index] = { ...saved, dissolvedSolid: newPrep };
-    changedSample = true;
+    if (standardControl) changedStandardControl = true;
+    else changedSample = true;
   }
+  if (changedStandardControl && (quantPatch?.preparedQuantEdits || calibrationEdits !== undefined))
+    return { reason: '标准或质控样品的制备修改可与普通样品一起另存，但不能同时更改校准或定量字段。' };
   const composition = !!quantPatch?.preparedQuantEdits && (changedSample || calibrationEdits !== undefined);
   if (composition && capabilities.quantPreparedCompositionSaveAsVersion !== 4)
     return { reason: '当前服务器不支持同时另存定量修改与普通样品制备或标准响应修改。' };
   return { ...quantPatch, configuration: { ...(quantPatch?.configuration ?? base), sampleTemplate: { ...template, rows },
     ...(calibrationEdits ? { calibration } : {}) },
     ...(calibrationEdits ? { preparedCalibrationEdits: calibrationEdits } : {}),
-    ...(composition ? { compositionVersion: 4 as const } : {}),
+    ...(changedStandardControl ? { preparedCopyVersion: 5 as const }
+      : composition ? { preparedCopyVersion: 4 as const } : {}),
     ...(quantPatch ? {} : base.methodType === 'ScanningQuant' ? { scanningQuantDecimalText: detail.scanningQuantDecimalText }
       : { wavelengthDecimalText: detail.wavelengthDecimalText }) };
 }
@@ -941,7 +950,7 @@ export function createMethodEditorController(
   let methodId = typeof target === 'string' ? target : '';
   let pendingPublication: { methodId: string; draftVersion: number; requestId: string } | undefined;
   let pendingFirstSave: { payload: CreateMethodPayload; editSeq: number } | undefined;
-  let pendingOrdinaryCopy: { payload: CreateMethodPayload; compositionVersion?: 4 } | undefined;
+  let pendingOrdinaryCopy: { payload: CreateMethodPayload; preparedCopyVersion?: 4 | 5 } | undefined;
   let pendingSaveAs: { payload: CreateMethodPayload; editSeq: number; base: EditableMethodDetail } | undefined;
   let inlineEdit: { commit: () => void } | undefined;
   let blockedLocalSave: MethodValidationResult | undefined;
@@ -1873,13 +1882,13 @@ export function createMethodEditorController(
       };
       pendingOrdinaryCopy = {
         payload: prepared || isCleanManualConcentration(configuration.sampleTemplate) ? structuredClone(copy) : copy,
-        compositionVersion: prepared?.compositionVersion,
+        preparedCopyVersion: prepared?.preparedCopyVersion,
       };
     }
-    const { payload: submitted, compositionVersion } = pendingOrdinaryCopy;
+    const { payload: submitted, preparedCopyVersion } = pendingOrdinaryCopy;
     store.setState({ busy: 'saveAsNew', actionError: '', actionNotice: '' });
     try {
-      const created = await (compositionVersion === 4 ? api.create(submitted, undefined, compositionVersion) : api.create(submitted));
+      const created = await (preparedCopyVersion ? api.create(submitted, undefined, preparedCopyVersion) : api.create(submitted));
       pendingOrdinaryCopy = undefined;
       rememberFolder(created.folderId ?? null);
       store.setState({ actionNotice: `已另存为「${created.name}」。原方法与未保存的工作副本未改变。` });
