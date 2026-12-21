@@ -1,10 +1,12 @@
 import type { components } from '../../infrastructure/http/generated/schema';
+import { compareNumberDrafts, parseNumberDraft } from '../../shared/ui/inputs/numberDraft';
 import type { SampleTemplate } from './methodSampleTemplate';
 
 export type SampleColumnDisplay = components['schemas']['MethodSampleColumnDisplay'];
 export type SampleTableDisplay = components['schemas']['MethodSampleTableDisplay'];
 
 const fixedDisplayIds = new Set(['sampleId', 'type', 'description', 'comments', 'concentration', 'factor']);
+const decimalDisplayRules = { allowScientificNotation: true };
 type DisplayColumn = { id: string; custom?: boolean; numeric?: boolean; required?: boolean };
 
 export function configurableSampleColumn(column: DisplayColumn) {
@@ -41,7 +43,16 @@ export function displaySampleNumber(raw: string, preference?: SampleColumnDispla
   const number = Number(raw);
   const { precisionMode, digits } = preference;
   if (!Number.isFinite(number) || !Number.isInteger(digits) || digits == null || digits > 9) return raw;
-  if (precisionMode === 'DecimalPlaces' && digits >= 0) return number.toFixed(digits);
+  if (precisionMode === 'DecimalPlaces' && digits >= 0) {
+    const fixed = number.toFixed(digits);
+    const literal = raw.replace(/\.(?=[eE]|$)/u, ''); // Also accept the renderer's existing "1." and "1.e2".
+    const parsed = parseNumberDraft(literal, decimalDisplayRules);
+    if (parsed.status !== 'valid') return raw;
+    // If no significant digits are removed, the rendered value itself must be exact.
+    // Otherwise keep legacy rounding only when the JS value round-trips to the supplied decimal.
+    const noRounding = parsed.decimal.digits.length <= parsed.decimal.order + digits + 1;
+    return compareNumberDrafts(literal, noRounding ? fixed : String(number), decimalDisplayRules) === 0 ? fixed : raw;
+  }
   if (precisionMode === 'SignificantFigures' && digits >= 1) return number.toPrecision(digits);
   return raw;
 }
