@@ -320,6 +320,48 @@ function createStubAcquisitionClients(): { apiClient: FlowPilotApiClient; realti
 }
 
 describe('Method Library and Editor Workspaces', () => {
+  it('shows why report output is unavailable without editing or writing the method draft', async () => {
+    const user = userEvent.setup();
+    const { api, methods } = createFakeMethodServer();
+    const name = 'Output availability QA';
+    const saved = await api.create({
+      requestId: crypto.randomUUID(), name,
+      configuration: scanConfiguration({
+        startWavelengthNm: 600, endWavelengthNm: 400, intervalNm: 1, scanSpeedCode: 7,
+        measurementMode: 'Absorbance', slitBandwidthNm: 2, uvLampEnabled: true,
+        visibleLampEnabled: true, lampSwitchWavelengthNm: 340,
+      }),
+    });
+    vi.mocked(api.create).mockClear();
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+
+    await user.click(screen.getByRole('button', { name: '打开 方法库' }));
+    await user.click(await screen.findByRole('button', { name: '打开 ' + name }));
+    const editor = within(await screen.findByRole('tabpanel', { name }));
+    const nav = within(editor.getByRole('navigation', { name: '方法配置分区' }));
+    const section = nav.getByRole('button', { name: /^输出与选项$/u });
+    await user.click(section);
+    expect(section).toHaveAttribute('aria-current', 'true');
+
+    const output = within(editor.getByRole('region', { name: '报告与归档' }));
+    expect(output.getByRole('status')).toHaveTextContent(/报告模板目录和交付服务尚未接入/u);
+    expect(output.getByText(/报告模板版本、打印或导出频率、打印到数据库/u)).toBeVisible();
+    expect(output.getByText(/保存方法草稿不会生成或交付报告/u)).toBeVisible();
+    for (const role of ['combobox', 'checkbox', 'button', 'textbox']) {
+      expect(output.queryByRole(role)).not.toBeInTheDocument();
+    }
+
+    expect(editor.getByRole('button', { name: '保存草稿' })).toBeDisabled();
+    expect(editor.getByRole('button', { name: '撤销' })).toBeDisabled();
+    await user.click(nav.getByRole('button', { name: '样品信息' }));
+    expect(editor.queryByRole('region', { name: '报告与归档' })).not.toBeInTheDocument();
+    await user.click(section);
+    expect(editor.getByRole('region', { name: '报告与归档' })).toBeVisible();
+    expect(api.create).not.toHaveBeenCalled();
+    expect(api.saveDraft).not.toHaveBeenCalled();
+    expect(methods.get(saved.methodId)).toEqual(saved);
+  });
+
   it('opens Scan baseline settings from navigation or an issue and clears both switches in energy mode as one edit', async () => {
     const user = userEvent.setup();
     const { api } = createFakeMethodServer();

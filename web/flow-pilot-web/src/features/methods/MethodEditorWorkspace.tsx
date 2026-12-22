@@ -72,7 +72,7 @@ import { WavelengthQuantSection } from './WavelengthQuantSection';
 import { calibrationFields, calibrationSection, needsPreparedResponseProjection } from './calibrationDraft';
 import { CalibrationModel, MethodCalibrationSection } from './MethodCalibrationSection';
 
-type EditorSection = 'general' | 'acquisition' | 'ramp' | 'rate' | 'quant' | 'calibration' | 'samples' | 'accessories' | 'corrections' | 'history' | ChainKey;
+type EditorSection = 'general' | 'acquisition' | 'ramp' | 'rate' | 'quant' | 'calibration' | 'samples' | 'accessories' | 'corrections' | 'output' | 'history' | ChainKey;
 type AccessoryPane = 'holder' | 'sampler' | 'temperature' | 'fluidics';
 
 function accessoryPaneForIssue(path: string): AccessoryPane | undefined {
@@ -855,6 +855,15 @@ export function MethodEditorWorkspace({
           >
             {label}{issueBadge(key)}
           </Button>)}
+          <Button
+            variant={section === 'output' ? 'outlined' : 'text'}
+            aria-current={section === 'output' ? 'true' : undefined}
+            color={section === 'output' ? 'primary' : 'inherit'}
+            sx={{ justifyContent: 'flex-start' }}
+            onClick={() => { setEntityLocate(undefined); setSection('output'); }}
+          >
+            输出与选项
+          </Button>
           <Divider sx={{ my: 0.75, display: { xs: 'none', sm: 'block' } }} />
           <Typography variant="caption" color="text.secondary" sx={{ px: 1, py: 0.5, display: { xs: 'none', sm: 'block' } }}>
             修订管理
@@ -1119,6 +1128,17 @@ export function MethodEditorWorkspace({
                   <Alert severity="info">校正资源尚未接入。暂不能选择基线来源、导入已有基线或设置有效期。</Alert>
                 </FormSection>
               </Stack>
+            )}
+
+            {section === 'output' && (
+              <FormSection title="报告与归档">
+                <Stack spacing={1}>
+                  <Alert severity="info" role="status">
+                    报告模板目录和交付服务尚未接入。报告模板版本、打印或导出频率、打印到数据库暂不可配置。
+                  </Alert>
+                  <Typography variant="body2" color="text.secondary">保存方法草稿不会生成或交付报告。</Typography>
+                </Stack>
+              </FormSection>
             )}
 
             {section === 'samples' && (
