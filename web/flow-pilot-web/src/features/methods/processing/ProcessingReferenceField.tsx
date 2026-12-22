@@ -27,6 +27,12 @@ export function ProcessingReferenceField({ params, ports, onPin, error }: {
   const pending = useRef<AbortController | undefined>(undefined);
   const pinned = referenceFields.every(key => Boolean(params[key]));
   const nextOffset = page?.nextOffset;
+  const choices = (page?.sources ?? []).map(item => ({
+    id: item.acquisitionId,
+    caption: `${item.label} · ${new Date(item.createdAtUtc).toLocaleString()}`,
+  }));
+  const captionCounts = new Map<string, number>();
+  for (const { caption } of choices) captionCounts.set(caption, (captionCounts.get(caption) ?? 0) + 1);
 
   // Workbench Activity preserves state but disconnects effects for hidden documents.
   useLayoutEffect(() => {
@@ -109,8 +115,13 @@ export function ProcessingReferenceField({ params, ports, onPin, error }: {
           slotProps={{ select: { SelectDisplayProps: { tabIndex: 0, 'data-processing-field': 'parameters.referenceAcquisitionId' } as React.HTMLAttributes<HTMLDivElement> } }}
           onChange={event => inspect(event.target.value)}>
           <MenuItem value="" disabled>Select…</MenuItem>
-          {page.sources.map(item => <MenuItem key={item.acquisitionId} value={item.acquisitionId} sx={{ whiteSpace: 'normal' }}>
-            {item.label} · {new Date(item.createdAtUtc).toLocaleString()}
+          {choices.map(({ caption, id }) => <MenuItem key={id} value={id} sx={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+            {(captionCounts.get(caption) ?? 0) > 1 ? <span>
+              {caption}
+              <Typography component="span" variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                Acquisition ID: {id}
+              </Typography>
+            </span> : caption}
           </MenuItem>)}
         </TextField>
         <Button size="small" variant="outlined" disabled={loading || !candidate || candidate.referenceAcquisitionId !== chosen}
