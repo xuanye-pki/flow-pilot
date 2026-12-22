@@ -16,9 +16,10 @@ See [A3](a3-external-contracts.md) for unverified external contracts.
 
 Reference ordinates and final ordinates round to five places, matching the pinned
 preview precision; [golden cases](../../tests/fixtures/spectral-reference-preview.json)
-use exact expected displayed values for the listed simple vectors. Floating-point
-midpoint cases may differ by one displayed quantum from JavaScript binary formatting;
-this is not an approved tolerance for formal calculations. Running the pinned
+use exact expected displayed values for the listed simple vectors. A floating-point
+midpoint may differ by one displayed quantum **per rounding** from JavaScript binary
+formatting; a later multiplication can amplify that difference. This is not an approved
+tolerance for formal calculations. Running the pinned
 linear lookup with reference points (1100, 0) and (1200, 10000) returns the
 endpoint values for queries 1099.9999995 and 1200.0000005. At the represented
 epsilon boundaries 1099.999999 and 1200.000001, the binary subtraction lands just
@@ -33,9 +34,9 @@ real batch identity or Equation vector alignment (#42).
   Scientific Data within the same isolated database. It verifies a saved processing
   revision, output and pin after restarting ASP.NET, missing/changed/damaged input
   rejection, unchanged original file bytes, and no formal calculation writes.
-  The same six named synthetic refusal vectors drive the pure kernel and the
+  The same seven named synthetic refusal vectors drive the pure kernel and the
   restarted HTTP path: zero and below-minimum scalar divisors, spectrum division,
-  absent Difference reference, X-unit mismatch, and an endpoint outside epsilon.
+  absent Difference reference, X- and Y-unit mismatches, and an endpoint outside epsilon.
   The HTTP path preserves raw points and returns an issue at the exact step,
   with neither derived output nor reference-use evidence. Separate storage
   cases cover a missing digest, missing acquisition, wrong artifact/format/digest,
@@ -44,6 +45,36 @@ real batch identity or Equation vector alignment (#42).
   harness providing the exact fresh `*_spectral_preview` database.
 - Preview remains separate from publishing, instrument execution, file parsing,
   batch acquisition mapping, and approved scientific result generation.
+
+### Ordered chain with two sealed references
+
+The shared fixture also uses two references with the same display label and different immutable
+artifact IDs and digests. On the descending sample grid (220, 210, 200 nm), the chain
+`(Sample − 2 × Reference 1) × 2 − Reference 2` gives `[5.75, 3, 2.25] A`. Previewing
+through the multiply step gives `[6, 4, 4] A` and only the first reference's evidence.
+Moving the second reference subtraction before the multiply and the first after it changes
+the result to `[8.5, 4, 1.5] A`. These exact displayed values also follow from invoking
+the pinned UV-Touch step engine with the same three input traces.
+
+In the guarded restart test, a stale pin at the last step does not affect the earlier
+prefix; final-chain preview rejects at that step with the original spectrum and no
+derived output or successful reference evidence. A new Server reads back the saved
+step order, IDs and both full pins from the original processing revision and repeats
+the result, with all three sealed files byte-identical. These are one-sample
+storage and calculation fixtures, not sample-row alignment, production custody,
+or acquisition evidence.
+
+A Chromium comparison also used identical aligned inputs from a 141-point Scan UI
+fixture. The managed .sp carries IEEE binary64 ordinates and coordinates and the
+recorded-browser response reproduced the raw point array exactly. At 210.1429 nm,
+the first aligned reference is 1.00715 A in Flow and 1.00714 A in pinned UV-Touch.
+The subtraction factor ×2 and the following scalar ×2 turn that one-quantum difference
+into 0.00004 A, the maximum observed for both prefix and final output on this
+fixture. As a conservative fixture check, each independent five-place rounding
+can contribute one quantum: the prefix bound is `2 × (2 + 1) + 1 = 7` quanta
+and final adds at most two (last reference alignment and output rounding).
+This documents the observed preview difference only; it adds no runtime or
+formal-calculation tolerance.
 
 ### 浏览更早的参考谱
 

@@ -166,6 +166,8 @@ public sealed partial class MethodAcquisitionEndToEndTests
             countConnection, ChunkPoints(sharedRaw), "F5 shared refusal sample", (220, 200, 10));
         var sharedRawPath = $"/api/acquisitions/{sharedAcquisition:D}/sp";
         var sharedBytes = await client.GetByteArrayAsync(sharedRawPath);
+        var orderedReferences = await ExerciseOrderedReferencePreviewAsync(
+            app, client, countConnection, referenceFixture, sharedAcquisition);
         var sharedRefusals = new List<(Guid StepId, string Type, string Code, Dictionary<string, string> Parameters)>();
         (Guid Id, Dictionary<string, string> Pin)? transmissionReference = null;
         foreach (var item in referenceFixture["negativeVectors"]!.AsArray())
@@ -508,6 +510,7 @@ public sealed partial class MethodAcquisitionEndToEndTests
             AssertReferenceFailure(refusal, code, stepId, sharedRaw);
         }
         Assert.Equal(sharedBytes, await newClient.GetByteArrayAsync(sharedRawPath));
+        await AssertOrderedReferencePreviewAfterRestartAsync(newClient, orderedReferences);
         Assert.True(JsonNode.DeepEquals(transmission, await ReadPreviewAsync(newClient, transmissionSteps, sourceId: transmissionId)));
         Assert.Equal(transmissionBytes, await newClient.GetByteArrayAsync(transmissionPath));
         Assert.Equal(transmissionRefBytes, await newClient.GetByteArrayAsync(transmissionRefPath));

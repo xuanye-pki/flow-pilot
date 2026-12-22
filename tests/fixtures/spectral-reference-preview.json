@@ -10,6 +10,17 @@
     {"type":"Arithmetic","parameters":{"operator":"*","value":"0.5"},"expected":[3,2,1.5]},
     {"type":"Arithmetic","parameters":{"operator":"/","value":"2"},"expected":[3,2,1.5]}
   ],
+  "orderedChain": {
+    "secondReference": [{"x":220,"y":0.25},{"x":210,"y":1},{"x":200,"y":1.75}],
+    "steps": [
+      {"id":"00000000-0000-4000-8000-000000000410","type":"Difference","enabled":true,"dependsOn":[],"parameters":{"autoFactor":"false","factor":"2"}},
+      {"id":"00000000-0000-4000-8000-000000000411","type":"Arithmetic","enabled":true,"dependsOn":[],"parameters":{"operand":"Constant","operator":"*","value":"2"}},
+      {"id":"00000000-0000-4000-8000-000000000412","type":"Arithmetic","enabled":true,"dependsOn":[],"parameters":{"operand":"Reference","operator":"-"}}
+    ],
+    "prefixExpected": [6,4,4],
+    "finalExpected": [5.75,3,2.25],
+    "reorderedExpected": [8.5,4,1.5]
+  },
   "negativeVectors": [
     {"name":"scalar-division-zero","stepId":"00000000-0000-4000-8000-000000000401","type":"Arithmetic","parameters":{"operator":"/","value":"0"},"code":"PreviewDivideByZero"},
     {"name":"scalar-division-below-minimum-magnitude","stepId":"00000000-0000-4000-8000-000000000402","type":"Arithmetic","parameters":{"operator":"/","value":"0.0000005"},"code":"PreviewInvalidParameter"},

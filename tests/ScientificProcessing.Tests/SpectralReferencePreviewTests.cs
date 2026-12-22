@@ -113,6 +113,46 @@ public sealed class SpectralReferencePreviewTests
         Assert.Equal(new[] { -.0001, 10000.0001 }, roundedBoundary.Output!.Select(point => point.Y!.Value));
     }
 
+    [Fact]
+    public void ReferenceChainUsesTheRunningSignalAndDiscardsEvidenceOnFailure()
+    {
+        var chain = Cases.OrderedChain;
+        var first = chain.Steps[0];
+        var scale = chain.Steps[1];
+        var last = chain.Steps[2];
+        var references = new Dictionary<Guid, SpectralPreviewReferenceInput>
+        {
+            [first.Id] = new(new("nm", "A", Cases.Reference)),
+            [last.Id] = new(new("nm", "A", chain.SecondReference)),
+        };
+        SpectralPreviewResult Preview(IReadOnlyList<SpectralPreviewStep> sequence, Guid? through = null) =>
+            SpectralFilterPreview.Calculate(Cases.Sample, sequence, through, xUnit: "nm", yUnit: "A", references: references);
+
+        var prefix = Preview(chain.Steps, scale.Id);
+        AssertOutput(prefix, chain.PrefixExpected);
+        Assert.Equal(new SpectralPreviewReferenceUse(first.Id, 2), Assert.Single(prefix.ReferenceUses!));
+
+        var final = Preview(chain.Steps);
+        AssertOutput(final, chain.FinalExpected);
+        Assert.Equal(new SpectralPreviewReferenceUse[] { new(first.Id, 2), new(last.Id, null) }, final.ReferenceUses);
+
+        var reordered = Preview([last, scale, first]);
+        AssertOutput(reordered, chain.ReorderedExpected);
+        Assert.Equal(new SpectralPreviewReferenceUse[] { new(last.Id, null), new(first.Id, 2) }, reordered.ReferenceUses);
+
+        references[last.Id] = new(new("nm", "%T", chain.SecondReference));
+        AssertOutput(Preview(chain.Steps, scale.Id), chain.PrefixExpected);
+        AssertFailure(Preview(chain.Steps), "PreviewReferenceUnitMismatch", last);
+
+        static void AssertOutput(SpectralPreviewResult result, IReadOnlyList<double> expected)
+        {
+            Assert.Null(result.Issue);
+            Assert.True(result.RawOverlayCompatible);
+            Assert.Equal(expected, result.Output!.Select(point => point.Y!.Value));
+            Assert.Equal(Cases.Sample.Select(point => point.X), result.Output!.Select(point => point.X));
+        }
+    }
+
     private static SpectralPreviewStep Step(string type, Dictionary<string, string> parameters) =>
         new(Guid.NewGuid(), type, true, [], parameters);
 
@@ -130,7 +170,10 @@ public sealed class SpectralReferencePreviewTests
     }
 
     private sealed record Fixture(IReadOnlyList<SpectralPreviewPoint> Sample, IReadOnlyList<SpectralPreviewPoint> Reference,
-        IReadOnlyList<Vector> Vectors, IReadOnlyList<NegativeVector> NegativeVectors);
+        IReadOnlyList<Vector> Vectors, IReadOnlyList<NegativeVector> NegativeVectors, OrderedChain OrderedChain);
+    private sealed record OrderedChain(IReadOnlyList<SpectralPreviewPoint> SecondReference,
+        IReadOnlyList<SpectralPreviewStep> Steps, IReadOnlyList<double> PrefixExpected, IReadOnlyList<double> FinalExpected,
+        IReadOnlyList<double> ReorderedExpected);
     private sealed record NegativeVector(string Name, Guid StepId, string Type, Dictionary<string, string> Parameters,
         ReferenceInput? Reference, string Code);
     private sealed record ReferenceInput(string XUnit, IReadOnlyList<SpectralPreviewPoint> Points, string? YUnit = null);
