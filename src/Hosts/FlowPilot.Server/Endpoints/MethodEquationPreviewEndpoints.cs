@@ -64,7 +64,7 @@ internal static class MethodEquationPreviewEndpoints
             // Geometry uses the shared validated trace. It refuses non-positive or non-monotonic coordinates
             // without sorting, dropping bad points, or loading a different source.
             return Results.Ok(MethodEquationPreview.EvaluateSpectrum(formula, name, body.YUnit,
-                points.Select(p => new SpectralPreviewPoint(p.X, p.Y)).ToArray()));
+                points.Select(p => new SpectralPreviewPoint(p.X, p.Y)).ToArray(), body.PreferDiscreteWavelengths));
         }
         catch (JsonException)
         {
@@ -135,7 +135,8 @@ internal static class MethodEquationPreviewEndpoints
         [property: JsonRequired, StringLength(MethodEquationDefinition.MaxTextLength)] string Formula,
         [property: JsonRequired, StringLength(MethodEquationDefinition.MaxNameLength, MinimumLength = 1)] string OperandName,
         [property: JsonRequired] string YUnit,
-        [property: JsonRequired, MinLength(1), MaxLength(MaxSpectrumPoints)] IReadOnlyList<EquationSpectrumPreviewPoint> Points);
+        [property: JsonRequired, MinLength(1), MaxLength(MaxSpectrumPoints)] IReadOnlyList<EquationSpectrumPreviewPoint> Points,
+        bool PreferDiscreteWavelengths = false);
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record EquationSpectrumPreviewPoint(

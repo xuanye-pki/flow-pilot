@@ -8,13 +8,29 @@ internal static class NumericMethodEquation
 {
     private const double WavelengthWindowTolerance = 1e-6;
 
+    // The reference scans its discrete table in insertion order; retain the first on a tie.
+    private static double? ReadDiscreteOrdinate(IReadOnlyList<SpectralPreviewPoint> points, double wavelength)
+    {
+        double? ordinate = null;
+        var distance = double.PositiveInfinity;
+        foreach (var point in points)
+        {
+            var next = Math.Abs(point.X - wavelength);
+            if (next > 0.5 || next >= distance) continue;
+            distance = next;
+            ordinate = point.Y;
+            if (distance == 0) break;
+        }
+        return ordinate;
+    }
+
     public static EquationPreviewResult Evaluate(string formula, IReadOnlyList<EquationPreviewInput> inputs) =>
         Evaluate(formula, tree => Calculate(tree, inputs.ToDictionary(input => input.Name, StringComparer.OrdinalIgnoreCase)));
 
     // Explicit spectrum only. The numeric API and its public catalogue cannot dispatch spectra.
     internal static EquationPreviewResult EvaluateGeometry(string formula, string operandName, string datasetName,
-        SpectralPreviewReference input) =>
-        Evaluate(formula, tree => CalculateGeometry(tree, operandName, datasetName, input), geometry: true);
+        SpectralPreviewReference input, bool preferDiscreteWavelengths = false) =>
+        Evaluate(formula, tree => CalculateGeometry(tree, operandName, datasetName, input, preferDiscreteWavelengths), geometry: true);
 
     private static EquationPreviewResult Evaluate(string formula, Func<Node, Value> calculate, bool geometry = false)
     {
@@ -80,7 +96,8 @@ internal static class NumericMethodEquation
             : Finite(result, at);
     }
 
-    private static Value CalculateGeometry(Node tree, string operandName, string datasetName, SpectralPreviewReference input)
+    private static Value CalculateGeometry(Node tree, string operandName, string datasetName, SpectralPreviewReference input,
+        bool preferDiscreteWavelengths)
     {
         if (tree is not Call call || !NumericEquationCatalog.ByName.TryGetValue(call.Name, out var function) ||
             function.Name is not ("Npts" or "Start" or "End" or "Interval" or "Yval" or "Index" or "Ymax" or "Ymin" or "XYmax" or "XYmin" or
@@ -176,7 +193,8 @@ internal static class NumericMethodEquation
                     throw Error(widthArg.Span, "SpectrumYShiftWidthLiteralRequired", "Enter a numeric window width in nm.");
                 if (width != 0) return ReadLocalMean(x, Math.Abs(width), widthArg.Span, input.YUnit, points);
             }
-            var y = SpectralFilters.ReadContinuousOrdinate(points, x, allowLegacyBoundaryInterpolation: false);
+            var y = (preferDiscreteWavelengths ? ReadDiscreteOrdinate(points, x) : null) ??
+                SpectralFilters.ReadContinuousOrdinate(points, x, allowLegacyBoundaryInterpolation: false);
             return new(null, input.YUnit, false, y is { } sampled ? Finite(sampled, coordinate.Span) :
                 new(null, coordinate.Span.Issue("SpectrumWavelengthOutsideRange", "The wavelength is outside the supplied spectrum.")));
         }
