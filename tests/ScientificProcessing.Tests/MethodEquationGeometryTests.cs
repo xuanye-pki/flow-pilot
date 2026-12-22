@@ -152,7 +152,8 @@ public sealed class MethodEquationGeometryTests
         Refuses("MetaD([curve], [start])", one, "Invalid", "SpectrumGeometryMetadataLiteralRequired", 15, 7);
         Refuses("MetaD([curve], 'start)", one, "Invalid", "UnterminatedMetadataKey", 15, 7);
         Refuses("MetaD([other], 'npts')", one, "Pending", "UnboundOperand", 6, 7);
-        Refuses("MetaD('saved', 'npts')", one, "Unsupported", "SyntaxUnavailable", 6, 1);
+        Refuses("MetaD('saved', 'npts')", one, "Pending", "UnboundSpectrumLabel", 6, 7);
+        Assert.Equal(1d, Evaluate("MetaD('CURVE', 'npts')", one).Scalar);
         Refuses("MetaD([curve])", one, "Invalid", "WrongArgumentCount", 0, 5);
         Assert.Equal("SyntaxUnavailable", MethodEquationPreview.Evaluate("MetaD([curve], 'start')", []).Diagnostic!.Code);
         Assert.False(Assert.Single(MethodEquationPreview.Functions, function => function.Name == "MetaD").SupportsOfflinePreview);

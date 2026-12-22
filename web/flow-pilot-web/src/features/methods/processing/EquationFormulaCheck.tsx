@@ -52,7 +52,7 @@ export function EquationFormulaCheck({ draft, available, input }: {
     setOutcome({ draft, state: 'checking' });
     try {
       const original = draft.step.equation;
-      const equation = { kind: original?.kind ?? 'Formula', operands: original?.operands ?? [], text: draft.text };
+      const equation = { kind: original?.kind ?? 'Formula', operands: draft.operands, text: draft.text };
       const { data } = await api.POST('/api/methods/equation-preview', {
         body: { equation, values: [] }, signal: request.signal,
       });

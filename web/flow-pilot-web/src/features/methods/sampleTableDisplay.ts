@@ -54,9 +54,9 @@ export function displaySampleNumber(raw: string, preference?: SampleColumnDispla
   const number = Number(raw);
   const { precisionMode, digits } = preference;
   if (!Number.isFinite(number) || !Number.isInteger(digits) || digits == null || digits > 9) return raw;
+  const literal = raw.replace(/\.(?=[eE]|$)/u, ''); // Also accept the renderer's existing "1." and "1.e2".
   if (precisionMode === 'DecimalPlaces' && digits >= 0) {
     const fixed = number.toFixed(digits);
-    const literal = raw.replace(/\.(?=[eE]|$)/u, ''); // Also accept the renderer's existing "1." and "1.e2".
     const parsed = parseNumberDraft(literal, decimalDisplayRules);
     if (parsed.status !== 'valid') return raw;
     // If no significant digits are removed, the rendered value itself must be exact.
@@ -64,7 +64,9 @@ export function displaySampleNumber(raw: string, preference?: SampleColumnDispla
     const noRounding = parsed.decimal.digits.length <= parsed.decimal.order + digits + 1;
     return compareNumberDrafts(literal, noRounding ? fixed : String(number), decimalDisplayRules) === 0 ? fixed : raw;
   }
-  if (precisionMode === 'SignificantFigures' && digits >= 1) return number.toPrecision(digits);
+  // Do not round the aliased Number when its decimal round-trip differs from the input.
+  if (precisionMode === 'SignificantFigures' && digits >= 1 &&
+      compareNumberDrafts(literal, String(number), decimalDisplayRules) === 0) return number.toPrecision(digits);
   return raw;
 }
 

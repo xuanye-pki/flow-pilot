@@ -949,6 +949,12 @@ public static class AcquisitionEndpoints
         var compatibilityIssues = new List<MethodCompatibilityIssueHttpDto>();
         var blockingReasons = new List<MethodCompatibilityIssueHttpDto>();
 
+        // Standalone admission uses current library eligibility. Immutable revisions still resolve for pinned workflows.
+        if (await methods.IsMethodArchivedAsync(revision.MethodId, ct).ConfigureAwait(false))
+        {
+            compatibilityIssues.Add(new("MethodArchived", "该方法已归档。可查看固定修订；开始新扫描前请选择其他方法。"));
+        }
+
         if (string.IsNullOrEmpty(targetInstrumentId) || registered is null || registered.ArchivedAtUtc is not null)
         {
             compatibilityIssues.Add(new MethodCompatibilityIssueHttpDto(

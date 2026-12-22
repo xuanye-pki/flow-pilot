@@ -92,6 +92,15 @@ describe('sample table presentation', () => {
     expect(displaySampleNumber('123.456', { columnId: numericId, precisionMode: 'SignificantFigures', digits: 3 })).toBe('123');
   });
 
+  it.each([
+    ['1.234567894999999999999999999', 9],
+    ['1.234567895000000000000000001', 9],
+    ['-9.49999999999999999999999999', 1],
+    ['1.24999999999999999999999999e-10', 2],
+  ] as const)('preserves raw %s when significant figures %d would round an aliased decimal', (raw, digits) => {
+    expect(displaySampleNumber(raw, { columnId: numericId, precisionMode: 'SignificantFigures', digits })).toBe(raw);
+  });
+
   it('uses visible order for a positional paste and fails instead of reinterpreting a hidden header', () => {
     const template = makeTable();
     const definitions = samplePasteColumns(template, false, true);

@@ -30,7 +30,35 @@ internal static class NumericMethodEquation
     // Explicit spectrum only. The numeric API and its public catalogue cannot dispatch spectra.
     internal static EquationPreviewResult EvaluateGeometry(string formula, string operandName, string datasetName,
         SpectralPreviewReference input, bool preferDiscreteWavelengths = false) =>
-        Evaluate(formula, tree => CalculateGeometry(tree, operandName, datasetName, input, preferDiscreteWavelengths), geometry: true);
+        Evaluate(formula, tree => CalculateScratch(tree, operandName, datasetName, input, preferDiscreteWavelengths), geometry: true);
+
+    private static Value CalculateScratch(Node tree, string operandName, string datasetName,
+        SpectralPreviewReference input, bool preferDiscreteWavelengths)
+    {
+        // A composed preview has one explicit trace. Its geometry leaves return scalars, never sample rows.
+        static string? Name(Call call) => NumericEquationCatalog.ByName.TryGetValue(call.Name, out var entry) ? entry.Name : null;
+        static bool Leaf(Call call) => call.Arguments is [Variable or QuotedText, ..] &&
+            (Name(call) is "Yval" or "Index" or "Area");
+
+        var hasTrace = false;
+        bool Allowed(Node node) => node switch
+        {
+            Constant => true,
+            Unary sign => Allowed(sign.Operand),
+            Binary { Operator: "+" or "-" or "*" or "/" } binary => Allowed(binary.Left) && Allowed(binary.Right),
+            Call call when Leaf(call) => hasTrace = true,
+            Call { Arguments: [var inner] } call when Name(call) is "Mean" or "SD" or "RMS" => Allowed(inner),
+            _ => false,
+        };
+
+        if ((tree is Call direct && Leaf(direct)) || !Allowed(tree) || !hasTrace)
+            return CalculateGeometry(tree, operandName, datasetName, input, preferDiscreteWavelengths);
+
+        var trace = new Lazy<(SpectralTransformTrace? Output, SpectralPreviewIssue? Issue)>(() =>
+            SpectralTransforms.ReadSpectrum(datasetName, input.XUnit, input.YUnit, input.Points));
+        return Calculate(tree, new Dictionary<string, EquationPreviewInput>(), call => Leaf(call)
+            ? CalculateGeometry(call, operandName, datasetName, input, preferDiscreteWavelengths, trace) : null);
+    }
 
     private static EquationPreviewResult Evaluate(string formula, Func<Node, Value> calculate, bool geometry = false)
     {
@@ -64,7 +92,7 @@ internal static class NumericMethodEquation
     private abstract record Node(Span Span);
     private sealed record Constant(double Value, Span At) : Node(At);
     private sealed record Variable(string Name, Span At) : Node(At);
-    private sealed record MetadataKey(string Text, Span At) : Node(At);
+    private sealed record QuotedText(string Text, Span At) : Node(At);
     private sealed record Unary(char Operator, Node Operand, Span At) : Node(At);
     private sealed record LogicalNot(Node Operand, Span At) : Node(At);
     private sealed record Binary(string Operator, Node Left, Node Right, Span At) : Node(At);
@@ -97,7 +125,7 @@ internal static class NumericMethodEquation
     }
 
     private static Value CalculateGeometry(Node tree, string operandName, string datasetName, SpectralPreviewReference input,
-        bool preferDiscreteWavelengths)
+        bool preferDiscreteWavelengths, Lazy<(SpectralTransformTrace? Output, SpectralPreviewIssue? Issue)>? sharedTrace = null)
     {
         if (tree is not Call call || !NumericEquationCatalog.ByName.TryGetValue(call.Name, out var function) ||
             function.Name is not ("Npts" or "Start" or "End" or "Interval" or "Yval" or "Index" or "Ymax" or "Ymin" or "XYmax" or "XYmin" or
@@ -132,20 +160,30 @@ internal static class NumericMethodEquation
         };
         if (!validArity)
             throw Error(call.Span, "WrongArgumentCount", $"{function.Name} requires {hint}.");
-        if (call.Arguments[0] is not Variable variable)
-            throw Error(call.Arguments[0].Span, "SpectrumGeometryOperandRequired", "Choose a spectrum operand in brackets.");
-        if (!string.Equals(variable.Name, operandName, StringComparison.OrdinalIgnoreCase))
-            throw Error(variable.Span, "UnboundOperand", $"Supply a local preview spectrum for [{variable.Name}].", "Pending");
+        var operand = call.Arguments[0];
+        var operandLabel = operand switch
+        {
+            Variable variable => variable.Name,
+            QuotedText label => label.Text,
+            _ => throw Error(operand.Span, "SpectrumGeometryOperandRequired",
+                "Use the bracketed operand or the quoted label of the supplied spectrum."),
+        };
+        // A quoted label can match only this request's explicit trace; it cannot resolve stored spectra.
+        if (!string.Equals(operandLabel, operandName, StringComparison.OrdinalIgnoreCase))
+            throw operand is QuotedText
+                ? Error(operand.Span, "UnboundSpectrumLabel", "The label does not match the supplied preview spectrum.", "Pending")
+                : Error(operand.Span, "UnboundOperand", $"Supply a local preview spectrum for [{operandLabel}].", "Pending");
 
-        var (spectrum, issue) = SpectralTransforms.ReadSpectrum(datasetName, input.XUnit, input.YUnit, input.Points);
+        var (spectrum, issue) = sharedTrace?.Value ??
+            SpectralTransforms.ReadSpectrum(datasetName, input.XUnit, input.YUnit, input.Points);
         if (spectrum is null)
             throw issue?.Code switch
             {
-                "PreviewUnsupportedTransformSource" => Error(variable.Span, "SpectrumGeometryUnsupportedSource",
+                "PreviewUnsupportedTransformSource" => Error(operand.Span, "SpectrumGeometryUnsupportedSource",
                     "Geometry requires a named Spectrum dataset in nm and A or %T."),
-                "PreviewInvalidTransformAxis" => Error(variable.Span, "SpectrumGeometryInvalidAxis",
+                "PreviewInvalidTransformAxis" => Error(operand.Span, "SpectrumGeometryInvalidAxis",
                     "Spectrum coordinates must be strictly ascending or descending."),
-                _ => Error(variable.Span, "SpectrumGeometryInvalidPoints",
+                _ => Error(operand.Span, "SpectrumGeometryInvalidPoints",
                     "Geometry requires 1–20000 complete, finite points at positive coordinates."),
             };
 
@@ -200,12 +238,12 @@ internal static class NumericMethodEquation
         }
 
         var geometry = function.Name;
-        var geometryTarget = variable.Span;
+        var geometryTarget = operand.Span;
         if (geometry == "MetaD")
         {
             var key = call.Arguments[1];
             geometryTarget = key.Span;
-            if (key is not MetadataKey literal || string.IsNullOrWhiteSpace(literal.Text))
+            if (key is not QuotedText literal || string.IsNullOrWhiteSpace(literal.Text))
                 throw Error(geometryTarget, "SpectrumGeometryMetadataLiteralRequired",
                     "Enter a quoted geometry key: npts, start, end or interval.");
             geometry = literal.Text.Trim().ToLowerInvariant() switch
@@ -555,8 +593,10 @@ internal static class NumericMethodEquation
             "No adjacent stored points cross the requested ordinate.")));
     }
 
-    private static Value Calculate(Node node, IReadOnlyDictionary<string, EquationPreviewInput> inputs)
+    private static Value Calculate(Node node, IReadOnlyDictionary<string, EquationPreviewInput> inputs,
+        Func<Call, Value?>? spectralLeaf = null)
     {
+        Value Read(Node child) => Calculate(child, inputs, spectralLeaf);
         var at = node.Span;
         switch (node)
         {
@@ -569,17 +609,22 @@ internal static class NumericMethodEquation
                     input.Rows is null ? Numeric(input.Scalar, at) : default,
                     input.Rows?.Select(row => new Row(row.SampleId, Numeric(row.Value, at))).ToArray());
             case Unary unary:
-                return Map(Calculate(unary.Operand, inputs), (n) =>
+                return Map(Read(unary.Operand), (n) =>
                     n.Value is double value ? Finite(unary.Operator == '-' ? -value : value, at) : n);
             case LogicalNot logicalNot:
-                var operand = Calculate(logicalNot.Operand, inputs);
+                var operand = Read(logicalNot.Operand);
                 if (operand.Unit is not null)
                     throw Error(at, "DimensionlessInputRequired", "Logical operations need dimensionless operands in this preview.");
                 return Map(operand, number => number.Value is double value ? Flag(value == 0d) : number);
             case Binary binary:
-                // Both operands are evaluated. Missing or invalid values must never become a flag.
-                var left = Calculate(binary.Left, inputs);
-                var right = Calculate(binary.Right, inputs);
+                // A failed scratch scalar has no composed unit. Keep its own diagnostic before type checking.
+                var left = Read(binary.Left);
+                if (spectralLeaf is not null && left.Scalar.Issue is not null)
+                    return left with { Unit = null };
+                var right = Read(binary.Right);
+                if (spectralLeaf is not null && right.Scalar.Issue is not null)
+                    return right with { Unit = null };
+                // Numeric preview still evaluates both operands; missing values must never become flags.
                 var unit = binary.Operator switch
                 {
                     "+" or "-" when left.Unit == right.Unit => left.Unit,
@@ -613,13 +658,13 @@ internal static class NumericMethodEquation
                     _ => throw new InvalidOperationException("The parser admitted an unrecognized operator."),
                 });
             case Call call:
-                return EvaluateCall(call, inputs);
+                return spectralLeaf?.Invoke(call) ?? EvaluateCall(call, Read, keepInvalidScalar: spectralLeaf is not null);
             default:
                 throw new InvalidOperationException("The parser produced an unrecognized syntax node.");
         }
     }
 
-    private static Value EvaluateCall(Call call, IReadOnlyDictionary<string, EquationPreviewInput> inputs)
+    private static Value EvaluateCall(Call call, Func<Node, Value> read, bool keepInvalidScalar)
     {
         var at = call.Span;
         if (!NumericEquationCatalog.ByName.TryGetValue(call.Name, out var function))
@@ -631,13 +676,15 @@ internal static class NumericMethodEquation
         if (call.Arguments.Length > max)
             throw Error(at, "SignatureUnavailable", $"This {function.Name} signature needs spectrum inputs.", "Unsupported");
 
-        var args = call.Arguments.Select(arg => Calculate(arg, inputs)).ToArray();
+        var args = call.Arguments.Select(read).ToArray();
         if (function.Name == "Pi") return new(null, null, false, Numeric(Math.PI, at));
         var first = args[0];
         if (function.Name is "Index" or "Yval") return SelectPosition(call, function.Name, first, args[1]);
         if (function.Name is "Correl" or "Gradient") return ReducePairs(call, first, args[1], function.Name == "Correl");
         if (function.Name is "Mean" or "SD" or "RMS")
         {
+            if (keepInvalidScalar && first.Rows is null && first.Scalar.Issue is not null)
+                return first;
             var numbers = (first.Rows?.Select(row => row.Number) ?? [first.Scalar])
                 .Where(number => number.Value.HasValue).Select(number => number.Value!.Value).ToArray();
             if (numbers.Length < (function.Name == "SD" ? 2 : 1))
@@ -1014,10 +1061,10 @@ internal static class NumericMethodEquation
                         if (args.Count == 16)
                             throw Error(Here, "TooManyFunctionArguments", "Use up to 16 function arguments.");
                         White();
-                        // Only scratch MetaD takes a quoted value. Do not extend the numeric grammar or treat it as a spectrum binding.
-                        args.Add(geometry && args.Count == 1 &&
-                            string.Equals(name, "MetaD", StringComparison.OrdinalIgnoreCase) && Current is '\'' or '"'
-                            ? ReadMetadataKey()
+                        // Quoted text is limited to a scratch spectrum label or MetaD's field; numeric formulas stay unchanged.
+                        var metadataKey = args.Count == 1 && string.Equals(name, "MetaD", StringComparison.OrdinalIgnoreCase);
+                        args.Add(geometry && (args.Count == 0 || metadataKey) && Current is '\'' or '"'
+                            ? ReadQuotedText(metadataKey)
                             : Expression(0, depth + 1));
                         White();
                         if (Current != ',') break;
@@ -1029,7 +1076,7 @@ internal static class NumericMethodEquation
             throw Unexpected();
         }
 
-        private Node ReadMetadataKey()
+        private Node ReadQuotedText(bool metadataKey)
         {
             var start = position;
             var quote = source[position++];
@@ -1037,11 +1084,13 @@ internal static class NumericMethodEquation
             while (position < source.Length)
             {
                 var ch = source[position++];
-                if (ch == quote) return Make(new MetadataKey(key.ToString(), new(start, position - start)));
+                if (ch == quote) return Make(new QuotedText(key.ToString(), new(start, position - start)));
                 // The pinned tokenizer decodes a backslash followed by any single character.
                 key.Append(ch == '\\' && position < source.Length ? source[position++] : ch);
             }
-            throw Error(new(start, position - start), "UnterminatedMetadataKey", "Close the quoted geometry key.");
+            throw metadataKey
+                ? Error(new(start, position - start), "UnterminatedMetadataKey", "Close the quoted geometry key.")
+                : Error(new(start, position - start), "UnterminatedSpectrumLabel", "Close the quoted spectrum label.");
         }
 
         private Node Literal()

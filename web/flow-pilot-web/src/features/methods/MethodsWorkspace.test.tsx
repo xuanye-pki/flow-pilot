@@ -320,6 +320,102 @@ function createStubAcquisitionClients(): { apiClient: FlowPilotApiClient; realti
 }
 
 describe('Method Library and Editor Workspaces', () => {
+  it('shows why report output is unavailable without editing or writing the method draft', async () => {
+    const user = userEvent.setup();
+    const { api, methods } = createFakeMethodServer();
+    const name = 'Output availability QA';
+    const saved = await api.create({
+      requestId: crypto.randomUUID(), name,
+      configuration: scanConfiguration({
+        startWavelengthNm: 600, endWavelengthNm: 400, intervalNm: 1, scanSpeedCode: 7,
+        measurementMode: 'Absorbance', slitBandwidthNm: 2, uvLampEnabled: true,
+        visibleLampEnabled: true, lampSwitchWavelengthNm: 340,
+      }),
+    });
+    vi.mocked(api.create).mockClear();
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+
+    await user.click(screen.getByRole('button', { name: '打开 方法库' }));
+    await user.click(await screen.findByRole('button', { name: '打开 ' + name }));
+    const editor = within(await screen.findByRole('tabpanel', { name }));
+    const nav = within(editor.getByRole('navigation', { name: '方法配置分区' }));
+    const section = nav.getByRole('button', { name: /^输出与选项$/u });
+    await user.click(section);
+    expect(section).toHaveAttribute('aria-current', 'true');
+
+    const output = within(editor.getByRole('region', { name: '报告与归档' }));
+    expect(output.getByRole('status')).toHaveTextContent(/报告模板目录和交付服务尚未接入/u);
+    expect(output.getByText(/报告模板版本、打印或导出频率、打印到数据库/u)).toBeVisible();
+    expect(output.getByText(/保存方法草稿不会生成或交付报告/u)).toBeVisible();
+    for (const role of ['combobox', 'checkbox', 'button', 'textbox']) {
+      expect(output.queryByRole(role)).not.toBeInTheDocument();
+    }
+
+    expect(editor.getByRole('button', { name: '保存草稿' })).toBeDisabled();
+    expect(editor.getByRole('button', { name: '撤销' })).toBeDisabled();
+    await user.click(nav.getByRole('button', { name: '样品信息' }));
+    expect(editor.queryByRole('region', { name: '报告与归档' })).not.toBeInTheDocument();
+    await user.click(section);
+    expect(editor.getByRole('region', { name: '报告与归档' })).toBeVisible();
+    expect(api.create).not.toHaveBeenCalled();
+    expect(api.saveDraft).not.toHaveBeenCalled();
+    expect(methods.get(saved.methodId)).toEqual(saved);
+  });
+
+  it('opens Scan baseline settings from navigation or an issue and clears both switches in energy mode as one edit', async () => {
+    const user = userEvent.setup();
+    const { api } = createFakeMethodServer();
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+    await user.click(screen.getByRole('button', { name: '打开 方法库' }));
+    await user.click(await screen.findByRole('button', { name: '新建方法' }));
+    const create = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    await user.clear(create.getByRole('textbox', { name: '方法名称' }));
+    await user.type(create.getByRole('textbox', { name: '方法名称' }), '基线设置草稿');
+    await user.click(create.getByRole('button', { name: '创建并打开编辑器' }));
+    const editor = within(await screen.findByRole('tabpanel', { name: /基线设置草稿/u }));
+    const button = (name: string) => editor.getByRole('button', { name });
+    const full = () => editor.getByRole('checkbox', { name: '100%T / 0A 基线' });
+    const dark = () => editor.getByRole('checkbox', { name: '0%T 暗基线' });
+    await user.click(button('采集'));
+    expect(editor.queryByRole('checkbox', { name: '0%T 暗基线' })).not.toBeInTheDocument();
+
+    vi.mocked(api.validate).mockResolvedValue({
+      isValid: false, expectedPointCount: null, effectiveLampSwitchWavelengthNm: null,
+      issues: [{ field: 'use0Baseline', severity: 'error', code: 'InvalidDarkBaseline', message: '检查暗基线设置。' }],
+    });
+    await user.click(button('校验'));
+    await user.click(await editor.findByRole('button', { name: '检查暗基线设置。' }));
+    expect(button('基线校正')).toHaveAttribute('aria-current', 'true');
+    expect(button('基线校正')).toHaveAccessibleDescription('1 项问题');
+    expect(dark()).toHaveFocus();
+    expect(editor.getByText(/校正资源尚未接入/u)).toBeVisible();
+
+    await user.click(full());
+    await user.click(dark());
+    expect(full()).toBeChecked();
+    expect(dark()).toBeChecked();
+    await user.click(button('采集'));
+    await user.click(editor.getByRole('combobox', { name: '测量模式' }));
+    await user.click(await screen.findByRole('option', { name: 'E2' }));
+    expect(editor.getByText(/能量（E2），不使用基线校正/u)).toBeVisible();
+    await user.click(button('基线校正'));
+    expect(full()).toBeDisabled();
+    expect(dark()).toBeDisabled();
+    expect(full()).not.toBeChecked();
+    expect(dark()).not.toBeChecked();
+    expect(editor.getByText(/能量（E2），不使用基线校正/u)).toBeVisible();
+    await user.click(button('撤销'));
+    expect(full()).toBeEnabled();
+    expect(dark()).toBeEnabled();
+    expect(full()).toBeChecked();
+    expect(dark()).toBeChecked();
+    expect(api.create).not.toHaveBeenCalled();
+    expect(api.saveDraft).not.toHaveBeenCalled();
+    await user.click(button('保存草稿'));
+    const saved = vi.mocked(api.create).mock.calls[0]?.[0].configuration;
+    expect(saved).toMatchObject({ use100Baseline: true, use0Baseline: true });
+  }, 20_000);
+
   it('appends one grouped draft row and keeps one Undo/Redo without writing until Save Draft', async () => {
     const user = userEvent.setup();
     const { api } = createFakeMethodServer();

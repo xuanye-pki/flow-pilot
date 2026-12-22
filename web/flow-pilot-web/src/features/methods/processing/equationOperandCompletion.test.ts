@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { maxMethodFormulaLength, operandBracketEdit, operandCompletions } from './equationOperandCompletion';
+import { firstEquationOperandIssue, maxMethodFormulaLength, operandBracketEdit, operandCompletions } from './equationOperandCompletion';
 
 const at = (start: number) => ({ start, end: start });
 const names = ['Alpha', 'Beta', '校正 量'];
@@ -36,5 +36,18 @@ describe('Equation input-name completion ranges', () => {
     expect(operandBracketEdit('Backspace', 'x[]', at(2))).toEqual({ start: 1, end: 3, text: '', caret: 1 });
     expect(operandBracketEdit('Backspace', '[A]', at(2))).toBeUndefined();
     expect(operandBracketEdit('[', 'x'.repeat(maxMethodFormulaLength), at(maxMethodFormulaLength))).toBeUndefined();
+  });
+});
+
+describe('Equation declaration input validation matches Server whitespace boundaries', () => {
+  const operand = { name: 'Alpha', shape: 'Scalar', scope: 'Sample', unit: 'A' };
+
+  it.each(['name', 'unit'] as const)('does not treat literal U+FEFF as whitespace in the %s', (field) => {
+    expect(firstEquationOperandIssue([{ ...operand, [field]: '\uFEFF' + operand[field] + '\uFEFF' }])).toBeUndefined();
+  });
+
+  it.each(['name', 'unit'] as const)('still rejects surrounding Unicode whitespace and embedded controls in the %s', (field) => {
+    expect(firstEquationOperandIssue([{ ...operand, [field]: '\u2003' + operand[field] }])).toMatchObject({ index: 0, field });
+    expect(firstEquationOperandIssue([{ ...operand, [field]: 'x\u0085' + operand[field] }])).toMatchObject({ index: 0, field });
   });
 });

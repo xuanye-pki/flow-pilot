@@ -12,19 +12,21 @@ function readRange(field: HTMLTextAreaElement): FormulaRange {
   return { start: field.selectionStart, end: field.selectionEnd };
 }
 
-export function EquationOperandEditor({ text, operands, fieldError, input, onChange, expanded = false }: {
+export function EquationOperandEditor({ text, operands, fieldError, input, onChange, expanded = false, disabled = false, autoFocus = false }: {
   text: string;
   operands: readonly { name: string }[];
   fieldError?: string;
   input: RefObject<HTMLTextAreaElement | null>;
   onChange: (text: string) => void;
   expanded?: boolean;
+  disabled?: boolean;
+  autoFocus?: boolean;
 }) {
   const [session, setSession] = useState<CompletionSession>();
   const pendingSelection = useRef<{ source: string; caret: number } | undefined>(undefined);
   const composing = useRef(false);
   const listId = useId();
-  const visibleSession = session?.source === text ? session : undefined;
+  const visibleSession = !disabled && session?.source === text ? session : undefined;
   const choices = visibleSession ? operandCompletions(text, visibleSession.range, operands.map(({ name }) => name)) : [];
   const activeChoice = Math.min(visibleSession?.choice ?? 0, choices.length - 1);
 
@@ -95,7 +97,7 @@ export function EquationOperandEditor({ text, operands, fieldError, input, onCha
 
   return <>
     <TextField fullWidth multiline minRows={3} maxRows={8} size="small" label="Formula" inputRef={input}
-      value={text}
+      value={text} disabled={disabled} autoFocus={autoFocus}
       onChange={(event) => {
         const value = event.target.value;
         const field = input.current;

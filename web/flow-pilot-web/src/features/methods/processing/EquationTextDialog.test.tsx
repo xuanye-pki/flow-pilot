@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EquationTextDraft } from '../methodEditorStore';
 import { EquationTextDialog } from './EquationTextDialog';
+import { firstEquationOperandIssue } from './equationOperandCompletion';
 import { newProcessingStep } from './processingChains';
 
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
@@ -23,7 +24,7 @@ function fixture(text = '2') {
   const draft: EquationTextDraft = {
     chain: 'preProcessChain', step, configuration: { preProcessChain: [step], postProcessChain: [] },
     methodId: 'method', editSeq: 0, draftVersion: 1, processingRevision: null,
-    originalText: text, text, visible: true,
+    originalText: text, text, operands: step.equation.operands, visible: true,
   };
   const finish = vi.fn();
   const applied = vi.fn();
@@ -34,7 +35,13 @@ function fixture(text = '2') {
     const [active, setVisible] = useState(true);
     update = setState;
     setActive = setVisible;
-    return <EquationTextDialog draft={state} active={active} onEdit={(text) => setState({ ...state, text })} onFinish={(apply) => {
+    return <EquationTextDialog draft={state} active={active}
+      onEdit={(change) => setState((current) => ({ ...current, ...change, operandIssue: undefined }))} onFinish={(apply) => {
+      const operandIssue = apply ? firstEquationOperandIssue(state.operands) : undefined;
+      if (operandIssue) {
+        setState({ ...state, operandIssue });
+        return;
+      }
       finish(apply);
       if (apply) applied(state.text);
     }} />;
@@ -107,9 +114,48 @@ describe('separate Formula dialog', () => {
     expect(finish.mock.calls).toEqual([[false]]);
   });
 
+  it('checks staged declarations after collapse and treats input-only changes as a dirty edit', async () => {
+    const { modal, confirm, user, finish, applied } = fixture('[Alpha]');
+    post.mockResolvedValueOnce({ data: { state: 'Ready', target: 'SampleCustom', scalar: 2 } });
+    const inputs = modal().getByRole('button', { name: 'Declared inputs (1)' });
+    await user.click(inputs);
+    const name = modal().getByRole('textbox', { name: 'Name · 1' });
+    await user.clear(name);
+    await user.type(name, 'Beta');
+    await user.click(inputs);
+    expect(inputs).toHaveAttribute('aria-expanded', 'false');
+    expect(modal().queryByRole('textbox', { name: 'Name · 1' })).not.toBeInTheDocument();
+    expect(modal().getByRole('textbox', { name: 'Formula' })).toHaveValue('[Alpha]');
+    expect(post).not.toHaveBeenCalled();
+    await user.click(modal().getByRole('button', { name: 'Check Formula' }));
+    expect(post).toHaveBeenCalledExactlyOnceWith('/api/methods/equation-preview', {
+      body: { equation: { kind: 'Formula', text: '[Alpha]', operands: [{ name: 'Beta', shape: 'Scalar', scope: 'Sample' }] }, values: [] },
+      signal: expect.any(AbortSignal),
+    });
+    await user.click(modal().getByRole('button', { name: 'Cancel' }));
+    await user.click(confirm().getByRole('button', { name: 'Discard' }));
+    expect(finish.mock.calls).toEqual([[false]]);
+    expect(applied).not.toHaveBeenCalled();
+  });
+
+  it('expands and focuses an invalid input on Apply without applying or dropping the name', async () => {
+    const { modal, user, finish } = fixture();
+    await user.click(modal().getByRole('button', { name: 'Declared inputs (1)' }));
+    await user.click(modal().getByRole('button', { name: 'Add input' }));
+    await user.type(modal().getByRole('textbox', { name: 'Name · 2' }), 'alpha');
+    await user.click(modal().getByRole('button', { name: 'Declared inputs (2)' }));
+    await user.click(modal().getByRole('button', { name: 'Apply to draft' }));
+    const duplicate = modal().getByRole('textbox', { name: 'Name · 2' });
+    expect(duplicate).toHaveFocus();
+    expect(duplicate).toHaveValue('alpha');
+    expect(duplicate).toHaveAccessibleDescription('Use a unique input name.');
+    expect(finish).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it('closes an unchanged edit without confirmation and does not offer variable renames', async () => {
     const { modal, user, finish } = fixture();
-    expect(modal().getByText(/Inputs: Alpha/)).toBeInTheDocument();
+    expect(modal().getByRole('button', { name: 'Declared inputs (1)' })).toHaveAttribute('aria-expanded', 'false');
     expect(modal().getAllByRole('textbox')).toHaveLength(1);
     await user.click(modal().getByRole('button', { name: 'Cancel' }));
     expect(finish.mock.calls).toEqual([[false]]);
@@ -245,7 +291,7 @@ describe('explicit offline Formula check in the shadow editor', () => {
     expect(post).toHaveBeenCalledTimes(2);
   });
 
-  it.each(['text A–B–A', 'document visibility A–B–A', 'document source A–B–A'])('aborts and never restores a delayed check across %s', async (change) => {
+  it.each(['text A–B–A', 'input A–B–A', 'document visibility A–B–A', 'document source A–B–A'])('aborts and never restores a delayed check across %s', async (change) => {
     let resolve!: (result: { data: unknown }) => void;
     post.mockReturnValueOnce(new Promise((ready) => { resolve = ready; }));
     const { user, modal, update, setActive, finish } = fixture('2^');
@@ -254,6 +300,9 @@ describe('explicit offline Formula check in the shadow editor', () => {
     if (change === 'text A–B–A') {
       update((current) => ({ ...current, text: '2^3' }));
       update((current) => ({ ...current, text: '2^' }));
+    } else if (change === 'input A–B–A') {
+      update((current) => ({ ...current, operands: [{ name: 'Beta', shape: 'Scalar', scope: 'Sample' }] }));
+      update((current) => ({ ...current, operands: [{ name: 'Alpha', shape: 'Scalar', scope: 'Sample' }] }));
     } else if (change === 'document visibility A–B–A') {
       setActive(false);
       setActive(true);

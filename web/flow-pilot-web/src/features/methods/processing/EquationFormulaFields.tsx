@@ -1,27 +1,24 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import AddIcon from '@mui/icons-material/Add';
-import DeleteIcon from '@mui/icons-material/Delete';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
-import IconButton from '@mui/material/IconButton';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { createApiClient } from '../../../infrastructure/http/client';
 import { requireData } from '../../../infrastructure/http/apiError';
 import type { components } from '../../../infrastructure/http/generated/schema';
-import { FormGrid } from '../../../shared/ui/forms/FormLayout';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
+import { EquationInputFields } from './EquationInputFields';
+import { maxMethodEquationOperands, newEquationOperand, type EquationOperand as Operand } from './equationOperandCompletion';
 import { EquationOperandEditor } from './EquationOperandEditor';
 import { EquationFunctionPicker } from './EquationFunctionPicker';
 import { maxSpectrumPreviewBytes, readPreviewNumber, readSpectrumPreviewCsv, type SpectrumPreviewTrace } from './equationSpectrumCsv';
 
 type Formula = components['schemas']['MethodEquationDefinition'];
-type Operand = components['schemas']['MethodEquationOperand'];
 type Preview = components['schemas']['EquationPreviewResult'];
 type Diagnostic = components['schemas']['EquationPreviewDiagnostic'];
 const isMissing = (diagnostic: Diagnostic) => diagnostic.code === 'MissingNumericValue' ||
@@ -186,9 +183,9 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
     <EquationOperandEditor text={definition.text} operands={definition.operands} input={input}
       fieldError={fieldError} onChange={(text) => edit({ ...definition, text })} />
     <Stack direction="row" sx={{ justifyContent: 'space-between', gap: 0.5, flexWrap: 'wrap' }}>
-      <Button size="small" variant="outlined" startIcon={<AddIcon />} disabled={definition.operands.length >= 12}
+      <Button size="small" variant="outlined" startIcon={<AddIcon />} disabled={definition.operands.length >= maxMethodEquationOperands}
         onClick={() => edit({ ...definition, operands: [
-          ...definition.operands, { name: '', shape: 'Scalar', scope: 'Sample' },
+          ...definition.operands, newEquationOperand(),
         ] })}>Add input</Button>
       <EquationFunctionPicker input={input} text={definition.text} scope={definition} allowInsert={!spectrumOpen}
         onInsert={(text) => edit({ ...definition, text })}
@@ -203,48 +200,21 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
     {definition.operands.map((operand, index) => {
       const series = operand.shape === 'NumericSeries';
       const caption = operand.name || String(index + 1);
-      const suffix = ` · ${index + 1}`;
-      return <Box key={index} component="fieldset" sx={{ border: '1px solid var(--wb-rule)', m: 0, p: 1, minWidth: 0, borderRadius: 1 }}>
-        <Typography component="legend" variant="caption">Input {index + 1}</Typography>
-        <Stack spacing={1}>
-          <Stack direction="row" sx={{ alignItems: 'center', gap: 0.5 }}>
-            <TextField fullWidth size="small" label={`Name${suffix}`} value={operand.name} sx={formControlSx}
-              onChange={(event) => editOperand(index, { name: event.target.value })}
-              slotProps={{ htmlInput: { maxLength: 48, placeholder: '[Name] in the formula' } }} />
-            <IconButton size="small" aria-label={`Remove input ${index + 1}`} onClick={() => {
-              setValues((current) => ({ ...current, [previewKey(operand)]: undefined }));
-              edit({ ...definition, operands: definition.operands.filter((_, i) => i !== index) });
-            }}><DeleteIcon fontSize="small" /></IconButton>
-          </Stack>
-          <FormGrid>
-            <TextField size="small" select label={`Shape${suffix}`} value={operand.shape} sx={formControlSx}
-              onChange={(event) => editOperand(index, { shape: event.target.value,
-                ...(event.target.value === 'Scalar' ? { scope: operand.scope === 'Standard' ? 'Standard' : 'Sample', isResult: false } : {}),
-              })}>
-              <MenuItem value="Scalar">Scalar</MenuItem><MenuItem value="NumericSeries">Numeric series</MenuItem>
-            </TextField>
-            <TextField size="small" select label={`Scope${suffix}`} value={operand.scope} sx={formControlSx}
-              onChange={(event) => editOperand(index, { scope: event.target.value })}>
-              {(series ? ['Sample', 'Standard', 'All', 'Blank', 'Control'] : ['Sample', 'Standard']).map((scope) =>
-                <MenuItem key={scope} value={scope}>{scope}</MenuItem>)}
-            </TextField>
-            <TextField size="small" label={`Unit${suffix}`} value={operand.unit ?? ''} sx={formControlSx}
-              onChange={(event) => editOperand(index, { unit: event.target.value || null })}
-              slotProps={{ htmlInput: { maxLength: 24 } }} />
-            {series && <FormControlLabel label="Result series" control={<Checkbox size="small"
-              checked={Boolean(operand.isResult)} onChange={(_, isResult) => editOperand(index, { isResult })} />} />}
-          </FormGrid>
-          <TextField size="small" label={`Preview value: ${caption}`} multiline={series}
-            minRows={series ? 2 : undefined} maxRows={series ? 5 : undefined}
-            placeholder={series ? 'S01,12.5\nS02,' : '12.5'} value={values[previewKey(operand)] ?? ''} sx={formControlSx}
-            onChange={(event) => {
-              const value = event.target.value;
-              resetPreview();
-              setValues((current) => ({ ...current, [previewKey(operand)]: value }));
-            }}
-            slotProps={{ htmlInput: { maxLength: series ? 12288 : 80 } }} />
-        </Stack>
-      </Box>;
+      return <EquationInputFields key={index} operand={operand} index={index}
+        onChange={(change) => editOperand(index, change)} onRemove={() => {
+          setValues((current) => ({ ...current, [previewKey(operand)]: undefined }));
+          edit({ ...definition, operands: definition.operands.filter((_, i) => i !== index) });
+        }}>
+        <TextField size="small" label={`Preview value: ${caption}`} multiline={series}
+          minRows={series ? 2 : undefined} maxRows={series ? 5 : undefined}
+          placeholder={series ? 'S01,12.5\nS02,' : '12.5'} value={values[previewKey(operand)] ?? ''} sx={formControlSx}
+          onChange={(event) => {
+            const value = event.target.value;
+            resetPreview();
+            setValues((current) => ({ ...current, [previewKey(operand)]: value }));
+          }}
+          slotProps={{ htmlInput: { maxLength: series ? 12288 : 80 } }} />
+      </EquationInputFields>;
     })}
     <Stack spacing={0.55}>
       {!spectrumOpen && <Button size="small" variant="outlined" disabled={running} onClick={() => void calculate()}>

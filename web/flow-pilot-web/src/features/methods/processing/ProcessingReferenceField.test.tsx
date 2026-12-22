@@ -98,6 +98,39 @@ describe('saved reference pagination', () => {
     expect(ports.readReferencePin.mock.calls.map(([id]) => id)).toEqual(['a']);
   });
 
+  it('distinguishes saved scans with the same displayed name and time across pages before pinning', async () => {
+    const { user, ports, onPin } = setup();
+    const first = '12345678-aaaa-4000-8000-000000000001';
+    const second = '12345678-aaaa-4000-8000-000000000002';
+    const unique = '12345678-aaaa-4000-8000-000000000003';
+    ports.listReferencePage.mockResolvedValueOnce({ sources: [source(first, 'QC scan')], nextOffset: 50 })
+      .mockResolvedValueOnce({ sources: [
+        { ...source(second, 'QC scan'), createdAtUtc: '2026-12-01T00:00:00.456Z' },
+        { ...source(unique, 'QC scan'), createdAtUtc: '2026-12-01T00:00:01Z' },
+      ], nextOffset: null });
+    ports.readReferencePin.mockResolvedValueOnce(pin(second));
+    await user.click(button('Browse saved references'));
+    const select = await screen.findByRole('combobox', { name: 'Saved reference spectrum' });
+    await user.click(select);
+    expect(screen.getByRole('option', { name: /QC scan/ })).not.toHaveTextContent(first);
+    await user.keyboard('{Escape}');
+    await user.click(button('Load older references'));
+    expect(button('Pin selected reference')).toBeDisabled();
+    await user.click(select);
+    const time = new Date('2026-12-01T00:00:00Z').toLocaleString();
+    const firstOption = screen.getByRole('option', { name: `QC scan · ${time} Acquisition ID: ${first}` });
+    const secondOption = screen.getByRole('option', { name: `QC scan · ${time} Acquisition ID: ${second}` });
+    const uniqueTime = new Date('2026-12-01T00:00:01Z').toLocaleString();
+    expect(firstOption).toBeVisible();
+    expect(screen.getByRole('option', { name: `QC scan · ${uniqueTime}` })).not.toHaveTextContent(unique);
+    await user.click(secondOption);
+    expect(ports.readReferencePin.mock.calls.map(([id]) => id)).toEqual([second]);
+    expect(screen.getByText('Pinned acquisition: already pinned')).toBeVisible();
+    expect(onPin).not.toHaveBeenCalled();
+    await user.click(button('Pin selected reference'));
+    expect(onPin).toHaveBeenCalledExactlyOnceWith(pin(second));
+  });
+
   it('ignores stale pages and inspections from a closed or disconnected browser', async () => {
     const { user, ports, onPin, choose, rerender, field } = setup();
     const closed = deferred<RecordedSourcePage>();
