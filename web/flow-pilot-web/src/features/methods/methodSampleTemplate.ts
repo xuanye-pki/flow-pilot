@@ -64,9 +64,9 @@ function sampleNameSequence(rows: SampleRow[]) {
 
 const nextSampleName = (rows: SampleRow[]) => sampleNameSequence(rows)();
 
-function newSampleRow(sampleId: string): SampleRow {
+function newSampleRow(sampleId: string, id: string = crypto.randomUUID()): SampleRow {
   return {
-    id: crypto.randomUUID(), groupId: null, sampleId,
+    id, groupId: null, sampleId,
     type: 'Sample', description: '', comments: '', concentration: null, factor: '1', values: {},
   };
 }
@@ -298,15 +298,15 @@ export function editSampleRow(template: SampleTemplate, selected: SampleRow, upd
   };
 }
 
-// Both editors preserve existing row order until all individual edits have been mapped.
-export function replicateRolePromotions(template: SampleTemplate, rows: SampleRow[], methodType?: string, makeId?: () => string) {
+// Expand only after paste targets have been mapped to the original row indices.
+export function expandConfiguredSampleGroups(template: SampleTemplate, rows: SampleRow[], methodType?: string, makeId?: () => string) {
   const count = methodType ? defaultReplicateSize(template, methodType) : 1;
   if (count === 1) return rows;
   const candidates = new Set<number>();
-  for (const [i, before] of template.rows.entries()) {
-    const after = rows[i];
-    if (after && before.id === after.id && (before.type === 'Blank' || before.type === 'Control') &&
-        isRepeatable(after.type)) candidates.add(i);
+  for (const [i, row] of rows.entries()) {
+    const before = template.rows[i];
+    if (isRepeatable(row.type) && (!before || before.id === row.id &&
+        (before.type === 'Blank' || before.type === 'Control'))) candidates.add(i);
   }
   if (!candidates.size) return rows;
   if (rows.length + candidates.size * (count - 1) > MAX_REPLICATE_TEMPLATE_ROWS) return null;
@@ -321,17 +321,21 @@ export function replicateRolePromotions(template: SampleTemplate, rows: SampleRo
   };
   const beforeCounts = groupCounts(template.rows);
   const afterCounts = groupCounts(rows);
-  const occupied = new Set([...template.rows, ...rows].flatMap(row => [row.id.toLowerCase(), sampleGroupId(row).toLowerCase()]));
+  const originalIds = new Set(template.rows.flatMap(row => [row.id.toLowerCase(), sampleGroupId(row).toLowerCase()]));
+  const occupied = new Set([...originalIds, ...rows.flatMap(row => [row.id.toLowerCase(), sampleGroupId(row).toLowerCase()])]);
   const result: SampleRow[] = [];
   for (const [i, row] of rows.entries()) {
     if (!candidates.has(i)) { result.push(row); continue; }
-    const before = template.rows[i]!;
+    const before = template.rows[i];
     const group = sampleGroupId(row);
     const key = group.toLowerCase();
-    if (!validTemplateUuid(row.id) || !validTemplateUuid(group) || sampleGroupId(before) !== group ||
-        beforeCounts.get(key) !== 1 || afterCounts.get(key) !== 1) return null;
-    // UV-Touch creates repeats before applying row-local fields. Factor intentionally uses the final pasted value.
-    const created = newReplicateRows({ ...before, type: row.type, sampleId: row.sampleId, factor: row.factor }, count, makeId).slice(1);
+    if (!validTemplateUuid(row.id) || !validTemplateUuid(group) || afterCounts.get(key) !== 1 ||
+        (before ? sampleGroupId(before) !== group || beforeCounts.get(key) !== 1
+          : group !== row.id || originalIds.has(key))) return null;
+    // Pinned paste starts repeats with pre-paste row values; only existing-role promotion inherits the pasted Factor.
+    const seed = before ? { ...before, type: row.type, sampleId: row.sampleId, factor: row.factor }
+      : { ...newSampleRow(row.sampleId, row.id), type: row.type };
+    const created = newReplicateRows(seed, count, makeId).slice(1);
     for (const { id } of created) {
       if (!validTemplateUuid(id) || occupied.has(id.toLowerCase())) return null;
       occupied.add(id.toLowerCase());
@@ -344,7 +348,7 @@ export function replicateRolePromotions(template: SampleTemplate, rows: SampleRo
 export function changeSampleRole(template: SampleTemplate, selected: SampleRow, type: string, methodType?: string) {
   if (!template.rows.includes(selected) || selected.type === type) return template;
   const next = editSampleRow(template, selected, { type });
-  const rows = replicateRolePromotions(template, next.rows, methodType);
+  const rows = expandConfiguredSampleGroups(template, next.rows, methodType);
   return rows ? { ...next, rows } : null;
 }
 
