@@ -277,13 +277,17 @@ describe('configured role promotion by paste', () => {
   const B2 = '00000000-0000-4000-8000-000000000012';
   function paste(makeId: () => string, methodType = 'Scan') {
     const {template} = setup();
-    template.rows = [sample(A, 'Blank A', {type:'Blank', values:{batch:null}}), sample(B, 'Control B', {type:'Control'}), sample(C, 'Other C')];
+    template.rows = [
+      sample(A, 'Blank A', {type:'Blank', factor:'1.25', values:{batch:null,path:'1.10'}}),
+      sample(B, 'Control B', {type:'Control', factor:'1.5', values:{path:'1.20'}}),
+      sample(C, 'Other C'),
+    ];
     template.replicatesPerSample = 2;
-    const result = planSamplePaste(template, 'Type\tFactor\tPath length\nSample\t1.000000000000000000001\t2.001\nStandard\t3.0500\t4.0200',
+    const result = planSamplePaste(template, 'Type\tFactor\tPath length\nSample\t3.25\t2.001\nStandard\t3.050000000000000000003\t4.0200',
       samplePasteColumns(template, false, true), {rowId:A, columnId:'type'}, makeId, {methodType});
     return {template,result};
   }
-  it('expands after all typed inputs are mapped and retains exact values, IDs, and unrelated rows', () => {
+  it('maps edits to original rows and gives repeats final Factor but pre-paste row-local values', () => {
     const ids = [A2,B2];
     const {template,result} = paste(() => ids.shift()!);
     expect(result.fatal).toBeUndefined();
@@ -292,10 +296,10 @@ describe('configured role promotion by paste', () => {
     expect(result.editedCells).toBe(6);
     expect(result.lastRowId).toBe(B);
     expect(result.template.rows.map(({id,groupId,type,factor,values}) => [id,groupId,type,factor,values])).toEqual([
-      [A,null,'Sample','1.000000000000000000001',{batch:null,path:'2.001'}],
-      [A2,A,'Sample','1.000000000000000000001',{batch:null,path:'2.001'}],
-      [B,null,'Standard','3.0500',{path:'4.0200'}],
-      [B2,B,'Standard','3.0500',{path:'4.0200'}],
+      [A,null,'Sample','3.25',{batch:null,path:'2.001'}],
+      [A2,A,'Sample','3.25',{batch:null,path:'1.10'}],
+      [B,null,'Standard','3.050000000000000000003',{path:'4.0200'}],
+      [B2,B,'Standard','3.050000000000000000003',{path:'1.20'}],
       [C,null,'Sample','1',{}],
     ]);
     expect(result.template.rows.at(-1)).toBe(template.rows.at(-1));

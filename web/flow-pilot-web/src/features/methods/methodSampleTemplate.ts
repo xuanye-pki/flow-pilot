@@ -325,16 +325,18 @@ export function replicateRolePromotions(template: SampleTemplate, rows: SampleRo
   const result: SampleRow[] = [];
   for (const [i, row] of rows.entries()) {
     if (!candidates.has(i)) { result.push(row); continue; }
+    const before = template.rows[i]!;
     const group = sampleGroupId(row);
     const key = group.toLowerCase();
-    if (!validTemplateUuid(row.id) || !validTemplateUuid(group) || sampleGroupId(template.rows[i]!) !== group ||
+    if (!validTemplateUuid(row.id) || !validTemplateUuid(group) || sampleGroupId(before) !== group ||
         beforeCounts.get(key) !== 1 || afterCounts.get(key) !== 1) return null;
-    const created = newReplicateRows(row, count, makeId);
-    for (const { id } of created.slice(1)) {
+    // UV-Touch creates repeats before applying row-local fields. Factor intentionally uses the final pasted value.
+    const created = newReplicateRows({ ...before, type: row.type, sampleId: row.sampleId, factor: row.factor }, count, makeId).slice(1);
+    for (const { id } of created) {
       if (!validTemplateUuid(id) || occupied.has(id.toLowerCase())) return null;
       occupied.add(id.toLowerCase());
     }
-    result.push(...created);
+    result.push(row, ...created);
   }
   return result;
 }
