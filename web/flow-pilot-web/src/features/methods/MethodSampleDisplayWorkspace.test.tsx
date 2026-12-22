@@ -131,7 +131,7 @@ describe('Format Table workspace', () => {
     const factor = list.getByRole('button', { name: '因子（已隐藏）' });
     if (initialColumnId === 'factor') {
       expect(factor).toHaveAttribute('aria-pressed', 'true');
-      expect(screen.getByRole('checkbox', { name: '显示此列' })).not.toBeChecked();
+      expect(screen.getByRole('checkbox', { name: '显示因子' })).not.toBeChecked();
     } else {
       expect(factor).toHaveAttribute('aria-pressed', 'false');
       expect(columnRows()[0]).toContainElement(list.getByRole('button', { pressed: true }));
@@ -152,7 +152,7 @@ describe('Format Table workspace', () => {
     render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" template={template} methodType={methodType} />);
     const list = within(screen.getByRole('list', { name: '列顺序' }));
     await user.click(list.getByRole('button', { name: '因子' }));
-    const shown = screen.getByRole('checkbox', { name: '显示此列' });
+    const shown = screen.getByRole('checkbox', { name: '显示因子' });
     expect(shown).toBeChecked();
     expect(shown).toBeEnabled();
     await user.click(shown);
@@ -164,6 +164,36 @@ describe('Format Table workspace', () => {
       columns: expect.arrayContaining([{ columnId: 'factor', hidden: true }]),
     });
     expect(JSON.stringify(template)).toBe(original);
+  });
+
+  it('toggles a non-selected optional column by keyboard while keeping its inspector and edits local', async () => {
+    const user = userEvent.setup();
+    const props = fixture();
+    const original = JSON.stringify(props.template);
+    render(<MethodSampleDisplayWorkspace {...props} initialColumnId="factor" />);
+    const list = within(screen.getByRole('list', { name: '列顺序' }));
+    const factor = list.getByRole('button', { name: '因子' });
+    const comments = list.getByRole('checkbox', { name: '显示备注' });
+    expect(list.getByRole('checkbox', { name: '显示样品名称' })).toBeDisabled();
+    expect(list.getByRole('checkbox', { name: '显示样品名称' })).toHaveAccessibleDescription('必需列不能隐藏');
+    expect(list.getByRole('checkbox', { name: '显示类型' })).toBeDisabled();
+    expect(comments).toBeChecked();
+    factor.focus();
+    await user.tab();
+    expect(comments).toHaveFocus();
+    await user.keyboard(' ');
+    expect(comments).not.toBeChecked();
+    expect(comments).toHaveFocus();
+    expect(factor).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('combobox', { name: '数字格式' })).toBeVisible();
+    expect(screen.queryByRole('columnheader', { name: '备注' })).toBeNull();
+    expect(props.onDirty).toHaveBeenLastCalledWith(true);
+    expect(props.onApply).not.toHaveBeenCalled();
+    expect(JSON.stringify(props.template)).toBe(original);
+    await user.click(screen.getByRole('button', { name: '应用格式' }));
+    expect(props.onApply).toHaveBeenCalledExactlyOnceWith({
+      columns: expect.arrayContaining([{ columnId: 'comments', hidden: true }]),
+    });
   });
 
   it('inspects a hidden column by name with pointer and keyboard without staging a change', async () => {
@@ -178,20 +208,25 @@ describe('Format Table workspace', () => {
     const list = within(screen.getByRole('list', { name: '列顺序' }));
     const factor = list.getByRole('button', { name: '因子' });
     const comments = list.getByRole('button', { name: '备注（已隐藏）' });
-    const shown = screen.getByRole('checkbox', { name: '显示此列' });
+    const commentsShown = list.getByRole('checkbox', { name: '显示备注' });
+    const factorShown = list.getByRole('checkbox', { name: '显示因子' });
     const order = columnRows().map((row) => row.dataset.formatColumn);
     await user.click(comments);
     expect(comments).toHaveAttribute('aria-pressed', 'true');
-    expect(shown).not.toBeChecked();
+    expect(commentsShown).not.toBeChecked();
     await user.click(factor);
-    expect(shown).toBeChecked();
+    expect(factorShown).toBeChecked();
     factor.focus();
+    await user.tab();
+    expect(commentsShown).toHaveFocus();
     await user.tab();
     expect(comments).toHaveFocus();
     expect(factor).toHaveAttribute('aria-pressed', 'true');
     await user.keyboard('{Enter}');
     expect(comments).toHaveAttribute('aria-pressed', 'true');
     expect(comments).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(commentsShown).toHaveFocus();
     await user.tab({ shift: true });
     expect(factor).toHaveFocus();
     await user.keyboard(' ');
@@ -201,6 +236,7 @@ describe('Format Table workspace', () => {
     expect(screen.getByRole('button', { name: '应用格式' })).toBeDisabled();
     view.rerender(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" template={template} stale />);
     expect(comments).toBeDisabled();
+    expect(commentsShown).toBeDisabled();
     fireEvent.click(comments);
     expect(factor).toHaveAttribute('aria-pressed', 'true');
     await user.click(screen.getByRole('button', { name: '取消' }));
@@ -405,7 +441,8 @@ describe('Format Table workspace', () => {
     expect(screen.getByRole('heading', { name: /Format Table/ })).toHaveFocus();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByRole('tab', { name: '列', selected: true })).toBeVisible();
-    expect(screen.getByRole('checkbox', { name: '显示此列' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: '显示样品名称' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: '显示类型' })).toBeDisabled();
     const select = async (name: string, option: string) => {
       fireEvent.keyDown(screen.getByRole('combobox', { name }), { key: 'ArrowDown' });
       await user.click(await screen.findByRole('option', { name: option }));
@@ -482,8 +519,8 @@ describe('Format Table workspace', () => {
     expect(setting).toHaveTextContent('有效数字');
     expect(setting).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('textbox', { name: '有效数字' })).toBeDisabled();
-    expect(screen.getByRole('checkbox', { name: '显示此列' })).toBeDisabled();
-    expect(screen.getByRole('checkbox', { name: '显示此列' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: '显示因子' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: '显示因子' })).not.toBeChecked();
     expect(screen.getByRole('button', { name: '下移列' })).toBeDisabled();
     expect(screen.getByRole('textbox', { name: '格式示例' })).toHaveValue('123.5');
     expect(screen.queryByRole('button', { name: '应用格式' })).toBeNull();

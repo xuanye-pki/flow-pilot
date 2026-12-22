@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, FormControlLabel,
+  Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle,
   MenuItem, Stack, Tab, Tabs, TextField, Typography,
 } from '@mui/material';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
@@ -163,8 +163,8 @@ export function MethodSampleDisplayWorkspace({
     onDirty(formatDirty || next !== initialMode || replicatesChanged);
     setDraftMode(next);
   }
-  function change(update: Partial<DraftColumn>) {
-    stage(draft.map((item) => item.columnId === selected ? { ...item, ...update } : item));
+  function change(update: Partial<DraftColumn>, id = selected) {
+    stage(draft.map((item) => item.columnId === id ? { ...item, ...update } : item));
   }
   function canMove(from: number, to: number) {
     return !readOnly && !stale && from !== to && from >= firstMovableSlot && from < draft.length &&
@@ -321,10 +321,13 @@ export function MethodSampleDisplayWorkspace({
               </MenuItem>)}
             </TextField>
             <Box component="ol" aria-label="列顺序" sx={{
-              display: 'grid', gap: 0.25, maxHeight: 168, overflow: 'auto', listStyle: 'none', m: 0, p: 0.25,
+              display: 'grid', gap: 0.25, maxHeight: 184, overflow: 'auto', listStyle: 'none', m: 0, p: 0.25,
             }}>
               {draft.map(({ columnId, hidden }, index) => {
                 const movable = !readOnly && !stale && index >= firstMovableSlot;
+                const column = definitions.get(columnId);
+                const columnTitle = column?.title ?? columnId;
+                const required = !!column && requiredDisplayColumn(column);
                 const dragSource = () => draft.findIndex((item) => item.columnId === draggedColumn.current);
                 return <Stack component="li" key={columnId} data-format-column={columnId} direction="row" spacing={0.5}
                   onDragOver={(event) => {
@@ -358,25 +361,27 @@ export function MethodSampleDisplayWorkspace({
                       <DragIndicatorIcon sx={{ fontSize: 18, color: 'text.secondary' }} />
                     </Box>}
                   </Box>
+                  <Checkbox size="small" checked={!hidden}
+                    disabled={!active || readOnly || stale || !column || required}
+                    title={required ? '必需列不能隐藏' : undefined}
+                    slotProps={{ input: { 'aria-label': `显示${columnTitle}`,
+                      'aria-description': required ? '必需列不能隐藏' : undefined } }}
+                    onChange={(_, visible) => change({ hidden: !visible }, columnId)} sx={{ p: 0.5 }} />
                   <Button type="button" size="small" variant="text" color="inherit"
                     aria-pressed={columnId === selected} disabled={!active || stale} onClick={() => setSelected(columnId)}
                     sx={{ flex: 1, minWidth: 0, minHeight: 24, p: 0, justifyContent: 'flex-start', textAlign: 'left',
                       typography: 'body2', textTransform: 'none',
                       '&.Mui-focusVisible': { outline: '2px solid var(--wb-accent)', outlineOffset: -2 } }}>
-                    {definitions.get(columnId)?.title ?? columnId}{hidden ? '（已隐藏）' : ''}
+                    {columnTitle}{hidden ? '（已隐藏）' : ''}
                   </Button>
                 </Stack>;
               })}
             </Box>
             {current && definition && <>
-              <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
-                <FormControlLabel control={<Checkbox checked={!current.hidden} disabled={readOnly || stale || requiredDisplayColumn(definition)}
-                  onChange={(_, visible) => change({ hidden: !visible })} />} label="显示此列" />
-                <Typography variant="caption" color="text.secondary">{slot + 1} / {draft.length}</Typography>
-              </Stack>
-              <Stack direction="row" spacing={1}>
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
                 <Button variant="outlined" size="small" disabled={!canMove(slot, slot - 1)} onClick={() => move(slot, slot - 1)}>上移列</Button>
                 <Button variant="outlined" size="small" disabled={!canMove(slot, slot + 1)} onClick={() => move(slot, slot + 1)}>下移列</Button>
+                <Typography variant="caption" color="text.secondary">{slot + 1} / {draft.length}</Typography>
               </Stack>
               {definition.numeric && <>
                 <TextField select label="数字格式" size="small" value={current.mode} disabled={readOnly || stale}
