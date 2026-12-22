@@ -203,6 +203,74 @@ public sealed class MethodRevisionSelectionApiTests
     }
 
     [Fact]
+    public async Task ArchivedMethodRejectsFreshStartButReturnsPreviouslyAcceptedStandaloneReceipt()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return;
+        }
+
+        await using var fixture = await FullServerFixture.StartAsync(connectionString, includeWorkflow: true, libraryAdministrator: true);
+        using var client = fixture.CreateClient();
+        using var create = await client.PostAsJsonAsync(MethodsUrl, new
+        {
+            requestId = Guid.NewGuid(), name = "Archive replay", configuration = MethodTestBody.Scan(),
+        });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var methodId = (await create.Content.ReadFromJsonAsync<JsonObject>())!["methodId"]!.GetValue<Guid>();
+        var methodUrl = $"{MethodsUrl}/{methodId}";
+        using var publish = await client.PostAsJsonAsync($"{methodUrl}/revisions", new
+        {
+            expectedDraftVersion = 1L, requestId = Guid.NewGuid(),
+        });
+        Assert.Equal(HttpStatusCode.Created, publish.StatusCode);
+        var revisionId = (await publish.Content.ReadFromJsonAsync<JsonObject>())!["revisionId"]!.GetValue<Guid>();
+        Task<HttpResponseMessage> Start(string key) => client.PostAsJsonAsync(AcquisitionsUrl, new
+        {
+            idempotencyKey = key,
+            instrumentId = fixture.InstrumentId,
+            methodRevisionId = revisionId,
+            startWavelengthNm = 600.0,
+            endWavelengthNm = 400.0,
+            intervalNm = 1.0,
+            scanSpeedCode = 7u,
+        });
+
+        const string acceptedKey = "standalone-before-archive";
+        using var accepted = await Start(acceptedKey);
+        Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+        var armed = (await accepted.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal(1, await fixture.AdvancePendingAcquisitionsOnceAsync());
+        Assert.Equal(1, fixture.Gateway.DispatchCount);
+        var before = (await client.GetFromJsonAsync<JsonObject>(accepted.Headers.Location))!;
+        Assert.Equal(armed["requestId"]!.GetValue<Guid>(), before["requestId"]!.GetValue<Guid>());
+        Assert.Equal(armed["operationId"]!.GetValue<Guid>(), before["operationId"]!.GetValue<Guid>());
+
+        var preview = (await client.GetFromJsonAsync<JsonObject>($"{methodUrl}/archive-preview"))!;
+        using var archive = await ConfirmArchive(client, methodUrl, preview);
+        Assert.Equal(HttpStatusCode.OK, archive.StatusCode);
+        Assert.NotNull((await client.GetFromJsonAsync<JsonObject>(methodUrl))!["archivedAtUtc"]);
+
+        using var replay = await Start(acceptedKey);
+        Assert.Equal(HttpStatusCode.Accepted, replay.StatusCode);
+        Assert.Equal(accepted.Headers.Location, replay.Headers.Location);
+        Assert.True(JsonNode.DeepEquals(before, await replay.Content.ReadFromJsonAsync<JsonObject>()));
+
+        using var fresh = await Start("standalone-after-archive");
+        Assert.Equal(HttpStatusCode.BadRequest, fresh.StatusCode);
+        var failure = (await fresh.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("MethodIncompatible", failure["code"]!.GetValue<string>());
+        Assert.Contains("已归档", failure["message"]!.GetValue<string>());
+
+        Assert.True(JsonNode.DeepEquals(before, await client.GetFromJsonAsync<JsonObject>(accepted.Headers.Location)));
+        Assert.Equal(1, await fixture.CountRowsAsync("measurement.acquisition_requests"));
+        Assert.Equal(1, await fixture.CountRowsAsync("measurement.acquisitions"));
+        Assert.Equal(1, await fixture.CountRowsAsync("instruments.instrument_operations"));
+        Assert.Equal(1, fixture.Gateway.DispatchCount);
+    }
+
+    [Fact]
     public async Task MethodCheckRejectsUnknownOrDraftRevisionsAndPinsV1AfterV2Published()
     {
         var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
@@ -539,6 +607,30 @@ public sealed class MethodRevisionSelectionApiTests
             Assert.Equal("Unpublished Scan V3", archived["name"]!.GetValue<string>());
             Assert.NotNull(archived["archivedAtUtc"]);
             Assert.True(JsonNode.DeepEquals(v1, await client.GetFromJsonAsync<JsonObject>($"{RevisionsUrl}/{revisionId}")));
+            var standaloneCheck = (await client.GetFromJsonAsync<JsonObject>(
+                $"{AcquisitionsUrl}/method-check?methodRevisionId={revisionId}&instrumentId={editor.InstrumentId}"))!;
+            Assert.False(standaloneCheck["isCompatible"]!.GetValue<bool>());
+            Assert.False(standaloneCheck["canStartAcquisition"]!.GetValue<bool>());
+            Assert.Contains(standaloneCheck["compatibilityIssues"]!.AsArray(),
+                issue => issue!["code"]!.GetValue<string>() == "MethodArchived");
+            using var rejectedStandaloneStart = await client.PostAsJsonAsync(AcquisitionsUrl, new
+            {
+                idempotencyKey = Guid.NewGuid().ToString("N"),
+                instrumentId = editor.InstrumentId,
+                methodRevisionId = revisionId,
+                startWavelengthNm = 780.0,
+                endWavelengthNm = 380.0,
+                intervalNm = 1.0,
+                scanSpeedCode = 7,
+            });
+            Assert.Equal(HttpStatusCode.BadRequest, rejectedStandaloneStart.StatusCode);
+            var archiveRejection = (await rejectedStandaloneStart.Content.ReadFromJsonAsync<JsonObject>())!;
+            Assert.Equal("MethodIncompatible", archiveRejection["code"]!.GetValue<string>());
+            Assert.Contains("已归档", archiveRejection["message"]!.GetValue<string>());
+            Assert.Equal(0, await editor.CountRowsAsync("measurement.acquisition_requests"));
+            Assert.Equal(0, await editor.CountRowsAsync("measurement.acquisitions"));
+            Assert.Equal(0, await editor.CountRowsAsync("instruments.instrument_operations"));
+            Assert.Equal(0, editor.Gateway.DispatchCount);
             var archivedRevisions = (await client.GetFromJsonAsync<JsonArray>(RevisionsUrl))!;
             Assert.Equal(2, archivedRevisions.Count);
             Assert.All(archivedRevisions, revision => Assert.True(revision!["isArchived"]!.GetValue<bool>()));
@@ -762,6 +854,9 @@ public sealed class MethodRevisionSelectionApiTests
 
         public HttpClient CreateClient() => _app.GetTestClient();
 
+        public Task<int> AdvancePendingAcquisitionsOnceAsync() =>
+            _app.Services.GetRequiredService<IMeasurementAcquisitionService>().AdvancePendingAcquisitionsOnceAsync();
+
         public async Task<int> CountRowsAsync(string table)
         {
             await using var conn = new NpgsqlConnection(_connectionString);
@@ -978,6 +1073,7 @@ public sealed class MethodRevisionSelectionApiTests
     private sealed class SpyDeviceHostGateway(bool connected, string hardwareModel) : IDeviceHostGateway
     {
         private int _dispatchCount;
+        private PassiveScanCommandRequest? _dispatched;
         public int DispatchCount => Volatile.Read(ref _dispatchCount);
 
         public DeviceHostSessionSnapshot GetSessionSnapshot() => new(
@@ -1012,6 +1108,7 @@ public sealed class MethodRevisionSelectionApiTests
 
         public Task<DeviceCommandDispatchResult> DispatchPassiveScanAsync(PassiveScanCommandRequest request, CancellationToken cancellationToken = default)
         {
+            _dispatched = request;
             Interlocked.Increment(ref _dispatchCount);
             return Task.FromResult(new DeviceCommandDispatchResult(
                 request.OperationId, request.DeviceCommandId, DeviceCommandStatus.Accepted, 1, 1, DeviceOperationState.InFlight, 0, null));
@@ -1020,8 +1117,14 @@ public sealed class MethodRevisionSelectionApiTests
         public Task<DeviceStopResult> DispatchStopAsync(DeviceStopRequest request, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
-        public Task<DeviceOperationQueryResult> QueryOperationAsync(string operationId, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        public Task<DeviceOperationQueryResult> QueryOperationAsync(string operationId, CancellationToken cancellationToken = default)
+        {
+            var operation = _dispatched is { } issued && issued.OperationId == operationId ? issued : null;
+            return Task.FromResult(new DeviceOperationQueryResult(
+                operationId, operation is not null, operation?.DeviceCommandId, operation?.SemanticDigest,
+                1, 1, operation is null ? DeviceOperationState.NotExecuted : DeviceOperationState.InFlight,
+                0, 0, false, null));
+        }
 
         public Task<DeviceSpoolBatchResult> FetchSpoolChunksAsync(string operationId, string streamId, uint fromChunkIndex, uint maxChunks = 64, uint maxBytes = 1048576, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();

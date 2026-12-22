@@ -375,6 +375,7 @@ public interface IWavelengthScanMethods
     Task<MethodLibraryResult<MethodFolderSummary>> MoveFolderAsync(Guid folderId, MoveMethodFolderRequest request, CancellationToken ct = default);
     Task<MethodLibraryResult<MethodFolderDeleteImpact>> GetFolderDeleteImpactAsync(Guid folderId, CancellationToken ct = default);
     Task<MethodLibraryResult<MethodFolderDeleteImpact>> DeleteFolderAsync(Guid folderId, DeleteMethodFolderRequest request, CancellationToken ct = default, string? updatedBy = null);
+    Task<bool> IsMethodArchivedAsync(Guid methodId, CancellationToken ct = default);
     Task<MethodLibraryResult<MethodArchiveSource>> GetArchiveSourceAsync(Guid methodId, CancellationToken ct = default);
     Task<MethodLibraryResult<MethodArchiveReceipt>> ArchiveMethodAsync(Guid methodId, MethodArchiveVersion expected, string actor, CancellationToken ct = default);
     Task<MethodLibraryResult<WavelengthScanMethodSummary>> MoveMethodAsync(Guid methodId, MoveMethodRequest request, CancellationToken ct = default, string? updatedBy = null);

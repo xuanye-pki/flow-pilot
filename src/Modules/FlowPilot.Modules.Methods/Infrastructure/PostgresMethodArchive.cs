@@ -7,6 +7,15 @@ namespace FlowPilot.Modules.Methods.Infrastructure;
 
 internal sealed partial class PostgresWavelengthScanMethods
 {
+    public async Task<bool> IsMethodArchivedAsync(Guid methodId, CancellationToken ct = default)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        return await connection.QuerySingleAsync<bool>(new CommandDefinition("""
+            SELECT EXISTS (
+                SELECT 1 FROM wavelength_scan_methods WHERE method_id = @MethodId AND archived_at_utc IS NOT NULL);
+            """, new { MethodId = methodId }, cancellationToken: ct));
+    }
+
     public async Task<MethodLibraryResult<MethodArchiveSource>> GetArchiveSourceAsync(Guid methodId, CancellationToken ct = default)
     {
         await using var connection = new NpgsqlConnection(connectionString);
