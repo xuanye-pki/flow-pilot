@@ -40,7 +40,7 @@
 
 ## 单谱几何语义
 
-不更改上述公开数值目录或 API。Scientific Processing 内部可用同一个受限解析器验证一个显式提供的原生 `Spectrum`（nm、A 或 %T）。本路径只接受单次 `Npts([谱])`、`Start([谱])`、`End([谱])`、`Interval([谱])`、`Yval([谱], 波长)`、`Index([谱], 位置)` 或下述极值、面积、交点、高度、回归、局部均值和单谱统计调用，也可用下文限定的 `PeakX`、`Tcalc`、`Ri` 和 `MetaD`；组合求值限下文明确的单谱 CSV 子集，不接受谱向量或广播，不选择默认样品，也不加载或持久化数据。
+不更改上述公开数值目录或 API。Scientific Processing 内部可用同一个受限解析器验证一个显式提供的原生 `Spectrum`（nm、A 或 %T）。本路径接受 `Npts([谱])`、`Start([谱])`、`End([谱])`、`Interval([谱])`、`Yval([谱], 波长)`、`Index([谱], 位置)` 或下述极值、面积、交点、高度、回归、局部均值和单谱统计调用，也可用下文限定的 `PeakX`、`Tcalc`、`Ri` 和 `MetaD`；组合求值限下文明确的单谱 CSV 子集，不接受谱向量或广播，不选择默认样品，也不加载或持久化数据。
 
 - `Npts` 是无单位点数；`Start`、`End` 是原始存储顺序的首末坐标；`Interval` 是头两个点的绝对距离（nm），不是均值或扫描设置。保留计算精度；单点无法计算间距。空、超上限、非有限或不严格单调的谱明确拒绝。
 - `Yval` 第二项是 nm 数值字面量，返回原生 A 或 %T，不按参考谱算术的五位精度舍入。按实际相邻坐标线性插值，可顺序或倒序、可非等间距。只在首末坐标绝对距离 ≤10⁻⁶ nm 内贴到端点（单点同样适用）；超出返回明确缺失，不做外推。不会从间距或扫描设置推断离散模式；临时 CSV 可按用户选择优先读离散记录点（见下文），正式 Wavelength Program/Quant 未接入此入口。此 CSV/单谱入口的 `Yval` 仍按实际波长查询，不采用普通数值预览的一基位置。二进制浮点舍入若把 ±10⁻⁶ nm 的比较边界推到实际容差之外，本预览会拒绝，不复刻固定版在该极窄边界上的外推；#40 参考谱算术和 Workflow V1 的正式 `YVal` 完全不变。
@@ -69,7 +69,7 @@
 
 - `MetaD([Spectrum], "npts")`（无单位）、`"start"`、`"end"`、`"interval"`（nm）按[固定版](https://github.com/xuanye/spectrum-uv/blob/95cca4f6bfed288b2c152949bcd5c37f76421658/src/utils/equationEngine.ts#L2870-L2886)只读取这次提交的点，与对应的几何函数等价。第二项只接受直接提供的单引号或双引号字面量，忽略其大小写与两端空白；单点的间距不存在。不会读取光谱头、已存文件、狭缝、扫描速度、仪器或方法配置；其他键明确不可用，不当作零。
 
-单谱 CSV 也可对同一条临时谱的 `Yval`、`Index`、`Area` 标量结果做 `+`、`-`、`*`、`/`，或包在 `Mean`、`SD`、`RMS` 中。例如 `Mean(Yval([Spectrum], 260) / Yval([Spectrum], 250))`。仍遵循单位限制；一个标量不会变成一组样品，`SD` 需要至少两个值。内层缺失值或越界保留原始诊断；算式未成功时不推断组合单位，也不让后续操作掩盖先出现的错误。本子集不支持动态波长、按样品汇总、已存谱或正式采集。
+单谱 CSV 可组合上面已验证的单谱标量调用，不再只限 `Yval`、`Index`、`Area`。比如 `Ymax([Spectrum]) - Ymin([Spectrum])` 保留原生纵坐标单位，而 `(XYmax([Spectrum]) - XYmin([Spectrum])) / Interval([Spectrum])` 是无量纲的间距比。只允许 `+`、`-`、`*`、`/`，或包在 `Mean`、`SD`、`RMS` 中；`Mean([Spectrum])` 仍直接统计原始谱点，`Mean(标量式)` 只归约那个标量。各调用的参数、几何边界及单位规则不变。一个标量不会变成一组样品，`SD` 需要至少两个值。内层缺失值、越界或未知标签保留原始诊断；算式未成功时不推断组合单位，也不让后续操作掩盖先出现的错误。不同单位的加减不会隐式转换。本子集不支持动态波长、第二条谱、按样品汇总、已存谱或正式采集，`MetaD` 仍只能读点数据几何。
 
 在「Processing → Equation → Preview a CSV spectrum」中，临时公式使用独立的 `[Spectrum]` 变量；也可用 `Mean("Spectrum")` 或 `MetaD('Spectrum', "start")`。引号内是本次请求中唯一谱的名称，大小写不敏感，空格按原样匹配；不查找同名已存谱，也不退回默认谱。标签不匹配时诊断定位到该字符串。这验证的是固定版的[引号标签求值](https://github.com/xuanye/spectrum-uv/blob/95cca4f6bfed288b2c152949bcd5c37f76421658/src/utils/equationEngine.ts#L1822-L1831)，不包括样品标签和多谱绑定。支持 UTF-8 两列 CSV，第一列为 `wavelength_nm`，第二列为 `absorbance`、`absorbance_reconstructed` 或 `percent_transmittance`。文件名和原始文件不上传，仅在点击 Calculate 时以类型化点数组提交；切换方法或步骤后清空临时状态。多列文件不会自动选择列。
 

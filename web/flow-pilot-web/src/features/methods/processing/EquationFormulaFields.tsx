@@ -190,11 +190,13 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
       <EquationFunctionPicker input={input} text={definition.text} scope={definition} allowInsert={!spectrumOpen}
         onInsert={(text) => edit({ ...definition, text })}
         inventoryNote={spectrumOpen && <Alert severity="info" sx={{ mb: 1.25 }}>
-          CSV preview supports one call with <code>[Spectrum]</code>: Npts, Start, End, Interval, Yval (wavelength),
+          CSV preview uses one supplied trace with <code>[Spectrum]</code>: Npts, Start, End, Interval, Yval (wavelength),
           Index (one-based stored point position), Ymax, Ymin, XYmax, XYmin,
           Area (zero, one or two baseline anchors), Xval (both limits enable the optional reverse flag: 1), PeakX (whole spectrum or both limits, optional threshold; baseline flag 1 selects the minimum), Height, MaxHt, Trend, RCoeff, YShift (local ordinate or mean), Mean (optional range), SD or RMS (whole trace),
           Tcalc or Ri (two wavelengths in nm, refractive index or thickness in µm, fringe count, optional angle in degrees). <code>MetaD([Spectrum], "npts")</code> also accepts
-          "start", "end" or "interval", from CSV points only. The list below describes numeric preview only.
+          "start", "end" or "interval", from CSV points only. Combine scalar calls with +, -, *, /, Mean, SD or RMS,
+          for example <code>Ymax([Spectrum]) - Ymin([Spectrum])</code>. Units still have to agree where required.
+          The list below describes numeric preview only.
         </Alert>} />
     </Stack>
     {definition.operands.map((operand, index) => {

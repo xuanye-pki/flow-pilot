@@ -7,6 +7,18 @@ namespace FlowPilot.Tests.ScientificProcessing;
 public sealed class MethodEquationGeometryTests
 {
     [Theory]
+    [InlineData("Ymax([curve]) - Ymin(\"curve\")", 9, "%T")]
+    [InlineData("(XYmax([curve]) - XYmin([curve])) / Interval([curve])", 2, null)]
+    [InlineData("Mean([curve]) - Height([curve], 252, 250)", 1.5, "%T")]
+    [InlineData("RMS((Start([curve]) - End([curve])) / MetaD(\"curve\", \"interval\"))", 2, null)]
+    [InlineData("YShift([curve], 253, 4) - Ymin([curve])", 4.5, "%T")]
+    public void ScratchCompositionReusesVerifiedGeometryScalars(string formula, double expected, string? unit)
+    {
+        var spectrum = new SpectralPreviewReference("nm", "%T", [new(260, 10), new(255, 6), new(252, 5), new(250, 1)]);
+        AssertScalar(formula, spectrum, expected, unit);
+    }
+
+    [Theory]
     [InlineData("PeakX([curve])", false, 410)]
     [InlineData("PeakX([curve])", true, 420)]
     [InlineData("PeakX([curve], 440, 410)", true, 410)]
@@ -387,7 +399,8 @@ public sealed class MethodEquationGeometryTests
         Refuses("  Start(1)", spectrum, "Invalid", "SpectrumGeometryOperandRequired", 8, 1);
         Refuses("Npts([curve], [curve])", spectrum, "Invalid", "WrongArgumentCount", 0, 4);
         Refuses("Sqrt([curve])", spectrum, "Unsupported", "SpectrumGeometrySignatureUnavailable", 0, 4);
-        Refuses("Npts([curve])+1", spectrum, "Unsupported", "SpectrumGeometrySignatureUnavailable", 13, 1);
+        Refuses("Sqrt(Npts([curve]))", spectrum, "Unsupported", "SpectrumGeometrySignatureUnavailable", 0, 4);
+        AssertScalar("Npts([curve])+1", spectrum, 3, null);
         Refuses("Npts([curve])>=2", spectrum, "Unsupported", "SyntaxUnavailable", 13, 1);
         Refuses("Npts([curve]) And 1", spectrum, "Invalid", "UnexpectedToken", 14, 1);
         Refuses("Not Npts([curve])", spectrum, "Invalid", "ExpectedFunctionCall", 0, 3);
@@ -878,7 +891,7 @@ public sealed class MethodEquationGeometryTests
         Assert.Equal(28, MethodEquationPreview.Functions.Count(spec => spec.SupportsOfflinePreview));
     }
 
-    private static void AssertScalar(string formula, SpectralPreviewReference input, double expected, string unit, int precision = 12)
+    private static void AssertScalar(string formula, SpectralPreviewReference input, double expected, string? unit, int precision = 12)
     {
         var result = Evaluate(formula, input);
         Assert.Equal("Ready", result.State);

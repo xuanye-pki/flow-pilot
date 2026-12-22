@@ -36,9 +36,8 @@ internal static class NumericMethodEquation
         SpectralPreviewReference input, bool preferDiscreteWavelengths)
     {
         // A composed preview has one explicit trace. Its geometry leaves return scalars, never sample rows.
-        static string? Name(Call call) => NumericEquationCatalog.ByName.TryGetValue(call.Name, out var entry) ? entry.Name : null;
         static bool Leaf(Call call) => call.Arguments is [Variable or QuotedText, ..] &&
-            (Name(call) is "Yval" or "Index" or "Area");
+            GeometryFunction(call) is not null;
 
         var hasTrace = false;
         bool Allowed(Node node) => node switch
@@ -47,7 +46,7 @@ internal static class NumericMethodEquation
             Unary sign => Allowed(sign.Operand),
             Binary { Operator: "+" or "-" or "*" or "/" } binary => Allowed(binary.Left) && Allowed(binary.Right),
             Call call when Leaf(call) => hasTrace = true,
-            Call { Arguments: [var inner] } call when Name(call) is "Mean" or "SD" or "RMS" => Allowed(inner),
+            Call { Arguments: [var inner] } call when GeometryFunction(call)?.Name is "Mean" or "SD" or "RMS" => Allowed(inner),
             _ => false,
         };
 
@@ -124,14 +123,19 @@ internal static class NumericMethodEquation
             : Finite(result, at);
     }
 
+    // The same allowed scalar calls are used alone and inside scratch arithmetic.
+    private static EquationFunctionCapability? GeometryFunction(Call call) =>
+        NumericEquationCatalog.ByName.TryGetValue(call.Name, out var function) &&
+        function.Name is ("Npts" or "Start" or "End" or "Interval" or "Yval" or "Index" or "Ymax" or "Ymin" or "XYmax" or "XYmin" or
+            "Area" or "Xval" or "Height" or "MaxHt" or "MetaD" or "Trend" or "RCoeff" or "YShift" or "Mean" or "SD" or "RMS" or "PeakX" or "Tcalc" or "Ri")
+            ? function : null;
+
     private static Value CalculateGeometry(Node tree, string operandName, string datasetName, SpectralPreviewReference input,
         bool preferDiscreteWavelengths, Lazy<(SpectralTransformTrace? Output, SpectralPreviewIssue? Issue)>? sharedTrace = null)
     {
-        if (tree is not Call call || !NumericEquationCatalog.ByName.TryGetValue(call.Name, out var function) ||
-            function.Name is not ("Npts" or "Start" or "End" or "Interval" or "Yval" or "Index" or "Ymax" or "Ymin" or "XYmax" or "XYmin" or
-                "Area" or "Xval" or "Height" or "MaxHt" or "MetaD" or "Trend" or "RCoeff" or "YShift" or "Mean" or "SD" or "RMS" or "PeakX" or "Tcalc" or "Ri"))
+        if (tree is not Call call || GeometryFunction(call) is not { } function)
             throw Error(tree.Span, "SpectrumGeometrySignatureUnavailable",
-                "Use one supported call with an explicit spectrum operand.", "Unsupported");
+                "Use supported scalar calls on the supplied spectrum. Combine with +, -, *, /, Mean, SD or RMS.", "Unsupported");
         var length = call.Arguments.Length;
         if (function.Name == "Xval" && length == 6)
             throw Error(call.Span, "SpectrumCrossingDirectionUnavailable",
