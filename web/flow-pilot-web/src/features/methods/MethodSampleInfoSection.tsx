@@ -210,8 +210,13 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
     const prefix = targetRow ? activeRowPath : targetColumn ? activeColumnPath : '';
     const path = prefix && identity?.field ? `${prefix}.${identity.field}` : request.path;
     pendingFocus.current = null;
-    if (path === SAMPLE_PATH + '.preparationMode') {
-      ref.current?.querySelector<HTMLElement>('[data-sample-preparation-format]')?.focus();
+    if (
+      path === SAMPLE_PATH + '.preparationMode' ||
+      identity?.kind === 'displayColumn' ||
+      identity?.kind === 'replicates'
+    ) {
+      const formatButton = ref.current?.querySelector<HTMLElement>('[data-sample-preparation-format]');
+      (formatButton ?? ref.current)?.focus();
       return;
     }
     // The hidden field has no DOM target. Keep the operator on the requested row, not its neighbor.

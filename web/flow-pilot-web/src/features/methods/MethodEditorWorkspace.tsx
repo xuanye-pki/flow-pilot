@@ -244,7 +244,8 @@ export function MethodEditorWorkspace({
     const current = controller.store.getState();
     if (!visible || !methodFolderApi || copyOpen || confirmPublishOpen || pendingSampler ||
       current.conflictDialogOpen || current.formatTable || current.equationText || current.busy !== null ||
-      current.loadState !== 'ready' || !current.detail || !current.capabilities || isUnsavedMethod(current.detail)) return;
+      current.loadState !== 'ready' || !current.detail || !current.capabilities || current.detail.archivedAtUtc ||
+      isUnsavedMethod(current.detail)) return;
     controller.session.commitPendingEdit();
     if (!controller.hasPendingPreparedSampleCopy() && !controller.hasPendingOrdinaryCopyOptions() &&
         ordinaryPreparedSaveAsUnavailableReason(controller.store.getState())) return;
@@ -304,6 +305,8 @@ export function MethodEditorWorkspace({
     conflictActionError,
   } = state;
   const dirty = isMethodDirty(detail, fields, preparedEffective);
+  const archived = Boolean(detail.archivedAtUtc);
+  const editableSectionActive = section !== 'history' && section !== 'output' && section !== 'samples';
   const sampleEditPending = visible && section === 'samples' && sampleGridEditing;
   const unsaved = isUnsavedMethod(detail);
   const multipleCycles = parseCycleDraft(fields).multiple;
@@ -513,7 +516,9 @@ export function MethodEditorWorkspace({
     setPendingSampler(undefined);
   }
   const offlineExecutionMessage = '当前 Flow Pilot 暂不能发布或运行此组合';
-  const publishDisabledReason = sipper?.enabled || stirrer?.enabled
+  const publishDisabledReason = archived
+    ? '已归档（只读）'
+    : sipper?.enabled || stirrer?.enabled
     ? 'Sipper 和磁力搅拌器仅支持离线配置，暂不可发布执行'
     : accessoryExecutionUnavailable
     ? '启用采样或温控附件时仅支持配置，暂不可发布执行'
@@ -563,6 +568,17 @@ export function MethodEditorWorkspace({
     const nextSection = fieldSection(issue.path);
     if (nextSection === 'global' || issue.sectionId !== nextSection) return;
     if (nextSection === 'samples') {
+      if (issue.target?.kind === 'displayColumn' || issue.target?.kind === 'replicates') {
+        const opened = !archived && visible && controller.openFormatTable(
+          issue.target.kind === 'displayColumn' ? { columnId: issue.target.id, editSeq: state.editSeq } : undefined,
+        );
+        if (!opened) {
+          setSampleDockTab('inspector');
+          setEntityLocate({ issue: { ...issue }, editSeq: state.editSeq });
+          setSection(nextSection);
+        }
+        return;
+      }
       setSampleDockTab('inspector');
       // A repeated click on the same Issue is a new focus request.
       setEntityLocate({ issue: { ...issue }, editSeq: state.editSeq });
@@ -717,21 +733,21 @@ export function MethodEditorWorkspace({
             color="text.secondary">{preparedCopyUnavailable}</Typography>}
         </div>
         <div className="wb-command-bar">
-          <Button color="inherit" title="撤销 (Ctrl+Z)" disabled={!undoStack.length || busy === 'reload'} onClick={controller.session.undo}>
+          <Button color="inherit" title="撤销 (Ctrl+Z)" disabled={archived || !undoStack.length || busy === 'reload'} onClick={controller.session.undo}>
             撤销
           </Button>
-          <Button color="inherit" title="重做 (Ctrl+Y)" disabled={!redoStack.length || busy === 'reload'} onClick={controller.session.redo}>
+          <Button color="inherit" title="重做 (Ctrl+Y)" disabled={archived || !redoStack.length || busy === 'reload'} onClick={controller.session.redo}>
             重做
           </Button>
           <Button
             ref={saveButtonRef}
             variant="outlined"
-            disabled={busy !== null || (!dirty && !sampleEditPending) || Boolean(firstSaveRecovery)}
+            disabled={archived || busy !== null || (!dirty && !sampleEditPending) || Boolean(firstSaveRecovery)}
             onClick={() => void handleSave()}
           >
             {busy === 'save' ? '保存中…' : '保存草稿'}
           </Button>
-          {methodFolderApi && !isUnsavedMethod(detail) && <Button variant="outlined" disabled={busy !== null || Boolean(preparedCopyUnavailable)}
+          {methodFolderApi && !isUnsavedMethod(detail) && <Button variant="outlined" disabled={archived || busy !== null || Boolean(preparedCopyUnavailable)}
             aria-describedby={preparedCopyUnavailable ? preparedCopyReasonId : undefined}
             onClick={requestSaveAs}>
             另存为
@@ -883,6 +899,11 @@ export function MethodEditorWorkspace({
 
         <Box sx={{ flex: 1, overflow: 'auto', p: 'var(--wb-workspace-inset)', bgcolor: 'background.paper' }}>
           <Stack spacing={2} sx={{ maxWidth: section === 'samples' ? 'none' : section === 'ramp' ? 1000 : currentChain ? 1280 : 720 }}>
+            {archived && (
+              <Alert severity="warning" role="status">
+                已归档（只读）
+              </Alert>
+            )}
             {conflict && !conflictDialogOpen && (
               <Alert
                 severity="warning"
@@ -940,12 +961,13 @@ export function MethodEditorWorkspace({
               </Typography>
             </Box>}
 
+            {editableSectionActive && <Box component="fieldset" disabled={archived} sx={{ border: 0, p: 0, m: 0, minWidth: 0 }}>
             {section === 'general' && (
               <FormSection title="常规信息">
                 <FormGrid columns={1}>
                   <FormField label="方法名称" required {...fieldFeedback('name')}>
                     {({ id, ...attributes }) => (
-                      <TextField id={id} required fullWidth value={fields.name} error={Boolean(fieldErrors.name)}
+                      <TextField id={id} required fullWidth disabled={archived} value={fields.name} error={Boolean(fieldErrors.name)}
                         inputRef={setFieldRef('name')} slotProps={{ htmlInput: attributes }} sx={formControlSx}
                         onChange={(event) => controller.setField('name', event.target.value)} />
                     )}
@@ -956,7 +978,7 @@ export function MethodEditorWorkspace({
                   </FormGrid>
                   <FormField label="方法说明（可选）" {...fieldFeedback('description')}>
                     {({ id, ...attributes }) => (
-                      <TextField id={id} multiline minRows={3} fullWidth value={fields.description} error={Boolean(fieldErrors.description)}
+                      <TextField id={id} multiline minRows={3} fullWidth disabled={archived} value={fields.description} error={Boolean(fieldErrors.description)}
                         inputRef={setFieldRef('description')} slotProps={{ htmlInput: attributes }}
                         onChange={(event) => controller.setField('description', event.target.value)} />
                     )}
@@ -1132,55 +1154,6 @@ export function MethodEditorWorkspace({
               </Stack>
             )}
 
-            {section === 'output' && (
-              <FormSection title="报告与归档">
-                <Stack spacing={1}>
-                  <Alert severity="info" role="status">
-                    报告模板目录和交付服务尚未接入。报告模板版本、打印或导出频率、打印到数据库暂不可配置。
-                  </Alert>
-                  <Typography variant="body2" color="text.secondary">保存方法草稿不会生成或交付报告。</Typography>
-                </Stack>
-              </FormSection>
-            )}
-
-            {section === 'samples' && (
-              <MethodSampleInfoSection active={visible} value={fields.sampleTemplate} methodType={detail.methodType ?? detail.configuration.methodType}
-                registerPendingEdit={registerPendingEdit}
-                onEditingChange={setSampleGridEditing}
-                effectiveConcentrations={calibrationResult?.effectiveSampleConcentrations ?? undefined}
-                inspectorDock={{ target: sampleInspectorTarget, selected: sampleDockTab === 'inspector',
-                  open: () => setSampleDockTab('inspector') }}
-                groupAppend={{ blockedReason: sampleAppendBlock, apply: (base, selected) => {
-                  if (!visible || sampleAppendBlock) return;
-                  controller.session.commitPendingEdit();
-                  const current = controller.store.getState();
-                  if (current.loadState !== 'ready' || current.busy !== null || current.editSeq !== state.editSeq
-                      || current.fields.sampleTemplate !== base || current.formatTable || current.equationText
-                      || current.conflictDialogOpen || current.fields.accessories?.linearCellChanger?.enabled
-                      || current.fields.accessories?.legacyAutoSampler?.enabled) return;
-                  const appended = appendOrdinarySampleMember(base, selected);
-                  if (appended) controller.setField('sampleTemplate', appended.template);
-                  return appended?.row;
-                } }}
-                resize={{ editSeq: state.editSeq, blockedReason: sampleResizeBlock, apply: (next, base, editSeq) => {
-                  const current = controller.store.getState();
-                  if (!visible || sampleResizeBlock || current.loadState !== 'ready' || current.busy !== null
-                      || current.editSeq !== editSeq || current.fields.sampleTemplate !== base) return false;
-                  controller.setField('sampleTemplate', next);
-                  return true;
-                } }}
-                onOpenFormat={(columnId) => {
-                  if (visible) controller.openFormatTable(columnId ? { columnId, editSeq: state.editSeq } : undefined);
-                }}
-                formatButtonRef={formatButtonRef}
-                cellSlots={cellChanger?.enabled ? cellChanger.enabledSlots : undefined}
-                sipper={activeSipperSettings}
-                autoSampler={activeSamplerLayout}
-                targetTemperature={routineTarget(peltier)}
-                onChange={(template) => controller.setField('sampleTemplate', template)}
-                fieldErrors={fieldErrors} locate={locateIssue?.sectionId === 'samples' ? locateIssue : undefined} />
-            )}
-
             {section === 'accessories' && (
               <Stack tabIndex={-1} ref={setFieldRef('accessories')} spacing={2}>
                 {accessoryOptions.length > 1 && <ToggleButtonGroup size="small" exclusive aria-label="附件配置"
@@ -1236,6 +1209,56 @@ export function MethodEditorWorkspace({
               focusRef={setFieldRef(currentChain.key)}
               locate={locateIssue?.sectionId === currentChain.key ? locateIssue : undefined}
             />}
+            </Box>}
+
+            {section === 'output' && (
+              <FormSection title="报告与归档">
+                <Stack spacing={1}>
+                  <Alert severity="info" role="status">
+                    报告模板目录和交付服务尚未接入。报告模板版本、打印或导出频率、打印到数据库暂不可配置。
+                  </Alert>
+                  <Typography variant="body2" color="text.secondary">保存方法草稿不会生成或交付报告。</Typography>
+                </Stack>
+              </FormSection>
+            )}
+
+            {section === 'samples' && (
+              <MethodSampleInfoSection active={visible} value={fields.sampleTemplate} methodType={detail.methodType ?? detail.configuration.methodType}
+                registerPendingEdit={registerPendingEdit}
+                onEditingChange={setSampleGridEditing}
+                effectiveConcentrations={calibrationResult?.effectiveSampleConcentrations ?? undefined}
+                inspectorDock={{ target: sampleInspectorTarget, selected: sampleDockTab === 'inspector',
+                  open: () => setSampleDockTab('inspector') }}
+                groupAppend={{ blockedReason: sampleAppendBlock, apply: (base, selected) => {
+                  if (!visible || sampleAppendBlock) return;
+                  controller.session.commitPendingEdit();
+                  const current = controller.store.getState();
+                  if (current.loadState !== 'ready' || current.busy !== null || current.editSeq !== state.editSeq
+                      || current.fields.sampleTemplate !== base || current.formatTable || current.equationText
+                      || current.conflictDialogOpen || current.fields.accessories?.linearCellChanger?.enabled
+                      || current.fields.accessories?.legacyAutoSampler?.enabled) return;
+                  const appended = appendOrdinarySampleMember(base, selected);
+                  if (appended) controller.setField('sampleTemplate', appended.template);
+                  return appended?.row;
+                } }}
+                resize={{ editSeq: state.editSeq, blockedReason: sampleResizeBlock, apply: (next, base, editSeq) => {
+                  const current = controller.store.getState();
+                  if (!visible || sampleResizeBlock || current.loadState !== 'ready' || current.busy !== null
+                      || current.editSeq !== editSeq || current.fields.sampleTemplate !== base) return false;
+                  controller.setField('sampleTemplate', next);
+                  return true;
+                } }}
+                onOpenFormat={archived ? undefined : (columnId) => {
+                  if (visible) controller.openFormatTable(columnId ? { columnId, editSeq: state.editSeq } : undefined);
+                }}
+                formatButtonRef={formatButtonRef}
+                cellSlots={cellChanger?.enabled ? cellChanger.enabledSlots : undefined}
+                sipper={activeSipperSettings}
+                autoSampler={activeSamplerLayout}
+                targetTemperature={routineTarget(peltier)}
+                onChange={archived ? undefined : (template) => controller.setField('sampleTemplate', template)}
+                fieldErrors={fieldErrors} locate={locateIssue?.sectionId === 'samples' ? locateIssue : undefined} />
+            )}
 
             {section === 'history' && (
               <Stack spacing={1.5}>
@@ -1417,6 +1440,7 @@ export function MethodEditorWorkspace({
           });
         }} />}
       {equationText && <EquationTextDialog draft={equationText} active={visible}
+        methodType={copySource.methodType}
         sampleColumns={projectSampleColumns(samplePasteColumns(fields.sampleTemplate ?? EMPTY_SAMPLE_TEMPLATE,
           isQuant(copySource.methodType), !isQuant(copySource.methodType) && copySource.methodType !== 'TimeDrive',
           cellChanger?.enabled ? cellChanger.enabledSlots : undefined, routineTarget(peltier), activeSamplerLayout, !!activeSipperSettings),
