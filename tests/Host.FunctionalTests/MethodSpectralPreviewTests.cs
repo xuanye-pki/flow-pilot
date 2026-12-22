@@ -167,6 +167,7 @@ public sealed partial class MethodAcquisitionEndToEndTests
         var sharedRawPath = $"/api/acquisitions/{sharedAcquisition:D}/sp";
         var sharedBytes = await client.GetByteArrayAsync(sharedRawPath);
         var sharedRefusals = new List<(Guid StepId, string Type, string Code, Dictionary<string, string> Parameters)>();
+        (Guid Id, Dictionary<string, string> Pin)? transmissionReference = null;
         foreach (var item in referenceFixture["negativeVectors"]!.AsArray())
         {
             var vector = item!;
@@ -175,14 +176,34 @@ public sealed partial class MethodAcquisitionEndToEndTests
             {
                 var (id, sealedArtifact) = await SealReferenceAsync(app.Services.GetRequiredService<IManagedSpectrumStorage>(),
                     countConnection, ChunkPoints(input["points"]!.AsArray()), $"F5 refusal {vector["name"]}",
-                    xUnit: (string?)input["xUnit"] == "s" ? SpUnitType.Second : SpUnitType.Nanometer);
+                    xUnit: (string?)input["xUnit"] == "s" ? SpUnitType.Second : SpUnitType.Nanometer,
+                    yUnit: (string?)input["yUnit"] == "%T" ? SpUnitType.PercentTransmittance : SpUnitType.Absorbance);
                 parameters["referenceAcquisitionId"] = id.ToString("D");
                 parameters["referenceArtifactId"] = sealedArtifact.ArtifactId.ToString("D");
                 parameters["referenceFormatId"] = sealedArtifact.FormatId;
                 parameters["referenceSha256"] = sealedArtifact.ContentSha256.ToLowerInvariant();
+                if ((string?)input["yUnit"] == "%T") transmissionReference = (id, parameters);
             }
             sharedRefusals.Add((vector["stepId"]!.GetValue<Guid>(), (string)vector["type"]!, (string)vector["code"]!, parameters));
         }
+        var (transmissionRefId, transmissionPin) = transmissionReference
+            ?? throw new InvalidOperationException("Missing shared %T fixture.");
+        var (transmissionId, _) = await SealReferenceAsync(app.Services.GetRequiredService<IManagedSpectrumStorage>(),
+            countConnection, ChunkPoints(sharedRaw), "F5 shared %T sample", (220, 200, 10),
+            yUnit: SpUnitType.PercentTransmittance);
+        var transmissionPath = $"/api/acquisitions/{transmissionId:D}/sp";
+        var transmissionRefPath = $"/api/acquisitions/{transmissionRefId:D}/sp";
+        var transmissionBytes = await client.GetByteArrayAsync(transmissionPath);
+        var transmissionRefBytes = await client.GetByteArrayAsync(transmissionRefPath);
+        var transmissionSteps = new[] { Step(Guid.NewGuid(), "Arithmetic", [], transmissionPin) };
+        var transmission = await ReadPreviewAsync(client, transmissionSteps, sourceId: transmissionId);
+        Assert.Null(transmission["issue"]);
+        Assert.Equal("%T", transmission["yUnit"]!.GetValue<string>());
+        Assert.Equal(new[] { 220d, 210d, 200d }, transmission["output"]!.AsArray().Select(point => point!["x"]!.GetValue<double>()));
+        Assert.Equal(new[] { 4.5d, 3d, 2.5d }, transmission["output"]!.AsArray().Select(point => point!["y"]!.GetValue<double>()));
+        Assert.Equal(transmissionPin["referenceSha256"],
+            Assert.Single(transmission["references"]!.AsArray())!["contentSha256"]!.GetValue<string>());
+
         // F6 uses an independent recorded source verification and keeps the peak snapshot at its own step.
         var transformId = Guid.NewGuid();
         var peakId = Guid.NewGuid();
@@ -487,6 +508,9 @@ public sealed partial class MethodAcquisitionEndToEndTests
             AssertReferenceFailure(refusal, code, stepId, sharedRaw);
         }
         Assert.Equal(sharedBytes, await newClient.GetByteArrayAsync(sharedRawPath));
+        Assert.True(JsonNode.DeepEquals(transmission, await ReadPreviewAsync(newClient, transmissionSteps, sourceId: transmissionId)));
+        Assert.Equal(transmissionBytes, await newClient.GetByteArrayAsync(transmissionPath));
+        Assert.Equal(transmissionRefBytes, await newClient.GetByteArrayAsync(transmissionRefPath));
 
         // Metadata refusal cases are separate from the shared arithmetic/axis vectors.
         var missingDigest = new Dictionary<string, string>(pin);
@@ -779,7 +803,8 @@ public sealed partial class MethodAcquisitionEndToEndTests
 
     private static async Task<(Guid AcquisitionId, ArtifactRecord Artifact)> SealReferenceAsync(
         IManagedSpectrumStorage storage, NpgsqlConnection connection, SpectrumChunkPoint[]? fixturePoints = null,
-        string? fixtureLabel = null, (double Start, double End, double Interval)? axis = null, SpUnitType xUnit = SpUnitType.Nanometer)
+        string? fixtureLabel = null, (double Start, double End, double Interval)? axis = null, SpUnitType xUnit = SpUnitType.Nanometer,
+        SpUnitType yUnit = SpUnitType.Absorbance)
     {
         var acquisitionId = Guid.NewGuid();
         var requestId = Guid.NewGuid();
@@ -795,6 +820,7 @@ public sealed partial class MethodAcquisitionEndToEndTests
                 SpectrumId = acquisitionId.ToString("D"),
                 Alias = label,
                 XUnitType = xUnit,
+                YUnitType = yUnit,
                 AcquisitionMetadata = new SpAcquisitionMetadata
                 {
                     IsPartial = false, ReceivedPointCount = points.Length, ExpectedPointCount = points.Length,
