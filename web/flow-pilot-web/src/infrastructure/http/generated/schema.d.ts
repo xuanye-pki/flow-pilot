@@ -970,6 +970,7 @@ export interface components {
       operandName: string;
       yUnit: "A" | "%T";
       points: components["schemas"]["EquationSpectrumPreviewPoint"][];
+      preferDiscreteWavelengths?: boolean;
     };
     ExecutedStepVersion: {
       processorId: string;

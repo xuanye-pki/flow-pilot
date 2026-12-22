@@ -297,6 +297,32 @@ function selectCsv(container: HTMLElement, text: string, name = 'temporary.csv')
 }
 
 describe('Method Equation temporary spectrum preview', () => {
+  it('sends explicit discrete lookup only for this CSV and preserves signed zero', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const { container } = editor(onChange);
+    await user.click(screen.getByRole('button', { name: 'Preview a CSV spectrum' }));
+    const option = screen.getByRole('checkbox', { name: /Prefer recorded wavelengths/ });
+    expect(option).toBeDisabled();
+    selectCsv(container, 'wavelength_nm,absorbance\n256,12\n255,-0', 'first.csv');
+    expect(await screen.findByText('first.csv · 2 points · nm / A')).toBeInTheDocument();
+    expect(option).not.toBeChecked();
+    await user.click(option);
+    post.mockResolvedValueOnce({ data: { state: 'Ready', target: 'SampleCustom', unit: 'A', scalar: 12 } });
+    await user.click(screen.getByRole('button', { name: 'Calculate Spectrum Preview' }));
+    expect(await screen.findByText('SampleCustom · A')).toBeInTheDocument();
+    const [route, request] = post.mock.lastCall!;
+    expect(route).toBe('/api/methods/equation-spectrum-preview');
+    expect(request.body.preferDiscreteWavelengths).toBe(true);
+    expect(request.bodySerializer()).toContain('"preferDiscreteWavelengths":true');
+    expect(request.bodySerializer()).toContain('"y":-0');
+    selectCsv(container, 'wavelength_nm,absorbance\n250,3\n252,5', 'replacement.csv');
+    expect(await screen.findByText('replacement.csv · 2 points · nm / A')).toBeInTheDocument();
+    expect(option).not.toBeChecked();
+    expect(screen.queryByText('SampleCustom · A')).not.toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it('opts in without changing the draft, sends only bounded typed points, and focuses the preview formula', async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
@@ -399,7 +425,14 @@ describe('shared Equation preview vectors', () => {
     } else {
       const label = expected.unit ? expected.target + ' · ' + expected.unit : expected.target!;
       expect(await screen.findByText(label)).toBeInTheDocument();
-      expect(await screen.findByText(String(expected.scalar), { selector: 'output' })).toBeInTheDocument();
+      if ('rows' in expected && expected.rows) {
+        const table = await screen.findByRole('table', { name: 'Offline Equation rows' });
+        const cells = within(table).getAllByRole('row').slice(1)
+          .map(row => within(row).getAllByRole('cell').map(cell => cell.textContent));
+        expect(cells).toEqual(expected.rows.map(row => [row.sampleId, String(row.value)]));
+      } else if ('scalar' in expected) {
+        expect(await screen.findByText(String(expected.scalar), { selector: 'output' })).toBeInTheDocument();
+      }
     }
   }
 

@@ -49,6 +49,49 @@ public sealed partial class MethodApiTests
         Assert.Equal("A", (string?)indexedZeroBody["unit"]);
         Assert.Equal(BitConverter.DoubleToInt64Bits(-0d), BitConverter.DoubleToInt64Bits(indexedZeroBody["scalar"]!.GetValue<double>()));
 
+        // Opt-in only; a descending trace resolves an exact tie to the earlier stored row.
+        const string discrete = """
+            {"formula":"Yval([Spectrum], 255.5)","operandName":"Spectrum","yUnit":"%T","points":[{"x":256,"y":12},{"x":255,"y":0},{"x":250,"y":5}]}
+            """;
+        foreach (var (formula, enabled, expected) in new (string, bool?, double?)[]
+        {
+            ("Yval([Spectrum], 255.5)", null, 6),
+            ("Yval([Spectrum], 255.5)", false, 6),
+            ("Yval([Spectrum], 255.5)", true, 12),
+            ("Yval([Spectrum], 255)", true, 0),
+            ("Yval([Spectrum], 254)", true, 1),
+            ("Yval([Spectrum], 256.5)", true, 12),
+            ("Yval([Spectrum], 256.51)", true, null),
+            ("YShift([Spectrum], 255.5)", true, 12),
+            ("YShift([Spectrum], 255.5, 0)", true, 12),
+            ("YShift([Spectrum], 255.5, 1)", true, 6),
+        })
+        {
+            var payload = JsonNode.Parse(discrete)!.AsObject();
+            payload["formula"] = formula;
+            if (enabled.HasValue) payload["preferDiscreteWavelengths"] = enabled.Value;
+            using var response = await PostScratchJsonAsync(client, payload.ToJsonString());
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            var value = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+            if (expected.HasValue)
+            {
+                Assert.True((string?)value["state"] == "Ready", $"{formula}: {value}");
+                Assert.Equal("%T", (string?)value["unit"]);
+                Assert.Equal(expected.Value, value["scalar"]!.GetValue<double>(), 12);
+            }
+            else
+            {
+                Assert.Equal("Invalid", (string?)value["state"]);
+                Assert.Null(value["scalar"]);
+                Assert.Equal("SpectrumWavelengthOutsideRange", (string?)value["diagnostic"]!["code"]);
+                Assert.Equal(17, (int)value["diagnostic"]!["start"]!);
+                Assert.Equal(6, (int)value["diagnostic"]!["length"]!);
+            }
+        }
+        using var invalidPolicy = await PostScratchJsonAsync(client, discrete.Insert(1, "\"preferDiscreteWavelengths\":\"true\","));
+        Assert.Equal(HttpStatusCode.BadRequest, invalidPolicy.StatusCode);
+
         const int limit = 256 * 1024;
         var atLimit = BasicScratchRequest.PadRight(limit, ' ');
         using var exact = await PostScratchJsonAsync(client, atLimit, chunked: true);

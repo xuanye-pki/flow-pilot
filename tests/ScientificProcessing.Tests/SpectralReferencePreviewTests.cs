@@ -55,7 +55,7 @@ public sealed class SpectralReferencePreviewTests
         var originalSample = Cases.Sample.ToArray();
         var originalReference = vector.Reference?.Points.ToArray();
         var step = new SpectralPreviewStep(vector.StepId, vector.Type, true, [], vector.Parameters);
-        var reference = vector.Reference is { } source ? new SpectralPreviewReference(source.XUnit, "A", source.Points) : null;
+        var reference = vector.Reference is { } source ? new SpectralPreviewReference(source.XUnit, source.YUnit ?? "A", source.Points) : null;
 
         AssertFailure(Calculate(step, reference: reference), vector.Code, step);
         Assert.Equal(originalSample, Cases.Sample);
@@ -66,7 +66,6 @@ public sealed class SpectralReferencePreviewTests
     public void NoDerivedResultForMissingSignalUnitsInvalidCoordinatesOrChangedSignalBasis()
     {
         var step = Step("Arithmetic", new() { ["operand"] = "Reference", ["operator"] = "-" });
-        AssertFailure(Calculate(step, reference: new("nm", "%T", Cases.Reference)), "PreviewReferenceUnitMismatch", step);
         AssertFailure(Calculate(step, reference: new("nm", "A", [new(200, 1), new(220, 2), new(220, 3)])), "PreviewReferenceCoordinates", step);
         AssertFailure(Calculate(step, reference: new("nm", "A", [new(200, 1), new(220, null)])), "PreviewReferenceCoordinates", step);
         var derivative = Step("Derivative", new() { ["order"] = "1", ["width"] = "5" });
@@ -134,6 +133,6 @@ public sealed class SpectralReferencePreviewTests
         IReadOnlyList<Vector> Vectors, IReadOnlyList<NegativeVector> NegativeVectors);
     private sealed record NegativeVector(string Name, Guid StepId, string Type, Dictionary<string, string> Parameters,
         ReferenceInput? Reference, string Code);
-    private sealed record ReferenceInput(string XUnit, IReadOnlyList<SpectralPreviewPoint> Points);
+    private sealed record ReferenceInput(string XUnit, IReadOnlyList<SpectralPreviewPoint> Points, string? YUnit = null);
     private sealed record Vector(string Type, Dictionary<string, string> Parameters, double? Factor, IReadOnlyList<double> Expected);
 }

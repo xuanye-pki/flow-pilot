@@ -27,6 +27,6 @@ public static class MethodEquationPreview
 
     /// <summary>Calculates from one caller-supplied test spectrum. No acquisition or persistence.</summary>
     public static EquationPreviewResult EvaluateSpectrum(string formula, string operandName, string yUnit,
-        IReadOnlyList<SpectralPreviewPoint> points) =>
-        Domain.NumericMethodEquation.EvaluateGeometry(formula, operandName, "Spectrum", new("nm", yUnit, points));
+        IReadOnlyList<SpectralPreviewPoint> points, bool preferDiscreteWavelengths = false) =>
+        Domain.NumericMethodEquation.EvaluateGeometry(formula, operandName, "Spectrum", new("nm", yUnit, points), preferDiscreteWavelengths);
 }

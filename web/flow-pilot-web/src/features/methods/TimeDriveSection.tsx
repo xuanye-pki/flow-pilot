@@ -176,6 +176,10 @@ export function TimeDriveSchedulePreview({ fields, native, onChange }: Pick<Prop
             : selected.status === 'too-few' ? `仅 ${selected.count} 个计划点，至少需要 ${minimum} 个` : '区间无效'}
         </Typography>
       </Stack>
+      {!onChange && (selected.status === 'valid' || selected.status === 'too-few') &&
+        <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+          设置范围 {fields.values[start]} s – {fields.values[end]} s
+        </Typography>}
       {valid && <>
         <Box aria-hidden sx={{ height: 8, borderBottom: 1, borderColor: 'divider', position: 'relative' }}>
           <Box sx={{ position: 'absolute', insetBlockEnd: 0, left: `${position(selected.start)}%`,
@@ -189,7 +193,7 @@ export function TimeDriveSchedulePreview({ fields, native, onChange }: Pick<Prop
             : `${sampleText(selected.first)} – ${sampleText(selected.last)}`}
         </Typography>
       </>}
-      {(selected.status === 'valid' || selected.status === 'too-few') &&
+      {onChange && (selected.status === 'valid' || selected.status === 'too-few') &&
         range(start, end, axisLabel, distinctTicks ? [selected.first, selected.last]
           : [nearestSample(selected.start), nearestSample(selected.end)], minimum)}
     </Stack>;
@@ -212,8 +216,8 @@ export function TimeDriveSchedulePreview({ fields, native, onChange }: Pick<Prop
       </Typography>
     </Stack>
     <Typography variant="caption" color="text.secondary">采样间隔 {fields.values.intervalSeconds} s · 末点 {sampleText(max)}</Typography>
-    {onChange && active.slope && window('rate.startSeconds', 'rate.endSeconds', 2, '斜率区间', '斜率轴', 'primary.main')}
-    {onChange && active.manual && <Stack spacing={0.5}>
+    {active.slope && window('rate.startSeconds', 'rate.endSeconds', 2, '斜率区间', '斜率轴', 'primary.main')}
+    {active.manual && <Stack spacing={0.5}>
       <Typography variant="caption">手动终点</Typography>
       {validManual ? <>
         <Box aria-hidden sx={{ height: 8, borderBottom: 1, borderColor: 'divider', position: 'relative' }}>
@@ -224,10 +228,10 @@ export function TimeDriveSchedulePreview({ fields, native, onChange }: Pick<Prop
           {durationInUnit(fields.values['rate.endpointSeconds'], unit)} {unit}
           {manual % plan.step !== 0n && ' · 不在计划采样点上'}
         </Typography>
-        {range('rate.endpointSeconds', 'rate.endpointSeconds', '终点轴', nearestSample(manual))}
+        {onChange && range('rate.endpointSeconds', 'rate.endpointSeconds', '终点轴', nearestSample(manual))}
       </> : <Typography variant="caption" color="error.main">终点无效</Typography>}
     </Stack>}
-    {onChange && active.baseline && window('rate.baselineStartSeconds', 'rate.baselineEndSeconds', 1, '基线区间', '基线轴', 'info.main')}
+    {active.baseline && window('rate.baselineStartSeconds', 'rate.baselineEndSeconds', 1, '基线区间', '基线轴', 'info.main')}
     <Typography variant="caption" color="text.secondary">仅显示时间安排，未采集数据，不计算分析结果。</Typography>
   </Stack>;
 }

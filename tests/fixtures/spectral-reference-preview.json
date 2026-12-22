@@ -16,6 +16,7 @@
     {"name":"sealed-reference-division-unsupported","stepId":"00000000-0000-4000-8000-000000000403","type":"Arithmetic","parameters":{"operand":"Reference","operator":"/"},"reference":{"xUnit":"nm","points":[{"x":200,"y":0},{"x":220,"y":1}]},"code":"PreviewReferenceDivisionUnsupported"},
     {"name":"difference-reference-absent","stepId":"00000000-0000-4000-8000-000000000404","type":"Difference","parameters":{"factor":"2"},"code":"PreviewReferenceRequired"},
     {"name":"sealed-reference-axis-unit-mismatch","stepId":"00000000-0000-4000-8000-000000000405","type":"Arithmetic","parameters":{"operand":"Reference","operator":"-"},"reference":{"xUnit":"s","points":[{"x":200,"y":0.5},{"x":220,"y":1.5}]},"code":"PreviewReferenceUnitMismatch"},
-    {"name":"sealed-reference-beyond-endpoint-epsilon","stepId":"00000000-0000-4000-8000-000000000406","type":"Arithmetic","parameters":{"operand":"Reference","operator":"-"},"reference":{"xUnit":"nm","points":[{"x":200.000002,"y":0.5},{"x":220,"y":1.5}]},"code":"PreviewReferenceRange"}
+    {"name":"sealed-reference-beyond-endpoint-epsilon","stepId":"00000000-0000-4000-8000-000000000406","type":"Arithmetic","parameters":{"operand":"Reference","operator":"-"},"reference":{"xUnit":"nm","points":[{"x":200.000002,"y":0.5},{"x":220,"y":1.5}]},"code":"PreviewReferenceRange"},
+    {"name":"sealed-reference-signal-unit-mismatch","stepId":"00000000-0000-4000-8000-000000000407","type":"Arithmetic","parameters":{"operand":"Reference","operator":"-"},"reference":{"xUnit":"nm","yUnit":"%T","points":[{"x":200,"y":0.5},{"x":220,"y":1.5}]},"code":"PreviewReferenceUnitMismatch"}
   ]
 }

@@ -5923,6 +5923,10 @@
             "items": {
               "$ref": "#/components/schemas/EquationSpectrumPreviewPoint"
             }
+          },
+          "preferDiscreteWavelengths": {
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false

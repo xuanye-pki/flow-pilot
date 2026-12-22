@@ -79,7 +79,8 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
   const [spectrumOpen, setSpectrumOpen] = useState(false);
   const [spectrumFormula, setSpectrumFormula] = useState(initialSpectrumFormula);
   const [csv, setCsv] = useState<CsvSelection>();
-  const key = spectrumOpen ? spectrumFormula : JSON.stringify([definition, values]);
+  const [preferDiscreteWavelengths, setPreferDiscreteWavelengths] = useState(false);
+  const key = spectrumOpen ? JSON.stringify([spectrumFormula, preferDiscreteWavelengths]) : JSON.stringify([definition, values]);
   const displayed = preview?.key === key ? preview : undefined;
 
   useLayoutEffect(() => {
@@ -92,6 +93,7 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
       spectrumRequest.current = null;
       setSpectrumOpen(false);
       setSpectrumFormula(initialSpectrumFormula);
+      setPreferDiscreteWavelengths(false);
       setCsv(undefined);
       setPreview(undefined);
       setRunning(false);
@@ -108,6 +110,7 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
 
   function clearCsv() {
     csvGeneration.current += 1;
+    setPreferDiscreteWavelengths(false);
     setCsv(undefined);
     resetPreview();
   }
@@ -115,6 +118,7 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
   async function selectCsv(file: File) {
     const token = ++csvGeneration.current;
     resetPreview();
+    setPreferDiscreteWavelengths(false);
     setCsv({ state: 'reading' });
     try {
       const trace = await readSpectrumPreviewCsv(file);
@@ -143,10 +147,11 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
     try {
       let data: Preview | undefined;
       if (spectrumOpen && csv?.state === 'ready') {
-        const body = { formula: spectrumFormula, operandName: 'Spectrum', ...csv.trace };
+        const body = { formula: spectrumFormula, operandName: 'Spectrum', ...csv.trace,
+          ...(preferDiscreteWavelengths ? { preferDiscreteWavelengths: true } : {}) };
         const signedZero = body.points.some(({ y }) => isNegativeZero(y));
         const wire = signedZero
-          ? `{"formula":${JSON.stringify(body.formula)},"operandName":"Spectrum","yUnit":${JSON.stringify(body.yUnit)},"points":[${body.points.map(({ x, y }) => `{"x":${wireNumber(x)},"y":${wireNumber(y)}}`).join(',')}]}`
+          ? `{"formula":${JSON.stringify(body.formula)},"operandName":"Spectrum","yUnit":${JSON.stringify(body.yUnit)}${preferDiscreteWavelengths ? ',"preferDiscreteWavelengths":true' : ''},"points":[${body.points.map(({ x, y }) => `{"x":${wireNumber(x)},"y":${wireNumber(y)}}`).join(',')}]}`
           : JSON.stringify(body);
         if (new TextEncoder().encode(wire).byteLength > maxSpectrumPreviewBytes)
           throw new Error('The parsed spectrum is too large for preview. Use fewer points.');
@@ -276,6 +281,9 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
             {csv.name} · {csv.trace.points.length} {csv.trace.points.length === 1 ? 'point' : 'points'} · nm / {csv.trace.yUnit}
           </Typography>}
         </Box>
+        <FormControlLabel label="Prefer recorded wavelengths within 0.5 nm (Yval and point YShift)"
+          control={<Checkbox size="small" checked={preferDiscreteWavelengths} disabled={csv?.state !== 'ready'}
+            onChange={(_, checked) => { resetPreview(); setPreferDiscreteWavelengths(checked); }} />} />
         <Button size="small" variant="outlined" disabled={running || csv?.state !== 'ready'} onClick={() => void calculate()}>
           {running ? 'Calculating…' : 'Calculate Spectrum Preview'}
         </Button>

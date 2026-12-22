@@ -8,6 +8,39 @@ import { defaultTimeDrive, timeDriveFieldsFromConfiguration, timePath } from './
 const method = { ...defaultTimeDrive('Lambda 365+'), durationSeconds: 33 };
 
 describe('Time Drive plan and Rate ranges', () => {
+  it('shows saved Rate windows without offering edit controls in a read-only preview', () => {
+    const preview = (rate: Parameters<typeof timeDriveFieldsFromConfiguration>[0]['rate']) =>
+      <TimeDriveSchedulePreview native={false} fields={timeDriveFieldsFromConfiguration({
+        ...method, durationDisplayUnit: 'min', rate,
+      })} />;
+    const { rerender } = render(preview({
+      mode: 'Slope', startSeconds: 0.001, endSeconds: 33,
+      useBaseline: true, baselineStartSeconds: 0, baselineEndSeconds: 3,
+    }));
+    expect(screen.getByText('斜率区间')).toBeVisible();
+    expect(screen.getByText('基线区间')).toBeVisible();
+    expect(screen.getByText('设置范围 0.001 s – 33 s')).toBeVisible();
+    expect(screen.getByText('设置范围 0 s – 3 s')).toBeVisible();
+    expect(screen.getByText('3 个计划点')).toBeVisible();
+    expect(screen.getByText('1 个计划点')).toBeVisible();
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument();
+
+    rerender(preview({ mode: 'Slope', startSeconds: 0.001, endSeconds: 19.9 }));
+    expect(screen.getByText('仅 1 个计划点，至少需要 2 个')).toBeVisible();
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument();
+
+    rerender(<TimeDriveSchedulePreview native={false} fields={timeDriveFieldsFromConfiguration({
+      ...method, rate: { mode: 'Endpoint', endpointMode: 'Manual', endpointSeconds: 33 },
+    })} />);
+    expect(screen.getByText('33 s · 不在计划采样点上')).toBeVisible();
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument();
+
+    rerender(preview({ mode: 'None' }));
+    expect(screen.queryByText('手动终点')).not.toBeInTheDocument();
+    expect(screen.queryByText('斜率区间')).not.toBeInTheDocument();
+    expect(screen.queryByText('基线区间')).not.toBeInTheDocument();
+  });
+
   it('shows active planned counts and keeps the focused slider within a valid slope span', () => {
     function Harness() {
       const [fields, setFields] = useState(() => timeDriveFieldsFromConfiguration({
