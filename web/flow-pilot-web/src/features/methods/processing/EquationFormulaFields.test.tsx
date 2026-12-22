@@ -1,9 +1,10 @@
 import vectors from '../../../../../../tests/fixtures/equation-preview-vectors.json';
-import { Activity, useState } from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { Activity, useRef, useState } from 'react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { EquationFormulaFields } from './EquationFormulaFields';
+import { EquationSpectrumPreview } from './EquationSpectrumPreview';
 import { ProcessingChainSection } from './ProcessingChainSection';
 import { newProcessingStep, type ProcessingConfiguration } from './processingChains';
 
@@ -410,6 +411,110 @@ describe('Method Equation temporary spectrum preview', () => {
     await user.click(screen.getByRole('button', { name: 'Preview a CSV spectrum' }));
     expect(screen.getByRole('textbox', { name: 'Preview formula' })).toHaveValue('Yval([Spectrum], 520)');
     expect(screen.getByRole('button', { name: 'Calculate Spectrum Preview' })).toBeDisabled();
+  });
+});
+
+
+describe('Equation Studio temporary spectrum preview', () => {
+  const goodText = 'Ymax("Spectrum") - Ymin("Spectrum")';
+  const badText = 'Ymax("Spectrum") - Ymin("Other")';
+  const previewCsv = 'wavelength_nm,percent_transmittance\n260,10\n255,6\n252,5\n250,1';
+  const calculate = () => screen.getByRole('button', { name: 'Calculate Spectrum Preview' });
+
+  it('uses the authored shadow text only after explicit calculation, without a second formula or a saved result', async () => {
+    const user = userEvent.setup();
+    const view = render(<EquationSpectrumPreview mode="studio" formulaText={goodText} active available />);
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Temporary CSV spectrum' })).toHaveTextContent('nothing is saved.');
+    expect(calculate()).toBeDisabled();
+    selectCsv(view.container, previewCsv, 'local-name.csv');
+    expect(await screen.findByText('local-name.csv · 4 points · nm / %T')).toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
+
+    post.mockResolvedValueOnce({ data: { state: 'Ready', target: 'SampleCustom', unit: '%T', scalar: 9 } });
+    await user.click(calculate());
+    expect(await screen.findByRole('status')).toHaveTextContent('9');
+    expect(screen.getByText('Preview result (%T)')).toBeInTheDocument();
+    expect(screen.getByText('Single trace')).toBeInTheDocument();
+    expect(screen.queryByText('SampleCustom', { exact: false })).not.toBeInTheDocument();
+    const request = post.mock.lastCall?.[1];
+    expect(post).toHaveBeenCalledExactlyOnceWith('/api/methods/equation-spectrum-preview', {
+      signal: expect.any(AbortSignal), bodySerializer: expect.any(Function), body: {
+        formula: goodText, operandName: 'Spectrum', yUnit: '%T', points: [{ x: 260, y: 10 }, { x: 255, y: 6 }, { x: 252, y: 5 }, { x: 250, y: 1 }],
+      },
+    });
+    expect(request.bodySerializer()).not.toContain('local-name.csv');
+  });
+
+  it('aborts a stale preview on formula edit, then locates the new temporary diagnostic without changing shadow text', async () => {
+    const user = userEvent.setup();
+    function Harness() {
+      const [formula, setFormula] = useState(goodText);
+      const input = useRef<HTMLTextAreaElement>(null);
+      return <>
+        <textarea aria-label="Formula" ref={input} value={formula} onChange={(event) => setFormula(event.currentTarget.value)} />
+        <EquationSpectrumPreview mode="studio" formulaText={formula} active available onFocusFormulaRange={(start, length) => {
+          input.current?.focus();
+          input.current?.setSelectionRange(start, start + length);
+        }} />
+      </>;
+    }
+    const view = render(<Harness />);
+    const formula = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Formula' });
+    selectCsv(view.container, previewCsv);
+    await screen.findByText('temporary.csv · 4 points · nm / %T');
+    let resolve!: (value: object) => void;
+    post.mockReturnValueOnce(new Promise((settle) => { resolve = settle; }));
+    await user.click(calculate());
+    expect(screen.getByRole('button', { name: 'Calculating…' })).toBeDisabled();
+    const signal = post.mock.lastCall?.[1].signal;
+    fireEvent.change(formula, { target: { value: badText } });
+    expect(signal.aborted).toBe(true);
+    await act(() => resolve({ data: { state: 'Ready', unit: '%T', scalar: 9 } }));
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(calculate()).toBeEnabled();
+    expect(post).toHaveBeenCalledTimes(1);
+
+    post.mockResolvedValueOnce({ data: { state: 'Pending', target: 'Pending', diagnostic: {
+      code: 'UnboundSpectrumLabel', message: 'The label does not match the supplied preview spectrum.', start: 24, length: 7,
+    } } });
+    await user.click(calculate());
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveClass('MuiAlert-colorWarning');
+    await user.click(within(alert).getByRole('button', { name: 'Locate' }));
+    expect(formula).toHaveFocus();
+    expect(formula.value.slice(formula.selectionStart, formula.selectionEnd)).toBe('"Other"');
+    expect(formula).toHaveValue(badText);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('keeps the source while controls are unavailable, but releases it when the Studio closes or its document hides', async () => {
+    function canvas(available: boolean, opened = true, visible = true) {
+      return <Activity mode={visible ? 'visible' : 'hidden'}>
+        <EquationSpectrumPreview mode="studio" formulaText={goodText} active={opened} available={available} />
+      </Activity>;
+    }
+    const view = render(canvas(true));
+    selectCsv(view.container, previewCsv);
+    await screen.findByText('temporary.csv · 4 points · nm / %T');
+    view.rerender(canvas(false));
+    expect(calculate()).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Replace CSV' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Remove CSV' })).toBeDisabled();
+    expect(screen.getByText('temporary.csv · 4 points · nm / %T')).toBeInTheDocument();
+
+    view.rerender(canvas(true, false));
+    view.rerender(canvas(true));
+    expect(calculate()).toBeDisabled();
+    expect(screen.queryByText('temporary.csv', { exact: false })).not.toBeInTheDocument();
+
+    selectCsv(view.container, previewCsv);
+    await screen.findByText('temporary.csv · 4 points · nm / %T');
+    view.rerender(canvas(true, true, false));
+    view.rerender(canvas(true));
+    expect(calculate()).toBeDisabled();
+    expect(screen.queryByText('temporary.csv', { exact: false })).not.toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
   });
 });
 

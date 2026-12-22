@@ -59,6 +59,8 @@ import { MethodVersionConflictDialog } from './MethodVersionConflictDialog';
 import { hasActiveProcessing, processingSections, type ChainKey } from './processing/processingChains';
 import { ProcessingChainSection } from './processing/ProcessingChainSection';
 import { EquationTextDialog } from './processing/EquationTextDialog';
+import { samplePasteColumns } from './methodSamplePaste';
+import { projectSampleColumns } from './sampleTableDisplay';
 import type { RecordedSpectrumPreviewPorts } from './processing/RecordedSpectrumPreview';
 import { processingHasPeakThresholdPair } from './processing/peakThresholdPair';
 
@@ -1415,6 +1417,10 @@ export function MethodEditorWorkspace({
           });
         }} />}
       {equationText && <EquationTextDialog draft={equationText} active={visible}
+        sampleColumns={projectSampleColumns(samplePasteColumns(fields.sampleTemplate ?? EMPTY_SAMPLE_TEMPLATE,
+          isQuant(copySource.methodType), !isQuant(copySource.methodType) && copySource.methodType !== 'TimeDrive',
+          cellChanger?.enabled ? cellChanger.enabledSlots : undefined, routineTarget(peltier), activeSamplerLayout, !!activeSipperSettings),
+        fields.sampleTemplate?.display).map(({ id, title, custom, aliases }) => ({ id, title: custom ? title : aliases?.[0] ?? title }))}
         onEdit={(change) => controller.stageEquationText(equationText, change)}
         onFinish={(apply) => controller.finishEquationText(equationText, apply)} />}
       <MethodVersionConflictDialog

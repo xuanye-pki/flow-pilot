@@ -16,15 +16,16 @@ const catalog = { data: { version: 'equation-numeric-preview/3', functions: [
   { name: 'PeakX', category: 'Spectroscopy', spectrumUvMinArguments: 1, spectrumUvMaxArguments: 7,
     previewMaxArguments: null, supportsOfflinePreview: false },
 ] } };
-beforeEach(() => { get.mockReset(); post.mockReset(); });
+beforeEach(() => { get.mockReset().mockResolvedValue(catalog); post.mockReset(); });
 
-function fixture(text = '2') {
+function fixture(text = '2', sampleColumns?: readonly { id: string; title: string }[]) {
   const step = newProcessingStep('Equation', []);
   step.equation = { kind: 'Formula', text, operands: [{ name: 'Alpha', shape: 'Scalar', scope: 'Sample' }] };
   const draft: EquationTextDraft = {
     chain: 'preProcessChain', step, configuration: { preProcessChain: [step], postProcessChain: [] },
     methodId: 'method', editSeq: 0, draftVersion: 1, processingRevision: null,
-    originalText: text, text, operands: step.equation.operands, visible: true,
+    name: step.name, variableName: step.parameters.variableName ?? '', originalText: text, text,
+    operands: step.equation.operands, visible: true,
   };
   const finish = vi.fn();
   const applied = vi.fn();
@@ -35,7 +36,7 @@ function fixture(text = '2') {
     const [active, setVisible] = useState(true);
     update = setState;
     setActive = setVisible;
-    return <EquationTextDialog draft={state} active={active}
+    return <EquationTextDialog draft={state} active={active} sampleColumns={sampleColumns}
       onEdit={(change) => setState((current) => ({ ...current, ...change, operandIssue: undefined }))} onFinish={(apply) => {
       const operandIssue = apply ? firstEquationOperandIssue(state.operands) : undefined;
       if (operandIssue) {
@@ -46,7 +47,7 @@ function fixture(text = '2') {
       if (apply) applied(state.text);
     }} />;
   }
-  const modal = () => within(screen.getByRole('dialog', { name: /^Edit Formula separately$/ }));
+  const modal = () => within(screen.getByRole('dialog', { name: /^Equation Studio/ }));
   const confirm = () => within(screen.getByRole('dialog', { name: 'Discard separate Formula changes?' }));
   render(<Harness />);
   return {
@@ -70,7 +71,7 @@ describe('separate Formula dialog', () => {
     expect([input.selectionStart, input.selectionEnd, input.selectionDirection]).toEqual([2, 5, 'backward']);
     expect(input).toHaveValue('2+old+[Alpha]');
     expect(finish).not.toHaveBeenCalled();
-    expect(get).not.toHaveBeenCalled();
+    expect(get.mock.calls.every(([url]) => url === '/api/methods/equation-functions')).toBe(true);
     expect(post).not.toHaveBeenCalled();
     await user.click(modal().getByRole('button', { name: 'Apply to draft' }));
     expect(finish.mock.calls).toEqual([[true]]);
@@ -92,7 +93,7 @@ describe('separate Formula dialog', () => {
     expect(modal().getByRole('button', { name: 'Maximize Formula editor' })).toBeInTheDocument();
     expect(modal().getByRole('textbox', { name: 'Formula' })).toHaveValue('2+1');
     expect(finish).not.toHaveBeenCalled();
-    expect(get).not.toHaveBeenCalled();
+    expect(get.mock.calls.every(([url]) => url === '/api/methods/equation-functions')).toBe(true);
     expect(post).not.toHaveBeenCalled();
   });
 
@@ -107,7 +108,7 @@ describe('separate Formula dialog', () => {
     expect(finish).not.toHaveBeenCalled();
     await user.keyboard('{Escape}');
     await user.click(confirm().getByRole('button', { name: 'Keep editing' }));
-    const restored = await screen.findByRole('dialog', { name: 'Edit Formula separately' });
+    const restored = await screen.findByRole('dialog', { name: /^Equation Studio/ });
     expect(input).toHaveValue('2[]');
     await user.click(within(restored).getByRole('button', { name: 'Cancel' }));
     await user.click(confirm().getByRole('button', { name: 'Discard' }));
@@ -153,32 +154,29 @@ describe('separate Formula dialog', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it('closes an unchanged edit without confirmation and does not offer variable renames', async () => {
+  it('closes an unchanged edit without confirmation and keeps declaration editing collapsed by default', async () => {
     const { modal, user, finish } = fixture();
     expect(modal().getByRole('button', { name: 'Declared inputs (1)' })).toHaveAttribute('aria-expanded', 'false');
-    expect(modal().getAllByRole('textbox')).toHaveLength(1);
+    expect(modal().queryByRole('textbox', { name: 'Name · 1' })).not.toBeInTheDocument();
     await user.click(modal().getByRole('button', { name: 'Cancel' }));
     expect(finish.mock.calls).toEqual([[false]]);
   });
 });
 
-const functions = () => within(screen.getByRole('dialog', { name: 'Equation functions' }));
+const functions = () => within(screen.getByRole('region', { name: /^Function Library/ }));
 
-describe('Function Library inside the separate Formula editor', () => {
+describe('Function Library inside Equation Studio', () => {
   it('inserts only the verified template into the shadow range and only hands off on Apply', async () => {
-    get.mockResolvedValueOnce(catalog);
     const { user, modal, finish, applied } = fixture('2+old+[Alpha]');
     const input = modal().getByRole<HTMLTextAreaElement>('textbox', { name: 'Formula' });
     input.focus();
     input.setSelectionRange(2, 5);
-    await user.click(modal().getByRole('button', { name: 'Functions' }));
     const search = await functions().findByRole('textbox', { name: 'Search functions' });
     await user.type(search, 'PeakX');
-    expect(functions().getByRole('row', { name: 'PeakX Spectroscopy Not available' })).toBeInTheDocument();
-    expect(functions().queryByRole('button', { name: 'Insert PeakX' })).not.toBeInTheDocument();
+    expect(functions().getByRole('button', { name: 'PeakX' })).toBeDisabled();
     await user.clear(search);
     await user.type(search, 'SQr');
-    await user.click(functions().getByRole('button', { name: 'Insert Sqrt' }));
+    await user.click(functions().getByRole('button', { name: 'Sqrt' }));
     await waitFor(() => expect(input).toHaveFocus());
     expect(input).toHaveValue('2+Sqrt()+[Alpha]');
     await waitFor(() => expect([input.selectionStart, input.selectionEnd]).toEqual([7, 7]));
@@ -191,17 +189,16 @@ describe('Function Library inside the separate Formula editor', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it('closes the nested library with Escape without discarding, then honors dirty Cancel', async () => {
-    get.mockResolvedValueOnce(catalog);
+  it('keeps staged text and size on Escape then Keep editing while browsing the inline catalog', async () => {
     const { user, modal, confirm, finish, applied } = fixture();
     const input = modal().getByRole('textbox', { name: 'Formula' });
     await user.type(input, '+1');
     await user.click(modal().getByRole('button', { name: 'Maximize Formula editor' }));
-    await user.click(modal().getByRole('button', { name: 'Functions' }));
-    await functions().findByRole('textbox', { name: 'Search functions' });
+    const search = await functions().findByRole('textbox', { name: 'Search functions' });
+    await user.type(search, 'Sq');
     await user.keyboard('{Escape}');
-    await screen.findByRole('dialog', { name: 'Edit Formula separately' });
-    expect(screen.queryByRole('dialog', { name: 'Discard separate Formula changes?' })).not.toBeInTheDocument();
+    await user.click(confirm().getByRole('button', { name: 'Keep editing' }));
+    await screen.findByRole('dialog', { name: /^Equation Studio/ });
     expect(modal().getByRole('button', { name: 'Restore Formula editor' })).toBeInTheDocument();
     expect(input).toHaveValue('2+1');
     expect(finish).not.toHaveBeenCalled();
@@ -212,26 +209,97 @@ describe('Function Library inside the separate Formula editor', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it('aborts a hidden library, ignores the late catalog, and refuses reopening for a stale shadow', async () => {
+  it('aborts a hidden catalog, ignores the late response, and refuses insertion for a stale shadow', async () => {
     let resolve!: (result: typeof catalog) => void;
-    get.mockReturnValueOnce(new Promise((ready) => { resolve = ready; }));
-    const { user, modal, update, finish } = fixture();
-    await user.click(modal().getByRole('button', { name: 'Functions' }));
+    get.mockReturnValueOnce(new Promise((ready) => { resolve = ready; })).mockResolvedValueOnce({
+      data: { ...catalog.data, functions: catalog.data.functions.filter(({ name }) => name === 'Sqrt') },
+    });
+    const { modal, update, finish } = fixture();
     expect(functions().getByRole('status')).toHaveTextContent('Loading functions');
     const signal = get.mock.calls[0]![1].signal as AbortSignal;
     update((old) => ({ ...old, visible: false }));
     expect(signal.aborted).toBe(true);
     update((old) => ({ ...old, visible: true }));
     await act(async () => resolve(catalog));
-    await screen.findByRole('dialog', { name: 'Edit Formula separately' });
-    expect(screen.queryByRole('dialog', { name: 'Equation functions' })).not.toBeInTheDocument();
+    expect(await functions().findByRole('button', { name: 'Sqrt' })).toBeInTheDocument();
+    expect(functions().queryByRole('button', { name: 'PeakX' })).not.toBeInTheDocument();
     expect(modal().getByRole('textbox', { name: 'Formula' })).toHaveValue('2');
 
     update((old) => ({ ...old, stale: true }));
-    expect(modal().getByRole('button', { name: 'Functions' })).toBeDisabled();
+    expect(functions().getByRole('button', { name: 'Sqrt' })).toBeDisabled();
     expect(modal().getByRole('button', { name: 'Apply to draft' })).toBeDisabled();
     expect(finish).not.toHaveBeenCalled();
     expect(post).not.toHaveBeenCalled();
+  });
+});
+
+describe('Equation Studio panels', () => {
+  it('keeps one center editor while both rails can be hidden, shown, and searched', async () => {
+    const { user, modal, finish } = fixture();
+    const editor = modal().getByRole('textbox', { name: 'Formula' });
+    expect(screen.getByRole('dialog', { name: 'Equation Studio · Equation', exact: true })).toBeVisible();
+    expect(modal().getByRole('region', { name: 'Variables' })).toBeVisible();
+    expect(modal().getByRole('region', { name: 'Output and results' })).toBeVisible();
+    await user.type(modal().getByRole('textbox', { name: 'Search variables' }), 'nothing');
+    expect(modal().queryByRole('button', { name: 'Insert [Alpha]' })).not.toBeInTheDocument();
+    await user.click(modal().getByRole('button', { name: 'Hide Variables panel' }));
+    expect(modal().queryByRole('region', { name: 'Variables' })).not.toBeInTheDocument();
+    await user.click(modal().getByRole('button', { name: 'Hide Output & Results panel' }));
+    expect(modal().queryByRole('region', { name: 'Output and results' })).not.toBeInTheDocument();
+    expect(modal().getByRole('textbox', { name: 'Formula' })).toBe(editor);
+    await user.click(modal().getByRole('button', { name: 'Show Variables panel' }));
+    expect(modal().getByRole('textbox', { name: 'Search variables' })).toHaveValue('nothing');
+    await user.click(modal().getByRole('button', { name: 'Show Output & Results panel' }));
+    expect(modal().getByRole('region', { name: 'Output and results' })).toBeVisible();
+    expect(finish).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('separates searchable real method fields from insertable declarations and unavailable sources', async () => {
+    const { modal, user, update, finish } = fixture('2', [{ id: 'c1', title: 'Dose' }, { id: 'c2', title: 'Notes' }]);
+    const previous = newProcessingStep('Equation', []);
+    update((current) => ({ ...current, configuration: { ...current.configuration,
+      preProcessChain: [{ ...previous, name: 'Earlier reduction' }, current.step] } }));
+    const scope = modal();
+    const source = within(scope.getByRole('region', { name: 'Method sample columns' }));
+    expect(source.getByRole('button', { name: 'Dose', exact: true })).toBeDisabled();
+    expect(source.getByText('These sample-table fields are not bound to this Formula.')).toBeVisible();
+    const earlier = within(scope.getByRole('region', { name: 'Earlier steps' }));
+    expect(earlier.getByRole('button', { name: 'Earlier reduction' })).toBeDisabled();
+    expect(scope.getByRole('button', { name: 'Insert [Alpha]' })).toBeEnabled();
+    expect(scope.getByRole('region', { name: 'Managed spectra' })).toHaveTextContent('No managed spectrum binding is connected.');
+    expect(scope.getByRole('region', { name: 'Favorites' })).toHaveTextContent('Personal Equation favorites are not connected.');
+    await user.type(scope.getByRole('textbox', { name: 'Search variables' }), 'Dose');
+    expect(source.getByRole('button', { name: 'Dose', exact: true })).toBeDisabled();
+    expect(source.queryByRole('button', { name: 'Notes', exact: true })).not.toBeInTheDocument();
+    expect(scope.queryByRole('button', { name: 'Insert [Alpha]' })).not.toBeInTheDocument();
+    expect(scope.getByRole('textbox', { name: 'Formula' })).toHaveValue('2');
+    expect(finish).not.toHaveBeenCalled();
+  });
+
+  it('inserts a real declaration at the Formula selection without changing untouched CRLF', async () => {
+    const { user, modal, applied } = fixture('2+\r\nold');
+    const input = modal().getByRole<HTMLTextAreaElement>('textbox', { name: 'Formula' });
+    input.focus();
+    input.setSelectionRange(3, 6);
+    await user.click(modal().getByRole('button', { name: 'Insert [Alpha]' }));
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue('2+\n[Alpha]');
+    await user.click(modal().getByRole('button', { name: 'Apply to draft' }));
+    expect(applied).toHaveBeenCalledExactlyOnceWith('2+\r\n[Alpha]');
+  });
+
+  it('uses the ASCII operator at the actual current selection without making a separate Apply', async () => {
+    const { user, modal, applied } = fixture('2+3');
+    const input = modal().getByRole<HTMLTextAreaElement>('textbox', { name: 'Formula' });
+    input.focus();
+    input.setSelectionRange(1, 2);
+    await user.click(modal().getByRole('button', { name: 'Multiply' }));
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue('2*3');
+    expect(applied).not.toHaveBeenCalled();
+    await user.click(modal().getByRole('button', { name: 'Apply to draft' }));
+    expect(applied).toHaveBeenCalledExactlyOnceWith('2*3');
   });
 });
 
@@ -247,6 +315,9 @@ describe('explicit offline Formula check in the shadow editor', () => {
     const formula = modal().getByRole<HTMLTextAreaElement>('textbox', { name: 'Formula' });
     await user.click(modal().getByRole('button', { name: 'Check Formula' }));
     expect(await modal().findByText('Unexpected formula character.')).toBeVisible();
+    const output = within(modal().getByRole('region', { name: 'Output and results' }));
+    expect(output.getByText('Formula Check target').parentElement).toHaveTextContent('Not inferred');
+    expect(output.queryByText('Pending')).not.toBeInTheDocument();
     await user.click(modal().getByRole('button', { name: 'Apply to draft' }));
     expect(finish).not.toHaveBeenCalled();
     expect(formula).toHaveValue(text);
@@ -267,6 +338,21 @@ describe('explicit offline Formula check in the shadow editor', () => {
     expect(post).toHaveBeenCalledOnce(); // A new Check is not mandatory.
   });
 
+  it('does not forget an existing syntax refusal after metadata-only edits', async () => {
+    post.mockResolvedValueOnce({ data: { state: 'Invalid', target: 'Pending', diagnostic: {
+      code: 'UnexpectedToken', message: 'Unexpected formula character.', start: 2, length: 1,
+    } } });
+    const { user, modal, update, applied } = fixture('2+@');
+    await user.click(modal().getByRole('button', { name: 'Check Formula' }));
+    await modal().findByText('Unexpected formula character.');
+    update((current) => ({ ...current, name: 'New label', variableName: 'NewAlias' }));
+    expect(modal().getByRole('textbox', { name: 'Formula' })).toBeInvalid();
+    await user.click(modal().getByRole('button', { name: 'Apply to draft' }));
+    expect(applied).not.toHaveBeenCalled();
+    expect(modal().getByRole('textbox', { name: 'Formula' })).toHaveFocus();
+    expect(post).toHaveBeenCalledOnce();
+  });
+
   it('keeps the proven syntax refusal for the same shadow through retry failure and Keep Editing', async () => {
     post.mockResolvedValueOnce({ data: { state: 'Invalid', target: 'Pending', diagnostic: {
       code: 'UnexpectedToken', message: 'Unexpected formula character.', start: 2, length: 1,
@@ -280,7 +366,7 @@ describe('explicit offline Formula check in the shadow editor', () => {
     expect(await modal().findByText('Check offline.')).toBeVisible();
     await user.click(modal().getByRole('button', { name: 'Cancel' }));
     await user.click(confirm().getByRole('button', { name: 'Keep editing' }));
-    await screen.findByRole('dialog', { name: 'Edit Formula separately' });
+    await screen.findByRole('dialog', { name: /^Equation Studio/ });
     await user.click(modal().getByRole('button', { name: 'Apply to draft' }));
     expect(finish).not.toHaveBeenCalled();
     expect(formula).toHaveFocus();
@@ -301,7 +387,7 @@ describe('explicit offline Formula check in the shadow editor', () => {
     await user.click(modal().getByRole('button', { name: 'Cancel' }));
     expect(post.mock.calls[1]![1].signal.aborted).toBe(true);
     await user.click(confirm().getByRole('button', { name: 'Keep editing' }));
-    await screen.findByRole('dialog', { name: 'Edit Formula separately' });
+    await screen.findByRole('dialog', { name: /^Equation Studio/ });
     expect(modal().getByRole('button', { name: 'Check Formula' })).toBeEnabled();
     await user.click(modal().getByRole('button', { name: 'Apply to draft' }));
     expect(finish).not.toHaveBeenCalled();

@@ -1,17 +1,22 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Divider, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import { createApiClient } from '../../../infrastructure/http/client';
 import { requireData } from '../../../infrastructure/http/apiError';
 import type { components } from '../../../infrastructure/http/generated/schema';
-import { formControlSx } from '../../../shared/ui/forms/formStyles';
+import { spacing, typography } from '../../../shared/tokens/designTokens';
+import { formControlSx, formSizes } from '../../../shared/ui/forms/formStyles';
 import { insertFunctionTemplate, numericFunctionTemplate } from './equationFunctionInsertion';
-import type { FormulaRange } from './equationOperandCompletion';
+import { formulaTextareaOffset, formulaTextareaValue, formulaWireOffset, type FormulaRange } from './equationOperandCompletion';
 
 type Catalog = components['schemas']['EquationFunctionCatalogResponse'];
-type FunctionTarget = { text: string; scope: object; field: HTMLTextAreaElement; range: FormulaRange };
+type FunctionTarget = { text: string; scope: object; field: HTMLTextAreaElement; range?: FormulaRange };
 const api = createApiClient();
 
-export function EquationFunctionPicker({ input, text, scope, onInsert, available = true, allowInsert = true, inventoryNote }: {
+function argumentCount(min: number, max: number) {
+  return min === max ? `${min} ${min === 1 ? 'argument' : 'arguments'}` : `${min}–${max} arguments`;
+}
+
+export function EquationFunctionPicker({ input, text, scope, onInsert, available = true, allowInsert = true, inventoryNote, variant = 'popup' }: {
   input: RefObject<HTMLTextAreaElement | null>;
   text: string;
   scope: object;
@@ -19,8 +24,10 @@ export function EquationFunctionPicker({ input, text, scope, onInsert, available
   available?: boolean;
   allowInsert?: boolean;
   inventoryNote?: ReactNode;
+  variant?: 'popup' | 'inline';
 }) {
   const functionsTitleId = useId();
+  const inline = variant === 'inline';
   const [functionsOpen, setFunctionsOpen] = useState(false);
   const [functionTarget, setFunctionTarget] = useState<FunctionTarget>();
   const [functionSearch, setFunctionSearch] = useState('');
@@ -37,14 +44,31 @@ export function EquationFunctionPicker({ input, text, scope, onInsert, available
     insertedCaret.current = undefined;
     setFunctionsOpen(false);
     setFunctionTarget(undefined);
-  }, [available]);
+  }, [available, inline]);
 
   useLayoutEffect(() => {
     if (functionTarget && (functionTarget.scope !== scope || functionTarget.text !== text || !allowInsert))
       setFunctionTarget(undefined);
   }, [scope, text, allowInsert, functionTarget]);
 
-  async function loadFunctions() {
+  useLayoutEffect(() => {
+    if (inline) setInsertionError('');
+  }, [inline, scope, text, available, allowInsert]);
+
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (!inline || !available || !allowInsert || !field) return;
+    // Only take a selection from the current, explicitly focused Formula. Its DOM
+    // range remains readable when keyboard navigation moves focus into the library.
+    const rememberTarget = () => {
+      if (field.value === formulaTextareaValue(text)) setFunctionTarget({ text, scope, field });
+    };
+    if (field.ownerDocument.activeElement === field) rememberTarget();
+    field.addEventListener('focus', rememberTarget);
+    return () => field.removeEventListener('focus', rememberTarget);
+  }, [inline, available, allowInsert, input, scope, text]);
+
+  const loadFunctions = useCallback(async () => {
     catalogRequest.current?.abort();
     const request = new AbortController();
     catalogRequest.current = request;
@@ -55,7 +79,11 @@ export function EquationFunctionPicker({ input, text, scope, onInsert, available
     } catch (error) {
       if (!request.signal.aborted) setCatalogError(error instanceof Error ? error.message : 'Could not load the function catalog.');
     }
-  }
+  }, []);
+
+  useEffect(() => {
+    if (inline && available && !catalog) void loadFunctions();
+  }, [inline, available, catalog, loadFunctions]);
 
   function showFunctions() {
     const field = input.current;
@@ -76,34 +104,96 @@ export function EquationFunctionPicker({ input, text, scope, onInsert, available
     setFunctionTarget(undefined);
   }
 
+  const currentTarget = functionTarget?.scope === scope && functionTarget.text === text ? functionTarget : undefined;
+
   function insertFunction(fn: Catalog['functions'][number]) {
-    const target = functionTarget;
+    const target = currentTarget;
     const template = numericFunctionTemplate(fn);
-    if (!available || !allowInsert || !target || target.scope !== scope || target.text !== text || input.current !== target.field ||
-        !target.field.isConnected || target.field.value !== text || !template) return;
-    const inserted = insertFunctionTemplate(text, target.range, template);
+    if (!available || !allowInsert || !target || input.current !== target.field || !target.field.isConnected ||
+        target.field.value !== (inline ? formulaTextareaValue(text) : text) || !template) return;
+    const range = inline ? {
+      start: formulaWireOffset(text, target.field.selectionStart), end: formulaWireOffset(text, target.field.selectionEnd),
+    } : target.range;
+    const inserted = range && insertFunctionTemplate(text, range, template);
     if (!inserted) {
       setInsertionError('Cannot insert into this selection. The Formula limit is 512 characters.');
       return;
     }
     insertedCaret.current = { ...inserted, field: target.field };
-    closeFunctions();
+    if (inline) setInsertionError('');
+    else closeFunctions();
     if (inserted.text !== text) onInsert(inserted.text);
+    else if (inline) focusInsertedFormula();
   }
 
-  function focusInsertedFormula() {
+  const focusInsertedFormula = useCallback(() => {
     const pending = insertedCaret.current;
     insertedCaret.current = undefined;
-    if (available && pending && input.current === pending.field && pending.field.isConnected && pending.field.value === pending.text) {
+    if (available && pending && input.current === pending.field && pending.field.isConnected &&
+        pending.field.value === (inline ? formulaTextareaValue(pending.text) : pending.text)) {
+      const caret = inline ? formulaTextareaOffset(pending.text, pending.caret) : pending.caret;
       pending.field.focus();
-      pending.field.setSelectionRange(pending.caret, pending.caret);
+      pending.field.setSelectionRange(caret, caret);
     }
-  }
+  }, [available, input, inline]);
+
+  useLayoutEffect(() => {
+    if (inline && allowInsert) focusInsertedFormula();
+  }, [inline, allowInsert, text, focusInsertedFormula]);
 
   const catalogCategories = [...new Set(catalog?.functions.map((item) => item.category))];
   const query = functionSearch.trim().toLowerCase();
   const visibleFunctions = catalog?.functions.filter((item) => (!functionCategory || item.category === functionCategory) &&
-    (item.name.toLowerCase().includes(query) || item.category.toLowerCase().includes(query)));
+    (item.name.toLowerCase().includes(query) || item.category.toLowerCase().includes(query) ||
+      (inline && item.previewSignature?.toLowerCase().includes(query))));
+
+  if (inline) return <Stack component="section" aria-labelledby={functionsTitleId} spacing={0.75}>
+    <Divider />
+    <Stack direction="row" useFlexGap spacing={0.75} sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+      <Typography id={functionsTitleId} component="h3" variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
+        Function Library{catalog && ` (${visibleFunctions?.length ?? 0} / ${catalog.functions.length})`}
+      </Typography>
+      {catalog && <TextField size="small" placeholder="e.g., Yval, Area" value={functionSearch}
+        onChange={(event) => setFunctionSearch(event.target.value)}
+        slotProps={{ htmlInput: { 'aria-label': 'Search functions' } }} sx={(theme) => ({ ...formControlSx(theme), width: 165 })} />}
+    </Stack>
+    {inventoryNote}
+    {catalogError && <Alert severity="error" action={<Button color="inherit" disabled={!available} onClick={() => void loadFunctions()}>Retry</Button>}>
+      {catalogError}
+    </Alert>}
+    {available && !catalog && !catalogError && <Typography role="status" variant="caption">Loading functions…</Typography>}
+    {catalog && <Stack direction="row" role="group" aria-label="Function categories" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap' }}>
+      {['', ...catalogCategories].map((category) => <Button key={category} size="small"
+        variant={category === functionCategory ? 'contained' : 'outlined'} color={category === functionCategory ? 'primary' : 'inherit'}
+        aria-pressed={category === functionCategory} onClick={() => setFunctionCategory(category)}
+        sx={(theme) => ({ minWidth: 0, minHeight: formSizes(theme).gridRow, py: 0, px: 1 })}>{category || 'All'}</Button>)}
+    </Stack>}
+    {insertionError && <Alert severity="warning">{insertionError}</Alert>}
+    {visibleFunctions?.length === 0 && <Typography role="status" variant="caption">No matching functions.</Typography>}
+    {visibleFunctions && visibleFunctions.length > 0 && <Box
+      sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 112px), 1fr))', gap: `${spacing.xs}px` }}>
+      {visibleFunctions.map((item) => {
+        const template = numericFunctionTemplate(item);
+        const disabled = !available || !allowInsert || !currentTarget || !template;
+        const reference = argumentCount(item.spectrumUvMinArguments, item.spectrumUvMaxArguments);
+        const preview = item.supportsOfflinePreview && item.previewMaxArguments != null
+          ? `Numeric preview: ${item.previewSignature ?? argumentCount(item.spectrumUvMinArguments, item.previewMaxArguments)}`
+          : 'Not available in numeric preview';
+        const reason = !template ? 'No insertion template'
+          : !available || !allowInsert ? 'Formula editing is unavailable'
+          : !currentTarget ? 'Focus Formula to choose where to insert'
+          : item.name === 'Atan2' ? 'Radians; y, then x' : `Insert ${template.text}`;
+        const button = <Button size="small" variant="outlined" color="inherit" fullWidth disabled={disabled}
+          onClick={() => insertFunction(item)}
+          sx={(theme) => ({ ...typography.code, justifyContent: 'flex-start', px: 1, py: 0, minWidth: 0, minHeight: formSizes(theme).gridRow })}>
+          {item.name}
+        </Button>;
+        return <Tooltip key={item.name} describeChild title={`${item.name} (Spectrum UV: ${reference}). ${preview}. ${reason}.`}>
+          {disabled ? <span>{button}</span> : button}
+        </Tooltip>;
+      })}
+    </Box>}
+  </Stack>;
 
   return <>
     <Button size="small" disabled={!available} sx={{ alignSelf: 'flex-start' }} onClick={showFunctions}>Functions</Button>
