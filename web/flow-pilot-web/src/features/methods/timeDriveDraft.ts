@@ -184,8 +184,12 @@ export function readTimeDriveDraft(fields: TimeDriveFields, base: TimeDriveConfi
   const schedule = readTimeSchedule(fields, native);
   const duration = scaled('durationSeconds');
   const durationBound = duration !== null && duration > 0n ? duration : undefined;
-  if (durationSeconds !== undefined && (durationSeconds <= 0 || intervalSeconds !== undefined && !schedule))
-    error('durationSeconds', '时间序列必须包含 3–59,990 个采样点（含 0 s）。');
+  if (durationSeconds !== undefined) {
+    if (durationSeconds <= 0)
+      error('durationSeconds', '时长必须大于 0 s。');
+    else if (intervalSeconds !== undefined && !schedule)
+      error('durationSeconds', '时间序列必须包含 3–59,990 个采样点（含 0 s）。');
+  }
   if (responseSeconds !== undefined && (responseSeconds <= 0 || intervalSeconds !== undefined &&
       scaled('responseSeconds')! > scaled('intervalSeconds')!))
     error('responseSeconds', '响应时间必须大于 0 s 且不超过采样间隔。');
