@@ -64,17 +64,17 @@ function sampleNameSequence(rows: SampleRow[]) {
 
 const nextSampleName = (rows: SampleRow[]) => sampleNameSequence(rows)();
 
-function newSampleRow(sampleId: string): SampleRow {
+function newSampleRow(sampleId: string, id: string = crypto.randomUUID()): SampleRow {
   return {
-    id: crypto.randomUUID(), groupId: null, sampleId,
+    id, groupId: null, sampleId,
     type: 'Sample', description: '', comments: '', concentration: null, factor: '1', values: {},
   };
 }
 
-function newReplicateRows(row: SampleRow, count?: number | null): SampleRow[] {
+function newReplicateRows(row: SampleRow, count?: number | null, makeId: () => string = () => crypto.randomUUID()): SampleRow[] {
   return !isRepeatable(row.type) || !validReplicateCount(count) || count === 1 ? [row] :
     [row, ...Array.from({ length: count - 1 }, () => ({
-      ...row, id: crypto.randomUUID(), groupId: sampleGroupId(row), cell: undefined, values: { ...row.values },
+      ...row, id: makeId(), groupId: sampleGroupId(row), cell: undefined, values: { ...row.values },
     }))];
 }
 
@@ -298,22 +298,58 @@ export function editSampleRow(template: SampleTemplate, selected: SampleRow, upd
   };
 }
 
+// Expand only after paste targets have been mapped to the original row indices.
+export function expandConfiguredSampleGroups(template: SampleTemplate, rows: SampleRow[], methodType?: string, makeId?: () => string) {
+  const count = methodType ? defaultReplicateSize(template, methodType) : 1;
+  if (count === 1) return rows;
+  const candidates = new Set<number>();
+  for (const [i, row] of rows.entries()) {
+    const before = template.rows[i];
+    if (isRepeatable(row.type) && (!before || before.id === row.id &&
+        (before.type === 'Blank' || before.type === 'Control'))) candidates.add(i);
+  }
+  if (!candidates.size) return rows;
+  if (rows.length + candidates.size * (count - 1) > MAX_REPLICATE_TEMPLATE_ROWS) return null;
+
+  const groupCounts = (list: SampleRow[]) => {
+    const counts = new Map<string, number>();
+    for (const row of list) {
+      const key = sampleGroupId(row).toLowerCase();
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+  };
+  const beforeCounts = groupCounts(template.rows);
+  const afterCounts = groupCounts(rows);
+  const originalIds = new Set(template.rows.flatMap(row => [row.id.toLowerCase(), sampleGroupId(row).toLowerCase()]));
+  const occupied = new Set([...originalIds, ...rows.flatMap(row => [row.id.toLowerCase(), sampleGroupId(row).toLowerCase()])]);
+  const result: SampleRow[] = [];
+  for (const [i, row] of rows.entries()) {
+    if (!candidates.has(i)) { result.push(row); continue; }
+    const before = template.rows[i];
+    const group = sampleGroupId(row);
+    const key = group.toLowerCase();
+    if (!validTemplateUuid(row.id) || !validTemplateUuid(group) || afterCounts.get(key) !== 1 ||
+        (before ? sampleGroupId(before) !== group || beforeCounts.get(key) !== 1
+          : group !== row.id || originalIds.has(key))) return null;
+    // Pinned paste starts repeats with pre-paste row values; only existing-role promotion inherits the pasted Factor.
+    const seed = before ? { ...before, type: row.type, sampleId: row.sampleId, factor: row.factor }
+      : { ...newSampleRow(row.sampleId, row.id), type: row.type };
+    const created = newReplicateRows(seed, count, makeId).slice(1);
+    for (const { id } of created) {
+      if (!validTemplateUuid(id) || occupied.has(id.toLowerCase())) return null;
+      occupied.add(id.toLowerCase());
+    }
+    result.push(row, ...created);
+  }
+  return result;
+}
+
 export function changeSampleRole(template: SampleTemplate, selected: SampleRow, type: string, methodType?: string) {
   if (!template.rows.includes(selected) || selected.type === type) return template;
   const next = editSampleRow(template, selected, { type });
-  const count = methodType ? defaultReplicateSize(template, methodType) : 1;
-  if (count === 1 || isRepeatable(selected.type) || !isRepeatable(type)) return next;
-
-  const group = sampleGroupId(selected);
-  if (template.rows.length + count - 1 > MAX_REPLICATE_TEMPLATE_ROWS ||
-      template.rows.some(row => row !== selected && sampleGroupId(row).toLowerCase() === group.toLowerCase())) return null;
-  const occupied = new Set(template.rows.flatMap(row => [row.id.toLowerCase(), sampleGroupId(row).toLowerCase()]));
-  const created = newReplicateRows({ ...selected, type }, count);
-  for (const { id } of created.slice(1)) {
-    if (!validTemplateUuid(id) || occupied.has(id.toLowerCase())) return null;
-    occupied.add(id.toLowerCase());
-  }
-  return { ...template, rows: template.rows.flatMap(row => row === selected ? created : [row]) };
+  const rows = expandConfiguredSampleGroups(template, next.rows, methodType);
+  return rows ? { ...next, rows } : null;
 }
 
 export function changeSampleGroup(template: SampleTemplate, selected: SampleRow, anchor?: SampleRow) {

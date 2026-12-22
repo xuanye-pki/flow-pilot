@@ -3,7 +3,7 @@ import { projectSampleColumns } from './sampleTableDisplay';
 import { samplerColumnId, samplerPasteValue, samplerRowColumns, samplerRowField, sampleSamplerValue, withSamplerRowValue, type SamplerLayout } from './methodAutoSampler';
 import { sampleTargetValue, SAMPLE_TEMPERATURE } from './methodTemperature';
 import { parseNumberDraft } from '../../shared/ui/inputs/numberDraft';
-import { isRepeatable, SAMPLE_TYPES, sampleGroupId, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
+import { isRepeatable, expandConfiguredSampleGroups, SAMPLE_TYPES, sampleGroupId, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
 
 // Per-paste resource ceiling, independent of the >2,000 saved-row performance warning.
 export const SAMPLE_PASTE_MAX_CHARS = 2 * 1024 * 1024;
@@ -224,7 +224,7 @@ type AcceptedCell = { sourceRow: number; sourceColumn: number; column: PasteColu
 export function planSamplePaste(
   template: SampleTemplate, raw: string, columns: PasteColumn[], anchor: SamplePasteAnchor = {},
   makeId: () => string = () => crypto.randomUUID(),
-  { interpretSampleIdentityAsData = false }: { interpretSampleIdentityAsData?: boolean } = {},
+  { interpretSampleIdentityAsData = false, methodType }: { interpretSampleIdentityAsData?: boolean; methodType?: string } = {},
 ): SamplePasteResult {
   const result: SamplePasteResult = { template, issues: [], editedCells: 0, addedRows: 0 };
   const parsed = parseSampleClipboard(raw);
@@ -420,6 +420,11 @@ export function planSamplePaste(
     result.lastRowId = row.id;
   }
 
-  if (result.lastRowId) result.template = { ...template, rows };
+  if (result.lastRowId) {
+    const expanded = expandConfiguredSampleGroups(template, rows, methodType, makeId);
+    if (!expanded) return { template, issues: [], editedCells: 0, addedRows: 0, fatal: '无法生成重复样品行，未应用此次粘贴。' };
+    result.template = { ...template, rows: expanded };
+    result.addedRows += expanded.length - rows.length;
+  }
   return result;
 }

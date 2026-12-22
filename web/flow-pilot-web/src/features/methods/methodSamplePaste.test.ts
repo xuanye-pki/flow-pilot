@@ -268,3 +268,119 @@ describe('sample paste', () => {
     expect(plan.template.rows.at(-1)).toMatchObject({ sampleId: 'Batch_2000', factor: '1.0500' });
   });
 });
+
+describe('configured role promotion by paste', () => {
+  const A = '00000000-0000-4000-8000-000000000001';
+  const B = '00000000-0000-4000-8000-000000000002';
+  const C = '00000000-0000-4000-8000-000000000003';
+  const A2 = '00000000-0000-4000-8000-000000000011';
+  const B2 = '00000000-0000-4000-8000-000000000012';
+  function paste(makeId: () => string, methodType = 'Scan') {
+    const {template} = setup();
+    template.rows = [
+      sample(A, 'Blank A', {type:'Blank', factor:'1.25', values:{batch:null,path:'1.10'}}),
+      sample(B, 'Control B', {type:'Control', factor:'1.5', values:{path:'1.20'}}),
+      sample(C, 'Other C'),
+    ];
+    template.replicatesPerSample = 2;
+    const result = planSamplePaste(template, 'Type\tFactor\tPath length\nSample\t3.25\t2.001\nStandard\t3.050000000000000000003\t4.0200',
+      samplePasteColumns(template, false, true), {rowId:A, columnId:'type'}, makeId, {methodType});
+    return {template,result};
+  }
+  it('maps edits to original rows and gives repeats final Factor but pre-paste row-local values', () => {
+    const ids = [A2,B2];
+    const {template,result} = paste(() => ids.shift()!);
+    expect(result.fatal).toBeUndefined();
+    expect(result.issues).toEqual([]);
+    expect(result.addedRows).toBe(2);
+    expect(result.editedCells).toBe(6);
+    expect(result.lastRowId).toBe(B);
+    expect(result.template.rows.map(({id,groupId,type,factor,values}) => [id,groupId,type,factor,values])).toEqual([
+      [A,null,'Sample','3.25',{batch:null,path:'2.001'}],
+      [A2,A,'Sample','3.25',{batch:null,path:'1.10'}],
+      [B,null,'Standard','3.050000000000000000003',{path:'4.0200'}],
+      [B2,B,'Standard','3.050000000000000000003',{path:'1.20'}],
+      [C,null,'Sample','1',{}],
+    ]);
+    expect(result.template.rows.at(-1)).toBe(template.rows.at(-1));
+  });
+  it('rolls back the entire paste on a replica identity collision', () => {
+    const {template,result} = paste(() => A2);
+    expect(result.fatal).toBeDefined();
+    expect(result.template).toBe(template);
+    expect(result).toMatchObject({editedCells:0,addedRows:0,issues:[]});
+    expect(result.lastRowId).toBeUndefined();
+  });
+  it('does not expand unsupported method types', () => {
+    const {result} = paste(() => {throw new Error('unexpected UUID');}, 'WavelengthQuant');
+    expect(result.template.rows.map(({id}) => id)).toEqual([A,B,C]);
+    expect(result.addedRows).toBe(0);
+  });
+  it('appends configured Sample and Standard groups with default replica row-local values, not pasted values', () => {
+    const template = { ...setup().template, rows: [], replicatesPerSample: 2 };
+    const ids = [A, B, C, A2, B2];
+    const result = planSamplePaste(template,
+      'Sample ID,Type,Factor,Path length (mm)\nNew A,Sample,2.5000,1.1000\nNew B,Blank,1.2500,1.7000\nNew C,Standard,not a number,2.001',
+      samplePasteColumns(template, false, true), {}, () => ids.shift()!, { methodType: 'Scan' });
+    expect(result.fatal).toBeUndefined();
+    expect(result.addedRows).toBe(5);
+    expect(result.lastRowId).toBe(C);
+    expect(result.issues).toEqual([expect.objectContaining({ rowId: C, columnId: 'factor', sourceRow: 4 })]);
+    expect(result.template.rows).toEqual([
+      sample(A, 'New A', { factor: '2.5000', values: { path: '1.1000' } }),
+      sample(A2, 'New A', { groupId: A, cell: undefined }),
+      sample(B, 'New B', { type: 'Blank', factor: '1.2500', values: { path: '1.7000' } }),
+      sample(C, 'New C', { type: 'Standard', values: { path: '2.001' } }),
+      sample(B2, 'New C', { type: 'Standard', groupId: C, cell: undefined }),
+    ]);
+  });
+
+  it('keeps same-batch Factor inheritance scoped to the original Blank promoted in a mixed paste', () => {
+    const original = sample(A, 'Original', { type: 'Blank', factor: '1.25', values: { path: '1.10' } });
+    const template = { ...setup().template, rows: [original], replicatesPerSample: 2 };
+    const ids = [B, A2, B2];
+    const result = planSamplePaste(template, 'Type,Factor,Path length (mm)\nSample,3.25,2.001\nSample,4.50,3.20',
+      samplePasteColumns(template, false, true), { rowId: A }, () => ids.shift()!, { methodType: 'Scan' });
+    expect(result.fatal).toBeUndefined();
+    expect(result.template.rows.map(({ id, factor, values }) => [id, factor, values])).toEqual([
+      [A, '3.25', { path: '2.001' }], [A2, '3.25', { path: '1.10' }],
+      [B, '4.50', { path: '3.20' }], [B2, '1', {}],
+    ]);
+    expect(result.addedRows).toBe(3);
+    expect(result.lastRowId).toBe(B);
+    expect(template.rows[0]).toBe(original);
+  });
+
+  it('does not leave a partial update when an appended replica collides with a row ID', () => {
+    const original = sample(A, 'Original');
+    const template = { ...setup().template, rows: [original], replicatesPerSample: 2 };
+    const ids = [B, A];
+    const result = planSamplePaste(template, 'Factor\n3.25\n4.50', samplePasteColumns(template, false, true),
+      { rowId: A }, () => ids.shift()!, { methodType: 'Scan' });
+    expect(result.fatal).toBeTruthy();
+    expect(result.template).toBe(template);
+    expect(result).toMatchObject({ addedRows: 0, editedCells: 0, issues: [] });
+  });
+
+  it('counts physical repeats towards the 2,000-row boundary and refuses to exceed configured table capacity atomically', () => {
+    const base = { ...setup().template, rows: [] as SampleRow[], replicatesPerSample: 2 };
+    const text = (count: number) => 'Sample ID\n' + Array.from({ length: count }, (_, i) => 'Pasted_' + i).join('\n');
+    const existingBlank = sample(A, 'Existing Blank', { type: 'Blank' });
+    const append = (template: SampleTemplate, count: number) => {
+      let n = 100;
+      return planSamplePaste(template, text(count), samplePasteColumns(template, false, true), {},
+        () => '00000000-0000-4000-8000-' + String(n++).padStart(12, '0'), { methodType: 'Scan' });
+    };
+    expect(append(base, 1_000).template.rows).toHaveLength(2_000);
+    const withBlank = { ...base, rows: [existingBlank] };
+    const overWarning = append(withBlank, 1_000);
+    expect(overWarning.template.rows).toHaveLength(2_001);
+    expect(overWarning.addedRows).toBe(2_000);
+    expect(overWarning.template.rows[0]).toBe(existingBlank);
+    const overCapacity = append(withBlank, 4_496);
+    expect(overCapacity.fatal).toBeTruthy();
+    expect(overCapacity.template).toBe(withBlank);
+    expect(overCapacity).toMatchObject({ editedCells: 0, addedRows: 0, issues: [] });
+  });
+
+});

@@ -83,6 +83,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   const dissolved = quantified && usesPreparedConcentration(template);
   const dilution = quantified && template.preparationMode === 'DissolvedAndDilution';
   const factorVisible = !quantified && methodType !== 'TimeDrive';
+  const replicateRoleMethod = !cellSlots && targetTemperature === undefined && !autoSampler && !sipper ? methodType : undefined;
   const ref = useRef<HTMLDivElement>(null);
   const inspectorRef = useRef<HTMLDivElement>(null);
   const focusEditableCellRef = useRef<(cell: Required<SamplePasteAnchor>) => void>(null);
@@ -114,7 +115,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   const displayColumns = projectSampleColumns(sampleColumns, template.display);
   const displayed = new Set(displayColumns.map(({ id }) => id));
   const displayById = new Map(template.display?.columns.map((item) => [item.columnId, item]));
-  const [pasteDialog, setPasteDialog] = useState<{ anchor: SamplePasteAnchor; attachmentColumns: string }>();
+  const [pasteDialog, setPasteDialog] = useState<{ anchor: SamplePasteAnchor; attachmentColumns: string; base: SampleTemplate }>();
   const [pasteDraft, setPasteDraft] = useState('');
   const [pasteReview, setPasteReview] = useState(false);
   const [manualError, setManualError] = useState<string>();
@@ -316,8 +317,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   }
 
   function editRole(row: SampleRow, type: string) {
-    const next = changeSampleRole(template, row, type,
-      !cellSlots && targetTemperature === undefined && !autoSampler && !sipper ? methodType : undefined);
+    const next = changeSampleRole(template, row, type, replicateRoleMethod);
     setRoleChangeError(next === null);
     if (next && next !== template) onChange?.(next);
   }
@@ -365,7 +365,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   function applyPaste(text: string, anchor: SamplePasteAnchor, retry?: (() => boolean) | 'confirmed') {
     if (!active || !onChange || dissolved) return { changed: false };
     const plan = planSamplePaste(template, text, sampleColumns, anchor, undefined,
-      { interpretSampleIdentityAsData: retry === 'confirmed' });
+      { interpretSampleIdentityAsData: retry === 'confirmed', methodType: replicateRoleMethod });
     if (plan.fatal) {
       const rowNumber = rows.findIndex(({ id }) => id === anchor.rowId) + 1;
       const retryAction = typeof retry === 'function' && canRetrySampleIdentity && !!rowNumber && plan.canRetrySampleIdentityAsData
@@ -411,7 +411,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
       setPasteDraft('');
       setPasteReview(false);
       setManualError(undefined);
-      setPasteDialog({ anchor, attachmentColumns });
+      setPasteDialog({ anchor, attachmentColumns, base: template });
     }
   }
 
@@ -424,7 +424,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
       setPasteDraft(clipboardSource.current.text);
       setPasteReview(true);
       setManualError(undefined);
-      setPasteDialog({ anchor: clipboardSource.current.anchor, attachmentColumns });
+      setPasteDialog({ anchor: clipboardSource.current.anchor, attachmentColumns, base: template });
     }
   }
 
@@ -792,6 +792,10 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
           if (!pasteDialog || pasteReview || !pasteDraft.trim()) return;
           if (pasteDialog.attachmentColumns !== attachmentColumns) {
             setManualError('可用槽位已变化。请复制此处内容，关闭后重新打开粘贴。');
+            return;
+          }
+          if (pasteDialog.base !== template) {
+            setManualError('样品表已变化。请复制此处内容，关闭后重新定位并粘贴。');
             return;
           }
           const outcome = applyPaste(pasteDraft, pasteDialog.anchor);
