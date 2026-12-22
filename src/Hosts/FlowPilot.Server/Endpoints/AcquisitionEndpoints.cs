@@ -12,6 +12,9 @@ namespace FlowPilot.Server.Endpoints;
 
 public static class AcquisitionEndpoints
 {
+    private const string RecoveryConfirmationRequiredMessage = "存在待人工核对确认的操作，请先前往「状态与恢复」完成确认。";
+    private const string ServerGateClosedMessage = "服务端采集准入闸门未打开。";
+
     private static IResult PersistenceNotConfiguredResult() =>
         Results.Problem(
             title: "Persistence not configured",
@@ -92,6 +95,15 @@ public static class AcquisitionEndpoints
                             var reason = check.CompatibilityIssues.FirstOrDefault()?.Message
                                 ?? "所选方法修订与当前仪器或配置不兼容。";
                             return Results.BadRequest(new ApiErrorResponse("MethodIncompatible", reason));
+                        }
+
+                        // The process gate can close before the DeviceHost and persisted instrument checks reflect it.
+                        if (sp.GetService<RuntimeGateState>()?.GetSnapshot() is { CanAcceptNewWork: false } processGate)
+                        {
+                            var reason = processGate.CommunicationGateReason ?? (processGate.RequiresOperatorConfirmation
+                                ? RecoveryConfirmationRequiredMessage
+                                : ServerGateClosedMessage);
+                            return Results.Conflict(new ApiErrorResponse(nameof(StartAcquisitionStatus.GateClosed), reason));
                         }
                     }
                 }
@@ -1051,14 +1063,14 @@ public static class AcquisitionEndpoints
         {
             blockingReasons.Add(new MethodCompatibilityIssueHttpDto(
                 "RecoveryConfirmationRequired",
-                "存在待人工核对确认的操作，请先前往「状态与恢复」完成确认。"));
+                RecoveryConfirmationRequiredMessage));
         }
 
         if (runtime is null || !runtime.CanAcceptNewWork || procGate is { CanAcceptNewWork: false })
         {
             blockingReasons.Add(new MethodCompatibilityIssueHttpDto(
                 "ServerGateClosed",
-                runtime?.GateReason ?? procGate?.CommunicationGateReason ?? "服务端采集准入闸门未打开。"));
+                runtime?.GateReason ?? procGate?.CommunicationGateReason ?? ServerGateClosedMessage));
         }
 
         var targetVerified = workstation is null ||

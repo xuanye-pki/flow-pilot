@@ -202,6 +202,83 @@ public sealed class MethodRevisionSelectionApiTests
         Assert.Equal(0, fixture.Gateway.DispatchCount);
     }
 
+    [PostgresRequiredFact]
+    public async Task StartPublishedMethodRechecksClosedProcessGateWithoutConsumingTheRequestKey()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")!;
+
+        await using var fixture = await FullServerFixture.StartAsync(connectionString);
+        using var client = fixture.CreateClient();
+        using var create = await client.PostAsJsonAsync(MethodsUrl, new
+        {
+            requestId = Guid.NewGuid(), name = "Published method gate recheck", configuration = MethodTestBody.Scan(),
+        });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var methodId = (await create.Content.ReadFromJsonAsync<JsonObject>())!["methodId"]!.GetValue<Guid>();
+        using var publish = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new
+        {
+            expectedDraftVersion = 1L, requestId = Guid.NewGuid(),
+        });
+        Assert.Equal(HttpStatusCode.Created, publish.StatusCode);
+        var revisionId = (await publish.Content.ReadFromJsonAsync<JsonObject>())!["revisionId"]!.GetValue<Guid>();
+        var checkUrl = $"{AcquisitionsUrl}/method-check?methodRevisionId={revisionId}&instrumentId={fixture.InstrumentId}";
+        var readyCheck = (await client.GetFromJsonAsync<JsonObject>(checkUrl))!;
+        Assert.True(readyCheck["canStartAcquisition"]!.GetValue<bool>());
+
+        const string gateReason = "Process gate closed before instrument state catches up.";
+        fixture.ProcessGate.TripCommunicationGate(gateReason, requiresOperatorConfirmation: false);
+        Assert.True(fixture.Gateway.GetSessionSnapshot().CanExecuteNewScan);
+        var closedCheck = (await client.GetFromJsonAsync<JsonObject>(checkUrl))!;
+        Assert.True(closedCheck["isCompatible"]!.GetValue<bool>());
+        Assert.False(closedCheck["canStartAcquisition"]!.GetValue<bool>());
+        Assert.Contains(closedCheck["readinessBlockingReasons"]!.AsArray(),
+            issue => issue!["code"]!.GetValue<string>() == "ServerGateClosed" &&
+                     issue["message"]!.GetValue<string>() == gateReason);
+
+        var start = new
+        {
+            idempotencyKey = "published-method-process-gate",
+            instrumentId = fixture.InstrumentId,
+            methodRevisionId = revisionId,
+            startWavelengthNm = 600.0,
+            endWavelengthNm = 400.0,
+            intervalNm = 1.0,
+            scanSpeedCode = 7u,
+        };
+        using var rejected = await client.PostAsJsonAsync(AcquisitionsUrl, start);
+        Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+        var rejection = (await rejected.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("GateClosed", rejection["code"]!.GetValue<string>());
+        Assert.Equal(gateReason, rejection["message"]!.GetValue<string>());
+        await AssertNoAcquisitionOrDispatchAsync(fixture);
+
+        // Communication recovery does not clear a still-required confirmation.
+        fixture.ProcessGate.TripCommunicationGate(gateReason, requiresOperatorConfirmation: true);
+        fixture.ProcessGate.NotifyCommunicationRecovered();
+        using var confirmationBlocked = await client.PostAsJsonAsync(AcquisitionsUrl, start);
+        Assert.Equal(HttpStatusCode.Conflict, confirmationBlocked.StatusCode);
+        var confirmationReason = (await confirmationBlocked.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("GateClosed", confirmationReason["code"]!.GetValue<string>());
+        Assert.Contains("待人工核对确认", confirmationReason["message"]!.GetValue<string>());
+        await AssertNoAcquisitionOrDispatchAsync(fixture);
+
+        Assert.True(fixture.ProcessGate.ApplyOperatorConfirmation("test-operator", "fixture local gate recovery"));
+        using var accepted = await client.PostAsJsonAsync(AcquisitionsUrl, start);
+        Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+        var receipt = await accepted.Content.ReadFromJsonAsync<JsonObject>();
+        Assert.NotNull(receipt);
+
+        fixture.ProcessGate.TripCommunicationGate(gateReason, requiresOperatorConfirmation: false);
+        using var replay = await client.PostAsJsonAsync(AcquisitionsUrl, start);
+        Assert.Equal(HttpStatusCode.Accepted, replay.StatusCode);
+        Assert.Equal(accepted.Headers.Location, replay.Headers.Location);
+        Assert.True(JsonNode.DeepEquals(receipt, await replay.Content.ReadFromJsonAsync<JsonObject>()));
+        Assert.Equal(1, await fixture.CountRowsAsync("measurement.acquisition_requests"));
+        Assert.Equal(1, await fixture.CountRowsAsync("measurement.acquisitions"));
+        Assert.Equal(1, await fixture.CountRowsAsync("instruments.instrument_operations"));
+        Assert.Equal(0, fixture.Gateway.DispatchCount);
+    }
+
     [Fact]
     public async Task ArchivedMethodRejectsFreshStartButReturnsPreviouslyAcceptedStandaloneReceipt()
     {
@@ -375,6 +452,11 @@ public sealed class MethodRevisionSelectionApiTests
             Assert.False(check["canStartAcquisition"]!.GetValue<bool>());
             Assert.Contains(check["compatibilityIssues"]!.AsArray(),
                 issue => issue!["code"]!.GetValue<string>() == "InstrumentModelIncompatible");
+
+            using var rejected = await StartRejectedMethodAsync(client, incompatFixture.InstrumentId, v1Id);
+            Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+            Assert.Equal("MethodIncompatible", (await rejected.Content.ReadFromJsonAsync<JsonObject>())!["code"]!.GetValue<string>());
+            await AssertNoAcquisitionOrDispatchAsync(incompatFixture);
         }
 
         // 2. Compatible model, disconnected DeviceHost -> isCompatible=true, canStartAcquisition=false with blocking reasons
@@ -399,7 +481,39 @@ public sealed class MethodRevisionSelectionApiTests
             Assert.True(check["isCompatible"]!.GetValue<bool>());
             Assert.False(check["canStartAcquisition"]!.GetValue<bool>());
             Assert.Empty(check["compatibilityIssues"]!.AsArray());
-            Assert.NotEmpty(check["readinessBlockingReasons"]!.AsArray());
+            Assert.Contains(check["readinessBlockingReasons"]!.AsArray(),
+                issue => issue!["code"]!.GetValue<string>() == "DeviceHostDisconnected");
+
+            using var rejected = await StartRejectedMethodAsync(client, offlineFixture.InstrumentId, v1Id);
+            Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+            Assert.Equal("GateClosed", (await rejected.Content.ReadFromJsonAsync<JsonObject>())!["code"]!.GetValue<string>());
+            await AssertNoAcquisitionOrDispatchAsync(offlineFixture);
+        }
+    }
+
+    private static Task<HttpResponseMessage> StartRejectedMethodAsync(HttpClient client, string instrumentId, Guid revisionId) =>
+        client.PostAsJsonAsync(AcquisitionsUrl, new
+        {
+            idempotencyKey = Guid.NewGuid().ToString("N"), instrumentId, methodRevisionId = revisionId,
+            startWavelengthNm = 600.0, endWavelengthNm = 400.0, intervalNm = 1.0, scanSpeedCode = 7u,
+        });
+
+    private static async Task AssertNoAcquisitionOrDispatchAsync(FullServerFixture fixture)
+    {
+        Assert.Equal(0, await fixture.CountRowsAsync("measurement.acquisition_requests"));
+        Assert.Equal(0, await fixture.CountRowsAsync("measurement.acquisitions"));
+        Assert.Equal(0, await fixture.CountRowsAsync("instruments.instrument_operations"));
+        Assert.Equal(0, fixture.Gateway.DispatchCount);
+    }
+
+    private sealed class PostgresRequiredFactAttribute : FactAttribute
+    {
+        public PostgresRequiredFactAttribute()
+        {
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")))
+            {
+                Skip = "FLOWPILOT_TEST_POSTGRES is required.";
+            }
         }
     }
 
@@ -843,6 +957,7 @@ public sealed class MethodRevisionSelectionApiTests
 
         public string InstrumentId { get; } = "inst-phoenix-1";
         public SpyDeviceHostGateway Gateway { get; }
+        public RuntimeGateState ProcessGate => _app.Services.GetRequiredService<RuntimeGateState>();
 
         private FullServerFixture(string tempDir, string connectionString, WebApplication app, SpyDeviceHostGateway gateway)
         {
