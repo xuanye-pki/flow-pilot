@@ -7,7 +7,10 @@ import { consistentThermalProjection, defaultThermalStage, readThermalDraft, rea
 import { cycleFieldsFromSettings, defaultCycleFields, parseCycleDraft, type ScanCycleDraftFields } from './scanCycleDraft';
 import type { ChainKey, ProcessingConfiguration, ProcessingStep } from './processing/processingChains';
 import { processingHasPeakThresholdPair } from './processing/peakThresholdPair';
-import { maxMethodFormulaLength } from './processing/equationOperandCompletion';
+import {
+  emptyEquationOperands, firstEquationOperandIssue, maxMethodEquationOperands, maxMethodFormulaLength, sameEquationOperands,
+  type EquationOperand, type EquationOperandIssue,
+} from './processing/equationOperandCompletion';
 import { rememberFolder } from './methodFolderPreferences';
 import { defaultWavelengthProgramRows, normalizeWavelengthDecimal, readWavelengthDraft, type WavelengthDecimalText, type WavelengthDraftRow, type WavelengthProgramConfiguration } from './wavelengthProgram';
 import { consistentPeltierProjection, peltierProjectionInputs, peltierTextForSettings, temperatureDraftIssues, type PeltierDecimalText, type TemperatureDraftInputs } from './methodTemperature';
@@ -145,6 +148,8 @@ export interface MethodVersionConflict {
   serverDraft: EditableMethodDetail;
 }
 
+export type EquationTextChange = Partial<Pick<EquationTextDraft, 'text' | 'operands'>>;
+
 export interface EquationTextDraft {
   readonly chain: ChainKey;
   readonly step: ProcessingStep;
@@ -155,6 +160,8 @@ export interface EquationTextDraft {
   readonly processingRevision: string | null | undefined;
   readonly originalText: string;
   readonly text: string;
+  readonly operands: EquationOperand[];
+  readonly operandIssue?: EquationOperandIssue;
   readonly visible: boolean;
   readonly stale?: boolean;
   readonly notice?: string;
@@ -1439,7 +1446,7 @@ export function createMethodEditorController(
     store.setState({ equationText: {
       chain, step, configuration, methodId: state.methodId, editSeq: state.editSeq,
       draftVersion: state.detail.draftVersion, processingRevision: state.detail.processingRevision,
-      originalText, text: originalText, visible: true,
+      originalText, text: originalText, operands: step.equation?.operands ?? emptyEquationOperands, visible: true,
     } });
   }
 
@@ -1455,9 +1462,10 @@ export function createMethodEditorController(
     if (equationText && !equationText.stale) store.setState({ equationText: { ...equationText, stale: true } });
   }
 
-  function stageEquationText(expected: EquationTextDraft, text: string) {
-    if (store.getState().equationText !== expected || !expected.visible || text === expected.text) return;
-    store.setState({ equationText: { ...expected, text, notice: undefined } });
+  function stageEquationText(expected: EquationTextDraft, { text = expected.text, operands = expected.operands }: EquationTextChange) {
+    if (store.getState().equationText !== expected || !expected.visible || expected.stale ||
+        (text === expected.text && operands === expected.operands) || operands.length > maxMethodEquationOperands) return;
+    store.setState({ equationText: { ...expected, text, operands, notice: undefined, operandIssue: undefined } });
   }
 
   function finishEquationText(expected: EquationTextDraft, apply: boolean) {
@@ -1478,12 +1486,20 @@ export function createMethodEditorController(
       store.setState({ equationText: { ...expected, notice: 'Formula accepts at most 512 characters and cannot contain a NUL character.' } });
       return;
     }
-    if (expected.text === expected.originalText) {
+    const { chain, step, configuration, text, operands } = expected;
+    const originalOperands = step.equation?.operands ?? emptyEquationOperands;
+    const inputsChanged = !sameEquationOperands(operands, originalOperands);
+    if (!inputsChanged && text === expected.originalText) {
       store.setState({ equationText: null });
       return;
     }
-    const { chain, step, configuration } = expected;
-    const equation = { ...(step.equation ?? { kind: 'Formula', operands: [] }), text: expected.text };
+    // A text-only edit round-trips existing declarations without changing or revalidating them.
+    const operandIssue = inputsChanged ? firstEquationOperandIssue(operands) : undefined;
+    if (operandIssue) {
+      store.setState({ equationText: { ...expected, operandIssue, notice: undefined } });
+      return;
+    }
+    const equation = { kind: step.equation?.kind ?? 'Formula', text, operands: inputsChanged ? operands : originalOperands };
     applyWorkingFields({ processing: { ...configuration, [chain]: configuration[chain].map((item) =>
       item === step ? { ...item, equation } : item) } }, undefined, true);
   }

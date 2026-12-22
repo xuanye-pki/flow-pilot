@@ -16,6 +16,7 @@ import { defaultScanningQuant } from './scanningQuantDraft';
 import { defaultCalibration, responseField, setStandard } from './calibrationDraft';
 import type { SampleTemplate } from './methodSampleTemplate';
 import { newProcessingStep } from './processing/processingChains';
+import type { EquationOperand } from './processing/equationOperandCompletion';
 import { saveDocumentSession } from '../../workbench/sessions/useDocumentSessions';
 
 const capabilitiesFixture: Lambda35PeakCapabilities = {
@@ -185,10 +186,10 @@ describe('prepared Single Standard calibration ownership', () => {
   });
 });
 
-async function formulaFixture() {
+async function formulaFixture(operand: EquationOperand = { name: 'Alpha', shape: 'Scalar', scope: 'Sample' }) {
   const first = newProcessingStep('Equation', []);
   first.name = 'First Equation';
-  first.equation = { kind: 'Formula', text: '[Alpha]', operands: [{ name: 'Alpha', shape: 'Scalar', scope: 'Sample' }] };
+  first.equation = { kind: 'Formula', text: '[' + operand.name + ']', operands: [operand] };
   const second = newProcessingStep('Equation', [first]);
   second.equation = { kind: 'Formula', text: '2*[Output]', operands: [{ name: 'Output', shape: 'Scalar', scope: 'Sample' }] };
   second.dependsOn = [first.id];
@@ -210,12 +211,14 @@ async function formulaFixture() {
 }
 
 describe('separate Formula working copy', () => {
-  it('keeps commands local, applies exactly the target text with one atomic state event and one Undo', async () => {
+  it('keeps commands local, applies input and formula to exactly one step with one atomic state event and one Undo', async () => {
     const { a, b, api, first, second, edit, working } = await formulaFixture();
     a.setField('name', 'Earlier unrelated change');
     const openState = a.store.getState();
     a.beginEquationText('preProcessChain', first.id);
-    a.stageEquationText(edit(), 'Log([Alpha], 10)');
+    const operands = [{ name: 'Beta', shape: 'NumericSeries', scope: 'Control', unit: 'A', isResult: true }];
+    a.stageEquationText(edit(), { operands });
+    a.stageEquationText(edit(), { text: 'Log([Beta], 10)' });
     expect(working()).toBe(openState.fields.processing);
     expect(a.store.getState().editSeq).toBe(openState.editSeq);
     expect(a.session.closeState()).toBe('resolve-edit');
@@ -247,7 +250,9 @@ describe('separate Formula working copy', () => {
     b.setField('name', 'Second method');
     b.session.undo?.();
     expect(b.store.getState().fields.name).toBe('标准吸光度扫描');
-    expect(edit().text).toBe('Log([Alpha], 10)');
+    expect(edit().text).toBe('Log([Beta], 10)');
+    expect(edit().operands).toEqual(operands);
+    expect(b.store.getState().fields.processing?.preProcessChain[0].equation?.operands).toEqual(first.equation?.operands);
     const seen = vi.fn();
     const cleanup = a.store.subscribe(seen);
     a.finishEquationText(edit(), true);
@@ -255,13 +260,13 @@ describe('separate Formula working copy', () => {
     expect(seen).toHaveBeenCalledTimes(1);
     expect(a.store.getState().equationText).toBeNull();
     expect(a.store.getState().undoStack).toHaveLength(openState.undoStack.length + 1);
-    expect(working().preProcessChain).toEqual([{ ...first, equation: { ...first.equation, text: 'Log([Alpha], 10)' } }, second]);
-    expect(working().preProcessChain[0].equation?.operands).toBe(first.equation?.operands);
+    expect(working().preProcessChain).toEqual([{ ...first, equation: { ...first.equation, text: 'Log([Beta], 10)', operands } }, second]);
+    expect(first.equation?.operands[0].name).toBe('Alpha');
     expect(working().preProcessChain[1]).toBe(second);
     a.session.undo?.();
     expect(a.store.getState().fields).toBe(openState.fields);
     a.session.redo?.();
-    expect(working().preProcessChain[0].equation?.text).toBe('Log([Alpha], 10)');
+    expect(working().preProcessChain[0].equation).toEqual({ kind: 'Formula', text: 'Log([Beta], 10)', operands });
   });
 
   it('leaves same-text and discarded edits unchanged and refuses invalid wire text', async () => {
@@ -272,10 +277,10 @@ describe('separate Formula working copy', () => {
     expect(a.store.getState().undoStack).toEqual([]);
     expect(a.store.getState().equationText).toBeNull();
     a.beginEquationText('preProcessChain', first.id);
-    a.stageEquationText(edit(), '1'.repeat(513));
+    a.stageEquationText(edit(), { text: '1'.repeat(513) });
     a.finishEquationText(edit(), true);
     expect(edit().notice).toContain('512 characters');
-    a.stageEquationText(edit(), 'foo' + String.fromCharCode(0) + 'bar');
+    a.stageEquationText(edit(), { text: 'foo' + String.fromCharCode(0) + 'bar' });
     a.finishEquationText(edit(), true);
     expect(edit().text).toBe('foo' + String.fromCharCode(0) + 'bar');
     expect(edit().notice).toContain('NUL');
@@ -286,6 +291,46 @@ describe('separate Formula working copy', () => {
     expect(api.saveDraft).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['name', { name: '\uFEFFAlpha', unit: 'A' }],
+    ['unit', { name: 'Alpha', unit: 'A\uFEFF' }],
+  ] as const)('preserves a server-valid legacy FEFF %s through text-only Apply, Undo and Redo', async (_, declaration) => {
+    const { a, api, first, edit, working } = await formulaFixture({ ...declaration, shape: 'Scalar', scope: 'Sample' });
+    const original = working();
+    const firstEquation = first.equation!;
+    a.beginEquationText('preProcessChain', first.id);
+    const text = firstEquation.text + '+1';
+    a.stageEquationText(edit(), { text });
+    a.finishEquationText(edit(), true);
+    expect(a.store.getState().equationText).toBeNull();
+    expect(working().preProcessChain[0].equation).toEqual({ ...firstEquation, text });
+    expect(working().preProcessChain[0].equation?.operands).toBe(firstEquation.operands);
+    expect(a.store.getState().undoStack).toHaveLength(1);
+    a.session.undo?.();
+    expect(working()).toBe(original);
+    a.session.redo?.();
+    expect(working().preProcessChain[0].equation).toEqual({ ...firstEquation, text });
+    expect(working().preProcessChain[0].equation?.operands).toBe(firstEquation.operands);
+    expect(api.saveDraft).not.toHaveBeenCalled();
+  });
+
+  it('preserves invalid input drafts, and adding then removing an input makes no undo entry', async () => {
+    const { a, first, edit, working } = await formulaFixture();
+    const original = working();
+    const operands = first.equation!.operands;
+    a.beginEquationText('preProcessChain', first.id);
+    a.stageEquationText(edit(), { operands: [...operands, { name: 'alpha', shape: 'Scalar', scope: 'Sample' }] });
+    a.finishEquationText(edit(), true);
+    expect(edit().operandIssue).toMatchObject({ index: 1, field: 'name' });
+    expect(edit().operands[1].name).toBe('alpha');
+    expect(working()).toBe(original);
+    a.stageEquationText(edit(), { operands: operands.map((operand) => ({ ...operand, unit: null, isResult: false })) });
+    a.finishEquationText(edit(), true);
+    expect(a.store.getState().equationText).toBeNull();
+    expect(a.store.getState().undoStack).toEqual([]);
+    expect(working()).toBe(original);
+  });
+
   it('rejects obsolete callbacks while hidden or returned, and never applies an A→B→A source edit', async () => {
     const { a, first, edit, working } = await formulaFixture();
     const original = working();
@@ -294,7 +339,7 @@ describe('separate Formula working copy', () => {
     expect(a.store.getState().equationText).toBeNull();
     a.setEquationTextVisible(true);
     a.beginEquationText('preProcessChain', first.id);
-    a.stageEquationText(edit(), '2*[Alpha]');
+    a.stageEquationText(edit(), { text: '2*[Alpha]' });
     const preHide = edit();
     a.setEquationTextVisible(false);
     a.finishEquationText(preHide, true);
@@ -319,7 +364,7 @@ describe('separate Formula working copy', () => {
     const { a, first, second, edit, working } = await formulaFixture();
     const original = working();
     a.beginEquationText('preProcessChain', first.id);
-    a.stageEquationText(edit(), '2*[Alpha]');
+    a.stageEquationText(edit(), { text: '2*[Alpha]' });
     a.invalidateEquationText();
     a.beginEquationText('preProcessChain', second.id);
     a.finishEquationText(edit(), true);
@@ -327,7 +372,7 @@ describe('separate Formula working copy', () => {
     expect(working()).toBe(original);
     a.finishEquationText(edit(), false);
     a.beginEquationText('preProcessChain', first.id);
-    a.stageEquationText(edit(), '3*[Alpha]');
+    a.stageEquationText(edit(), { text: '3*[Alpha]' });
     a.store.setState((state) => ({
       detail: state.detail && { ...state.detail, draftVersion: state.detail.draftVersion + 1, processingRevision: 'p1-later' },
     }));

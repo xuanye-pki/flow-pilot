@@ -1395,7 +1395,7 @@ export function MethodEditorWorkspace({
           });
         }} />}
       {equationText && <EquationTextDialog draft={equationText} active={visible}
-        onEdit={(text) => controller.stageEquationText(equationText, text)}
+        onEdit={(change) => controller.stageEquationText(equationText, change)}
         onFinish={(apply) => controller.finishEquationText(equationText, apply)} />}
       <MethodVersionConflictDialog
         open={visible && conflictDialogOpen}
