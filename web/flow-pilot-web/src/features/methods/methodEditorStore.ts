@@ -108,6 +108,9 @@ class UnsupportedMethodEditorError extends Error {
   constructor(message = '此型号或方法类型的编辑器尚不可用。') { super(message); }
 }
 
+const isDirectCommandIdentityError = (error: MethodCommandError | ApiError) =>
+  error.status === 401 && error.code === 'MethodCommandRequiresVerifiedIdentity';
+
 export interface MethodFormFields extends ScanCycleDraftFields {
   name: string;
   description: string;
@@ -1787,7 +1790,7 @@ export function createMethodEditorController(
           : codes.some(code => ['MethodDestinationFolderConflict', 'DestinationFolderNotFound', 'InvalidFolderName', 'AmbiguousMethodDestination'].includes(code))
             ? 'destination' : null;
         // Definitive rejections did not create either row. Uncertain transport still replays the same receipt.
-        if (error.status === 400 || recovery) pendingFirstSave = undefined;
+        if (error.status === 400 || recovery || isDirectCommandIdentityError(error)) pendingFirstSave = undefined;
         if (recovery) {
           store.setState({ firstSaveRecovery: {
             kind: recovery,
@@ -1814,6 +1817,15 @@ export function createMethodEditorController(
           notifyMeta();
           return false;
         }
+        let serverDraft: EditableMethodDetail;
+        try {
+          serverDraft = readEditableDetail(error.currentDraft);
+        } catch (readError) {
+          if (!(readError instanceof UnsupportedMethodEditorError)) throw readError;
+          store.setState({ actionError: readError.message + ' 当前编辑已保留。' });
+          notifyMeta();
+          return false;
+        }
         store.setState({
           actionError: error.message,
           conflict: {
@@ -1821,7 +1833,7 @@ export function createMethodEditorController(
             methodId,
             submittedDraftVersion,
             localBase: submittedDetail,
-            serverDraft: readEditableDetail(error.currentDraft),
+            serverDraft,
           },
           conflictDialogOpen: true,
           conflictActionError: '',
@@ -2030,7 +2042,8 @@ export function createMethodEditorController(
       notifyMeta();
       return revision;
     } catch (error) {
-      if ((error instanceof MethodCommandError || error instanceof ApiError) && [400, 404, 409].includes(error.status))
+      if ((error instanceof MethodCommandError || error instanceof ApiError) &&
+        ([400, 404, 409].includes(error.status) || isDirectCommandIdentityError(error)))
         pendingPublication = undefined;
       if (store.getState().methodId !== methodId) return null;
       const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
@@ -2041,6 +2054,15 @@ export function createMethodEditorController(
           notifyMeta();
           return null;
         }
+        let serverDraft: EditableMethodDetail;
+        try {
+          serverDraft = readEditableDetail(error.currentDraft);
+        } catch (readError) {
+          if (!(readError instanceof UnsupportedMethodEditorError)) throw readError;
+          store.setState({ actionError: readError.message + ' 当前编辑已保留。' });
+          notifyMeta();
+          return null;
+        }
         store.setState({
           actionError: error.message,
           conflict: {
@@ -2048,7 +2070,7 @@ export function createMethodEditorController(
             methodId,
             submittedDraftVersion,
             localBase: submittedDetail,
-            serverDraft: readEditableDetail(error.currentDraft),
+            serverDraft,
           },
           conflictDialogOpen: true,
           conflictActionError: '',
@@ -2236,7 +2258,8 @@ export function createMethodEditorController(
       return created;
     } catch (error) {
       if ((error instanceof MethodCommandError || error instanceof ApiError) &&
-        (error.status === 400 || (error.status === 409 && error.code !== 'MethodCreateRequestConflict')))
+        (error.status === 400 || (error.status === 409 && error.code !== 'MethodCreateRequestConflict') ||
+          isDirectCommandIdentityError(error)))
         pendingOrdinaryCopy = undefined;
       store.setState({
         actionError: pendingOrdinaryCopy
@@ -2316,7 +2339,9 @@ export function createMethodEditorController(
       notifyMeta();
       return created;
     } catch (error) {
-      if ((error instanceof MethodCommandError || error instanceof ApiError) && error.status === 400)
+      if ((error instanceof MethodCommandError || error instanceof ApiError) &&
+        (error.status === 400 || (error.status === 409 && error.code !== 'MethodCreateRequestConflict') ||
+          isDirectCommandIdentityError(error)))
         pendingSaveAs = undefined;
       store.setState({
         conflictActionError: error instanceof MethodCommandError || error instanceof ApiError
