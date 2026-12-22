@@ -244,7 +244,8 @@ export function MethodEditorWorkspace({
     const current = controller.store.getState();
     if (!visible || !methodFolderApi || copyOpen || confirmPublishOpen || pendingSampler ||
       current.conflictDialogOpen || current.formatTable || current.equationText || current.busy !== null ||
-      current.loadState !== 'ready' || !current.detail || !current.capabilities || isUnsavedMethod(current.detail)) return;
+      current.loadState !== 'ready' || !current.detail || !current.capabilities || current.detail.archivedAtUtc ||
+      isUnsavedMethod(current.detail)) return;
     controller.session.commitPendingEdit();
     if (!controller.hasPendingPreparedSampleCopy() && !controller.hasPendingOrdinaryCopyOptions() &&
         ordinaryPreparedSaveAsUnavailableReason(controller.store.getState())) return;
@@ -304,6 +305,8 @@ export function MethodEditorWorkspace({
     conflictActionError,
   } = state;
   const dirty = isMethodDirty(detail, fields, preparedEffective);
+  const archived = Boolean(detail.archivedAtUtc);
+  const editableSectionActive = section !== 'history' && section !== 'output' && section !== 'samples' && section !== 'accessories';
   const sampleEditPending = visible && section === 'samples' && sampleGridEditing;
   const unsaved = isUnsavedMethod(detail);
   const multipleCycles = parseCycleDraft(fields).multiple;
@@ -513,7 +516,9 @@ export function MethodEditorWorkspace({
     setPendingSampler(undefined);
   }
   const offlineExecutionMessage = '当前 Flow Pilot 暂不能发布或运行此组合';
-  const publishDisabledReason = sipper?.enabled || stirrer?.enabled
+  const publishDisabledReason = archived
+    ? '已归档（只读）'
+    : sipper?.enabled || stirrer?.enabled
     ? 'Sipper 和磁力搅拌器仅支持离线配置，暂不可发布执行'
     : accessoryExecutionUnavailable
     ? '启用采样或温控附件时仅支持配置，暂不可发布执行'
@@ -563,6 +568,17 @@ export function MethodEditorWorkspace({
     const nextSection = fieldSection(issue.path);
     if (nextSection === 'global' || issue.sectionId !== nextSection) return;
     if (nextSection === 'samples') {
+      if (issue.target?.kind === 'displayColumn' || issue.target?.kind === 'replicates') {
+        const opened = !archived && visible && controller.openFormatTable(
+          issue.target.kind === 'displayColumn' ? { columnId: issue.target.id, editSeq: state.editSeq } : undefined,
+        );
+        if (!opened) {
+          setSampleDockTab('inspector');
+          setEntityLocate({ issue: { ...issue }, editSeq: state.editSeq });
+        }
+        setSection(nextSection);
+        return;
+      }
       setSampleDockTab('inspector');
       // A repeated click on the same Issue is a new focus request.
       setEntityLocate({ issue: { ...issue }, editSeq: state.editSeq });
@@ -717,21 +733,21 @@ export function MethodEditorWorkspace({
             color="text.secondary">{preparedCopyUnavailable}</Typography>}
         </div>
         <div className="wb-command-bar">
-          <Button color="inherit" title="撤销 (Ctrl+Z)" disabled={!undoStack.length || busy === 'reload'} onClick={controller.session.undo}>
+          <Button color="inherit" title="撤销 (Ctrl+Z)" disabled={archived || !undoStack.length || busy === 'reload'} onClick={controller.session.undo}>
             撤销
           </Button>
-          <Button color="inherit" title="重做 (Ctrl+Y)" disabled={!redoStack.length || busy === 'reload'} onClick={controller.session.redo}>
+          <Button color="inherit" title="重做 (Ctrl+Y)" disabled={archived || !redoStack.length || busy === 'reload'} onClick={controller.session.redo}>
             重做
           </Button>
           <Button
             ref={saveButtonRef}
             variant="outlined"
-            disabled={busy !== null || (!dirty && !sampleEditPending) || Boolean(firstSaveRecovery)}
+            disabled={archived || busy !== null || (!dirty && !sampleEditPending) || Boolean(firstSaveRecovery)}
             onClick={() => void handleSave()}
           >
             {busy === 'save' ? '保存中…' : '保存草稿'}
           </Button>
-          {methodFolderApi && !isUnsavedMethod(detail) && <Button variant="outlined" disabled={busy !== null || Boolean(preparedCopyUnavailable)}
+          {methodFolderApi && !isUnsavedMethod(detail) && <Button variant="outlined" disabled={archived || busy !== null || Boolean(preparedCopyUnavailable)}
             aria-describedby={preparedCopyUnavailable ? preparedCopyReasonId : undefined}
             onClick={requestSaveAs}>
             另存为
@@ -883,6 +899,11 @@ export function MethodEditorWorkspace({
 
         <Box sx={{ flex: 1, overflow: 'auto', p: 'var(--wb-workspace-inset)', bgcolor: 'background.paper' }}>
           <Stack spacing={2} sx={{ maxWidth: section === 'samples' ? 'none' : section === 'ramp' ? 1000 : currentChain ? 1280 : 720 }}>
+            {archived && (
+              <Alert severity="warning" role="status">
+                已归档（只读）
+              </Alert>
+            )}
             {conflict && !conflictDialogOpen && (
               <Alert
                 severity="warning"
@@ -940,6 +961,7 @@ export function MethodEditorWorkspace({
               </Typography>
             </Box>}
 
+            {editableSectionActive && <Box component="fieldset" disabled={archived} sx={{ border: 0, p: 0, m: 0, minWidth: 0 }}>
             {section === 'general' && (
               <FormSection title="常规信息">
                 <FormGrid columns={1}>
@@ -1132,6 +1154,65 @@ export function MethodEditorWorkspace({
               </Stack>
             )}
 
+            {currentChain && <ProcessingChainSection
+              key={currentChain.key}
+              methodType={detail.configuration.methodType}
+              chain={currentChain.key}
+              label={currentChain.label}
+              value={fields.processing}
+              onChange={(value) => controller.setField('processing', value)}
+              onEditFormula={(stepId) => controller.beginEquationText(currentChain.key, stepId)}
+              editingFormulaStep={equationText?.chain === currentChain.key ? equationText.step.id : undefined}
+              onFormulaSelectionLost={controller.invalidateEquationText}
+              revision={detail.processingRevision}
+              previewPorts={timeDrive || thermal ? undefined : previewPorts}
+              timeAxisUnit={timeDrive ? timeDrive.durationDisplayUnit ?? 's' : undefined}
+              scanOrdinate={scan ? scanOrdinate : undefined}
+              scanPeakThresholdPairVersion={capabilities.scanPeakThresholdPairVersion}
+              range={timeDrive ? (timeSchedule ? [0, timeSchedule.duration] : undefined) : !wavelengthProgram && !thermal && fields.startWavelengthInput.trim() && fields.endWavelengthInput.trim() &&
+                Number.isFinite(Number(fields.startWavelengthInput)) && Number.isFinite(Number(fields.endWavelengthInput))
+                ? [Math.min(Number(fields.startWavelengthInput), Number(fields.endWavelengthInput)),
+                    Math.max(Number(fields.startWavelengthInput), Number(fields.endWavelengthInput))] : undefined}
+              fieldErrors={fieldErrors}
+              focusRef={setFieldRef(currentChain.key)}
+              locate={locateIssue?.sectionId === currentChain.key ? locateIssue : undefined}
+            />}
+            </Box>}
+
+            {section === 'accessories' && (
+              <Stack tabIndex={-1} ref={setFieldRef('accessories')} spacing={2}>
+                {accessoryOptions.length > 1 && <ToggleButtonGroup size="small" exclusive aria-label="附件配置"
+                  value={selectedAccessory} onChange={(_, next: AccessoryPane | null) => { if (next) setAccessoryPane(next); }}
+                  sx={{ flexWrap: 'wrap', alignSelf: 'start' }}>
+                  {accessoryOptions.map(({ key, label, enabled }) =>
+                    <ToggleButton key={key} value={key} aria-label={label} aria-description={enabled ? '已启用' : '未启用'}
+                      sx={{ gap: 0.75 }}>
+                      {label}
+                      <Typography component="span" variant="caption" color={enabled ? 'primary.main' : 'text.secondary'}
+                        aria-hidden="true">{enabled ? '已启用' : '未启用'}</Typography>
+                    </ToggleButton>)}
+                </ToggleButtonGroup>}
+                <Box component="fieldset" disabled={archived} sx={{ border: 0, p: 0, m: 0, minWidth: 0 }}>
+                  {!selectedAccessory && <Typography variant="body2" color="text.secondary">当前型号没有可配置的附件。</Typography>}
+                  {selectedAccessory === 'holder' && <MethodAccessoriesSection accessories={fields.accessories} counts={cellCounts}
+                    fieldErrors={fieldErrors} focusRef={setFieldRef}
+                    onChange={(holder) => applyAccessories((current) => changeTemperatureHolder(current, holder, baseCellCounts))} />}
+                  {selectedAccessory === 'sampler' && <MethodAutoSamplerSection capability={samplerCapability} value={legacyAutoSampler} raw={fields.samplerDraftInputs} exact={fields.autoSamplerDecimalText}
+                    conflict={cellChanger?.enabled === true || (peltier?.enabled === true && peltier.kind === 'PTCK')}
+                    fieldErrors={fieldErrors} focusRef={setFieldRef} onChange={updateAutoSampler} />}
+                  {selectedAccessory === 'temperature' && temperature &&
+                    <MethodPeltierSection capability={temperature} value={peltier} raw={fields.temperatureDraftInputs} exact={fields.temperatureDecimalInputs}
+                      conflictsWithHolder={fields.accessories?.legacyAutoSampler?.enabled === true}
+                      fieldErrors={fieldErrors} focusRef={setFieldRef}
+                      onChange={(next, raw, accepted) => applyAccessories((current) => changePeltier(current, next, temperature, baseCellCounts), raw, accepted)} />}
+                  {selectedAccessory === 'fluidics' && <MethodFluidicsSection capability={fluidicCapability} sipper={sipper} stirrer={stirrer} raw={fields.sipperDrafts} exact={fields.sipperDecimalText}
+                    fieldErrors={fieldErrors} focusRef={setFieldRef}
+                    onSipperChange={(value, raw, accepted) => applyFluidics({ sipper: value }, raw, accepted)}
+                    onStirrerChange={(value) => applyFluidics({ stirrer: value })} />}
+                </Box>
+              </Stack>
+            )}
+
             {section === 'output' && (
               <FormSection title="报告与归档">
                 <Stack spacing={1}>
@@ -1169,7 +1250,7 @@ export function MethodEditorWorkspace({
                   controller.setField('sampleTemplate', next);
                   return true;
                 } }}
-                onOpenFormat={(columnId) => {
+                onOpenFormat={archived ? undefined : (columnId) => {
                   if (visible) controller.openFormatTable(columnId ? { columnId, editSeq: state.editSeq } : undefined);
                 }}
                 formatButtonRef={formatButtonRef}
@@ -1177,65 +1258,9 @@ export function MethodEditorWorkspace({
                 sipper={activeSipperSettings}
                 autoSampler={activeSamplerLayout}
                 targetTemperature={routineTarget(peltier)}
-                onChange={(template) => controller.setField('sampleTemplate', template)}
+                onChange={archived ? undefined : (template) => controller.setField('sampleTemplate', template)}
                 fieldErrors={fieldErrors} locate={locateIssue?.sectionId === 'samples' ? locateIssue : undefined} />
             )}
-
-            {section === 'accessories' && (
-              <Stack tabIndex={-1} ref={setFieldRef('accessories')} spacing={2}>
-                {accessoryOptions.length > 1 && <ToggleButtonGroup size="small" exclusive aria-label="附件配置"
-                  value={selectedAccessory} onChange={(_, next: AccessoryPane | null) => { if (next) setAccessoryPane(next); }}
-                  sx={{ flexWrap: 'wrap', alignSelf: 'start' }}>
-                  {accessoryOptions.map(({ key, label, enabled }) =>
-                    <ToggleButton key={key} value={key} aria-label={label} aria-description={enabled ? '已启用' : '未启用'}
-                      sx={{ gap: 0.75 }}>
-                      {label}
-                      <Typography component="span" variant="caption" color={enabled ? 'primary.main' : 'text.secondary'}
-                        aria-hidden="true">{enabled ? '已启用' : '未启用'}</Typography>
-                    </ToggleButton>)}
-                </ToggleButtonGroup>}
-                {!selectedAccessory && <Typography variant="body2" color="text.secondary">当前型号没有可配置的附件。</Typography>}
-                {selectedAccessory === 'holder' && <MethodAccessoriesSection accessories={fields.accessories} counts={cellCounts}
-                  fieldErrors={fieldErrors} focusRef={setFieldRef}
-                  onChange={(holder) => applyAccessories((current) => changeTemperatureHolder(current, holder, baseCellCounts))} />}
-                {selectedAccessory === 'sampler' && <MethodAutoSamplerSection capability={samplerCapability} value={legacyAutoSampler} raw={fields.samplerDraftInputs} exact={fields.autoSamplerDecimalText}
-                  conflict={cellChanger?.enabled === true || (peltier?.enabled === true && peltier.kind === 'PTCK')}
-                  fieldErrors={fieldErrors} focusRef={setFieldRef} onChange={updateAutoSampler} />}
-                {selectedAccessory === 'temperature' && temperature &&
-                  <MethodPeltierSection capability={temperature} value={peltier} raw={fields.temperatureDraftInputs} exact={fields.temperatureDecimalInputs}
-                    conflictsWithHolder={fields.accessories?.legacyAutoSampler?.enabled === true}
-                    fieldErrors={fieldErrors} focusRef={setFieldRef}
-                    onChange={(next, raw, accepted) => applyAccessories((current) => changePeltier(current, next, temperature, baseCellCounts), raw, accepted)} />}
-                {selectedAccessory === 'fluidics' && <MethodFluidicsSection capability={fluidicCapability} sipper={sipper} stirrer={stirrer} raw={fields.sipperDrafts} exact={fields.sipperDecimalText}
-                  fieldErrors={fieldErrors} focusRef={setFieldRef}
-                  onSipperChange={(value, raw, accepted) => applyFluidics({ sipper: value }, raw, accepted)}
-                  onStirrerChange={(value) => applyFluidics({ stirrer: value })} />}
-              </Stack>
-            )}
-
-            {currentChain && <ProcessingChainSection
-              key={currentChain.key}
-              methodType={detail.configuration.methodType}
-              chain={currentChain.key}
-              label={currentChain.label}
-              value={fields.processing}
-              onChange={(value) => controller.setField('processing', value)}
-              onEditFormula={(stepId) => controller.beginEquationText(currentChain.key, stepId)}
-              editingFormulaStep={equationText?.chain === currentChain.key ? equationText.step.id : undefined}
-              onFormulaSelectionLost={controller.invalidateEquationText}
-              revision={detail.processingRevision}
-              previewPorts={timeDrive || thermal ? undefined : previewPorts}
-              timeAxisUnit={timeDrive ? timeDrive.durationDisplayUnit ?? 's' : undefined}
-              scanOrdinate={scan ? scanOrdinate : undefined}
-              scanPeakThresholdPairVersion={capabilities.scanPeakThresholdPairVersion}
-              range={timeDrive ? (timeSchedule ? [0, timeSchedule.duration] : undefined) : !wavelengthProgram && !thermal && fields.startWavelengthInput.trim() && fields.endWavelengthInput.trim() &&
-                Number.isFinite(Number(fields.startWavelengthInput)) && Number.isFinite(Number(fields.endWavelengthInput))
-                ? [Math.min(Number(fields.startWavelengthInput), Number(fields.endWavelengthInput)),
-                    Math.max(Number(fields.startWavelengthInput), Number(fields.endWavelengthInput))] : undefined}
-              fieldErrors={fieldErrors}
-              focusRef={setFieldRef(currentChain.key)}
-              locate={locateIssue?.sectionId === currentChain.key ? locateIssue : undefined}
-            />}
 
             {section === 'history' && (
               <Stack spacing={1.5}>
@@ -1417,6 +1442,7 @@ export function MethodEditorWorkspace({
           });
         }} />}
       {equationText && <EquationTextDialog draft={equationText} active={visible}
+        methodType={copySource.methodType}
         sampleColumns={projectSampleColumns(samplePasteColumns(fields.sampleTemplate ?? EMPTY_SAMPLE_TEMPLATE,
           isQuant(copySource.methodType), !isQuant(copySource.methodType) && copySource.methodType !== 'TimeDrive',
           cellChanger?.enabled ? cellChanger.enabledSlots : undefined, routineTarget(peltier), activeSamplerLayout, !!activeSipperSettings),

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  createMethodApiClient,
   MethodCommandError,
   type Lambda35PeakCapabilities,
   type MethodApiClient,
@@ -10,6 +11,8 @@ import {
   type WavelengthScanMethodDetail,
   type WavelengthScanMethodRevision,
 } from './methodApi';
+import { ApiError } from '../../infrastructure/http/apiError';
+import { createApiClient } from '../../infrastructure/http/client';
 import { createMethodEditorController, currentCalibrationSnapshot, getMethodDraftIssues, ordinaryPreparedSaveAsUnavailableReason, readMethodLibraryClone, scanConfiguration, type ScanMethodDetail } from './methodEditorStore';
 import { addSampleRow, EMPTY_SAMPLE_TEMPLATE } from './methodSampleTemplate';
 import { defaultScanningQuant } from './scanningQuantDraft';
@@ -3574,5 +3577,522 @@ describe('reviewed conflict reload', () => {
     expect(state().conflict).toBe(before.conflict);
     expect(state().conflictDialogOpen).toBe(false);
     expect(state().conflictActionError).toBe('');
+  });
+});
+
+describe('Slice 20a conflict precision and pending command error handling', () => {
+  it.each([
+    'ScanningQuant',
+    'WavelengthProgram',
+    'WavelengthQuant',
+    'TimeDrive',
+  ] as const)('catches UnsupportedMethodEditorError on %s saveDraft 409 without losing working copy', async (methodType) => {
+    const wavelengthId = crypto.randomUUID();
+    const detail: WavelengthScanMethodDetail = methodType === 'ScanningQuant'
+      ? {
+          ...makeMethodDetail(),
+          methodType,
+          acquisitionType: null,
+          configuration: defaultScanningQuant('Lambda 365+'),
+          scanningQuantDecimalText: { startWavelengthNm: '200', endWavelengthNm: '400', intervalNm: '1', speedNmPerMin: '480', analyticalWavelengthNm: '255' },
+        }
+      : methodType === 'TimeDrive'
+        ? {
+            ...makeMethodDetail(),
+            methodType,
+            acquisitionType: null,
+            configuration: defaultTimeDrive('Lambda 365+'),
+            timeDriveDecimalText: [
+              { field: 'wavelengthNm', text: '340' },
+              { field: 'durationSeconds', text: '600' },
+              { field: 'intervalSeconds', text: '10' },
+              { field: 'responseSeconds', text: '0.5' },
+              { field: 'rate.startSeconds', text: '0' },
+              { field: 'rate.endSeconds', text: '60' },
+            ],
+          }
+        : methodType === 'WavelengthProgram'
+          ? {
+              ...makeMethodDetail(),
+              methodType,
+              acquisitionType: null,
+              configuration: { methodType, schemaVersion: 1, instrumentModel: 'Lambda 365+', wavelengths: [{ id: wavelengthId, wavelengthNm: 260 }] },
+              wavelengthDecimalText: [{ id: wavelengthId, text: '260' }],
+            }
+          : {
+              ...makeMethodDetail(),
+              methodType,
+              acquisitionType: null,
+              configuration: { methodType, schemaVersion: 1, instrumentModel: 'Lambda 365+', wavelengths: [{ id: wavelengthId, wavelengthNm: 260 }], analyticalWavelengthId: wavelengthId },
+              wavelengthDecimalText: [{ id: wavelengthId, text: '260' }],
+            };
+    const conflictDraft: WavelengthScanMethodDetail = {
+      ...detail,
+      draftVersion: 2,
+      scanningQuantDecimalText: undefined,
+      wavelengthDecimalText: undefined,
+      timeDriveDecimalText: undefined,
+    };
+    const saveDraft = vi.fn<MethodApiClient['saveDraft']>().mockRejectedValueOnce(
+      new MethodCommandError(409, 'MethodDraftVersionConflict', '版本冲突', [], 2, conflictDraft),
+    );
+    const api: MethodApiClient = {
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+      getMethod: vi.fn(async () => detail),
+      create: vi.fn(),
+      list: vi.fn(),
+      saveDraft,
+      validate: vi.fn(),
+      publish: vi.fn(),
+      listRevisions: vi.fn(),
+      getRevision: vi.fn(),
+    };
+    const controller = createMethodEditorController(detail.methodId, api);
+    await controller.load();
+    controller.setField('name', '保留的本地名称');
+    expect(await controller.saveDraft()).toBe(false);
+    expect(controller.store.getState()).toMatchObject({
+      busy: null,
+      conflict: null,
+      conflictDialogOpen: false,
+      fields: { name: '保留的本地名称' },
+      actionError: expect.stringContaining('当前编辑已保留'),
+    });
+  });
+
+  it.each([
+    'ScanningQuant',
+    'ThermalDenaturation',
+    'WavelengthProgram',
+    'WavelengthQuant',
+    'TimeDrive',
+  ] as const)('catches UnsupportedMethodEditorError on %s publish 409 without losing working copy', async (methodType) => {
+    const wavelengthId = crypto.randomUUID();
+    const rowId = crypto.randomUUID();
+    const detail: WavelengthScanMethodDetail = methodType === 'ScanningQuant'
+      ? {
+          ...makeMethodDetail(),
+          methodType,
+          acquisitionType: 'MpWavelengthScan',
+          configuration: defaultScanningQuant('Lambda 365+'),
+          scanningQuantDecimalText: { startWavelengthNm: '200', endWavelengthNm: '400', intervalNm: '1', speedNmPerMin: '480', analyticalWavelengthNm: '255' },
+        }
+      : methodType === 'ThermalDenaturation'
+        ? {
+            ...makeMethodDetail(),
+            methodType,
+            acquisitionType: 'MpWavelengthScan',
+            configuration: {
+              methodType,
+              instrumentModel: 'Lambda 365+',
+              schemaVersion: 1,
+              wavelengthNm: 260,
+              ramp: [{
+                id: rowId,
+                startTemperatureC: 25,
+                targetTemperatureC: 95,
+                rampRateCPerMin: 2,
+                intervalTemperatureC: 1,
+                toleranceTemperatureC: 0.2,
+                waitSeconds: 30,
+                holdSeconds: 0,
+                cycles: 1,
+              }],
+            },
+            thermalDecimalText: {
+              wavelengthNm: '260',
+              ramp: [{
+                id: rowId,
+                startTemperatureC: '25',
+                targetTemperatureC: '95',
+                rampRateCPerMin: '2',
+                intervalTemperatureC: '1',
+                toleranceTemperatureC: '0.2',
+                waitSeconds: '30',
+                holdSeconds: '0',
+              }],
+            },
+          }
+        : methodType === 'TimeDrive'
+          ? {
+              ...makeMethodDetail(),
+              methodType,
+              acquisitionType: 'MpWavelengthScan',
+              configuration: defaultTimeDrive('Lambda 365+'),
+              timeDriveDecimalText: [
+                { field: 'wavelengthNm', text: '340' },
+                { field: 'durationSeconds', text: '600' },
+                { field: 'intervalSeconds', text: '10' },
+                { field: 'responseSeconds', text: '0.5' },
+                { field: 'rate.startSeconds', text: '0' },
+                { field: 'rate.endSeconds', text: '60' },
+              ],
+            }
+          : methodType === 'WavelengthProgram'
+            ? {
+                ...makeMethodDetail(),
+                methodType,
+                acquisitionType: 'MpWavelengthScan',
+                configuration: { methodType, schemaVersion: 1, instrumentModel: 'Lambda 365+', wavelengths: [{ id: wavelengthId, wavelengthNm: 260 }] },
+                wavelengthDecimalText: [{ id: wavelengthId, text: '260' }],
+              }
+            : {
+                ...makeMethodDetail(),
+                methodType,
+                acquisitionType: 'MpWavelengthScan',
+                configuration: { methodType, schemaVersion: 1, instrumentModel: 'Lambda 365+', wavelengths: [{ id: wavelengthId, wavelengthNm: 260 }], analyticalWavelengthId: wavelengthId },
+                wavelengthDecimalText: [{ id: wavelengthId, text: '260' }],
+              };
+    const conflictDraft: WavelengthScanMethodDetail = {
+      ...detail,
+      draftVersion: 2,
+      scanningQuantDecimalText: undefined,
+      thermalDecimalText: undefined,
+      wavelengthDecimalText: undefined,
+      timeDriveDecimalText: undefined,
+    };
+    const publish = vi.fn<MethodApiClient['publish']>().mockRejectedValueOnce(
+      new MethodCommandError(409, 'MethodDraftVersionConflict', '发布冲突', [], 2, conflictDraft),
+    );
+    const api: MethodApiClient = {
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+      getMethod: vi.fn(async () => detail),
+      create: vi.fn(),
+      list: vi.fn(),
+      saveDraft: vi.fn(),
+      validate: vi.fn(),
+      publish,
+      listRevisions: vi.fn(),
+      getRevision: vi.fn(),
+    };
+    const controller = createMethodEditorController(detail.methodId, api);
+    await controller.load();
+    const fieldsBefore = controller.store.getState().fields;
+    expect(await controller.publish()).toBeNull();
+    expect(controller.store.getState()).toMatchObject({
+      busy: null,
+      conflict: null,
+      conflictDialogOpen: false,
+      fields: fieldsBefore,
+      actionError: expect.stringContaining('当前编辑已保留'),
+    });
+  });
+
+  it('clears pendingSaveAs on non-MethodCreateRequestConflict 409 and keeps it frozen on MethodCreateRequestConflict', async () => {
+    const source = makeMethodDetail();
+    const created = makeMethodDetail({ methodId: 'copy-1', methodCode: 'M-002', name: '新副本' });
+    const create = vi.fn<MethodApiClient['create']>()
+      .mockRejectedValueOnce(new MethodCommandError(409, 'MethodDestinationFolderConflict', '目录冲突'))
+      .mockRejectedValueOnce(new MethodCommandError(409, 'MethodCreateRequestConflict', '请求冲突'))
+      .mockResolvedValueOnce(created);
+    const api: MethodApiClient = {
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+      getMethod: vi.fn(async () => source),
+      create,
+      list: vi.fn(),
+      saveDraft: vi.fn(),
+      validate: vi.fn(),
+      publish: vi.fn(),
+      listRevisions: vi.fn(),
+      getRevision: vi.fn(),
+    };
+    const controller = createMethodEditorController(source.methodId, api);
+    await controller.load();
+
+    expect(await controller.saveAsNewDraft('第一次')).toBeNull();
+    expect(controller.store.getState().conflictActionError).toBe('目录冲突');
+    const firstPayload = create.mock.calls[0]![0];
+
+    expect(await controller.saveAsNewDraft('第二次')).toBeNull();
+    const secondPayload = create.mock.calls[1]![0];
+    expect(secondPayload.name).toBe('第二次');
+    expect(secondPayload.requestId).not.toBe(firstPayload.requestId);
+
+    expect(await controller.saveAsNewDraft('第三次')).toEqual(created);
+    expect(create.mock.calls[2]![0]).toEqual(secondPayload);
+  });
+
+  it('clears all four pending commands on direct 401 MethodCommandRequiresVerifiedIdentity', async () => {
+    const unauthorized = () => new ApiError(401, 'MethodCommandRequiresVerifiedIdentity', '需要重新验证身份');
+
+    // pendingFirstSave
+    const savedFirst = makeMethodDetail({ methodId: 'first-1', name: '修改后的新方法' });
+    const createFirst = vi.fn<MethodApiClient['create']>()
+      .mockRejectedValueOnce(unauthorized())
+      .mockResolvedValueOnce(savedFirst);
+    const firstController = createMethodEditorController(
+      { name: '新方法', methodType: 'Scan' },
+      {
+        getCapabilities: vi.fn(async () => capabilitiesFixture),
+        getMethod: vi.fn(),
+        create: createFirst,
+        list: vi.fn(),
+        saveDraft: vi.fn(),
+        validate: vi.fn(),
+        publish: vi.fn(),
+        listRevisions: vi.fn(),
+        getRevision: vi.fn(),
+      },
+    );
+    await firstController.load();
+    expect(await firstController.saveDraft()).toBe(false);
+    expect(firstController.store.getState().actionError).toBe('需要重新验证身份');
+    firstController.setField('name', '修改后的新方法');
+    expect(await firstController.saveDraft()).toBe(true);
+    expect(createFirst.mock.calls[1]![0].name).toBe('修改后的新方法');
+    expect(createFirst.mock.calls[1]![0].requestId).not.toBe(createFirst.mock.calls[0]![0].requestId);
+
+    // pendingPublication
+    const existing = makeMethodDetail();
+    const published: WavelengthScanMethodRevision = {
+      revisionId: 'rev-1',
+      methodId: existing.methodId,
+      methodCode: existing.methodCode,
+      methodName: existing.name,
+      methodDescription: existing.description,
+      acquisitionType: 'MpWavelengthScan',
+      revisionNumber: 1,
+      draftVersion: existing.draftVersion,
+      parameters: existing.configuration.acquisition!,
+      effectiveLampSwitchWavelengthNm: 340,
+      expectedPointCount: 201,
+      scanSpeedNmPerMin: 480,
+      resultUnit: 'A',
+      semanticDigest: 'digest',
+      publishedAtUtc: '2026-12-07T09:00:00Z',
+    };
+    const publish = vi.fn<MethodApiClient['publish']>()
+      .mockRejectedValueOnce(unauthorized())
+      .mockResolvedValueOnce(published);
+    const publishController = createMethodEditorController(existing.methodId, {
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+      getMethod: vi.fn(async () => existing),
+      create: vi.fn(),
+      list: vi.fn(),
+      saveDraft: vi.fn(),
+      validate: vi.fn(),
+      publish,
+      listRevisions: vi.fn(),
+      getRevision: vi.fn(),
+    });
+    await publishController.load();
+    expect(await publishController.publish()).toBeNull();
+    expect(publishController.store.getState().actionError).toBe('需要重新验证身份');
+    expect(await publishController.publish()).toEqual(published);
+    expect(publish.mock.calls[1]![2]).not.toBe(publish.mock.calls[0]![2]);
+
+    // pendingOrdinaryCopy
+    const copied = makeMethodDetail({ methodId: 'copy-ord', name: '副本二' });
+    const createCopy = vi.fn<MethodApiClient['create']>()
+      .mockRejectedValueOnce(unauthorized())
+      .mockResolvedValueOnce(copied);
+    const copyController = createMethodEditorController(existing.methodId, {
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+      getMethod: vi.fn(async () => existing),
+      create: createCopy,
+      list: vi.fn(),
+      saveDraft: vi.fn(),
+      validate: vi.fn(),
+      publish: vi.fn(),
+      listRevisions: vi.fn(),
+      getRevision: vi.fn(),
+    });
+    await copyController.load();
+    expect(await copyController.saveMethodCopy({ name: '副本一', description: '' })).toBeNull();
+    expect(copyController.store.getState().actionError).toBe('需要重新验证身份');
+    expect(await copyController.saveMethodCopy({ name: '副本二', description: '' })).toEqual(copied);
+    expect(createCopy.mock.calls[1]![0].name).toBe('副本二');
+    expect(createCopy.mock.calls[1]![0].requestId).not.toBe(createCopy.mock.calls[0]![0].requestId);
+
+    // pendingSaveAs
+    const savedAs = makeMethodDetail({ methodId: 'copy-as', name: '另存二' });
+    const createSaveAs = vi.fn<MethodApiClient['create']>()
+      .mockRejectedValueOnce(unauthorized())
+      .mockResolvedValueOnce(savedAs);
+    const saveAsController = createMethodEditorController(existing.methodId, {
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+      getMethod: vi.fn(async () => existing),
+      create: createSaveAs,
+      list: vi.fn(),
+      saveDraft: vi.fn(),
+      validate: vi.fn(),
+      publish: vi.fn(),
+      listRevisions: vi.fn(),
+      getRevision: vi.fn(),
+    });
+    await saveAsController.load();
+    expect(await saveAsController.saveAsNewDraft('另存一')).toBeNull();
+    expect(saveAsController.store.getState().conflictActionError).toBe('需要重新验证身份');
+    expect(await saveAsController.saveAsNewDraft('另存二')).toEqual(savedAs);
+    expect(createSaveAs.mock.calls[1]![0].name).toBe('另存二');
+    expect(createSaveAs.mock.calls[1]![0].requestId).not.toBe(createSaveAs.mock.calls[0]![0].requestId);
+  });
+
+  it.each([
+    'MethodReceiptRequiresVerifiedIdentity',
+    'MethodCommandRequiresVerifiedIdentity',
+  ] as const)('keeps pending commands frozen when lost-response receipt lookup returns 401 (%s)', async (receiptCode) => {
+    const json = (status: number, body: unknown) => new Response(JSON.stringify(body), {
+      status, headers: { 'content-type': 'application/json' },
+    });
+    const existing = makeMethodDetail();
+
+    // pendingFirstSave via real MethodApiClient
+    const firstRequests: { method: string; url: string; body?: Record<string, unknown> }[] = [];
+    const firstFetch = vi.fn<typeof fetch>(async (input) => {
+      const req = input as Request;
+      const body = req.method === 'POST' ? await req.clone().json() as Record<string, unknown> : undefined;
+      firstRequests.push({ method: req.method, url: req.url, body });
+      if (firstRequests.length === 1) throw new TypeError('network error');
+      if (firstRequests.length === 2) return json(401, { code: receiptCode, message: '回执需要验证身份' });
+      return json(201, { ...existing, methodId: 'first-ok', name: body?.name });
+    });
+    const firstApi = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl: firstFetch }));
+    const firstController = createMethodEditorController({ name: '原始新方法', methodType: 'Scan' }, {
+      ...firstApi,
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+    });
+    await firstController.load();
+    expect(await firstController.saveDraft()).toBe(false);
+    firstController.setField('name', '后续编辑不能混入重试');
+    expect(await firstController.saveDraft()).toBe(true);
+    expect(firstRequests.map(r => r.method)).toEqual(['POST', 'GET', 'POST']);
+    expect(firstRequests[2]!.body?.requestId).toBe(firstRequests[0]!.body?.requestId);
+    expect(firstRequests[2]!.body?.name).toBe('原始新方法');
+
+    // pendingPublication via real MethodApiClient
+    const pubRequests: { method: string; url: string; body?: Record<string, unknown> }[] = [];
+    const pubFetch = vi.fn<typeof fetch>(async (input) => {
+      const req = input as Request;
+      const body = req.method === 'POST' ? await req.clone().json() as Record<string, unknown> : undefined;
+      pubRequests.push({ method: req.method, url: req.url, body });
+      if (req.method === 'GET' && !req.url.includes('/commands/')) return json(200, existing);
+      if (pubRequests.length === 2) throw new TypeError('network error');
+      if (pubRequests.length === 3) return json(401, { code: receiptCode, message: '回执需要验证身份' });
+      return json(201, {
+        revisionId: 'rev-1', methodId: existing.methodId, methodCode: existing.methodCode,
+        methodName: existing.name, methodDescription: existing.description, acquisitionType: 'MpWavelengthScan',
+        revisionNumber: 1, draftVersion: existing.draftVersion, parameters: existing.configuration.acquisition!,
+        effectiveLampSwitchWavelengthNm: 340, expectedPointCount: 201, scanSpeedNmPerMin: 480,
+        resultUnit: 'A', semanticDigest: 'digest', publishedAtUtc: '2026-12-07T09:00:00Z',
+      });
+    });
+    const pubApi = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl: pubFetch }));
+    const pubController = createMethodEditorController(existing.methodId, {
+      ...pubApi,
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+    });
+    await pubController.load();
+    expect(await pubController.publish()).toBeNull();
+    expect(await pubController.publish()).not.toBeNull();
+    const pubPosts = pubRequests.filter(r => r.method === 'POST');
+    expect(pubPosts).toHaveLength(2);
+    expect(pubPosts[1]!.body?.requestId).toBe(pubPosts[0]!.body?.requestId);
+
+    // pendingOrdinaryCopy via real MethodApiClient
+    const copyRequests: { method: string; url: string; body?: Record<string, unknown> }[] = [];
+    const copyFetch = vi.fn<typeof fetch>(async (input) => {
+      const req = input as Request;
+      const body = req.method === 'POST' ? await req.clone().json() as Record<string, unknown> : undefined;
+      copyRequests.push({ method: req.method, url: req.url, body });
+      if (req.method === 'GET' && !req.url.includes('/commands/')) return json(200, existing);
+      if (copyRequests.length === 2) throw new TypeError('network error');
+      if (copyRequests.length === 3) return json(401, { code: receiptCode, message: '回执需要验证身份' });
+      return json(201, { ...existing, methodId: 'copy-ok', name: body?.name });
+    });
+    const copyApi = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl: copyFetch }));
+    const copyController = createMethodEditorController(existing.methodId, {
+      ...copyApi,
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+    });
+    await copyController.load();
+    expect(await copyController.saveMethodCopy({ name: '原始副本', description: '' })).toBeNull();
+    expect(await copyController.saveMethodCopy({ name: '后续修改', description: '' })).not.toBeNull();
+    const copyPosts = copyRequests.filter(r => r.method === 'POST');
+    expect(copyPosts).toHaveLength(2);
+    expect(copyPosts[1]!.body?.requestId).toBe(copyPosts[0]!.body?.requestId);
+    expect(copyPosts[1]!.body?.name).toBe('原始副本');
+
+    // pendingSaveAs via real MethodApiClient
+    const saveAsRequests: { method: string; url: string; body?: Record<string, unknown> }[] = [];
+    const saveAsFetch = vi.fn<typeof fetch>(async (input) => {
+      const req = input as Request;
+      const body = req.method === 'POST' ? await req.clone().json() as Record<string, unknown> : undefined;
+      saveAsRequests.push({ method: req.method, url: req.url, body });
+      if (req.method === 'GET' && !req.url.includes('/commands/')) return json(200, existing);
+      if (saveAsRequests.length === 2) throw new TypeError('network error');
+      if (saveAsRequests.length === 3) return json(401, { code: receiptCode, message: '回执需要验证身份' });
+      return json(201, { ...existing, methodId: 'saveas-ok', name: body?.name });
+    });
+    const saveAsApi = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl: saveAsFetch }));
+    const saveAsController = createMethodEditorController(existing.methodId, {
+      ...saveAsApi,
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+    });
+    await saveAsController.load();
+    expect(await saveAsController.saveAsNewDraft('原始另存')).toBeNull();
+    expect(await saveAsController.saveAsNewDraft('后续另存')).not.toBeNull();
+    const saveAsPosts = saveAsRequests.filter(r => r.method === 'POST');
+    expect(saveAsPosts).toHaveLength(2);
+    expect(saveAsPosts[1]!.body?.requestId).toBe(saveAsPosts[0]!.body?.requestId);
+    expect(saveAsPosts[1]!.body?.name).toBe('原始另存');
+  });
+
+  it('short-circuits saveDraft, publish, edits, and openFormatTable for archived methods with zero write calls', async () => {
+    const archived = makeMethodDetail({
+      archivedAtUtc: '2026-12-20T01:00:00Z',
+    });
+    const saveDraft = vi.fn<MethodApiClient['saveDraft']>();
+    const publish = vi.fn<MethodApiClient['publish']>();
+    const validate = vi.fn<MethodApiClient['validate']>();
+    const create = vi.fn<MethodApiClient['create']>();
+    const controller = createMethodEditorController(archived.methodId, {
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+      getMethod: vi.fn(async () => archived),
+      create,
+      list: vi.fn(),
+      saveDraft,
+      validate,
+      publish,
+      listRevisions: vi.fn(),
+      getRevision: vi.fn(),
+    });
+    await controller.load();
+
+    controller.setField('name', 'Attempted rename');
+    expect(controller.store.getState().fields.name).toBe(archived.name);
+    expect(controller.openFormatTable()).toBe(false);
+
+    expect(await controller.saveDraft()).toBe(false);
+    expect(controller.store.getState().actionError).toMatch(/已归档/);
+
+    expect(await controller.publish()).toBeNull();
+    expect(controller.store.getState().actionError).toMatch(/已归档/);
+
+    expect(await controller.saveMethodCopy({
+      name: 'Archived Copy',
+      description: '',
+      folderId: null,
+    })).toBeNull();
+    expect(controller.store.getState().actionError).toMatch(/已归档/);
+
+    expect(await controller.saveAsNewDraft('Archived Draft Copy')).toBeNull();
+    expect(controller.store.getState().actionError).toMatch(/已归档/);
+    expect(controller.store.getState().conflictActionError).toMatch(/已归档/);
+
+    // Undo and redo must be no-ops even if stacks contain entries.
+    const editedFields = { ...controller.store.getState().fields, name: 'Stale Undo Entry' };
+    controller.store.setState({ undoStack: [editedFields], redoStack: [editedFields] });
+    controller.session.undo?.();
+    expect(controller.store.getState().fields.name).toBe(archived.name);
+    expect(controller.store.getState().undoStack).toHaveLength(1);
+    controller.session.redo?.();
+    expect(controller.store.getState().fields.name).toBe(archived.name);
+    expect(controller.store.getState().redoStack).toHaveLength(1);
+
+    expect(saveDraft).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
+    expect(validate).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
   });
 });

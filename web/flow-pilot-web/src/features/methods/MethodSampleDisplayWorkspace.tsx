@@ -80,7 +80,7 @@ export function MethodSampleDisplayWorkspace({
   const showReplicates = canChooseReplicates || template.replicatesPerSample != null;
   const hasSettings = !!preparation || showReplicates;
   const [pane, setPane] = useState<'settings' | 'columns'>(() =>
-    hasSettings && !readOnly && !initial.some(({ columnId }) => columnId === initialColumnId) ? 'settings' : 'columns');
+    hasSettings && !readOnly && !initialColumnId ? 'settings' : 'columns');
   const activePane = hasSettings ? pane : 'columns';
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [confirmResize, setConfirmResize] = useState(false);
@@ -123,14 +123,43 @@ export function MethodSampleDisplayWorkspace({
   const resizeTitleId = useId();
   const paneId = useId();
   const titleRef = useRef<HTMLElement>(null);
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const lastFocusedRef = useRef<HTMLElement | null>(null);
   const selectedRowRef = useRef<HTMLLIElement>(null);
   const digitsRef = useRef<HTMLInputElement>(null);
   const focusDigits = useRef(false);
   const replicateRef = useRef<HTMLInputElement>(null);
   const focusReplicates = useRef(false);
 
+  const dialogOpen = confirmDiscard || confirmResize;
+  const dialogOpenRef = useRef(dialogOpen);
   useLayoutEffect(() => {
-    if (active) titleRef.current?.focus();
+    dialogOpenRef.current = dialogOpen;
+  }, [dialogOpen]);
+  const prevActiveRef = useRef(false);
+
+  useLayoutEffect(() => {
+    const wasActive = prevActiveRef.current;
+    prevActiveRef.current = active;
+    if (active && !wasActive && !dialogOpenRef.current) {
+      const remembered = lastFocusedRef.current;
+      if (
+        remembered &&
+        remembered.isConnected &&
+        workspaceRef.current?.contains(remembered) &&
+        !remembered.closest('[hidden]') &&
+        !remembered.matches(':disabled') &&
+        remembered.getAttribute('aria-disabled') !== 'true'
+      ) {
+        remembered.focus();
+      } else {
+        titleRef.current?.focus();
+      }
+    }
+    return () => {
+      // React Activity hides subtrees by running layout cleanup without unmounting.
+      prevActiveRef.current = false;
+    };
   }, [active]);
   useLayoutEffect(() => {
     setDropColumn(undefined);
@@ -214,7 +243,31 @@ export function MethodSampleDisplayWorkspace({
     else onClose();
   }
 
-  return <Box className="wb-workspace" sx={{ height: '100%' }} data-document-shortcuts="local" aria-labelledby={titleId}>
+  return <Box ref={workspaceRef} className="wb-workspace" sx={{ height: '100%' }} data-document-shortcuts="local" aria-labelledby={titleId}
+    onFocusCapture={(event) => {
+      if (event.target instanceof HTMLElement && event.currentTarget.contains(event.target)) {
+        lastFocusedRef.current = event.target;
+      }
+    }}
+    onKeyDown={(event) => {
+      if (
+        !active ||
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        event.nativeEvent.isComposing ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        confirmDiscard || confirmResize ||
+        !(event.target instanceof Node) ||
+        !event.currentTarget.contains(event.target)
+      ) return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [aria-expanded="true"]')
+      ) return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    }}>
     <header className="wb-workspace-heading">
       <div>
         <Box component="h1" id={titleId} tabIndex={-1} ref={titleRef} sx={{ outline: 'none' }}>

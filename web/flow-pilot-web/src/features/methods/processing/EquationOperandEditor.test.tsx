@@ -119,7 +119,7 @@ describe('Equation Formula completion', () => {
     const { field, user, changed, forwarded } = renderEditor('', catalogFunctions);
     await user.click(field);
     await user.keyboard('sq');
-    const choices = screen.getByRole('listbox', { name: 'Formula input completions' });
+    const choices = screen.getByRole('listbox', { name: 'Formula function completions' });
     expect(field).toHaveAttribute('aria-controls', choices.id);
     expect(screen.getAllByRole('option').map((item) => item.textContent)).toEqual(['Sqrt(x)', 'Sqr()']);
     await user.keyboard('{ArrowDown}');

@@ -1,5 +1,5 @@
 import { Activity } from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { MethodSampleDisplayWorkspace } from './MethodSampleDisplayWorkspace';
@@ -130,11 +130,7 @@ describe('Format Table workspace', () => {
       { columnId: 'sampleId' }, { columnId: 'type' }, { columnId: 'factor', hidden: true },
     ] } };
     render(<MethodSampleDisplayWorkspace {...props} template={template} initialColumnId={initialColumnId} />);
-    if (initialColumnId === 'factor') expect(screen.getByRole('tab', { name: '列' })).toHaveAttribute('aria-selected', 'true');
-    else {
-      expect(screen.getByRole('tab', { name: '表格设置' })).toHaveAttribute('aria-selected', 'true');
-      fireEvent.click(screen.getByRole('tab', { name: '列' }));
-    }
+    expect(screen.getByRole('tab', { name: '列' })).toHaveAttribute('aria-selected', 'true');
     const list = within(screen.getByRole('list', { name: '列顺序' }));
     const factor = list.getByRole('button', { name: '因子（已隐藏）' });
     if (initialColumnId === 'factor') {
@@ -638,5 +634,83 @@ describe('Format Table workspace', () => {
     await user.click(screen.getByRole('button', { name: '放弃格式更改' }));
     expect(props.onClose).toHaveBeenCalledOnce();
     expect(props.onApply).not.toHaveBeenCalled();
+  });
+
+  it('restores focus to the last focused control when reactivated across active prop and Activity switches', async () => {
+    const user = userEvent.setup();
+    const props = fixture();
+    const view = render(
+      <Activity mode="visible">
+        <MethodSampleDisplayWorkspace {...props} />
+      </Activity>,
+    );
+    const repeats = screen.getByRole('textbox', { name: '每个样品的重复次数' });
+    repeats.focus();
+    expect(repeats).toHaveFocus();
+
+    view.rerender(
+      <Activity mode="hidden">
+        <MethodSampleDisplayWorkspace {...props} />
+      </Activity>,
+    );
+    view.rerender(
+      <Activity mode="visible">
+        <MethodSampleDisplayWorkspace {...props} />
+      </Activity>,
+    );
+    expect(repeats).toHaveFocus();
+
+    await user.click(screen.getByRole('tab', { name: '列' }));
+    await user.click(columnButton('因子'));
+    fireEvent.keyDown(screen.getByRole('combobox', { name: '数字格式' }), { key: 'ArrowDown' });
+    await user.click(await screen.findByRole('option', { name: '小数位数' }));
+    const digits = screen.getByRole('textbox', { name: '小数位数' });
+    digits.focus();
+    expect(digits).toHaveFocus();
+
+    view.rerender(
+      <Activity mode="visible">
+        <MethodSampleDisplayWorkspace {...props} active={false} />
+      </Activity>,
+    );
+    view.rerender(
+      <Activity mode="visible">
+        <MethodSampleDisplayWorkspace {...props} active />
+      </Activity>,
+    );
+    expect(digits).toHaveFocus();
+  });
+
+  it('closes or prompts discard on local Escape while ignoring Escape from child menus and dialogs', async () => {
+    const user = userEvent.setup();
+    const cleanProps = fixture();
+    const cleanView = render(<MethodSampleDisplayWorkspace {...cleanProps} />);
+    const cleanRepeats = screen.getByRole('textbox', { name: '每个样品的重复次数' });
+    cleanRepeats.focus();
+    await user.keyboard('{Escape}');
+    expect(cleanProps.onClose).toHaveBeenCalledOnce();
+    cleanView.unmount();
+
+    const dirtyProps = fixture();
+    render(<MethodSampleDisplayWorkspace {...dirtyProps} initialColumnId="factor" />);
+    const formatSelect = screen.getByRole('combobox', { name: '数字格式' });
+    fireEvent.keyDown(formatSelect, { key: 'ArrowDown' });
+    await screen.findByRole('option', { name: '小数位数' });
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('option', { name: '小数位数' })).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(dirtyProps.onClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(formatSelect, { key: 'ArrowDown' });
+    await user.click(await screen.findByRole('option', { name: '小数位数' }));
+    const digits = screen.getByRole('textbox', { name: '小数位数' });
+    digits.focus();
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog', { name: '放弃未应用的表格格式？' })).toBeVisible();
+    expect(dirtyProps.onClose).not.toHaveBeenCalled();
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(dirtyProps.onClose).not.toHaveBeenCalled();
   });
 });

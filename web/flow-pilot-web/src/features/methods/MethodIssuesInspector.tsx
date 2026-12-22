@@ -8,19 +8,37 @@ import type { ChainKey } from './processing/processingChains';
 
 export interface MethodEditorIssue extends FormIssue {
   /** Resolve an indexed server diagnostic to this stable editor identity before rendering it. */
-  target?: { kind: 'row' | 'column' | 'step' | 'wavelength' | 'ramp'; id: string; field: string };
+  target?: {
+    kind: 'row' | 'column' | 'step' | 'wavelength' | 'ramp' | 'displayColumn' | 'replicates';
+    id: string;
+    field: string;
+  };
 }
 
 export type MethodIssueLocation = Pick<MethodEditorIssue, 'path' | 'target'>;
 
 type Identified = { id: string };
+type SampleIssueTemplate = {
+  rows: readonly Identified[];
+  columns: readonly Identified[];
+  display?: { columns?: readonly { columnId?: string | null }[] | null } | null;
+};
+
 export function resolveMethodIssueTarget(
   path: string,
-  samples: { rows: readonly Identified[]; columns: readonly Identified[] } | null | undefined,
+  samples: SampleIssueTemplate | null | undefined,
   processing: Record<ChainKey, readonly Identified[]> | null | undefined,
   wavelengths?: readonly Identified[],
   rampRows?: readonly Identified[],
 ): MethodEditorIssue['target'] {
+  if (path === 'configuration.sampleTemplate.replicatesPerSample') {
+    return { kind: 'replicates', id: 'replicatesPerSample', field: 'replicatesPerSample' };
+  }
+  const displayColumn = /^configuration\.sampleTemplate\.display\.columns\[(\d+)\](?:\.(.+))?$/u.exec(path);
+  if (displayColumn) {
+    const columnId = samples?.display?.columns?.[Number(displayColumn[1])]?.columnId?.trim();
+    return columnId ? { kind: 'displayColumn', id: columnId, field: displayColumn[2] ?? 'columnId' } : undefined;
+  }
   const ramp = /^configuration\.ramp\[(\d+)\]\.(.+)$/u.exec(path);
   if (ramp) {
     const row = rampRows?.[Number(ramp[1])];

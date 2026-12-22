@@ -72,4 +72,25 @@ describe('Formula function prefix completions', () => {
     expect(functionCompletions('sq', { start: 0, end: 2 }, catalog)).toEqual([]);
     expect(functionCompletions('x'.repeat(509) + 'sq', { start: 511, end: 511 }, catalog)).toEqual([]);
   });
+
+  it('ignores single- and double-quoted string literals including escaped quotes and resumes after closing quote', () => {
+    expect(functionCompletions('MetaD([S], "s', { start: 13, end: 13 }, catalog)).toEqual([]);
+    expect(functionCompletions("MetaD([S], 's", { start: 13, end: 13 }, catalog)).toEqual([]);
+    expect(functionCompletions('MetaD([S], "a\\"sq', { start: 16, end: 16 }, catalog)).toEqual([]);
+    expect(functionCompletions("MetaD([S], 'a\\'sq", { start: 16, end: 16 }, catalog)).toEqual([]);
+    expect(functionCompletions('MetaD([S], "a\\\\" + sq', { start: 21, end: 21 }, catalog)).toHaveLength(2);
+    expect(functionCompletions("MetaD([S], 'a\\\\' + sq", { start: 21, end: 21 }, catalog)).toHaveLength(2);
+    expect(functionCompletions('MetaD([S], "a\'b") + sq', { start: 22, end: 22 }, catalog)).toHaveLength(2);
+    expect(functionCompletions("MetaD([S], 'a\"b') + sq", { start: 22, end: 22 }, catalog)).toHaveLength(2);
+    expect(functionCompletions('MetaD([S], "done") + sq', { start: 23, end: 23 }, catalog)).toHaveLength(2);
+  });
+
+  it('skips operand tokens containing apostrophes or quotes outside string literals', () => {
+    expect(functionCompletions("[Sample's A] + sq", { start: 17, end: 17 }, catalog)).toHaveLength(2);
+    expect(functionCompletions("[Sample's A] + \"s", { start: 17, end: 17 }, catalog)).toEqual([]);
+    expect(functionCompletions("[Sample's A] + \"done\" + sq", { start: 26, end: 26 }, catalog)).toHaveLength(2);
+    expect(functionCompletions('[A\n"s', { start: 5, end: 5 }, catalog)).toEqual([]);
+    expect(functionCompletions('"[A\'s]" + sq', { start: 12, end: 12 }, catalog)).toHaveLength(2);
+    expect(functionCompletions('"[A\'s] + sq', { start: 11, end: 11 }, catalog)).toEqual([]);
+  });
 });

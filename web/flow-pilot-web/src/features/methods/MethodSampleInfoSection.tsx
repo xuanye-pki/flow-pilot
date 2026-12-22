@@ -180,7 +180,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   useEffect(() => {
     if (!inspectorActive || locate === receivedLocate.current) return;
     receivedLocate.current = locate;
-    const target = locate?.target ?? (locate && resolveMethodIssueTarget(locate.path, { rows, columns }, undefined));
+    const target = locate?.target ?? (locate && resolveMethodIssueTarget(locate.path, { rows, columns, display: template.display }, undefined));
     pendingFocus.current = locate ? { path: locate.path, target } : null;
     if (target?.kind === 'row') {
       setColumnId(undefined);
@@ -189,7 +189,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
       setRowId(undefined);
       setColumnId(target.id);
     }
-  }, [inspectorActive, locate, rows, columns]);
+  }, [inspectorActive, locate, rows, columns, template.display]);
 
   useEffect(() => {
     if (!inspectorActive) {
@@ -210,8 +210,13 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
     const prefix = targetRow ? activeRowPath : targetColumn ? activeColumnPath : '';
     const path = prefix && identity?.field ? `${prefix}.${identity.field}` : request.path;
     pendingFocus.current = null;
-    if (path === SAMPLE_PATH + '.preparationMode') {
-      ref.current?.querySelector<HTMLElement>('[data-sample-preparation-format]')?.focus();
+    if (
+      path === SAMPLE_PATH + '.preparationMode' ||
+      identity?.kind === 'displayColumn' ||
+      identity?.kind === 'replicates'
+    ) {
+      const formatButton = ref.current?.querySelector<HTMLElement>('[data-sample-preparation-format]');
+      (formatButton ?? ref.current)?.focus();
       return;
     }
     // The hidden field has no DOM target. Keep the operator on the requested row, not its neighbor.

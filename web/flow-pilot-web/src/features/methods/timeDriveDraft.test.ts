@@ -146,4 +146,17 @@ describe('reconstructed TimeDrive validation', () => {
     expect(issues(raw(draft, { 'rate.startSeconds': start, 'rate.endSeconds': '270' }))).toEqual([]);
     expect(issues(raw(draft, { 'rate.startSeconds': '242', 'rate.endSeconds': end }))).toEqual([]);
   });
+
+  it('reports non-positive duration separately from out-of-range point counts', () => {
+    const durationMessages = (durationSeconds: string, intervalSeconds = '10') =>
+      readTimeDriveDraft(raw(fields(), { durationSeconds, intervalSeconds }), timeDrive)
+        .issues
+        .filter(issue => issue.field === 'configuration.durationSeconds')
+        .map(issue => issue.message);
+
+    expect(durationMessages('0')).toEqual(['时长必须大于 0 s。']);
+    expect(durationMessages('-5', '0')).toEqual(['时长必须大于 0 s。']);
+    expect(durationMessages('10', '10')).toEqual(['时间序列必须包含 3–59,990 个采样点（含 0 s）。']);
+    expect(durationMessages('599900', '10')).toEqual(['时间序列必须包含 3–59,990 个采样点（含 0 s）。']);
+  });
 });

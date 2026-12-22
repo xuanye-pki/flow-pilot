@@ -108,6 +108,9 @@ class UnsupportedMethodEditorError extends Error {
   constructor(message = '此型号或方法类型的编辑器尚不可用。') { super(message); }
 }
 
+const isDirectCommandIdentityError = (error: MethodCommandError | ApiError) =>
+  error.status === 401 && error.code === 'MethodCommandRequiresVerifiedIdentity';
+
 export interface MethodFormFields extends ScanCycleDraftFields {
   name: string;
   description: string;
@@ -1377,7 +1380,7 @@ export function createMethodEditorController(
 
   function applyWorkingFields(patch: Partial<MethodFormFields>, notice?: string, finishFormula = false) {
     const state = store.getState();
-    if (state.loadState !== 'ready' || state.busy === 'reload') return;
+    if (state.loadState !== 'ready' || state.busy === 'reload' || state.detail?.archivedAtUtc) return;
     const keys = (Object.keys(patch) as (keyof MethodFormFields)[]).filter(key => !Object.is(state.fields[key], patch[key]));
     if (keys.length === 0 || (isStagedPreparedClone(state.detail) && keys.some(key => key !== 'name' && key !== 'description'))) return;
     changeWorkingCopy({ ...state.fields, ...patch }, [...state.undoStack.slice(-(historyLimit - 1)), state.fields], [], notice, finishFormula);
@@ -1420,7 +1423,7 @@ export function createMethodEditorController(
     commitPendingEdit();
     const state = store.getState();
     if (state.loadState !== 'ready' || state.busy !== null || state.formatTable || state.equationText ||
-        isStagedPreparedClone(state.detail) || (issue && issue.editSeq !== state.editSeq)) return false;
+        state.detail?.archivedAtUtc || isStagedPreparedClone(state.detail) || (issue && issue.editSeq !== state.editSeq)) return false;
     store.setState({ formatTable: { base: state.fields.sampleTemplate, dirty: false, initialColumnId: issue?.columnId } });
     return true;
   }
@@ -1564,6 +1567,7 @@ export function createMethodEditorController(
     if (!guardStagedEditors()) return;
     commitPendingEdit();
     const state = store.getState();
+    if (state.detail?.archivedAtUtc) return;
     const previous = state.undoStack.at(-1);
     if (!previous || state.loadState !== 'ready' || state.busy === 'reload') return;
     changeWorkingCopy(previous, state.undoStack.slice(0, -1), [...state.redoStack, state.fields]);
@@ -1573,9 +1577,21 @@ export function createMethodEditorController(
     if (!guardStagedEditors()) return;
     commitPendingEdit();
     const state = store.getState();
+    if (state.detail?.archivedAtUtc) return;
     const next = state.redoStack.at(-1);
     if (!next || state.loadState !== 'ready' || state.busy === 'reload') return;
     changeWorkingCopy(next, [...state.undoStack, state.fields], state.redoStack.slice(0, -1));
+  }
+
+  function tryReadConflictServerDraft(currentDraft: WavelengthScanMethodDetail): EditableMethodDetail | null {
+    try {
+      return readEditableDetail(currentDraft);
+    } catch (readError) {
+      if (!(readError instanceof UnsupportedMethodEditorError)) throw readError;
+      store.setState({ actionError: readError.message + ' 当前编辑已保留。' });
+      notifyMeta();
+      return null;
+    }
   }
 
   function setFirstSaveDestination(destination: DraftDestination): boolean {
@@ -1611,6 +1627,10 @@ export function createMethodEditorController(
     if (!guardStagedEditors()) return false;
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || state.busy !== null || state.firstSaveRecovery) return false;
+    if (state.detail.archivedAtUtc) {
+      store.setState({ actionError: '方法已归档（只读），无法保存草稿。' });
+      return false;
+    }
     if (hasSamplePreparation(state.fields.sampleTemplate) && state.capabilities?.quantDissolvedSolidPreparationVersion !== 1) {
       store.setState({ actionError: '服务器暂不支持样品制备，工作副本已保留，未提交草稿。' });
       return false;
@@ -1787,7 +1807,7 @@ export function createMethodEditorController(
           : codes.some(code => ['MethodDestinationFolderConflict', 'DestinationFolderNotFound', 'InvalidFolderName', 'AmbiguousMethodDestination'].includes(code))
             ? 'destination' : null;
         // Definitive rejections did not create either row. Uncertain transport still replays the same receipt.
-        if (error.status === 400 || recovery) pendingFirstSave = undefined;
+        if (error.status === 400 || recovery || isDirectCommandIdentityError(error)) pendingFirstSave = undefined;
         if (recovery) {
           store.setState({ firstSaveRecovery: {
             kind: recovery,
@@ -1814,6 +1834,8 @@ export function createMethodEditorController(
           notifyMeta();
           return false;
         }
+        const serverDraft = tryReadConflictServerDraft(error.currentDraft);
+        if (!serverDraft) return false;
         store.setState({
           actionError: error.message,
           conflict: {
@@ -1821,7 +1843,7 @@ export function createMethodEditorController(
             methodId,
             submittedDraftVersion,
             localBase: submittedDetail,
-            serverDraft: readEditableDetail(error.currentDraft),
+            serverDraft,
           },
           conflictDialogOpen: true,
           conflictActionError: '',
@@ -1971,6 +1993,10 @@ export function createMethodEditorController(
     if (!guardStagedEditors()) return null;
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || state.busy !== null) return null;
+    if (state.detail.archivedAtUtc) {
+      store.setState({ actionError: '方法已归档（只读），无法发布。' });
+      return null;
+    }
     if (isMethodDirty(state.detail, state.fields, currentCalibrationSnapshot(state)?.result?.effectiveSampleConcentrations ?? undefined)) {
       store.setState({ actionError: '存在未保存的草稿更改，请先保存草稿后再执行显式发布。' });
       return null;
@@ -2030,7 +2056,8 @@ export function createMethodEditorController(
       notifyMeta();
       return revision;
     } catch (error) {
-      if ((error instanceof MethodCommandError || error instanceof ApiError) && [400, 404, 409].includes(error.status))
+      if ((error instanceof MethodCommandError || error instanceof ApiError) &&
+        ([400, 404, 409].includes(error.status) || isDirectCommandIdentityError(error)))
         pendingPublication = undefined;
       if (store.getState().methodId !== methodId) return null;
       const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
@@ -2041,6 +2068,8 @@ export function createMethodEditorController(
           notifyMeta();
           return null;
         }
+        const serverDraft = tryReadConflictServerDraft(error.currentDraft);
+        if (!serverDraft) return null;
         store.setState({
           actionError: error.message,
           conflict: {
@@ -2048,7 +2077,7 @@ export function createMethodEditorController(
             methodId,
             submittedDraftVersion,
             localBase: submittedDetail,
-            serverDraft: readEditableDetail(error.currentDraft),
+            serverDraft,
           },
           conflictDialogOpen: true,
           conflictActionError: '',
@@ -2166,6 +2195,10 @@ export function createMethodEditorController(
     commitPendingEdit();
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || isUnsavedMethod(state.detail) || state.busy !== null) return null;
+    if (state.detail.archivedAtUtc) {
+      store.setState({ actionError: '方法已归档（只读），无法另存为。' });
+      return null;
+    }
     const retryingPreparedCopy = hasSamplePreparation(pendingOrdinaryCopy?.payload.configuration.sampleTemplate);
     if (!pendingOrdinaryCopy) {
       const prepared = preparedSampleSaveAs(state);
@@ -2236,7 +2269,8 @@ export function createMethodEditorController(
       return created;
     } catch (error) {
       if ((error instanceof MethodCommandError || error instanceof ApiError) &&
-        (error.status === 400 || (error.status === 409 && error.code !== 'MethodCreateRequestConflict')))
+        (error.status === 400 || (error.status === 409 && error.code !== 'MethodCreateRequestConflict') ||
+          isDirectCommandIdentityError(error)))
         pendingOrdinaryCopy = undefined;
       store.setState({
         actionError: pendingOrdinaryCopy
@@ -2257,6 +2291,13 @@ export function createMethodEditorController(
     commitPendingEdit();
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || isUnsavedMethod(state.detail) || state.busy !== null) return null;
+    if (state.detail.archivedAtUtc) {
+      store.setState({
+        actionError: '方法已归档（只读），无法另存为新草稿。',
+        conflictActionError: '方法已归档（只读），无法另存为新草稿。',
+      });
+      return null;
+    }
     const localBase = state.conflict?.localBase ?? state.detail;
     if (!pendingSaveAs && (hasSamplePreparation(state.fields.sampleTemplate) || hasSamplePreparation(localBase.configuration.sampleTemplate) ||
         hasSamplePreparation(state.conflict?.serverDraft.configuration.sampleTemplate))) {
@@ -2316,7 +2357,9 @@ export function createMethodEditorController(
       notifyMeta();
       return created;
     } catch (error) {
-      if ((error instanceof MethodCommandError || error instanceof ApiError) && error.status === 400)
+      if ((error instanceof MethodCommandError || error instanceof ApiError) &&
+        (error.status === 400 || (error.status === 409 && error.code !== 'MethodCreateRequestConflict') ||
+          isDirectCommandIdentityError(error)))
         pendingSaveAs = undefined;
       store.setState({
         conflictActionError: error instanceof MethodCommandError || error instanceof ApiError

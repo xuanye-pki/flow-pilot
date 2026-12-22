@@ -18,11 +18,19 @@ const catalog = { data: { version: 'equation-numeric-preview/3', functions: [
 ] } };
 beforeEach(() => { get.mockReset().mockResolvedValue(catalog); post.mockReset(); });
 
-function fixture(text = '2', sampleColumns?: readonly { id: string; title: string }[]) {
+function fixture(
+  text = '2',
+  sampleColumns?: readonly { id: string; title: string }[],
+  options?: { methodType?: string; chain?: EquationTextDraft['chain']; preProcessChain?: ReturnType<typeof newProcessingStep>[] },
+) {
   const step = newProcessingStep('Equation', []);
   step.equation = { kind: 'Formula', text, operands: [{ name: 'Alpha', shape: 'Scalar', scope: 'Sample' }] };
+  const chain = options?.chain ?? 'preProcessChain';
+  const configuration: EquationTextDraft['configuration'] = chain === 'postProcessChain'
+    ? { preProcessChain: options?.preProcessChain ?? [], postProcessChain: [step] }
+    : { preProcessChain: [...(options?.preProcessChain ?? []), step], postProcessChain: [] };
   const draft: EquationTextDraft = {
-    chain: 'preProcessChain', step, configuration: { preProcessChain: [step], postProcessChain: [] },
+    chain, step, configuration,
     methodId: 'method', editSeq: 0, draftVersion: 1, processingRevision: null,
     name: step.name, variableName: step.parameters.variableName ?? '', originalText: text, text,
     operands: step.equation.operands, visible: true,
@@ -36,7 +44,7 @@ function fixture(text = '2', sampleColumns?: readonly { id: string; title: strin
     const [active, setVisible] = useState(true);
     update = setState;
     setActive = setVisible;
-    return <EquationTextDialog draft={state} active={active} sampleColumns={sampleColumns}
+    return <EquationTextDialog draft={state} active={active} methodType={options?.methodType} sampleColumns={sampleColumns}
       onEdit={(change) => setState((current) => ({ ...current, ...change, operandIssue: undefined }))} onFinish={(apply) => {
       const operandIssue = apply ? firstEquationOperandIssue(state.operands) : undefined;
       if (operandIssue) {
@@ -322,6 +330,29 @@ describe('Equation Studio panels', () => {
     expect(applied).not.toHaveBeenCalled();
     await user.click(modal().getByRole('button', { name: 'Apply to draft' }));
     expect(applied).toHaveBeenCalledExactlyOnceWith('2*3');
+  });
+
+  it.each([
+    ['Scan', 'preProcessChain', 'Processing'],
+    ['WavelengthProgram', 'preProcessChain', 'Processing'],
+    ['ThermalDenaturation', 'preProcessChain', 'Processing'],
+    ['WavelengthQuant', 'postProcessChain', 'Processing'],
+    ['ScanningQuant', 'preProcessChain', 'Pre-Processing'],
+    ['ScanningQuant', 'postProcessChain', 'Post-Processing'],
+    ['TimeDrive', 'preProcessChain', 'Processing'],
+    ['TimeDrive', 'postProcessChain', 'Post-Processing'],
+  ] as const)('displays the %s %s header chip as %s', (methodType, chain, label) => {
+    const { modal } = fixture('2', undefined, { methodType, chain });
+    expect(modal().getByText(label)).toBeInTheDocument();
+  });
+
+  it('lists preProcessChain steps under Earlier steps for a postProcessChain Equation', () => {
+    const preStep = { ...newProcessingStep('Smooth', []), name: 'Baseline smooth' };
+    const { modal } = fixture('2', undefined, {
+      methodType: 'ScanningQuant', chain: 'postProcessChain', preProcessChain: [preStep],
+    });
+    const earlier = within(modal().getByRole('region', { name: 'Earlier steps' }));
+    expect(earlier.getByRole('button', { name: 'Baseline smooth' })).toBeDisabled();
   });
 });
 

@@ -1158,6 +1158,13 @@ public static class AcquisitionEndpoints
                 $"方法采集类型（{revision.AcquisitionType}）与当前工作区支持的 {capabilities.AcquisitionType} 不匹配。"));
         }
 
+        if (revision.Publication is { } publication)
+        {
+            EvaluateFrozenConfigurationCompatibility(revision, publication.Configuration, capabilities, methods, issues);
+            return;
+        }
+
+        // Legacy revisions published before publication provenance was stored retain parameter-only validation.
         var validation = methods.ValidateDraft(new ValidateMethodDraftRequest(
             revision.MethodName,
             new ScanMethodConfiguration(1, capabilities.TargetModel, revision.Parameters),
@@ -1165,6 +1172,169 @@ public static class AcquisitionEndpoints
         foreach (var issue in validation.Issues)
         {
             issues.Add(new MethodCompatibilityIssueHttpDto(issue.Code, issue.Message, issue.Field));
+        }
+    }
+
+    private static void EvaluateFrozenConfigurationCompatibility(
+        WavelengthScanMethodRevision revision,
+        MethodConfiguration? frozen,
+        Lambda35PeakCapabilities capabilities,
+        IWavelengthScanMethods methods,
+        List<MethodCompatibilityIssueHttpDto> issues)
+    {
+        if (frozen is null)
+        {
+            issues.Add(new MethodCompatibilityIssueHttpDto(
+                "MethodExecutionUnavailable",
+                "已发布方法缺少冻结配置，无法在当前机型上执行。",
+                "configuration"));
+            return;
+        }
+
+        if (frozen.SchemaVersion != 1)
+        {
+            issues.Add(new MethodCompatibilityIssueHttpDto(
+                "UnsupportedSchemaVersion",
+                $"方法配置版本（{frozen.SchemaVersion}）与当前执行器支持的版本（1）不兼容。",
+                "configuration.schemaVersion"));
+        }
+
+        if (!string.Equals(frozen.InstrumentModel, capabilities.TargetModel, StringComparison.Ordinal))
+        {
+            issues.Add(new MethodCompatibilityIssueHttpDto(
+                "InstrumentModelIncompatible",
+                $"冻结方法目标机型（{frozen.InstrumentModel}）与当前执行器支持机型（{capabilities.TargetModel}）不兼容。",
+                "configuration.instrumentModel"));
+        }
+
+        if (MethodPeakThresholdPair.HasAny(frozen.Processing))
+        {
+            issues.Add(new MethodCompatibilityIssueHttpDto(
+                "MethodPeakThresholdsExecutionUnavailable",
+                "独立的吸光度和透射率峰阈值仅支持草稿和预览，不能执行。",
+                "configuration.processing"));
+        }
+
+        if (frozen.Processing is { } processing &&
+            (processing.PreProcessChain?.Any(step => step?.Enabled == true) == true ||
+             processing.PostProcessChain?.Any(step => step?.Enabled == true) == true))
+        {
+            issues.Add(new MethodCompatibilityIssueHttpDto(
+                "MethodProcessingExecutionUnavailable",
+                "已启用的数据处理步骤目前仅支持编辑，不能执行。",
+                "configuration.processing"));
+        }
+
+        if (frozen.Accessories?.Peltier?.Enabled == true)
+        {
+            issues.Add(new MethodCompatibilityIssueHttpDto(
+                "MethodTemperatureExecutionUnavailable",
+                "温控附件仅支持离线配置，尚未验证真实执行能力。",
+                "configuration.accessories.peltier.enabled"));
+        }
+
+        if (frozen.Accessories?.Sipper?.Enabled == true)
+        {
+            issues.Add(new MethodCompatibilityIssueHttpDto(
+                "MethodFluidicsExecutionUnavailable",
+                "Sipper 仅支持离线配置，尚未验证真实执行能力。",
+                "configuration.accessories.sipper.enabled"));
+        }
+
+        if (frozen.Accessories?.Stirrer?.Enabled == true)
+        {
+            issues.Add(new MethodCompatibilityIssueHttpDto(
+                "MethodFluidicsExecutionUnavailable",
+                "磁力搅拌器仅支持离线配置，尚未验证真实执行能力。",
+                "configuration.accessories.stirrer.enabled"));
+        }
+
+        if (frozen.Accessories?.LegacyAutoSampler?.Enabled == true)
+        {
+            issues.Add(new MethodCompatibilityIssueHttpDto(
+                "MethodAutoSamplerExecutionUnavailable",
+                "AutoSampler 仅支持离线配置，尚未验证真实执行能力。",
+                "configuration.accessories.legacyAutoSampler.enabled"));
+        }
+
+        if (frozen.Accessories?.LinearCellChanger?.Enabled == true)
+        {
+            issues.Add(new MethodCompatibilityIssueHttpDto(
+                "MethodAccessoryExecutionUnavailable",
+                "线性池架仅支持配置，尚未验证真实执行能力。",
+                "configuration.accessories.linearCellChanger.enabled"));
+        }
+
+        if (frozen is not ScanMethodConfiguration scan)
+        {
+            issues.Add(new MethodCompatibilityIssueHttpDto(
+                "MethodExecutionUnavailable",
+                "冻结配置不是可执行的扫描方法。",
+                "configuration"));
+        }
+        else
+        {
+            if (scan.Use100Baseline)
+            {
+                issues.Add(new MethodCompatibilityIssueHttpDto(
+                    "MethodExecutionUnavailable",
+                    "不支持启用 100%T / 0A 基线的扫描配置。",
+                    "configuration.use100Baseline"));
+            }
+
+            if (scan.Use0Baseline)
+            {
+                issues.Add(new MethodCompatibilityIssueHttpDto(
+                    "MethodExecutionUnavailable",
+                    "不支持启用 0%T 基线的扫描配置。",
+                    "configuration.use0Baseline"));
+            }
+
+            if (scan.Cycles is { Count: > 1 })
+            {
+                issues.Add(new MethodCompatibilityIssueHttpDto(
+                    "MethodCycleExecutionUnavailable",
+                    "多周期扫描仅支持草稿编辑和预估，不能执行。",
+                    "configuration.cycles.count"));
+            }
+            else if (scan.Cycles is { Count: < 1 })
+            {
+                issues.Add(new MethodCompatibilityIssueHttpDto(
+                    "MethodExecutionUnavailable",
+                    "扫描周期配置无效，无法执行。",
+                    "configuration.cycles.count"));
+            }
+
+            if (scan.ReferenceAcquisition is not null || scan.Acquisition is null)
+            {
+                issues.Add(new MethodCompatibilityIssueHttpDto(
+                    "MethodExecutionUnavailable",
+                    $"目前仅支持执行 {capabilities.TargetModel} 的原生扫描参数配置。",
+                    "configuration"));
+            }
+            else if (scan.Acquisition.MeasurementMode is not
+                (WavelengthScanMethodConstants.AbsorbanceMode or WavelengthScanMethodConstants.PercentTransmittanceMode))
+            {
+                issues.Add(new MethodCompatibilityIssueHttpDto(
+                    "MethodExecutionUnavailable",
+                    $"目前仅支持执行 {capabilities.TargetModel} 的吸光度或透射率扫描。",
+                    "configuration.acquisition.measurementMode"));
+            }
+        }
+
+        // Allow peak threshold pairs here so ValidateDraft continues checking the rest of the frozen configuration
+        // without duplicating or short-circuiting the MethodPeakThresholdsExecutionUnavailable issue above.
+        var frozenValidation = methods.ValidateDraft(
+            new ValidateMethodDraftRequest(revision.MethodName, frozen, revision.MethodDescription),
+            allowPeakThresholdPair: true);
+        foreach (var issue in frozenValidation.Issues)
+        {
+            if (!issues.Any(existing =>
+                string.Equals(existing.Code, issue.Code, StringComparison.Ordinal) &&
+                string.Equals(existing.Field, issue.Field, StringComparison.Ordinal)))
+            {
+                issues.Add(new MethodCompatibilityIssueHttpDto(issue.Code, issue.Message, issue.Field));
+            }
         }
     }
 
