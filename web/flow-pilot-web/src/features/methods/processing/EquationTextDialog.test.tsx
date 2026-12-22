@@ -236,6 +236,101 @@ describe('Function Library inside the separate Formula editor', () => {
 });
 
 describe('explicit offline Formula check in the shadow editor', () => {
+  it.each([
+    { text: '2+@', at: 2, length: 1 },
+    { text: '2^', at: 2, length: 0 },
+  ])('refuses Apply for a checked syntax error and selects its exact range ($text)', async ({ text, at, length }) => {
+    post.mockResolvedValueOnce({ data: { state: 'Invalid', target: 'Pending', diagnostic: {
+      code: 'UnexpectedToken', message: 'Unexpected formula character.', start: at, length,
+    } } });
+    const { user, modal, finish, applied } = fixture(text);
+    const formula = modal().getByRole<HTMLTextAreaElement>('textbox', { name: 'Formula' });
+    await user.click(modal().getByRole('button', { name: 'Check Formula' }));
+    expect(await modal().findByText('Unexpected formula character.')).toBeVisible();
+    await user.click(modal().getByRole('button', { name: 'Apply to draft' }));
+    expect(finish).not.toHaveBeenCalled();
+    expect(formula).toHaveValue(text);
+    expect(formula).toHaveFocus();
+    expect([formula.selectionStart, formula.selectionEnd]).toEqual([at, at + length]);
+    expect(modal().getByText('Fix this syntax error before applying.')).toBeVisible();
+
+    await user.clear(formula);
+    await user.type(formula, '2+1');
+    expect(modal().queryByText('Fix this syntax error before applying.')).not.toBeInTheDocument();
+    await user.click(modal().getByRole('button', { name: 'Apply to draft' }));
+    expect(finish.mock.calls).toEqual([[true]]);
+    expect(applied.mock.calls).toEqual([['2+1']]);
+    expect(post).toHaveBeenCalledOnce(); // A new Check is not mandatory.
+  });
+
+  it('keeps the proven syntax refusal for the same shadow through retry failure and Keep Editing', async () => {
+    post.mockResolvedValueOnce({ data: { state: 'Invalid', target: 'Pending', diagnostic: {
+      code: 'UnexpectedToken', message: 'Unexpected formula character.', start: 2, length: 1,
+    } } }).mockRejectedValueOnce(new Error('Check offline.'));
+    const { user, modal, confirm, finish, update } = fixture();
+    update((current) => ({ ...current, text: '2+@' }));
+    const formula = modal().getByRole<HTMLTextAreaElement>('textbox', { name: 'Formula' });
+    await user.click(modal().getByRole('button', { name: 'Check Formula' }));
+    await modal().findByText('Unexpected formula character.');
+    await user.click(modal().getByRole('button', { name: 'Check Formula' }));
+    expect(await modal().findByText('Check offline.')).toBeVisible();
+    await user.click(modal().getByRole('button', { name: 'Cancel' }));
+    await user.click(confirm().getByRole('button', { name: 'Keep editing' }));
+    await screen.findByRole('dialog', { name: 'Edit Formula separately' });
+    await user.click(modal().getByRole('button', { name: 'Apply to draft' }));
+    expect(finish).not.toHaveBeenCalled();
+    expect(formula).toHaveFocus();
+    expect([formula.selectionStart, formula.selectionEnd]).toEqual([2, 3]);
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it('aborts a retry when the editor asks to discard and keeps the same proven syntax error after Keep editing', async () => {
+    post.mockResolvedValueOnce({ data: { state: 'Invalid', target: 'Pending', diagnostic: {
+      code: 'UnexpectedToken', message: 'Unexpected formula character.', start: 2, length: 1,
+    } } }).mockReturnValueOnce(new Promise(() => {}));
+    const { user, modal, confirm, finish, update } = fixture();
+    update((current) => ({ ...current, text: '2+@' }));
+    await user.click(modal().getByRole('button', { name: 'Check Formula' }));
+    await modal().findByText('Unexpected formula character.');
+    await user.click(modal().getByRole('button', { name: 'Check Formula' }));
+    expect(modal().getByRole('button', { name: 'Checking Formula…' })).toBeDisabled();
+    await user.click(modal().getByRole('button', { name: 'Cancel' }));
+    expect(post.mock.calls[1]![1].signal.aborted).toBe(true);
+    await user.click(confirm().getByRole('button', { name: 'Keep editing' }));
+    await screen.findByRole('dialog', { name: 'Edit Formula separately' });
+    expect(modal().getByRole('button', { name: 'Check Formula' })).toBeEnabled();
+    await user.click(modal().getByRole('button', { name: 'Apply to draft' }));
+    expect(finish).not.toHaveBeenCalled();
+  });
+
+  it('does not require a second Check after an unavailable first request', async () => {
+    post.mockRejectedValueOnce(new Error('Check offline.'));
+    const { user, modal, applied } = fixture('2+3');
+    await user.click(modal().getByRole('button', { name: 'Check Formula' }));
+    expect(await modal().findByText('Check offline.')).toBeVisible();
+    await user.click(modal().getByRole('button', { name: 'Apply to draft' }));
+    expect(applied.mock.calls).toEqual([['2+3']]);
+    expect(post).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { text: '[Alpha]', state: 'Pending', code: 'UnboundOperand', start: 0, length: 7 },
+    { text: 'Mean("Saved Trace")', state: 'Unsupported', code: 'SyntaxUnavailable', start: 5, length: 1 },
+    { text: '1/0', state: 'Invalid', code: 'DivisionByZero', start: 1, length: 1 },
+    { text: '2 + \uFEFF3', state: 'Invalid', code: 'UnexpectedToken', start: 4, length: 1 },
+    { text: '_alpha', state: 'Invalid', code: 'UnexpectedToken', start: 0, length: 1 },
+  ])('does not turn a limited Check result ($code in $text) into an Apply requirement', async ({ text, state, code, start, length }) => {
+    post.mockResolvedValueOnce({ data: { state, target: 'Pending', diagnostic: { code, message: 'Limited Check.', start, length } } });
+    const { user, modal, finish, applied } = fixture(text);
+    await user.click(modal().getByRole('button', { name: 'Check Formula' }));
+    expect(await modal().findByText('Limited Check.')).toBeVisible();
+    expect(modal().queryByText('Fix this syntax error before applying.')).not.toBeInTheDocument();
+    await user.click(modal().getByRole('button', { name: 'Apply to draft' }));
+    expect(finish.mock.calls).toEqual([[true]]);
+    expect(applied.mock.calls).toEqual([[text]]);
+    expect(post).toHaveBeenCalledOnce();
+  });
+
   it('sends the exact shadow and declarations without values only when asked and locates UTF-16 text without applying', async () => {
     const text = '  [🔬] + @';
     const at = text.indexOf('@');
@@ -319,6 +414,8 @@ describe('explicit offline Formula check in the shadow editor', () => {
     expect(modal().getByRole('button', { name: 'Check Formula' })).toBeEnabled();
     expect(finish).not.toHaveBeenCalled();
     expect(post).toHaveBeenCalledOnce();
+    await user.click(modal().getByRole('button', { name: 'Apply to draft' }));
+    expect(finish.mock.calls).toEqual([[true]]);
   });
 
   it.each([

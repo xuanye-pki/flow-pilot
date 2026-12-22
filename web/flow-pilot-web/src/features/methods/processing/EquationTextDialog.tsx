@@ -9,7 +9,7 @@ import type { EquationTextChange, EquationTextDraft } from '../methodEditorStore
 import { EquationInputFields } from './EquationInputFields';
 import { EquationOperandEditor } from './EquationOperandEditor';
 import { EquationFunctionPicker } from './EquationFunctionPicker';
-import { EquationFormulaCheck } from './EquationFormulaCheck';
+import { EquationFormulaCheck, useEquationFormulaCheck } from './EquationFormulaCheck';
 import { formulaTextareaValue, maxMethodEquationOperands, newEquationOperand, sameEquationOperands } from './equationOperandCompletion';
 
 export function EquationTextDialog({ draft, active, onEdit, onFinish }: {
@@ -28,6 +28,7 @@ export function EquationTextDialog({ draft, active, onEdit, onFinish }: {
   const [inputsOpen, setInputsOpen] = useState(false);
   const open = active && draft.visible;
   const available = open && !draft.stale && !confirmDiscard;
+  const formulaCheck = useEquationFormulaCheck({ draft, open, available, input });
   const { operands, operandIssue } = draft;
   const dirty = draft.text !== draft.originalText || !sameEquationOperands(operands, draft.step.equation?.operands);
   const sizeAction = maximized ? 'Restore Formula editor' : 'Maximize Formula editor';
@@ -51,6 +52,12 @@ export function EquationTextDialog({ draft, active, onEdit, onFinish }: {
   function requestClose() {
     if (dirty) setConfirmDiscard(true);
     else onFinish(false);
+  }
+
+  function apply() {
+    if (!available) return;
+    if (formulaCheck.syntaxError) formulaCheck.locateDiagnosis();
+    else onFinish(true);
   }
 
   return <>
@@ -92,12 +99,12 @@ export function EquationTextDialog({ draft, active, onEdit, onFinish }: {
             autoFocus disabled={draft.stale} onChange={(text) => onEdit({ text })} expanded={maximized} />
           <EquationFunctionPicker input={input} text={draft.text} scope={draft}
             available={available} onInsert={(text) => onEdit({ text })} />
-          <EquationFormulaCheck draft={draft} input={input} available={available} />
+          <EquationFormulaCheck {...formulaCheck} />
         </Stack>
       </DialogContent>
       <DialogActions>
         <Button onClick={requestClose}>Cancel</Button>
-        <Button variant="contained" disabled={draft.stale} onClick={() => onFinish(true)}>Apply to draft</Button>
+        <Button variant="contained" disabled={draft.stale} onClick={apply}>Apply to draft</Button>
       </DialogActions>
     </Dialog>
     <Dialog open={open && confirmDiscard} onClose={() => setConfirmDiscard(false)} aria-labelledby={discardTitleId} fullWidth maxWidth="xs">
