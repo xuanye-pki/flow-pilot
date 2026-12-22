@@ -72,7 +72,7 @@ import { WavelengthQuantSection } from './WavelengthQuantSection';
 import { calibrationFields, calibrationSection, needsPreparedResponseProjection } from './calibrationDraft';
 import { CalibrationModel, MethodCalibrationSection } from './MethodCalibrationSection';
 
-type EditorSection = 'general' | 'acquisition' | 'ramp' | 'rate' | 'quant' | 'calibration' | 'samples' | 'accessories' | 'history' | ChainKey;
+type EditorSection = 'general' | 'acquisition' | 'ramp' | 'rate' | 'quant' | 'calibration' | 'samples' | 'accessories' | 'corrections' | 'history' | ChainKey;
 type AccessoryPane = 'holder' | 'sampler' | 'temperature' | 'fluidics';
 
 function accessoryPaneForIssue(path: string): AccessoryPane | undefined {
@@ -98,10 +98,11 @@ const acquisitionFields = new Set([
   ...timeFields.map(timePath), timePath('durationDisplayUnit'),
   'startWavelengthNm', 'endWavelengthNm', 'intervalNm', 'scanSpeedCode', 'speedNmPerMin',
   'measurementMode', 'slitBandwidthNm', 'uvLampEnabled', 'visibleLampEnabled',
-  'lampSwitchWavelengthNm', 'use100Baseline', 'use0Baseline', ...Object.values(cyclePaths),
+  'lampSwitchWavelengthNm', ...Object.values(cyclePaths),
 ]);
 
 function fieldSection(field: string): EditorSection | 'global' {
+  if (field === 'use100Baseline' || field === 'use0Baseline') return 'corrections';
   if (field.startsWith('configuration.rate.')) return 'rate';
   const calibration = calibrationSection(field);
   if (calibration) return calibration;
@@ -364,6 +365,7 @@ export function MethodEditorWorkspace({
   const alreadyPublishedUnchanged = !dirty && !detail.hasUnpublishedChanges && latestPublishedRevNumber !== null;
   const dualLamp = fields.uvLampEnabled && fields.visibleLampEnabled;
   const useEnergy = isEnergyMode(fields.measurementMode);
+  const energyBaselineNotice = `当前测量模式为能量（${fields.measurementMode}），不使用基线校正。`;
   const scanOrdinate = fields.measurementMode === 'Absorbance' ? 'A'
     : fields.measurementMode === 'PercentTransmittance' ? '%T' : undefined;
   const model = detail.configuration.instrumentModel;
@@ -832,6 +834,16 @@ export function MethodEditorWorkspace({
           >
             附件{issueBadge('accessories')}
           </Button>
+          <Button
+            variant={section === 'corrections' ? 'outlined' : 'text'}
+            aria-current={section === 'corrections' ? 'true' : undefined}
+            aria-description={issueDescription('corrections')}
+            color={section === 'corrections' ? 'primary' : 'inherit'}
+            sx={{ justifyContent: 'flex-start' }}
+            onClick={() => setSection('corrections')}
+          >
+            基线校正{issueBadge('corrections')}
+          </Button>
           {analysisSections.map(({ key, label }) => <Button
             key={key}
             variant={section === key ? 'outlined' : 'text'}
@@ -1015,21 +1027,11 @@ export function MethodEditorWorkspace({
                     options={options.map(({ value, label, enabled }) => ({
                       value, label, disabled: !enabled, disabledReason: enabled ? undefined : '暂不可用',
                     }))} onChange={(value) => { if (value !== null) controller.setField('measurementMode', value); }} />
-                  <FormGrid>
-                    {([{ field: 'use100Baseline', label: '100%T / 0A 基线' }, { field: 'use0Baseline', label: '0%T 基线' }] as const)
-                      .map(({ field, label }) => (
-                        <FormField key={field} {...fieldFeedback(field)}>
-                          {(attributes) => <FormControlLabel label={label} disabled={useEnergy} control={
-                            <Checkbox checked={fields[field]} slotProps={{ input: { ...attributes, ref: setFieldRef(field) } }}
-                              onChange={(_, checked) => controller.setField(field, checked)} />
-                          } />}
-                        </FormField>
-                      ))}
-                    {useEnergy && <Typography variant="caption" color="text.secondary">E1 / E2 不使用基线。</Typography>}
-                    {!offline && (fields.use100Baseline || fields.use0Baseline || !capabilities.measurementModes.some(({ value }) => value === fields.measurementMode)) && (
-                      <Typography variant="caption" color="text.secondary">当前光学配置可保存为草稿，但不支持发布执行。</Typography>
-                    )}
-                  </FormGrid>
+                  {useEnergy && <Alert severity="info">{energyBaselineNotice}</Alert>}
+                  {!offline && (fields.use100Baseline || fields.use0Baseline
+                    || !capabilities.measurementModes.some(({ value }) => value === fields.measurementMode)) && (
+                    <Typography variant="caption" color="text.secondary">当前光学配置可保存为草稿，但不支持发布执行。</Typography>
+                  )}
                 </ScanCollectionCard>
 
                 <ScanCollectionCard title="2. 采集">
@@ -1090,6 +1092,32 @@ export function MethodEditorWorkspace({
                   <ScanCycleSection fields={fields} preview={scanPreview} setField={controller.setField}
                     inputRef={setFieldRef} feedback={fieldFeedback} />
                 </ScanCollectionCard>
+              </Stack>
+            )}
+
+            {section === 'corrections' && (
+              <Stack component="section" aria-label="基线校正设置" tabIndex={-1} ref={setFieldRef('corrections')} spacing={1.5}>
+                <FormSection title="基线校正">
+                  {scan ? <>
+                    {useEnergy && <Alert severity="info">{energyBaselineNotice}</Alert>}
+                    <FormGrid columns={1}>
+                      {([{ field: 'use100Baseline', label: '100%T / 0A 基线' },
+                        { field: 'use0Baseline', label: '0%T 暗基线' }] as const).map(({ field, label }) => (
+                        <FormField key={field} {...fieldFeedback(field)}>
+                          {(attributes) => <FormControlLabel label={label} disabled={useEnergy} control={
+                            <Checkbox checked={fields[field] && !useEnergy}
+                              slotProps={{ input: { ...attributes, ref: useEnergy ? undefined : setFieldRef(field) } }}
+                              onChange={(_, checked) => controller.setField(field, checked)} />
+                          } />}
+                        </FormField>
+                      ))}
+                    </FormGrid>
+                    {!offline && !useEnergy && (fields.use100Baseline || fields.use0Baseline) && (
+                      <Typography variant="caption" color="text.secondary">可保存这两个草稿设置，但启用时不能发布执行。</Typography>
+                    )}
+                  </> : <Typography variant="body2" color="text.secondary">当前方法类型不支持编辑基线开关。</Typography>}
+                  <Alert severity="info">校正资源尚未接入。暂不能选择基线来源、导入已有基线或设置有效期。</Alert>
+                </FormSection>
               </Stack>
             )}
 
