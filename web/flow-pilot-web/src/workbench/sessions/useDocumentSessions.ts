@@ -158,6 +158,13 @@ export function useDocumentSessions<TDocument extends SessionDocument>(
         activate(closeTarget);
         return;
       }
+      if (!save && session.closeState() === 'saving') {
+        const skipped = pendingBatch.current.skippedBusy;
+        setBatchNotice(`无法关闭正在处理中的文档：${closeTarget.title ?? closeTarget.key}${
+          skipped.length ? `。已跳过正在处理中的文档：${skipped.join('、')}` : ''}`);
+        pendingBatch.current = emptyBatch;
+        return;
+      }
       if (save) {
         const saved = await saveDocumentSession(session);
         // A successful request only persisted its submitted snapshot. Don't close if edits

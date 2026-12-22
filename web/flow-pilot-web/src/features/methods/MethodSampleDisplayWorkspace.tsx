@@ -123,6 +123,8 @@ export function MethodSampleDisplayWorkspace({
   const resizeTitleId = useId();
   const paneId = useId();
   const titleRef = useRef<HTMLElement>(null);
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const lastFocusedRef = useRef<HTMLElement | null>(null);
   const selectedRowRef = useRef<HTMLLIElement>(null);
   const digitsRef = useRef<HTMLInputElement>(null);
   const focusDigits = useRef(false);
@@ -130,7 +132,23 @@ export function MethodSampleDisplayWorkspace({
   const focusReplicates = useRef(false);
 
   useLayoutEffect(() => {
-    if (active) titleRef.current?.focus();
+    if (!active) return;
+    if (confirmDiscard || confirmResize) return;
+    const remembered = lastFocusedRef.current;
+    if (
+      remembered &&
+      remembered.isConnected &&
+      workspaceRef.current?.contains(remembered) &&
+      !remembered.closest('[hidden]') &&
+      !remembered.matches(':disabled') &&
+      remembered.getAttribute('aria-disabled') !== 'true'
+    ) {
+      remembered.focus();
+      return;
+    }
+    titleRef.current?.focus();
+    // Only run on active transitions (including Activity hidden -> visible).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
   useLayoutEffect(() => {
     setDropColumn(undefined);
@@ -214,7 +232,31 @@ export function MethodSampleDisplayWorkspace({
     else onClose();
   }
 
-  return <Box className="wb-workspace" sx={{ height: '100%' }} data-document-shortcuts="local" aria-labelledby={titleId}>
+  return <Box ref={workspaceRef} className="wb-workspace" sx={{ height: '100%' }} data-document-shortcuts="local" aria-labelledby={titleId}
+    onFocusCapture={(event) => {
+      if (event.target instanceof HTMLElement && event.currentTarget.contains(event.target)) {
+        lastFocusedRef.current = event.target;
+      }
+    }}
+    onKeyDown={(event) => {
+      if (
+        !active ||
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        event.nativeEvent.isComposing ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        confirmDiscard || confirmResize ||
+        !(event.target instanceof Node) ||
+        !event.currentTarget.contains(event.target)
+      ) return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [aria-expanded="true"]')
+      ) return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    }}>
     <header className="wb-workspace-heading">
       <div>
         <Box component="h1" id={titleId} tabIndex={-1} ref={titleRef} sx={{ outline: 'none' }}>

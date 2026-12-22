@@ -15,6 +15,40 @@ describe('method issue anchors', () => {
     expect(resolveMethodIssueTarget('folderId', sample, processing)).toBeUndefined();
   });
 
+  it('resolves Format Table display column and replicatesPerSample server paths safely', () => {
+    const sample = {
+      rows: [{ id: 'r1' }],
+      columns: [{ id: 'c1' }],
+      display: {
+        columns: [
+          { columnId: 'sampleId' },
+          { columnId: 'factor' },
+          { columnId: '  ' },
+        ],
+      },
+    };
+    const processing = { preProcessChain: [], postProcessChain: [] };
+
+    expect(resolveMethodIssueTarget('configuration.sampleTemplate.replicatesPerSample', sample, processing))
+      .toEqual({ kind: 'replicates', id: 'replicatesPerSample', field: 'replicatesPerSample' });
+    expect(resolveMethodIssueTarget('configuration.sampleTemplate.replicatesPerSample', undefined, undefined))
+      .toEqual({ kind: 'replicates', id: 'replicatesPerSample', field: 'replicatesPerSample' });
+
+    expect(resolveMethodIssueTarget('configuration.sampleTemplate.display.columns[1].digits', sample, processing))
+      .toEqual({ kind: 'displayColumn', id: 'factor', field: 'digits' });
+    expect(resolveMethodIssueTarget('configuration.sampleTemplate.display.columns[0].hidden', sample, processing))
+      .toEqual({ kind: 'displayColumn', id: 'sampleId', field: 'hidden' });
+    expect(resolveMethodIssueTarget('configuration.sampleTemplate.display.columns[1]', sample, processing))
+      .toEqual({ kind: 'displayColumn', id: 'factor', field: 'columnId' });
+
+    expect(resolveMethodIssueTarget('configuration.sampleTemplate.display.columns[9].digits', sample, processing))
+      .toBeUndefined();
+    expect(resolveMethodIssueTarget('configuration.sampleTemplate.display.columns[2].columnId', sample, processing))
+      .toBeUndefined();
+    expect(resolveMethodIssueTarget('configuration.sampleTemplate.display.columns[0].digits', { rows: [], columns: [] }, processing))
+      .toBeUndefined();
+  });
+
   it('addresses the same row or processing step after reorder but separates field and entity kinds', () => {
     const row = { kind: 'row', id: 'row-uuid', field: 'factor' } as const;
     const step = { kind: 'step', id: 'step-uuid', field: 'width' } as const;
