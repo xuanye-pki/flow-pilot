@@ -125,6 +125,8 @@ public static class MethodEndpoints
             [FromServices] IWavelengthScanMethods methods,
             CancellationToken ct) =>
         {
+            var principal = VerifiedPrincipal(context);
+            if (principal is null && HasAuthenticatedIdentity(context)) return CommandIdentityRequired();
             var result = await methods.SaveDraftAsync(methodId, request, ct, AuthenticatedActor(context),
                 ReadPreparationSupport(preparationVersion, dilutionVersion), IsPeakThresholdVersion(peakThresholdVersion));
             if (result.NotFound)
@@ -148,6 +150,7 @@ public static class MethodEndpoints
             .WithName("SaveMethodDraft")
             .Produces<WavelengthScanMethodDetail>()
             .Produces<MethodValidationError>(StatusCodes.Status400BadRequest)
+            .Produces<ApiErrorResponse>(StatusCodes.Status401Unauthorized)
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
             .Produces<MethodDraftConflict>(StatusCodes.Status409Conflict);
 
