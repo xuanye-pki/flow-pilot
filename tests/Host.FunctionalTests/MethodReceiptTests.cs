@@ -196,6 +196,60 @@ public sealed partial class MethodApiTests
         Assert.Equal((1, 2), await fixture.CountPublicationRowsAsync(id));
     }
 
+    [FolderDeleteAcceptanceFact]
+    public async Task SaveDraftRejectsDisplayOnlyAuthenticatedIdentitiesAndLeavesDraftVersionUnchanged()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var verified = ReceiptClient(fixture, "tenant-a");
+        using var displayOnly = ReceiptClient(fixture, "display-only");
+        using var blank = ReceiptClient(fixture, "blank");
+        using var anonymous = fixture.CreateClient();
+
+        using var created = await verified.PostAsJsonAsync(MethodsUrl, new
+        {
+            requestId = Guid.NewGuid(),
+            name = "Original Draft",
+            configuration = MethodTestBody.Scan(ValidParameters()),
+        });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var methodId = (await created.Content.ReadFromJsonAsync<JsonObject>())!["methodId"]!.GetValue<Guid>();
+        var draftUrl = $"{MethodsUrl}/{methodId}/draft";
+
+        foreach (var unverified in new[] { displayOnly, blank })
+        {
+            await AssertCode(HttpStatusCode.Unauthorized, "MethodCommandRequiresVerifiedIdentity",
+                unverified.PutAsJsonAsync(draftUrl, new
+                {
+                    expectedDraftVersion = 1L,
+                    name = "Unauthorized Rewrite",
+                    configuration = MethodTestBody.Scan(ValidParameters()),
+                }));
+        }
+
+        var unchanged = (await verified.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{methodId}"))!;
+        Assert.Equal(1L, unchanged["draftVersion"]!.GetValue<long>());
+        Assert.Equal("Original Draft", unchanged["name"]!.GetValue<string>());
+        Assert.Equal([1L], (await fixture.ReadDraftVersionsAsync(methodId)).Select(row => row.Version));
+
+        using var anonymousSave = await anonymous.PutAsJsonAsync(draftUrl, new
+        {
+            expectedDraftVersion = 1L,
+            name = "Anonymous Legacy Save",
+            configuration = MethodTestBody.Scan(ValidParameters()),
+        });
+        Assert.Equal(HttpStatusCode.OK, anonymousSave.StatusCode);
+        Assert.Equal(2L, (await anonymousSave.Content.ReadFromJsonAsync<JsonObject>())!["draftVersion"]!.GetValue<long>());
+
+        using var verifiedSave = await verified.PutAsJsonAsync(draftUrl, new
+        {
+            expectedDraftVersion = 2L,
+            name = "Verified Save",
+            configuration = MethodTestBody.Scan(ValidParameters()),
+        });
+        Assert.Equal(HttpStatusCode.OK, verifiedSave.StatusCode);
+        Assert.Equal(3L, (await verifiedSave.Content.ReadFromJsonAsync<JsonObject>())!["draftVersion"]!.GetValue<long>());
+    }
+
     private static HttpClient ReceiptClient(MethodApiFixture fixture, string scenario)
     {
         var client = fixture.CreateClient();
