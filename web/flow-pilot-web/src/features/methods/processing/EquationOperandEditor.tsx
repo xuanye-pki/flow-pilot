@@ -12,10 +12,11 @@ function readRange(field: HTMLTextAreaElement): FormulaRange {
   return { start: field.selectionStart, end: field.selectionEnd };
 }
 
-export function EquationOperandEditor({ text, operands, fieldError, input, onChange, expanded = false, disabled = false, autoFocus = false }: {
+export function EquationOperandEditor({ text, operands, fieldError, errorDescriptionId, input, onChange, expanded = false, disabled = false, autoFocus = false }: {
   text: string;
   operands: readonly { name: string }[];
   fieldError?: string;
+  errorDescriptionId?: string;
   input: RefObject<HTMLTextAreaElement | null>;
   onChange: (text: string) => void;
   expanded?: boolean;
@@ -105,10 +106,11 @@ export function EquationOperandEditor({ text, operands, fieldError, input, onCha
         setSession(field && !ime ? { source: value, range: readRange(field), choice: 0 } : undefined);
         onChange(value);
       }}
-      error={Boolean(fieldError)} helperText={fieldError}
+      error={Boolean(fieldError || errorDescriptionId)} helperText={fieldError}
       sx={[formControlSx, expanded && { '& textarea:not([aria-hidden="true"])': { minHeight: '50dvh' } }]}
       slotProps={{ htmlInput: {
         maxLength: maxMethodFormulaLength, spellCheck: false, 'data-processing-field': 'equation',
+        ...(errorDescriptionId ? { 'aria-describedby': errorDescriptionId } : {}),
         'aria-autocomplete': 'list',
         'aria-controls': choices.length ? listId : undefined,
         'aria-activedescendant': activeChoice < 0 ? undefined : `${listId}-${activeChoice}`,

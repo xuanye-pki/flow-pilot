@@ -21,6 +21,7 @@ export function EquationTextDialog({ draft, active, onEdit, onFinish }: {
   const titleId = useId();
   const discardTitleId = useId();
   const inputsId = useId();
+  const formulaErrorId = useId();
   const input = useRef<HTMLTextAreaElement>(null);
   const issueInput = useRef<HTMLInputElement>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -29,6 +30,7 @@ export function EquationTextDialog({ draft, active, onEdit, onFinish }: {
   const open = active && draft.visible;
   const available = open && !draft.stale && !confirmDiscard;
   const formulaCheck = useEquationFormulaCheck({ draft, open, available, input });
+  const errorDescriptionId = formulaCheck.syntaxError ? formulaErrorId : undefined;
   const { operands, operandIssue } = draft;
   const dirty = draft.text !== draft.originalText || !sameEquationOperands(operands, draft.step.equation?.operands);
   const sizeAction = maximized ? 'Restore Formula editor' : 'Maximize Formula editor';
@@ -96,10 +98,11 @@ export function EquationTextDialog({ draft, active, onEdit, onFinish }: {
           </Stack>
           {/* Keep the controlled DOM value stable on focus without changing the stored shadow or its check request. */}
           <EquationOperandEditor text={formulaTextareaValue(draft.text)} input={input} operands={operands}
-            autoFocus disabled={draft.stale} onChange={(text) => onEdit({ text })} expanded={maximized} />
+            autoFocus disabled={draft.stale} errorDescriptionId={errorDescriptionId}
+            onChange={(text) => onEdit({ text })} expanded={maximized} />
           <EquationFunctionPicker input={input} text={draft.text} scope={draft}
             available={available} onInsert={(text) => onEdit({ text })} />
-          <EquationFormulaCheck {...formulaCheck} />
+          <EquationFormulaCheck {...formulaCheck} errorDescriptionId={errorDescriptionId} />
         </Stack>
       </DialogContent>
       <DialogActions>

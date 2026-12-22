@@ -253,10 +253,14 @@ describe('explicit offline Formula check in the shadow editor', () => {
     expect(formula).toHaveFocus();
     expect([formula.selectionStart, formula.selectionEnd]).toEqual([at, at + length]);
     expect(modal().getByText('Fix this syntax error before applying.')).toBeVisible();
+    expect(formula).toBeInvalid();
+    expect(formula).toHaveAccessibleDescription('Fix this syntax error before applying. Unexpected formula character.');
 
     await user.clear(formula);
     await user.type(formula, '2+1');
     expect(modal().queryByText('Fix this syntax error before applying.')).not.toBeInTheDocument();
+    expect(formula).toBeValid();
+    expect(formula).not.toHaveAttribute('aria-describedby');
     await user.click(modal().getByRole('button', { name: 'Apply to draft' }));
     expect(finish.mock.calls).toEqual([[true]]);
     expect(applied.mock.calls).toEqual([['2+1']]);
@@ -325,6 +329,7 @@ describe('explicit offline Formula check in the shadow editor', () => {
     await user.click(modal().getByRole('button', { name: 'Check Formula' }));
     expect(await modal().findByText('Limited Check.')).toBeVisible();
     expect(modal().queryByText('Fix this syntax error before applying.')).not.toBeInTheDocument();
+    expect(modal().getByRole('textbox', { name: 'Formula' })).toBeValid();
     await user.click(modal().getByRole('button', { name: 'Apply to draft' }));
     expect(finish.mock.calls).toEqual([[true]]);
     expect(applied.mock.calls).toEqual([[text]]);

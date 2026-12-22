@@ -100,8 +100,8 @@ export function useEquationFormulaCheck({ draft, open, available, input }: {
 }
 
 export function EquationFormulaCheck({
-  visible, available, result, diagnostic, canLocate, syntaxError, check, locateDiagnosis,
-}: ReturnType<typeof useEquationFormulaCheck>) {
+  visible, available, result, diagnostic, canLocate, syntaxError, check, locateDiagnosis, errorDescriptionId,
+}: ReturnType<typeof useEquationFormulaCheck> & { errorDescriptionId?: string }) {
   const incomplete = result?.state === 'Pending' || !!diagnostic && missingValues.has(diagnostic.code);
   return <Stack spacing={0.5} sx={{ alignItems: 'flex-start' }}>
     <Button size="small" disabled={!available || visible?.state === 'checking'} onClick={() => void check()}>
@@ -111,6 +111,7 @@ export function EquationFormulaCheck({
     {visible?.state === 'empty' && <Alert severity="warning">Enter a formula to check.</Alert>}
     {visible?.state === 'error' && <Alert severity="error">{visible.message}</Alert>}
     {(result || syntaxError) && <Alert severity={syntaxError || result?.state === 'Invalid' && !incomplete ? 'error' : 'info'}
+      slotProps={{ message: { id: errorDescriptionId } }}
       action={canLocate ? <Button color="inherit" size="small" onClick={locateDiagnosis}>Go to formula</Button> : undefined}>
       {incomplete && <Typography variant="body2">Check incomplete without preview values.</Typography>}
       {syntaxError && <Typography variant="body2">Fix this syntax error before applying.</Typography>}
