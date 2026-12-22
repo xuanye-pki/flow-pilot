@@ -399,7 +399,14 @@ describe('shared Equation preview vectors', () => {
     } else {
       const label = expected.unit ? expected.target + ' · ' + expected.unit : expected.target!;
       expect(await screen.findByText(label)).toBeInTheDocument();
-      expect(await screen.findByText(String(expected.scalar), { selector: 'output' })).toBeInTheDocument();
+      if ('rows' in expected && expected.rows) {
+        const table = await screen.findByRole('table', { name: 'Offline Equation rows' });
+        const cells = within(table).getAllByRole('row').slice(1)
+          .map(row => within(row).getAllByRole('cell').map(cell => cell.textContent));
+        expect(cells).toEqual(expected.rows.map(row => [row.sampleId, String(row.value)]));
+      } else if ('scalar' in expected) {
+        expect(await screen.findByText(String(expected.scalar), { selector: 'output' })).toBeInTheDocument();
+      }
     }
   }
 
