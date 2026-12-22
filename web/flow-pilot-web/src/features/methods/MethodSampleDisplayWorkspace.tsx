@@ -1,9 +1,12 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle,
-  MenuItem, Stack, Tab, Tabs, TextField, Typography,
+  IconButton, MenuItem, Stack, Tab, Tabs, TextField, Typography,
 } from '@mui/material';
+import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
+import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
+import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import { MethodSampleGrid } from './MethodSampleGrid';
 import { samplePasteColumns, type PasteColumn } from './methodSamplePaste';
@@ -120,6 +123,7 @@ export function MethodSampleDisplayWorkspace({
   const resizeTitleId = useId();
   const paneId = useId();
   const titleRef = useRef<HTMLElement>(null);
+  const selectedRowRef = useRef<HTMLLIElement>(null);
   const digitsRef = useRef<HTMLInputElement>(null);
   const focusDigits = useRef(false);
   const replicateRef = useRef<HTMLInputElement>(null);
@@ -134,6 +138,10 @@ export function MethodSampleDisplayWorkspace({
     // native drag is not guaranteed to dispatch dragend.
     return () => { draggedColumn.current = undefined; };
   }, [active, stale, readOnly]);
+  useLayoutEffect(() => {
+    if (active && activePane === 'columns')
+      selectedRowRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [active, activePane, selected, slot]);
   useLayoutEffect(() => {
     if (focusDigits.current && active && activePane === 'columns' && digitsRef.current) {
       focusDigits.current = false;
@@ -232,18 +240,6 @@ export function MethodSampleDisplayWorkspace({
       </Typography>
       {stale && <Alert severity="warning">当前样品模板已变化。请取消并重新打开格式设置。</Alert>}
       {notice && <Alert severity="info">{notice}</Alert>}
-      {invalid && <Alert severity="error" action={<Button size="small" color="inherit" onClick={() => {
-        if (selected === invalid.columnId && activePane === 'columns') digitsRef.current?.focus();
-        else { focusDigits.current = true; inspectColumn(invalid.columnId); }
-      }}>定位位数</Button>}>
-        {definitions.get(invalid.columnId)?.title ?? '列'}的位数设置无效。
-      </Alert>}
-      {replicateError && activePane === 'columns' && <Alert severity="error"
-        action={<Button size="small" color="inherit" disabled={stale} onClick={() => {
-          endColumnDrag();
-          focusReplicates.current = true;
-          setPane('settings');
-        }}>定位重复次数</Button>}>{replicateErrorText}</Alert>}
     </Stack>
     <Box sx={{ flex: 1, minHeight: 0 }}>
       <Group orientation="horizontal">
@@ -265,9 +261,10 @@ export function MethodSampleDisplayWorkspace({
         </Panel>
         <Separator className="wb-splitter" aria-label="调整表格预览和列设置宽度" />
         <Panel defaultSize="320px" minSize="240px" maxSize="480px">
-          <Stack spacing={1.25} component="aside" aria-label={hasSettings ? "样品表格式设置" : "列显示设置"}
-            sx={{ p: 'var(--wb-inset)', height: '100%', overflow: 'auto', bgcolor: 'var(--wb-subtle)' }}>
-            {hasSettings && <Tabs value={activePane} variant="fullWidth" sx={{ minHeight: 38, '& .MuiTab-root': { minHeight: 38 } }}
+          <Stack spacing={1} component="aside" aria-label={hasSettings ? "样品表格式设置" : "列显示设置"}
+            sx={{ p: 'var(--wb-inset)', height: '100%', overflow: 'auto', bgcolor: 'var(--wb-surface)' }}>
+            {hasSettings && <Tabs value={activePane} variant="fullWidth"
+              sx={{ minHeight: 'var(--wb-panel-header)', '& .MuiTab-root': { minHeight: 'var(--wb-panel-header)', py: 0 } }}
               onChange={(_, next: 'settings' | 'columns') => {
               if (next === 'settings') endColumnDrag();
               setPane(next);
@@ -275,6 +272,18 @@ export function MethodSampleDisplayWorkspace({
               <Tab value="settings" label="表格设置" id={paneId + '-settings-tab'} aria-controls={paneId + '-settings'} />
               <Tab value="columns" label="列" id={paneId + '-columns-tab'} aria-controls={paneId + '-columns'} />
             </Tabs>}
+            {invalid && <Alert severity="error" icon={false} action={<Button size="small" color="inherit" onClick={() => {
+              if (selected === invalid.columnId && activePane === 'columns') digitsRef.current?.focus();
+              else { focusDigits.current = true; inspectColumn(invalid.columnId); }
+            }}>定位位数</Button>}>
+              {definitions.get(invalid.columnId)?.title ?? '列'}的位数设置无效。
+            </Alert>}
+            {replicateError && activePane === 'columns' && <Alert severity="error"
+              action={<Button size="small" color="inherit" disabled={stale} onClick={() => {
+                endColumnDrag();
+                focusReplicates.current = true;
+                setPane('settings');
+              }}>定位重复次数</Button>}>{replicateErrorText}</Alert>}
             {hasSettings && <Box role="tabpanel" id={paneId + '-settings'} aria-labelledby={paneId + '-settings-tab'}
               hidden={activePane !== 'settings'}>
               <Stack spacing={1.25}>
@@ -312,16 +321,18 @@ export function MethodSampleDisplayWorkspace({
             </Box>}
             <Box role={hasSettings ? 'tabpanel' : undefined} id={hasSettings ? paneId + '-columns' : undefined}
               aria-labelledby={hasSettings ? paneId + '-columns-tab' : undefined} hidden={activePane !== 'columns'}>
-            <Stack spacing={1.25}>
-            <Typography variant="h2">列显示设置</Typography>
-            <TextField select label="列" size="small" value={selected} disabled={stale}
-              onChange={(event) => setSelected(event.target.value)}>
-              {draft.map((item) => <MenuItem value={item.columnId} key={item.columnId}>
-                {definitions.get(item.columnId)?.title ?? item.columnId}{item.hidden ? '（已隐藏）' : ''}
-              </MenuItem>)}
-            </TextField>
+            <Stack spacing={1}>
+            <Stack direction="row" role="group" aria-label="列操作" spacing={0.5}>
+              <IconButton aria-label="上移列" title="上移列" disabled={!canMove(slot, slot - 1)} onClick={() => move(slot, slot - 1)}>
+                <ArrowUpwardIcon sx={{ fontSize: 'var(--wb-toolbar-icon)' }} />
+              </IconButton>
+              <IconButton aria-label="下移列" title="下移列" disabled={!canMove(slot, slot + 1)} onClick={() => move(slot, slot + 1)}>
+                <ArrowDownwardIcon sx={{ fontSize: 'var(--wb-toolbar-icon)' }} />
+              </IconButton>
+            </Stack>
             <Box component="ol" aria-label="列顺序" sx={{
-              display: 'grid', gap: 0.25, maxHeight: 184, overflow: 'auto', listStyle: 'none', m: 0, p: 0.25,
+              maxHeight: 'calc(8 * var(--wb-control, 30px) + 2px)', overflow: 'auto', listStyle: 'none',
+              m: 0, p: 0, border: '1px solid var(--wb-rule)',
             }}>
               {draft.map(({ columnId, hidden }, index) => {
                 const movable = !readOnly && !stale && index >= firstMovableSlot;
@@ -329,7 +340,8 @@ export function MethodSampleDisplayWorkspace({
                 const columnTitle = column?.title ?? columnId;
                 const required = !!column && requiredDisplayColumn(column);
                 const dragSource = () => draft.findIndex((item) => item.columnId === draggedColumn.current);
-                return <Stack component="li" key={columnId} data-format-column={columnId} direction="row" spacing={0.5}
+                return <Stack component="li" key={columnId} data-format-column={columnId}
+                  ref={columnId === selected ? selectedRowRef : undefined} direction="row" spacing={0.5}
                   onDragOver={(event) => {
                     if (!active || !canMove(dragSource(), index) || !event.dataTransfer.types.includes(COLUMN_DRAG_MIME)) return;
                     event.preventDefault();
@@ -347,41 +359,46 @@ export function MethodSampleDisplayWorkspace({
                     move(dragSource(), index);
                     endColumnDrag();
                   }}
-                  sx={{ px: 0.5, minHeight: 24, alignItems: 'center', borderRadius: 1, overflowWrap: 'anywhere',
+                  sx={{ px: 0.5, minHeight: 'var(--wb-control, 30px)', alignItems: 'center', overflowWrap: 'anywhere',
                     bgcolor: columnId === selected ? 'action.selected' : undefined,
                     boxShadow: columnId === dropColumn ? 'inset 0 0 0 1px var(--wb-accent)' : undefined }}>
                   <Box component="span" aria-hidden="true" sx={{ minWidth: 18, display: 'flex' }}>
-                    {movable && <Box component="span" draggable title="拖动列以调整顺序" sx={{ display: 'flex', cursor: 'grab' }}
+                    {movable ? <Box component="span" draggable title="拖动列以调整顺序" sx={{ display: 'flex', cursor: 'grab' }}
                       onDragStart={(event) => {
                         if (!active || !movable) { event.preventDefault(); return; }
                         draggedColumn.current = columnId;
                         event.dataTransfer.effectAllowed = 'move';
                         event.dataTransfer.setData(COLUMN_DRAG_MIME, columnId);
                       }} onDragEnd={endColumnDrag}>
-                      <DragIndicatorIcon sx={{ fontSize: 18, color: 'text.secondary' }} />
-                    </Box>}
+                      <DragIndicatorIcon sx={{ fontSize: 'var(--wb-toolbar-icon)', color: 'text.secondary' }} />
+                    </Box> : <LockOutlinedIcon sx={{ fontSize: 'var(--wb-toolbar-icon)', color: 'text.secondary' }} />}
                   </Box>
                   <Checkbox size="small" checked={!hidden}
                     disabled={!active || readOnly || stale || !column || required}
                     title={required ? '必需列不能隐藏' : undefined}
                     slotProps={{ input: { 'aria-label': `显示${columnTitle}`,
                       'aria-description': required ? '必需列不能隐藏' : undefined } }}
-                    onChange={(_, visible) => change({ hidden: !visible }, columnId)} sx={{ p: 0.5 }} />
-                  <Button type="button" size="small" variant="text" color="inherit"
-                    aria-pressed={columnId === selected} disabled={!active || stale} onClick={() => setSelected(columnId)}
+                    onChange={(_, visible) => change({ hidden: !visible }, columnId)} sx={{ px: 0.5, py: 0.25 }} />
+                  <Button type="button" size="small" variant="text" color={columnId === selected ? 'primary' : 'inherit'}
+                    aria-pressed={columnId === selected} aria-description={required ? '必需列不能隐藏' : undefined}
+                    disabled={!active || stale} onClick={() => setSelected(columnId)}
                     sx={{ flex: 1, minWidth: 0, minHeight: 24, p: 0, justifyContent: 'flex-start', textAlign: 'left',
                       typography: 'body2', textTransform: 'none',
                       '&.Mui-focusVisible': { outline: '2px solid var(--wb-accent)', outlineOffset: -2 } }}>
                     {columnTitle}{hidden ? '（已隐藏）' : ''}
                   </Button>
+                  {required && <Typography aria-hidden="true" variant="caption" color="text.secondary"
+                    sx={{ flexShrink: 0, pr: 0.5 }}>必需</Typography>}
                 </Stack>;
               })}
             </Box>
-            {current && definition && <>
-              <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                <Button variant="outlined" size="small" disabled={!canMove(slot, slot - 1)} onClick={() => move(slot, slot - 1)}>上移列</Button>
-                <Button variant="outlined" size="small" disabled={!canMove(slot, slot + 1)} onClick={() => move(slot, slot + 1)}>下移列</Button>
-                <Typography variant="caption" color="text.secondary">{slot + 1} / {draft.length}</Typography>
+            {current && definition && <Stack component="section" aria-labelledby={paneId + '-properties'}
+              sx={{ gap: 'var(--wb-form-gap)' }}>
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'baseline', justifyContent: 'space-between' }}>
+                <Typography variant="h3" id={paneId + '-properties'} sx={{ flexShrink: 0 }}>列属性</Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere', textAlign: 'end' }}>
+                  {definition.title}{definition.unit && ` (${definition.unit})`}
+                </Typography>
               </Stack>
               {definition.numeric && <>
                 <TextField select label="数字格式" size="small" value={current.mode} disabled={readOnly || stale}
@@ -400,7 +417,7 @@ export function MethodSampleDisplayWorkspace({
                   helperText={`示例原值：${NUMBER_FORMAT_EXAMPLE}（非样品数据）`}
                   slotProps={{ input: { readOnly: true } }} />
               </>}
-            </>}
+            </Stack>}
             </Stack>
             </Box>
           </Stack>

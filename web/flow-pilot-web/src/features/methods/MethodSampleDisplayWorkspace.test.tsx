@@ -14,8 +14,16 @@ function fixture() {
   };
 }
 
+function columnList() {
+  return screen.getByRole('list', { name: '列顺序' });
+}
+
 function columnRows() {
-  return within(screen.getByRole('list', { name: '列顺序' })).getAllByRole('listitem');
+  return within(columnList()).getAllByRole('listitem');
+}
+
+function columnButton(name: string) {
+  return within(columnList()).getByRole('button', { name });
 }
 
 function dragColumn(from: string) {
@@ -408,7 +416,7 @@ describe('Format Table workspace', () => {
     render(<MethodSampleDisplayWorkspace {...props} initialColumnId="concentration"
       preparation={{ concentrationUnit: 'mg/mL' }} />);
     expect(screen.getByRole('tab', { name: '列' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('combobox', { name: '列' })).toHaveTextContent('浓度');
+    expect(columnButton('浓度')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.queryByRole('combobox', { name: '制备方式' })).toBeNull();
     expect(props.onDirty).not.toHaveBeenCalled();
   });
@@ -434,6 +442,30 @@ describe('Format Table workspace', () => {
     expect(props.onApply).toHaveBeenCalledExactlyOnceWith(undefined, 'DissolvedAndDilution');
   });
 
+  it('groups operations, the only column picker, and properties in that order with visible required markers', async () => {
+    const user = userEvent.setup();
+    render(<MethodSampleDisplayWorkspace {...fixture()} initialColumnId="sampleId" />);
+    const columns = screen.getByRole('tabpanel', { name: '列' });
+    const operations = within(columns).getByRole('group', { name: '列操作' });
+    const list = columnList();
+    expect(within(columns).queryByRole('combobox', { name: '列' })).toBeNull();
+    expect(operations.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(operations).getByRole('button', { name: '上移列' })).toBeDisabled();
+    for (const id of ['sampleId', 'type']) {
+      const anchor = columnRows().find((row) => row.dataset.formatColumn === id)!;
+      expect(within(anchor).getByText('必需')).toBeVisible();
+      expect(within(anchor).getByRole('checkbox')).toBeDisabled();
+      expect(within(anchor).getByRole('button')).toHaveAccessibleDescription('必需列不能隐藏');
+    }
+    const factor = columnButton('因子');
+    factor.focus();
+    await user.keyboard('{Enter}');
+    const properties = within(columns).getByRole('region', { name: '列属性' });
+    expect(list.compareDocumentPosition(properties) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(factor).toHaveAttribute('aria-pressed', 'true');
+    expect(within(properties).getByRole('combobox', { name: '数字格式' })).toBeVisible();
+  });
+
   it('keeps a numeric setting local and locates its invalid field across column selection', async () => {
     const user = userEvent.setup();
     const props = fixture();
@@ -447,17 +479,21 @@ describe('Format Table workspace', () => {
       fireEvent.keyDown(screen.getByRole('combobox', { name }), { key: 'ArrowDown' });
       await user.click(await screen.findByRole('option', { name: option }));
     };
-    await select('列', '因子');
+    await user.click(columnButton('因子'));
     await select('数字格式', '小数位数');
     const digits = () => screen.getByRole('textbox', { name: '小数位数' });
     fireEvent.change(digits(), { target: { value: '10' } });
     expect(digits()).toHaveValue('10');
-    await select('列', '备注');
+    await user.click(columnButton('备注'));
     expect(screen.getByRole('button', { name: '应用格式' })).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: '定位位数' }));
+    const settings = screen.getByRole('complementary', { name: '样品表格式设置' });
+    const feedback = within(settings).getByRole('alert');
+    expect(feedback).toHaveTextContent('因子的位数设置无效');
+    await user.click(within(feedback).getByRole('button', { name: '定位位数' }));
     expect(digits()).toHaveFocus();
     expect(digits()).toHaveValue('10');
     fireEvent.change(digits(), { target: { value: '2' } });
+    expect(within(settings).queryByRole('alert')).toBeNull();
     expect(within(screen.getByLabelText('样品表显示预览')).getByRole('grid')).toBeVisible();
     expect(screen.getByRole('button', { name: '应用格式' })).toBeEnabled();
     expect(props.template.rows[0]?.factor).toBe('0.0250050000010000');
@@ -479,7 +515,7 @@ describe('Format Table workspace', () => {
       await user.click(await screen.findByRole('option', { name: value }));
     };
     expect(screen.queryByRole('textbox', { name: '格式示例' })).toBeNull();
-    await select('列', '因子');
+    await user.click(columnButton('因子'));
     const example = screen.getByRole('textbox', { name: '格式示例' });
     expect(example).toHaveValue('123.45678');
     expect(example).toHaveAttribute('readonly');
@@ -538,10 +574,7 @@ describe('Format Table workspace', () => {
     render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" template={{ ...props.template, columns: [custom] }} cellSlots={[1]} />);
     const up = screen.getByRole('button', { name: '上移列' });
     const down = screen.getByRole('button', { name: '下移列' });
-    const select = async (name: string) => {
-      fireEvent.keyDown(screen.getByRole('combobox', { name: '列' }), { key: 'ArrowDown' });
-      await user.click(await screen.findByRole('option', { name }));
-    };
+    const select = (name: string) => user.click(columnButton(name));
     expect(up).toBeDisabled();
     expect(down).toBeDisabled();
     await select('类型');
@@ -570,10 +603,7 @@ describe('Format Table workspace', () => {
     const stored = JSON.stringify(template);
     const view = render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" template={template} />);
     const apply = () => screen.getByRole('button', { name: '应用格式' });
-    const select = async (name: string) => {
-      fireEvent.keyDown(screen.getByRole('combobox', { name: '列' }), { key: 'ArrowDown' });
-      await user.click(await screen.findByRole('option', { name }));
-    };
+    const select = (name: string) => user.click(columnButton(name));
     expect(apply()).toBeDisabled();
     await select('类型');
     expect(screen.getByRole('button', { name: '上移列' })).toBeEnabled();
@@ -596,8 +626,7 @@ describe('Format Table workspace', () => {
     const props = fixture();
     const page = render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" />);
     const apply = () => screen.getByRole('button', { name: '应用格式' });
-    fireEvent.keyDown(screen.getByRole('combobox', { name: '列' }), { key: 'ArrowDown' });
-    await user.click(await screen.findByRole('option', { name: '说明' }));
+    await user.click(columnButton('说明'));
     await user.click(screen.getByRole('button', { name: '下移列' }));
     expect(apply()).toBeEnabled();
     page.rerender(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" active={false} />);
