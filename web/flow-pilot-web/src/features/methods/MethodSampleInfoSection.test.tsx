@@ -919,3 +919,36 @@ it('rejects manual paste if row targets change while the dialog is open', async 
     ]);
   } finally { clipboard.mockRestore(); }
 });
+
+it('focuses Format Table button or sample section root when locating displayColumn or replicates issues', () => {
+  const replicatesLocate = {
+    path: `${SAMPLE_PATH}.replicatesPerSample`,
+    target: { kind: 'replicates' as const, id: 'replicatesPerSample', field: 'replicatesPerSample' },
+  };
+  const displayLocate = {
+    path: `${SAMPLE_PATH}.display.columns[0].digits`,
+    target: { kind: 'displayColumn' as const, id: 'sampleId', field: 'digits' },
+  };
+
+  const ui = render(
+    <MethodSampleInfoSection
+      methodType="Scan"
+      value={EMPTY_SAMPLE_TEMPLATE}
+      onChange={vi.fn()}
+      onOpenFormat={vi.fn()}
+      locate={replicatesLocate}
+    />,
+  );
+  expect(screen.getByRole('button', { name: 'Format Table' })).toHaveFocus();
+
+  ui.rerender(
+    <MethodSampleInfoSection
+      methodType="Scan"
+      value={EMPTY_SAMPLE_TEMPLATE}
+      onChange={undefined}
+      onOpenFormat={undefined}
+      locate={displayLocate}
+    />,
+  );
+  expect(screen.getByLabelText('冻结的样品信息')).toHaveFocus();
+});

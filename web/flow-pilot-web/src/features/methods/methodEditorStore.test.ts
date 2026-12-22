@@ -4037,4 +4037,41 @@ describe('Slice 20a conflict precision and pending command error handling', () =
     expect(saveAsPosts[1]!.body?.requestId).toBe(saveAsPosts[0]!.body?.requestId);
     expect(saveAsPosts[1]!.body?.name).toBe('原始另存');
   });
+
+  it('short-circuits saveDraft, publish, edits, and openFormatTable for archived methods with zero write calls', async () => {
+    const archived = makeMethodDetail({
+      archivedAtUtc: '2026-12-20T01:00:00Z',
+    });
+    const saveDraft = vi.fn<MethodApiClient['saveDraft']>();
+    const publish = vi.fn<MethodApiClient['publish']>();
+    const validate = vi.fn<MethodApiClient['validate']>();
+    const create = vi.fn<MethodApiClient['create']>();
+    const controller = createMethodEditorController(archived.methodId, {
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+      getMethod: vi.fn(async () => archived),
+      create,
+      list: vi.fn(),
+      saveDraft,
+      validate,
+      publish,
+      listRevisions: vi.fn(),
+      getRevision: vi.fn(),
+    });
+    await controller.load();
+
+    controller.setField('name', 'Attempted rename');
+    expect(controller.store.getState().fields.name).toBe(archived.name);
+    expect(controller.openFormatTable()).toBe(false);
+
+    expect(await controller.saveDraft()).toBe(false);
+    expect(controller.store.getState().actionError).toMatch(/已归档/);
+
+    expect(await controller.publish()).toBeNull();
+    expect(controller.store.getState().actionError).toMatch(/已归档/);
+
+    expect(saveDraft).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
+    expect(validate).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
 });

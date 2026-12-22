@@ -1822,4 +1822,214 @@ describe('Method Library and Editor Workspaces', () => {
     expect(await within(revPanel).findByText('透射率 (%T)')).toBeInTheDocument();
     expect(within(revPanel).getByText(/Scan · Lambda 35 Peak/)).toBeInTheDocument();
   }, 20_000);
+
+  it('renders archived methods as read-only while keeping version history accessible (#46)', async () => {
+    const user = userEvent.setup();
+    const params: MpWavelengthScanParameters = {
+      startWavelengthNm: 600, endWavelengthNm: 400, intervalNm: 1, scanSpeedCode: 7,
+      measurementMode: 'Absorbance', slitBandwidthNm: 2, uvLampEnabled: true,
+      visibleLampEnabled: true, lampSwitchWavelengthNm: 340,
+    };
+    const revSummary = {
+      revisionId: 'rev-1',
+      methodId: 'archived-1',
+      methodCode: 'M-ARC',
+      methodName: '已归档方法',
+      acquisitionType: 'MpWavelengthScan' as const,
+      methodType: 'Scan' as const,
+      revisionNumber: 1,
+      draftVersion: 1,
+      parameters: params,
+      effectiveLampSwitchWavelengthNm: 340,
+      expectedPointCount: 201,
+      scanSpeedNmPerMin: 480,
+      resultUnit: 'A',
+      publishedAtUtc: '2026-12-07T08:11:00Z',
+    };
+    const archivedMethod: ScanMethodDetail = {
+      methodId: 'archived-1',
+      methodCode: 'M-ARC',
+      name: '已归档方法',
+      description: '归档说明',
+      acquisitionType: 'MpWavelengthScan',
+      methodType: 'Scan',
+      folderId: null,
+      draftVersion: 1,
+      configuration: scanConfiguration(params),
+      effectiveLampSwitchWavelengthNm: 340,
+      hasUnpublishedChanges: false,
+      latestPublishedRevision: revSummary,
+      revisions: [revSummary],
+      archivedAtUtc: '2026-12-20T01:00:00Z',
+      createdAtUtc: '2026-12-07T08:00:00Z',
+      updatedAtUtc: '2026-12-20T01:00:00Z',
+    };
+    const { api, revisions } = createFakeMethodServer([archivedMethod]);
+    revisions.set('rev-1', {
+      ...revSummary,
+      methodDescription: '归档说明',
+      semanticDigest: 'digest-1',
+      publication: {
+        configuration: structuredClone(archivedMethod.configuration),
+        scanSpeedNmPerMin: 480,
+        resultUnit: 'A',
+        capabilityVersion: 'fixture-frozen-capabilities',
+        validationVersion: 'fixture-frozen-validation',
+        processingAlgorithmVersion: null,
+        resourceReferences: [],
+        publishedBy: 'fixture-operator',
+      },
+    });
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+    await user.click(screen.getByRole('button', { name: '打开 方法库' }));
+    await user.click(await screen.findByRole('button', { name: '打开 已归档方法' }));
+    const editor = within(await screen.findByRole('tabpanel', { name: '已归档方法' }));
+
+    expect(editor.getByRole('status')).toHaveTextContent('已归档（只读）');
+    expect(editor.getByRole('textbox', { name: /方法名称/ })).toBeDisabled();
+    expect(editor.getByRole('textbox', { name: /方法说明/ })).toBeDisabled();
+    expect(editor.getByRole('button', { name: '保存草稿' })).toBeDisabled();
+    expect(editor.getByRole('button', { name: '发布' })).toBeDisabled();
+    expect(editor.getByRole('button', { name: '另存为' })).toBeDisabled();
+
+    const nav = within(editor.getByRole('navigation', { name: '方法配置分区' }));
+    await user.click(nav.getByRole('button', { name: '采集' }));
+    expect(editor.getByRole('textbox', { name: /起始波长/ })).toBeDisabled();
+
+    await user.click(nav.getByRole('button', { name: '样品信息' }));
+    expect(editor.getByRole('heading', { name: '冻结的样品信息' })).toBeVisible();
+    expect(editor.queryByRole('button', { name: 'Format Table' })).not.toBeInTheDocument();
+
+    await user.click(nav.getByRole('button', { name: /^版本历史/ }));
+    const viewRevBtn = await editor.findByRole('button', { name: '查看 V1 只读修订' });
+    expect(viewRevBtn).toBeEnabled();
+    await user.click(viewRevBtn);
+    expect(await within(screen.getByRole('tabpanel')).findByText(/Scan · Lambda 35 Peak/)).toBeInTheDocument();
+
+    expect(api.saveDraft).not.toHaveBeenCalled();
+    expect(api.publish).not.toHaveBeenCalled();
+    expect(api.create).not.toHaveBeenCalled();
+  }, 20_000);
+
+  it('passes methodType to EquationTextDialog so Scan equations show Processing (#43)', async () => {
+    const user = userEvent.setup();
+    const params: MpWavelengthScanParameters = {
+      startWavelengthNm: 600, endWavelengthNm: 400, intervalNm: 1, scanSpeedCode: 7,
+      measurementMode: 'Absorbance', slitBandwidthNm: 2, uvLampEnabled: true,
+      visibleLampEnabled: true, lampSwitchWavelengthNm: 340,
+    };
+    const method: ScanMethodDetail = {
+      methodId: 'eq-1',
+      methodCode: 'M-EQ1',
+      name: '公式链方法',
+      description: null,
+      acquisitionType: 'MpWavelengthScan',
+      methodType: 'Scan',
+      folderId: null,
+      draftVersion: 1,
+      configuration: {
+        ...scanConfiguration(params),
+        processing: {
+          preProcessChain: [{
+            id: 'step-eq-1',
+            type: 'Equation',
+            name: 'Custom Eq',
+            enabled: true,
+            dependsOn: [],
+            parameters: { variableName: 'EqOut' },
+            equation: { kind: 'Formula', text: '1 + 2', operands: [] },
+          }],
+          postProcessChain: [],
+        },
+      },
+      effectiveLampSwitchWavelengthNm: 340,
+      hasUnpublishedChanges: true,
+      latestPublishedRevision: null,
+      revisions: [],
+      createdAtUtc: '2026-12-07T08:00:00Z',
+      updatedAtUtc: '2026-12-07T08:00:00Z',
+    };
+    const { api } = createFakeMethodServer([method]);
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+    await user.click(screen.getByRole('button', { name: '打开 方法库' }));
+    await user.click(await screen.findByRole('button', { name: '打开 公式链方法' }));
+    const editor = within(await screen.findByRole('tabpanel', { name: '公式链方法' }));
+    const nav = within(editor.getByRole('navigation', { name: '方法配置分区' }));
+    await user.click(nav.getByRole('button', { name: 'Processing' }));
+    await user.click(await editor.findByRole('button', { name: 'Edit Formula separately' }));
+
+    const dialog = within(await screen.findByRole('dialog', { name: /Equation Studio/i }));
+    expect(dialog.getByText('Processing')).toBeInTheDocument();
+    expect(dialog.queryByText('Pre-Processing')).not.toBeInTheDocument();
+  }, 20_000);
+
+  it('opens Format Table when locating displayColumn or replicates issues (#19, #45)', async () => {
+    const user = userEvent.setup();
+    const params: MpWavelengthScanParameters = {
+      startWavelengthNm: 600, endWavelengthNm: 400, intervalNm: 1, scanSpeedCode: 7,
+      measurementMode: 'Absorbance', slitBandwidthNm: 2, uvLampEnabled: true,
+      visibleLampEnabled: true, lampSwitchWavelengthNm: 340,
+    };
+    const method: ScanMethodDetail = {
+      methodId: 'fmt-issue-1',
+      methodCode: 'M-FMT',
+      name: '格式问题方法',
+      description: null,
+      acquisitionType: 'MpWavelengthScan',
+      methodType: 'Scan',
+      folderId: null,
+      draftVersion: 1,
+      configuration: {
+        ...scanConfiguration(params),
+        sampleTemplate: {
+          rows: [],
+          columns: [],
+          replicatesPerSample: 2,
+          display: { columns: [{ columnId: 'factor', precisionMode: 'DecimalPlaces', digits: 2 }] },
+        },
+      },
+      effectiveLampSwitchWavelengthNm: 340,
+      hasUnpublishedChanges: true,
+      latestPublishedRevision: null,
+      revisions: [],
+      createdAtUtc: '2026-12-07T08:00:00Z',
+      updatedAtUtc: '2026-12-07T08:00:00Z',
+    };
+    const { api } = createFakeMethodServer([method]);
+    vi.mocked(api.validate).mockResolvedValueOnce({
+      isValid: false,
+      expectedPointCount: 201,
+      effectiveLampSwitchWavelengthNm: 340,
+      issues: [
+        {
+          severity: 'error',
+          field: 'configuration.sampleTemplate.display.columns[0].digits',
+          code: 'InvalidDisplayDigits',
+          message: '显示小数位数无效。',
+        },
+        {
+          severity: 'error',
+          field: 'configuration.sampleTemplate.replicatesPerSample',
+          code: 'InvalidReplicates',
+          message: '重复次数无效。',
+        },
+      ],
+    });
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+    await user.click(screen.getByRole('button', { name: '打开 方法库' }));
+    await user.click(await screen.findByRole('button', { name: '打开 格式问题方法' }));
+    const editor = () => within(screen.getByRole('tabpanel', { name: '格式问题方法' }));
+    await user.click(editor().getByRole('button', { name: '校验' }));
+
+    const inspector = () => within(editor().getByRole('complementary', { name: '方法检查器' }));
+    await user.click(await inspector().findByRole('button', { name: /显示小数位数无效/ }));
+    expect(await editor().findByRole('heading', { name: 'Format Table · 样品表' })).toBeInTheDocument();
+    expect(editor().getByRole('tab', { name: '列' })).toHaveAttribute('aria-selected', 'true');
+
+    await user.click(editor().getByRole('button', { name: '取消' }));
+    await user.click(inspector().getByRole('tab', { name: /^问题 \(/ }));
+    await user.click(await inspector().findByRole('button', { name: /重复次数无效/ }));
+    expect(await editor().findByRole('heading', { name: 'Format Table · 样品表' })).toBeInTheDocument();
+    expect(editor().getByRole('tab', { name: '表格设置' })).toHaveAttribute('aria-selected', 'true');
+  }, 20_000);
 });
