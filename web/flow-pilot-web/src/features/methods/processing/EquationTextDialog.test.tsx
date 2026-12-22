@@ -231,13 +231,35 @@ describe('Function Library inside Equation Studio', () => {
     expect(finish).not.toHaveBeenCalled();
     expect(post).not.toHaveBeenCalled();
   });
+
+  it('completes function prefixes from the single loaded catalog, keeps Escape local, and applies once', async () => {
+    const { user, modal, finish, applied } = fixture('');
+    const input = modal().getByRole<HTMLTextAreaElement>('textbox', { name: 'Formula' });
+    await functions().findByRole('button', { name: 'Sqrt' });
+    await user.click(input);
+    await user.keyboard('sq');
+    expect(modal().getByRole('option', { name: 'Sqrt()', selected: true })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(modal().queryByRole('listbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: /^Equation Studio/ })).toBeVisible();
+    await user.keyboard('{Backspace}q');
+    await user.tab();
+    expect(input).toHaveValue('Sqrt()');
+    expect([input.selectionStart, input.selectionEnd]).toEqual([5, 5]);
+    expect(finish).not.toHaveBeenCalled();
+    await user.click(modal().getByRole('button', { name: 'Apply to draft' }));
+    expect(finish.mock.calls).toEqual([[true]]);
+    expect(applied.mock.calls).toEqual([['Sqrt()']]);
+    expect(get).toHaveBeenCalledExactlyOnceWith('/api/methods/equation-functions', { signal: expect.any(AbortSignal) });
+    expect(post).not.toHaveBeenCalled();
+  });
 });
 
 describe('Equation Studio panels', () => {
   it('keeps one center editor while both rails can be hidden, shown, and searched', async () => {
     const { user, modal, finish } = fixture();
     const editor = modal().getByRole('textbox', { name: 'Formula' });
-    expect(screen.getByRole('dialog', { name: 'Equation Studio · Equation', exact: true })).toBeVisible();
+    expect(screen.getByRole('dialog', { name: 'Equation Studio · Equation' })).toBeVisible();
     expect(modal().getByRole('region', { name: 'Variables' })).toBeVisible();
     expect(modal().getByRole('region', { name: 'Output and results' })).toBeVisible();
     await user.type(modal().getByRole('textbox', { name: 'Search variables' }), 'nothing');
@@ -262,7 +284,7 @@ describe('Equation Studio panels', () => {
       preProcessChain: [{ ...previous, name: 'Earlier reduction' }, current.step] } }));
     const scope = modal();
     const source = within(scope.getByRole('region', { name: 'Method sample columns' }));
-    expect(source.getByRole('button', { name: 'Dose', exact: true })).toBeDisabled();
+    expect(source.getByRole('button', { name: 'Dose' })).toBeDisabled();
     expect(source.getByText('These sample-table fields are not bound to this Formula.')).toBeVisible();
     const earlier = within(scope.getByRole('region', { name: 'Earlier steps' }));
     expect(earlier.getByRole('button', { name: 'Earlier reduction' })).toBeDisabled();
@@ -270,8 +292,8 @@ describe('Equation Studio panels', () => {
     expect(scope.getByRole('region', { name: 'Managed spectra' })).toHaveTextContent('No managed spectrum binding is connected.');
     expect(scope.getByRole('region', { name: 'Favorites' })).toHaveTextContent('Personal Equation favorites are not connected.');
     await user.type(scope.getByRole('textbox', { name: 'Search variables' }), 'Dose');
-    expect(source.getByRole('button', { name: 'Dose', exact: true })).toBeDisabled();
-    expect(source.queryByRole('button', { name: 'Notes', exact: true })).not.toBeInTheDocument();
+    expect(source.getByRole('button', { name: 'Dose' })).toBeDisabled();
+    expect(source.queryByRole('button', { name: 'Notes' })).not.toBeInTheDocument();
     expect(scope.queryByRole('button', { name: 'Insert [Alpha]' })).not.toBeInTheDocument();
     expect(scope.getByRole('textbox', { name: 'Formula' })).toHaveValue('2');
     expect(finish).not.toHaveBeenCalled();

@@ -16,11 +16,12 @@ function argumentCount(min: number, max: number) {
   return min === max ? `${min} ${min === 1 ? 'argument' : 'arguments'}` : `${min}–${max} arguments`;
 }
 
-export function EquationFunctionPicker({ input, text, scope, onInsert, available = true, allowInsert = true, inventoryNote, variant = 'popup' }: {
+export function EquationFunctionPicker({ input, text, scope, onInsert, onCatalogLoaded, available = true, allowInsert = true, inventoryNote, variant = 'popup' }: {
   input: RefObject<HTMLTextAreaElement | null>;
   text: string;
   scope: object;
   onInsert: (text: string) => void;
+  onCatalogLoaded?: (functions: Catalog['functions']) => void;
   available?: boolean;
   allowInsert?: boolean;
   inventoryNote?: ReactNode;
@@ -36,6 +37,8 @@ export function EquationFunctionPicker({ input, text, scope, onInsert, available
   const [catalog, setCatalog] = useState<Catalog>();
   const [catalogError, setCatalogError] = useState('');
   const catalogRequest = useRef<AbortController | null>(null);
+  const onCatalogLoadedRef = useRef(onCatalogLoaded);
+  onCatalogLoadedRef.current = onCatalogLoaded;
   const insertedCaret = useRef<{ field: HTMLTextAreaElement; text: string; caret: number } | undefined>(undefined);
 
   useLayoutEffect(() => () => {
@@ -75,7 +78,11 @@ export function EquationFunctionPicker({ input, text, scope, onInsert, available
     setCatalogError('');
     try {
       const { data } = await api.GET('/api/methods/equation-functions', { signal: request.signal });
-      if (!request.signal.aborted) setCatalog(requireData(data));
+      if (!request.signal.aborted) {
+        const loaded = requireData(data);
+        setCatalog(loaded);
+        onCatalogLoadedRef.current?.(loaded.functions);
+      }
     } catch (error) {
       if (!request.signal.aborted) setCatalogError(error instanceof Error ? error.message : 'Could not load the function catalog.');
     }

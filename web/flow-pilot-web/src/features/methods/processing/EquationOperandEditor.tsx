@@ -2,19 +2,23 @@ import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefO
 import { List, ListItemButton, Paper, TextField } from '@mui/material';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
 import { typography } from '../../../shared/tokens/designTokens';
+import type { components } from '../../../infrastructure/http/generated/schema';
+import { functionCompletions } from './equationFunctionInsertion';
 import {
-  maxMethodFormulaLength, operandBracketEdit, operandCompletions, type FormulaRange, type FormulaReplacement,
+  isInsideOperandToken, maxMethodFormulaLength, operandBracketEdit, operandCompletions, type FormulaRange, type FormulaReplacement,
 } from './equationOperandCompletion';
 
+type CatalogFunction = components['schemas']['EquationFunctionCapability'];
 type CompletionSession = { source: string; range: FormulaRange; choice: number };
 
 function readRange(field: HTMLTextAreaElement): FormulaRange {
   return { start: field.selectionStart, end: field.selectionEnd };
 }
 
-export function EquationOperandEditor({ text, operands, fieldError, errorDescriptionId, input, onChange, rows = 3, disabled = false, autoFocus = false }: {
+export function EquationOperandEditor({ text, operands, functions, fieldError, errorDescriptionId, input, onChange, rows = 3, disabled = false, autoFocus = false }: {
   text: string;
   operands: readonly { name: string }[];
+  functions?: readonly CatalogFunction[];
   fieldError?: string;
   errorDescriptionId?: string;
   input: RefObject<HTMLTextAreaElement | null>;
@@ -28,7 +32,9 @@ export function EquationOperandEditor({ text, operands, fieldError, errorDescrip
   const composing = useRef(false);
   const listId = useId();
   const visibleSession = !disabled && session?.source === text ? session : undefined;
-  const choices = visibleSession ? operandCompletions(text, visibleSession.range, operands.map(({ name }) => name)) : [];
+  const choices = !visibleSession ? [] : isInsideOperandToken(text, visibleSession.range)
+    ? operandCompletions(text, visibleSession.range, operands.map(({ name }) => name))
+    : functions ? functionCompletions(text, visibleSession.range, functions) : [];
   const activeChoice = Math.min(visibleSession?.choice ?? 0, choices.length - 1);
 
   useLayoutEffect(() => {

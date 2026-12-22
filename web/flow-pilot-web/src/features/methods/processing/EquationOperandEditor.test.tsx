@@ -3,15 +3,27 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { EquationOperandEditor } from './EquationOperandEditor';
+import type { components } from '../../../infrastructure/http/generated/schema';
 
-function renderEditor(initial = '') {
+const catalogFunctions: components['schemas']['EquationFunctionCapability'][] = [
+  { name: 'Sqrt', category: 'Math & Trig', spectrumUvMinArguments: 1, spectrumUvMaxArguments: 1,
+    previewMaxArguments: 1, previewSignature: 'Sqrt(x)', supportsOfflinePreview: true },
+  { name: 'Sqr', category: 'Math & Trig', spectrumUvMinArguments: 1, spectrumUvMaxArguments: 1,
+    previewMaxArguments: 1, supportsOfflinePreview: true },
+  { name: 'Min', category: 'Math & Trig', spectrumUvMinArguments: 2, spectrumUvMaxArguments: 16,
+    previewMaxArguments: 16, supportsOfflinePreview: true },
+  { name: 'PeakX', category: 'Spectroscopy', spectrumUvMinArguments: 1, spectrumUvMaxArguments: 7,
+    previewMaxArguments: null, supportsOfflinePreview: false },
+];
+
+function renderEditor(initial = '', functions?: components['schemas']['EquationFunctionCapability'][]) {
   const changed = vi.fn();
   const forwarded = vi.fn();
   function Fixture() {
     const [text, setText] = useState(initial);
     const input = useRef<HTMLTextAreaElement>(null);
     return <div onKeyDown={forwarded}>
-      <EquationOperandEditor text={text} operands={[{ name: 'Alpha' }, { name: 'Beta' }]} input={input}
+      <EquationOperandEditor text={text} operands={[{ name: 'Alpha' }, { name: 'Beta' }]} functions={functions} input={input}
         onChange={(next) => { setText(next); changed(next); }} />
       <button>Next field</button>
     </div>;
@@ -101,5 +113,48 @@ describe('Equation Formula completion', () => {
     await user.tab();
     expect(field.value).toBe('[unknown]');
     expect(screen.getByRole('button', { name: 'Next field' })).toHaveFocus();
+  });
+
+  it('completes function prefixes with Arrow/Tab/Enter, keeps caret inside (), and ignores open bracket tokens', async () => {
+    const { field, user, changed, forwarded } = renderEditor('', catalogFunctions);
+    await user.click(field);
+    await user.keyboard('sq');
+    const choices = screen.getByRole('listbox', { name: 'Formula input completions' });
+    expect(field).toHaveAttribute('aria-controls', choices.id);
+    expect(screen.getAllByRole('option').map((item) => item.textContent)).toEqual(['Sqrt(x)', 'Sqr()']);
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('option', { name: 'Sqr()', selected: true })).toBeInTheDocument();
+    changed.mockClear();
+    await user.tab();
+    expect(changed.mock.calls).toEqual([['Sqr()']]);
+    expect(field).toHaveFocus();
+    expect([field.selectionStart, field.selectionEnd]).toEqual([4, 4]);
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+
+    await user.keyboard('mi');
+    expect(screen.getByRole('option', { name: 'Min(, )', selected: true })).toBeInTheDocument();
+    await user.keyboard('{Enter}');
+    expect(field.value).toBe('Sqr(Min(, ))');
+    expect([field.selectionStart, field.selectionEnd]).toEqual([8, 8]);
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Next field' })).toHaveFocus();
+
+    await user.click(field);
+    field.setSelectionRange(field.value.length, field.value.length);
+    await user.keyboard('+[[sq');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(fireEvent.keyDown(field, { key: 'Tab' })).toBe(true);
+
+    await user.keyboard(']]+sq');
+    expect(screen.getAllByRole('option')).toHaveLength(2);
+    forwarded.mockClear();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(forwarded).not.toHaveBeenCalled();
+
+    fireEvent.compositionStart(field);
+    await user.keyboard('s');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    fireEvent.compositionEnd(field);
   });
 });

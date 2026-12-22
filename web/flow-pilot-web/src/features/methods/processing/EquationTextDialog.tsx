@@ -5,6 +5,7 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider,
   IconButton, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import { Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
+import type { components } from '../../../infrastructure/http/generated/schema';
 import { colors, typography } from '../../../shared/tokens/designTokens';
 import { FormGrid } from '../../../shared/ui/forms/FormLayout';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
@@ -52,6 +53,7 @@ export function EquationTextDialog({ draft, active, sampleColumns, onEdit, onFin
   const [inputsOpen, setInputsOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [insertError, setInsertError] = useState(false);
+  const [catalogFunctions, setCatalogFunctions] = useState<components['schemas']['EquationFunctionCapability'][]>([]);
   const open = active && draft.visible;
   const available = open && !draft.stale && !confirmDiscard;
   const formulaCheck = useEquationFormulaCheck({ draft, open, available, input });
@@ -280,11 +282,13 @@ export function EquationTextDialog({ draft, active, sampleColumns, onEdit, onFin
               </Button></span>
             </Tooltip>
           </Stack>
-          <EquationOperandEditor text={formulaTextareaValue(text)} input={input} operands={operands} rows={6}
+          <EquationOperandEditor text={formulaTextareaValue(text)} input={input} operands={operands}
+            functions={available ? catalogFunctions : undefined} rows={6}
             autoFocus disabled={draft.stale} errorDescriptionId={errorDescriptionId} onChange={(text) => onEdit({ text })} />
           {insertError && <Alert severity="warning" sx={{ py: 0 }}>The Formula limit is 512 characters.</Alert>}
           <EquationFormulaCheck {...formulaCheck} errorDescriptionId={errorDescriptionId} />
           <EquationFunctionPicker input={input} text={text} scope={draft} available={available} variant="inline"
+            onCatalogLoaded={setCatalogFunctions}
             inventoryNote={<Typography variant="caption" color="text.secondary">
               Buttons insert supported templates. Some functions with no template can still be typed for temporary CSV preview.
             </Typography>} onInsert={(text) => onEdit({ text })} />

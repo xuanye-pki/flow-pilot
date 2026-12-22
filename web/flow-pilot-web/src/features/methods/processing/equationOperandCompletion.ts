@@ -55,13 +55,18 @@ export function firstEquationOperandIssue(operands: EquationOperand[]): Equation
   }
 }
 
-export function operandCompletions(expression: string, { start, end }: FormulaRange, names: readonly string[]): OperandCompletion[] {
-  if (start !== end || start < 0 || end > expression.length) return [];
+export function isInsideOperandToken(expression: string, { start, end }: FormulaRange): boolean {
+  if (start !== end || start < 0 || end > expression.length) return false;
   const before = expression.slice(0, start);
   const opener = before.lastIndexOf('[');
-  if (opener < 0) return [];
+  return opener >= 0 && !invalidNameCharacter.test(before.slice(opener + 1));
+}
+
+export function operandCompletions(expression: string, { start, end }: FormulaRange, names: readonly string[]): OperandCompletion[] {
+  if (!isInsideOperandToken(expression, { start, end })) return [];
+  const before = expression.slice(0, start);
+  const opener = before.lastIndexOf('[');
   const prefix = before.slice(opener + 1);
-  if (invalidNameCharacter.test(prefix)) return [];
 
   // A closing bracket only belongs to this token if no other bracket or line
   // boundary intervenes. Don't swallow a neighbor when the current token is broken.
