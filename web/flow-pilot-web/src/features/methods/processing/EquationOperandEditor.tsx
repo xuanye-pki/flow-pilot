@@ -32,7 +32,8 @@ export function EquationOperandEditor({ text, operands, functions, fieldError, e
   const composing = useRef(false);
   const listId = useId();
   const visibleSession = !disabled && session?.source === text ? session : undefined;
-  const choices = !visibleSession ? [] : isInsideOperandToken(text, visibleSession.range)
+  const operandMode = visibleSession ? isInsideOperandToken(text, visibleSession.range) : false;
+  const choices = !visibleSession ? [] : operandMode
     ? operandCompletions(text, visibleSession.range, operands.map(({ name }) => name))
     : functions ? functionCompletions(text, visibleSession.range, functions) : [];
   const activeChoice = Math.min(visibleSession?.choice ?? 0, choices.length - 1);
@@ -138,7 +139,7 @@ export function EquationOperandEditor({ text, operands, functions, fieldError, e
         onCompositionEnd: () => { composing.current = false; },
       } }} />
     {choices.length > 0 && <Paper variant="outlined" sx={{ borderColor: 'var(--wb-rule-strong)', maxHeight: '12rem', overflowY: 'auto' }}>
-      <List id={listId} role="listbox" aria-label="Formula input completions" dense disablePadding>
+      <List id={listId} role="listbox" aria-label={operandMode ? 'Formula input completions' : 'Formula function completions'} dense disablePadding>
         {choices.map((choice, index) => <ListItemButton key={choice.label} id={`${listId}-${index}`}
           role="option" selected={index === activeChoice} aria-selected={index === activeChoice} tabIndex={-1}
           onMouseDown={(event) => event.preventDefault()} onClick={() => {

@@ -17,6 +17,7 @@ import { EquationFormulaCheck, useEquationFormulaCheck } from './EquationFormula
 import { EquationSpectrumPreview } from './EquationSpectrumPreview';
 import { formulaTextareaOffset, formulaTextareaValue, formulaWireOffset, maxMethodEquationOperands,
   maxMethodFormulaLength, newEquationOperand, operandCompletions, sameEquationOperands } from './equationOperandCompletion';
+import { processingSections } from './processingChains';
 
 const operators = [
   ['+', '+', 'Add'], ['-', '−', 'Subtract'], ['*', '×', 'Multiply'], ['/', '÷', 'Divide'],
@@ -28,9 +29,10 @@ const emptyCell = 'Not inferred';
 
 type ReadOnlySource = { id: string; title: string };
 
-export function EquationTextDialog({ draft, active, sampleColumns, onEdit, onFinish }: {
+export function EquationTextDialog({ draft, active, methodType, sampleColumns, onEdit, onFinish }: {
   draft: EquationTextDraft;
   active: boolean;
+  methodType?: string;
   sampleColumns?: readonly ReadOnlySource[];
   onEdit: (change: EquationTextChange) => void;
   onFinish: (apply: boolean) => void;
@@ -68,9 +70,14 @@ export function EquationTextDialog({ draft, active, sampleColumns, onEdit, onFin
   const filter = query.trim().toLowerCase();
   const matches = (name: string) => name.toLowerCase().includes(filter);
   const variables = operands.filter(({ name }) => matches(name));
+  const chainLabel = (methodType ? processingSections(methodType).find(({ key }) => key === draft.chain)?.label : undefined)
+    ?? (draft.chain === 'preProcessChain' ? 'Pre-Processing' : 'Post-Processing');
   const steps = draft.configuration[draft.chain];
   const stepIndex = steps.findIndex(({ id }) => id === draft.step.id);
-  const earlierSteps = stepIndex > 0 ? steps.slice(0, stepIndex).map(({ id, name }) => ({ id, title: name })) : [];
+  const earlierSteps = stepIndex < 0 ? [] : [
+    ...(draft.chain === 'postProcessChain' ? draft.configuration.preProcessChain : []),
+    ...steps.slice(0, stepIndex),
+  ].map(({ id, name }) => ({ id, title: name }));
   const insertable = new Set(operandCompletions('[', { start: 1, end: 1 }, operands.map(item => item.name)).map(item => item.text));
   const title = name.trim() || draft.step.name || 'Equation';
   const checkResult = formulaCheck.result;
@@ -190,7 +197,7 @@ export function EquationTextDialog({ draft, active, sampleColumns, onEdit, onFin
         display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, minHeight: 42 }}>
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center', minWidth: 0 }}>
           <Typography id={titleId} variant="subtitle2" component="span" noWrap>Equation Studio · {title}</Typography>
-          <Chip size="small" variant="outlined" label={draft.chain === 'preProcessChain' ? 'Pre-Processing' : 'Post-Processing'}
+          <Chip size="small" variant="outlined" label={chainLabel}
             sx={{ height: 20, display: { xs: 'none', sm: 'inline-flex' } }} />
         </Stack>
         <Stack direction="row" spacing={0.5} sx={{ flexShrink: 0 }}>
