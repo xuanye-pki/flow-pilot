@@ -22,6 +22,9 @@ import { typography } from '../../shared/tokens/designTokens';
 import { compareNumberDrafts, shiftDecimal } from '../../shared/ui/inputs/numberDraft';
 import { exactCalibrationNumber, validCalibrationLimit, type CalibrationFields, type CalibrationLimitInput } from './calibrationDraft';
 import type { Lambda35PeakCapabilities } from './methodApi';
+import type { SamplerValue } from './methodAutoSampler';
+import type { SipperValue } from './methodFluidics';
+import type { TemperatureField } from './methodTemperature';
 import { cyclePaths, parseCycleDraft } from './scanCycleDraft';
 import { samplePasteColumns } from './methodSamplePaste';
 import { EMPTY_SAMPLE_TEMPLATE, isQuant } from './methodSampleTemplate';
@@ -90,18 +93,132 @@ function formatLampSwitchValue(fields: MethodFormFields): string {
   return trimmed ? `${trimmed} nm` : '未填写';
 }
 
-function readSipperPumpSpeed(fields: MethodFormFields): string | undefined {
-  const stored = fields.accessories?.sipper?.pumpSpeedRpm;
-  return fields.sipperDrafts?.pumpSpeedRpm ?? fields.sipperDecimalText?.pumpSpeedRpm ?? (stored == null ? undefined : String(stored));
+function readSipperDraftValue(fields: MethodFormFields, field: SipperValue): string | undefined {
+  const stored = fields.accessories?.sipper?.[field];
+  return fields.sipperDrafts?.[field] ?? fields.sipperDecimalText?.[field] ?? (stored == null ? undefined : String(stored));
 }
 
-function samePumpSpeed(left: string | undefined, right: string | undefined): boolean {
+function readSamplerDraftValue(fields: MethodFormFields, field: SamplerValue): string | undefined {
+  const stored = fields.accessories?.legacyAutoSampler?.[field];
+  return fields.samplerDraftInputs?.[field] ?? fields.autoSamplerDecimalText?.[field] ?? (stored == null ? undefined : String(stored));
+}
+
+function readPeltierDraftValue(fields: MethodFormFields, field: TemperatureField): string | undefined {
+  const peltier = fields.accessories?.peltier;
+  const correction = peltier?.ptck?.correction;
+  let stored: number | null | undefined;
+  switch (field) {
+    case 'targetTemperatureC': stored = peltier?.targetTemperatureC; break;
+    case 'ptck.errorRangeC': stored = peltier?.ptck?.errorRangeC; break;
+    case 'ptck.correction.startC': stored = correction?.startC; break;
+    case 'ptck.correction.endC': stored = correction?.endC; break;
+    case 'ptck.correction.intervalC': stored = correction?.intervalC; break;
+    case 'ptck.correction.errorRangeC': stored = correction?.errorRangeC; break;
+    case 'ptck.correction.rateCPerMin': stored = correction?.rateCPerMin; break;
+    case 'ptck.correction.holdMinutes': stored = correction?.holdMinutes; break;
+    case 'ptck.correction.waitMinutes': stored = correction?.waitMinutes; break;
+  }
+  return fields.temperatureDraftInputs?.[field] ?? fields.temperatureDecimalInputs?.[field] ?? (stored == null ? undefined : String(stored));
+}
+
+function sameNumericDraft(left: string | undefined, right: string | undefined): boolean {
   return left === right || (left !== undefined && right !== undefined
     && compareNumberDrafts(left, right, { allowScientificNotation: true }) === 0);
 }
 
-function formatPumpSpeed(value: string | undefined): string {
+function formatAccessoryDraft(value: string | undefined): string {
   return value === undefined ? '—' : value === '' ? '未填写' : value;
+}
+
+function sameAccessoryValue(left: unknown, right: unknown): boolean {
+  const normLeft = left ?? undefined;
+  const normRight = right ?? undefined;
+  if (Array.isArray(normLeft) && Array.isArray(normRight)) {
+    return normLeft.length === normRight.length && normLeft.every((entry, index) => Object.is(entry, normRight[index]));
+  }
+  return Object.is(normLeft, normRight);
+}
+
+function accessoryComparisonRows(versions: [MethodFormFields, MethodFormFields, MethodFormFields]): ConflictComparisonRow[] {
+  const rows: ConflictComparisonRow[] = [];
+  const addValue = (key: string, label: string, select: (f: MethodFormFields) => unknown, numeric = false) => {
+    const [base, server, working] = versions.map(select) as [unknown, unknown, unknown];
+    const serverChanged = !sameAccessoryValue(server, base);
+    const workingChanged = !sameAccessoryValue(working, base);
+    if (!serverChanged && !workingChanged) return;
+    rows.push({
+      key, label, numeric,
+      baseValue: displayValue(base), serverValue: displayValue(server), workingValue: displayValue(working),
+      serverChanged, workingChanged, hasDiff: true,
+    });
+  };
+  const addDraft = (key: string, label: string, select: (f: MethodFormFields) => string | undefined, alwaysEmit = false) => {
+    const [base, server, working] = versions.map(select) as [string | undefined, string | undefined, string | undefined];
+    if (base === undefined && server === undefined && working === undefined) return;
+    const serverChanged = !sameNumericDraft(server, base);
+    const workingChanged = !sameNumericDraft(working, base);
+    if (!alwaysEmit && !serverChanged && !workingChanged) return;
+    rows.push({
+      key, label, numeric: true,
+      baseValue: formatAccessoryDraft(base), serverValue: formatAccessoryDraft(server), workingValue: formatAccessoryDraft(working),
+      serverChanged, workingChanged, hasDiff: serverChanged || workingChanged,
+    });
+  };
+
+  addValue('accessories.linearCellChanger.enabled', 'Cell Changer · 启用', f => f.accessories?.linearCellChanger?.enabled);
+  addValue('accessories.linearCellChanger.slotCount', 'Cell Changer · 槽位数', f => f.accessories?.linearCellChanger?.slotCount, true);
+  addValue('accessories.linearCellChanger.enabledSlots', 'Cell Changer · 启用槽位', f => f.accessories?.linearCellChanger?.enabledSlots);
+  addValue('accessories.linearCellChanger.autozeroEveryCell', 'Cell Changer · 逐槽调零', f => f.accessories?.linearCellChanger?.autozeroEveryCell);
+  addValue('accessories.linearCellChanger.autozeroCell', 'Cell Changer · 调零槽位', f => f.accessories?.linearCellChanger?.autozeroCell, true);
+  addValue('accessories.linearCellChanger.description', 'Cell Changer · 说明', f => f.accessories?.linearCellChanger?.description);
+
+  addValue('accessories.legacyAutoSampler.enabled', 'AutoSampler · 启用', f => f.accessories?.legacyAutoSampler?.enabled);
+  addValue('accessories.legacyAutoSampler.model', 'AutoSampler · 型号', f => f.accessories?.legacyAutoSampler?.model);
+  addValue('accessories.legacyAutoSampler.trayPositions', 'AutoSampler · 托盘位数', f => f.accessories?.legacyAutoSampler?.trayPositions, true);
+  addValue('accessories.legacyAutoSampler.autozeroPosition', 'AutoSampler · 调零位置', f => f.accessories?.legacyAutoSampler?.autozeroPosition, true);
+  addDraft('accessories.legacyAutoSampler.probeDepthMm', 'AutoSampler · 进样针深度 (mm)', f => readSamplerDraftValue(f, 'probeDepthMm'));
+  addValue('accessories.legacyAutoSampler.flush', 'AutoSampler · 进样后冲洗', f => f.accessories?.legacyAutoSampler?.flush);
+  addDraft('accessories.legacyAutoSampler.fillSeconds', 'AutoSampler · 吸样时间 (s)', f => readSamplerDraftValue(f, 'fillSeconds'));
+  addDraft('accessories.legacyAutoSampler.purgeSeconds', 'AutoSampler · 冲洗/归位时间 (s)', f => readSamplerDraftValue(f, 'purgeSeconds'));
+  addDraft('accessories.legacyAutoSampler.delaySeconds', 'AutoSampler · 延迟时间 (s)', f => readSamplerDraftValue(f, 'delaySeconds'));
+  addValue('accessories.legacyAutoSampler.description', 'AutoSampler · 说明', f => f.accessories?.legacyAutoSampler?.description);
+
+  addValue('accessories.peltier.enabled', 'Peltier · 启用', f => f.accessories?.peltier?.enabled);
+  addValue('accessories.peltier.kind', 'Peltier · 控制器类型', f => f.accessories?.peltier?.kind);
+  addDraft('accessories.peltier.targetTemperatureC', 'Peltier · 目标温度 (°C)', f => readPeltierDraftValue(f, 'targetTemperatureC'));
+  addValue('accessories.peltier.description', 'Peltier · 说明', f => f.accessories?.peltier?.description);
+  addValue('accessories.peltier.routine.temperatureControl', 'Peltier · 常规温控', f => f.accessories?.peltier?.routine?.temperatureControl);
+  addValue('accessories.peltier.routine.externalProbe', 'Peltier · 常规外部探头', f => f.accessories?.peltier?.routine?.externalProbe);
+  addDraft('accessories.peltier.ptck.errorRangeC', 'Peltier · PTCK 容差 (°C)', f => readPeltierDraftValue(f, 'ptck.errorRangeC'));
+  addValue('accessories.peltier.ptck.monitor', 'Peltier · PTCK 监测', f => f.accessories?.peltier?.ptck?.monitor);
+  addValue('accessories.peltier.ptck.displayBlock', 'Peltier · PTCK 显示温控块', f => f.accessories?.peltier?.ptck?.displayBlock);
+  addValue('accessories.peltier.ptck.displayProbe1', 'Peltier · PTCK 显示探头 1', f => f.accessories?.peltier?.ptck?.displayProbe1);
+  addValue('accessories.peltier.ptck.displayProbe2', 'Peltier · PTCK 显示探头 2', f => f.accessories?.peltier?.ptck?.displayProbe2);
+  addValue('accessories.peltier.ptck.predicted', 'Peltier · PTCK 预测模式', f => f.accessories?.peltier?.ptck?.predicted);
+  addDraft('accessories.peltier.ptck.correction.startC', 'Peltier · 校准起始温度 (°C)', f => readPeltierDraftValue(f, 'ptck.correction.startC'));
+  addDraft('accessories.peltier.ptck.correction.endC', 'Peltier · 校准结束温度 (°C)', f => readPeltierDraftValue(f, 'ptck.correction.endC'));
+  addDraft('accessories.peltier.ptck.correction.intervalC', 'Peltier · 校准间隔温度 (°C)', f => readPeltierDraftValue(f, 'ptck.correction.intervalC'));
+  addDraft('accessories.peltier.ptck.correction.errorRangeC', 'Peltier · 校准容差 (°C)', f => readPeltierDraftValue(f, 'ptck.correction.errorRangeC'));
+  addValue('accessories.peltier.ptck.correction.probe', 'Peltier · 校准探头', f => f.accessories?.peltier?.ptck?.correction?.probe);
+  addValue('accessories.peltier.ptck.correction.precise', 'Peltier · 校准精确模式', f => f.accessories?.peltier?.ptck?.correction?.precise);
+  addDraft('accessories.peltier.ptck.correction.rateCPerMin', 'Peltier · 校准升温速率 (°C/min)', f => readPeltierDraftValue(f, 'ptck.correction.rateCPerMin'));
+  addDraft('accessories.peltier.ptck.correction.holdMinutes', 'Peltier · 校准保持时间 (min)', f => readPeltierDraftValue(f, 'ptck.correction.holdMinutes'));
+  addDraft('accessories.peltier.ptck.correction.waitMinutes', 'Peltier · 校准等待时间 (min)', f => readPeltierDraftValue(f, 'ptck.correction.waitMinutes'));
+
+  addValue('accessories.sipper.enabled', 'Sipper · 启用', f => f.accessories?.sipper?.enabled);
+  addValue('accessories.sipper.flush', 'Sipper · 进样后冲洗', f => f.accessories?.sipper?.flush);
+  addValue('accessories.sipper.promptBeforeFlushing', 'Sipper · 冲洗前提示', f => f.accessories?.sipper?.promptBeforeFlushing);
+  addDraft('accessories.sipper.fillSeconds', 'Sipper · 吸样时间 (s)', f => readSipperDraftValue(f, 'fillSeconds'));
+  addDraft('accessories.sipper.purgeSeconds', 'Sipper · 冲洗/归位时间 (s)', f => readSipperDraftValue(f, 'purgeSeconds'));
+  addDraft('accessories.sipper.delaySeconds', 'Sipper · 延迟时间 (s)', f => readSipperDraftValue(f, 'delaySeconds'));
+  addDraft('accessories.sipper.pumpSpeedRpm', 'Sipper 泵速 (rpm)', f => readSipperDraftValue(f, 'pumpSpeedRpm'), true);
+  addValue('accessories.sipper.description', 'Sipper · 说明', f => f.accessories?.sipper?.description);
+
+  addValue('accessories.stirrer.enabled', 'Stirrer · 启用', f => f.accessories?.stirrer?.enabled);
+  addValue('accessories.stirrer.speed', 'Stirrer · 转速', f => f.accessories?.stirrer?.speed);
+  addValue('accessories.stirrer.description', 'Stirrer · 说明', f => f.accessories?.stirrer?.description);
+
+  return rows;
 }
 
 type ConflictItem = { id: string; label: string; fields: Record<string, unknown>; defaults?: Record<string, unknown> };
@@ -328,12 +445,14 @@ export function buildConflictComparisonRows(
         f.sampleTemplate?.preparationMode === 'DissolvedSolid' ? '溶解固体' :
         f.sampleTemplate?.preparationMode === 'Concentration' ? '手工浓度（保留制备配置）' : '手工浓度',
     }] : []),
-    ...(localBase.configuration.methodType === 'ScanningQuant' ? [] : localBase.configuration.methodType === 'ThermalDenaturation' ? [{
+    ...([baseFields, serverFields, workingFields].some(f => f.sampleTemplate?.replicatesPerSample != null) ? [{
+      key: 'replicatesPerSample', label: '每样品重复次数', numeric: true,
+      format: (f: MethodFormFields) => f.sampleTemplate?.replicatesPerSample == null
+        ? '—' : String(f.sampleTemplate.replicatesPerSample),
+    }] : []),
+    ...(localBase.configuration.methodType === 'ScanningQuant' || localBase.configuration.methodType === 'WavelengthProgram' || localBase.configuration.methodType === 'WavelengthQuant' ? [] : localBase.configuration.methodType === 'ThermalDenaturation' ? [{
       key: 'thermalWavelength', label: '采集波长', numeric: true,
       format: (f: MethodFormFields) => formatWavelengthValue(f.thermalWavelengthInput ?? ''),
-    }] : (localBase.configuration.methodType === 'WavelengthProgram' || localBase.configuration.methodType === 'WavelengthQuant') ? [{
-      key: 'wavelengths', label: '离散波长',
-      format: (f: MethodFormFields) => f.wavelengthRows?.map(row => row.input.trim() ? `${row.input.trim()} nm` : '—').join(' → ') ?? '—',
     }] : localBase.configuration.methodType === 'TimeDrive' ? [
       { key: 'wavelengthNm', label: '波长 (nm)', format: (f: MethodFormFields) => f.timeDrive?.values.wavelengthNm ?? '—' },
       { key: 'durationSeconds', label: '时长 (s)', format: (f: MethodFormFields) => f.timeDrive?.values.durationSeconds ?? '—' },
@@ -377,10 +496,14 @@ export function buildConflictComparisonRows(
       ['baselineMode', '基线模式'], ['basePoint1Nm', '基线点 1'], ['basePoint2Nm', '基线点 2'],
     ] as const) specs.push({ key, label, format: f => formatOptionalText(f.scanningQuant?.[key] ?? '') });
   } else if (localBase.configuration.methodType === 'WavelengthQuant') {
+    for (const [key, label] of [
+      ['componentName', '分析物名称'], ['concentrationUnit', '浓度单位'],
+      ['ordinateMode', '信号类型'], ['baselineMode', '基线模式'],
+    ] as const) specs.push({ key, label, format: f => formatOptionalText(f.wavelengthQuant?.quant?.[key] ?? '') });
     const boundText = (f: MethodFormFields, id?: string | null) => {
       if (!id) return '—';
       const row = f.wavelengthRows?.find(row => row.id === id);
-      return row ? `${row.input} nm (${id})` : `引用不可用 (${id})`;
+      return row ? `${formatWavelengthValue(row.input)} (${id})` : `引用不可用 (${id})`;
     };
     specs.push({ key: 'analyticalWavelengthId', label: '定量波长绑定',
       format: f => boundText(f, f.wavelengthQuant?.analyticalWavelengthId) });
@@ -393,7 +516,7 @@ export function buildConflictComparisonRows(
     { key: 'use100Baseline', label: '100%T / 0A 基线', format: (f) => formatLampState(f.use100Baseline) },
     { key: 'use0Baseline', label: '0%T 基线', format: (f) => formatLampState(f.use0Baseline) },
   );
-  const rows = specs.map((spec) => {
+  const rows: ConflictComparisonRow[] = specs.map((spec) => {
     const baseValue = spec.format(baseFields);
     const serverValue = spec.format(serverFields);
     const workingValue = spec.format(workingFields);
@@ -413,20 +536,15 @@ export function buildConflictComparisonRows(
   });
   const compareAcross = <T,>(select: (fields: MethodFormFields) => T): [T, T, T] =>
     [select(baseFields), select(serverFields), select(workingFields)];
-  const [basePump, serverPump, workingPump] = compareAcross(readSipperPumpSpeed);
-  if (basePump !== undefined || serverPump !== undefined || workingPump !== undefined) {
-    const serverChanged = !samePumpSpeed(serverPump, basePump);
-    const workingChanged = !samePumpSpeed(workingPump, basePump);
-    rows.push({
-      key: 'accessories.sipper.pumpSpeedRpm', label: 'Sipper 泵速 (rpm)', numeric: true,
-      baseValue: formatPumpSpeed(basePump), serverValue: formatPumpSpeed(serverPump), workingValue: formatPumpSpeed(workingPump),
-      serverChanged, workingChanged, hasDiff: serverChanged || workingChanged,
-    });
-  }
+  rows.push(...accessoryComparisonRows([baseFields, serverFields, workingFields]));
   return [
     ...(localBase.configuration.methodType === 'ScanningQuant' || localBase.configuration.methodType === 'WavelengthQuant'
       ? calibrationComparison([baseFields, serverFields, workingFields]) : []),
     ...rows,
+    ...((localBase.configuration.methodType === 'WavelengthProgram' || localBase.configuration.methodType === 'WavelengthQuant')
+      ? collectionComparison('wavelengthRows', '离散波长', compareAcross((f) => (f.wavelengthRows ?? [])
+        .map(({ id, input }) => ({ id, label: formatWavelengthValue(input), fields: { 波长: formatWavelengthValue(input) } }))))
+      : []),
     ...collectionComparison('thermalRamp', '温度阶段', compareAcross((f) => (f.thermalRows ?? [])
       .map(({ id, savedSeconds: _savedSeconds, ...fields }, index) => ({ id, label: String(index + 1), fields })))),
     ...collectionComparison('sampleColumns', '样品列', compareAcross((f) => (f.sampleTemplate?.columns ?? [])
