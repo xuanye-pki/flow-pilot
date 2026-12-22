@@ -4069,6 +4069,27 @@ describe('Slice 20a conflict precision and pending command error handling', () =
     expect(await controller.publish()).toBeNull();
     expect(controller.store.getState().actionError).toMatch(/已归档/);
 
+    expect(await controller.saveMethodCopy({
+      name: 'Archived Copy',
+      description: '',
+      folderId: null,
+    })).toBeNull();
+    expect(controller.store.getState().actionError).toMatch(/已归档/);
+
+    expect(await controller.saveAsNewDraft('Archived Draft Copy')).toBeNull();
+    expect(controller.store.getState().actionError).toMatch(/已归档/);
+    expect(controller.store.getState().conflictActionError).toMatch(/已归档/);
+
+    // Undo and redo must be no-ops even if stacks contain entries.
+    const editedFields = { ...controller.store.getState().fields, name: 'Stale Undo Entry' };
+    controller.store.setState({ undoStack: [editedFields], redoStack: [editedFields] });
+    controller.session.undo?.();
+    expect(controller.store.getState().fields.name).toBe(archived.name);
+    expect(controller.store.getState().undoStack).toHaveLength(1);
+    controller.session.redo?.();
+    expect(controller.store.getState().fields.name).toBe(archived.name);
+    expect(controller.store.getState().redoStack).toHaveLength(1);
+
     expect(saveDraft).not.toHaveBeenCalled();
     expect(publish).not.toHaveBeenCalled();
     expect(validate).not.toHaveBeenCalled();

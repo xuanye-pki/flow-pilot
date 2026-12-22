@@ -209,7 +209,7 @@ describe('method conflict field comparison', () => {
     const missing = withSpeed();
     expect(find(missing, missing)).toBeUndefined();
     expect(find(missing, withSpeed(30.25), '')).toMatchObject({
-      baseValue: '—', serverValue: '30.25', workingValue: '未填写', hasDiff: true, workingChanged: true,
+      baseValue: '—', serverValue: '30.25', workingValue: '（空文本）', hasDiff: true, workingChanged: true,
     });
     expect(find(base, withSpeed(25), '2.500e1')).toMatchObject({
       baseValue: '25', serverValue: '25', workingValue: '2.500e1', hasDiff: false,

@@ -130,11 +130,7 @@ describe('Format Table workspace', () => {
       { columnId: 'sampleId' }, { columnId: 'type' }, { columnId: 'factor', hidden: true },
     ] } };
     render(<MethodSampleDisplayWorkspace {...props} template={template} initialColumnId={initialColumnId} />);
-    if (initialColumnId === 'factor') expect(screen.getByRole('tab', { name: '列' })).toHaveAttribute('aria-selected', 'true');
-    else {
-      expect(screen.getByRole('tab', { name: '表格设置' })).toHaveAttribute('aria-selected', 'true');
-      fireEvent.click(screen.getByRole('tab', { name: '列' }));
-    }
+    expect(screen.getByRole('tab', { name: '列' })).toHaveAttribute('aria-selected', 'true');
     const list = within(screen.getByRole('list', { name: '列顺序' }));
     const factor = list.getByRole('button', { name: '因子（已隐藏）' });
     if (initialColumnId === 'factor') {

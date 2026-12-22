@@ -1214,7 +1214,8 @@ public static class AcquisitionEndpoints
                 "独立的吸光度和透射率峰阈值仅支持草稿和预览，不能执行。",
                 "configuration.processing"));
         }
-        else if (frozen.Processing is { } processing &&
+
+        if (frozen.Processing is { } processing &&
             (processing.PreProcessChain?.Any(step => step?.Enabled == true) == true ||
              processing.PostProcessChain?.Any(step => step?.Enabled == true) == true))
         {

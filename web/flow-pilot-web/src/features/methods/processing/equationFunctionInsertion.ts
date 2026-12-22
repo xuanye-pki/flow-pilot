@@ -34,6 +34,8 @@ export function insertFunctionTemplate(source: string, { start, end }: FormulaRa
   };
 }
 
+const operandTokenStop = /[\[\]\p{Cc}]/u;
+
 function isInsideStringLiteral(expression: string, offset: number): boolean {
   let quote: "'" | '"' | undefined;
   for (let i = 0; i < offset; i++) {
@@ -44,6 +46,12 @@ function isInsideStringLiteral(expression: string, offset: number): boolean {
       else if (ch === quote) quote = undefined;
     } else if (ch === "'" || ch === '"') {
       quote = ch;
+    } else if (ch === '[') {
+      // Skip operand tokens using the same delimiter rules as equationOperandCompletion.ts.
+      let j = i + 1;
+      while (j < offset && !operandTokenStop.test(expression[j])) j++;
+      if (j === offset) return false;
+      i = expression[j] === ']' ? j : j - 1;
     }
   }
   return quote !== undefined;

@@ -180,7 +180,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   useEffect(() => {
     if (!inspectorActive || locate === receivedLocate.current) return;
     receivedLocate.current = locate;
-    const target = locate?.target ?? (locate && resolveMethodIssueTarget(locate.path, { rows, columns }, undefined));
+    const target = locate?.target ?? (locate && resolveMethodIssueTarget(locate.path, { rows, columns, display: template.display }, undefined));
     pendingFocus.current = locate ? { path: locate.path, target } : null;
     if (target?.kind === 'row') {
       setColumnId(undefined);
@@ -189,7 +189,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
       setRowId(undefined);
       setColumnId(target.id);
     }
-  }, [inspectorActive, locate, rows, columns]);
+  }, [inspectorActive, locate, rows, columns, template.display]);
 
   useEffect(() => {
     if (!inspectorActive) {

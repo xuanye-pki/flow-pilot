@@ -952,3 +952,20 @@ it('focuses Format Table button or sample section root when locating displayColu
   );
   expect(screen.getByLabelText('冻结的样品信息')).toHaveFocus();
 });
+
+it('resolves fallback display column path without target using template.display', () => {
+  const template = {
+    ...EMPTY_SAMPLE_TEMPLATE,
+    display: { columns: [{ columnId: 'factor', precisionMode: 'DecimalPlaces' as const, digits: 2 }] },
+  };
+  render(
+    <MethodSampleInfoSection
+      methodType="Scan"
+      value={template}
+      onChange={vi.fn()}
+      onOpenFormat={vi.fn()}
+      locate={{ path: `${SAMPLE_PATH}.display.columns[0].digits` }}
+    />,
+  );
+  expect(screen.getByRole('button', { name: 'Format Table' })).toHaveFocus();
+});

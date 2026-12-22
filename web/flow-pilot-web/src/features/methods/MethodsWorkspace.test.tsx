@@ -2027,9 +2027,61 @@ describe('Method Library and Editor Workspaces', () => {
     expect(editor().getByRole('tab', { name: '列' })).toHaveAttribute('aria-selected', 'true');
 
     await user.click(editor().getByRole('button', { name: '取消' }));
+    const nav = within(editor().getByRole('navigation', { name: '方法配置分区' }));
+    expect(nav.getByRole('button', { name: /^样品信息/ })).toHaveAttribute('aria-current', 'true');
     await user.click(inspector().getByRole('tab', { name: /^问题 \(/ }));
     await user.click(await inspector().findByRole('button', { name: /重复次数无效/ }));
     expect(await editor().findByRole('heading', { name: 'Format Table · 样品表' })).toBeInTheDocument();
     expect(editor().getByRole('tab', { name: '表格设置' })).toHaveAttribute('aria-selected', 'true');
+  }, 20_000);
+
+  it('allows switching accessory panes to inspect an archived method while keeping controls disabled', async () => {
+    const user = userEvent.setup();
+    const model = 'Lambda 45';
+    const referenceAcquisition = {
+      startWavelengthNm: 200, endWavelengthNm: 400, intervalNm: 1, speedNmPerMin: 480,
+      measurementMode: 'Absorbance', slitBandwidthNm: 2, uvLampEnabled: true, visibleLampEnabled: true,
+      lampSwitchWavelengthNm: 340,
+    };
+    const archivedRoutine: ScanMethodDetail = {
+      methodId: 'archived-routine', methodCode: 'M-ARCR', name: '已归档附件方法', description: null,
+      methodType: 'Scan', acquisitionType: null, draftVersion: 1, hasUnpublishedChanges: false,
+      effectiveLampSwitchWavelengthNm: null, latestPublishedRevision: null, revisions: [],
+      archivedAtUtc: '2026-12-20T01:00:00Z',
+      createdAtUtc: '2026-12-20T01:00:00Z', updatedAtUtc: '2026-12-20T01:00:00Z',
+      peltierDecimalText: { targetTemperatureC: '-4' },
+      configuration: {
+        methodType: 'Scan', schemaVersion: 1, instrumentModel: model, referenceAcquisition,
+        accessories: {
+          peltier: {
+            enabled: true, kind: 'Routine', targetTemperatureC: -4,
+            routine: { temperatureControl: true, externalProbe: false },
+          },
+        },
+      },
+    };
+    const { api } = createFakeMethodServer([archivedRoutine]);
+    api.getReferenceScanProfile = vi.fn(async () => ({
+      targetModel: model, defaults: referenceAcquisition, speeds: [], slits: [2],
+      minLampSwitchWavelengthNm: 280, maxLampSwitchWavelengthNm: 450, linearCellChangerSlotCounts: [8],
+      referenceTemperature: { controllerKind: 'Routine', linkedCellChangerSlotCounts: [] },
+    }));
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+    await user.click(screen.getByRole('button', { name: '打开 方法库' }));
+    await user.click(await screen.findByRole('button', { name: '打开 已归档附件方法' }));
+    const editor = within(await screen.findByRole('tabpanel', { name: '已归档附件方法' }));
+    await user.click(within(editor.getByRole('navigation', { name: '方法配置分区' })).getByRole('button', { name: '附件' }));
+
+    const accessoryMenu = within(editor.getByRole('group', { name: '附件配置' }));
+    const routineTab = accessoryMenu.getByRole('button', { name: 'Routine Peltier' });
+    const cellChangerTab = accessoryMenu.getByRole('button', { name: '线性池架' });
+    expect(routineTab).toBeEnabled();
+    expect(cellChangerTab).toBeEnabled();
+    expect(routineTab).toHaveAttribute('aria-pressed', 'true');
+    expect(editor.getByRole('textbox', { name: '目标温度' })).toBeDisabled();
+
+    await user.click(cellChangerTab);
+    expect(cellChangerTab).toHaveAttribute('aria-pressed', 'true');
+    expect(editor.getByRole('switch', { name: '启用 Linear Cell Changer' })).toBeDisabled();
   }, 20_000);
 });

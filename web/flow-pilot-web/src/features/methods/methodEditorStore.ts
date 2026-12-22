@@ -1567,6 +1567,7 @@ export function createMethodEditorController(
     if (!guardStagedEditors()) return;
     commitPendingEdit();
     const state = store.getState();
+    if (state.detail?.archivedAtUtc) return;
     const previous = state.undoStack.at(-1);
     if (!previous || state.loadState !== 'ready' || state.busy === 'reload') return;
     changeWorkingCopy(previous, state.undoStack.slice(0, -1), [...state.redoStack, state.fields]);
@@ -1576,9 +1577,21 @@ export function createMethodEditorController(
     if (!guardStagedEditors()) return;
     commitPendingEdit();
     const state = store.getState();
+    if (state.detail?.archivedAtUtc) return;
     const next = state.redoStack.at(-1);
     if (!next || state.loadState !== 'ready' || state.busy === 'reload') return;
     changeWorkingCopy(next, [...state.undoStack, state.fields], state.redoStack.slice(0, -1));
+  }
+
+  function tryReadConflictServerDraft(currentDraft: WavelengthScanMethodDetail): EditableMethodDetail | null {
+    try {
+      return readEditableDetail(currentDraft);
+    } catch (readError) {
+      if (!(readError instanceof UnsupportedMethodEditorError)) throw readError;
+      store.setState({ actionError: readError.message + ' 当前编辑已保留。' });
+      notifyMeta();
+      return null;
+    }
   }
 
   function setFirstSaveDestination(destination: DraftDestination): boolean {
@@ -1821,15 +1834,8 @@ export function createMethodEditorController(
           notifyMeta();
           return false;
         }
-        let serverDraft: EditableMethodDetail;
-        try {
-          serverDraft = readEditableDetail(error.currentDraft);
-        } catch (readError) {
-          if (!(readError instanceof UnsupportedMethodEditorError)) throw readError;
-          store.setState({ actionError: readError.message + ' 当前编辑已保留。' });
-          notifyMeta();
-          return false;
-        }
+        const serverDraft = tryReadConflictServerDraft(error.currentDraft);
+        if (!serverDraft) return false;
         store.setState({
           actionError: error.message,
           conflict: {
@@ -2062,15 +2068,8 @@ export function createMethodEditorController(
           notifyMeta();
           return null;
         }
-        let serverDraft: EditableMethodDetail;
-        try {
-          serverDraft = readEditableDetail(error.currentDraft);
-        } catch (readError) {
-          if (!(readError instanceof UnsupportedMethodEditorError)) throw readError;
-          store.setState({ actionError: readError.message + ' 当前编辑已保留。' });
-          notifyMeta();
-          return null;
-        }
+        const serverDraft = tryReadConflictServerDraft(error.currentDraft);
+        if (!serverDraft) return null;
         store.setState({
           actionError: error.message,
           conflict: {
@@ -2196,6 +2195,10 @@ export function createMethodEditorController(
     commitPendingEdit();
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || isUnsavedMethod(state.detail) || state.busy !== null) return null;
+    if (state.detail.archivedAtUtc) {
+      store.setState({ actionError: '方法已归档（只读），无法另存为。' });
+      return null;
+    }
     const retryingPreparedCopy = hasSamplePreparation(pendingOrdinaryCopy?.payload.configuration.sampleTemplate);
     if (!pendingOrdinaryCopy) {
       const prepared = preparedSampleSaveAs(state);
@@ -2288,6 +2291,13 @@ export function createMethodEditorController(
     commitPendingEdit();
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || isUnsavedMethod(state.detail) || state.busy !== null) return null;
+    if (state.detail.archivedAtUtc) {
+      store.setState({
+        actionError: '方法已归档（只读），无法另存为新草稿。',
+        conflictActionError: '方法已归档（只读），无法另存为新草稿。',
+      });
+      return null;
+    }
     const localBase = state.conflict?.localBase ?? state.detail;
     if (!pendingSaveAs && (hasSamplePreparation(state.fields.sampleTemplate) || hasSamplePreparation(localBase.configuration.sampleTemplate) ||
         hasSamplePreparation(state.conflict?.serverDraft.configuration.sampleTemplate))) {

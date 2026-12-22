@@ -179,24 +179,24 @@ public sealed class MethodRevisionSelectionApiTests
 
         var checkUrl = $"{AcquisitionsUrl}/method-check?methodRevisionId={revisionId}&instrumentId={fixture.InstrumentId}";
 
-        var invalidCases = new (string Name, Action<JsonObject> Mutate, string ExpectedCode)[]
+        var invalidCases = new (string Name, Action<JsonObject> Mutate, string[] ExpectedCodes)[]
         {
-            ("wrong-instrument-model", cfg => cfg["instrumentModel"] = "Lambda 365", "InstrumentModelIncompatible"),
-            ("wrong-schema-version", cfg => cfg["schemaVersion"] = 2, "UnsupportedSchemaVersion"),
-            ("use-100-baseline", cfg => cfg["use100Baseline"] = true, "MethodExecutionUnavailable"),
-            ("use-0-baseline", cfg => cfg["use0Baseline"] = true, "MethodExecutionUnavailable"),
-            ("multiple-cycles", cfg => cfg["cycles"] = new JsonObject { ["count"] = 2, ["mode"] = "Fixed", ["interval"] = 10, ["unit"] = "Seconds" }, "MethodCycleExecutionUnavailable"),
+            ("wrong-instrument-model", cfg => cfg["instrumentModel"] = "Lambda 365", ["InstrumentModelIncompatible"]),
+            ("wrong-schema-version", cfg => cfg["schemaVersion"] = 2, ["UnsupportedSchemaVersion"]),
+            ("use-100-baseline", cfg => cfg["use100Baseline"] = true, ["MethodExecutionUnavailable"]),
+            ("use-0-baseline", cfg => cfg["use0Baseline"] = true, ["MethodExecutionUnavailable"]),
+            ("multiple-cycles", cfg => cfg["cycles"] = new JsonObject { ["count"] = 2, ["mode"] = "Fixed", ["interval"] = 10, ["unit"] = "Seconds" }, ["MethodCycleExecutionUnavailable"]),
             ("active-linear-cell-changer", cfg => cfg["accessories"] = new JsonObject
             {
                 ["linearCellChanger"] = new JsonObject
                 {
                     ["enabled"] = true, ["slotCount"] = 8, ["enabledSlots"] = new JsonArray(1), ["autozeroEveryCell"] = false,
                 },
-            }, "MethodAccessoryExecutionUnavailable"),
+            }, ["MethodAccessoryExecutionUnavailable"]),
             ("active-peltier", cfg => cfg["accessories"] = new JsonObject
             {
                 ["peltier"] = new JsonObject { ["enabled"] = true, ["kind"] = "PTCK" },
-            }, "MethodTemperatureExecutionUnavailable"),
+            }, ["MethodTemperatureExecutionUnavailable"]),
             ("active-processing-step", cfg => cfg["processing"] = new JsonObject
             {
                 ["preProcessChain"] = new JsonArray(new JsonObject
@@ -206,7 +206,7 @@ public sealed class MethodRevisionSelectionApiTests
                     ["parameters"] = new JsonObject { ["points"] = "5" },
                 }),
                 ["postProcessChain"] = new JsonArray(),
-            }, "MethodProcessingExecutionUnavailable"),
+            }, ["MethodProcessingExecutionUnavailable"]),
             ("peak-threshold-pair", cfg => cfg["processing"] = new JsonObject
             {
                 ["preProcessChain"] = new JsonArray(new JsonObject
@@ -216,7 +216,24 @@ public sealed class MethodRevisionSelectionApiTests
                     ["parameters"] = new JsonObject { ["thresholdA"] = "0.1" },
                 }),
                 ["postProcessChain"] = new JsonArray(),
-            }, "MethodPeakThresholdsExecutionUnavailable"),
+            }, ["MethodPeakThresholdsExecutionUnavailable"]),
+            ("peak-threshold-and-active-processing", cfg => cfg["processing"] = new JsonObject
+            {
+                ["preProcessChain"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["id"] = Guid.NewGuid(), ["type"] = "PeakTable", ["name"] = "Peak",
+                        ["enabled"] = false, ["dependsOn"] = new JsonArray(),
+                        ["parameters"] = new JsonObject { ["thresholdA"] = "0.1" },
+                    },
+                    new JsonObject
+                    {
+                        ["id"] = Guid.NewGuid(), ["type"] = "Smooth", ["name"] = "Smooth",
+                        ["enabled"] = true, ["dependsOn"] = new JsonArray(),
+                        ["parameters"] = new JsonObject { ["points"] = "5" },
+                    }),
+                ["postProcessChain"] = new JsonArray(),
+            }, ["MethodPeakThresholdsExecutionUnavailable", "MethodProcessingExecutionUnavailable"]),
             ("non-executable-method-type", cfg =>
             {
                 cfg.Clear();
@@ -224,11 +241,11 @@ public sealed class MethodRevisionSelectionApiTests
                 cfg["schemaVersion"] = 1;
                 cfg["instrumentModel"] = "Lambda 35 Peak";
                 cfg["wavelengths"] = new JsonArray(new JsonObject { ["id"] = Guid.NewGuid(), ["wavelengthNm"] = 500 });
-            }, "MethodExecutionUnavailable"),
-            ("non-executable-measurement-mode", cfg => cfg["acquisition"]!["measurementMode"] = "E1", "MethodExecutionUnavailable"),
+            }, ["MethodExecutionUnavailable"]),
+            ("non-executable-measurement-mode", cfg => cfg["acquisition"]!["measurementMode"] = "E1", ["MethodExecutionUnavailable"]),
         };
 
-        foreach (var (name, mutate, expectedCode) in invalidCases)
+        foreach (var (name, mutate, expectedCodes) in invalidCases)
         {
             var mutated = JsonNode.Parse(originalPublicationJson)!.AsObject();
             mutate(mutated["configuration"]!.AsObject());
@@ -237,8 +254,11 @@ public sealed class MethodRevisionSelectionApiTests
             var check = (await client.GetFromJsonAsync<JsonObject>(checkUrl))!;
             Assert.False(check["isCompatible"]!.GetValue<bool>(), $"Expected incompatible for {name}");
             Assert.False(check["canStartAcquisition"]!.GetValue<bool>(), $"Expected blocked start for {name}");
-            Assert.Contains(check["compatibilityIssues"]!.AsArray(),
-                issue => issue!["code"]!.GetValue<string>() == expectedCode);
+            foreach (var expectedCode in expectedCodes)
+            {
+                Assert.Contains(check["compatibilityIssues"]!.AsArray(),
+                    issue => issue!["code"]!.GetValue<string>() == expectedCode);
+            }
 
             using var startResp = await client.PostAsJsonAsync(AcquisitionsUrl, new
             {

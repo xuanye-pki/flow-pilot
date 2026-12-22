@@ -80,7 +80,7 @@ export function MethodSampleDisplayWorkspace({
   const showReplicates = canChooseReplicates || template.replicatesPerSample != null;
   const hasSettings = !!preparation || showReplicates;
   const [pane, setPane] = useState<'settings' | 'columns'>(() =>
-    hasSettings && !readOnly && !initial.some(({ columnId }) => columnId === initialColumnId) ? 'settings' : 'columns');
+    hasSettings && !readOnly && !initialColumnId ? 'settings' : 'columns');
   const activePane = hasSettings ? pane : 'columns';
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [confirmResize, setConfirmResize] = useState(false);
@@ -131,24 +131,35 @@ export function MethodSampleDisplayWorkspace({
   const replicateRef = useRef<HTMLInputElement>(null);
   const focusReplicates = useRef(false);
 
+  const dialogOpen = confirmDiscard || confirmResize;
+  const dialogOpenRef = useRef(dialogOpen);
   useLayoutEffect(() => {
-    if (!active) return;
-    if (confirmDiscard || confirmResize) return;
-    const remembered = lastFocusedRef.current;
-    if (
-      remembered &&
-      remembered.isConnected &&
-      workspaceRef.current?.contains(remembered) &&
-      !remembered.closest('[hidden]') &&
-      !remembered.matches(':disabled') &&
-      remembered.getAttribute('aria-disabled') !== 'true'
-    ) {
-      remembered.focus();
-      return;
+    dialogOpenRef.current = dialogOpen;
+  }, [dialogOpen]);
+  const prevActiveRef = useRef(false);
+
+  useLayoutEffect(() => {
+    const wasActive = prevActiveRef.current;
+    prevActiveRef.current = active;
+    if (active && !wasActive && !dialogOpenRef.current) {
+      const remembered = lastFocusedRef.current;
+      if (
+        remembered &&
+        remembered.isConnected &&
+        workspaceRef.current?.contains(remembered) &&
+        !remembered.closest('[hidden]') &&
+        !remembered.matches(':disabled') &&
+        remembered.getAttribute('aria-disabled') !== 'true'
+      ) {
+        remembered.focus();
+      } else {
+        titleRef.current?.focus();
+      }
     }
-    titleRef.current?.focus();
-    // Only run on active transitions (including Activity hidden -> visible).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => {
+      // React Activity hides subtrees by running layout cleanup without unmounting.
+      prevActiveRef.current = false;
+    };
   }, [active]);
   useLayoutEffect(() => {
     setDropColumn(undefined);

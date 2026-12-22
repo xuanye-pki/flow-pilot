@@ -127,16 +127,17 @@ function sameNumericDraft(left: string | undefined, right: string | undefined): 
 }
 
 function formatAccessoryDraft(value: string | undefined): string {
-  return value === undefined ? '—' : value === '' ? '未填写' : value;
+  return value === undefined ? '—' : value === '' ? '（空文本）' : value;
+}
+
+function sameValue(left: unknown, right: unknown): boolean {
+  return Array.isArray(left) && Array.isArray(right)
+    ? left.length === right.length && left.every((entry, index) => Object.is(entry, right[index]))
+    : Object.is(left, right);
 }
 
 function sameAccessoryValue(left: unknown, right: unknown): boolean {
-  const normLeft = left ?? undefined;
-  const normRight = right ?? undefined;
-  if (Array.isArray(normLeft) && Array.isArray(normRight)) {
-    return normLeft.length === normRight.length && normLeft.every((entry, index) => Object.is(entry, normRight[index]));
-  }
-  return Object.is(normLeft, normRight);
+  return sameValue(left ?? undefined, right ?? undefined);
 }
 
 function accessoryComparisonRows(versions: [MethodFormFields, MethodFormFields, MethodFormFields]): ConflictComparisonRow[] {
@@ -254,12 +255,8 @@ function collectionComparison(
   let omittedLocal = 0;
   function add(path: string, title: string, [base, remote, local]: [unknown, unknown, unknown],
     compareServer = true, compareWorking = true) {
-    const equivalent = (left: unknown, right: unknown): boolean =>
-      Array.isArray(left) && Array.isArray(right)
-        ? left.length === right.length && left.every((entry, index) => Object.is(entry, right[index]))
-        : Object.is(left, right);
-    const serverChanged = compareServer && !equivalent(remote, base);
-    const workingChanged = compareWorking && !equivalent(local, base);
+    const serverChanged = compareServer && !sameValue(remote, base);
+    const workingChanged = compareWorking && !sameValue(local, base);
     const [baseValue, serverValue, workingValue] = [base, remote, local].map(displayValue) as [string, string, string];
     if (!serverChanged && !workingChanged) return;
     if (rows.length < 12) {

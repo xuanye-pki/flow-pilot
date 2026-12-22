@@ -84,4 +84,13 @@ describe('Formula function prefix completions', () => {
     expect(functionCompletions("MetaD([S], 'a\"b') + sq", { start: 22, end: 22 }, catalog)).toHaveLength(2);
     expect(functionCompletions('MetaD([S], "done") + sq', { start: 23, end: 23 }, catalog)).toHaveLength(2);
   });
+
+  it('skips operand tokens containing apostrophes or quotes outside string literals', () => {
+    expect(functionCompletions("[Sample's A] + sq", { start: 17, end: 17 }, catalog)).toHaveLength(2);
+    expect(functionCompletions("[Sample's A] + \"s", { start: 17, end: 17 }, catalog)).toEqual([]);
+    expect(functionCompletions("[Sample's A] + \"done\" + sq", { start: 26, end: 26 }, catalog)).toHaveLength(2);
+    expect(functionCompletions('[A\n"s', { start: 5, end: 5 }, catalog)).toEqual([]);
+    expect(functionCompletions('"[A\'s]" + sq', { start: 12, end: 12 }, catalog)).toHaveLength(2);
+    expect(functionCompletions('"[A\'s] + sq', { start: 11, end: 11 }, catalog)).toEqual([]);
+  });
 });
