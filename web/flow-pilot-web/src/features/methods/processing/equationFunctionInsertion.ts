@@ -34,12 +34,27 @@ export function insertFunctionTemplate(source: string, { start, end }: FormulaRa
   };
 }
 
+function isInsideStringLiteral(expression: string, offset: number): boolean {
+  let quote: "'" | '"' | undefined;
+  for (let i = 0; i < offset; i++) {
+    const ch = expression[i];
+    if (quote) {
+      // Matches NumericMethodEquation.ReadQuotedText: backslash escapes the following single character.
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = undefined;
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+    }
+  }
+  return quote !== undefined;
+}
+
 export function functionCompletions(
   expression: string,
   { start, end }: FormulaRange,
   functions: readonly CatalogFunction[],
 ): OperandCompletion[] {
-  if (start !== end || start < 0 || end > expression.length) return [];
+  if (start !== end || start < 0 || end > expression.length || isInsideStringLiteral(expression, start)) return [];
   const match = functionPrefixPattern.exec(expression.slice(0, start));
   if (!match) return [];
   const token = match[1];
