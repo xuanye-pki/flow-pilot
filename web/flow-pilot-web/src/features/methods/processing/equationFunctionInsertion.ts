@@ -1,8 +1,11 @@
 import type { components } from '../../../infrastructure/http/generated/schema';
-import { maxMethodFormulaLength, type FormulaRange } from './equationOperandCompletion';
+import { maxMethodFormulaLength, type FormulaRange, type OperandCompletion } from './equationOperandCompletion';
 
 type CatalogFunction = components['schemas']['EquationFunctionCapability'];
 type FunctionTemplate = { text: string; offsetFromEnd: number; arguments: number };
+
+const functionPrefixPattern = /(?:^|[^A-Za-z0-9_.\]])([A-Za-z][A-Za-z0-9]*)$/;
+const maxFunctionCompletions = 10;
 
 // Exact editable Math & Trig templates from Spectrum UV 95cca4f's equationEngine.
 // Other categories' templates can assume reference variables Flow Pilot has not declared.
@@ -29,4 +32,31 @@ export function insertFunctionTemplate(source: string, { start, end }: FormulaRa
     text: source.slice(0, start) + template.text + source.slice(end),
     caret: start + template.text.length - template.offsetFromEnd,
   };
+}
+
+export function functionCompletions(
+  expression: string,
+  { start, end }: FormulaRange,
+  functions: readonly CatalogFunction[],
+): OperandCompletion[] {
+  if (start !== end || start < 0 || end > expression.length) return [];
+  const match = functionPrefixPattern.exec(expression.slice(0, start));
+  if (!match) return [];
+  const token = match[1];
+  const query = token.toLowerCase();
+  const tokenStart = start - token.length;
+  const hasParen = expression.slice(end).startsWith('(');
+
+  return functions.flatMap((fn) => {
+    const template = numericFunctionTemplate(fn);
+    if (!template || !fn.name.toLowerCase().startsWith(query)) return [];
+    const label = fn.previewSignature ?? template.text;
+    if (hasParen) {
+      if (expression.length - token.length + fn.name.length > maxMethodFormulaLength) return [];
+      return [{ start: tokenStart, end, label, text: fn.name, caret: tokenStart + fn.name.length + 1 }];
+    }
+    const inserted = insertFunctionTemplate(expression, { start: tokenStart, end }, template);
+    if (!inserted) return [];
+    return [{ start: tokenStart, end, label, text: template.text, caret: tokenStart + template.text.length - template.offsetFromEnd }];
+  }).slice(0, maxFunctionCompletions);
 }

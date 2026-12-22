@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { components } from '../../../infrastructure/http/generated/schema';
-import { insertFunctionTemplate, numericFunctionTemplate } from './equationFunctionInsertion';
+import { functionCompletions, insertFunctionTemplate, numericFunctionTemplate } from './equationFunctionInsertion';
 
 const live = (name: string, min: number, max: number, category = 'Math & Trig'): components['schemas']['EquationFunctionCapability'] =>
   ({ name, category, spectrumUvMinArguments: min, spectrumUvMaxArguments: max, previewMaxArguments: max, supportsOfflinePreview: true });
@@ -36,5 +36,40 @@ describe('pinned numeric Formula function templates', () => {
     expect(insertFunctionTemplate('abc', { start: -1, end: 1 }, pi)).toBeUndefined();
     expect(insertFunctionTemplate('x'.repeat(512), { start: 0, end: 0 }, pi)).toBeUndefined();
     expect(insertFunctionTemplate('x'.repeat(512), { start: 0, end: 4 }, pi)?.text).toHaveLength(512);
+  });
+});
+
+describe('Formula function prefix completions', () => {
+  const catalog = [
+    live('Sin', 1, 1),
+    live('Sinh', 1, 1),
+    { ...live('Sqrt', 1, 1), previewSignature: 'Sqrt(x)' },
+    live('Sqr', 1, 1),
+    live('Mean', 1, 1, 'Statistics'),
+    { ...live('SampleFn', 1, 1), supportsOfflinePreview: false },
+  ];
+
+  it('matches editable catalog templates by case-insensitive prefix and caps results at 10', () => {
+    expect(functionCompletions('2+sq', { start: 4, end: 4 }, catalog)).toEqual([
+      { start: 2, end: 4, label: 'Sqrt(x)', text: 'Sqrt()', caret: 7 },
+      { start: 2, end: 4, label: 'Sqr()', text: 'Sqr()', caret: 6 },
+    ]);
+    const many = Array.from({ length: 12 }, () => live('Sin', 1, 1));
+    expect(functionCompletions('s', { start: 1, end: 1 }, many)).toHaveLength(10);
+  });
+
+  it('replaces only the function name when followed by an existing opening parenthesis', () => {
+    expect(functionCompletions('sq([A])', { start: 2, end: 2 }, catalog)).toEqual([
+      { start: 0, end: 2, label: 'Sqrt(x)', text: 'Sqrt', caret: 5 },
+      { start: 0, end: 2, label: 'Sqr()', text: 'Sqr', caret: 4 },
+    ]);
+    expect(functionCompletions('x'.repeat(510) + 'sq(', { start: 512, end: 512 }, catalog)).toEqual([]);
+  });
+
+  it('ignores non-prefix boundaries, active selections, and overflowing template inserts', () => {
+    expect(functionCompletions('[A]sq', { start: 5, end: 5 }, catalog)).toEqual([]);
+    expect(functionCompletions('foo_sq', { start: 6, end: 6 }, catalog)).toEqual([]);
+    expect(functionCompletions('sq', { start: 0, end: 2 }, catalog)).toEqual([]);
+    expect(functionCompletions('x'.repeat(509) + 'sq', { start: 511, end: 511 }, catalog)).toEqual([]);
   });
 });

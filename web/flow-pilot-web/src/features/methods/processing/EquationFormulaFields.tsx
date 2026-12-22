@@ -65,6 +65,7 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
   const [preview, setPreview] = useState<{ key: string; result?: Preview; error?: string }>();
   const [running, setRunning] = useState(false);
   const [spectrumOpen, setSpectrumOpen] = useState(false);
+  const [catalogFunctions, setCatalogFunctions] = useState<components['schemas']['EquationFunctionCapability'][]>([]);
   const key = JSON.stringify([definition, values]);
   const displayed = !spectrumOpen && preview?.key === key ? preview : undefined;
 
@@ -115,7 +116,8 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
   }
 
   return <Stack spacing={1.25}>
-    <EquationOperandEditor text={definition.text} operands={definition.operands} input={input}
+    <EquationOperandEditor text={definition.text} operands={definition.operands}
+      functions={spectrumOpen ? undefined : catalogFunctions} input={input}
       fieldError={fieldError} onChange={(text) => edit({ ...definition, text })} />
     <Stack direction="row" sx={{ justifyContent: 'space-between', gap: 0.5, flexWrap: 'wrap' }}>
       <Button size="small" variant="outlined" startIcon={<AddIcon />} disabled={definition.operands.length >= maxMethodEquationOperands}
@@ -123,6 +125,7 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
           ...definition.operands, newEquationOperand(),
         ] })}>Add input</Button>
       <EquationFunctionPicker input={input} text={definition.text} scope={definition} allowInsert={!spectrumOpen}
+        onCatalogLoaded={setCatalogFunctions}
         onInsert={(text) => edit({ ...definition, text })}
         inventoryNote={spectrumOpen && <Alert severity="info" sx={{ mb: 1.25 }}>
           CSV preview uses one supplied trace with <code>[Spectrum]</code>: Npts, Start, End, Interval, Yval (wavelength),
