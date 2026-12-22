@@ -13,6 +13,7 @@ import {
 import { createMethodEditorController, currentCalibrationSnapshot, getMethodDraftIssues, ordinaryPreparedSaveAsUnavailableReason, readMethodLibraryClone, scanConfiguration, type ScanMethodDetail } from './methodEditorStore';
 import { addSampleRow, EMPTY_SAMPLE_TEMPLATE } from './methodSampleTemplate';
 import { defaultScanningQuant } from './scanningQuantDraft';
+import { defaultTimeDrive } from './timeDriveDraft';
 import { defaultCalibration, responseField, setStandard } from './calibrationDraft';
 import type { SampleTemplate } from './methodSampleTemplate';
 import { newProcessingStep } from './processing/processingChains';
@@ -217,8 +218,8 @@ describe('separate Formula working copy', () => {
     const openState = a.store.getState();
     a.beginEquationText('preProcessChain', first.id);
     const operands = [{ name: 'Beta', shape: 'NumericSeries', scope: 'Control', unit: 'A', isResult: true }];
-    a.stageEquationText(edit(), { operands });
-    a.stageEquationText(edit(), { text: 'Log([Beta], 10)' });
+    a.stageEquationText(edit(), { operands, name: 'Updated Equation' });
+    a.stageEquationText(edit(), { text: 'Log([Beta], 10)', variableName: 'Purity_260' });
     expect(working()).toBe(openState.fields.processing);
     expect(a.store.getState().editSeq).toBe(openState.editSeq);
     expect(a.session.closeState()).toBe('resolve-edit');
@@ -250,8 +251,9 @@ describe('separate Formula working copy', () => {
     b.setField('name', 'Second method');
     b.session.undo?.();
     expect(b.store.getState().fields.name).toBe('标准吸光度扫描');
-    expect(edit().text).toBe('Log([Beta], 10)');
-    expect(edit().operands).toEqual(operands);
+    expect(edit()).toMatchObject({ text: 'Log([Beta], 10)', operands, name: 'Updated Equation', variableName: 'Purity_260' });
+    expect(b.store.getState().equationText).toBeNull();
+    expect(b.store.getState().fields.processing?.preProcessChain[0]).toBe(first);
     expect(b.store.getState().fields.processing?.preProcessChain[0].equation?.operands).toEqual(first.equation?.operands);
     const seen = vi.fn();
     const cleanup = a.store.subscribe(seen);
@@ -260,13 +262,15 @@ describe('separate Formula working copy', () => {
     expect(seen).toHaveBeenCalledTimes(1);
     expect(a.store.getState().equationText).toBeNull();
     expect(a.store.getState().undoStack).toHaveLength(openState.undoStack.length + 1);
-    expect(working().preProcessChain).toEqual([{ ...first, equation: { ...first.equation, text: 'Log([Beta], 10)', operands } }, second]);
+    const updated = { ...first, name: 'Updated Equation', parameters: { ...first.parameters, variableName: 'Purity_260' },
+      equation: { kind: 'Formula', text: 'Log([Beta], 10)', operands } };
+    expect(working().preProcessChain).toEqual([updated, second]);
     expect(first.equation?.operands[0].name).toBe('Alpha');
     expect(working().preProcessChain[1]).toBe(second);
     a.session.undo?.();
     expect(a.store.getState().fields).toBe(openState.fields);
     a.session.redo?.();
-    expect(working().preProcessChain[0].equation).toEqual({ kind: 'Formula', text: 'Log([Beta], 10)', operands });
+    expect(working().preProcessChain).toEqual([updated, second]);
   });
 
   it('leaves same-text and discarded edits unchanged and refuses invalid wire text', async () => {
@@ -277,13 +281,14 @@ describe('separate Formula working copy', () => {
     expect(a.store.getState().undoStack).toEqual([]);
     expect(a.store.getState().equationText).toBeNull();
     a.beginEquationText('preProcessChain', first.id);
-    a.stageEquationText(edit(), { text: '1'.repeat(513) });
+    a.stageEquationText(edit(), { text: '1'.repeat(513), name: 'Discard this label', variableName: 'DiscardAlias' });
     a.finishEquationText(edit(), true);
     expect(edit().notice).toContain('512 characters');
     a.stageEquationText(edit(), { text: 'foo' + String.fromCharCode(0) + 'bar' });
     a.finishEquationText(edit(), true);
     expect(edit().text).toBe('foo' + String.fromCharCode(0) + 'bar');
     expect(edit().notice).toContain('NUL');
+    expect(edit()).toMatchObject({ name: 'Discard this label', variableName: 'DiscardAlias' });
     a.finishEquationText(edit(), false);
     expect(a.store.getState().equationText).toBeNull();
     expect(working()).toBe(original);
@@ -339,13 +344,14 @@ describe('separate Formula working copy', () => {
     expect(a.store.getState().equationText).toBeNull();
     a.setEquationTextVisible(true);
     a.beginEquationText('preProcessChain', first.id);
-    a.stageEquationText(edit(), { text: '2*[Alpha]' });
+    a.stageEquationText(edit(), { text: '2*[Alpha]', name: 'Held across tabs', variableName: 'HeldAlias' });
     const preHide = edit();
     a.setEquationTextVisible(false);
     a.finishEquationText(preHide, true);
     a.finishEquationText(edit(), true);
+    a.stageEquationText(preHide, { name: 'Obsolete', variableName: 'ObsoleteAlias' });
     expect(working()).toBe(original);
-    expect(edit().text).toBe('2*[Alpha]');
+    expect(edit()).toMatchObject({ text: '2*[Alpha]', name: 'Held across tabs', variableName: 'HeldAlias' });
     a.setEquationTextVisible(true);
     a.finishEquationText(preHide, true);
     expect(working()).toBe(original);
@@ -358,6 +364,67 @@ describe('separate Formula working copy', () => {
     expect(a.store.getState().undoStack).toBe(undoBeforeApply);
     a.finishEquationText(edit(), false);
     expect(a.store.getState().equationText).toBeNull();
+  });
+
+  it('locates duplicate changed names across enabled equations in either chain without touching the dependent', async () => {
+    const { api, first, second } = await formulaFixture();
+    const originalAlias = first.parameters.variableName;
+    const dependent = { ...second, equation: { kind: 'Formula', text: `2*[${originalAlias}]`,
+      operands: [{ name: originalAlias, shape: 'Scalar', scope: 'Sample' }] } };
+    const processing = { preProcessChain: [first], postProcessChain: [dependent] };
+    const a = createMethodEditorController({ methodType: 'TimeDrive', name: 'Two chains',
+      configuration: { ...defaultTimeDrive(capabilitiesFixture.targetModel), processing } }, api);
+    await a.load();
+    a.setEquationTextVisible(true);
+    const original = a.store.getState().fields.processing!;
+    const draft = () => a.store.getState().equationText!;
+    a.beginEquationText('preProcessChain', first.id);
+    const name = second.name.toUpperCase();
+    const variableName = second.parameters.variableName.toLowerCase();
+    a.stageEquationText(draft(), { name, variableName });
+    a.finishEquationText(draft(), true);
+    expect(draft()).toMatchObject({ name, variableName, nameIssue: { field: 'name', message: expect.stringContaining('already') } });
+    a.stageEquationText(draft(), { name: 'Unique step name' });
+    expect(draft().nameIssue).toBeUndefined();
+    a.finishEquationText(draft(), true);
+    expect(draft()).toMatchObject({ variableName, nameIssue: { field: 'variableName', message: expect.stringContaining('already') } });
+    expect(a.store.getState().fields.processing).toBe(original);
+    expect(a.store.getState().undoStack).toEqual([]);
+    a.stageEquationText(draft(), { variableName: 'Unique_alias' });
+    a.finishEquationText(draft(), true);
+    const changed = a.store.getState().fields.processing!;
+    expect(changed.preProcessChain[0]).toMatchObject({ id: first.id, name: 'Unique step name', parameters: { variableName: 'Unique_alias' } });
+    expect(changed.preProcessChain[0].equation).toBe(original.preProcessChain[0].equation);
+    expect(changed.postProcessChain).toBe(original.postProcessChain);
+    expect(changed.postProcessChain[0]).toBe(original.postProcessChain[0]);
+    expect(changed.postProcessChain[0]).toMatchObject({ dependsOn: [first.id], equation: dependent.equation });
+    expect(a.store.getState().undoStack).toHaveLength(1);
+  });
+
+  it('keeps edited names raw on a syntax error and does not revalidate or reserialize unchanged legacy fields', async () => {
+    const { a, first, second, edit, working } = await formulaFixture();
+    const legacy = { ...first, parameters: { variableName: second.parameters.variableName } };
+    delete legacy.equation;
+    a.setField('processing', { ...working(), preProcessChain: [legacy, second] });
+    const original = working();
+    const historyBefore = a.store.getState().undoStack;
+    a.beginEquationText('preProcessChain', first.id);
+    for (const [field, value] of [['name', '\u0085'], ['name', 'n'.repeat(101)],
+      ['variableName', '1variable'], ['variableName', 'Variable\n']] as const) {
+      a.stageEquationText(edit(), { name: legacy.name, variableName: legacy.parameters.variableName, [field]: value });
+      a.finishEquationText(edit(), true);
+      expect(edit()).toMatchObject({ [field]: value, nameIssue: { field } });
+      expect(working()).toBe(original);
+      expect(a.store.getState().undoStack).toBe(historyBefore);
+    }
+    // An existing alias shared by older data and an omitted Equation definition are not rewritten or validated by a label-only edit.
+    a.stageEquationText(edit(), { name: 'n'.repeat(100), variableName: legacy.parameters.variableName });
+    a.finishEquationText(edit(), true);
+    expect(working().preProcessChain[0]).toEqual({ ...legacy, name: 'n'.repeat(100) });
+    expect(working().preProcessChain[0].parameters).toBe(legacy.parameters);
+    expect(working().preProcessChain[0]).not.toHaveProperty('equation');
+    expect(working().preProcessChain[1]).toBe(second);
+    expect(a.store.getState().undoStack).toHaveLength(historyBefore.length + 1);
   });
 
   it('requires the same selected step, saved revision and draft version after opening', async () => {

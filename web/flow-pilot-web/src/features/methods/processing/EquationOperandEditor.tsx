@@ -12,14 +12,14 @@ function readRange(field: HTMLTextAreaElement): FormulaRange {
   return { start: field.selectionStart, end: field.selectionEnd };
 }
 
-export function EquationOperandEditor({ text, operands, fieldError, errorDescriptionId, input, onChange, expanded = false, disabled = false, autoFocus = false }: {
+export function EquationOperandEditor({ text, operands, fieldError, errorDescriptionId, input, onChange, rows = 3, disabled = false, autoFocus = false }: {
   text: string;
   operands: readonly { name: string }[];
   fieldError?: string;
   errorDescriptionId?: string;
   input: RefObject<HTMLTextAreaElement | null>;
   onChange: (text: string) => void;
-  expanded?: boolean;
+  rows?: number;
   disabled?: boolean;
   autoFocus?: boolean;
 }) {
@@ -97,7 +97,7 @@ export function EquationOperandEditor({ text, operands, fieldError, errorDescrip
   }
 
   return <>
-    <TextField fullWidth multiline minRows={3} maxRows={8} size="small" label="Formula" inputRef={input}
+    <TextField fullWidth multiline minRows={rows} maxRows={8} size="small" label="Formula" inputRef={input}
       value={text} disabled={disabled} autoFocus={autoFocus}
       onChange={(event) => {
         const value = event.target.value;
@@ -107,7 +107,7 @@ export function EquationOperandEditor({ text, operands, fieldError, errorDescrip
         onChange(value);
       }}
       error={Boolean(fieldError || errorDescriptionId)} helperText={fieldError}
-      sx={[formControlSx, expanded && { '& textarea:not([aria-hidden="true"])': { minHeight: '50dvh' } }]}
+      sx={formControlSx}
       slotProps={{ htmlInput: {
         maxLength: maxMethodFormulaLength, spellCheck: false, 'data-processing-field': 'equation',
         ...(errorDescriptionId ? { 'aria-describedby': errorDescriptionId } : {}),

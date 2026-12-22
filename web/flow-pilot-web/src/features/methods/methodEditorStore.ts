@@ -148,7 +148,7 @@ export interface MethodVersionConflict {
   serverDraft: EditableMethodDetail;
 }
 
-export type EquationTextChange = Partial<Pick<EquationTextDraft, 'text' | 'operands'>>;
+export type EquationTextChange = Partial<Pick<EquationTextDraft, 'name' | 'variableName' | 'text' | 'operands'>>;
 
 export interface EquationTextDraft {
   readonly chain: ChainKey;
@@ -158,6 +158,9 @@ export interface EquationTextDraft {
   readonly editSeq: number;
   readonly draftVersion: number;
   readonly processingRevision: string | null | undefined;
+  readonly name: string;
+  readonly variableName: string;
+  readonly nameIssue?: { field: 'name' | 'variableName'; message: string };
   readonly originalText: string;
   readonly text: string;
   readonly operands: EquationOperand[];
@@ -165,6 +168,26 @@ export interface EquationTextDraft {
   readonly visible: boolean;
   readonly stale?: boolean;
   readonly notice?: string;
+}
+
+function firstEquationNameIssue(draft: EquationTextDraft, nameChanged: boolean, variableChanged: boolean): EquationTextDraft['nameIssue'] {
+  const { name, variableName, configuration, step } = draft;
+  // Wire constraints match MethodProcessingRules; UV-Touch also compares enabled Equation names in both chains.
+  const siblings = step.enabled ? [...configuration.preProcessChain, ...configuration.postProcessChain].filter(other =>
+    other !== step && other.enabled && other.type === 'Equation') : [];
+  const folded = (value: string) => value.trim().toLowerCase();
+  if (nameChanged) {
+    if (name.length > 100 || name.includes('\0') || !/\P{White_Space}/u.test(name))
+      return { field: 'name', message: 'Enter a step name of 1–100 characters, without NUL.' };
+    if (siblings.some(other => folded(other.name) === folded(name)))
+      return { field: 'name', message: 'This Equation name is already used by an enabled step.' };
+  }
+  if (variableChanged) {
+    if (variableName.length > 100 || !/^[A-Za-z_]/u.test(variableName) || /[^A-Za-z0-9_]/u.test(variableName))
+      return { field: 'variableName', message: 'Use 1–100 letters, digits or underscores, starting with a letter or underscore.' };
+    if (siblings.some(other => folded(other.parameters.variableName ?? '') === folded(variableName)))
+      return { field: 'variableName', message: 'This output variable is already used by an enabled Equation.' };
+  }
 }
 
 type CalibrationProjection = Pick<MethodValidationResult, 'calibrationPreview' | 'effectiveSampleConcentrations'>;
@@ -1446,6 +1469,7 @@ export function createMethodEditorController(
     store.setState({ equationText: {
       chain, step, configuration, methodId: state.methodId, editSeq: state.editSeq,
       draftVersion: state.detail.draftVersion, processingRevision: state.detail.processingRevision,
+      name: step.name, variableName: step.parameters.variableName ?? '',
       originalText, text: originalText, operands: step.equation?.operands ?? emptyEquationOperands, visible: true,
     } });
   }
@@ -1462,10 +1486,14 @@ export function createMethodEditorController(
     if (equationText && !equationText.stale) store.setState({ equationText: { ...equationText, stale: true } });
   }
 
-  function stageEquationText(expected: EquationTextDraft, { text = expected.text, operands = expected.operands }: EquationTextChange) {
+  function stageEquationText(expected: EquationTextDraft, {
+    name = expected.name, variableName = expected.variableName, text = expected.text, operands = expected.operands,
+  }: EquationTextChange) {
     if (store.getState().equationText !== expected || !expected.visible || expected.stale ||
-        (text === expected.text && operands === expected.operands) || operands.length > maxMethodEquationOperands) return;
-    store.setState({ equationText: { ...expected, text, operands, notice: undefined, operandIssue: undefined } });
+        (name === expected.name && variableName === expected.variableName && text === expected.text && operands === expected.operands) ||
+        operands.length > maxMethodEquationOperands) return;
+    store.setState({ equationText: { ...expected, name, variableName, text, operands,
+      nameIssue: undefined, notice: undefined, operandIssue: undefined } });
   }
 
   function finishEquationText(expected: EquationTextDraft, apply: boolean) {
@@ -1482,26 +1510,40 @@ export function createMethodEditorController(
       invalidateEquationText();
       return;
     }
-    if (expected.text.length > maxMethodFormulaLength || expected.text.includes('\0')) {
-      store.setState({ equationText: { ...expected, notice: 'Formula accepts at most 512 characters and cannot contain a NUL character.' } });
-      return;
-    }
-    const { chain, step, configuration, text, operands } = expected;
+    const { chain, step, configuration, name, variableName, text, operands } = expected;
     const originalOperands = step.equation?.operands ?? emptyEquationOperands;
+    const nameChanged = name !== step.name;
+    const variableChanged = variableName !== (step.parameters.variableName ?? '');
+    const textChanged = text !== expected.originalText;
     const inputsChanged = !sameEquationOperands(operands, originalOperands);
-    if (!inputsChanged && text === expected.originalText) {
+    if (!nameChanged && !variableChanged && !textChanged && !inputsChanged) {
       store.setState({ equationText: null });
       return;
     }
-    // A text-only edit round-trips existing declarations without changing or revalidating them.
+    // Only validate and serialize edited fields. Older names or absent formula definitions can round-trip unchanged.
+    const nameIssue = nameChanged || variableChanged ? firstEquationNameIssue(expected, nameChanged, variableChanged) : undefined;
+    if (nameIssue) {
+      store.setState({ equationText: { ...expected, nameIssue, notice: undefined, operandIssue: undefined } });
+      return;
+    }
+    if (textChanged && (text.length > maxMethodFormulaLength || text.includes('\0'))) {
+      store.setState({ equationText: { ...expected, notice: 'Formula accepts at most 512 characters and cannot contain a NUL character.' } });
+      return;
+    }
     const operandIssue = inputsChanged ? firstEquationOperandIssue(operands) : undefined;
     if (operandIssue) {
       store.setState({ equationText: { ...expected, operandIssue, notice: undefined } });
       return;
     }
-    const equation = { kind: step.equation?.kind ?? 'Formula', text, operands: inputsChanged ? operands : originalOperands };
+    const nextStep = {
+      ...step, name,
+      ...(variableChanged ? { parameters: { ...step.parameters, variableName } } : {}),
+      ...(textChanged || inputsChanged ? {
+        equation: { kind: step.equation?.kind ?? 'Formula', text, operands: inputsChanged ? operands : originalOperands },
+      } : {}),
+    };
     applyWorkingFields({ processing: { ...configuration, [chain]: configuration[chain].map((item) =>
-      item === step ? { ...item, equation } : item) } }, undefined, true);
+      item === step ? nextStep : item) } }, undefined, true);
   }
 
   function guardStagedEditors(): boolean {

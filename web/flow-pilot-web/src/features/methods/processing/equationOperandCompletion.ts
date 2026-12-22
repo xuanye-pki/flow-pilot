@@ -2,6 +2,18 @@ import type { components } from '../../../infrastructure/http/generated/schema';
 
 export const formulaTextareaValue = (text: string) => text.replace(/\r\n?/gu, '\n');
 
+export const formulaTextareaOffset = (text: string, wireOffset: number) =>
+  formulaTextareaValue(text.slice(0, wireOffset)).length;
+
+// DOM offsets count each CRLF as one newline. Keep untouched wire text when inserting from a local control.
+export function formulaWireOffset(text: string, domOffset: number): number {
+  let wire = 0;
+  for (let dom = 0; dom < domOffset && wire < text.length; dom += 1, wire += 1) {
+    if (text[wire] === '\r' && text[wire + 1] === '\n') wire += 1;
+  }
+  return wire;
+}
+
 export const maxMethodFormulaLength = 512;
 export const maxMethodEquationOperands = 12;
 

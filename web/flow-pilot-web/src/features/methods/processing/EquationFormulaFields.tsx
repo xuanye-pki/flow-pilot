@@ -3,8 +3,6 @@ import AddIcon from '@mui/icons-material/Add';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import Checkbox from '@mui/material/Checkbox';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
@@ -16,7 +14,8 @@ import { EquationInputFields } from './EquationInputFields';
 import { maxMethodEquationOperands, newEquationOperand, type EquationOperand as Operand } from './equationOperandCompletion';
 import { EquationOperandEditor } from './EquationOperandEditor';
 import { EquationFunctionPicker } from './EquationFunctionPicker';
-import { maxSpectrumPreviewBytes, readPreviewNumber, readSpectrumPreviewCsv, type SpectrumPreviewTrace } from './equationSpectrumCsv';
+import { EquationSpectrumPreview } from './EquationSpectrumPreview';
+import { readPreviewNumber } from './equationSpectrumCsv';
 
 type Formula = components['schemas']['MethodEquationDefinition'];
 type Preview = components['schemas']['EquationPreviewResult'];
@@ -27,10 +26,6 @@ type PreviewValues = components['schemas']['EquationPreviewOperandValues'];
 type PreviewRequest = components['schemas']['EquationPreviewRequest'];
 const api = createApiClient();
 const initialFormula: Formula = { kind: 'Formula', text: '', operands: [] };
-const initialSpectrumFormula = 'Yval([Spectrum], 520)';
-type CsvSelection = { state: 'reading' } | { state: 'error'; message: string }
-  | { state: 'ready'; name: string; trace: SpectrumPreviewTrace };
-
 const previewKey = (operand: Operand) => JSON.stringify([operand.name, operand.shape, operand.scope, operand.unit ?? null]);
 
 function operandValues(operand: Operand, raw: string | undefined): PreviewValues[] {
@@ -64,65 +59,23 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
 }) {
   const definition = formula ?? initialFormula;
   const input = useRef<HTMLTextAreaElement>(null);
-  const spectrumInput = useRef<HTMLTextAreaElement>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
   const spectrumPanelId = useId();
   const generation = useRef(0);
-  const csvGeneration = useRef(0);
-  const spectrumRequest = useRef<AbortController | null>(null);
   const [values, setValues] = useState<Record<string, string | undefined>>({});
   const [preview, setPreview] = useState<{ key: string; result?: Preview; error?: string }>();
   const [running, setRunning] = useState(false);
   const [spectrumOpen, setSpectrumOpen] = useState(false);
-  const [spectrumFormula, setSpectrumFormula] = useState(initialSpectrumFormula);
-  const [csv, setCsv] = useState<CsvSelection>();
-  const [preferDiscreteWavelengths, setPreferDiscreteWavelengths] = useState(false);
-  const key = spectrumOpen ? JSON.stringify([spectrumFormula, preferDiscreteWavelengths]) : JSON.stringify([definition, values]);
-  const displayed = preview?.key === key ? preview : undefined;
+  const key = JSON.stringify([definition, values]);
+  const displayed = !spectrumOpen && preview?.key === key ? preview : undefined;
 
   useLayoutEffect(() => {
-    if (!spectrumOpen) return;
-    // The Workbench hides live document tabs with Activity, which otherwise preserves local state.
-    return () => {
-      generation.current += 1;
-      csvGeneration.current += 1;
-      spectrumRequest.current?.abort();
-      spectrumRequest.current = null;
-      setSpectrumOpen(false);
-      setSpectrumFormula(initialSpectrumFormula);
-      setPreferDiscreteWavelengths(false);
-      setCsv(undefined);
-      setPreview(undefined);
-      setRunning(false);
-    };
+    if (spectrumOpen) return () => setSpectrumOpen(false);
   }, [spectrumOpen]);
 
   function resetPreview() {
     generation.current += 1;
-    spectrumRequest.current?.abort();
-    spectrumRequest.current = null;
     setPreview(undefined);
     setRunning(false);
-  }
-
-  function clearCsv() {
-    csvGeneration.current += 1;
-    setPreferDiscreteWavelengths(false);
-    setCsv(undefined);
-    resetPreview();
-  }
-
-  async function selectCsv(file: File) {
-    const token = ++csvGeneration.current;
-    resetPreview();
-    setPreferDiscreteWavelengths(false);
-    setCsv({ state: 'reading' });
-    try {
-      const trace = await readSpectrumPreviewCsv(file);
-      if (csvGeneration.current === token) setCsv({ state: 'ready', name: file.name, trace });
-    } catch (error) {
-      if (csvGeneration.current === token) setCsv({ state: 'error', message: error instanceof Error ? error.message : 'Could not read the CSV.' });
-    }
   }
 
   function edit(next: Formula) {
@@ -137,44 +90,26 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
   }
 
   async function calculate() {
-    if (spectrumOpen && csv?.state !== 'ready') return;
+    if (spectrumOpen || running) return;
     const token = ++generation.current;
     setRunning(true);
     setPreview(undefined);
     try {
-      let data: Preview | undefined;
-      if (spectrumOpen && csv?.state === 'ready') {
-        const body = { formula: spectrumFormula, operandName: 'Spectrum', ...csv.trace,
-          ...(preferDiscreteWavelengths ? { preferDiscreteWavelengths: true } : {}) };
-        const signedZero = body.points.some(({ y }) => isNegativeZero(y));
-        const wire = signedZero
-          ? `{"formula":${JSON.stringify(body.formula)},"operandName":"Spectrum","yUnit":${JSON.stringify(body.yUnit)}${preferDiscreteWavelengths ? ',"preferDiscreteWavelengths":true' : ''},"points":[${body.points.map(({ x, y }) => `{"x":${wireNumber(x)},"y":${wireNumber(y)}}`).join(',')}]}`
-          : JSON.stringify(body);
-        if (new TextEncoder().encode(wire).byteLength > maxSpectrumPreviewBytes)
-          throw new Error('The parsed spectrum is too large for preview. Use fewer points.');
-        const request = new AbortController();
-        spectrumRequest.current = request;
-        ({ data } = await api.POST('/api/methods/equation-spectrum-preview', { body, bodySerializer: () => wire, signal: request.signal }));
-      } else {
-        const body = { equation: definition, values: definition.operands.flatMap((operand) => operandValues(operand, values[previewKey(operand)])) };
-        const signedZero = body.values.some(({ scalar, rows }) => isNegativeZero(scalar) || rows?.some((row) => isNegativeZero(row.value)));
-        ({ data } = await api.POST('/api/methods/equation-preview',
-          signedZero ? { body, bodySerializer: serializeSignedZeroPreview } : { body }));
-      }
+      const body = { equation: definition, values: definition.operands.flatMap((operand) => operandValues(operand, values[previewKey(operand)])) };
+      const signedZero = body.values.some(({ scalar, rows }) => isNegativeZero(scalar) || rows?.some((row) => isNegativeZero(row.value)));
+      const { data } = await api.POST('/api/methods/equation-preview',
+        signedZero ? { body, bodySerializer: serializeSignedZeroPreview } : { body });
       if (generation.current === token) setPreview({ key, result: requireData(data) });
     } catch (error) {
       if (generation.current === token) setPreview({ key, error: error instanceof Error ? error.message : 'Equation preview failed.' });
     } finally {
-      if (generation.current === token) {
-        spectrumRequest.current = null;
-        setRunning(false);
-      }
+      if (generation.current === token) setRunning(false);
     }
   }
 
   const diagnostic = displayed?.result?.diagnostic;
   function locateIssue(issue: Diagnostic) {
-    const field = spectrumOpen ? spectrumInput.current : input.current;
+    const field = input.current;
     field?.focus();
     field?.setSelectionRange(issue.start, issue.start + issue.length);
   }
@@ -223,46 +158,11 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
         {running ? 'Calculating…' : 'Calculate Equation Preview'}
       </Button>}
       <Button size="small" sx={{ alignSelf: 'flex-start' }} aria-expanded={spectrumOpen} aria-controls={spectrumOpen ? spectrumPanelId : undefined}
-        onClick={() => { clearCsv(); setSpectrumFormula(initialSpectrumFormula); setSpectrumOpen(!spectrumOpen); }}>
+        onClick={() => { resetPreview(); setSpectrumOpen(!spectrumOpen); }}>
         {spectrumOpen ? 'Close CSV preview' : 'Preview a CSV spectrum'}
       </Button>
-      {spectrumOpen ? <Stack id={spectrumPanelId} component="fieldset" spacing={0.75}
-        sx={{ border: '1px solid var(--wb-rule)', borderRadius: 1, p: 1.25, m: 0, minWidth: 0 }}>
-        <Typography component="legend" variant="caption">Temporary CSV spectrum</Typography>
-        <TextField fullWidth multiline minRows={2} maxRows={5} size="small" label="Preview formula" inputRef={spectrumInput}
-          value={spectrumFormula} onChange={(event) => { resetPreview(); setSpectrumFormula(event.target.value); }}
-          sx={formControlSx} slotProps={{ htmlInput: { maxLength: 512, spellCheck: false } }} />
-        <Typography variant="caption" color="text.secondary">
-          UTF-8 CSV: <code>wavelength_nm,absorbance</code> or <code>wavelength_nm,percent_transmittance</code>. Up to 4,000 points.
-        </Typography>
-        <input hidden ref={fileInput} type="file" accept=".csv,text/csv" onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = '';
-          if (file) void selectCsv(file);
-        }} />
-        <Stack direction="row" sx={{ gap: 0.5, flexWrap: 'wrap' }}>
-          <Button size="small" variant="outlined" onClick={() => fileInput.current?.click()}>
-            {csv?.state === 'ready' ? 'Replace CSV' : 'Choose CSV'}
-          </Button>
-          {csv && csv.state !== 'error' && <Button size="small" onClick={clearCsv}>Remove CSV</Button>}
-        </Stack>
-        <Box aria-live="polite">
-          {csv?.state === 'reading' && <Typography variant="caption">Reading CSV…</Typography>}
-          {csv?.state === 'error' && <Alert severity="error">{csv.message}</Alert>}
-          {csv?.state === 'ready' && <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
-            {csv.name} · {csv.trace.points.length} {csv.trace.points.length === 1 ? 'point' : 'points'} · nm / {csv.trace.yUnit}
-          </Typography>}
-        </Box>
-        <FormControlLabel label="Prefer recorded wavelengths within 0.5 nm (Yval and point YShift)"
-          control={<Checkbox size="small" checked={preferDiscreteWavelengths} disabled={csv?.state !== 'ready'}
-            onChange={(_, checked) => { resetPreview(); setPreferDiscreteWavelengths(checked); }} />} />
-        <Button size="small" variant="outlined" disabled={running || csv?.state !== 'ready'} onClick={() => void calculate()}>
-          {running ? 'Calculating…' : 'Calculate Spectrum Preview'}
-        </Button>
-        <Typography variant="caption" color="text.secondary">
-          Calculating sends the parsed points for preview only. The CSV and preview formula are not saved.
-        </Typography>
-      </Stack> : <Typography variant="caption" color="text.secondary">Preview values are not saved. This is not a formal result.</Typography>}
+      {spectrumOpen ? <EquationSpectrumPreview mode="inline" id={spectrumPanelId} source={definition} /> : <>
+        <Typography variant="caption" color="text.secondary">Preview values are not saved. This is not a formal result.</Typography>
       <Box aria-live="polite">
         {displayed?.error && <Alert severity="error">{displayed.error}</Alert>}
         {diagnostic && <Alert severity={displayed?.result?.state === 'Invalid' && !isMissing(diagnostic) ? 'error' : 'info'} action={
@@ -289,6 +189,7 @@ export function EquationFormulaFields({ formula, onChange, fieldError }: {
           </Box>}
         </Stack>}
       </Box>
+      </>}
     </Stack>
   </Stack>;
 }
