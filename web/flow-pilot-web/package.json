@@ -23,6 +23,7 @@
     "i18n:import-csv": "node scripts/i18n-csv.mjs import"
   },
   "dependencies": {
+    "@atlaskit/pragmatic-drag-and-drop": "^4.0.2",
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
     "@fontsource-variable/noto-sans-sc": "^5.3.1",

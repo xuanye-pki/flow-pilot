@@ -22,7 +22,7 @@ export const sortLabels = {
 export type SortKey = keyof typeof sortLabels;
 export type LibrarySort = { field: SortKey; direction: 'asc' | 'desc' };
 export type MethodGridRow = LibraryEntry & {
-  id: string; selected: boolean; name: ReactNode; type: string; model: string;
+  id: string; selected: boolean; favorite: ReactNode; name: ReactNode; type: ReactNode; model: string;
   status: ReactNode; version: string; modified: ReactNode; actions: ReactNode;
 };
 
@@ -33,7 +33,7 @@ type Props = {
   rows: MethodGridRow[];
   sort: LibrarySort;
   dense: boolean;
-  rowMetadata: boolean;
+  favoriteHeader: ReactNode;
   onSort: (field: SortKey, keyboardHeader?: HTMLElement) => void;
   onSortHeaderReady: (field: SortKey, element: HTMLElement, revealColumn?: () => void) => void;
   select: (entry: LibraryEntry) => void;
@@ -59,13 +59,14 @@ function MethodSortHeader({ api, column, eGridHeader, field, direction, onSort, 
     aria-label={t('library.sortByAria', { label: sortLabels[field] })}
     aria-pressed={Boolean(direction)} onClick={() => onSort(field)}
     style={{ color: direction ? 'var(--wb-accent)' : 'var(--wb-text)' }}>
-    {sortLabels[field]}{direction === 'asc' ? ' ↑' : direction === 'desc' ? ' ↓' : ''}
+    {t(`library.columns.${field}`)}{direction === 'asc' ? ' ↑' : direction === 'desc' ? ' ↓' : ''}
   </button>;
 }
 
-export function MethodLibraryGrid({ rows, sort, dense, rowMetadata, onSort, onSortHeaderReady, select, open, menu }: Props) {
+export function MethodLibraryGrid({ rows, sort, dense, favoriteHeader, onSort, onSortHeaderReady, select, open, menu }: Props) {
   const { t } = useTranslation('methods');
-  const theme = useWorkbenchGrid(dense);
+  const baseTheme = useWorkbenchGrid(dense);
+  const theme = useMemo(() => baseTheme.withParams({ wrapperBorder: false }), [baseTheme]);
   // Keep AG Grid's 16px overlay scrollbar below the clickable headers when columns overflow.
   const headerOnlyTheme = useMemo(() => theme.withParams({ autoHeightMinBodyHeight: 16 }), [theme]);
   const [api, setApi] = useState<GridApi<MethodGridRow>>();
@@ -87,8 +88,8 @@ export function MethodLibraryGrid({ rows, sort, dense, rowMetadata, onSort, onSo
     else if (!node && api.getSelectedRows().length) api.deselectAll();
   }, [api, rows]);
 
-  const columns = useMemo<ColDef<MethodGridRow>[]>(() => {
-    const cell = (field: 'name' | 'status' | 'modified' | 'actions') => ({ data }: ICellRendererParams<MethodGridRow>) => data?.[field];
+  const columns = useMemo((): ColDef<MethodGridRow>[] => {
+    const cell = (field: 'favorite' | 'name' | 'type' | 'status' | 'modified' | 'actions') => ({ data }: ICellRendererParams<MethodGridRow>) => data?.[field];
     const header = (field: SortKey): ColDef<MethodGridRow> => ({
       headerName: sortLabels[field],
       // AG Grid puts keyboard focus on the columnheader, not on its custom sort button.
@@ -103,21 +104,25 @@ export function MethodLibraryGrid({ rows, sort, dense, rowMetadata, onSort, onSo
       headerComponentParams: { field, direction: sort.field === field ? sort.direction : undefined, onSort, onSortHeaderReady: notifySortHeaderReady },
     });
     return [
-      { colId: 'name', ...header('name'), flex: 1, minWidth: 195, cellStyle: { paddingInline: '8px' }, cellRenderer: cell('name') },
-      { colId: 'type', ...header('type'), field: 'type', width: 137 },
-      { colId: 'status', ...header('status'), width: 96, cellRenderer: cell('status') },
-      { colId: 'modified', ...header('modified'), width: 139, cellRenderer: cell('modified') },
-      { colId: 'model', headerName: t('library.modelHeader'), field: 'model', width: 128 },
-      { colId: 'version', ...header('version'), field: 'version', width: 90 },
-      { colId: 'actions', headerName: '', width: 69, pinned: 'right', cellStyle: { paddingInline: '4px' }, cellRenderer: cell('actions') },
+      { colId: 'favorite', headerName: t('library.favorites'), headerComponent: () => favoriteHeader,
+        width: 38, resizable: false, cellStyle: { paddingInline: 0 }, cellRenderer: cell('favorite') },
+      { colId: 'name', ...header('name'), flex: 2.2, minWidth: 210, cellRenderer: cell('name') },
+      { colId: 'type', ...header('type'), width: 158, minWidth: 152, cellRenderer: cell('type') },
+      { colId: 'status', ...header('status'), width: 108, minWidth: 104, cellRenderer: cell('status') },
+      { colId: 'version', ...header('version'), field: 'version', width: 80, minWidth: 68, cellStyle: { textAlign: 'right' } },
+      { colId: 'model', headerName: t('library.modelHeader'), field: 'model', width: 106, minWidth: 96 },
+      { colId: 'modified', ...header('modified'), width: 196, minWidth: 180, cellRenderer: cell('modified') },
+      { colId: 'actions', headerName: t('common.actions'), headerComponent: () => null, width: 40, resizable: false,
+        pinned: 'right', cellStyle: { paddingInline: 0, borderLeft: '1px solid var(--wb-rule)' }, cellRenderer: cell('actions') },
     ];
-  }, [sort, onSort, notifySortHeaderReady, t]);
+  }, [sort, onSort, notifySortHeaderReady, t, favoriteHeader]);
 
-  return <div role="region" aria-label={t('library.gridRegionAria')} style={{ minWidth: 0 }}>
+  return <div role="region" aria-label={t('library.gridRegionAria')} style={{ minWidth: 0, height: headerOnly ? undefined : '100%' }}>
     <AgGridReact<MethodGridRow>
-      modules={modules} theme={rows.length ? theme : headerOnlyTheme} rowHeight={rowMetadata ? (dense ? 54 : 60) : (dense ? 36 : 42)}
-      domLayout="autoHeight" rowData={rows} columnDefs={columns} suppressOverlays={['noRows']}
-      suppressColumnVirtualisation defaultColDef={{ sortable: false, resizable: false, suppressMovable: true }}
+      modules={modules} theme={rows.length ? theme : headerOnlyTheme} rowHeight={dense ? 42 : 48}
+      domLayout={headerOnly ? 'autoHeight' : 'normal'} rowData={rows} columnDefs={columns} suppressOverlays={['noRows']}
+      suppressColumnVirtualisation defaultColDef={{ sortable: false, resizable: true, suppressMovable: true,
+        cellClass: 'method-library-cell' }}
       rowSelection={selection} preventDefaultOnContextMenu
       getRowId={({ data }) => data.id} onGridReady={event => { event.api.setGridAriaProperty('label', t('library.gridLabel')); setApi(event.api); }}
       onFirstDataRendered={() => {

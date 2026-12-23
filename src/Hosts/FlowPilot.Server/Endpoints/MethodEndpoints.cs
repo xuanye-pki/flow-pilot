@@ -346,7 +346,8 @@ public static class MethodEndpoints
             context.Response.Headers.CacheControl = "private, no-store";
             var query = new MethodLibraryQuery(parameters.Query, parameters.FolderOnly ?? false, parameters.FolderId,
                 parameters.MethodType, parameters.Status, parameters.FavoritesOnly ?? false, parameters.Sort ?? "name",
-                parameters.Descending ?? false, parameters.Page ?? 0, parameters.PageSize ?? 25);
+                parameters.Descending ?? false, parameters.Page ?? 0, parameters.PageSize ?? 25, parameters.IncludeDescendants ?? false,
+                parameters.SearchMetadata ?? false);
             if (!query.IsValid())
                 return Results.BadRequest(new ApiErrorResponse("InvalidMethodLibraryQuery", "方法筛选、排序或分页参数无效。"));
             var page = await methods.BrowseLibraryAsync(query, VerifiedPrincipal(context), ct);
@@ -382,7 +383,7 @@ public static class MethodEndpoints
     }
 
     private sealed record LibrarySearchParameters(
-        string? Query, bool? FolderOnly, Guid? FolderId, string? MethodType, string? Status,
+        string? Query, bool? FolderOnly, bool? IncludeDescendants, bool? SearchMetadata, Guid? FolderId, string? MethodType, string? Status,
         bool? FavoritesOnly, string? Sort, bool? Descending, int? Page, int? PageSize);
 
     private static void MapArchive(RouteGroupBuilder group)

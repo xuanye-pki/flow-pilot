@@ -7,7 +7,7 @@ public sealed record MethodVerifiedPrincipal(string Issuer, string Subject);
 
 public sealed record MethodLibraryQuery(
     string? Search, bool FolderOnly, Guid? FolderId, string? MethodType, string? Status,
-    bool FavoritesOnly, string Sort, bool Descending, int Page, int PageSize)
+    bool FavoritesOnly, string Sort, bool Descending, int Page, int PageSize, bool IncludeDescendants = false, bool SearchMetadata = false)
 {
     public bool IsValid() =>
         Search?.Length is not > 200 &&
@@ -15,6 +15,7 @@ public sealed record MethodLibraryQuery(
         (Status is null or "draft" or "published" or "modified") &&
         (Sort is "name" or "type" or "status" or "version" or "modified") &&
         (FolderOnly || FolderId is null) &&
+        (!IncludeDescendants || FolderId is not null) &&
         Page is >= 0 and <= 10000 &&
         PageSize is >= 1 and <= 100;
 }

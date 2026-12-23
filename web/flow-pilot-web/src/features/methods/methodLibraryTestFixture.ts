@@ -8,8 +8,15 @@ export function mockPagedMethodLibrary(api: MethodApiClient, modelFor: (row: Wav
   api.browseLibrary = vi.fn(async (query: MethodLibraryQuery) => {
     const allRows = await api.list();
     const queriedRows = query.Query ? await api.list(query.Query) : allRows;
+    const scope = new Set([query.FolderId ?? null]);
+    if (query.IncludeDescendants) {
+      const folders = await api.listFolders?.() ?? [];
+      for (const id of scope) {
+        for (const folder of folders) if (folder.parentFolderId === id) scope.add(folder.folderId);
+      }
+    }
     const matching = queriedRows.filter(row =>
-      (!query.FolderOnly || (row.folderId ?? null) === (query.FolderId ?? null)) &&
+      (!query.FolderOnly || scope.has(row.folderId ?? null)) &&
       (!query.MethodType || query.MethodType === row.methodType) &&
       (!query.FavoritesOnly || (canFavorite && favorites.has(row.methodId))));
     const counts = new Map<string | null, { folderId: string | null; methodCount: number; favoriteCount: number }>();

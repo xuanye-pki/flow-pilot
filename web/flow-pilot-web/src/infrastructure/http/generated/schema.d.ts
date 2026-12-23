@@ -4061,6 +4061,8 @@ export interface operations {
       query?: {
         Query?: string;
         FolderOnly?: boolean;
+        IncludeDescendants?: boolean;
+        SearchMetadata?: boolean;
         FolderId?: string;
         MethodType?: string;
         Status?: string;

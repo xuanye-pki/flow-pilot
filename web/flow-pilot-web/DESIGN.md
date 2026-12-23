@@ -291,6 +291,12 @@ components:
     textColor: "{colors.light.on-surface}"
     width: "{spacing.shell.inspector-width}"
     padding: "{spacing.panel-padding}"
+  method-library:
+    folders: 244px
+    inspector: 310px
+    grid-row: 48px
+    grid-row-compact: 42px
+    breadcrumb: 28px
   grid-header:
     backgroundColor: "{colors.light.canvas}"
     textColor: "{colors.light.on-surface}"
@@ -502,6 +508,14 @@ WCAG 2.2 AA 为验收目标。普通文字至少 4.5:1，大字号文字至少 3
 ### Spectrum — ECharts
 
 坐标轴标明实际信号和单位，时间扫描使用实际时间坐标。线宽、选中线宽和标签字级使用图表 Token。数据缺口保持断开或明确标记，更新采用实际采点。为预览和合成谱标注来源，多谱显示遵循[科学系列配色](#scientific-series-palette)。
+
+### Method library
+
+方法库以 Spectrum UV 的 MethodsExplorer 为布局基准。目录栏宽 200–340px，检查器宽 260–440px，中栏至少 380px。两侧标题跟随中栏工具条实际高度。路径、筛选重置与计数共用一行。默认表格按目录子树查询，收藏列居左，操作列固定在右。名称和修改信息使用双行行高，类型和状态使用紧凑标签，版本列为发布版与草稿版留出空间。方法库仅使用表格视图，目录管理集中于左栏。检查器采用纵向键值行和固定的打开、克隆操作区。仅展示服务端返回的状态。方法库面板标题、表头和新建主按钮使用英文标题式大小写。
+
+方法状态沿用 Spectrum UV 的 Draft、Unlocked、Locked、Reviewed、Approved，使用图标、文字和语义色描边。发布版本独立展示。服务端未提供受控状态时，工作草稿显示 Draft，其他状态筛选禁用。未登录的收藏仅在当前标签页内保留，不能写入个人收藏。拖放到有效目录后直接按库版本移动，成功提示提供撤销。移动与撤销提示沿用 Spectrum UV WorkbenchToast，底部居中，使用成功色浅底、3px 左边框、16px 图标、24px 描边操作按钮和关闭按钮。有操作时显示 5.2 秒，无操作时显示 3.6 秒，悬停或聚焦时暂停。展开或选中目录使用打开的文件夹图标。检查器底部两列等宽，打开按钮使用选择背景、强调文字和选择边框。
+
+拖拽方法时，指针右下方显示 Method 标签和单行方法名，预览最大宽度 260px。原目录降至 45% 不透明度。可接收目录使用选择背景、强调色 2px 内描边、打开图标和 Drop 徽标。移动成功后显示 2.6 秒的成功色内描边、勾选文件夹、增量徽标与总数，独立于 Toast 计时。成功脉冲持续 800ms，徽标弹入持续 320ms，减少动态效果时停用动画。
 
 ### Method inspector
 

@@ -17,13 +17,13 @@
       "system": "Devices & System"
     },
     "documents": {
-      "measurement": "Standalone Measurement",
+      "measurement": "Measurement",
       "instruments": "Instruments",
-      "history": "Acquisition History",
+      "history": "Tasks",
       "recovery": "Status & Recovery",
-      "methods": "Method Library",
-      "workflowDesigner": "Workflow Designer",
-      "workflowRuns": "Workflow Runs",
+      "methods": "Methods",
+      "workflowDesigner": "Designer",
+      "workflowRuns": "Runs",
       "workflowRunTitle": "Run · {{sample}}"
     }
   },

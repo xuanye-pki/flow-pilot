@@ -1,3 +1,4 @@
+import { i18n } from '../../shared/i18n';
 import { mockPagedMethodLibrary } from './methodLibraryTestFixture';
 import { defaultScanningQuant } from './scanningQuantDraft';
 import { scanConfiguration, type ScanMethodDetail } from './methodEditorStore';
@@ -319,6 +320,9 @@ function createStubAcquisitionClients(): { apiClient: FlowPilotApiClient; realti
   return { apiClient, realtimeClient };
 }
 
+const libraryTitle = i18n.t('shell:nav.documents.methods');
+const openLibrary = i18n.t('shell:nav.openItem', { title: libraryTitle });
+
 describe('Method Library and Editor Workspaces', () => {
   it('shows why report output is unavailable without editing or writing the method draft', async () => {
     const user = userEvent.setup();
@@ -335,7 +339,7 @@ describe('Method Library and Editor Workspaces', () => {
     vi.mocked(api.create).mockClear();
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
 
-    await user.click(screen.getByRole('button', { name: 'Open Method Library' }));
+    await user.click(screen.getByRole('button', { name: openLibrary }));
     await user.click(await screen.findByRole('button', { name: 'Open ' + name }));
     const editor = within(await screen.findByRole('tabpanel', { name }));
     const nav = within(editor.getByRole('navigation', { name: 'Method configuration sections' }));
@@ -366,7 +370,7 @@ describe('Method Library and Editor Workspaces', () => {
     const user = userEvent.setup();
     const { api } = createFakeMethodServer();
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
-    await user.click(screen.getByRole('button', { name: 'Open Method Library' }));
+    await user.click(screen.getByRole('button', { name: openLibrary }));
     await user.click(await screen.findByRole('button', { name: 'New method' }));
     const create = within(await screen.findByRole('dialog', { name: 'New method' }));
     await user.clear(create.getByRole('textbox', { name: 'Method name' }));
@@ -420,7 +424,7 @@ describe('Method Library and Editor Workspaces', () => {
     const user = userEvent.setup();
     const { api } = createFakeMethodServer();
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
-    await user.click(screen.getByRole('button', { name: 'Open Method Library' }));
+    await user.click(screen.getByRole('button', { name: openLibrary }));
     await user.click(await screen.findByRole('button', { name: 'New method' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'New method' }));
     await user.clear(dialog.getByRole('textbox', { name: 'Method name' }));
@@ -466,7 +470,7 @@ describe('Method Library and Editor Workspaces', () => {
     });
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
     const open = async (name: string) => {
-      await user.click(screen.getByRole('button', { name: 'Open Method Library' }));
+      await user.click(screen.getByRole('button', { name: openLibrary }));
       await user.click(await screen.findByRole('button', { name: 'New method' }));
       const dialog = within(await screen.findByRole('dialog', { name: 'New method' }));
       await user.clear(dialog.getByRole('textbox', { name: 'Method name' }));
@@ -562,7 +566,7 @@ describe('Method Library and Editor Workspaces', () => {
     vi.mocked(api.create).mockClear();
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
 
-    await user.click(screen.getByRole('button', { name: 'Open Method Library' }));
+    await user.click(screen.getByRole('button', { name: openLibrary }));
     await user.click(await screen.findByRole('button', { name: 'Open Quant sample preview' }));
     const editor = within(await screen.findByRole('tabpanel', { name }));
     await user.click(editor.getByRole('button', { name: 'Samples' }));
@@ -596,7 +600,7 @@ describe('Method Library and Editor Workspaces', () => {
         sampleTemplate: { columns: [], rows: [row] } },
     });
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
-    await user.click(screen.getByRole('button', { name: 'Open Method Library' }));
+    await user.click(screen.getByRole('button', { name: openLibrary }));
     await user.click(await screen.findByRole('button', { name: 'Open Inline sample Save' }));
     const panel = await screen.findByRole('tabpanel', { name: 'Inline sample Save' });
     const editor = within(panel);
@@ -666,7 +670,7 @@ describe('Method Library and Editor Workspaces', () => {
         code: 'InvalidPeltier', message: '检查 Routine 目标温度。' }],
     });
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
-    await user.click(screen.getByRole('button', { name: 'Open Method Library' }));
+    await user.click(screen.getByRole('button', { name: openLibrary }));
     await user.click(await screen.findByRole('button', { name: 'Open Compact Routine' }));
     const editor = within(await screen.findByRole('tabpanel', { name: /Compact Routine/u }));
     await user.click(await editor.findByRole('button', { name: 'Accessories' }));
@@ -696,7 +700,7 @@ describe('Method Library and Editor Workspaces', () => {
     const user = userEvent.setup();
     const { api } = createFakeMethodServer();
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
-    await user.click(within(screen.getByRole('navigation', { name: 'Workbench activity bar' })).getByRole('button', { name: 'Open Method Library' }));
+    await user.click(within(screen.getByRole('navigation', { name: 'Workbench activity bar' })).getByRole('button', { name: openLibrary }));
     await user.click(await screen.findByRole('button', { name: 'New method' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'New method' }));
     await user.clear(dialog.getByRole('textbox', { name: 'Method name' }));
@@ -741,18 +745,12 @@ describe('Method Library and Editor Workspaces', () => {
       { folderId: 'qc', parentFolderId: 'region', name: '质控', libraryVersion: 1 },
     ]);
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
-    await user.click(within(screen.getByRole('navigation', { name: 'Workbench activity bar' })).getByRole('button', { name: 'Open Method Library' }));
-    await user.click(await screen.findByText('Method folders', { exact: true }));
-    await user.click(screen.getByRole('button', { name: 'Open folder 区域' }));
-    await user.click(screen.getByRole('button', { name: 'Open folder 质控' }));
+    await user.click(within(screen.getByRole('navigation', { name: 'Workbench activity bar' })).getByRole('button', { name: openLibrary }));
+    await user.click(await screen.findByText('区域', { exact: true }));
+    await user.click(screen.getByText('质控', { exact: true }));
     expect(screen.getByRole('tree', { name: 'Method library folder tree' })).toBeInTheDocument();
     expect(screen.getByRole('separator', { name: 'Resize folder tree and method list' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Cards' }));
-    screen.getByRole('combobox', { name: 'Search scope' }).focus();
-    await user.keyboard('{Enter}');
-    const allMethods = await screen.findByRole('option', { name: 'All methods' });
-    allMethods.focus();
-    await user.keyboard('{Enter}');
+    await user.click(within(screen.getByRole('tree')).getByText('All methods'));
     await user.click(screen.getByRole('button', { name: 'New method' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'New method' }));
     expect(dialog.getByRole('status')).toHaveTextContent('Method library / 区域 / 质控');
@@ -766,23 +764,22 @@ describe('Method Library and Editor Workspaces', () => {
     const editor = within(screen.getByRole('tabpanel'));
     await user.click(await editor.findByRole('button', { name: 'Save draft' }));
     await waitFor(() => expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ folderId: 'qc' }), expect.any(Function)));
-    await user.click(screen.getByRole('tab', { name: 'Method Library' }));
+    await user.click(screen.getByRole('tab', { name: libraryTitle }));
     expect(await screen.findByRole('button', { name: 'Open 嵌套目录方法' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Cards' })).toHaveAttribute('aria-pressed', 'true');
-    const card = screen.getByRole('button', { name: 'Open 嵌套目录方法' }).closest('[tabindex="0"]:not(button)') as HTMLElement;
-    card.focus();
+    const row = screen.getByRole('button', { name: 'Open 嵌套目录方法' }).closest('[role="row"]') as HTMLElement;
+    within(row).getAllByRole('gridcell')[1]!.focus();
     await user.keyboard(' ');
     const details = () => within(screen.getByLabelText('Method details'));
     expect(details().getByRole('heading', { name: '嵌套目录方法' })).toBeInTheDocument();
-    await user.click(details().getByRole('button', { name: 'Close details' }));
+    await user.click(screen.getByRole('button', { name: 'Close details' }));
     expect(screen.queryByLabelText('Method details')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Details' }));
     expect(details().getByRole('heading', { name: '嵌套目录方法' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Favorite 嵌套目录方法' }));
     expect(screen.getByRole('button', { name: 'Remove favorite 嵌套目录方法' })).toHaveAttribute('aria-pressed', 'true');
-    await user.click(within(screen.getByLabelText('Current folder path')).getByRole('button', { name: 'Method library' }));
-    expect(details().getByText('Select a method or folder to view details.')).toBeInTheDocument();
+    await user.click(screen.getByText('Method folders', { exact: true }));
+    expect(await details().findByText('No method selected')).toBeInTheDocument();
   }, 15000);
 
   it('handles library error+retry, empty state, search by name or code, and no-match state', async () => {
@@ -801,7 +798,7 @@ describe('Method Library and Editor Workspaces', () => {
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
 
     const activity = within(screen.getByRole('navigation', { name: 'Workbench activity bar' }));
-    await user.click(activity.getByRole('button', { name: 'Open Method Library' }));
+    await user.click(activity.getByRole('button', { name: openLibrary }));
 
     // Load error with retry
     expect(await screen.findByText(/Failed to load method library/)).toBeInTheDocument();
@@ -860,7 +857,7 @@ describe('Method Library and Editor Workspaces', () => {
     expect(editor.getByRole('group', { name: 'Scan estimate' })).toHaveTextContent('Estimated points: —');
 
     // Switch back to Method Library tab and create second method
-    await user.click(screen.getByRole('tab', { name: 'Method Library' }));
+    await user.click(screen.getByRole('tab', { name: libraryTitle }));
     expect(within(await screen.findByRole('grid', { name: 'Method library list' })).getByText('Scan')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'New method' }));
     dialog = within(await screen.findByRole('dialog', { name: 'New method' }));
@@ -872,12 +869,12 @@ describe('Method Library and Editor Workspaces', () => {
     await screen.findByRole('heading', { name: /波长扫描.*M-002/ });
 
     // Reopening a method saved from a new tab focuses that tab instead of duplicating it.
-    await user.click(screen.getByRole('tab', { name: 'Method Library' }));
+    await user.click(screen.getByRole('tab', { name: libraryTitle }));
     await user.click(await screen.findByRole('button', { name: /Open.*首个扫描/ }));
     expect(screen.getAllByRole('tab', { name: /首个扫描/ })).toHaveLength(1);
 
     // Search by code and no-match
-    await user.click(screen.getByRole('tab', { name: 'Method Library' }));
+    await user.click(screen.getByRole('tab', { name: libraryTitle }));
     const libraryPanel = () => screen.getByRole('tabpanel');
     const search = within(libraryPanel()).getByRole('textbox', { name: 'Search methods' });
     search.focus();
@@ -940,7 +937,7 @@ describe('Method Library and Editor Workspaces', () => {
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
 
     const activity = within(screen.getByRole('navigation', { name: 'Workbench activity bar' }));
-    await user.click(activity.getByRole('button', { name: 'Open Method Library' }));
+    await user.click(activity.getByRole('button', { name: openLibrary }));
     const tabs = within(screen.getByRole('tablist', { name: 'Workbench documents' }));
     const activePanel = () => screen.getByRole('tabpanel');
 
@@ -956,7 +953,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.type(wave(), '750.');
 
     // Save B while A has an incomplete decimal, then return to A's field.
-    await user.click(tabs.getByRole('tab', { name: 'Method Library' }));
+    await user.click(tabs.getByRole('tab', { name: libraryTitle }));
     await user.click(within(activePanel()).getByRole('button', { name: 'Open 方法乙' }));
     await within(activePanel()).findByDisplayValue('方法乙');
     await user.click(within(activePanel()).getByRole('button', { name: 'Acquisition' }));
@@ -982,7 +979,7 @@ describe('Method Library and Editor Workspaces', () => {
     expect(tabA()).toHaveAttribute('aria-selected', 'true');
 
     const originalTab = tabA();
-    await user.click(tabs.getByRole('tab', { name: 'Method Library' }));
+    await user.click(tabs.getByRole('tab', { name: libraryTitle }));
     await user.click(within(activePanel()).getByRole('button', { name: 'Open 方法甲' }));
     expect(tabs.getAllByRole('tab', { name: '方法甲' })).toHaveLength(1);
     // The library inspector also queries method detail; the editor identity and raw value are the contract.
@@ -1078,7 +1075,7 @@ describe('Method Library and Editor Workspaces', () => {
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
 
     const activity = within(screen.getByRole('navigation', { name: 'Workbench activity bar' }));
-    await user.click(activity.getByRole('button', { name: 'Open Method Library' }));
+    await user.click(activity.getByRole('button', { name: openLibrary }));
     const activePanel = () => screen.getByRole('tabpanel');
 
     await user.click(await within(activePanel()).findByRole('button', { name: 'Open 方法甲' }));
@@ -1149,7 +1146,7 @@ describe('Method Library and Editor Workspaces', () => {
     const shiftSave = () => user.keyboard('{Control>}{Shift>}s{/Shift}{/Control}');
     const saveAs = () => screen.queryByRole('dialog', { name: 'Save method as copy' });
 
-    await user.click(screen.getByRole('button', { name: 'Open Method Library' }));
+    await user.click(screen.getByRole('button', { name: openLibrary }));
     await shiftSave();
     expect(saveAs()).not.toBeInTheDocument();
     await user.click(await active().findByRole('button', { name: 'Open ' + name }));
@@ -1215,11 +1212,11 @@ describe('Method Library and Editor Workspaces', () => {
     const { api } = createFakeMethodServer();
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
     const active = () => within(screen.getByRole('tabpanel'));
-    const library = () => screen.getByRole('tab', { name: /^Method Library$/u });
+    const library = () => screen.getByRole('tab', { name: libraryTitle });
     const method = () => screen.getByRole('tab', { name: /^F5 草稿$/u });
     const wavelength = () => active().getByRole('textbox', { name: 'Start wavelength (nm)' });
     const f5 = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'F5', cancelable: true });
-    await user.click(screen.getByRole('button', { name: 'Open Method Library' }));
+    await user.click(screen.getByRole('button', { name: openLibrary }));
     expect(f5()).toBe(true);
     await user.click(await active().findByRole('button', { name: 'New method' }));
     const create = within(await screen.findByRole('dialog', { name: 'New method' }));
@@ -1252,7 +1249,7 @@ describe('Method Library and Editor Workspaces', () => {
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
     const active = () => within(screen.getByRole('tabpanel'));
     const scanField = () => active().getByRole('textbox', { name: 'Start wavelength (nm)' });
-    await user.click(screen.getByRole('button', { name: 'Open Method Library' }));
+    await user.click(screen.getByRole('button', { name: openLibrary }));
     await user.click(await active().findByRole('button', { name: 'New method' }));
     const create = within(await screen.findByRole('dialog', { name: 'New method' }));
     await user.clear(create.getByRole('textbox', { name: 'Method name' }));
@@ -1359,7 +1356,7 @@ describe('Method Library and Editor Workspaces', () => {
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
 
     const activity = within(screen.getByRole('navigation', { name: 'Workbench activity bar' }));
-    await user.click(activity.getByRole('button', { name: 'Open Method Library' }));
+    await user.click(activity.getByRole('button', { name: openLibrary }));
     const activePanel = () => screen.getByRole('tabpanel');
 
     await user.click(await within(activePanel()).findByRole('button', { name: 'Open 方法甲' }));
@@ -1469,7 +1466,7 @@ describe('Method Library and Editor Workspaces', () => {
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
 
     const activity = within(screen.getByRole('navigation', { name: 'Workbench activity bar' }));
-    await user.click(activity.getByRole('button', { name: 'Open Method Library' }));
+    await user.click(activity.getByRole('button', { name: openLibrary }));
     const activePanel = () => screen.getByRole('tabpanel');
 
     await user.click(await within(activePanel()).findByRole('button', { name: 'Open 基准方法' }));
@@ -1532,7 +1529,7 @@ describe('Method Library and Editor Workspaces', () => {
     expect(within(activePanel()).getByRole('textbox', { name: 'Start wavelength (nm)' })).toHaveValue('750');
 
     // Method Library lists M-002 and M-001 (with V1 intact)
-    await user.click(screen.getByRole('tab', { name: 'Method Library' }));
+    await user.click(screen.getByRole('tab', { name: libraryTitle }));
     const libTable = await within(activePanel()).findByRole('grid', { name: 'Method library list' });
     expect(within(libTable).getAllByRole('row')).toHaveLength(3);
     const librarySearch = within(activePanel()).getByRole('textbox', { name: 'Search methods' });
@@ -1635,12 +1632,12 @@ describe('Method Library and Editor Workspaces', () => {
 
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
     const activity = within(screen.getByRole('navigation', { name: 'Workbench activity bar' }));
-    await user.click(activity.getByRole('button', { name: 'Open Method Library' }));
+    await user.click(activity.getByRole('button', { name: openLibrary }));
     const activePanel = () => screen.getByRole('tabpanel');
 
     await user.click(await within(activePanel()).findByRole('button', { name: 'Open 方法甲' }));
     await within(activePanel()).findByDisplayValue('方法甲');
-    await user.click(screen.getByRole('tab', { name: 'Method Library' }));
+    await user.click(screen.getByRole('tab', { name: libraryTitle }));
     await user.click(within(activePanel()).getByRole('button', { name: 'Open 方法乙' }));
     await within(activePanel()).findByDisplayValue('方法乙');
 
@@ -1712,7 +1709,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(screen.getByRole('button', { name: 'Switch to dark theme' }));
 
     const activity = within(screen.getByRole('navigation', { name: 'Workbench activity bar' }));
-    await user.click(activity.getByRole('button', { name: 'Open Method Library' }));
+    await user.click(activity.getByRole('button', { name: openLibrary }));
     const activePanel = () => screen.getByRole('tabpanel');
 
     await user.click(await within(activePanel()).findByRole('button', { name: 'Open 发布冲突方法' }));
@@ -1742,7 +1739,7 @@ describe('Method Library and Editor Workspaces', () => {
     const user = userEvent.setup();
     const { api } = createFakeMethodServer();
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
-    await user.click(screen.getByRole('button', { name: 'Open Method Library' }));
+    await user.click(screen.getByRole('button', { name: openLibrary }));
     await user.click(await screen.findByRole('button', { name: 'New method' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'New method' }));
     const model = within(dialog.getByRole('group', { name: 'Target instrument model' }));
@@ -1782,7 +1779,7 @@ describe('Method Library and Editor Workspaces', () => {
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
 
     const activity = within(screen.getByRole('navigation', { name: 'Workbench activity bar' }));
-    await user.click(activity.getByRole('button', { name: 'Open Method Library' }));
+    await user.click(activity.getByRole('button', { name: openLibrary }));
     await user.click(await screen.findByRole('button', { name: 'New method' }));
     const createDialog = within(await screen.findByRole('dialog', { name: 'New method' }));
     expect(createDialog.getByRole('radio', { name: 'Wavelength program' })).toBeEnabled();
@@ -1881,7 +1878,7 @@ describe('Method Library and Editor Workspaces', () => {
       },
     });
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
-    await user.click(screen.getByRole('button', { name: 'Open Method Library' }));
+    await user.click(screen.getByRole('button', { name: openLibrary }));
     await user.click(await screen.findByRole('button', { name: 'Open 已归档方法' }));
     const editor = within(await screen.findByRole('tabpanel', { name: '已归档方法' }));
 
@@ -1951,7 +1948,7 @@ describe('Method Library and Editor Workspaces', () => {
     };
     const { api } = createFakeMethodServer([method]);
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
-    await user.click(screen.getByRole('button', { name: 'Open Method Library' }));
+    await user.click(screen.getByRole('button', { name: openLibrary }));
     await user.click(await screen.findByRole('button', { name: 'Open 公式链方法' }));
     const editor = within(await screen.findByRole('tabpanel', { name: '公式链方法' }));
     const nav = within(editor.getByRole('navigation', { name: 'Method configuration sections' }));
@@ -2016,7 +2013,7 @@ describe('Method Library and Editor Workspaces', () => {
       ],
     });
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
-    await user.click(screen.getByRole('button', { name: 'Open Method Library' }));
+    await user.click(screen.getByRole('button', { name: openLibrary }));
     await user.click(await screen.findByRole('button', { name: 'Open 格式问题方法' }));
     const editor = () => within(screen.getByRole('tabpanel', { name: '格式问题方法' }));
     await user.click(editor().getByRole('button', { name: 'Validate' }));
@@ -2067,7 +2064,7 @@ describe('Method Library and Editor Workspaces', () => {
       referenceTemperature: { controllerKind: 'Routine', linkedCellChangerSlotCounts: [] },
     }));
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
-    await user.click(screen.getByRole('button', { name: 'Open Method Library' }));
+    await user.click(screen.getByRole('button', { name: openLibrary }));
     await user.click(await screen.findByRole('button', { name: 'Open 已归档附件方法' }));
     const editor = within(await screen.findByRole('tabpanel', { name: '已归档附件方法' }));
     await user.click(within(editor.getByRole('navigation', { name: 'Method configuration sections' })).getByRole('button', { name: 'Accessories' }));

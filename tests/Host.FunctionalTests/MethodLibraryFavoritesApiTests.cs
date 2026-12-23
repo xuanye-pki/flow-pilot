@@ -9,6 +9,44 @@ namespace FlowPilot.Tests.Host;
 public sealed partial class MethodApiTests
 {
     [FolderDeleteAcceptanceFact]
+    public async Task LibrarySubtreeFiltersBeforePagingAndSearchesMetadataOnlyWhenRequested()
+    {
+        await using var host = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = host.CreateClient();
+        var parent = await CreateTestFolder(client, "Analytical");
+        var nested = await CreateTestFolder(client, "Nested", parent);
+        async Task<Guid> Create(Guid folderId, string name, string description)
+        {
+            using var response = await client.PostAsJsonAsync(MethodsUrl, new
+            {
+                requestId = Guid.NewGuid(), name, folderId, description, configuration = MethodTestBody.Scan(),
+            });
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            return (await response.Content.ReadFromJsonAsync<JsonObject>())!["methodId"]!.GetValue<Guid>();
+        }
+
+        await Create(parent, "Alpha", "Direct");
+        var child = await Create(nested, "Beta", "Purity");
+        var url = $"{MethodsUrl}/library?FolderOnly=true&FolderId={parent:D}&Sort=name";
+        var direct = await client.GetFromJsonAsync<MethodLibraryPage>(url);
+        Assert.Equal(1, direct!.TotalCount);
+        var subtree = $"{url}&IncludeDescendants=true";
+        var recursive = await client.GetFromJsonAsync<MethodLibraryPage>($"{subtree}&PageSize=1&Page=1");
+        Assert.Equal(2, recursive!.TotalCount);
+        Assert.Equal(child, Assert.Single(recursive.Items).Method.MethodId);
+        var namesOnly = await client.GetFromJsonAsync<MethodLibraryPage>($"{subtree}&Query=Purity");
+        Assert.Empty(namesOnly!.Items);
+        foreach (var term in new[] { "purity", "Analytical / Nested" })
+        {
+            var result = await client.GetFromJsonAsync<MethodLibraryPage>(
+                $"{subtree}&SearchMetadata=true&Query={Uri.EscapeDataString(term)}");
+            Assert.Equal(child, Assert.Single(result!.Items).Method.MethodId);
+        }
+        await AssertCode(HttpStatusCode.BadRequest, "InvalidMethodLibraryQuery",
+            client.GetAsync($"{MethodsUrl}/library?IncludeDescendants=true"));
+    }
+
+    [FolderDeleteAcceptanceFact]
     public async Task C2FavoritesRemainPrivateAndPersistentAcrossHostRestart()
     {
         // Supply trusted test principals at the Host fixture boundary, not through production authentication.

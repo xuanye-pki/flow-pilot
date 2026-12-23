@@ -40,12 +40,29 @@ internal sealed partial class PostgresWavelengthScanMethods
             _ => throw new ArgumentOutOfRangeException(nameof(query)),
         };
         var direction = query.Descending ? "DESC" : "ASC";
+        var folderScope = query.IncludeDescendants
+            ? $"folder_id IN ({FolderSubtree} SELECT folder_id FROM descendants)"
+            : "(NOT @FolderOnly OR folder_id IS NOT DISTINCT FROM @FolderId)";
+        var metadata = query.SearchMetadata && pattern is not null ? """
+            OR description ILIKE @Pattern ESCAPE '\'
+            OR updated_by ILIKE @Pattern ESCAPE '\'
+            OR draft_configuration->>'instrumentModel' ILIKE @Pattern ESCAPE '\'
+            OR folder_id IN (
+                WITH RECURSIVE paths AS (
+                    SELECT folder_id, name::text AS path FROM method_folders WHERE parent_folder_id IS NULL
+                    UNION ALL
+                    SELECT f.folder_id, p.path || ' / ' || f.name
+                    FROM method_folders f JOIN paths p ON f.parent_folder_id = p.folder_id
+                )
+                SELECT folder_id FROM paths WHERE path ILIKE @Pattern ESCAPE '\'
+            )
+            """ : "";
         var where = $"""
-            WHERE archived_at_utc IS NULL AND (NOT @FolderOnly OR folder_id IS NOT DISTINCT FROM @FolderId)
+            WHERE archived_at_utc IS NULL AND {folderScope}
               AND (CAST(@MethodType AS text) IS NULL OR method_type = @MethodType)
               AND (CAST(@Status AS text) IS NULL OR ({DraftState}) = @Status)
               AND (NOT @FavoritesOnly OR COALESCE(is_favorite, false))
-              AND (CAST(@Pattern AS text) IS NULL OR name ILIKE @Pattern ESCAPE '\' OR method_code ILIKE @Pattern ESCAPE '\')
+              AND (CAST(@Pattern AS text) IS NULL OR name ILIKE @Pattern ESCAPE '\' OR method_code ILIKE @Pattern ESCAPE '\' {metadata})
             """;
         var args = new
         {

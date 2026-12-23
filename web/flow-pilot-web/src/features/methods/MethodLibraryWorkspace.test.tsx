@@ -247,15 +247,17 @@ describe('C5 local Blank and Clone dialog defaults', () => {
 });
 
 describe('C1 method-library navigation and inspection', () => {
-  it('preselects a drop destination but does not move until confirmation, using the original library version', async () => {
+  it('moves on drop with the original library version and undoes with the returned version', async () => {
     const user = userEvent.setup();
     const row = { ...scan, libraryVersion: 7 };
-    const moveMethod = vi.fn(async () => ({ ...row, folderId: 'empty', libraryVersion: 8 }));
-    const { open } = setup(details, true, [row], folders, moveMethod);
+    const moveMethod = vi.fn(async (_id: string, folderId: string | null, version: number) => ({ ...row, folderId, libraryVersion: version + 1 }));
+    const destinations = folders.map(folder => folder.folderId === 'empty' ? { ...folder, name: 'Oligo& Melting' } : folder);
+    const { open } = setup(details, true, [row], destinations, moveMethod);
     const button = await screen.findByRole('button', { name: 'Open Visible scan' });
-    const target = () => tree().getByText('Empty folder', { exact: true }).closest('.MuiTreeItem-content')!;
+    const target = () => tree().getByText('Oligo& Melting', { exact: true }).closest('.MuiTreeItem-content')!;
     const state = new Map<string, string>();
     const dataTransfer = {
+      setDragImage: vi.fn((image: HTMLElement) => Array.from(image.querySelectorAll('span'), node => node.textContent)),
       setData: (key: string, value: string) => state.set(key, value), getData: (key: string) => state.get(key) ?? '',
       get types() { return [...state.keys()]; }, effectAllowed: 'none', dropEffect: 'none',
     };
@@ -268,21 +270,34 @@ describe('C1 method-library navigation and inspection', () => {
     fireEvent.drop(target(), { dataTransfer });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(moveMethod).not.toHaveBeenCalled();
-    const drag = () => {
-      fireEvent.dragStart(button, { dataTransfer });
-      fireEvent.dragOver(target(), { dataTransfer });
-      fireEvent.drop(target(), { dataTransfer });
-      return screen.findByRole('dialog', { name: 'Move method' });
-    };
-    let dialog = await drag();
-    expect(within(dialog).getByText(/Unsaved edits in open editors are preserved/u)).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: /Method library \/ Empty folder/u })).toHaveAttribute('aria-pressed', 'true');
-    expect(moveMethod).not.toHaveBeenCalled();
-    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    expect(moveMethod).not.toHaveBeenCalled();
-    dialog = await drag();
-    await user.click(within(dialog).getByRole('button', { name: 'Move' }));
+    fireEvent.dragStart(button, { dataTransfer });
+    await waitFor(() => expect(dataTransfer.setDragImage).toHaveBeenCalled());
+    expect(dataTransfer.setDragImage.mock.results.at(-1)?.value).toEqual(['Method', 'Visible scan']);
+    fireEvent.dragEnter(target(), { dataTransfer });
+    expect(target()).toHaveAttribute('data-drop-over', 'true');
+    expect(target()).toHaveTextContent('Drop');
+    expect(target().querySelector('.lucide-folder-open')).toBeInTheDocument();
+    fireEvent.dragLeave(target(), { dataTransfer });
+    expect(target()).not.toHaveTextContent('Drop');
+    fireEvent.dragOver(target(), { dataTransfer });
+    fireEvent.drop(target(), { dataTransfer });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(moveMethod).toHaveBeenCalledExactlyOnceWith(row.methodId, 'empty', 7);
+    const notice = within(await screen.findByRole('region', { name: 'Notifications' }));
+    expect(target()).toHaveAttribute('data-drop-success', 'true');
+    expect(target()).not.toHaveTextContent('Drop');
+    expect(target().querySelector('.lucide-folder-check')).toBeInTheDocument();
+    expect(target().querySelector('[data-drop-success-badge]')).toHaveTextContent('+1');
+    await waitFor(() => expect(target()).not.toHaveAttribute('data-drop-success'), { timeout: 3500 });
+    expect(notice.getByRole('status')).toHaveTextContent('Moved "Visible scan" to "Oligo& Melting"');
+    expect(notice.getByRole('button', { name: 'Open folder' })).toBeEnabled();
+    await user.click(notice.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(moveMethod).toHaveBeenLastCalledWith(row.methodId, null, 8));
+    expect(moveMethod).toHaveBeenCalledTimes(2);
+    await screen.findByText(/Restored "Visible scan"/u);
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Close notification' }));
+    expect(screen.queryByRole('region', { name: 'Notifications' })).not.toBeInTheDocument();
     expect(open).not.toHaveBeenCalled();
   });
 
@@ -300,11 +315,14 @@ describe('C1 method-library navigation and inspection', () => {
     await user.click(cell(await findRow('Open DNA Purity')));
     expect(await inspector().findByRole('heading', { name: dna.name })).toBeInTheDocument();
     const reads = vi.mocked(api.browseLibrary!).mock.calls.length;
+    const branch = tree().getByText('Biochemistry').closest('.MuiTreeItem-content')!;
+    expect(branch.querySelector('.lucide-folder-open')).toBeInTheDocument();
     const collapse = screen.getByRole('button', { name: 'Collapse all folders' });
     collapse.focus();
     await user.keyboard('{Enter}');
     await waitFor(() => expect(nested()).not.toBeInTheDocument());
     expect(tree().getByText('Biochemistry', { exact: true })).toBeVisible();
+    expect(branch.querySelector('.lucide-folder')).toBeInTheDocument();
     expect(path().getByRole('button', { name: /DNA \/ Purity/u })).toHaveAttribute('aria-current', 'location');
     expect(search).toHaveValue('DNA');
     expect(inspector().getByRole('heading', { name: dna.name })).toBeVisible();
@@ -326,7 +344,7 @@ describe('C1 method-library navigation and inspection', () => {
     const { api } = setup();
     const results = () => within(screen.getByRole('region', { name: 'Method list' }));
     await user.click(await tree().findByText('Biochemistry', { exact: true }));
-    expect(await results().findByRole('button', { name: 'Open folder DNA / Purity' })).toBeInTheDocument();
+    expect(await results().findByRole('button', { name: 'Open DNA Purity' })).toBeInTheDocument();
     const search = screen.getByRole('textbox', { name: 'Search methods' });
     fireEvent.change(search, { target: { value: 'M-999' } });
     expect(await results().findByText('No matching methods found.')).toHaveAttribute('role', 'status');
@@ -358,19 +376,17 @@ describe('C1 method-library navigation and inspection', () => {
     expect(await results().findByText('No matching methods found.')).toBeInTheDocument();
     expect(results().queryByText('No Rows To Show')).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Cards' }));
-    expect(results().getByText('No matching methods found.')).toBeInTheDocument();
-    expect(results().queryByRole('grid')).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Table' }));
+    expect(screen.queryByRole('button', { name: 'Cards' })).not.toBeInTheDocument();
+    expect(filteredGrid.getAllByRole('columnheader')).toHaveLength(8);
     await user.click(results().getByRole('button', { name: 'Clear filters' }));
     expect(search).toHaveValue('');
     expect(search).toHaveFocus();
-    expect(await results().findByRole('button', { name: 'Open folder DNA / Purity' })).toBeInTheDocument();
+    expect(await results().findByRole('button', { name: 'Open DNA Purity' })).toBeInTheDocument();
     expect(path().getByRole('button', { name: /Biochemistry/ })).toHaveAttribute('aria-current', 'location');
 
     await user.click(tree().getByText('Empty folder', { exact: true }));
     expect(await results().findByText('No methods in this folder.')).toBeInTheDocument();
-    expect(results().queryByRole('grid')).not.toBeInTheDocument();
+    expect(results().getByRole('grid')).toBeInTheDocument();
     expect(results().queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument();
   }, 15_000);
 
@@ -793,7 +809,7 @@ describe('C1 method-library navigation and inspection', () => {
     expect(await inspector().findByText('Lambda 365+')).toBeInTheDocument();
     expect(inspector().getByText('260 nm')).toBeInTheDocument();
     expect(tree().getByRole('treeitem', { name: /Biochemistry/ })).toHaveAttribute('aria-description', '1 methods');
-    expect(path().getByText('/ All methods')).toHaveAttribute('aria-current', 'location');
+    expect(path().getByText('All methods')).toHaveAttribute('aria-current', 'location');
 
     await user.click(tree().getByText('Favorites', { exact: true }));
     expect(await screen.findByText(/No favorite methods yet/)).toBeInTheDocument();
@@ -808,8 +824,9 @@ describe('C1 method-library navigation and inspection', () => {
 
     await user.click(tree().getByText('Biochemistry', { exact: true }));
     expect(path().getByRole('button', { name: /Biochemistry/ })).toHaveAttribute('aria-current', 'location');
-    const nestedRow = await findRow('Open folder DNA / Purity');
-    await user.dblClick(within(nestedRow).getByText('Folder'));
+    expect(await findRow('Open DNA Purity')).toBeInTheDocument();
+    expect(api.browseLibrary).toHaveBeenLastCalledWith(expect.objectContaining({ FolderId: 'science', IncludeDescendants: true }));
+    await user.click(tree().getByText('DNA / Purity'));
     expect(await path().findByRole('button', { name: /DNA \/ Purity/ })).toHaveAttribute('aria-current', 'location');
     fireEvent.change(screen.getByRole('textbox', { name: 'Search methods' }), { target: { value: 'bad query' } });
     await waitFor(() => expect(api.list).toHaveBeenCalledWith('bad query'), { timeout: 4000 });
@@ -825,19 +842,18 @@ describe('C1 method-library navigation and inspection', () => {
     await user.click(tree().getByText('Empty folder', { exact: true }));
     await user.click(await screen.findByRole('button', { name: 'Favorites only' }));
     expect(await screen.findByText('No methods in this folder.')).toBeInTheDocument();
-    expect(inspector().getByText('Select a method or folder to view details.')).toBeInTheDocument();
+    expect(inspector().getByText('No method selected')).toBeInTheDocument();
   }, 15000);
 
-  it('keeps combined folder filters scoped to methods in both views and restores the folder on reset', async () => {
+  it('keeps combined folder filters scoped to methods in the subtree and restores the folder on reset', async () => {
     const user = userEvent.setup();
     const { api } = setup(details, true, [dna, { ...scan, folderId: 'science' }]);
     const results = () => within(screen.getByRole('region', { name: 'Method list' }));
     const childName = 'Open folder DNA / Purity';
 
     await user.click(await tree().findByText('Biochemistry', { exact: true }));
-    const folderRow = await findRow(childName);
-    await user.click(within(folderRow).getByText('Folder'));
-    expect(inspector().getByRole('heading', { name: 'DNA / Purity' })).toBeInTheDocument();
+    expect(await results().findByRole('button', { name: 'Open DNA Purity' })).toBeInTheDocument();
+    expect(inspector().getByRole('heading', { name: 'DNA Purity' })).toBeInTheDocument();
     await user.click(await results().findByRole('button', { name: 'Favorite Visible scan' }));
     await results().findByRole('button', { name: 'Remove favorite Visible scan' });
     await user.click(screen.getByRole('button', { name: 'Favorites only' }));
@@ -845,15 +861,19 @@ describe('C1 method-library navigation and inspection', () => {
     await user.keyboard('{Enter}');
     (await screen.findByRole('option', { name: 'Scan' })).focus();
     await user.keyboard('{Enter}');
-    screen.getByRole('combobox', { name: 'Draft status' }).focus();
+    screen.getByRole('combobox', { name: 'Filter by status' }).focus();
     await user.keyboard('{Enter}');
-    (await screen.findByRole('option', { name: 'Draft' })).focus();
+    for (const name of ['Unlocked', 'Locked', 'Reviewed', 'Approved']) {
+      expect(await screen.findByRole('option', { name })).toHaveAttribute('aria-disabled', 'true');
+    }
+    expect(await screen.findByRole('option', { name: 'Draft' })).toBeEnabled();
+    screen.getByRole('option', { name: 'Unpublished' }).focus();
     await user.keyboard('{Enter}');
     fireEvent.change(screen.getByRole('textbox', { name: 'Search methods' }), { target: { value: ' M-002 ' } });
 
     await waitFor(() => expect(api.browseLibrary).toHaveBeenLastCalledWith(expect.objectContaining({
-      Query: 'M-002', FolderOnly: true, FolderId: 'science', MethodType: 'Scan',
-      Status: 'draft', FavoritesOnly: true, Page: 0,
+      Query: 'M-002', SearchMetadata: true, FolderOnly: true, FolderId: 'science', MethodType: 'Scan', Status: 'draft',
+      FavoritesOnly: true, Page: 0,
     })));
     expect(await results().findByRole('button', { name: 'Open Visible scan' })).toBeInTheDocument();
     expect(results().queryByRole('button', { name: childName })).not.toBeInTheDocument();
@@ -861,16 +881,13 @@ describe('C1 method-library navigation and inspection', () => {
     expect(tree().getByRole('treeitem', { name: /DNA \/ Purity/ })).toBeInTheDocument();
     expect(path().getByRole('button', { name: /Biochemistry/ })).toHaveAttribute('aria-current', 'location');
 
-    await user.click(screen.getByRole('button', { name: 'Cards' }));
-    expect(results().getByRole('button', { name: 'Open Visible scan' })).toBeInTheDocument();
-    expect(results().queryByRole('button', { name: childName })).not.toBeInTheDocument();
     fireEvent.change(screen.getByRole('textbox', { name: 'Search methods' }), { target: { value: 'M-999' } });
     expect(await results().findByText('No matching methods found.')).toBeInTheDocument();
     expect(results().queryByRole('button', { name: childName })).not.toBeInTheDocument();
-    expect(inspector().getByText('Select a method or folder to view details.')).toBeInTheDocument();
+    expect(inspector().getByText('No method selected')).toBeInTheDocument();
 
     await user.click(results().getByRole('button', { name: 'Clear filters' }));
-    expect(await results().findByRole('button', { name: childName })).toBeInTheDocument();
+    expect(await results().findByRole('button', { name: 'Open DNA Purity' })).toBeInTheDocument();
     expect(results().getByRole('button', { name: 'Open Visible scan' })).toBeInTheDocument();
     expect(path().getByRole('button', { name: /Biochemistry/ })).toHaveAttribute('aria-current', 'location');
     expect(screen.getByRole('textbox', { name: 'Search methods' })).toHaveValue('');
@@ -898,7 +915,7 @@ describe('C1 method-library navigation and inspection', () => {
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
 
-    await user.click(inspector().getByRole('button', { name: 'Close details' }));
+    await user.click(screen.getByRole('button', { name: 'Close details' }));
     expect(screen.queryByLabelText('Method details')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Details' }));
     expect(inspector().getByRole('heading', { name: dna.name })).toBeInTheDocument();
@@ -911,15 +928,35 @@ describe('C1 method-library navigation and inspection', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Open method' }));
     expect(open).toHaveBeenCalledTimes(3);
   }, 15000);
+  it('copies the visible method, toggles its favorite from the menu and opens Clone with that source', async () => {
+    const user = userEvent.setup();
+    const { api } = setup();
+    await inspector().findByRole('heading', { name: dna.name });
+    await user.click(inspector().getByRole('button', { name: 'Copy method name' }));
+    expect(await navigator.clipboard.readText()).toBe(dna.name);
+    await user.click(screen.getByRole('button', { name: 'More actions for DNA Purity' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Add to favorites' }));
+    expect(api.setFavorite).toHaveBeenCalledWith(dna.methodId, true);
+    expect(await inspector().findByRole('button', { name: 'Remove from favorites' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(inspector().getByRole('button', { name: 'Clone' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New method' }));
+    expect(await dialog.findByText(dna.name)).toBeInTheDocument();
+    expect(api.create).not.toHaveBeenCalled();
+  });
+
   it('does not promote anonymous local favorites or send a favorite write without a server owner', async () => {
     const user = userEvent.setup();
     localStorage.setItem('flow-pilot-method-favorites', JSON.stringify([dna.methodId]));
     try {
       const { api } = setup(details, false);
-      const favorite = await screen.findAllByRole('button', { name: 'Sign in to favorite' });
-      expect(favorite.every(button => button.hasAttribute('disabled'))).toBe(true);
+      const favorite = await screen.findByRole('button', { name: 'Favorite DNA Purity' });
+      expect(favorite).toHaveAttribute('aria-pressed', 'false');
+      await user.click(favorite);
       await user.click(tree().getByText('Favorites', { exact: true }));
-      expect(await screen.findByText('Sign in to view personal favorites.')).toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: 'Remove favorite DNA Purity' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Open Visible scan' })).not.toBeInTheDocument();
+      await user.click(inspector().getByRole('button', { name: 'Remove from favorites' }));
+      expect(await screen.findByText('No favorite methods yet.')).toBeInTheDocument();
       expect(api.setFavorite).not.toHaveBeenCalled();
       expect(localStorage.getItem('flow-pilot-method-favorites')).toBe(JSON.stringify([dna.methodId]));
     } finally {

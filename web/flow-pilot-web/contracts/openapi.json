@@ -1933,6 +1933,20 @@
             }
           },
           {
+            "name": "IncludeDescendants",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "SearchMetadata",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "FolderId",
             "in": "query",
             "schema": {
