@@ -130,6 +130,7 @@ public sealed class PostgresMigrationTests : IDisposable
             "0030_method_archive.sql",
             "0031_method_concurrency_receipts.sql",
             "0032_method_library_examples.sql",
+            "0033_method_lifecycle.sql",
         ];
 
         // First run applies all migrations.

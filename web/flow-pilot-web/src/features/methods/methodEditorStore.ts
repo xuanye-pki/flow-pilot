@@ -1,3 +1,4 @@
+import { isControlledMethod } from './methodLifecycle';
 import { i18n } from '../../shared/i18n';
 import { consistentTimeDriveProjection, defaultTimeDrive, readTimeDriveDraft, timeDriveFieldsFromConfiguration, type TimeDriveConfiguration, type TimeDriveDecimalText, type TimeDriveFields } from './timeDriveDraft';
 import { defaultWavelengthQuant, fieldsFromWavelengthQuant, parseWavelengthQuant, type WavelengthQuantConfiguration, type WavelengthQuantFields } from './wavelengthQuantDraft';
@@ -1373,7 +1374,7 @@ export function createMethodEditorController(
 
   function applyWorkingFields(patch: Partial<MethodFormFields>, notice?: string, finishFormula = false) {
     const state = store.getState();
-    if (state.loadState !== 'ready' || state.busy === 'reload' || state.detail?.archivedAtUtc) return;
+    if (state.loadState !== 'ready' || state.busy === 'reload' || isControlledMethod(state.detail) || state.detail?.archivedAtUtc) return;
     const keys = (Object.keys(patch) as (keyof MethodFormFields)[]).filter(key => !Object.is(state.fields[key], patch[key]));
     if (keys.length === 0 || (isStagedPreparedClone(state.detail) && keys.some(key => key !== 'name' && key !== 'description'))) return;
     changeWorkingCopy({ ...state.fields, ...patch }, [...state.undoStack.slice(-(historyLimit - 1)), state.fields], [], notice, finishFormula);
@@ -1416,7 +1417,7 @@ export function createMethodEditorController(
     commitPendingEdit();
     const state = store.getState();
     if (state.loadState !== 'ready' || state.busy !== null || state.formatTable || state.equationText ||
-        state.detail?.archivedAtUtc || isStagedPreparedClone(state.detail) || (issue && issue.editSeq !== state.editSeq)) return false;
+        isControlledMethod(state.detail) || state.detail?.archivedAtUtc || isStagedPreparedClone(state.detail) || (issue && issue.editSeq !== state.editSeq)) return false;
     store.setState({ formatTable: { base: state.fields.sampleTemplate, dirty: false, initialColumnId: issue?.columnId } });
     return true;
   }
@@ -1457,7 +1458,7 @@ export function createMethodEditorController(
     const state = store.getState();
     const configuration = state.fields.processing;
     if (!equationEditorVisible || state.loadState !== 'ready' || state.busy !== null || state.formatTable || state.equationText ||
-        !state.detail || state.detail.archivedAtUtc || !configuration || state.conflictDialogOpen) return;
+        !state.detail || isControlledMethod(state.detail) || state.detail.archivedAtUtc || !configuration || state.conflictDialogOpen) return;
     const matches = configuration[chain].filter(({ id }) => id === stepId);
     const step = matches[0];
     if (matches.length !== 1 || step.type !== 'Equation') return;
@@ -1500,7 +1501,7 @@ export function createMethodEditorController(
       return;
     }
     if (expected.stale || state.loadState !== 'ready' || state.busy !== null || state.methodId !== expected.methodId ||
-        !state.detail || state.detail.archivedAtUtc || state.detail.draftVersion !== expected.draftVersion ||
+        !state.detail || isControlledMethod(state.detail) || state.detail.archivedAtUtc || state.detail.draftVersion !== expected.draftVersion ||
         state.detail.processingRevision !== expected.processingRevision || state.editSeq !== expected.editSeq ||
         state.fields.processing !== expected.configuration) {
       invalidateEquationText();
@@ -1560,7 +1561,7 @@ export function createMethodEditorController(
     if (!guardStagedEditors()) return;
     commitPendingEdit();
     const state = store.getState();
-    if (state.detail?.archivedAtUtc) return;
+    if (isControlledMethod(state.detail) || state.detail?.archivedAtUtc) return;
     const previous = state.undoStack.at(-1);
     if (!previous || state.loadState !== 'ready' || state.busy === 'reload') return;
     changeWorkingCopy(previous, state.undoStack.slice(0, -1), [...state.redoStack, state.fields]);
@@ -1570,7 +1571,7 @@ export function createMethodEditorController(
     if (!guardStagedEditors()) return;
     commitPendingEdit();
     const state = store.getState();
-    if (state.detail?.archivedAtUtc) return;
+    if (isControlledMethod(state.detail) || state.detail?.archivedAtUtc) return;
     const next = state.redoStack.at(-1);
     if (!next || state.loadState !== 'ready' || state.busy === 'reload') return;
     changeWorkingCopy(next, [...state.undoStack, state.fields], state.redoStack.slice(0, -1));
@@ -1620,6 +1621,7 @@ export function createMethodEditorController(
     if (!guardStagedEditors()) return false;
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || state.busy !== null || state.firstSaveRecovery) return false;
+    if (isControlledMethod(state.detail)) return false;
     if (state.detail.archivedAtUtc) {
       store.setState({ actionError: i18n.t('methods:store.saveArchived') });
       return false;

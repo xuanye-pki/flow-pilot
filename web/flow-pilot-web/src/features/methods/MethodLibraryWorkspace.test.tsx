@@ -845,6 +845,21 @@ describe('C1 method-library navigation and inspection', () => {
     expect(inspector().getByText('No method selected')).toBeInTheDocument();
   }, 15000);
 
+  it('filters by lifecycle independently from publication and displays the method version', async () => {
+    const user = userEvent.setup();
+    const { api } = setup(details, true, [{ ...scan, lifecycleStatus: 'approved', methodVersion: 3, draftVersion: 7 }]);
+    const results = within(screen.getByRole('region', { name: 'Method list' }));
+    expect(await results.findByText('Approved')).toBeVisible();
+    expect(results.getByText('v3')).toBeVisible();
+    screen.getByRole('combobox', { name: 'Filter by status' }).focus();
+    await user.keyboard('{Enter}');
+    (await screen.findByRole('option', { name: 'Approved' })).focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(api.browseLibrary).toHaveBeenLastCalledWith(expect.objectContaining({
+      LifecycleStatus: 'approved', Status: undefined,
+    })));
+  });
+
   it('keeps combined folder filters scoped to methods in the subtree and restores the folder on reset', async () => {
     const user = userEvent.setup();
     const { api } = setup(details, true, [dna, { ...scan, folderId: 'science' }]);
@@ -864,7 +879,7 @@ describe('C1 method-library navigation and inspection', () => {
     screen.getByRole('combobox', { name: 'Filter by status' }).focus();
     await user.keyboard('{Enter}');
     for (const name of ['Unlocked', 'Locked', 'Reviewed', 'Approved']) {
-      expect(await screen.findByRole('option', { name })).toHaveAttribute('aria-disabled', 'true');
+      expect(await screen.findByRole('option', { name })).not.toHaveAttribute('aria-disabled', 'true');
     }
     expect(await screen.findByRole('option', { name: 'Draft' })).toBeEnabled();
     screen.getByRole('option', { name: 'Unpublished' }).focus();

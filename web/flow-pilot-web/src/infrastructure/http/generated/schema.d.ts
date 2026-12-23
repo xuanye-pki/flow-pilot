@@ -2173,6 +2173,8 @@ export interface components {
       sipperDecimalText?: null | components["schemas"]["SipperDecimalText"];
       autoSamplerDecimalText?: null | components["schemas"]["AutoSamplerDecimalText"];
       peltierDecimalText?: null | components["schemas"]["PeltierDecimalText"];
+      lifecycleStatus?: null | string;
+      methodVersion?: null | number;
     };
     WavelengthScanMethodRevision: {
       revisionId: string;
@@ -2226,6 +2228,8 @@ export interface components {
       folderId?: null | string;
       updatedBy?: null | string;
       libraryVersion?: number;
+      lifecycleStatus?: string;
+      methodVersion?: number;
     };
     WorkflowBinding: {
       from: components["schemas"]["WorkflowPortReference"];
@@ -4071,6 +4075,7 @@ export interface operations {
         Descending?: boolean;
         Page?: number;
         PageSize?: number;
+        LifecycleStatus?: string;
       };
       header?: never;
       path?: never;

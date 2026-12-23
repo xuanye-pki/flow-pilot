@@ -18,6 +18,8 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         method_type AS MethodType,
         draft_version AS DraftVersion,
         library_version AS LibraryVersion,
+        lifecycle_status AS LifecycleStatus,
+        method_version AS MethodVersion,
         draft_configuration::text AS DraftConfigurationJson,
         processing_revision AS ProcessingRevision,
         latest_published_revision_id AS LatestPublishedRevisionId,
@@ -710,6 +712,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             WHERE method_id = @MethodId
               AND archived_at_utc IS NULL
               AND draft_version = @ExpectedDraftVersion
+              AND lifecycle_status IN ('draft', 'unlocked')
               AND method_type = @MethodType
               AND draft_configuration ->> 'instrumentModel' = @InstrumentModel
             RETURNING {MethodColumns};
@@ -734,6 +737,8 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             var current = await ReadMethodAsync(connection, methodId, ct);
             if (current is null) return new(NotFound: true);
             if (current.ArchivedAtUtc is not null) return new(Archived: true);
+            if (new MethodLifecycle(current.LifecycleStatus ?? "", current.MethodVersion ?? 0).IsReadOnly)
+                return new(Issues: [new("lifecycleStatus", "MethodReadOnly", "受控方法不能修改。")]);
             return current.Configuration.Type != configuration.Type ||
                 current.Configuration.InstrumentModel != configuration.InstrumentModel
                 ? new(Issues: [new("configuration", "MethodConfigurationIdentityMismatch", "已保存方法的仪器型号和方法类型不能更改。")])
@@ -1071,7 +1076,9 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             MethodType: row.MethodType,
             FolderId: row.FolderId,
             UpdatedBy: row.UpdatedBy,
-            LibraryVersion: row.LibraryVersion);
+            LibraryVersion: row.LibraryVersion,
+            LifecycleStatus: row.LifecycleStatus,
+            MethodVersion: row.MethodVersion);
 
     private static WavelengthScanMethodDetail ToDetail(
         MethodRow row,
@@ -1107,7 +1114,9 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
                 ? new MethodDraftOrigin(operation, sourceId, sourceVersion)
                 : null,
             ArchivedAtUtc: row.ArchivedAtUtc is { } archived ? ToUtcOffset(archived) : null,
-            LibraryVersion: row.LibraryVersion);
+            LibraryVersion: row.LibraryVersion,
+            LifecycleStatus: row.LifecycleStatus,
+            MethodVersion: row.MethodVersion);
         return projectDecimalText ? ProjectDecimalWire(detail) : detail;
     }
 
@@ -1169,6 +1178,8 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
 
     private sealed class MethodRow
     {
+        public string LifecycleStatus { get; init; } = "draft";
+        public int MethodVersion { get; init; } = 1;
         public Guid MethodId { get; init; }
         public string MethodCode { get; init; } = "";
         public string Name { get; init; } = "";

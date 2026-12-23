@@ -34,8 +34,8 @@ internal sealed partial class PostgresWavelengthScanMethods
         {
             "name" => "lower(name)",
             "type" => "method_type",
-            "status" => DraftState,
-            "version" => "ROW(COALESCE(latest_published_revision_number, 0), draft_version)",
+            "status" => "lifecycle_status",
+            "version" => "method_version",
             "modified" => "updated_at_utc",
             _ => throw new ArgumentOutOfRangeException(nameof(query)),
         };
@@ -61,12 +61,13 @@ internal sealed partial class PostgresWavelengthScanMethods
             WHERE archived_at_utc IS NULL AND {folderScope}
               AND (CAST(@MethodType AS text) IS NULL OR method_type = @MethodType)
               AND (CAST(@Status AS text) IS NULL OR ({DraftState}) = @Status)
+              AND (CAST(@LifecycleStatus AS text) IS NULL OR lifecycle_status = @LifecycleStatus)
               AND (NOT @FavoritesOnly OR COALESCE(is_favorite, false))
               AND (CAST(@Pattern AS text) IS NULL OR name ILIKE @Pattern ESCAPE '\' OR method_code ILIKE @Pattern ESCAPE '\' {metadata})
             """;
         var args = new
         {
-            query.FolderOnly, query.FolderId, query.MethodType, query.Status, query.FavoritesOnly, Pattern = pattern,
+            query.FolderOnly, query.FolderId, query.MethodType, query.Status, query.LifecycleStatus, query.FavoritesOnly, Pattern = pattern,
             Issuer = owner?.Issuer, Subject = owner?.Subject, query.PageSize, Offset = query.Page * query.PageSize,
         };
 

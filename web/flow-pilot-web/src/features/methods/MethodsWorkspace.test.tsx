@@ -324,6 +324,32 @@ const libraryTitle = i18n.t('shell:nav.documents.methods');
 const openLibrary = i18n.t('shell:nav.openItem', { title: libraryTitle });
 
 describe('Method Library and Editor Workspaces', () => {
+  it('opens a controlled method read-only while keeping Save as available', async () => {
+    const user = userEvent.setup();
+    const { api, methods } = createFakeMethodServer();
+    const name = 'Approved scan';
+    const saved = await api.create({
+      requestId: crypto.randomUUID(), name,
+      configuration: scanConfiguration({
+        startWavelengthNm: 600, endWavelengthNm: 400, intervalNm: 1, scanSpeedCode: 7,
+        measurementMode: 'Absorbance', slitBandwidthNm: 2, uvLampEnabled: true,
+        visibleLampEnabled: true, lampSwitchWavelengthNm: 340,
+      }),
+    });
+    methods.set(saved.methodId, { ...methods.get(saved.methodId)!, lifecycleStatus: 'approved', methodVersion: 2 });
+    render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
+    await user.click(screen.getByRole('button', { name: openLibrary }));
+    await user.click(await screen.findByRole('button', { name: 'Open ' + name }));
+    const editor = within(await screen.findByRole('tabpanel', { name }));
+    await user.click(await editor.findByRole('button', { name: 'General' }));
+    expect(editor.getByDisplayValue(name)).toBeDisabled();
+    expect(editor.getByText(/Approved v2/)).toBeVisible();
+    for (const label of ['Save draft', 'Undo', 'Redo'])
+      expect(editor.getByRole('button', { name: label })).toBeDisabled();
+    expect(editor.getByRole('button', { name: 'Save as' })).toBeEnabled();
+    expect(api.saveDraft).not.toHaveBeenCalled();
+  });
+
   it('shows why report output is unavailable without editing or writing the method draft', async () => {
     const user = userEvent.setup();
     const { api, methods } = createFakeMethodServer();

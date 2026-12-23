@@ -2004,6 +2004,13 @@
               "type": "integer",
               "format": "int32"
             }
+          },
+          {
+            "name": "LifecycleStatus",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -12412,6 +12419,19 @@
                 "$ref": "#/components/schemas/PeltierDecimalText"
               }
             ]
+          },
+          "lifecycleStatus": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "methodVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         }
       },
@@ -12678,6 +12698,15 @@
           "libraryVersion": {
             "type": "integer",
             "format": "int64",
+            "default": 1
+          },
+          "lifecycleStatus": {
+            "type": "string",
+            "default": "draft"
+          },
+          "methodVersion": {
+            "type": "integer",
+            "format": "int32",
             "default": 1
           }
         }

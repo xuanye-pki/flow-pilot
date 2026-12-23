@@ -347,7 +347,7 @@ public static class MethodEndpoints
             var query = new MethodLibraryQuery(parameters.Query, parameters.FolderOnly ?? false, parameters.FolderId,
                 parameters.MethodType, parameters.Status, parameters.FavoritesOnly ?? false, parameters.Sort ?? "name",
                 parameters.Descending ?? false, parameters.Page ?? 0, parameters.PageSize ?? 25, parameters.IncludeDescendants ?? false,
-                parameters.SearchMetadata ?? false);
+                parameters.SearchMetadata ?? false, parameters.LifecycleStatus);
             if (!query.IsValid())
                 return Results.BadRequest(new ApiErrorResponse("InvalidMethodLibraryQuery", "方法筛选、排序或分页参数无效。"));
             var page = await methods.BrowseLibraryAsync(query, VerifiedPrincipal(context), ct);
@@ -384,7 +384,7 @@ public static class MethodEndpoints
 
     private sealed record LibrarySearchParameters(
         string? Query, bool? FolderOnly, bool? IncludeDescendants, bool? SearchMetadata, Guid? FolderId, string? MethodType, string? Status,
-        bool? FavoritesOnly, string? Sort, bool? Descending, int? Page, int? PageSize);
+        bool? FavoritesOnly, string? Sort, bool? Descending, int? Page, int? PageSize, string? LifecycleStatus);
 
     private static void MapArchive(RouteGroupBuilder group)
     {
@@ -582,6 +582,7 @@ public static class MethodEndpoints
             MethodLibraryError.InvalidFolderMove => (StatusCodes.Status409Conflict, "文件夹不能移动到自身或子目录。"),
             MethodLibraryError.MethodNotFound => (StatusCodes.Status404NotFound, "未找到指定方法。"),
             MethodLibraryError.MethodArchived => (StatusCodes.Status409Conflict, "此方法已归档。"),
+            MethodLibraryError.MethodReadOnly => (StatusCodes.Status409Conflict, "受控方法不能归档。"),
             MethodLibraryError.MethodArchiveVersionChanged => (StatusCodes.Status409Conflict, "方法版本或目录已变更，请重新核对归档预览。"),
             MethodLibraryError.InvalidFolderDeletePreview => (StatusCodes.Status400BadRequest, "缺少有效的删除预览。"),
             MethodLibraryError.FolderDeleteImpactChanged => (StatusCodes.Status409Conflict, "文件夹内容已变更，请重新核对删除预览。"),

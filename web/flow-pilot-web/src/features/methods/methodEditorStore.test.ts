@@ -190,6 +190,23 @@ describe('prepared Single Standard calibration ownership', () => {
   });
 });
 
+it.each(['locked', 'reviewed', 'approved', 'unknown'])('blocks edits and saves for %s methods', async lifecycleStatus => {
+  const detail = makeMethodDetail({ lifecycleStatus, methodVersion: 2 });
+  const api: MethodApiClient = {
+    getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(async () => detail), create: vi.fn(),
+    list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+  };
+  const editor = createMethodEditorController(detail.methodId, api);
+  await editor.load();
+  expect(editor.store.getState().loadState).toBe('ready');
+  editor.setField('name', 'Blocked');
+  expect(editor.openFormatTable()).toBe(false);
+  expect(editor.store.getState().fields.name).toBe(detail.name);
+  expect(editor.store.getState().undoStack).toHaveLength(0);
+  expect(await editor.saveDraft()).toBe(false);
+  expect(api.saveDraft).not.toHaveBeenCalled();
+});
+
 async function formulaFixture(operand: EquationOperand = { name: 'Alpha', shape: 'Scalar', scope: 'Sample' }) {
   const first = newProcessingStep('Equation', []);
   first.name = 'First Equation';

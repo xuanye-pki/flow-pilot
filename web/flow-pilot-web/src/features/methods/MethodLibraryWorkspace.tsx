@@ -20,6 +20,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../infrastructure/http/apiError';
 import type { MethodApiClient, MethodFolder, MethodLibraryQuery, WavelengthScanMethodDetail, WavelengthScanMethodSummary } from './methodApi';
 import { methodTypeLabel, methodTypeLabels } from './methodTypes';
+import { isControlledMethod } from './methodLifecycle';
 import { methodLibraryCloneUnavailableReason, type NewMethodDraft } from './methodEditorStore';
 import { NewMethodDialog } from './NewMethodDialog';
 import { MethodFolderDeleteDialog } from './MethodFolderDeleteDialog';
@@ -48,14 +49,16 @@ const methodStatuses = {
   approved: { icon: ShieldCheck, tone: 'good' },
 } as const;
 
-function MethodStatusBadge({ status }: { status: keyof typeof methodStatuses }) {
+function MethodStatusBadge({ status = 'draft' }: { status?: string }) {
   const { t } = useTranslation('methods');
-  const { icon: Icon, tone } = methodStatuses[status];
+  if (!Object.hasOwn(methodStatuses, status)) return <span>{status}</span>;
+  const key = status as keyof typeof methodStatuses;
+  const { icon: Icon, tone } = methodStatuses[key];
   return <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: '4px', px: '6px',
     height: 20, borderRadius: 'var(--wb-radius)', bgcolor: `var(--wb-${tone}-bg)`, color: `var(--wb-${tone})`,
     border: '1px solid color-mix(in srgb, currentColor 28%, transparent)', fontSize: 12, lineHeight: '16px',
     fontWeight: 500, whiteSpace: 'nowrap', verticalAlign: 'middle' }}>
-    <Icon size={12} aria-hidden="true" />{t(`library.status.${status}`)}
+    <Icon size={12} aria-hidden="true" />{t(`library.status.${key}`)}
   </Box>;
 }
 const toastButton = {
@@ -155,7 +158,7 @@ const treeLabel = (label: string, count?: number, Icon: LucideIcon = Folder) => 
   </Stack>
 );
 const version = (row: WavelengthScanMethodSummary) =>
-  row.latestPublishedRevisionNumber == null ? `r${row.draftVersion}` : `V${row.latestPublishedRevisionNumber} / r${row.draftVersion}`;
+  `v${row.methodVersion ?? 1}`;
 
 function acquisitionOverview(detail: WavelengthScanMethodDetail): [string, string][] {
   const configuration = detail.configuration;
@@ -321,7 +324,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const browseQuery = useMemo<MethodLibraryQuery>(() => ({
     Query: query || undefined, SearchMetadata: query ? true : undefined, FolderOnly: !global, FolderId: !global ? folderId ?? undefined : undefined,
     IncludeDescendants: !global && folderId != null ? true : undefined,
-    // The browse API's Status is publication metadata. All current library records are working drafts.
+    LifecycleStatus: Object.hasOwn(methodStatuses, status) ? status : undefined,
     Status: status === 'unpublished' ? 'draft' : status === 'published' || status === 'modified' ? status : undefined,
     MethodType: type || undefined, FavoritesOnly: onlyFavorites,
     Sort: sort.field, Descending: sort.direction === 'desc', Page: page, PageSize: pageSize,
@@ -830,7 +833,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     favorite: favoriteButton(method), name: methodName(method),
     type: <Chip size="small" label={methodTypeLabel(method.methodType)} sx={{ height: 20, fontSize: 11,
       borderRadius: 'var(--wb-radius)', bgcolor: 'var(--wb-subtle)', '& .MuiChip-label': { px: 0.75 } }} />,
-    model: modelForRow(method), status: <MethodStatusBadge status="draft" />, version: version(method),
+    model: modelForRow(method), status: <MethodStatusBadge status={method.lifecycleStatus} />, version: version(method),
     modified: modified(method), actions: rowActions({ method }),
   }));
   const menuMethod = menu?.method;
@@ -975,7 +978,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                   <MenuItem value="">{t('library.allStatuses')}</MenuItem>
                   <ListSubheader>{t('library.methodStatus')}</ListSubheader>
                   {(Object.keys(methodStatuses) as (keyof typeof methodStatuses)[]).map(value =>
-                    <MenuItem key={value} value={value} disabled={value !== 'draft'}><MethodStatusBadge status={value} /></MenuItem>)}
+                    <MenuItem key={value} value={value}><MethodStatusBadge status={value} /></MenuItem>)}
                   <ListSubheader>{t('library.publication')}</ListSubheader>
                   <MenuItem value="unpublished">{t('library.unpublished')}</MenuItem>
                   <MenuItem value="published">{t('library.publishedFilter')}</MenuItem>
@@ -1079,11 +1082,11 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                     </Stack>
                     {copyState?.id === detail.methodId && !copyState.ok && <Alert severity="error">{t('library.copyFailed')}</Alert>}
                     <Stack direction="row" sx={{ gap: 0.75, alignItems: 'center', flexWrap: 'wrap' }}>
-                      <MethodStatusBadge status="draft" />
+                      <MethodStatusBadge status={detail.lifecycleStatus} />
                       {detail.latestPublishedRevisionNumber != null && <Typography variant="caption" color="text.secondary">
                         {t(detail.hasUnpublishedChanges ? 'library.modifiedSincePublication' : 'library.publishedRevision')}
                       </Typography>}
-                      <Typography variant="caption" color="text.secondary">{version(detail)} · {detail.methodCode}</Typography>
+                      <Typography variant="caption" color="text.secondary">{version(detail)} · {detail.latestPublishedRevisionNumber != null && `V${detail.latestPublishedRevisionNumber} / `}r{detail.draftVersion} · {detail.methodCode}</Typography>
                     </Stack>
                     {detail.description && <Typography variant="body2" color="text.secondary">{detail.description}</Typography>}
                     <Stack direction="row" sx={{ gap: 0.75, alignItems: 'start', color: 'text.secondary' }}>
@@ -1163,7 +1166,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
           onClick={() => { setMenu(undefined); toggleFavorite(menuMethod.methodId); }}>
           {t(isFavorite(menuMethod.methodId) ? 'library.removeFavorite' : 'library.addFavorite')}
         </MenuItem>}
-        {menuMethod && canArchive && <MenuItem sx={{ color: 'error.main' }}
+        {menuMethod && !isControlledMethod(menuMethod) && canArchive && <MenuItem sx={{ color: 'error.main' }}
           onClick={() => { setMenu(undefined); setArchivingMethod(menuMethod); }}>{t('library.archiveMethod')}</MenuItem>}
         {menuFolder && <MenuItem onClick={() => { setMenu(undefined); openFolder(menuFolder.folderId); }}>{t('library.openFolder')}</MenuItem>}
         {menuFolder && api.createFolder && <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'createFolder' }, menuFolder.folderId); }}>{t('library.newSubfolder')}</MenuItem>}

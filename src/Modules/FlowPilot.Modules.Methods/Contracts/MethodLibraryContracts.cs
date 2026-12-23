@@ -36,6 +36,7 @@ public enum MethodLibraryError
     InvalidLibraryVersion,
     InvalidFolderDeletePreview,
     FolderDeleteImpactChanged,
+    MethodReadOnly,
 }
 
 public sealed record MethodLibraryResult<T>(T? Value = null, MethodLibraryError? Error = null, T? Current = null) where T : class;

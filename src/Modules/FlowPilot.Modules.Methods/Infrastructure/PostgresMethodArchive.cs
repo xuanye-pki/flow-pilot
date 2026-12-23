@@ -23,13 +23,16 @@ internal sealed partial class PostgresWavelengthScanMethods
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
         var row = await connection.QuerySingleOrDefaultAsync<MethodArchiveRow>(new CommandDefinition("""
             SELECT name AS Name, draft_version AS DraftVersion, library_version AS LibraryVersion, folder_id AS FolderId,
-                latest_published_revision_id AS LatestPublishedRevisionId, archived_at_utc AS ArchivedAtUtc
+                latest_published_revision_id AS LatestPublishedRevisionId, archived_at_utc AS ArchivedAtUtc,
+                lifecycle_status NOT IN ('draft', 'unlocked') AS IsReadOnly
             FROM wavelength_scan_methods WHERE method_id = @MethodId;
             """, new { MethodId = methodId }, transaction, cancellationToken: ct));
         if (row is null)
             return new(Error: MethodLibraryError.MethodNotFound);
         if (row.ArchivedAtUtc is not null)
             return new(Error: MethodLibraryError.MethodArchived);
+        if (row.IsReadOnly)
+            return new(Error: MethodLibraryError.MethodReadOnly);
         var revisions = await connection.QueryAsync<Guid>(new CommandDefinition("""
             SELECT revision_id FROM wavelength_scan_method_revisions WHERE method_id = @MethodId ORDER BY revision_id;
             """, new { MethodId = methodId }, transaction, cancellationToken: ct));
@@ -46,6 +49,7 @@ internal sealed partial class PostgresWavelengthScanMethods
             UPDATE wavelength_scan_methods
             SET archived_at_utc = NOW(), archived_by = @Actor, library_version = library_version + 1
             WHERE method_id = @MethodId AND archived_at_utc IS NULL
+              AND lifecycle_status IN ('draft', 'unlocked')
               AND draft_version = @DraftVersion AND library_version = @LibraryVersion
               AND folder_id IS NOT DISTINCT FROM CAST(@FolderId AS uuid)
               AND latest_published_revision_id IS NOT DISTINCT FROM CAST(@LatestPublishedRevisionId AS uuid)
@@ -58,5 +62,5 @@ internal sealed partial class PostgresWavelengthScanMethods
         return new(Error: current.Error ?? MethodLibraryError.MethodArchiveVersionChanged);
     }
 
-    private sealed record MethodArchiveRow(string Name, long DraftVersion, long LibraryVersion, Guid? FolderId, Guid? LatestPublishedRevisionId, DateTime? ArchivedAtUtc);
+    private sealed record MethodArchiveRow(string Name, long DraftVersion, long LibraryVersion, Guid? FolderId, Guid? LatestPublishedRevisionId, DateTime? ArchivedAtUtc, bool IsReadOnly);
 }

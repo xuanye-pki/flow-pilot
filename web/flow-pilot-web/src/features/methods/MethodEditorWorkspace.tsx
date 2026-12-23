@@ -1,3 +1,4 @@
+import { isControlledMethod } from './methodLifecycle';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getActiveLocale } from '../../shared/i18n';
@@ -248,7 +249,7 @@ export function MethodEditorWorkspace({
     const current = controller.store.getState();
     if (!visible || !methodFolderApi || copyOpen || confirmPublishOpen || pendingSampler ||
       current.conflictDialogOpen || current.formatTable || current.equationText || current.busy !== null ||
-      current.loadState !== 'ready' || !current.detail || !current.capabilities || current.detail.archivedAtUtc ||
+      current.loadState !== 'ready' || !current.detail || !current.capabilities || current.detail.archivedAtUtc || isControlledMethod(current.detail) ||
       isUnsavedMethod(current.detail)) return;
     controller.session.commitPendingEdit();
     if (!controller.hasPendingPreparedSampleCopy() && !controller.hasPendingOrdinaryCopyOptions() &&
@@ -310,6 +311,7 @@ export function MethodEditorWorkspace({
   } = state;
   const dirty = isMethodDirty(detail, fields, preparedEffective);
   const archived = Boolean(detail.archivedAtUtc);
+  const readOnly = archived || isControlledMethod(detail);
   const editableSectionActive = section !== 'history' && section !== 'output' && section !== 'samples' && section !== 'accessories';
   const sampleEditPending = visible && section === 'samples' && sampleGridEditing;
   const unsaved = isUnsavedMethod(detail);
@@ -573,7 +575,7 @@ export function MethodEditorWorkspace({
     if (nextSection === 'global' || issue.sectionId !== nextSection) return;
     if (nextSection === 'samples') {
       if (issue.target?.kind === 'displayColumn' || issue.target?.kind === 'replicates') {
-        const opened = !archived && visible && controller.openFormatTable(
+        const opened = !readOnly && visible && controller.openFormatTable(
           issue.target.kind === 'displayColumn' ? { columnId: issue.target.id, editSeq: state.editSeq } : undefined,
         );
         if (!opened) {
@@ -723,6 +725,8 @@ export function MethodEditorWorkspace({
           <p>
             {model}
             <span>·</span>
+            {t(`library.status.${detail.lifecycleStatus ?? 'draft'}`, { defaultValue: detail.lifecycleStatus ?? 'Draft' })} v{detail.methodVersion ?? 1}
+            <span>·</span>
             {!unsaved && (
               <>
                 {t('editor.draftVersion', { version: detail.draftVersion })}
@@ -737,16 +741,16 @@ export function MethodEditorWorkspace({
             color="text.secondary">{preparedCopyUnavailable}</Typography>}
         </div>
         <div className="wb-command-bar">
-          <Button color="inherit" title={t('editor.undoTitle')} disabled={archived || !undoStack.length || busy === 'reload'} onClick={controller.session.undo}>
+          <Button color="inherit" title={t('editor.undoTitle')} disabled={readOnly || !undoStack.length || busy === 'reload'} onClick={controller.session.undo}>
             {t('editor.undo')}
           </Button>
-          <Button color="inherit" title={t('editor.redoTitle')} disabled={archived || !redoStack.length || busy === 'reload'} onClick={controller.session.redo}>
+          <Button color="inherit" title={t('editor.redoTitle')} disabled={readOnly || !redoStack.length || busy === 'reload'} onClick={controller.session.redo}>
             {t('editor.redo')}
           </Button>
           <Button
             ref={saveButtonRef}
             variant="outlined"
-            disabled={archived || busy !== null || (!dirty && !sampleEditPending) || Boolean(firstSaveRecovery)}
+            disabled={readOnly || busy !== null || (!dirty && !sampleEditPending) || Boolean(firstSaveRecovery)}
             onClick={() => void handleSave()}
           >
             {busy === 'save' ? t('common.saving') : t('editor.saveDraft')}
@@ -965,7 +969,7 @@ export function MethodEditorWorkspace({
               </Typography>
             </Box>}
 
-            {editableSectionActive && <Box component="fieldset" disabled={archived} sx={{ border: 0, p: 0, m: 0, minWidth: 0 }}>
+            {editableSectionActive && <Box component="fieldset" disabled={readOnly} sx={{ border: 0, p: 0, m: 0, minWidth: 0 }}>
             {section === 'general' && (
               <FormSection title={t('editor.generalSection')}>
                 <FormGrid columns={1}>
@@ -1196,7 +1200,7 @@ export function MethodEditorWorkspace({
                         aria-hidden="true">{t(enabled ? 'common.enabled' : 'common.disabled')}</Typography>
                     </ToggleButton>)}
                 </ToggleButtonGroup>}
-                <Box component="fieldset" disabled={archived} sx={{ border: 0, p: 0, m: 0, minWidth: 0 }}>
+                <Box component="fieldset" disabled={readOnly} sx={{ border: 0, p: 0, m: 0, minWidth: 0 }}>
                   {!selectedAccessory && <Typography variant="body2" color="text.secondary">{t('editor.noAccessories')}</Typography>}
                   {selectedAccessory === 'holder' && <MethodAccessoriesSection accessories={fields.accessories} counts={cellCounts}
                     fieldErrors={fieldErrors} focusRef={setFieldRef}
@@ -1254,7 +1258,7 @@ export function MethodEditorWorkspace({
                   controller.setField('sampleTemplate', next);
                   return true;
                 } }}
-                onOpenFormat={archived ? undefined : (columnId) => {
+                onOpenFormat={readOnly ? undefined : (columnId) => {
                   if (visible) controller.openFormatTable(columnId ? { columnId, editSeq: state.editSeq } : undefined);
                 }}
                 formatButtonRef={formatButtonRef}
@@ -1262,7 +1266,7 @@ export function MethodEditorWorkspace({
                 sipper={activeSipperSettings}
                 autoSampler={activeSamplerLayout}
                 targetTemperature={routineTarget(peltier)}
-                onChange={archived ? undefined : (template) => controller.setField('sampleTemplate', template)}
+                onChange={readOnly ? undefined : (template) => controller.setField('sampleTemplate', template)}
                 fieldErrors={fieldErrors} locate={locateIssue?.sectionId === 'samples' ? locateIssue : undefined} />
             )}
 
@@ -1325,7 +1329,7 @@ export function MethodEditorWorkspace({
           preview={section === 'samples' ? (samplePreviewSelected ? renderSamplePreview() : undefined)
             : timeDrive && (section === 'acquisition' || section === 'rate')
             ? <TimeDriveSchedulePreview fields={timeDrive} native={model === nativeScanModel}
-              onChange={section === 'rate' ? (value => controller.setField('timeDrive', value)) : undefined} />
+              onChange={!readOnly && section === 'rate' ? (value => controller.setField('timeDrive', value)) : undefined} />
             : section === 'acquisition' ? (wavelengthProgram ? <WavelengthProgramPreview rows={fields.wavelengthRows ?? []} />
               : scan ? <MethodScanPreviewCard preview={scanPreview} multiple={multipleCycles} />
               : renderScanningQuantPreview()) : undefined}

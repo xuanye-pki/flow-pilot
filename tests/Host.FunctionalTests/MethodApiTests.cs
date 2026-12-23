@@ -25,6 +25,57 @@ public sealed partial class MethodApiTests
     private const string CapabilitiesUrl = "/api/methods/capabilities/lambda35-peak";
 
     [FolderDeleteAcceptanceFact]
+    public async Task MethodLifecycleIsIndependentOfSavesAndPublicationAndProtectsControlledMethods()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = fixture.CreateClient();
+        var id = await CreateTestFolderMethod(client, null);
+        var url = $"{MethodsUrl}/{id}";
+        var initial = await client.GetFromJsonAsync<WavelengthScanMethodDetail>(url);
+        Assert.Equal("draft", initial!.LifecycleStatus);
+        Assert.Equal(1, initial.MethodVersion);
+        var configuration = MethodTestBody.Scan(ValidParameters());
+        using var save = await client.PutAsJsonAsync(url + "/draft", new { expectedDraftVersion = 1, name = "Saved", configuration });
+        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        Assert.Equal(1, (await save.Content.ReadFromJsonAsync<WavelengthScanMethodDetail>())!.MethodVersion);
+        using var invalid = await client.GetAsync(MethodsUrl + "/library?LifecycleStatus=published");
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        foreach (var status in new[] { "locked", "reviewed", "approved" })
+        {
+            await fixture.SetLifecycleAsync(id, status, 1);
+            var page = await client.GetFromJsonAsync<MethodLibraryPage>($"{MethodsUrl}/library?LifecycleStatus={status}&Status=draft");
+            Assert.Equal(status, Assert.Single(page!.Items).Method.LifecycleStatus);
+            Assert.Empty((await client.GetFromJsonAsync<MethodLibraryPage>(MethodsUrl + "/library?LifecycleStatus=draft"))!.Items);
+            using var rejected = await client.PutAsJsonAsync(url + "/draft", new { expectedDraftVersion = 2, name = "Blocked", configuration });
+            Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+            Assert.Contains("MethodReadOnly", await rejected.Content.ReadAsStringAsync());
+            Assert.Equal(MethodLibraryError.MethodReadOnly, (await fixture.Methods.GetArchiveSourceAsync(id)).Error);
+            Assert.Equal(MethodLibraryError.MethodReadOnly,
+                (await fixture.Methods.ArchiveMethodAsync(id, new(2, 1, null, null), "admin")).Error);
+            var current = await client.GetFromJsonAsync<WavelengthScanMethodDetail>(url);
+            Assert.Equal(status, current!.LifecycleStatus);
+            Assert.Equal("Saved", current.Name);
+            Assert.Equal(2, current.DraftVersion);
+        }
+        using var copy = await client.PostAsJsonAsync(MethodsUrl, new {
+            requestId = Guid.NewGuid(), name = "New copy", configuration,
+            origin = new { operation = "SaveAs", sourceMethodId = id, sourceDraftVersion = 2 }
+        });
+        Assert.Equal(HttpStatusCode.Created, copy.StatusCode);
+        var copied = await copy.Content.ReadFromJsonAsync<WavelengthScanMethodDetail>();
+        Assert.NotEqual(id, copied!.MethodId);
+        Assert.Equal("draft", copied.LifecycleStatus);
+        Assert.Equal(1, copied.MethodVersion);
+        await fixture.SetLifecycleAsync(id, "unlocked", 2);
+        using var edit = await client.PutAsJsonAsync(url + "/draft", new { expectedDraftVersion = 2, name = "Edited", configuration });
+        Assert.Equal(HttpStatusCode.OK, edit.StatusCode);
+        var edited = await edit.Content.ReadFromJsonAsync<WavelengthScanMethodDetail>();
+        Assert.Equal("unlocked", edited!.LifecycleStatus);
+        Assert.Equal(2, edited.MethodVersion);
+        Assert.Equal(3, edited.DraftVersion);
+    }
+
+    [FolderDeleteAcceptanceFact]
     public async Task ScanCopyCanKeepOrOmitBaselineSwitchesWithoutChangingSourceOrEnablingCorrectionExecution()
     {
         await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
@@ -1582,6 +1633,17 @@ public sealed partial class MethodApiTests
         private readonly string _connectionString;
         private readonly WebApplication _app;
 
+        public IWavelengthScanMethods Methods => _app.Services.GetRequiredService<IWavelengthScanMethods>();
+
+        public async Task SetLifecycleAsync(Guid id, string status, int version)
+        {
+            await using var connection = new NpgsqlConnection(_connectionString);
+            Assert.Equal(1, await connection.ExecuteAsync($"""
+                UPDATE {_schema}.wavelength_scan_methods SET lifecycle_status = @status, method_version = @version
+                WHERE method_id = @id;
+                """, new { id, status, version }));
+        }
+
         private MethodApiFixture(string connectionString, bool oneConnection, string? reopenSchema = null, ClaimsPrincipal? trustedUser = null)
         {
             _schema = reopenSchema ?? "methods_test_" + Guid.NewGuid().ToString("N");
@@ -1756,7 +1818,7 @@ public sealed partial class MethodApiTests
             try
             {
                 var assembly = typeof(MethodEndpoints).Assembly;
-                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql", "0024_method_draft_versions.sql", "0025_method_publication_receipts.sql", "0026_reference_scan_drafts.sql", "0027_method_processing_revisions.sql", "0028_method_favorites.sql", "0029_method_draft_origin.sql", "0030_method_archive.sql", "0031_method_concurrency_receipts.sql", "0032_method_library_examples.sql" })
+                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql", "0024_method_draft_versions.sql", "0025_method_publication_receipts.sql", "0026_reference_scan_drafts.sql", "0027_method_processing_revisions.sql", "0028_method_favorites.sql", "0029_method_draft_origin.sql", "0030_method_archive.sql", "0031_method_concurrency_receipts.sql", "0032_method_library_examples.sql", "0033_method_lifecycle.sql" })
                 {
                     if (file == "0024_method_draft_versions.sql" && beforeDraftHistory is not null)
                     {

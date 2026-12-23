@@ -7,12 +7,14 @@ public sealed record MethodVerifiedPrincipal(string Issuer, string Subject);
 
 public sealed record MethodLibraryQuery(
     string? Search, bool FolderOnly, Guid? FolderId, string? MethodType, string? Status,
-    bool FavoritesOnly, string Sort, bool Descending, int Page, int PageSize, bool IncludeDescendants = false, bool SearchMetadata = false)
+    bool FavoritesOnly, string Sort, bool Descending, int Page, int PageSize, bool IncludeDescendants = false, bool SearchMetadata = false,
+    string? LifecycleStatus = null)
 {
     public bool IsValid() =>
         Search?.Length is not > 200 &&
         (MethodType is null or "Scan" or "ScanningQuant" or "WavelengthProgram" or "WavelengthQuant" or "TimeDrive" or "ThermalDenaturation") &&
         (Status is null or "draft" or "published" or "modified") &&
+        (LifecycleStatus is null or "draft" or "unlocked" or "locked" or "reviewed" or "approved") &&
         (Sort is "name" or "type" or "status" or "version" or "modified") &&
         (FolderOnly || FolderId is null) &&
         (!IncludeDescendants || FolderId is not null) &&

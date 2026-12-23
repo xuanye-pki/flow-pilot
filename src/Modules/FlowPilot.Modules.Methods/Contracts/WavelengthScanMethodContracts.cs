@@ -81,7 +81,9 @@ public sealed record WavelengthScanMethodSummary(
     string MethodType = WavelengthScanMethodConstants.DefaultMethodType,
     Guid? FolderId = null,
     string? UpdatedBy = null,
-    long LibraryVersion = 1);
+    long LibraryVersion = 1,
+    string LifecycleStatus = "draft",
+    int MethodVersion = 1);
 
 public sealed record WavelengthScanMethodDetail(
     Guid MethodId,
@@ -110,7 +112,10 @@ public sealed record WavelengthScanMethodDetail(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThermalDecimalText? ThermalDecimalText = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SipperDecimalText? SipperDecimalText = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AutoSamplerDecimalText? AutoSamplerDecimalText = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PeltierDecimalText? PeltierDecimalText = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PeltierDecimalText? PeltierDecimalText = null,
+    // Preserve the original response shape when replaying receipts created before lifecycle tracking.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LifecycleStatus = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MethodVersion = null);
 
 public sealed record WavelengthScanMethodRevision(
     Guid RevisionId,

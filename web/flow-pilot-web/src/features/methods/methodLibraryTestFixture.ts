@@ -18,6 +18,7 @@ export function mockPagedMethodLibrary(api: MethodApiClient, modelFor: (row: Wav
     const matching = queriedRows.filter(row =>
       (!query.FolderOnly || scope.has(row.folderId ?? null)) &&
       (!query.MethodType || query.MethodType === row.methodType) &&
+      (!query.LifecycleStatus || query.LifecycleStatus === (row.lifecycleStatus ?? 'draft')) &&
       (!query.FavoritesOnly || (canFavorite && favorites.has(row.methodId))));
     const counts = new Map<string | null, { folderId: string | null; methodCount: number; favoriteCount: number }>();
     for (const row of allRows) {
