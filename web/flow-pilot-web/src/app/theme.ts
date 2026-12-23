@@ -22,7 +22,10 @@ export function createWorkbenchTheme(dark: boolean, density: keyof typeof spacin
       background: { default: color.canvas, paper: color.surface },
       text: { primary: color.onSurface, secondary: color.textSecondary },
       divider: color.border,
-      action: { selected: color.accentSurface },
+      action: {
+        selected: color.accentSurface,
+        hover: mode === 'dark' ? 'rgba(255, 255, 255, 0.06)' : 'rgba(32, 36, 45, 0.04)',
+      },
       info: { main: color.status.information },
       success: { main: color.status.positive },
       warning: { main: color.status.caution },
@@ -92,6 +95,17 @@ export function createWorkbenchTheme(dark: boolean, density: keyof typeof spacin
                   },
                 },
               },
+              {
+                props: { color: 'inherit', variant: 'outlined' },
+                style: {
+                  [enabledButton]: {
+                    color: color.onSurface,
+                    backgroundColor: color.surface,
+                    borderColor: color.borderStrong,
+                    '@media (hover: hover)': { '&:hover': { backgroundColor: color.surfaceSubtle } },
+                  },
+                },
+              },
             ],
           }),
         },
@@ -125,21 +139,27 @@ export function createWorkbenchTheme(dark: boolean, density: keyof typeof spacin
           },
         },
       },
-      MuiIconButton: { defaultProps: { size: 'small' } },
+      MuiIconButton: {
+        defaultProps: { size: 'small' },
+        styleOverrides: { root: { borderRadius: radii.sm } },
+      },
       MuiTab: { styleOverrides: { root: { borderRadius: radii.none, minHeight: spacing.shell.muiTabMin } } },
       MuiTabs: { styleOverrides: { root: { minHeight: spacing.shell.muiTabMin } } },
-      MuiPaper: { styleOverrides: { root: { backgroundImage: 'none' } } },
+      MuiPaper: {
+        defaultProps: { elevation: 0 },
+        styleOverrides: { root: { backgroundImage: 'none' } },
+      },
       MuiMenu: {
         defaultProps: { transitionDuration: surfaceDuration },
         styleOverrides: {
-          paper: { borderRadius: radii.menu },
+          paper: { borderRadius: radii.menu, border: `1px solid ${color.border}` },
           list: { padding: spacing.xs },
         },
       },
-      MuiMenuItem: { styleOverrides: { root: { ...typography.labelMd, minHeight: sizes.menuItem } } },
+      MuiMenuItem: { styleOverrides: { root: { ...typography.labelMd, minHeight: sizes.menuItem, borderRadius: radii.sm } } },
       MuiDialog: {
         defaultProps: { transitionDuration: surfaceDuration },
-        styleOverrides: { paper: { borderRadius: radii.dialog } },
+        styleOverrides: { paper: { borderRadius: radii.dialog, border: `1px solid ${color.borderStrong}` } },
       },
       MuiDialogTitle: {
         styleOverrides: {
@@ -149,6 +169,9 @@ export function createWorkbenchTheme(dark: boolean, density: keyof typeof spacin
       MuiDialogContent: { styleOverrides: { root: { paddingInline: spacing.dialogPadding } } },
       MuiDialogActions: {
         styleOverrides: { root: { padding: `${spacing.sm}px ${spacing.dialogPadding}px ${spacing.dialogPadding}px` } },
+      },
+      MuiTooltip: {
+        defaultProps: { arrow: true, enterDelay: 300 },
       },
     },
   });

@@ -187,7 +187,12 @@ it('opens single-entry live workspaces without a sidebar', async () => {
   render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
 
   const activity = within(screen.getByRole('navigation', { name: '工作台活动栏' }));
-  expect(activity.getAllByRole('button').at(-1)).toHaveAccessibleName('打开 仪器管理');
+  const navButtons = activity.getAllByRole('button').filter((button) => button.getAttribute('aria-label')?.startsWith('打开'));
+  expect(navButtons.at(-1)).toHaveAccessibleName('打开 仪器管理');
+  expect(activity.getByRole('button', { name: '收起系统导航' })).toBeInTheDocument();
+  expect(activity.getByText('实验室')).toBeInTheDocument();
+  expect(activity.getByText('工作流')).toBeInTheDocument();
+  expect(activity.getByText('设备与系统')).toBeInTheDocument();
   expect(screen.queryByRole('complementary', { name: '工作区导航' })).not.toBeInTheDocument();
   for (const title of ['采集历史', '仪器管理', '状态与恢复', '独立测量']) {
     const entry = activity.getByRole('button', { name: `打开 ${title}` });

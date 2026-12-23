@@ -9,8 +9,8 @@ export const colors = {
     accentHover: '#390096',
     accentPressed: '#2C0075',
     onAccent: brand.onPrimary,
-    accentSurface: '#EEE7FA',
-    accentBorder: '#DED0F5',
+    accentSurface: '#F5F1FC',
+    accentBorder: '#9B7ED6',
     focus: brand.primary,
     canvas: '#F2F3F6',
     chrome: '#E5EAF0',
@@ -19,7 +19,7 @@ export const colors = {
     border: '#D8DCE4',
     borderStrong: '#8492A6',
     onSurface: '#20242D',
-    textSecondary: '#626C7C',
+    textSecondary: '#596273',
     status: {
       neutral: '#626C7C',
       information: '#2563A6',
@@ -27,6 +27,14 @@ export const colors = {
       caution: '#9B5400',
       negative: '#B42318',
       critical: '#991B1B',
+    },
+    statusSurface: {
+      neutral: '#EEF1F6',
+      information: '#E8F1FA',
+      positive: '#E7F5EE',
+      caution: '#FDF3E3',
+      negative: '#FDECEC',
+      critical: '#FBE5E5',
     },
   },
   dark: {
@@ -52,6 +60,14 @@ export const colors = {
       caution: '#FFD180',
       negative: '#FF9189',
       critical: '#FFABA5',
+    },
+    statusSurface: {
+      neutral: '#2B303A',
+      information: '#1D2F45',
+      positive: '#1B352A',
+      caution: '#3D2E16',
+      negative: '#3F2223',
+      critical: '#451F20',
     },
   },
   series: {
@@ -101,6 +117,7 @@ export const spacing = {
   dialogPadding: 24,
   shell: {
     activityBar: 48,
+    sidebarExpanded: 196,
     menuBar: 32,
     globalToolbar: 34,
     workspaceToolbar: 40,
@@ -114,11 +131,11 @@ export const spacing = {
     splitterHitArea: 8,
   },
   density: {
-    compact: { control: 26, gridRow: 24, gridHeader: 26, treeRow: 24, menuItem: 26, panelHeader: 26, formGap: 6, icon: 16 },
-    standard: { control: 30, gridRow: 28, gridHeader: 30, treeRow: 28, menuItem: 30, panelHeader: 30, formGap: 8, icon: 16 },
-    comfortable: { control: 36, gridRow: 36, gridHeader: 36, treeRow: 34, menuItem: 36, panelHeader: 34, formGap: 12, icon: 18 },
+    compact: { control: 26, gridRow: 24, gridHeader: 26, treeRow: 24, menuItem: 26, panelHeader: 26, formGap: 6, labelGap: 3, fieldGap: 10, cardPadding: 12, icon: 16 },
+    standard: { control: 30, gridRow: 28, gridHeader: 30, treeRow: 28, menuItem: 30, panelHeader: 30, formGap: 8, labelGap: 4, fieldGap: 14, cardPadding: 16, icon: 16 },
+    comfortable: { control: 36, gridRow: 36, gridHeader: 36, treeRow: 34, menuItem: 36, panelHeader: 34, formGap: 12, labelGap: 6, fieldGap: 16, cardPadding: 20, icon: 18 },
   },
-  icons: { activity: 22, toolbar: 16, tab: 14 },
+  icons: { activity: 20, toolbar: 16, tab: 14 },
   documentTab: {
     minWidth: 96,
     maxWidth: 216,
@@ -126,10 +143,12 @@ export const spacing = {
     scrollButtonWidth: 26,
     fadeWidth: 18,
     menuButtonHeight: 26,
-    iconButtonSize: 24,
+    iconButtonSize: 22,
   },
   chart: { line: 1.5, selectedLine: 2.5, gridLine: 1, marker: 4 },
 } as const;
+
+export type DensityMode = keyof typeof spacing.density;
 
 export const motion = {
   stateChange: { duration: 100, delay: 0, timingFunction: 'ease-out' },

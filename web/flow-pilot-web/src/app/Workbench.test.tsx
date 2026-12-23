@@ -14,13 +14,39 @@ it('opens only the workflow designer in offline mode without contacting the acqu
   expect(await sidebar.findByRole('group', { name: '节点库' })).toBeInTheDocument();
   const activity = within(screen.getByRole('navigation', { name: '工作台活动栏' }));
   const workflowButton = activity.getByRole('button', { name: '打开工作流设计器' });
-  expect(activity.getAllByRole('button')).toEqual([workflowButton]);
+  const collapseButton = activity.getByRole('button', { name: '收起系统导航' });
+  expect(activity.getAllByRole('button')).toEqual([workflowButton, collapseButton]);
   expect(workflowButton).toHaveAttribute('aria-pressed', 'true');
+  expect(activity.getByText('工作流')).toBeInTheDocument();
+  expect(activity.queryByText('实验室')).not.toBeInTheDocument();
+  expect(activity.queryByText('设备与系统')).not.toBeInTheDocument();
   const tabs = within(screen.getByRole('tablist', { name: '工作台文档' }));
   const workflowTab = tabs.getByRole('tab', { name: '工作流设计器' });
   expect(tabs.getAllByRole('tab')).toEqual([workflowTab]);
   expect(workflowTab).toHaveAttribute('aria-selected', 'true');
   expect(fetchAcquisition).not.toHaveBeenCalled();
+}, 15_000);
+
+it('toggles and persists the system sidebar collapse state via button and Ctrl+B', async () => {
+  localStorage.removeItem('flow-pilot-sidebar-collapsed-v1');
+  const user = userEvent.setup();
+  render(<Workbench offlineWorkflow />);
+  await screen.findByRole('toolbar', { name: '工作流命令' }, { timeout: 10_000 });
+
+  const sidebar = screen.getByRole('navigation', { name: '工作台活动栏' });
+  expect(sidebar).not.toHaveAttribute('data-collapsed');
+  expect(within(sidebar).getByText('工作流')).toBeInTheDocument();
+
+  await user.click(within(sidebar).getByRole('button', { name: '收起系统导航' }));
+  expect(sidebar).toHaveAttribute('data-collapsed', 'true');
+  expect(within(sidebar).queryByText('工作流')).not.toBeInTheDocument();
+  expect(localStorage.getItem('flow-pilot-sidebar-collapsed-v1')).toBe('true');
+
+  fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
+  expect(sidebar).not.toHaveAttribute('data-collapsed');
+  expect(within(sidebar).getByText('工作流')).toBeInTheDocument();
+  expect(localStorage.getItem('flow-pilot-sidebar-collapsed-v1')).toBe('false');
+  localStorage.removeItem('flow-pilot-sidebar-collapsed-v1');
 }, 15_000);
 
 it('keeps the offline workflow as the only document when saving or discarding its draft on close', async () => {

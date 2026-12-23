@@ -7,21 +7,20 @@ import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
-import IconButton from '@mui/material/IconButton';
+import GlobalStyles from '@mui/material/GlobalStyles';
 import Snackbar from '@mui/material/Snackbar';
 import Stack from '@mui/material/Stack';
-import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { ThemeProvider } from '@mui/material/styles';
-import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
-import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
 import WarningAmberOutlinedIcon from '@mui/icons-material/WarningAmberOutlined';
-import brandLogoUrl from '../assets/brand-logo.png';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { useStore } from 'zustand';
+import { SystemSidebar } from '../workbench/navigation/SystemSidebar';
 import { saveDocumentSession, useDocumentSessions } from '../workbench/sessions/useDocumentSessions';
 import { colors, radii, spacing, typography } from '../shared/tokens/designTokens';
+import { BottomStatusBar } from './BottomStatusBar';
 import { createWorkbenchTheme } from './theme';
+import { TopToolbar } from './TopToolbar';
 import { liveDocuments, useWorkbenchComposition, type WorkbenchProps } from './workbenchComposition';
 import { DesktopChrome, isWailsWindow } from './DesktopChrome';
 import { WorkbenchTabStrip } from './WorkbenchTabStrip';
@@ -42,22 +41,23 @@ function hasNativeTextHistory(owner: Element | null): boolean {
   return Boolean(owner?.closest('[contenteditable]:not([contenteditable="false"])'));
 }
 
-const signalLabels = { connecting: '连接中', connected: '已连接', reconnecting: '正在重连', disconnected: '已断开' };
 const cssPixels = (value: number) => `${value}px`;
 
 export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProps) {
-  const { query, documents: documentsStore, navigation, workflowDesigner, runtime } =
+  const { query, documents: documentsStore, navigation, navigationGroups, runtime } =
     useWorkbenchComposition(offlineWorkflow, clients);
   const [dark, setDark] = useState(() => (preference('theme') ?? (offlineWorkflow ? 'dark' : 'light')) === 'dark');
   const [dense, setDense] = useState(() => preference('density') === 'compact');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => preference('sidebar-collapsed') === 'true');
   const [editorFocusRequest, setEditorFocusRequest] = useState<{ key: string; sequence: number } | null>(null);
   const desktop = isWailsWindow(window.location);
   const canCloseDesktop = () => documentsStore.getState().documents.every(
     ({ session }) => !session || session.closeState() === 'clean',
   );
   const density = dense ? 'compact' : 'standard';
+  const mode = dark ? 'dark' : 'light';
   const theme = useMemo(() => createWorkbenchTheme(dark, density), [dark, density]);
-  const color = dark ? colors.dark : colors.light;
+  const color = colors[mode];
   const sizes = spacing.density[density];
   const documents = useStore(documentsStore, (state) => state.documents);
   const active = useStore(documentsStore, (state) => state.active);
@@ -74,10 +74,101 @@ export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProp
     activate(document);
   }, [activate]);
   const reopenFromWorkspace = useCallback((document: typeof active) => activateFromTab(document, true), [activateFromTab]);
-  const { systemStatus, serverReachable, statusError, realtimeState } = runtime;
-  const status = systemStatus?.deviceHostReadiness;
-  const current = systemStatus?.currentInstrument;
+  const openInstruments = useCallback(() => activate(liveDocuments.instruments), [activate]);
+  const openRecovery = useCallback(() => activate(liveDocuments.recovery), [activate]);
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      writePreference('sidebar-collapsed', String(next));
+      return next;
+    });
+  }, []);
+  const toggleDensity = useCallback(() => {
+    setDense((prev) => {
+      const next = !prev;
+      writePreference('density', next ? 'compact' : 'standard');
+      return next;
+    });
+  }, []);
+  const toggleTheme = useCallback(() => {
+    setDark((prev) => {
+      const next = !prev;
+      writePreference('theme', next ? 'dark' : 'light');
+      return next;
+    });
+  }, []);
   const renderExplorer = active.renderExplorer;
+
+  const wbCssVars = useMemo(() => ({
+    '--wb-bg': color.canvas,
+    '--wb-surface': color.surface,
+    '--wb-rule': color.border,
+    '--wb-rule-header': 'color-mix(in srgb, var(--wb-rule) 85%, var(--wb-surface))',
+    '--wb-rule-subtle': 'color-mix(in srgb, var(--wb-rule) 65%, var(--wb-surface))',
+    '--wb-rule-strong': color.borderStrong,
+    '--wb-text': color.onSurface,
+    '--wb-muted': color.textSecondary,
+    '--wb-accent': color.accent,
+    '--wb-accent-hover': color.accentHover,
+    '--wb-on-accent': color.onAccent,
+    '--wb-chrome': color.chrome,
+    '--wb-subtle': color.surfaceSubtle,
+    '--wb-selection': color.accentSurface,
+    '--wb-selection-border': color.accentBorder,
+    '--wb-focus': color.focus,
+    '--wb-danger': color.status.negative,
+    '--wb-good': color.status.positive,
+    '--wb-warning': color.status.caution,
+    '--wb-info': color.status.information,
+    '--wb-neutral': color.status.neutral,
+    '--wb-good-bg': color.statusSurface.positive,
+    '--wb-warning-bg': color.statusSurface.caution,
+    '--wb-danger-bg': color.statusSurface.negative,
+    '--wb-info-bg': color.statusSurface.information,
+    '--wb-neutral-bg': color.statusSurface.neutral,
+    '--wb-brand': colors.brand.primary,
+    '--wb-on-brand': colors.brand.onPrimary,
+    '--wb-scrollbar-thumb': color.borderStrong,
+    '--wb-scrollbar-track': color.canvas,
+    '--wb-activity': cssPixels(spacing.shell.activityBar),
+    '--wb-sidebar-expanded': cssPixels(spacing.shell.sidebarExpanded),
+    '--wb-navigation': cssPixels(spacing.shell.navigationWidth),
+    '--wb-inspector': cssPixels(spacing.shell.inspectorWidth),
+    '--wb-menu': cssPixels(spacing.shell.menuBar),
+    '--wb-toolbar-top': cssPixels(spacing.shell.globalToolbar),
+    '--wb-tabs': cssPixels(spacing.shell.documentTabStrip),
+    '--wb-toolbar': cssPixels(spacing.shell.workspaceToolbar),
+    '--wb-status': cssPixels(spacing.shell.statusBar),
+    '--wb-splitter': cssPixels(spacing.shell.splitterLine),
+    '--wb-hit-area': cssPixels(spacing.shell.splitterHitArea),
+    '--wb-control': cssPixels(sizes.control),
+    '--wb-tree-row': cssPixels(sizes.treeRow),
+    '--wb-panel-header': cssPixels(sizes.panelHeader),
+    '--wb-form-gap': cssPixels(sizes.formGap),
+    '--wb-label-gap': cssPixels(sizes.labelGap),
+    '--wb-field-gap': cssPixels(sizes.fieldGap),
+    '--wb-card-pad': cssPixels(sizes.cardPadding),
+    '--wb-inset': cssPixels(spacing.panelPadding),
+    '--wb-workspace-inset': cssPixels(spacing.workspacePadding),
+    '--wb-radius': cssPixels(radii.sm),
+    '--wb-radius-panel': cssPixels(radii.panel),
+    '--wb-focus-ring': cssPixels(spacing.focusRing),
+    '--wb-focus-offset': cssPixels(spacing.focusOffset),
+    '--wb-activity-icon': cssPixels(spacing.icons.activity),
+    '--wb-toolbar-icon': cssPixels(spacing.icons.toolbar),
+    '--wb-tab-icon': cssPixels(spacing.icons.tab),
+    '--wb-mono-font': typography.code.fontFamily,
+    '--wb-space-xs': cssPixels(spacing.xs),
+    '--wb-space-sm': cssPixels(spacing.sm),
+    '--wb-label-sm-size': cssPixels(typography.labelSm.fontSize),
+    '--wb-tab-min': cssPixels(spacing.documentTab.minWidth),
+    '--wb-tab-max': cssPixels(spacing.documentTab.maxWidth),
+    '--wb-tab-pinned-max': cssPixels(spacing.documentTab.pinnedMaxWidth),
+    '--wb-tab-scroll-btn': cssPixels(spacing.documentTab.scrollButtonWidth),
+    '--wb-tab-fade': cssPixels(spacing.documentTab.fadeWidth),
+    '--wb-tab-menu-btn': cssPixels(spacing.documentTab.menuButtonHeight),
+    '--wb-tab-action': cssPixels(spacing.documentTab.iconButtonSize),
+  }), [color, sizes]);
 
   useEffect(() => {
     // Browsers can return focus to body when Undo disables its own toolbar button.
@@ -98,7 +189,10 @@ export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProp
       }
       if (!(event.ctrlKey || event.metaKey)) return;
       const key = event.key.toLowerCase();
-      if (key === 's' && (session || blocked)) {
+      if (key === 'b' && !event.shiftKey) {
+        event.preventDefault();
+        toggleSidebar();
+      } else if (key === 's' && (session || blocked)) {
         event.preventDefault();
         if (session && !blocked) {
           if (!event.shiftKey) void saveDocumentSession(session);
@@ -115,110 +209,77 @@ export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProp
     }
     window.addEventListener('keydown', handleDocumentShortcut);
     return () => window.removeEventListener('keydown', handleDocumentShortcut);
-  }, [active.session, closeTarget, documentsStore]);
+  }, [active.session, closeTarget, documentsStore, toggleSidebar]);
 
   return <ThemeProvider theme={theme}><QueryClientProvider client={query}>
     <CssBaseline enableColorScheme />
-    <Box className="wb-shell" data-density={density} lang="zh-CN" sx={{
-      '--wb-bg': theme.palette.background.default, '--wb-surface': theme.palette.background.paper,
-      '--wb-rule': theme.palette.divider, '--wb-rule-strong': color.borderStrong, '--wb-text': theme.palette.text.primary,
-      '--wb-muted': theme.palette.text.secondary, '--wb-accent': theme.palette.primary.main,
-      '--wb-chrome': color.chrome, '--wb-subtle': color.surfaceSubtle, '--wb-selection': color.accentSurface,
-      '--wb-selection-border': color.accentBorder, '--wb-focus': color.focus,
-      '--wb-danger': color.status.negative, '--wb-good': color.status.positive, '--wb-warning': color.status.caution, '--wb-neutral': color.status.neutral,
-      '--wb-brand': colors.brand.primary, '--wb-on-brand': colors.brand.onPrimary,
-      '--wb-activity': cssPixels(spacing.shell.activityBar), '--wb-navigation': cssPixels(spacing.shell.navigationWidth),
-      '--wb-inspector': cssPixels(spacing.shell.inspectorWidth), '--wb-menu': cssPixels(spacing.shell.menuBar),
-      '--wb-tabs': cssPixels(spacing.shell.documentTabStrip), '--wb-toolbar': cssPixels(spacing.shell.workspaceToolbar),
-      '--wb-status': cssPixels(spacing.shell.statusBar), '--wb-splitter': cssPixels(spacing.shell.splitterLine),
-      '--wb-hit-area': cssPixels(spacing.shell.splitterHitArea), '--wb-control': cssPixels(sizes.control),
-      '--wb-panel-header': cssPixels(sizes.panelHeader), '--wb-form-gap': cssPixels(sizes.formGap),
-      '--wb-inset': cssPixels(spacing.panelPadding), '--wb-workspace-inset': cssPixels(spacing.workspacePadding),
-      '--wb-radius': cssPixels(radii.sm),
-      '--wb-focus-ring': cssPixels(spacing.focusRing), '--wb-focus-offset': cssPixels(spacing.focusOffset),
-      '--wb-activity-icon': cssPixels(spacing.icons.activity), '--wb-toolbar-icon': cssPixels(spacing.icons.toolbar),
-      '--wb-tab-icon': cssPixels(spacing.icons.tab), '--wb-mono-font': typography.code.fontFamily,
-      '--wb-space-xs': cssPixels(spacing.xs), '--wb-space-sm': cssPixels(spacing.sm),
-      '--wb-label-sm-size': cssPixels(typography.labelSm.fontSize),
-      '--wb-tab-min': cssPixels(spacing.documentTab.minWidth),
-      '--wb-tab-max': cssPixels(spacing.documentTab.maxWidth),
-      '--wb-tab-pinned-max': cssPixels(spacing.documentTab.pinnedMaxWidth),
-      '--wb-tab-scroll-btn': cssPixels(spacing.documentTab.scrollButtonWidth),
-      '--wb-tab-fade': cssPixels(spacing.documentTab.fadeWidth),
-      '--wb-tab-menu-btn': cssPixels(spacing.documentTab.menuButtonHeight),
-      '--wb-tab-action': cssPixels(spacing.documentTab.iconButtonSize),
-      colorScheme: theme.palette.mode,
-    }}>
-      <header className="wb-top" data-desktop={desktop || undefined}>
-        <div className="wb-brand"><span className="wb-mark"><img src={brandLogoUrl} alt="" aria-hidden="true" /></span><strong>Flow Pilot</strong><span className="wb-separator" /><span>光谱工作站</span></div>
-        {desktop && <DesktopChrome area="menu"
+    <GlobalStyles styles={{ ':root': { ...wbCssVars, colorScheme: mode } }} />
+    <Box className="wb-shell" data-density={density} data-theme={mode} lang="zh-CN" sx={{ colorScheme: mode }}>
+      <TopToolbar
+        collapsed={sidebarCollapsed}
+        dark={dark}
+        dense={dense}
+        desktop={desktop}
+        offlineWorkflow={offlineWorkflow}
+        runtime={runtime}
+        onToggleDensity={toggleDensity}
+        onToggleTheme={toggleTheme}
+        desktopMenu={desktop ? <DesktopChrome area="menu"
           save={active.session ? async () => { if (active.session) await saveDocumentSession(active.session); } : undefined}
           closeDocument={() => requestClose(active)}
           canClose={canCloseDesktop}
           view={navigation.map(({ document }) => ({
             label: document.title, run: () => activate(document),
-          }))} />}
-        {desktop && <div className="wb-desktop-drag" aria-hidden="true" />}
-        <div className="wb-top-actions">
-          {offlineWorkflow && <span className="wb-pill">模拟环境</span>}
-          <Button color="inherit" onClick={() => { setDense(!dense); writePreference('density', dense ? 'standard' : 'compact'); }}
-            aria-pressed={dense}>{dense ? '紧凑密度' : '标准密度'}</Button>
-          <IconButton color="inherit" onClick={() => { setDark(!dark); writePreference('theme', dark ? 'light' : 'dark'); }}
-            aria-label={dark ? '切换浅色主题' : '切换深色主题'}>{dark ? <LightModeOutlinedIcon /> : <DarkModeOutlinedIcon />}</IconButton>
-        </div>
-        {desktop && <DesktopChrome area="controls" canClose={canCloseDesktop} />}
-      </header>
-      <nav className="wb-activity" aria-label="工作台活动栏">
-        {navigation.map(({ document, icon: Icon }) => (
-          <Tooltip key={document.key} title={document.title} placement="right" disableInteractive>
-            <IconButton aria-label={document === workflowDesigner ? `打开${document.title}` : `打开 ${document.title}`}
-              aria-pressed={active.navigationKey === document.navigationKey}
-              onClick={() => activate(document)}><Icon /></IconButton>
-          </Tooltip>
-        ))}
-      </nav>
-      {renderExplorer && <aside className="wb-side" aria-label="工作区导航">
-        <Suspense fallback={<p className="wb-empty" aria-busy="true">正在打开资源…</p>}>{renderExplorer()}</Suspense>
-      </aside>}
-      <main className="wb-sheet">
-        <WorkbenchTabStrip
-          documents={documents}
-          activeKey={active.key}
-          pinnedKeys={pinnedKeys}
-          onActivate={activateFromTab}
-          onClose={(document) => void requestClose(document)}
-          onTogglePin={togglePin}
-          onCloseOthers={(keepKey) => void requestCloseOthers(keepKey)}
+          }))} /> : undefined}
+        desktopControls={desktop ? <DesktopChrome area="controls" canClose={canCloseDesktop} /> : undefined}
+      />
+      <div className="wb-body">
+        <SystemSidebar
+          groups={navigationGroups}
+          activeNavigationKey={active.navigationKey}
+          collapsed={sidebarCollapsed}
+          density={density}
+          onActivate={activate}
+          onToggleCollapse={toggleSidebar}
         />
-        {documents.map((document) => {
-          const { key } = document;
-          const visible = key === active.key;
-          return <Activity key={key} mode={visible ? 'visible' : 'hidden'}>
-            <div id={`panel-${key}`} role="tabpanel" aria-labelledby={`tab-${key}`} className="wb-document">
-              <Suspense fallback={<div className="wb-workspace" aria-busy="true">正在打开文档…</div>}>
-                {document.render({
-                  runtime, dense, visible,
-                  editorFocusRequest: editorFocusRequest?.key === key ? editorFocusRequest.sequence : undefined,
-                  openDocument: reopenFromWorkspace,
-                })}
-              </Suspense>
-            </div>
-          </Activity>;
-        })}
-      </main>
-      <footer className="wb-footer" aria-label="工作台状态">
-        {offlineWorkflow ? <span><i className="wb-dot warning" /> 模拟数据 · 无仪器连接</span> : <>
-          <button type="button" onClick={() => activate(liveDocuments.instruments)}><i className={`wb-dot ${status?.instrumentLinkState === 'CONNECTED' ? 'good' : 'warning'}`} />
-            {current ? `${current.displayName ?? current.serialNumber} · ${current.serialNumber}` : '未选择仪器'}</button>
-          <button type="button" onClick={() => activate(liveDocuments.recovery)}><i className={`wb-dot ${serverReachable && !statusError && systemStatus ? 'good' : 'warning'}`} />
-            Server {serverReachable && !statusError && systemStatus ? '可用' : '状态待核对'}</button>
-          <button type="button" onClick={() => activate(liveDocuments.recovery)}><i className={`wb-dot ${realtimeState === 'connected' ? 'good' : 'warning'}`} />
-            SignalR {signalLabels[realtimeState]}</button>
-          <button type="button" className="wb-footer-gate" onClick={() => activate(liveDocuments.recovery)}>
-            <i className={`wb-dot ${systemStatus?.canAcceptNewWork && serverReachable ? 'good' : 'warning'}`} />
-            {systemStatus?.canAcceptNewWork && serverReachable ? '允许新采集' : '新采集受限'}</button>
-        </>}
-      </footer>
+        {renderExplorer && <aside className="wb-side" aria-label="工作区导航">
+          <Suspense fallback={<p className="wb-empty" aria-busy="true">正在打开资源…</p>}>{renderExplorer()}</Suspense>
+        </aside>}
+        <main className="wb-sheet">
+          <WorkbenchTabStrip
+            documents={documents}
+            activeKey={active.key}
+            pinnedKeys={pinnedKeys}
+            onActivate={activateFromTab}
+            onClose={(document) => void requestClose(document)}
+            onTogglePin={togglePin}
+            onCloseOthers={(keepKey) => void requestCloseOthers(keepKey)}
+          />
+          {documents.map((document) => {
+            const { key } = document;
+            const visible = key === active.key;
+            return <Activity key={key} mode={visible ? 'visible' : 'hidden'}>
+              <div id={`panel-${key}`} role="tabpanel" aria-labelledby={`tab-${key}`} className="wb-document">
+                <Suspense fallback={<div className="wb-workspace" aria-busy="true">正在打开文档…</div>}>
+                  {document.render({
+                    runtime, dense, visible,
+                    editorFocusRequest: editorFocusRequest?.key === key ? editorFocusRequest.sequence : undefined,
+                    openDocument: reopenFromWorkspace,
+                  })}
+                </Suspense>
+              </div>
+            </Activity>;
+          })}
+        </main>
+      </div>
+      <BottomStatusBar
+        activeTitle={active.title}
+        hasActiveSession={Boolean(active.session)}
+        offlineWorkflow={offlineWorkflow}
+        runtime={runtime}
+        onOpenInstruments={openInstruments}
+        onOpenRecovery={openRecovery}
+      />
       <Dialog open={closeTarget !== null} onClose={() => { if (!savingOnClose) cancelClose(); }} fullWidth maxWidth={false}
         aria-labelledby="dirty-close-dialog-title"
         slotProps={{ paper: { sx: { maxWidth: 480, border: `1px solid ${color.borderStrong}` } } }}>

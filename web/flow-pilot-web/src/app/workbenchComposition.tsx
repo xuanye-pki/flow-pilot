@@ -1,13 +1,7 @@
 import { lazy, useCallback, useEffect, useState, type ReactNode } from 'react';
-import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
-import DeveloperBoardOutlinedIcon from '@mui/icons-material/DeveloperBoardOutlined';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
-import FolderOpenOutlinedIcon from '@mui/icons-material/FolderOpenOutlined';
-import HistoryIcon from '@mui/icons-material/History';
-import SettingsInputComponentOutlinedIcon from '@mui/icons-material/SettingsInputComponentOutlined';
-import ShowChartIcon from '@mui/icons-material/ShowChart';
-import PlayCircleOutlinedIcon from '@mui/icons-material/PlayCircleOutlined';
+import { Cpu, FlaskConical, History, LineChart, PlayCircle, ShieldCheck, Workflow } from 'lucide-react';
 import { createWorkbenchQueryClient } from '../infrastructure/query/queryClient';
 import { InstrumentsWorkspace } from '../features/instruments/InstrumentsWorkspace';
 import {
@@ -336,18 +330,46 @@ function createWorkbenchComposition(
       render: () => <WorkflowRunDetails client={runClient} runId={run.runId} />,
     })} />,
   };
-  const designerEntry = { document: workflowDesigner, icon: AccountTreeOutlinedIcon };
+  const designerEntry = {
+    document: workflowDesigner,
+    icon: Workflow,
+    accessibleName: `打开${workflowDesigner.title}`,
+  };
+  const navigationGroups = offlineWorkflow
+    ? [{ id: 'workflow', title: '工作流', items: [designerEntry] }]
+    : [
+        {
+          id: 'laboratory',
+          title: '实验室',
+          items: [
+            { document: measurementDocument, icon: LineChart, accessibleName: `打开 ${measurementDocument.title}` },
+            { document: historyDocument, icon: History, accessibleName: `打开 ${historyDocument.title}` },
+            { document: methodsLibrary, icon: FlaskConical, accessibleName: `打开 ${methodsLibrary.title}` },
+          ],
+        },
+        {
+          id: 'workflow',
+          title: '工作流',
+          items: [
+            { document: workflowRuns, icon: PlayCircle, accessibleName: `打开 ${workflowRuns.title}` },
+            designerEntry,
+          ],
+        },
+        {
+          id: 'system',
+          title: '设备与系统',
+          items: [
+            { document: liveDocuments.recovery, icon: ShieldCheck, accessibleName: `打开 ${liveDocuments.recovery.title}` },
+            { document: liveDocuments.instruments, icon: Cpu, accessibleName: `打开 ${liveDocuments.instruments.title}` },
+          ],
+        },
+      ];
   return {
-    query, documents, workflowDesigner,
-    navigation: offlineWorkflow ? [designerEntry] : [
-      { document: measurementDocument, icon: ShowChartIcon },
-      { document: historyDocument, icon: HistoryIcon },
-      { document: methodsLibrary, icon: FolderOpenOutlinedIcon },
-      { document: liveDocuments.recovery, icon: SettingsInputComponentOutlinedIcon },
-      { document: workflowRuns, icon: PlayCircleOutlinedIcon },
-      designerEntry,
-      { document: liveDocuments.instruments, icon: DeveloperBoardOutlinedIcon },
-    ],
+    query,
+    documents,
+    workflowDesigner,
+    navigationGroups,
+    navigation: navigationGroups.flatMap((group) => group.items),
   };
 }
 

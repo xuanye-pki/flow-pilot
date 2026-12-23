@@ -64,9 +64,17 @@ $devEnvironment = [ordered]@{
     DOTNET_ENVIRONMENT     = 'Development'
     ASPNETCORE_ENVIRONMENT = 'Development'
 }
+$sampleNameEnvVar = 'FlowPilot__Instrument__SendSimulatorScanSampleName'
 if ($Simulator) {
     # DeviceHost forwards the measurement sample name so the simulator can select a sample spectrum.
-    $devEnvironment['FlowPilot__Instrument__SendSimulatorScanSampleName'] = 'true'
+    $devEnvironment[$sampleNameEnvVar] = 'true'
+}
+else {
+    $existingSampleName = [Environment]::GetEnvironmentVariable($sampleNameEnvVar)
+    if ($null -ne $existingSampleName -and [string]::IsNullOrWhiteSpace($existingSampleName)) {
+        # Clear empty leftovers written by older versions of this script when restoring $null env vars.
+        [Environment]::SetEnvironmentVariable($sampleNameEnvVar, [NullString]::Value)
+    }
 }
 
 $processes = @()
@@ -160,6 +168,13 @@ finally {
         }
     }
     foreach ($name in $savedEnvironment.Keys) {
-        [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name])
+        $previous = $savedEnvironment[$name]
+        if ($null -eq $previous) {
+            # PowerShell coerces $null to "" for string parameters, leaving the variable empty instead of removing it.
+            [Environment]::SetEnvironmentVariable($name, [NullString]::Value)
+        }
+        else {
+            [Environment]::SetEnvironmentVariable($name, $previous)
+        }
     }
 }

@@ -4,10 +4,7 @@ import IconButton from '@mui/material/IconButton';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 import Snackbar from '@mui/material/Snackbar';
-import CloseIcon from '@mui/icons-material/Close';
-import CropSquareIcon from '@mui/icons-material/CropSquare';
-import FilterNoneIcon from '@mui/icons-material/FilterNone';
-import RemoveIcon from '@mui/icons-material/Remove';
+import { Copy, Minus, Square, X } from 'lucide-react';
 
 import { isWailsHostLocation } from '../infrastructure/http/desktopRuntime';
 
@@ -90,11 +87,11 @@ export function DesktopChrome({ area, save, closeDocument, view, canClose }: {
           <MenuItem key={label} disabled={disabled} onClick={() => invoke(run)}>{label}</MenuItem>)}
       </Menu>
     </nav> : <div className="wb-desktop-controls" role="group" aria-label="窗口控制">
-      <IconButton aria-label="最小化" color="inherit" onClick={() => invoke(minimize)}><RemoveIcon /></IconButton>
+      <IconButton aria-label="最小化" color="inherit" onClick={() => invoke(minimize)}><Minus size={14} aria-hidden="true" /></IconButton>
       <IconButton aria-label={maximized ? '还原窗口' : '最大化'} color="inherit" onClick={() => invoke(toggleMaximize)}>
-        {maximized ? <FilterNoneIcon /> : <CropSquareIcon />}
+        {maximized ? <Copy size={12} aria-hidden="true" /> : <Square size={12} aria-hidden="true" />}
       </IconButton>
-      <IconButton aria-label="关闭窗口" color="inherit" onClick={() => invoke(close)}><CloseIcon /></IconButton>
+      <IconButton aria-label="关闭窗口" color="inherit" onClick={() => invoke(close)}><X size={14} aria-hidden="true" /></IconButton>
     </div>}
     <Snackbar open={Boolean(error)} autoHideDuration={4500} onClose={() => setError('')} message={error} />
   </>;
