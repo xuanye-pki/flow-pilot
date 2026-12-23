@@ -113,6 +113,8 @@ using (singleInstanceLock)
                 builder.Configuration.GetValue<bool>("FlowPilot:Instrument:SendSimulatorScanSampleName"),
             IdleObservationInterval = TimeSpan.FromMilliseconds(
                 builder.Configuration.GetValue<int?>("FlowPilot:Instrument:IdleObservationIntervalMs") ?? 5000),
+            TelemetryObservationInterval = TimeSpan.FromMilliseconds(
+                Math.Max(200, builder.Configuration.GetValue<int?>("FlowPilot:Instrument:TelemetryObservationIntervalMs") ?? 1000)),
             FastReconnectWindow = TimeSpan.FromMilliseconds(
                 builder.Configuration.GetValue<int?>("FlowPilot:Instrument:FastReconnectWindowMs") ?? 5000),
             OfflineRetryInterval = TimeSpan.FromMilliseconds(

@@ -18,6 +18,7 @@ public interface IDeviceHostGateObserver
         => OnCommunicationDisconnected(reason);
     void OnCommunicationReconnected(string deviceHostId, bool hasUnreconciledState);
     void OnHostStatusChanged(DeviceHostSessionSnapshot snapshot) { }
+    void OnInstrumentTelemetryChanged(DeviceHostSessionSnapshot snapshot) { }
 }
 
 public enum InstrumentLinkState
@@ -97,6 +98,18 @@ public sealed record DeviceHardwareIdentity(
     string FirmwareVersion,
     string HardwareVersion);
 
+public sealed record DeviceInstrumentTelemetry(
+    double? WavelengthNm = null,
+    int? SampleAdc = null,
+    int? ReferenceAdc = null,
+    double? SlitWidthNm = null,
+    bool? UvLampOn = null,
+    bool? VisibleLampOn = null,
+    int? CellChangerPosition = null,
+    string? CellChangerModel = null,
+    string? MeasurementMode = null,
+    DateTimeOffset? ObservedAtUtc = null);
+
 public sealed record DeviceHostSessionSnapshot(
     string? DeviceHostId,
     string? HostSessionId,
@@ -124,7 +137,8 @@ public sealed record DeviceHostSessionSnapshot(
     string? ActiveOperationId = null,
     long RecoveryRevision = 0,
     bool RecoveryRevocationPending = false,
-    string? SelectedInstrumentId = null)
+    string? SelectedInstrumentId = null,
+    DeviceInstrumentTelemetry? Telemetry = null)
 {
     public bool IsSameRecoverySession(DeviceHostSessionSnapshot other) =>
         ControlStreamConnected && SpectrumStreamConnected &&

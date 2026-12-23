@@ -2928,6 +2928,16 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Not Found",
             "content": {
@@ -6250,6 +6260,28 @@
           }
         }
       },
+      "InstrumentCellChangerTelemetryDto": {
+        "required": [
+          "position",
+          "model"
+        ],
+        "type": "object",
+        "properties": {
+          "position": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "model": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "InstrumentConnectionTest": {
         "type": "object",
         "properties": {
@@ -6412,6 +6444,107 @@
               "string"
             ],
             "format": "uuid"
+          }
+        }
+      },
+      "InstrumentTelemetryAccessoriesDto": {
+        "type": "object",
+        "properties": {
+          "cellChanger": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/InstrumentCellChangerTelemetryDto"
+              }
+            ]
+          }
+        }
+      },
+      "InstrumentTelemetryDto": {
+        "required": [
+          "wavelengthNm",
+          "measurementValue",
+          "ordinateUnit",
+          "sampleAdc",
+          "referenceAdc",
+          "slitWidthNm",
+          "slitUnit",
+          "uvLampOn",
+          "visibleLampOn"
+        ],
+        "type": "object",
+        "properties": {
+          "wavelengthNm": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "measurementValue": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "ordinateUnit": {
+            "type": "string"
+          },
+          "sampleAdc": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "referenceAdc": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "slitWidthNm": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "slitUnit": {
+            "type": "string"
+          },
+          "uvLampOn": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "visibleLampOn": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "accessories": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/InstrumentTelemetryAccessoriesDto"
+              }
+            ]
+          },
+          "observedAtUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
           }
         }
       },
@@ -11720,6 +11853,16 @@
               },
               {
                 "$ref": "#/components/schemas/CurrentInstrumentHttpResponse"
+              }
+            ]
+          },
+          "telemetry": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/InstrumentTelemetryDto"
               }
             ]
           }

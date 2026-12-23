@@ -1,5 +1,6 @@
 import { createSignalRConnection } from '../../infrastructure/realtime/signalRConnection';
 import type { SpectrumPoint } from './acquisitionTypes';
+import type { InstrumentTelemetry } from './recoveryTypes';
 
 export interface AcquisitionUpdatedHubEvent {
   acquisitionId: string;
@@ -32,6 +33,12 @@ export interface SystemStatusChangedHubEvent {
   timestampUtc: string;
 }
 
+export interface InstrumentTelemetryUpdatedHubEvent {
+  instrumentId: string;
+  telemetry: InstrumentTelemetry | null;
+  timestampUtc: string;
+}
+
 export interface AcquisitionRealtimeClient {
   start(): Promise<void>;
   stop(): Promise<void>;
@@ -42,6 +49,7 @@ export interface AcquisitionRealtimeClient {
   onAcquisitionUpdated(handler: (event: AcquisitionUpdatedHubEvent) => void): () => void;
   onSpectrumChunkStaged(handler: (event: SpectrumChunkStagedHubEvent) => void): () => void;
   onSystemStatusChanged(handler: (event: SystemStatusChangedHubEvent) => void): () => void;
+  onInstrumentTelemetryUpdated?(handler: (event: InstrumentTelemetryUpdatedHubEvent) => void): () => void;
   onReconnecting(handler: (error?: Error) => void): () => void;
   onReconnected(handler: (connectionId?: string) => void): () => void;
   onClose(handler: (error?: Error) => void): () => void;
@@ -70,5 +78,6 @@ export function createSignalRRealtimeClient(hubUrl = '/hubs/acquisitions'): Acqu
     onAcquisitionUpdated: (handler) => on('AcquisitionUpdated', handler),
     onSpectrumChunkStaged: (handler) => on('SpectrumChunkStaged', handler),
     onSystemStatusChanged: (handler) => on('SystemStatusChanged', handler),
+    onInstrumentTelemetryUpdated: (handler) => on('InstrumentTelemetryUpdated', handler),
   };
 }

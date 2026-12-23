@@ -58,9 +58,11 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
     private Task? _controlReadTask;
     private Task? _controlWriteTask;
     private Task? _controlStatusPushTask;
+    private Task? _controlTelemetryPushTask;
     private Channel<ControlHostMessage>? _controlUrgentOutbound;
     private Channel<ControlHostMessage>? _controlNormalOutbound;
     private Channel<byte>? _statusPushSignal;
+    private Channel<byte>? _telemetryPushSignal;
 
     private SocketsHttpHandler? _spectrumHandler;
     private GrpcChannel? _spectrumChannel;
@@ -417,12 +419,19 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             FullMode = BoundedChannelFullMode.DropWrite,
             SingleReader = true,
         });
+        _telemetryPushSignal = Channel.CreateBounded<byte>(new BoundedChannelOptions(1)
+        {
+            FullMode = BoundedChannelFullMode.DropWrite,
+            SingleReader = true,
+        });
 
         _controlWriteTask = RunControlWriterLoopAsync(_controlCall.RequestStream, _controlUrgentOutbound.Reader, _controlNormalOutbound.Reader, _controlCts.Token);
         _controlReadTask = RunControlReaderLoopAsync(_controlCall.ResponseStream, _controlCts.Token);
         _controlStatusPushTask = RunControlStatusPushLoopAsync(_statusPushSignal.Reader, _controlCts.Token);
+        _controlTelemetryPushTask = RunControlTelemetryPushLoopAsync(_telemetryPushSignal.Reader, _controlCts.Token);
         _session.HostEventEmitted += OnSessionHostEventEmitted;
         _session.StatusSnapshotChanged += RequestStatusSnapshotPush;
+        _session.TelemetryChanged += RequestTelemetryPush;
 
         // 2. Establish RawSpectrumStream on its own COMPLETELY INDEPENDENT handler + channel.
         var spectrumResult = await ConnectRawSpectrumStreamInternalAsync(cancellationToken).ConfigureAwait(false);
@@ -498,6 +507,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         CloseSpectrumPermit();
         _session.HostEventEmitted -= OnSessionHostEventEmitted;
         _session.StatusSnapshotChanged -= RequestStatusSnapshotPush;
+        _session.TelemetryChanged -= RequestTelemetryPush;
         if (_controlCall is not null)
         {
             _session.SetCanAcceptNewOrdinaryWork(false);
@@ -514,6 +524,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         }
 
         _statusPushSignal?.Writer.TryComplete();
+        _telemetryPushSignal?.Writer.TryComplete();
         _controlUrgentOutbound?.Writer.TryComplete();
         _controlNormalOutbound?.Writer.TryComplete();
         try
@@ -532,6 +543,12 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         {
             try { await _controlStatusPushTask.ConfigureAwait(false); } catch { }
             _controlStatusPushTask = null;
+        }
+
+        if (_controlTelemetryPushTask is not null)
+        {
+            try { await _controlTelemetryPushTask.ConfigureAwait(false); } catch { }
+            _controlTelemetryPushTask = null;
         }
 
         if (_controlWriteTask is not null)
@@ -1106,6 +1123,107 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         _statusPushSignal?.Writer.TryWrite(1);
     }
 
+    private void RequestTelemetryPush()
+    {
+        _telemetryPushSignal?.Writer.TryWrite(1);
+    }
+
+    private async Task RunControlTelemetryPushLoopAsync(ChannelReader<byte> signalReader, CancellationToken ct)
+    {
+        try
+        {
+            await foreach (var _ in signalReader.ReadAllAsync(ct).ConfigureAwait(false))
+            {
+                if (_controlNormalOutbound is null)
+                {
+                    continue;
+                }
+
+                var telemetry = _session.LastTelemetry;
+                var statusSnapshot = new HostStatusSnapshot
+                {
+                    HostSessionId = _session.Store.HostSessionId,
+                    HostGeneration = _session.Store.HostGeneration,
+                    ConnectionSessionId = _session.Store.ConnectionSessionId,
+                    ConnectionGeneration = _session.Store.ConnectionGeneration,
+                };
+                if (_session.SelectedInstrumentId is { } instrumentId)
+                {
+                    statusSnapshot.SelectedInstrumentId = instrumentId;
+                }
+                if (_session.IsConnected && telemetry is not null)
+                {
+                    statusSnapshot.Telemetry = ToProtoTelemetry(telemetry);
+                }
+
+                await _controlNormalOutbound.Writer.WriteAsync(new ControlHostMessage
+                {
+                    CorrelationId = Guid.NewGuid().ToString("N"),
+                    EventNotice = new HostEventNotice
+                    {
+                        EventType = "InstrumentTelemetryUpdated",
+                        ObservedPoints = 0,
+                        StatusSnapshot = statusSnapshot,
+                    },
+                }, ct).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (ChannelClosedException)
+        {
+        }
+        catch (RpcException)
+        {
+        }
+    }
+
+    private static InstrumentTelemetrySnapshot ToProtoTelemetry(PhoenixInstrumentTelemetrySnapshot telemetry)
+    {
+        var proto = new InstrumentTelemetrySnapshot
+        {
+            ObservedAtUtc = telemetry.ObservedAtUtc.ToString("O"),
+        };
+        if (telemetry.WavelengthNm is { } wl)
+        {
+            proto.WavelengthNm = wl;
+        }
+        if (telemetry.SampleAdc is { } sAdc)
+        {
+            proto.SampleAdc = sAdc;
+        }
+        if (telemetry.ReferenceAdc is { } rAdc)
+        {
+            proto.ReferenceAdc = rAdc;
+        }
+        if (telemetry.SlitWidthNm is { } slit)
+        {
+            proto.SlitWidthNm = slit;
+        }
+        if (telemetry.UvLampOn is { } uv)
+        {
+            proto.UvLampOn = uv;
+        }
+        if (telemetry.VisibleLampOn is { } vis)
+        {
+            proto.VisibleLampOn = vis;
+        }
+        if (telemetry.CellChangerPosition is { } cellPos)
+        {
+            proto.CellChangerPosition = cellPos;
+        }
+        if (!string.IsNullOrWhiteSpace(telemetry.CellChangerModel))
+        {
+            proto.CellChangerModel = telemetry.CellChangerModel;
+        }
+        if (!string.IsNullOrWhiteSpace(telemetry.MeasurementMode))
+        {
+            proto.MeasurementMode = telemetry.MeasurementMode;
+        }
+        return proto;
+    }
+
     private async Task RunControlStatusPushLoopAsync(ChannelReader<byte> signalReader, CancellationToken ct)
     {
         try
@@ -1185,6 +1303,10 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
         if (_session.SelectedInstrumentId is { } instrumentId)
         {
             snapshot.SelectedInstrumentId = instrumentId;
+        }
+        if (_session.IsConnected && _session.LastTelemetry is { } telemetry)
+        {
+            snapshot.Telemetry = ToProtoTelemetry(telemetry);
         }
 
         snapshot.BlockingReasons.AddRange(eligibility.BlockingReasons);

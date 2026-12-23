@@ -9,20 +9,7 @@ import type { ReactNode } from 'react';
 import brandLogoUrl from '../assets/brand-logo.png';
 import type { AcquisitionConsole } from '../features/measurement/AcquisitionWorkspaces';
 import { spacing } from '../shared/tokens/designTokens';
-
-const readingGroupSx = {
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: { xs: 1.5, lg: 2 },
-  '&::before': {
-    content: '""',
-    width: '1px',
-    height: 14,
-    bgcolor: 'var(--wb-rule-strong)',
-    opacity: 0.55,
-    flexShrink: 0,
-  },
-};
+import { TelemetryReadings } from './TelemetryReadings';
 
 export interface TopToolbarProps {
   collapsed: boolean;
@@ -31,7 +18,6 @@ export interface TopToolbarProps {
   desktop: boolean;
   offlineWorkflow: boolean;
   runtime: AcquisitionConsole;
-  desktopMenu?: ReactNode;
   desktopControls?: ReactNode;
   onToggleDensity: () => void;
   onToggleTheme: () => void;
@@ -44,17 +30,17 @@ export function TopToolbar({
   desktop,
   offlineWorkflow,
   runtime,
-  desktopMenu,
   desktopControls,
   onToggleDensity,
   onToggleTheme,
 }: TopToolbarProps) {
-  const { systemStatus } = runtime;
+  const { systemStatus, instrumentTelemetry, serverReachable, realtimeState } = runtime;
   const readiness = systemStatus?.deviceHostReadiness;
-  const current = systemStatus?.currentInstrument;
-  const instrumentState = readiness?.instrumentState;
-  const activeOperationId = readiness?.activeOperationId;
-  const pendingSpoolChunks = readiness?.pendingSpoolChunks ?? 0;
+  const telemetryConnected =
+    !offlineWorkflow &&
+    serverReachable &&
+    realtimeState === 'connected' &&
+    readiness?.instrumentLinkState === 'CONNECTED';
 
   return (
     <Box
@@ -67,13 +53,13 @@ export function TopToolbar({
         pr: desktop ? 0 : 'var(--wb-inset)',
         display: 'flex',
         alignItems: 'center',
-        justifyContent: desktop ? 'flex-start' : 'space-between',
+        justifyContent: 'space-between',
         bgcolor: 'var(--wb-chrome)',
         borderBottom: '1px solid var(--wb-rule)',
         gap: desktop ? 0 : 1.5,
       }}
     >
-      <Stack direction="row" sx={{ alignItems: 'center', flex: desktop ? '0 0 auto' : 1, minWidth: 0, height: '100%' }}>
+      <Stack direction="row" sx={{ alignItems: 'center', flex: 1, minWidth: 0, height: '100%' }}>
         <Stack
           direction="row"
           spacing={collapsed ? 0 : 1}
@@ -114,76 +100,9 @@ export function TopToolbar({
           )}
         </Stack>
 
-        <Stack
-          direction="row"
-          className="tabular-nums"
-          sx={{
-            flex: 1,
-            minWidth: 0,
-            alignItems: 'center',
-            gap: { xs: 1.5, lg: 2 },
-            whiteSpace: 'nowrap',
-            fontSize: 12,
-            color: 'var(--wb-muted)',
-            overflow: 'hidden',
-          }}
-        >
-          {offlineWorkflow ? (
-            <Box sx={readingGroupSx}>
-              <span className="wb-pill">模拟环境</span>
-            </Box>
-          ) : (
-            <>
-              <Box sx={{ ...readingGroupSx, minWidth: 0 }}>
-                <Box component="span" sx={{ display: 'inline-flex', alignItems: 'baseline', gap: 0.75, minWidth: 0 }}>
-                  <Box component="span" sx={{ color: 'text.secondary', flexShrink: 0 }}>仪器</Box>
-                  <Box
-                    component="strong"
-                    sx={{
-                      color: 'text.primary',
-                      fontWeight: 600,
-                      fontSize: 13,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
-                    {current ? current.displayName ?? current.serialNumber : '—'}
-                  </Box>
-                  {instrumentState && (
-                    <Box component="span" sx={{ color: 'text.secondary', display: { xs: 'none', sm: 'inline' } }}>
-                      {instrumentState}
-                    </Box>
-                  )}
-                </Box>
-              </Box>
-
-              {activeOperationId && (
-                <Box sx={{ ...readingGroupSx, display: { xs: 'none', md: 'inline-flex' } }}>
-                  <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
-                    <Box component="i" className="wb-dot info" aria-hidden="true" />
-                    <Box component="span" sx={{ color: 'text.secondary' }}>活动操作</Box>
-                    <Box component="strong" className="wb-mono" sx={{ color: 'text.primary', fontWeight: 500 }}>
-                      {activeOperationId}
-                    </Box>
-                  </Box>
-                </Box>
-              )}
-
-              {pendingSpoolChunks > 0 && (
-                <Box sx={{ ...readingGroupSx, display: { xs: 'none', lg: 'inline-flex' } }}>
-                  <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, color: 'var(--wb-warning)' }}>
-                    <Box component="i" className="wb-dot warning" aria-hidden="true" />
-                    <Box component="span">待传分片</Box>
-                    <Box component="strong" sx={{ fontWeight: 600 }}>{pendingSpoolChunks}</Box>
-                  </Box>
-                </Box>
-              )}
-            </>
-          )}
-        </Stack>
+        <TelemetryReadings telemetry={instrumentTelemetry} connected={telemetryConnected} />
       </Stack>
 
-      {desktop && desktopMenu}
       {desktop && <div className="wb-desktop-drag" aria-hidden="true" />}
 
       <Stack
@@ -196,6 +115,7 @@ export function TopToolbar({
           pr: desktop ? 1 : 0,
         }}
       >
+        {offlineWorkflow && <span className="wb-pill">模拟环境</span>}
         <Box
           sx={{
             width: '1px',

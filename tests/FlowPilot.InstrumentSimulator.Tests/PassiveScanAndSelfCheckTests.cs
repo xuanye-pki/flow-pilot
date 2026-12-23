@@ -91,6 +91,65 @@ public sealed class PassiveScanAndSelfCheckTests
     }
 
     [Fact]
+    public async Task PassiveWavelengthScan_RetainsLastGratingWavelengthAndReadPointSamplesLiveValue()
+    {
+        var source = new InMemorySpectrumSource(new SourceSpectrum(
+            "slope",
+            SpectrumAxisKind.WavelengthNm,
+            SpectrumQuantityKind.Absorbance,
+            [200.0, 400.0],
+            [0.2, 0.8]));
+
+        await using var instrument = new PhoenixVirtualInstrument(
+            new PhoenixInstrumentOptions
+            {
+                IgnoreScanSpeed = true,
+                MoreDataCompletionDelay = TimeSpan.Zero,
+            },
+            source);
+        instrument.Start();
+
+        await using var client = new PhoenixTestClient();
+        await client.ConnectAsync(instrument.Port);
+        Assert.Equal(PhoenixResponseType.Success, await client.LoginAsync());
+
+        var startResp = await client.SendCommandAsync(
+            PhoenixCommandIds.ScanPassive,
+            PhoenixPayloadCodec.EncodeScanRangeRequest(400f, 300f, 10.0f));
+        Assert.Equal(PhoenixResponseType.Success, startResp.ResponseType);
+
+        uint cursor = 0;
+        PhoenixResponseType lastType = PhoenixResponseType.MoreData;
+        while (lastType == PhoenixResponseType.MoreData)
+        {
+            var resp = await client.SendCommandAsync(
+                PhoenixCommandIds.ScanPassiveRead,
+                PhoenixPayloadCodec.EncodePassiveReadRequest(cursor));
+            lastType = resp.ResponseType;
+            var decoded = PhoenixPayloadCodec.DecodePassiveScanReadResponse(resp.Data);
+            cursor += (uint)decoded.Points.Count;
+            if (decoded.Points.Count == 0 && lastType == PhoenixResponseType.MoreData)
+            {
+                await Task.Delay(5);
+            }
+        }
+
+        Assert.Equal(PhoenixResponseType.Success, lastType);
+
+        var wlResp = await client.SendCommandAsync(
+            PhoenixCommandIds.GetGratingWavelength,
+            [(byte)PhoenixGratingMotorType.Grating]);
+        Assert.Equal(PhoenixResponseType.Success, wlResp.ResponseType);
+        Assert.Equal(300f, BinaryPrimitives.ReadSingleLittleEndian(wlResp.Data), precision: 2);
+
+        var pointResp = await client.SendCommandAsync(PhoenixCommandIds.ReadPoint, []);
+        Assert.Equal(PhoenixResponseType.Success, pointResp.ResponseType);
+        var (sampleAdc, refAdc) = PhoenixPayloadCodec.DecodePointPair(pointResp.Data);
+        var liveAbsorbance = -Math.Log10((double)sampleAdc / refAdc);
+        Assert.Equal(0.5, liveAbsorbance, precision: 3);
+    }
+
+    [Fact]
     public async Task TimeScanPassive_StreamsPointsAndStopsCleanlyWithCancelStopTwoPhaseEcho()
     {
         await using var instrument = new PhoenixVirtualInstrument(new PhoenixInstrumentOptions

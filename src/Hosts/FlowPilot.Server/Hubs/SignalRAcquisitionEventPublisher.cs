@@ -110,6 +110,28 @@ public sealed class SignalRAcquisitionEventPublisher(
             cancellationToken).ConfigureAwait(false);
     }
 
+    public async ValueTask PublishInstrumentTelemetryUpdatedAsync(
+        string instrumentId,
+        object? telemetry,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(instrumentId))
+        {
+            return;
+        }
+
+        var payload = new InstrumentTelemetryUpdatedHubEvent(
+            InstrumentId: instrumentId.Trim(),
+            Telemetry: telemetry as InstrumentTelemetryDto,
+            TimestampUtc: DateTimeOffset.UtcNow);
+
+        await SendBestEffortAsync(
+            ct => _hubContext.Clients.All.SendAsync(AcquisitionHubEvents.InstrumentTelemetryUpdated, payload, ct),
+            AcquisitionHubEvents.InstrumentTelemetryUpdated,
+            instrumentId,
+            cancellationToken).ConfigureAwait(false);
+    }
+
     private async Task SendBestEffortAsync(
         Func<CancellationToken, Task> sendAction,
         string eventName,

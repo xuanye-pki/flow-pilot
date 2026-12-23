@@ -44,7 +44,7 @@ function hasNativeTextHistory(owner: Element | null): boolean {
 const cssPixels = (value: number) => `${value}px`;
 
 export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProps) {
-  const { query, documents: documentsStore, navigation, navigationGroups, runtime } =
+  const { query, documents: documentsStore, navigationGroups, runtime } =
     useWorkbenchComposition(offlineWorkflow, clients);
   const [dark, setDark] = useState(() => (preference('theme') ?? (offlineWorkflow ? 'dark' : 'light')) === 'dark');
   const [dense, setDense] = useState(() => preference('density') === 'compact');
@@ -224,14 +224,7 @@ export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProp
         runtime={runtime}
         onToggleDensity={toggleDensity}
         onToggleTheme={toggleTheme}
-        desktopMenu={desktop ? <DesktopChrome area="menu"
-          save={active.session ? async () => { if (active.session) await saveDocumentSession(active.session); } : undefined}
-          closeDocument={() => requestClose(active)}
-          canClose={canCloseDesktop}
-          view={navigation.map(({ document }) => ({
-            label: document.title, run: () => activate(document),
-          }))} /> : undefined}
-        desktopControls={desktop ? <DesktopChrome area="controls" canClose={canCloseDesktop} /> : undefined}
+        desktopControls={desktop ? <DesktopChrome canClose={canCloseDesktop} /> : undefined}
       />
       <div className="wb-body">
         <SystemSidebar

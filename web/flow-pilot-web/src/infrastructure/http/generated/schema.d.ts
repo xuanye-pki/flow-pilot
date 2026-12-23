@@ -1045,6 +1045,10 @@ export interface components {
       configId: string;
       pathLengthMm: number;
     };
+    InstrumentCellChangerTelemetryDto: {
+      position: null | number;
+      model: null | string;
+    };
     InstrumentConnectionTest: {
       host?: null | string;
       port?: null | number;
@@ -1079,6 +1083,22 @@ export interface components {
       code?: null | string;
       message?: null | string;
       operationId?: null | string;
+    };
+    InstrumentTelemetryAccessoriesDto: {
+      cellChanger?: null | components["schemas"]["InstrumentCellChangerTelemetryDto"];
+    };
+    InstrumentTelemetryDto: {
+      wavelengthNm: null | number;
+      measurementValue: null | number;
+      ordinateUnit: string;
+      sampleAdc: null | number;
+      referenceAdc: null | number;
+      slitWidthNm: null | number;
+      slitUnit: string;
+      uvLampOn: null | boolean;
+      visibleLampOn: null | boolean;
+      accessories?: null | components["schemas"]["InstrumentTelemetryAccessoriesDto"];
+      observedAtUtc?: null | string;
     };
     Lambda35PeakCapabilities: {
       targetModel: string;
@@ -2067,6 +2087,7 @@ export interface components {
       deviceHostReadiness: components["schemas"]["DeviceHostReadinessHttpResponse"];
       instrumentSelection?: null | components["schemas"]["WorkstationInstrumentSelection"];
       currentInstrument?: null | components["schemas"]["CurrentInstrumentHttpResponse"];
+      telemetry?: null | components["schemas"]["InstrumentTelemetryDto"];
     };
     ThermalDecimalText: {
       wavelengthNm: string;
@@ -4683,6 +4704,14 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["MethodValidationError"];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
         };
       };
       404: {

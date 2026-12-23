@@ -649,4 +649,48 @@ public sealed class PhoenixOpticalSetupTests : IAsyncDisposable
             finalSnapshot.Eligibility.BlockingReasons,
             r => r.Code == HostBlockingReasonCode.ActiveOperationInProgress);
     }
+
+    [Fact]
+    public async Task MeasurementModeIsClearedAcrossSessionRebuildAndIgnoredAfterFailedOpticalSetup()
+    {
+        var sim = StartSimulator(out var faults, calibrated: true);
+        var dbPath = Path.Combine(_tempDir, "pct-t-mode-reset.db");
+        using var heldLock = AcquireTempLock(dbPath);
+        await using var session = await PhoenixResidentSession.StartStrictAsync(heldLock, dbPath, new PhoenixConnectionOptions
+        {
+            Host = "127.0.0.1",
+            Port = sim.Port,
+            ExpectedSerialNumber = "SIM-L35-OPT-001",
+            ExpectedModel = "GA",
+            CommandTimeout = TimeSpan.FromSeconds(3),
+            PollInterval = TimeSpan.FromMilliseconds(10),
+            IdleObservationInterval = TimeSpan.FromMinutes(1),
+        });
+        await session.ApplyServerGateUpdateAsync(true, "Open");
+
+        // 1. Successful %T scan sets MeasurementMode = "PercentTransmittance".
+        var op1 = Guid.NewGuid().ToString("D");
+        var outcome1 = await session.DispatchPassiveScanAsync(BuildCommand(
+            op1, 600, 596, 2, PhoenixScanSpeed.Speed300,
+            new OpticalSetupOptions(1, 1.0, false, true, null, "PercentTransmittance")));
+        Assert.Equal(PreInvokeJournalOutcome.Journaled, outcome1.JournalOutcome);
+        await outcome1.CompletionTask!;
+        Assert.Equal("PercentTransmittance", (await session.ObserveIdleTelemetryAsync())?.MeasurementMode);
+
+        // 2. Rebuilding the session clears cached MeasurementMode so a new session/instrument does not inherit %T.
+        var rebuild = await session.RebuildInstrumentSessionAsync("Switch session verification");
+        Assert.True(rebuild.Succeeded, rebuild.Detail);
+        Assert.Null((await session.ObserveIdleTelemetryAsync())?.MeasurementMode);
+
+        // 3. A failed optical setup (lamp verification failure after slit read) must not leak MeasurementMode.
+        faults.InjectCommandFault(PhoenixCommandIds.GetLampState, new CommandFaultRule(OverrideResponse: PhoenixResponseType.CommandNotExecuted, RemainingCount: 1));
+        var op2 = Guid.NewGuid().ToString("D");
+        var outcome2 = await session.DispatchPassiveScanAsync(BuildCommand(
+            op2, 600, 596, 2, PhoenixScanSpeed.Speed300,
+            new OpticalSetupOptions(1, 1.0, false, true, null, "PercentTransmittance")));
+        Assert.Equal(PreInvokeJournalOutcome.Journaled, outcome2.JournalOutcome);
+        await outcome2.CompletionTask!;
+        Assert.NotEqual(JournalExecutionState.Completed, (await session.Store.GetOperationAsync(op2))!.State);
+        Assert.Null((await session.ObserveIdleTelemetryAsync())?.MeasurementMode);
+    }
 }

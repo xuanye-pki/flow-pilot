@@ -225,6 +225,11 @@ public interface IAcquisitionEventPublisher
         string gateState,
         string? reason,
         CancellationToken cancellationToken = default);
+
+    ValueTask PublishInstrumentTelemetryUpdatedAsync(
+        string instrumentId,
+        object? telemetry,
+        CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
 }
 
 public interface IMeasurementAcquisitionService

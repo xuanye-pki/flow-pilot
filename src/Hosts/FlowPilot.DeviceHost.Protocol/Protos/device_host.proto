@@ -103,6 +103,19 @@ message HostBlockingReason {
   string next_step = 3;
 }
 
+message InstrumentTelemetrySnapshot {
+  optional double wavelength_nm = 1;
+  optional int32 sample_adc = 2;
+  optional int32 reference_adc = 3;
+  optional double slit_width_nm = 4;
+  optional bool uv_lamp_on = 5;
+  optional bool visible_lamp_on = 6;
+  optional int32 cell_changer_position = 7;
+  optional string observed_at_utc = 8;
+  optional string measurement_mode = 9;
+  optional string cell_changer_model = 10;
+}
+
 message HostStatusSnapshot {
   string host_session_id = 1;
   int64 host_generation = 2;
@@ -117,6 +130,7 @@ message HostStatusSnapshot {
   uint32 pending_spool_chunks = 11;
   optional string active_operation_id = 12;
   optional string selected_instrument_id = 13;
+  optional InstrumentTelemetrySnapshot telemetry = 14;
 }
 
 // ============================================================================
